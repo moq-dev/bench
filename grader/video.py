@@ -11,7 +11,7 @@ from .y4m import CROP, FPS, FRAME_MS, Video, decode
 
 
 def vmaf(reference: Video, captured: Video, pairs, temp: Path):
-    """Score each distinct received ID once, cropping both inputs at 720p."""
+    """Score each advancing ID once, cropping both inputs at 720p."""
     if not pairs:
         return None
     command = ["ffmpeg", "-v", "error"]
@@ -62,7 +62,7 @@ def measure(reference, captured, times, audio_latency, temp):
         frame = decode(captured, index)
         if frame is not None and frame >= len(reference):
             raise ValueError("barcode outside reference")
-        fresh = frame is not None and frame not in pairs and len(reference) - 1 not in pairs
+        fresh = frame is not None and (not pairs or frame > next(reversed(pairs)))
         latency = offset = None
         if frame is not None:
             latency = capture_ms - frame * FRAME_MS

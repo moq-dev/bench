@@ -150,6 +150,16 @@ class Golden(unittest.TestCase):
         self.assertEqual(a["audio_coverage_pct"], 100)
         np.testing.assert_allclose(latency, 70, atol=1)
 
+    def test_loop_after_missing_tail(self):
+        ids = [*range(1, 89), 0]
+        times = [100 + i * 1000 / 30 for i in [*range(1, 89), 90]]
+        v, _, rows = self.picture(ids, times, [100] * 300)
+        self.assertEqual(rows[-1]["frame_id"], 0)
+        self.assertFalse(rows[-1]["fresh"])
+        self.assertAlmostEqual(v["frames_received_pct"], 100 * 88 / 90)
+        self.assertAlmostEqual(v["effective_fps"], 88 / 3)
+        self.assertAlmostEqual(v["max_freeze_ms"], 1000 / 30)
+
     def test_one_second_hold(self):
         ids = [*range(30), *([29] * 30), *range(60, 90)]
         v, _, rows = self.picture(ids, [50 + i * 1000 / 30 for i in range(90)], [50] * 300)
