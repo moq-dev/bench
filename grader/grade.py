@@ -20,6 +20,9 @@ def clocks(path: Path, frames: int, samples: int):
     log = json.loads(path.read_text())
     origin = log["origin_ms"]
 
+    if type(origin) not in (int, float) or not math.isfinite(origin):
+        raise ValueError("invalid source origin")
+
     def relative(value):
         if type(value) not in (int, float) or not math.isfinite(value) or value < origin:
             raise ValueError("invalid presentation time")
@@ -30,6 +33,8 @@ def clocks(path: Path, frames: int, samples: int):
         raise ValueError("expected a strictly increasing timestamp per video frame")
     clock = np.empty(samples)
     blocks = log["audio"]
+    if not samples and blocks == []:
+        return times, clock
     if not blocks or blocks[0]["sample"] != 0:
         raise ValueError("missing first audio timestamp")
     for i, block in enumerate(blocks):
@@ -52,6 +57,7 @@ def grade(reference: Path, capture: Path, output: Path):
     pcm = audio.read_wav(capture / "audio.wav")
     if (
         (ref.width, ref.height, ref.rate) != (1280, 720, "30:1")
+        or not len(ref)
         or len(ref) * audio.RATE != len(speech) * FPS
         or any(decode(ref, i) != i for i in range(len(ref)))
     ):
@@ -68,7 +74,9 @@ def grade(reference: Path, capture: Path, output: Path):
         with (result / "timeline.jsonl").open("w") as file:
             for row in rows:
                 print(json.dumps(row, allow_nan=False), file=file)
-        render(reference, cap, rows, pcm, clock, result / "comparison.mp4")
+        render(
+            reference, cap, rows, pcm, clock, audio.window(latency, clock)[1], result / "comparison.mp4"
+        )
         result.rename(output)
 
 

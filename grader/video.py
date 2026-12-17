@@ -46,6 +46,12 @@ def vmaf(reference: Video, captured: Video, pairs, temp: Path):
     return {"mean": float(np.mean(scores)), "p05": float(np.percentile(scores, 5))}
 
 
+def playout_end(count, rows):
+    """Extend the last newly presented frame only through missing source IDs."""
+    last = next((row for row in reversed(rows) if row["fresh"]), None)
+    return count * FRAME_MS + (last["latency_ms"] if last else 0)
+
+
 def measure(reference, captured, times, audio_latency, temp):
     """Pair audio and video by source time, never by capture array position."""
     pairs = {}
@@ -56,7 +62,7 @@ def measure(reference, captured, times, audio_latency, temp):
         frame = decode(captured, index)
         if frame is not None and frame >= len(reference):
             raise ValueError("barcode outside reference")
-        fresh = frame is not None and frame not in pairs
+        fresh = frame is not None and frame not in pairs and len(reference) - 1 not in pairs
         latency = offset = None
         if frame is not None:
             latency = capture_ms - frame * FRAME_MS
@@ -90,7 +96,7 @@ def measure(reference, captured, times, audio_latency, temp):
     if pairs:
         first = next(iter(pairs))
         start = latencies[0]
-        end = max(start + duration, times[-1] + FRAME_MS)
+        end = playout_end(len(reference), rows)
         freezes.append(max(0, end - last_change - FRAME_MS))
         elapsed = end - start
     else:

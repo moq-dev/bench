@@ -3,6 +3,8 @@
 import csv
 import subprocess
 import wave
+from bisect import bisect_right
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -21,8 +23,8 @@ def read_wav(path: Path) -> np.ndarray:
             raise ValueError("expected 48 kHz mono PCM16 WAV")
         count = file.getnframes()
         samples = np.frombuffer(file.readframes(count), dtype="<i2")
-        if not count or len(samples) != count:
-            raise ValueError("empty or truncated WAV")
+        if len(samples) != count:
+            raise ValueError("truncated WAV")
         return samples
 
 
@@ -33,8 +35,8 @@ def write_wav(path: Path, samples: np.ndarray):
         file.writeframes(samples.astype("<i2").tobytes())
 
 
-def locate(reference, captured):
-    """Find each 100 ms anchor by normalized cross-correlation at 6 kHz."""
+def locate(reference, captured, clock):
+    """Use competing correlation peaks to map 10 ms intervals in playback order."""
     # Zero padding lets a clipped first/last anchor still establish timing.
     padded = np.pad(captured.astype(float), (BLOCK, BLOCK + (-len(captured) % 8)))
     signal = padded.reshape(-1, 8).mean(axis=1)
@@ -43,40 +45,82 @@ def locate(reference, captured):
     spectrum = np.fft.rfft(signal, size)
     energy = np.cumsum(np.r_[0, signal**2])
     norm = np.sqrt(np.maximum(energy[width:] - energy[:-width], 1))
-    matches = []
+    candidates = defaultdict(set)
     for start in range(0, len(reference), BLOCK):
-        anchor = reference[start : start + BLOCK].reshape(-1, 8).mean(axis=1)
+        target = reference[start : start + BLOCK].astype(float)
+        anchor = target.reshape(-1, 8).mean(axis=1)
         product = spectrum * np.fft.rfft(anchor[::-1], size)
         corr = np.fft.irfft(product, size)[width - 1 : len(signal)]
-        scores = corr / (norm * np.linalg.norm(anchor))
-        peak = int(scores.argmax())
-        if scores[peak] < 0.5:
-            continue
-        # Refine the chip position at native sample precision.
-        guess = peak * 8
-        target = reference[start : start + BLOCK].astype(float)
-        best = max(
-            range(max(guess - 7, 0), min(guess + 8, len(padded) - BLOCK + 1)),
-            key=lambda pos: np.dot(target, padded[pos : pos + BLOCK]),
-        )
-        matches.append((start, best - BLOCK, float(scores[peak])))
+        scores = corr / (norm * max(np.linalg.norm(anchor), 1))
+        # Keep alternate repeats, even when the pilot is partly lost to Opus.
+        for _ in range(4):
+            peak = int(scores.argmax())
+            if scores[peak] < 0.5:
+                break
+            scores[max(0, peak - width // 2) : peak + width // 2] = 0
+            guess = peak * 8
+            best = max(
+                range(max(guess - 7, 0), min(guess + 8, len(padded) - BLOCK + 1)),
+                key=lambda pos: np.dot(target, padded[pos : pos + BLOCK]),
+            )
+            # Neighboring anchors supply the offsets on either side of a skip.
+            for block in (start - BLOCK, start, start + BLOCK):
+                candidates[block].add(best - BLOCK - start)
 
-    # A repeated phrase can match across a dropout. Choose the highest total
-    # correlation in playback order, never crediting the same PCM twice.
-    paths = [(0, 0.0, {})]
-    for start, pos, score in matches:
-        _, total, path = max(
-            (item for item in paths if item[0] <= pos or not item[2]), key=lambda item: item[1]
-        )
-        paths.append((pos + BLOCK, total + score, {**path, start: pos}))
-    return max(paths, key=lambda item: item[1])[2]
+    # Keep the best cumulative score for each end position. A path ending
+    # later with a lower score can never win, so remove dominated paths.
+    ends, paths = [0], [(0.0, None)]
+    for sample in range(0, len(reference), STEP):
+        ref = reference[sample : sample + STEP].astype(float)
+        pending = []
+        for shift in sorted(candidates[sample // BLOCK * BLOCK]):
+            pos = sample + shift
+            if pos < 0 or pos + STEP > len(captured):
+                continue
+            if clock[pos + STEP - 1] - clock[pos] >= 10:
+                continue
+            chunk = captured[pos : pos + STEP].astype(float)
+            norm = np.linalg.norm(chunk)
+            if norm < 32 * np.sqrt(STEP):
+                continue
+            score = np.dot(ref, chunk) / (max(np.linalg.norm(ref), 1) * norm)
+            if score < 0.5:
+                continue
+            total, prev = paths[bisect_right(ends, pos) - 1]
+            pending.append((pos + STEP, total + score, (sample, pos, prev)))
+        for end, total, path in pending:
+            i = bisect_right(ends, end)
+            if paths[i - 1][0] >= total:
+                continue
+            if ends[i - 1] == end:
+                i -= 1
+            j = i
+            while j < len(paths) and paths[j][0] <= total:
+                j += 1
+            ends[i:j], paths[i:j] = [end], [(total, path)]
+
+    matches = {}
+    path = paths[-1][1]
+    while path:
+        sample, pos, path = path
+        matches[sample] = pos
+    return matches
 
 
-def interruptions(captured, clock, start, expected):
+def window(latency, clock):
+    """Project only the missing prefix and tail beyond the observed matches."""
+    known = [value for value in latency if value is not None]
+    if not known:
+        known = [clock[0] if len(clock) else 0]
+    return known[0], len(latency) * 10 + known[-1]
+
+
+def interruptions(captured, clock, latency):
     """Count quiet or missing playout intervals independently of correlation."""
+    start, end = window(latency, clock)
     ticks = np.rint((clock - start) * 48).astype(np.int64) // STEP
     # Ignore startup padding, retain gaps, and charge for a missing tail.
-    length = max(expected, round((clock[-1] - start + 1 / 48) / 10))
+    length = round((end - start) / 10)
     bins, indices = np.unique(ticks, return_index=True)
     energy = np.add.reduceat(captured.astype(float) ** 2, indices)
     active = bins[(bins >= 0) & (bins < length) & (energy >= STEP * 32**2)]
@@ -89,23 +133,11 @@ def measure(reference, captured, clock, temp: Path):
     if len(reference) % BLOCK:
         raise ValueError("reference must span whole 100 ms intervals")
     aligned_ref, aligned_cap = [], []
-    latency = []
-    matches = locate(reference, captured)
-    for start in range(0, len(reference), BLOCK):
-        match = matches.get(start)
-        for offset in range(0, BLOCK, STEP):
-            sample = start + offset
-            pos = match + offset if match is not None else -1
-            if pos < 0 or pos + STEP > len(captured):
-                latency.append(None)
-                continue
-            chunk = captured[pos : pos + STEP]
-            if np.mean(chunk.astype(float) ** 2) < 32**2:
-                latency.append(None)
-                continue
-            latency.append(float(clock[pos] - sample / 48))
-            aligned_ref.append(reference[sample : sample + STEP])
-            aligned_cap.append(chunk)
+    latency = [None] * (len(reference) // STEP)
+    for sample, pos in sorted(locate(reference, captured, clock).items()):
+        latency[sample // STEP] = float(clock[pos] - sample / 48)
+        aligned_ref.append(reference[sample : sample + STEP])
+        aligned_cap.append(captured[pos : pos + STEP])
 
     received = [value for value in latency if value is not None]
     mos = None
@@ -133,9 +165,7 @@ def measure(reference, captured, clock, temp: Path):
             if not 1 <= mos <= 5:
                 raise ValueError("invalid ViSQOL MOS")
 
-    silence, underruns = interruptions(
-        captured, clock, received[0] if received else clock[0], len(latency)
-    )
+    silence, underruns = interruptions(captured, clock, latency)
     coverage = 100 * len(received) / len(latency)
     return {
         "latency_ms": percentiles(received),

@@ -109,6 +109,47 @@ class Golden(unittest.TestCase):
             "-xerror", "-i", output / "comparison.mp4", "-map", "0:v", "-map", "0:a", "-f", "null", "-"
         )
 
+    def test_missing_packet_and_concealment(self):
+        pcm = self.speech.copy()
+        # Conceal two 20 ms packets by repeating the preceding samples.
+        pcm[72000:73920] = pcm[70080:72000]
+        # Omit an earlier 20 ms packet in the middle of a correlation anchor.
+        keep = np.r_[0:49920, 50880 : len(pcm)]
+        a, latency = audio.measure(self.speech, pcm[keep], 80 + keep / 48, self.temp)
+        self.assertEqual(a["audio_coverage_pct"], 98)
+        self.assertEqual([i for i, t in enumerate(latency) if t is None], [104, 105, 150, 151, 152, 153])
+        self.assertEqual(a["underruns"], 1)
+        self.assertAlmostEqual(a["silence_pct"], 100 / 150)
+        self.assertAlmostEqual(a["latency_ms"]["p95"], 80)
+
+    def test_catch_up_and_postroll(self):
+        ids = [0, *range(16, 90), *([89] * 30)]
+        times = [600 + i * 1000 / 30 for i in range(len(ids))]
+        v, _, _ = self.picture(ids, times, [100] * 300)
+        self.assertAlmostEqual(v["frames_received_pct"], 100 * 75 / 90)
+        self.assertEqual(v["max_freeze_ms"], 0)
+        self.assertEqual(v["freeze_pct"], 0)
+        self.assertAlmostEqual(v["effective_fps"], 30)
+        a, _ = self.sound(np.pad(self.speech, (0, 48000)))
+        self.assertEqual(a["audio_coverage_pct"], 100)
+        self.assertEqual(a["silence_pct"], 0)
+        self.assertEqual(a["underruns"], 0)
+
+    def test_repeated_opus(self):
+        # Band-limit a repeating phrase to leave Opus a speech-like bandwidth.
+        bins = np.fft.rfft(self.speech[:48000])
+        bins[4000:] = 0
+        phrase = np.fft.irfft(bins) * 3
+        pilot = np.random.default_rng(1).choice([-400, 400], 18000).repeat(8)
+        ref = (np.tile(phrase, 3) + pilot).astype("<i2")
+        audio.write_wav(self.temp / "in.wav", ref)
+        ffmpeg("-i", self.temp / "in.wav", "-c:a", "libopus", "-b:a", "32k", self.temp / "opus.ogg")
+        ffmpeg("-i", self.temp / "opus.ogg", self.temp / "out.wav")
+        pcm = audio.read_wav(self.temp / "out.wav")
+        a, latency = audio.measure(ref, pcm, 70 + np.arange(len(pcm)) / 48, self.temp)
+        self.assertEqual(a["audio_coverage_pct"], 100)
+        np.testing.assert_allclose(latency, 70, atol=1)
+
     def test_one_second_hold(self):
         ids = [*range(30), *([29] * 30), *range(60, 90)]
         v, _, rows = self.picture(ids, [50 + i * 1000 / 30 for i in range(90)], [50] * 300)
@@ -146,6 +187,34 @@ class Golden(unittest.TestCase):
         self.assertAlmostEqual(a["audio_coverage_pct"], 500 / 6)
         self.assertEqual(a["underruns"], 1)
         self.assertEqual(latency[-50:], [None] * 50)
+
+    def test_missing_tail_replay(self):
+        self.capture(range(75))
+        audio.write_wav(self.temp / "audio.wav", self.speech[:-24000])
+        log = {
+            "origin_ms": 0,
+            "video_ms": [500 + i * 1000 / 30 for i in range(75)],
+            "audio": [{"sample": 0, "capture_ms": 500}],
+        }
+        (self.temp / "timestamps.json").write_text(json.dumps(log))
+        result = self.temp / "result"
+        subprocess.run(["grader/grade", self.ref, self.temp, result], check=True)
+        durations = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=duration",
+                "-of",
+                "csv=p=0",
+                result / "comparison.mp4",
+            ],
+            text=True,
+        )
+        video_seconds, audio_seconds = map(float, durations.splitlines())
+        self.assertAlmostEqual(video_seconds, 3.5, places=3)
+        self.assertAlmostEqual(audio_seconds, 3.5, delta=0.022)
 
     def test_silent_gap(self):
         gap = self.speech.copy()

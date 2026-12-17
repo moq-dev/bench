@@ -19,8 +19,8 @@ reports canvas size. The grader never infers encoder settings.
 ## Timestamp contract
 
 Add `timestamps.json` to the capture directory. This example describes
-three displayed frames and a WAV with two contiguous buffers of 960 samples
-each. Times are milliseconds on the same clock as the source.
+three displayed frames and two 960-sample audio buffers separated by
+a 20 ms playout gap. Times are milliseconds on the same clock as the source.
 
 ```json
 {
@@ -28,7 +28,7 @@ each. Times are milliseconds on the same clock as the source.
   "video_ms": [20070, 20103.333, 20136.667],
   "audio": [
     {"sample": 0, "capture_ms": 20090},
-    {"sample": 960, "capture_ms": 20110}
+    {"sample": 960, "capture_ms": 20130}
   ]
 }
 ```
@@ -37,7 +37,8 @@ each. Times are milliseconds on the same clock as the source.
 sample zero. Log each displayed frame in file order. Each audio entry gives
 the zero-based WAV sample index and presentation time of the first sample
 in a contiguous buffer. Start at sample zero, advance at 48 kHz and log a
-new entry after every discontinuity. Timestamps must increase and buffers
+new entry only at a real discontinuity, avoiding callback clock jitter.
+For complete audio loss, supply an empty WAV with an empty audio log. Timestamps must increase and buffers
 must never overlap. Keep the recording running through playout of the tail.
 
 ## Fixture
@@ -68,8 +69,9 @@ metrics. Change the schema version and epoch before changing these formulas.
 - **Video** uses each ID's first presentation. Latency subtracts source time
   from presentation. TTFF is elapsed time to the first valid ID. Coverage is
   distinct IDs divided by reference frames. Effective FPS divides distinct
-  IDs by reference duration extended through the last presentation plus one
-  frame interval if later, relative to initial video latency. A freeze is
+  IDs by the time between first and last new frames plus one frame interval
+  and any missing prefix or tail at the source rate. Ignore capture slack
+  after the final source ID. A freeze is
   the excess over one frame interval between new IDs or up to this end.
   Report total frozen time as a percentage and the longest excess in ms.
   The resolution histogram counts all captured frames. libvmaf compares
@@ -77,14 +79,17 @@ metrics. Change the schema version and epoch before changing these formulas.
   removing 48 top rows from both images for the barcode and filter bleed.
   Report mean and p05 alongside frame coverage, freeze percentage and maximum.
 - **Audio** uses normalized cross-correlation of 100 ms anchors at 6 kHz
-  (minimum 0.5), refined at 48 kHz. The highest total correlation in
-  non-overlapping playback order resolves repeats. Each matched, audible
-  10 ms interval contributes a latency and counts toward source coverage.
+  (up to four peaks at or above 0.5), refined at 48 kHz. Evaluate offsets
+  from the current and neighboring anchors for each 10 ms interval. Require
+  contiguous playback, RMS of at least 32 and normalized PCM correlation
+  of at least 0.5. The highest total correlation in non-overlapping playback
+  order resolves repeats. Each match contributes latency and source coverage.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
   full-band SVR model. Fewer than 45 analysis windows (960 ms) yields null.
   Count quiet playback intervals (RMS below 32 PCM units) independently
-  from first aligned latency over at least the reference duration, including
-  clock gaps and the missing tail. Each consecutive quiet run is one underrun.
+  between the first and last matches, extending by the missing prefix and
+  tail. Include clock gaps and exclude post-roll. With no matches, use the
+  reference duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
 - **A/V sync** subtracts each new ID's video latency from audio latency at
   the nearest 10 ms source interval. Positive means audio is late. Report
   signed p50/p95 and the fractions of paired observations within ±10 and

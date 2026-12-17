@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import write_wav
+from .video import playout_end
 from .y4m import FPS, FRAME_MS, Video
 
 
@@ -18,17 +19,16 @@ def timecode(index):
     return f"{minutes // 60:02}:{minutes % 60:02}:{seconds:02},{milliseconds:03}"
 
 
-def render(reference: Path, cap, rows, pcm, clock, path: Path):
+def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path):
     """Replay the sender and receiver side by side with live timing measurements."""
     temp = path.parent.parent
     source = Video(reference / "video.y4m")
-    end = max(
-        len(source),
-        math.ceil(clock[-1] / FRAME_MS),
-        math.ceil(rows[-1]["capture_ms"] / FRAME_MS) + 1 if rows else 0,
-    )
-    audio = np.zeros(round(clock[-1] * 48) + 1, dtype="<i2")
-    audio[np.rint(clock * 48).astype(int)] = pcm
+    video_end = playout_end(len(source), rows)
+    end = max(len(source), math.ceil(max(audio_end, video_end) / FRAME_MS - 1e-9))
+    audio = np.zeros(end * 48000 // FPS, dtype="<i2")
+    indices = np.rint(clock * 48).astype(int)
+    keep = indices < round(audio_end * 48)
+    audio[indices[keep]] = pcm[keep]
     write_wav(temp / "playback.wav", audio)
 
     black = bytes([16]) * (cap.width * cap.height) + bytes([128]) * (cap.size // 3)
@@ -37,15 +37,19 @@ def render(reference: Path, cap, rows, pcm, clock, path: Path):
     with (temp / "playback.yuv").open("wb") as pixels, (temp / "hud.srt").open("w") as hud:
         for tick in range(end):
             now = tick * FRAME_MS
-            while index + 1 < len(rows) and rows[index + 1]["capture_ms"] <= now + 1e-6:
+            while (
+                now < video_end and index + 1 < len(rows) and rows[index + 1]["capture_ms"] <= now + 1e-6
+            ):
                 index += 1
                 if rows[index]["fresh"]:
                     changed = rows[index]["capture_ms"]
             pixels.write(black if index < 0 else cap[index])
             info = "waiting for frame ID"
-            if index >= 0 and rows[index]["frame_id"] is not None:
+            if now >= video_end:
+                info = "video ended"
+            elif index >= 0 and rows[index]["frame_id"] is not None:
                 row = rows[index]
-                delay = now - row["capture_ms"]
+                delay = math.floor((now - row["capture_ms"] + 1e-6) / FRAME_MS) * FRAME_MS
                 sync = row["lip_sync_ms"]
                 lip = "n/a" if sync is None else f"{sync - delay:+.0f} ms"
                 freeze = max(0, now - changed - FRAME_MS)

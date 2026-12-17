@@ -45,6 +45,8 @@ def stamp(video: Video, speech: np.ndarray, output: Path):
     """Assign IDs after frame-rate conversion and mix a unique pilot into speech."""
     if (video.width, video.height, video.rate) != (1280, 720, "30:1") or not len(video):
         raise ValueError("expected a nonempty 720p30 fixture")
+    if not len(speech):
+        raise ValueError("missing speech")
     output.mkdir(parents=True, exist_ok=True)
     with (output / "video.y4m").open("wb") as out:
         out.write(b"YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n")
