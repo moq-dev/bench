@@ -1,0 +1,5 @@
+# `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
+
+[tests.quest-check]
+tier = "pr"
+run = "quest check"

@@ -1,0 +1,41 @@
+# Media Transports Benchmark (`moq-dev/bench`)
+
+Open-source, reproducible end-to-end A/V media transport benchmark suite and public interactive index (`bench.moq.dev`) comparing Media over QUIC (JS browser and Rust native, direct and via `moq-relay`) against multiple WebRTC stacks (P2P and SFU) under controlled network impairments.
+
+## v1 Matrix (H.264 + Opus everywhere, built-in adaptation only)
+
+| Transport | Topology | Adaptation |
+| --- | --- | --- |
+| MoQ Native Direct | Rust `moq` ↔ Rust `moq` (QUIC) | Single adaptive encoder (`kodecs-h264` / hardware) |
+| MoQ Native Relay | Rust `moq` → `moq-relay` → Rust `moq` | Idiomatic ABR ladder |
+| MoQ JS Direct | Chromium `@moq/publish` ↔ Rust `moq` server (asymmetric direct, zero relay hop) | Single adaptive encoder (outbound + inbound `--listen` allocator) |
+| MoQ JS Relay | Chromium `@moq/publish` → `moq-relay` → Chromium `@moq/watch` | Idiomatic ABR ladder |
+| Chrome WebRTC P2P | Chromium ↔ Chromium (`libwebrtc`) | Built-in GCC |
+| Pion WebRTC P2P | Go Pion ↔ Go Pion | Built-in Pion GCC interceptor |
+| `str0m` WebRTC P2P | Rust `str0m` ↔ Rust `str0m` | Built-in `str0m` BWE/GCC |
+| LiveKit SFU | Chromium ↔ LiveKit SFU ↔ Chromium | Idiomatic simulcast ladder |
+| mediasoup SFU | Chromium ↔ mediasoup SFU ↔ Chromium | Idiomatic simulcast ladder |
+
+## Scenario Suites (1:1, reported separately)
+
+1. **Bufferbloat & dynamic-rate** (queuing until tail-drop via `moq-shaper`): `clean`, `cellular-step`, `cellular-bursty`, `cellular-deep`, `av-bloat`, `av-staircase` (sender & receiver impaired).
+2. **LiveTok-parity lossy & capped** (apples-to-apples comparison): `3g` (1.5 Mbps, 75 ms, 0.5% loss), `lossy-wifi` (8 Mbps, 60 ms, 5% loss), `low-bw` (700 kbps, 40 ms), `bw-drop` (4 Mbps → 700 kbps for 20 s → 4 Mbps), each on sender & receiver.
+
+## Black-Box Measurement & Anti-Tamper Guarantees
+
+- **Uniform black-box media boundary**: the harness stamps a 720p30 talking-head clip (`corpus.moq.dev`) with optical frame-ID barcodes and 48 kHz speech audio with sync markers, and grades captured output Y4M + WAV. Adapters never score themselves or inject custom rate controllers.
+- **Perceptual & raw metrics (paired with coverage)**: frame-matched VMAF + `frames_received_pct`, freeze % / max freeze, effective FPS, ViSQOL v3 full-band audio MOS + `audio_coverage_pct` + `silence_pct`, glass-to-glass audio/video latency (p50/p95), lip-sync offset (ms + ITU-R BT.1359 pass %), TTFF, and playable side-by-side MP4s.
+- **Anti-tamper verification**: `moq-shaper --report` + `verify` + media byte-floor anti-bypass check, runtime-observed `adapter.json` (actual transport/codecs/versions), Clean baseline sanity gate, 3 deterministic seeds per cell with exclusive host lock, epoch-locked profiles/formulas, and all-or-nothing publication.
+
+## Development
+
+```bash
+nix develop --command just check   # PR checks
+nix develop --command just ci      # Full gate checks
+```
+
+Override the pinned `moq` checkout locally while testing MoQ fixes:
+
+```bash
+nix develop --override-input moq path:../moq
+```

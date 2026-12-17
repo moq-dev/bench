@@ -1,0 +1,80 @@
+{
+  description = "moq-dev/bench - open-source media transport benchmark suite and index";
+
+  nixConfig = {
+    extra-substituters = [
+      "https://nix.moq.dev"
+      "https://nix.kixel.quest"
+    ];
+    extra-trusted-public-keys = [
+      "nix.moq.dev-1:BZ0DtCypDFv1ESX3hxuB42yc0vitSA1YHojSmVwB5bk="
+      "nix.kixel.quest-2:VxG5pPqlpBKsAoH+pudaBvTehL5DRBbkMtblKZnK8qY="
+    ];
+    fallback = true;
+  };
+
+  inputs = {
+    moq.url = "github:moq-dev/moq";
+    # quest's nixpkgs, so every repository's dev shell gets the same C compiler and mbx
+    # shares build scripts, proc-macros, and the crates built on them across repositories.
+    nixpkgs.follows = "quest/nixpkgs";
+    flake-utils.follows = "moq/flake-utils";
+
+    quest = {
+      url = "github:kixel-ai/quest";
+      inputs.flake-utils.follows = "flake-utils";
+      inputs.nixpkgs-bun.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      nixpkgs,
+      flake-utils,
+      moq,
+      quest,
+      ...
+    }:
+    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
+      system:
+      let
+        pkgs = import nixpkgs { inherit system; };
+        PLAYWRIGHT_BROWSERS_PATH = "${
+          pkgs.playwright-driver.browsers.override {
+            withFirefox = false;
+            withWebkit = false;
+            withChromiumHeadlessShell = false;
+          }
+        }";
+      in
+      {
+        devShells.default = pkgs.mkShell {
+          inherit PLAYWRIGHT_BROWSERS_PATH;
+          shellHook = ''
+            QUEST_DEV_SHELL=$PWD
+            while [ ! -f "$QUEST_DEV_SHELL/flake.nix" ] && [ "$QUEST_DEV_SHELL" != / ]; do
+              QUEST_DEV_SHELL=$(dirname "$QUEST_DEV_SHELL")
+            done
+            if [ -f "$QUEST_DEV_SHELL/flake.nix" ]; then
+              export QUEST_DEV_SHELL
+            else
+              unset QUEST_DEV_SHELL
+            fi
+          '';
+          nativeBuildInputs = with pkgs; [
+            bun
+            nodejs_24
+            just
+            git
+            python3
+            ffmpeg-full
+            quest.packages.${system}.default
+            moq.packages.${system}.moq
+            moq.packages.${system}.moq-relay
+          ];
+        };
+
+        formatter = pkgs.nixfmt-tree;
+      }
+    );
+}
