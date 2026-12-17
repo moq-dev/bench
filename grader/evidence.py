@@ -1,0 +1,106 @@
+"""Render the capture on its actual presentation clock, including gaps."""
+
+import math
+import os
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from .audio import write_wav
+from .y4m import FPS, FRAME_MS, Video
+
+
+def timecode(index):
+    """Convert a 30 fps tick into a SubRip timestamp."""
+    seconds, milliseconds = divmod(round(index * FRAME_MS), 1000)
+    minutes, seconds = divmod(seconds, 60)
+    return f"{minutes // 60:02}:{minutes % 60:02}:{seconds:02},{milliseconds:03}"
+
+
+def render(reference: Path, cap, rows, pcm, clock, path: Path):
+    """Replay the sender and receiver side by side with live timing measurements."""
+    temp = path.parent.parent
+    source = Video(reference / "video.y4m")
+    end = max(
+        len(source),
+        math.ceil(clock[-1] / FRAME_MS),
+        math.ceil(rows[-1]["capture_ms"] / FRAME_MS) + 1 if rows else 0,
+    )
+    audio = np.zeros(round(clock[-1] * 48) + 1, dtype="<i2")
+    audio[np.rint(clock * 48).astype(int)] = pcm
+    write_wav(temp / "playback.wav", audio)
+
+    black = bytes([16]) * (cap.width * cap.height) + bytes([128]) * (cap.size // 3)
+    index = -1
+    changed = None
+    with (temp / "playback.yuv").open("wb") as pixels, (temp / "hud.srt").open("w") as hud:
+        for tick in range(end):
+            now = tick * FRAME_MS
+            while index + 1 < len(rows) and rows[index + 1]["capture_ms"] <= now + 1e-6:
+                index += 1
+                if rows[index]["fresh"]:
+                    changed = rows[index]["capture_ms"]
+            pixels.write(black if index < 0 else cap[index])
+            info = "waiting for frame ID"
+            if index >= 0 and rows[index]["frame_id"] is not None:
+                row = rows[index]
+                delay = now - row["capture_ms"]
+                sync = row["lip_sync_ms"]
+                lip = "n/a" if sync is None else f"{sync - delay:+.0f} ms"
+                freeze = max(0, now - changed - FRAME_MS)
+                info = f"latency {row['latency_ms'] + delay:.0f} ms   freeze {freeze:.0f} ms   A-V {lip}"
+            print(
+                tick + 1,
+                f"{timecode(tick)} --> {timecode(tick + 1)}",
+                f"Left: reference    Right: received   {info}",
+                "",
+                sep="\n",
+                file=hud,
+            )
+
+    font_dir = Path(os.environ["GRADER_FONT"]).parent
+    graph = (
+        f"[0:v]scale=640:360,setsar=1,tpad=stop_mode=clone:stop={end - len(source)}[left];"
+        "[1:v]scale=640:360,setsar=1[right];[left][right]hstack,"
+        f"subtitles=hud.srt:fontsdir={font_dir}:force_style='FontName=DejaVu Sans Mono,"
+        "FontSize=10,BorderStyle=3,Outline=1,Alignment=2'[out]"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            (reference / "video.y4m").resolve(),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p",
+            "-s",
+            f"{cap.width}x{cap.height}",
+            "-r",
+            str(FPS),
+            "-i",
+            "playback.yuv",
+            "-i",
+            "playback.wav",
+            "-filter_complex",
+            graph,
+            "-map",
+            "[out]",
+            "-map",
+            "2:a",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            path.resolve(),
+        ],
+        cwd=temp,
+        check=True,
+    )

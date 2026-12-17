@@ -3,3 +3,7 @@
 [tests.quest-check]
 tier = "pr"
 run = "quest check"
+
+[tests.grader]
+tier = "pr"
+run = "python3 -m unittest -v grader.test_golden"

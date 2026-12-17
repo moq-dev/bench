@@ -1,0 +1,99 @@
+# Black-box grader, epoch 1
+
+Run from the repository root. The sender starts playing both stamped tracks
+at the same monotonic clock reading, at 30 frames and 48,000 samples per
+second. Keep the stamped directory unchanged for grading.
+
+```sh
+nix develop --command grader/stamp .tmp/source
+# Capture the receiver into .tmp/capture using the contract below.
+nix develop --command grader/grade .tmp/source .tmp/capture .tmp/result
+```
+
+Both directories contain `video.y4m` (8-bit planar 4:2:0) and `audio.wav`
+(mono signed 16-bit PCM at 48 kHz). Record the receiver at presentation,
+including repeats and silence. The Y4M header gives the decoded dimensions
+for the entire stream. A capture spanning layer changes on a fixed canvas
+reports canvas size. The grader never infers encoder settings.
+
+## Timestamp contract
+
+Add `timestamps.json` to the capture directory. This example describes
+three displayed frames and a WAV with two contiguous buffers of 960 samples
+each. Times are milliseconds on the same clock as the source.
+
+```json
+{
+  "origin_ms": 20000,
+  "video_ms": [20070, 20103.333, 20136.667],
+  "audio": [
+    {"sample": 0, "capture_ms": 20090},
+    {"sample": 960, "capture_ms": 20110}
+  ]
+}
+```
+
+`origin_ms` is the scheduled presentation time of reference frame and
+sample zero. Log each displayed frame in file order. Each audio entry gives
+the zero-based WAV sample index and presentation time of the first sample
+in a contiguous buffer. Start at sample zero, advance at 48 kHz and log a
+new entry after every discontinuity. Timestamps must increase and buffers
+must never overlap. Keep the recording running through playout of the tail.
+
+## Fixture
+
+The cache defaults to `~/.cache/moq-bench` (override with `--cache`). Both
+downloaded and cached bytes must match the SHA-256 pins in [stamp.py](stamp.py).
+
+- [Sintel](https://corpus.moq.dev/sintel-face.mkv), © Blender Foundation,
+  [durian.blender.org](https://durian.blender.org/), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+  MoQ's ten-second lossless FFV1 talking-head clip is 720p24. FFmpeg repeats
+  frames to 720p30 before assigning distinct IDs. The top 36 luma lines
+  carry three copies of a 16-bit frame number and CRC-16. Majority voting
+  corrects a damaged copy. An invalid CRC counts as a missed frame.
+- [CA01_01.wav](https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech)
+  from Google's ViSQOL test data repeats to fill the video. A deterministic
+  6 kchip/s pilot at ±400 PCM units distinguishes repeats. Speech is scaled
+  by 0.98 to leave headroom. The tracks are independent, so A/V offset
+  measures transport timing relative to stamped media time.
+
+## Output and formulas
+
+The destination must be new or empty. It appears only after successful
+scoring and rendering. `report.json` contains `schema_version: 1` and
+`epoch: 1`. All percentiles use linear interpolation. Missing measurements
+are JSON null. Keep every conditional score with its coverage and interruption
+metrics. Change the schema version and epoch before changing these formulas.
+
+- **Video** uses each ID's first presentation. Latency subtracts source time
+  from presentation. TTFF is elapsed time to the first valid ID. Coverage is
+  distinct IDs divided by reference frames. Effective FPS divides distinct
+  IDs by reference duration extended through the last presentation plus one
+  frame interval if later, relative to initial video latency. A freeze is
+  the excess over one frame interval between new IDs or up to this end.
+  Report total frozen time as a percentage and the longest excess in ms.
+  The resolution histogram counts all captured frames. libvmaf compares
+  matched pairs in presentation order after bicubic scaling to 720p and
+  removing 48 top rows from both images for the barcode and filter bleed.
+  Report mean and p05 alongside frame coverage, freeze percentage and maximum.
+- **Audio** uses normalized cross-correlation of 100 ms anchors at 6 kHz
+  (minimum 0.5), refined at 48 kHz. The highest total correlation in
+  non-overlapping playback order resolves repeats. Each matched, audible
+  10 ms interval contributes a latency and counts toward source coverage.
+  Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
+  full-band SVR model. Fewer than 45 analysis windows (960 ms) yields null.
+  Count quiet playback intervals (RMS below 32 PCM units) independently
+  from first aligned latency over at least the reference duration, including
+  clock gaps and the missing tail. Each consecutive quiet run is one underrun.
+- **A/V sync** subtracts each new ID's video latency from audio latency at
+  the nearest 10 ms source interval. Positive means audio is late. Report
+  signed p50/p95 and the fractions of paired observations within ±10 and
+  ±45 ms, expressed as percentages.
+- **Evidence** includes `timeline.jsonl` with one record per captured
+  presentation and `comparison.mp4` with the sender on the left, receiver
+  on the right, receiver sound and a live timing overlay. The replay holds
+  the last presented picture across gaps.
+
+The PR suite (`nix develop --command just check`) generates its own media
+offline and exercises the production scorers. Nix also checks ViSQOL against
+Google's 48 kHz guitar/AAC conformance vector.

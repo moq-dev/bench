@@ -55,10 +55,6 @@ Implementation steps:
     a missing `adapter.json` field, a Clean baseline failure, a contended-host
     flag, and a partial matrix.
 
-## Required
-
-- [Black-box A/V media stamper, aligner, and perceptual grader](/quest/m0/grader.md) - grades each captured run and emits schema v1 metrics + side-by-side MP4
-
 ## Waiting
 
 - moq-dev/moq: `moq-shaper` exported in `flake.nix` with `--min-bytes` anti-bypass verification (planned in `quest/0.22.x/media-transport-bench/shaper-flake-and-ice.md` via [moq-dev/moq#12429](https://github.com/moq-dev/moq/pull/12429)). Check: `nix build github:moq-dev/moq#moq-shaper` succeeds and `moq-shaper --help` lists `--min-bytes`.

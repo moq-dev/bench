@@ -39,17 +39,16 @@
       system:
       let
         pkgs = import nixpkgs { inherit system; };
-        PLAYWRIGHT_BROWSERS_PATH = "${
-          pkgs.playwright-driver.browsers.override {
-            withFirefox = false;
-            withWebkit = false;
-            withChromiumHeadlessShell = false;
-          }
-        }";
+        PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers.override {
+          withFirefox = false;
+          withWebkit = false;
+          withChromiumHeadlessShell = false;
+        }}";
       in
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
+          GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
           shellHook = ''
             QUEST_DEV_SHELL=$PWD
             while [ ! -f "$QUEST_DEV_SHELL/flake.nix" ] && [ "$QUEST_DEV_SHELL" != / ]; do
@@ -66,7 +65,8 @@
             nodejs_24
             just
             git
-            python3
+            (python3.withPackages (ps: [ ps.numpy ]))
+            (callPackage ./grader/visqol.nix { })
             ffmpeg-full
             quest.packages.${system}.default
             moq.packages.${system}.moq

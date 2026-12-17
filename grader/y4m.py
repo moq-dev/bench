@@ -1,0 +1,72 @@
+"""Index planar YUV420 video and stamp redundant frame IDs into luma."""
+
+from binascii import crc_hqx
+from pathlib import Path
+
+import numpy as np
+
+FPS = 30
+FRAME_MS = 1000 / FPS
+# Exclude an extra 12 lines from VMAF for ringing around the strip.
+STRIP = 36
+CROP = 48
+
+
+class Video:
+    """Random access to Y4M frames without loading the full recording into RAM."""
+
+    def __init__(self, path: Path):
+        with path.open("rb") as stream:
+            magic, *tags = stream.readline().decode("ascii").split()
+            fields = {tag[0]: tag[1:] for tag in tags}
+            w, h = int(fields["W"]), int(fields["H"])
+            if (
+                magic != "YUV4MPEG2"
+                or w % 2
+                or h % 2
+                or w < 192
+                or h < 120
+                or fields.get("C", "420") not in {"420", "420jpeg", "420mpeg2", "420paldv"}
+            ):
+                raise ValueError("expected even-sized 8-bit Y4M 4:2:0")
+            self.width, self.height = w, h
+            self.rate = fields["F"]
+            self.size = w * h * 3 // 2
+            self.offsets = []
+            while marker := stream.readline():
+                if not marker.endswith(b"\n") or marker.split()[0] != b"FRAME":
+                    raise ValueError("invalid Y4M frame header")
+                self.offsets.append(stream.tell())
+                stream.seek(self.size, 1)
+            if stream.tell() != path.stat().st_size:
+                raise ValueError("truncated Y4M frame")
+        self.data = np.memmap(path, dtype=np.uint8, mode="r")
+
+    def __len__(self):
+        return len(self.offsets)
+
+    def __getitem__(self, index):
+        pos = self.offsets[index]
+        return self.data[pos : pos + self.size]
+
+
+def barcode(index: int, width: int) -> bytes:
+    """Triplicate the ID and CRC across the frame to tolerate local damage."""
+    payload = index.to_bytes(2)
+    word = payload + crc_hqx(payload, 0xFFFF).to_bytes(2)
+    bits = np.unpackbits(np.frombuffer(word * 3, dtype=np.uint8))
+    row = np.where(bits[np.arange(width) * len(bits) // width], 235, 16)
+    return row.astype(np.uint8).tobytes() * STRIP
+
+
+def decode(video: Video, index: int) -> int | None:
+    """Vote on central cell samples after scaling and reject corrupt IDs."""
+    w = video.width
+    rows = round(video.height * STRIP / 720)
+    strip = video[index][: rows * w].reshape(rows, w)
+    centers = ((np.arange(96) + 0.5) * w / 96).astype(int)
+    bits = strip[1:-1, centers].mean(axis=0) > 125
+    word = np.packbits(bits.reshape(3, 32).sum(axis=0) >= 2).tobytes()
+    if crc_hqx(word[:2], 0xFFFF) != int.from_bytes(word[2:]):
+        return None
+    return int.from_bytes(word[:2])
