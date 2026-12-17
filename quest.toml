@@ -1,5 +1,12 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
 
+[repo]
+shell = ["grader/visqol.nix"]
+
 [tests.quest-check]
 tier = "pr"
 run = "quest check"
+
+[tests.grader]
+tier = "pr"
+run = "python3 -m unittest -v grader.test_golden"

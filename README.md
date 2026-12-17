@@ -29,6 +29,8 @@ Open-source, reproducible end-to-end A/V media transport benchmark suite and pub
 
 ## Development
 
+[Stamp inputs and grade a capture](grader/README.md) with the shared timestamp contract and schema v1 formulas.
+
 ```bash
 nix develop --command just check   # PR checks
 nix develop --command just ci      # Full gate checks
