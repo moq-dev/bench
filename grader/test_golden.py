@@ -4,7 +4,9 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +14,7 @@ import numpy as np
 from . import audio, video
 from .grade import clocks
 from .report import serialize
-from .stamp import fetch, stamp
+from .stamp import USER_AGENT, fetch, stamp
 from .y4m import Video, decode
 
 
@@ -338,3 +340,36 @@ class Golden(unittest.TestCase):
             clocks(source, 2, 100)
         with self.assertRaisesRegex(ValueError, "video"):
             clocks(source, 3, 100)
+
+    def test_fetch_sends_user_agent(self):
+        payload = b"voice-corpus-asset"
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("User-Agent"))
+                if self.headers.get("User-Agent") != USER_AGENT:
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/manifest.json"
+            digest = hashlib.sha256(payload).hexdigest()
+            cached = fetch(self.temp / "http-cache", (url, digest))
+            self.assertEqual(cached.read_bytes(), payload)
+            self.assertEqual(seen, [USER_AGENT])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)

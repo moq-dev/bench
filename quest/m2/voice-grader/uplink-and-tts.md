@@ -59,7 +59,7 @@ Implementation steps:
     16 kHz for `sherpa-onnx` Parakeet TDT 0.6B v2 offline transcription so
     clean pass-through WER stays unperturbed.
   - Score normalized `wer`, exact `entity_accuracy_pct` over `corpus.json`
-    high-stakes digits/order numbers/names/semantic pivots,
+    high-stakes entities (numbers/dates, proper names, and semantic pivots),
     `intelligible_turn_pct` (turns meeting both WER and 100% high-stakes entity
     accuracy), and `end_of_turn_ms` (last spoken reference word to final
     aligned captured speech/token arrival on the monotonic clock).

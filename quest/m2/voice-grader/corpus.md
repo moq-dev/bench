@@ -3,7 +3,7 @@
 ## Goal
 
 Curate and publish a compact, deterministic real-human Voice AI audio corpus on
-`corpus.moq.dev` (caller prompts with high-stakes digits, order numbers, names,
+`corpus.moq.dev` (caller prompts with high-stakes numbers/dates, proper names,
 and semantic pivot phrases; natural downlink reply speech clips; timed barge-in
 utterances; and real Room Impulse Responses such as OpenSLR SLR28) and add
 SHA-256-pinned fetching and pilot-stamping in `grader/stamp.py` producing a
@@ -14,29 +14,47 @@ PCM16 WAVs + RIR WAVs).
 
 Decided 2026-12-18 (maintainer, `/quest-import` on
 [moq-dev/bench#8](https://github.com/moq-dev/bench/issues/8)): ✅ host compact
-real human speech (caller prompts with high-stakes digits/entities/semantic
-pivots + natural downlink reply clips) and real RIRs (e.g., OpenSLR SLR28) on
-`corpus.moq.dev` and SHA-256 pin them in `grader/stamp.py` (rejected: synthetic
-Piper TTS for caller speech; direct 330 MB–1.3 GB OpenSLR archive downloads).
+real human speech (caller prompts with high-stakes numbers/dates, proper names,
+and semantic pivots + natural downlink reply clips) and real RIRs (e.g., OpenSLR
+SLR28) on `corpus.moq.dev` and SHA-256 pin them in `grader/stamp.py` (rejected:
+synthetic Piper TTS for caller speech; direct 330 MB–1.3 GB OpenSLR archive
+downloads).
+
+Decided 2026-12-18 (maintainer, `/quest-run`, recorded in
+[moq-dev/bench#13](https://github.com/moq-dev/bench/pull/13#issuecomment-7850979207)):
+✅ agent curated open-licensed real-human speech from OpenSLR SLR60 (`LibriTTS
+test-clean`, CC-BY-4.0) and direct-peak-aligned real Room Impulse Responses from
+OpenSLR SLR28 (`REVERB 2014`, Apache-2.0) and uploaded the verified 11-asset
+`voice-epoch-1/` bundle to `https://corpus.moq.dev/voice-epoch-1/manifest.json`
+(SHA-256 `772116a0cb4c32f3ae9dcaf164f9d9eda8a9aea005aa3ecfa1b3f9daac2f2d8a`,
+4.6 MiB total; rejected: waiting for manual maintainer recording/upload). Note:
+`corpus.moq.dev` returns HTTP 403 to Python's default `Python-urllib`
+`User-Agent`, so `grader/stamp.py`'s `fetch()` sends `User-Agent: moq-bench/1`.
 
 Implementation steps:
 
 - **Voice AI fixture layout (`corpus.json` + 48 kHz mono PCM16 WAVs):**
-  - Pin each asset URL and SHA-256 digest in `grader/stamp.py` using the
-    existing `fetch()` verifier (reusing `~/.cache/moq-bench`, failing loud on
-    any hash mismatch or truncated WAV).
-  - Include:
-    - Multi-turn real-human caller prompts containing high-stakes entities
-      (digits, order numbers, proper names, and semantic pivot phrases such as
-      `"should I walk or drive to the car wash?"`) where losing 200–1500 ms
-      changes the meaning, with ground-truth normalized transcripts, entity
-      spans, and speech-activity windows in `corpus.json`.
-    - Natural downlink speech reply clips (~8 s spoken duration for
-      faster-than-real-time TTS burst delivery, e.g., generated in ~1.5 s with
-      90 ms TTFB) and timed caller barge-in interruption utterances with exact
-      onset offsets.
-    - 2–3 license-verified real room impulse responses curated from OpenSLR
-      SLR28 (resampled to 48 kHz mono PCM16, keeping the full corpus compact).
+  - Pin `https://corpus.moq.dev/voice-epoch-1/manifest.json` and each of its 11
+    asset URLs and SHA-256 digests in `grader/stamp.py` using the existing
+    `fetch()` verifier (reusing `~/.cache/moq-bench` and failing loud on any
+    hash mismatch or truncated WAV).
+  - Assets already published in `voice-epoch-1/manifest.json`:
+    - 4 multi-turn real-human caller prompts (`caller-turn-01`..`04.wav`)
+      containing high-stakes numbers/dates, proper names, and self-correction
+      semantic pivots (e.g., `caller-turn-01`: `"august fifteenth eighteen
+      eighty two ... three weeks before the pearl street station"`,
+      `caller-turn-02`: `"percy ... van ... wouldn't come back in three, no,
+      six weeks"`, `caller-turn-03`: `"thirty six hours, until the fourth of
+      february"`, `caller-turn-04`: `"saint paul's in fifteen nineteen and again
+      in fifteen twenty three"`), with ground-truth transcripts, entity lists,
+      and speech-activity windows.
+    - 2 natural ~8 s downlink speech reply clips (`downlink-reply-01`..`02.wav`)
+      for faster-than-real-time TTS burst delivery and 2 timed caller barge-in
+      utterances (`barge-in-01`..`02.wav`, `onset_ms: 1500`) from distinct
+      speakers.
+    - 3 measured real room impulse responses from OpenSLR SLR28
+      (`rir-small-room.wav`, `rir-medium-room.wav`, `rir-large-room.wav`,
+      48 kHz mono PCM16, direct peak aligned to 0.5 ms).
 - **Stamping CLI (`grader/stamp.py` / `grader/voice-stamp`):**
   - Keep `m0`'s existing `grader/stamp <output>` 720p30 + `CA01_01.wav`
     contract untouched.
@@ -49,10 +67,6 @@ Implementation steps:
   - Verify SHA-256 mismatch rejection, `corpus.json` schema validation, 48 kHz
     mono PCM16 format enforcement, and deterministic pilot-stamped output
     without hitting the network.
-
-## Waiting
-
-- Maintainer (action): record or license-curate the compact real-human caller prompts (high-stakes digits, order numbers, names, and semantic pivot phrases), natural downlink reply speech clips, timed barge-in utterances, and selected 48 kHz OpenSLR SLR28 RIR WAVs, and upload the immutable `voice-epoch-1/` bundle and `manifest.json` to Cloudflare R2 backing `corpus.moq.dev`. Agents cannot complete this alone because natural human voice recording/selection and authenticated R2 uploads to `corpus.moq.dev` require the maintainer. Check: `curl -sfI https://corpus.moq.dev/voice-epoch-1/manifest.json` returns HTTP 200 and every asset listed in `manifest.json` downloads with its recorded SHA-256 digest.
 
 ## Related
 
