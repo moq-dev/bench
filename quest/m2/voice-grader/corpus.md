@@ -29,17 +29,15 @@ OpenSLR SLR28 (`REVERB 2014`, Apache-2.0) and uploaded the verified 11-asset
 (SHA-256 `772116a0cb4c32f3ae9dcaf164f9d9eda8a9aea005aa3ecfa1b3f9daac2f2d8a`,
 4.6 MiB total; rejected: waiting for manual maintainer recording/upload). Note:
 `corpus.moq.dev` returns HTTP 403 to Python's default `Python-urllib`
-`User-Agent`, so `grader/stamp.py`'s `fetch()` sends an explicit `User-Agent`
-header (e.g. `moq-bench/1`) when fetching pinned assets.
+`User-Agent`, so `grader/stamp.py`'s `fetch()` sends `User-Agent: moq-bench/1`.
 
 Implementation steps:
 
 - **Voice AI fixture layout (`corpus.json` + 48 kHz mono PCM16 WAVs):**
   - Pin `https://corpus.moq.dev/voice-epoch-1/manifest.json` and each of its 11
     asset URLs and SHA-256 digests in `grader/stamp.py` using the existing
-    `fetch()` verifier (reusing `~/.cache/moq-bench`, sending an explicit
-    `User-Agent` header, and failing loud on any hash mismatch or truncated
-    WAV).
+    `fetch()` verifier (reusing `~/.cache/moq-bench` and failing loud on any
+    hash mismatch or truncated WAV).
   - Assets already published in `voice-epoch-1/manifest.json`:
     - 4 multi-turn real-human caller prompts (`caller-turn-01`..`04.wav`)
       containing high-stakes numbers/dates, proper names, and self-correction

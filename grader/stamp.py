@@ -23,6 +23,9 @@ SPEECH = (
 )
 
 
+USER_AGENT = "moq-bench/1"
+
+
 def fetch(cache: Path, asset: tuple[str, str]) -> Path:
     """Verify both downloads and cache hits before use."""
     url, digest = asset
@@ -31,7 +34,8 @@ def fetch(cache: Path, asset: tuple[str, str]) -> Path:
     with tempfile.TemporaryDirectory(dir=cache) as temp:
         source = path if path.exists() else Path(temp) / "download"
         if source != path:
-            with urllib.request.urlopen(url, timeout=60) as response, source.open("wb") as out:
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=60) as response, source.open("wb") as out:
                 shutil.copyfileobj(response, out)
         with source.open("rb") as file:
             if hashlib.file_digest(file, "sha256").hexdigest() != digest:
