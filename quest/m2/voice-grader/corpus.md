@@ -71,4 +71,3 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#8](https://github.com/moq-dev/bench/issues/8) - parent Voice AI corpus and grader issue
-- [Voice AI uplink ASR, TTS-burst, and IP-rebind grader](/quest/m2/voice-grader/uplink-and-tts.md) - consumes the stamped `corpus.json` fixture directory contract
