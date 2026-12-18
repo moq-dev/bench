@@ -62,10 +62,6 @@ Implementation steps:
     false barge-in rate) vs ideal echo-cancelled capture (high ERLE dB, 0%
     false barge-in, low double-talk WER).
 
-## Required
-
-- [Voice AI uplink ASR, TTS-burst, and IP-rebind grader](/quest/m2/voice-grader/uplink-and-tts.md) - `voice-epoch-1` schema, pinned `sherpa-onnx` Parakeet TDT 0.6B v2 oracle, and playable clip renderer
-
 ## Related
 
 - [moq-dev/bench#8](https://github.com/moq-dev/bench/issues/8) - parent Voice AI corpus and grader issue
