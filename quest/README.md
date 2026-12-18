@@ -3,9 +3,9 @@
 ## Goal
 
 Organize `moq-dev/bench` work into ordered milestones so the black-box media
-stamper/grader, dual 1:1 `moq-shaper` orchestrator, MoQ & WebRTC adapters, and
-public `bench.moq.dev` index can be built and verified in parallel without
-weakening benchmark integrity.
+stamper/grader, dual 1:1 `moq-shaper` orchestrator, MoQ & WebRTC adapters,
+public `bench.moq.dev` index, and Voice AI shootout (`bench.moq.dev/voice`) can
+be built and verified in parallel without weakening benchmark integrity.
 
 ## Plan
 
@@ -13,3 +13,6 @@ weakening benchmark integrity.
   anti-tamper dual 1:1 orchestrator, and all v1 MoQ and WebRTC adapters.
 - [m1](/quest/m1/README.md): public interactive index site (`bench.moq.dev`),
   R2 artifact publishing, and monthly `azure-x64` scheduled runs.
+- [m2](/quest/m2/README.md): Voice AI black-box corpus & offline ASR/TTS/AEC
+  graders, self-contained contender harness staged across `moq` `0.22.x`/`0.23`/
+  `0.24` epochs, and the `bench.moq.dev/voice` shootout view.
