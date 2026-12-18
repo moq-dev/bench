@@ -19,24 +19,36 @@ pivots + natural downlink reply clips) and real RIRs (e.g., OpenSLR SLR28) on
 `corpus.moq.dev` and SHA-256 pin them in `grader/stamp.py` (rejected: synthetic
 Piper TTS for caller speech; direct 330 MB–1.3 GB OpenSLR archive downloads).
 
+Decided 2026-12-18 (maintainer, `/quest-run`): ✅ agent curated and uploaded the
+real-human OpenSLR SLR60 (`LibriTTS test-clean`, CC-BY-4.0) speech clips and
+direct-peak-aligned OpenSLR SLR28 (`REVERB 2014`, Apache-2.0) real RIRs to
+`https://corpus.moq.dev/voice-epoch-1/manifest.json` (SHA-256
+`772116a0cb4c32f3ae9dcaf164f9d9eda8a9aea005aa3ecfa1b3f9daac2f2d8a`, 11 verified
+48 kHz mono PCM16 WAV assets). Note: `corpus.moq.dev` returns HTTP 403 to
+Python's default `Python-urllib` `User-Agent`, so `grader/stamp.py`'s `fetch()`
+must send an explicit `User-Agent` header (e.g. `moq-bench/1`) when fetching
+pinned assets.
+
 Implementation steps:
 
 - **Voice AI fixture layout (`corpus.json` + 48 kHz mono PCM16 WAVs):**
-  - Pin each asset URL and SHA-256 digest in `grader/stamp.py` using the
-    existing `fetch()` verifier (reusing `~/.cache/moq-bench`, failing loud on
-    any hash mismatch or truncated WAV).
-  - Include:
-    - Multi-turn real-human caller prompts containing high-stakes entities
-      (digits, order numbers, proper names, and semantic pivot phrases such as
-      `"should I walk or drive to the car wash?"`) where losing 200–1500 ms
-      changes the meaning, with ground-truth normalized transcripts, entity
-      spans, and speech-activity windows in `corpus.json`.
-    - Natural downlink speech reply clips (~8 s spoken duration for
-      faster-than-real-time TTS burst delivery, e.g., generated in ~1.5 s with
-      90 ms TTFB) and timed caller barge-in interruption utterances with exact
-      onset offsets.
-    - 2–3 license-verified real room impulse responses curated from OpenSLR
-      SLR28 (resampled to 48 kHz mono PCM16, keeping the full corpus compact).
+  - Pin `https://corpus.moq.dev/voice-epoch-1/manifest.json` and each of its 11
+    asset URLs and SHA-256 digests in `grader/stamp.py` using the existing
+    `fetch()` verifier (reusing `~/.cache/moq-bench`, sending an explicit
+    `User-Agent` header, and failing loud on any hash mismatch or truncated
+    WAV).
+  - Assets already published in `voice-epoch-1/manifest.json`:
+    - 4 multi-turn real-human caller prompts (`caller-turn-01`..`04.wav`)
+      containing high-stakes digits, dates, proper names, and self-correction
+      semantic pivots, with ground-truth transcripts, entity lists, and
+      speech-activity windows.
+    - 2 natural ~8 s downlink speech reply clips (`downlink-reply-01`..`02.wav`)
+      for faster-than-real-time TTS burst delivery and 2 timed caller barge-in
+      utterances (`barge-in-01`..`02.wav`, `onset_ms: 1500`) from distinct
+      speakers.
+    - 3 measured real room impulse responses from OpenSLR SLR28
+      (`rir-small-room.wav`, `rir-medium-room.wav`, `rir-large-room.wav`,
+      48 kHz mono PCM16, direct peak aligned to 0.5 ms).
 - **Stamping CLI (`grader/stamp.py` / `grader/voice-stamp`):**
   - Keep `m0`'s existing `grader/stamp <output>` 720p30 + `CA01_01.wav`
     contract untouched.
@@ -49,10 +61,6 @@ Implementation steps:
   - Verify SHA-256 mismatch rejection, `corpus.json` schema validation, 48 kHz
     mono PCM16 format enforcement, and deterministic pilot-stamped output
     without hitting the network.
-
-## Waiting
-
-- Maintainer (action): record or license-curate the compact real-human caller prompts (high-stakes digits, order numbers, names, and semantic pivot phrases), natural downlink reply speech clips, timed barge-in utterances, and selected 48 kHz OpenSLR SLR28 RIR WAVs, and upload the immutable `voice-epoch-1/` bundle and `manifest.json` to Cloudflare R2 backing `corpus.moq.dev`. Agents cannot complete this alone because natural human voice recording/selection and authenticated R2 uploads to `corpus.moq.dev` require the maintainer. Check: `curl -sfI https://corpus.moq.dev/voice-epoch-1/manifest.json` returns HTTP 200 and every asset listed in `manifest.json` downloads with its recorded SHA-256 digest.
 
 ## Related
 
