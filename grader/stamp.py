@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -44,6 +45,14 @@ VOICE_ASSETS = (
     ("rir-large-room", "https://corpus.moq.dev/voice-epoch-1/rir-large-room.wav", "ff4d9eeabeba0c260a8f51d6c3f729d804eee9cae8abb6ed338a7072fc2abcaf"),
 )
 VOICE_PILOT_AMPLITUDE = 400
+VOICE_ROLES = {
+    **{f"caller-turn-{i:02d}": ("caller_prompt", f"caller-turn-{i:02d}.wav") for i in range(1, 5)},
+    **{f"downlink-reply-{i:02d}": ("downlink_reply", f"downlink-reply-{i:02d}.wav") for i in range(1, 3)},
+    **{f"barge-in-{i:02d}": ("barge_in", f"barge-in-{i:02d}.wav") for i in range(1, 3)},
+    "rir-small-room": ("rir", "rir-small-room.wav"),
+    "rir-medium-room": ("rir", "rir-medium-room.wav"),
+    "rir-large-room": ("rir", "rir-large-room.wav"),
+}
 
 
 def validate_voice_manifest(manifest: dict) -> None:
@@ -56,15 +65,21 @@ def validate_voice_manifest(manifest: dict) -> None:
     if not isinstance(assets, list) or len(assets) != len(VOICE_ASSETS):
         raise ValueError("voice corpus must contain exactly 11 assets")
     expected = {item[0]: item[1:] for item in VOICE_ASSETS}
+    seen = set()
     for asset in assets:
         if not isinstance(asset, dict) or asset.get("id") not in expected:
             raise ValueError("unexpected voice corpus asset")
+        if asset["id"] in seen or (asset.get("role"), asset.get("path")) != VOICE_ROLES[asset["id"]]:
+            raise ValueError(f"invalid or duplicate voice corpus asset {asset.get('id')}")
+        seen.add(asset["id"])
         url, digest = expected[asset["id"]]
         if (asset.get("url"), asset.get("sha256")) != (url, digest):
             raise ValueError(f"unpinned voice corpus asset {asset.get('id')}")
         for key, expected_value in (("sample_rate_hz", RATE), ("channels", 1), ("sample_format", "pcm_s16le")):
             if key in asset and asset[key] != expected_value:
                 raise ValueError(f"invalid {key} for {asset['id']}")
+    if seen != set(expected):
+        raise ValueError("voice corpus asset set is incomplete")
 
 
 def pilot(samples: int) -> np.ndarray:
@@ -75,22 +90,27 @@ def pilot(samples: int) -> np.ndarray:
 def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
     """Write pilot-stamped speech and untouched room responses."""
     validate_voice_manifest(manifest)
-    output.mkdir(parents=True, exist_ok=True)
-    written = []
-    for asset in manifest["assets"]:
-        source = files[asset["id"]]
-        samples = read_wav(source)
-        if asset["role"] in {"caller_prompt", "downlink_reply", "barge_in"}:
-            samples = np.clip(samples.astype(np.int32) + pilot(len(samples)), -32768, 32767).astype("<i2")
-        name = asset["path"]
-        write_wav(output / name, samples)
-        stamped = dict(asset)
-        stamped["stamped_path"] = name
-        written.append(stamped)
-    corpus = dict(manifest)
-    corpus["pilot_chip_rate_hz"] = 6000
-    corpus["assets"] = written
-    (output / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
+    if output.exists():
+        raise FileExistsError(f"voice fixture already exists: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as temp:
+        staged = Path(temp)
+        written = []
+        for asset in manifest["assets"]:
+            source = files[asset["id"]]
+            samples = read_wav(source)
+            if asset["role"] in {"caller_prompt", "downlink_reply", "barge_in"}:
+                samples = np.clip(samples.astype(np.int32) + pilot(len(samples)), -32768, 32767).astype("<i2")
+            name = asset["path"]
+            write_wav(staged / name, samples)
+            stamped = dict(asset)
+            stamped["stamped_path"] = name
+            written.append(stamped)
+        corpus = dict(manifest)
+        corpus["pilot_chip_rate_hz"] = 6000
+        corpus["assets"] = written
+        (staged / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
+        os.replace(staged, output)
 
 
 def stamp_voice_from_cache(cache: Path, output: Path) -> None:
