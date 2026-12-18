@@ -17,7 +17,8 @@ IP-rebind migration, and cold connect sweeps with runtime-observed
   binaries (or a thin benchmark WAV driver around `rs/moq-watch`'s
   `Config::lookahead` with zero bespoke rate control or custom media hacks).
 - Implement both Direct (zero relay hop over QUIC) and Relay (`moq` →
-  `moq-relay` → `moq`) routed through `moq-shaper` on isolated loopback.
+  `moq-relay` → `moq`) routed through `moq-shaper` at the orchestrator's
+  `--impairment-endpoint` over the dedicated two-netns media-only `veth`.
 - Configure bounded `lookahead` playout for downlink faster-than-real-time TTS
   bursts and pass the scenario's `max_latency` budget for uplink burst/Pareto
   runs.
@@ -28,6 +29,10 @@ IP-rebind migration, and cold connect sweeps with runtime-observed
   sent/received).
 - Verify Voice AI Clean baseline gate + impaired profiles pass `moq-shaper`
   anti-bypass verification.
+
+## Hosts
+
+- linux - `runner/voice/` routes UDP verification through the orchestrator's two-netns media-only `veth` harness
 
 ## Waiting
 

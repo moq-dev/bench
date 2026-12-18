@@ -17,7 +17,8 @@ AEC measurement, emitting runtime-observed `adapter.json`.
 - Implement both Direct (browser caller ↔ local MoQ server endpoint, tagged
   `topology: "direct-browser-server"`) and Relay (`@moq/publish` → `moq-relay`
   → `@moq/watch`) over WebTransport with WebSocket fallback disabled/voided so
-  all impaired packets traverse `moq-shaper` on isolated loopback.
+  all impaired packets traverse `moq-shaper` at the orchestrator's
+  `--impairment-endpoint` over the dedicated two-netns media-only `veth`.
 - Drive uplink caller Opus utterances with the profile's `max_latency` setting
   for the bounded Pareto sweep, and publish downlink TTS replies faster than
   real time into `@moq/watch` with bounded `lookahead` playout so buffered
@@ -33,6 +34,10 @@ AEC measurement, emitting runtime-observed `adapter.json`.
   and layer diagnostics.
 - Verify Voice AI Clean baseline gate + burst/Pareto, TTS-burst, IP-rebind,
   cold connect, and baseline RIR-AEC runs pass `moq-shaper` anti-bypass checks.
+
+## Hosts
+
+- linux - `runner/voice/` routes UDP verification through the orchestrator's two-netns media-only `veth` harness
 
 ## Required
 
