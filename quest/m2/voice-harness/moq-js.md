@@ -22,9 +22,11 @@ AEC measurement, emitting runtime-observed `adapter.json`.
   for the bounded Pareto sweep, and publish downlink TTS replies faster than
   real time into `@moq/watch` with bounded `lookahead` playout so buffered
   audio plays smoothly across 500 ms–2 s mid-reply blackouts.
-- Wire the baseline browser synthetic-RIR double-talk AEC scenario using raw
-  browser capture (`aec_mode: "browser-baseline"` in `adapter.json`) so
-  `voice-epoch-1` transparently records MoQ's pre-Wasm-AEC baseline before
+- Wire the baseline browser synthetic-RIR double-talk AEC scenario using the
+  live render-tap → RIR + fixed acoustic delay → virtual mic loop (capturing
+  actual rendered far-end audio for `grader/voice/rir.py` ERLE scoring and
+  recording `aec_mode: "browser-baseline"` in `adapter.json`) so
+  `voice-epoch-1` transparently measures MoQ's pre-Wasm-AEC baseline before
   `voice-epoch-3` adds Sonora AEC3.
 - Populate `adapter.json` from live WebTransport session, catalog, `moq` git
   SHA, negotiated Opus track, `lookahead_ms` / `max_latency_ms`, `aec_mode`,

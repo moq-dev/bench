@@ -20,10 +20,12 @@ Implementation steps:
 - Bump the `moq` flake input once `quest/0.24/browser-wasm-aec.md` (gated on
   [kixel-ai/rust2#2021](https://github.com/kixel-ai/rust2/issues/2021)) lands
   on `moq-dev/moq` `main`.
-- Create `profiles/voice-epoch-3/` extending `voice-epoch-2` and add the MoQ JS
-  Sonora AEC3 contender row enabling `@moq/publish` `"builtin"` AEC wired to
-  `@moq/watch` `Emitter`'s far-end render tap while preserving the raw browser
-  baseline row for transparent before/after comparison.
+- Create `profiles/voice-epoch-3/` extending `voice-epoch-2` (bumping integer
+  `epoch` to `3`, `suite: "voice"`) and add the MoQ JS Sonora AEC3 contender
+  row enabling `@moq/publish` `"builtin"` AEC wired to `@moq/watch` `Emitter`'s
+  far-end render tap while driving the same live render-tap → RIR + fixed
+  acoustic delay → virtual mic loop and preserving the raw browser baseline row
+  for transparent before/after comparison.
 - Populate runtime `aec_mode` (`"builtin"`, `"browser-baseline"`, or
   `"webrtc-aec3"`) and live `aec::Stats` (ERLE, delay estimate) in
   `adapter.json`.

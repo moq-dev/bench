@@ -36,16 +36,20 @@ Implementation steps:
     by URL + SHA-256 in `grader/voice/` (cached under `~/.cache/moq-bench`,
     verified before load, zero API keys, deterministic greedy decoding with
     fixed thread settings).
-- **`voice-epoch-1` schema (`schema_version: 1`, `epoch: "voice-epoch-1"`):**
+- **`voice-epoch-1` schema (`schema_version: 1`, `suite: "voice"`, `epoch: 1`):**
+  - Match `grader/report.py`'s integer `epoch` convention (`epoch: 1` for
+    `voice-epoch-1`, `2` for `voice-epoch-2`, `3` for `voice-epoch-3`) paired
+    with `suite: "voice"`.
   - Define atomic output directory emission (`report.json`, `transcript.json`,
     `voice-timeline.jsonl`, `conversation.wav`, `comparison.mp4`) following
     `grader/grade.py`'s temp-directory rename pattern.
   - Pair every conditional score (`wer`, `entity_accuracy_pct`, `visqol_mos`)
     with its coverage and interruption metrics (`speech_coverage_pct`,
     `audio_coverage_pct`, `silence_pct`, `underruns`).
-  - Keep wire-byte attribution (`post_interrupt_wire_bytes`) as an optional
-    metadata input supplied by the orchestrator boundary rather than measured
-    from audio waveforms.
+  - Keep wire-byte attribution (`post_interrupt_wire_bytes`) at the
+    orchestrator boundary: `grader/voice/` reads the orchestrator's cumulative
+    byte-counter time series (`wire_bytes_series.jsonl`) when present and
+    leaves the field `null` on non-barge-in scenarios.
 - **Uplink prompt integrity & IP-rebind word-loss scorer:**
   - Reuse `grader/audio.py`'s `locate()` pilot cross-correlation on 48 kHz mono
     PCM captures to align received speech intervals and compute

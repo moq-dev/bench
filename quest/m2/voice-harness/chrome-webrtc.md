@@ -35,8 +35,10 @@ Implementation steps:
     exercises real WebRTC tuple-pinning / ICE behavior honestly.
   - Exercise Voice AI Clean baseline, uplink burst/blackout sweeps, downlink
     TTS bursts, mid-utterance IP-rebind, cold connect (`20/80/200 ms` RTT ICE +
-    DTLS setup), and synthetic-RIR double-talk AEC (capturing stock `libwebrtc`
-    AEC3 transparently).
+    DTLS setup), and synthetic-RIR double-talk AEC via the live render-tap →
+    RIR + fixed acoustic delay → virtual mic loop (capturing actual rendered
+    far-end audio for `grader/voice/rir.py` ERLE scoring against stock
+    `libwebrtc` AEC3).
 - **Runtime manifest & verification:**
   - Populate `adapter.json` from live `RTCPeerConnection.getStats()` and
     negotiated SDP (selected candidate pair, Chromium version, Opus params,

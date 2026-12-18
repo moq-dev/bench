@@ -4,21 +4,22 @@
 
 Add the `0.23` declarative `moq-hang-05` rendition `start`/`end` barge-in rows
 using `rs/moq-agent` and `@moq/agent` alongside equivalent interruption flows
-across all WebRTC and WebSocket contenders, wire orchestrator-boundary
-post-interrupt wire-byte snapshots into the barge-in grader, and bump the Voice
-AI benchmark epoch to `voice-epoch-2` (`profiles/voice-epoch-2/`).
+across all WebRTC and WebSocket contenders, connect them to `orchestrator.md`'s
+interface byte-counter time-series recorder for post-interrupt wire-byte
+scoring, and bump the Voice AI benchmark epoch to `epoch: 2`
+(`profiles/voice-epoch-2/`).
 
 ## Plan
 
 Decided 2026-12-18 (maintainer, `/quest-import` on
 [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9)):
 
-- ✅ Epoch phasing: bump to `voice-epoch-2` for `0.23` barge-in without
-  retroactively altering `voice-epoch-1` profiles or published bundles.
-- ✅ Post-interrupt wire-byte measurement: sample socket/interface byte
-  counters at barge-in onset and speaker-silence in the orchestrator, working
-  uniformly across `moq-shaper` and Linux `netem`/netns with zero new upstream
-  `moq-dev/moq` trace blocker (rejected: upstream `moq-shaper` trace extension;
+- ✅ Epoch phasing: bump to `voice-epoch-2` (`epoch: 2`) for `0.23` barge-in
+  without retroactively altering `voice-epoch-1` profiles or published bundles.
+- ✅ Post-interrupt wire-byte measurement: reuse `orchestrator.md`'s dedicated
+  `veth` monotonic-clock byte-counter time series (`wire_bytes_series.jsonl`)
+  evaluated offline by `grader/voice/` at `barge_in_stop_ms` (zero new upstream
+  `moq-dev/moq` trace blocker; rejected: upstream `moq-shaper` trace extension;
   drop wire bytes).
 
 Implementation steps:
@@ -27,17 +28,17 @@ Implementation steps:
   `quest/0.23/agent/` land on `moq-dev/moq` `main`.
 - Create `profiles/voice-epoch-2/` carrying forward `voice-epoch-1` profiles
   plus timed mid-reply barge-in scenarios (caller speech onset mid-TTS burst
-  under clean and impaired/high-RTT links) and bump `epoch` to
-  `"voice-epoch-2"`.
+  under clean and impaired/high-RTT links) and bump `epoch` to `2`
+  (`suite: "voice"`).
 - Add `rs/moq-agent` and `@moq/agent` barge-in rows using declarative
   `moq-hang-05` rendition `start`/`end` truncation, alongside each WebRTC
   (Chrome Default & Tuned, LiveKit SFU, Go Pion) and WebSocket (`ws-opus`,
   `ws-pcm16`) stack's own natural interruption path (exposing TCP send-buffer
   drain vs QUIC/MoQ immediate truncation honestly).
-- Wire orchestrator byte-counter snapshots (`moq-shaper` stats and Linux
-  `ip -s link`) at `barge_in_onset_ms` and `barge_in_stop_ms` into
-  `grader/voice/`'s barge-in scorer to publish `barge_in_stop_ms`,
-  `barge_in_post_stop_leak_ms`, and `post_interrupt_wire_bytes`.
+- Pass each barge-in run's `wire_bytes_series.jsonl` (recorded by
+  `orchestrator.md`) and `barge_in_onset_ms` into `grader/voice/`'s barge-in
+  scorer to publish `barge_in_stop_ms`, `barge_in_post_stop_leak_ms`,
+  `post_interrupt_wire_bytes`, and `post_interrupt_tail_wire_bytes`.
 - Verify a full `voice-epoch-2` smoke sweep passes Clean gates, anti-bypass
   checks, and all-or-nothing bundle packaging.
 

@@ -17,7 +17,10 @@ runtime-observed `adapter.json`.
     `moq-shaper` on isolated loopback) ↔ controlled local agent endpoint (no
     Pipecat, no LiveKit Cloud).
   - Exercise Voice AI Clean baseline, uplink bursts, downlink TTS burst,
-    mid-utterance UDP IP-rebind, cold connect, and browser synthetic-RIR AEC.
+    mid-utterance UDP IP-rebind, cold connect, and browser synthetic-RIR AEC
+    via the live render-tap → RIR + fixed acoustic delay → virtual mic loop
+    (capturing actual rendered far-end audio for `grader/voice/rir.py` ERLE
+    scoring).
   - Populate `adapter.json` from live Chromium `getStats()` + pinned
     `livekit-server` version (selected candidate pair hitting `moq-shaper`,
     negotiated Opus, bytes sent/received).

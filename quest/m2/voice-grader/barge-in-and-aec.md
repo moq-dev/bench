@@ -19,7 +19,7 @@ post-interrupt wire-byte attribution at the orchestrator boundary while
 
 Implementation steps:
 
-- **Barge-in speaker-silence stop latency scorer:**
+- **Barge-in speaker-silence stop latency & post-interrupt wire-byte scorer:**
   - Consume `barge_in_onset_ms` (caller barge-in speech onset on the shared
     monotonic clock) and captured downlink speaker PCM + `timestamps.json`.
   - Measure `barge_in_stop_ms`: elapsed time from acoustic barge-in onset until
@@ -27,14 +27,24 @@ Implementation steps:
     (reusing `grader/audio.py`'s 10 ms RMS windowing and requiring sustained
     silence).
   - Record `barge_in_post_stop_leak_ms` (any residual speech energy after
-    initial silence) and attach orchestrator-supplied
-    `post_interrupt_wire_bytes` when provided in run metadata (`null` when the
-    scenario is not a barge-in run).
-- **Synthetic-RIR double-talk AEC helper & scorer (`grader/voice/rir.py`):**
-  - Provide a deterministic convolution utility that convolves far-end speaker
-    audio through a pinned real RIR from `corpus.json` plus fixed
-    speaker-to-mic acoustic delay and mixes it with near-end caller speech at
-    calibrated Echo-to-Near-End Ratio (ENR) for virtual-mic playback.
+    initial silence). When the orchestrator supplies a monotonic-clock
+    cumulative per-direction byte time series (`wire_bytes_series.jsonl`),
+    interpolate the downlink wire-byte delta between `barge_in_onset_ms` and
+    the grader's computed `barge_in_stop_ms` as `post_interrupt_wire_bytes`
+    (plus `post_interrupt_tail_wire_bytes` from `barge_in_onset_ms` to end of
+    downlink drain), leaving both `null` on non-barge-in runs.
+- **Synthetic-RIR double-talk AEC loop contract & scorer (`grader/voice/rir.py`):**
+  - Require every browser AEC adapter to run a **live render-tap echo loop**:
+    convolve the contender's actual rendered far-end speaker audio in real time
+    through a pinned real RIR from `corpus.json` plus a fixed speaker-to-mic
+    acoustic delay, mix with near-end caller speech at calibrated
+    Echo-to-Near-End Ratio (ENR), and feed that into the virtual microphone
+    while recording the actual rendered far-end PCM. Never pre-mix offline
+    reference audio into the mic file (fixed offline offsets ignore transport
+    and jitter-buffer latency, starving AEC3 of its matching render reference).
+  - Provide the shared deterministic RIR convolution kernel and offline scorer
+    in `grader/voice/rir.py`, computing `echo_in_power` from the contender's
+    actual captured far-end render signal convolved with the RIR.
   - Score **ERLE (dB)** during far-end-only segments
     (`10 * log10(echo_in_power / residual_echo_out_power)`), **false barge-in
     rate** (fraction of far-end-only windows where residual echo exceeds the
