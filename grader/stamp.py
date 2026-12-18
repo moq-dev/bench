@@ -2,6 +2,8 @@
 
 import argparse
 import hashlib
+import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +26,104 @@ SPEECH = (
 
 
 USER_AGENT = "moq-bench/1"
+
+VOICE_MANIFEST = (
+    "https://corpus.moq.dev/voice-epoch-1/manifest.json",
+    "772116a0cb4c32f3ae9dcaf164f9d9eda8a9aea005aa3ecfa1b3f9daac2f2d8a",
+)
+VOICE_ASSETS = (
+    ("caller-turn-01", "https://corpus.moq.dev/voice-epoch-1/caller-turn-01.wav", "81a412e45fc5584711a807c041d85bf3beb42e933899c7271454eeb227627eba"),
+    ("caller-turn-02", "https://corpus.moq.dev/voice-epoch-1/caller-turn-02.wav", "c20cf66840a283095f7992c0048163eef1c39b5940bb00c747f7d0f1c2ff4444"),
+    ("caller-turn-03", "https://corpus.moq.dev/voice-epoch-1/caller-turn-03.wav", "1b39a962c432fad856ae62bb58b49dd00f87fd52e2699266b2f64726d7d15cbf"),
+    ("caller-turn-04", "https://corpus.moq.dev/voice-epoch-1/caller-turn-04.wav", "8ac60a02b5d15f0e859c381559682575d89392906c1f81c1d1969aba4b2a5a1c"),
+    ("downlink-reply-01", "https://corpus.moq.dev/voice-epoch-1/downlink-reply-01.wav", "4b6fd85831434c082d10a8dacdefb4fb27daab2734830b8c045fc5aee0f5f11e"),
+    ("downlink-reply-02", "https://corpus.moq.dev/voice-epoch-1/downlink-reply-02.wav", "5aa6b84d54fca463390bbb492d65e8213358d48fb888c3c4ac06f62680fff59d"),
+    ("barge-in-01", "https://corpus.moq.dev/voice-epoch-1/barge-in-01.wav", "e68d02bcdecaf87c559586dccf38421fdc6b576597b9971a4843e620ef84fdce"),
+    ("barge-in-02", "https://corpus.moq.dev/voice-epoch-1/barge-in-02.wav", "dc699e27ec4d81e6cd70a3caabeb5fc6fbb121e4724bf0d985c980288da7c812"),
+    ("rir-small-room", "https://corpus.moq.dev/voice-epoch-1/rir-small-room.wav", "1b36f04b9ea7ffb1f7c59fb12d7659eeea72ffd8daf9aff1a3bddc35e4d7fc5b"),
+    ("rir-medium-room", "https://corpus.moq.dev/voice-epoch-1/rir-medium-room.wav", "4baf5c76b2f35439fb23475f463a85166287bd001ba286ecb8c08b3c9122fde1"),
+    ("rir-large-room", "https://corpus.moq.dev/voice-epoch-1/rir-large-room.wav", "ff4d9eeabeba0c260a8f51d6c3f729d804eee9cae8abb6ed338a7072fc2abcaf"),
+)
+VOICE_PILOT_AMPLITUDE = 400
+VOICE_ROLES = {
+    **{f"caller-turn-{i:02d}": ("caller_prompt", f"caller-turn-{i:02d}.wav") for i in range(1, 5)},
+    **{f"downlink-reply-{i:02d}": ("downlink_reply", f"downlink-reply-{i:02d}.wav") for i in range(1, 3)},
+    **{f"barge-in-{i:02d}": ("barge_in", f"barge-in-{i:02d}.wav") for i in range(1, 3)},
+    "rir-small-room": ("rir", "rir-small-room.wav"),
+    "rir-medium-room": ("rir", "rir-medium-room.wav"),
+    "rir-large-room": ("rir", "rir-large-room.wav"),
+}
+
+
+def validate_voice_manifest(manifest: dict) -> None:
+    """Reject a manifest that cannot produce the immutable voice fixture."""
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        raise ValueError("unsupported voice corpus manifest schema")
+    if (manifest.get("suite"), manifest.get("version"), manifest.get("epoch"), manifest.get("sample_rate_hz"), manifest.get("channels"), manifest.get("sample_format")) != ("voice", "voice-epoch-1", 1, RATE, 1, "pcm_s16le"):
+        raise ValueError("invalid voice corpus format or epoch")
+    assets = manifest.get("assets")
+    if not isinstance(assets, list) or len(assets) != len(VOICE_ASSETS):
+        raise ValueError("voice corpus must contain exactly 11 assets")
+    expected = {item[0]: item[1:] for item in VOICE_ASSETS}
+    seen = set()
+    for asset in assets:
+        if not isinstance(asset, dict) or asset.get("id") not in expected:
+            raise ValueError("unexpected voice corpus asset")
+        if asset["id"] in seen or (asset.get("role"), asset.get("path")) != VOICE_ROLES[asset["id"]]:
+            raise ValueError(f"invalid or duplicate voice corpus asset {asset.get('id')}")
+        seen.add(asset["id"])
+        url, digest = expected[asset["id"]]
+        if (asset.get("url"), asset.get("sha256")) != (url, digest):
+            raise ValueError(f"unpinned voice corpus asset {asset.get('id')}")
+        for key, expected_value in (("sample_rate_hz", RATE), ("channels", 1), ("sample_format", "pcm_s16le")):
+            if key in asset and asset[key] != expected_value:
+                raise ValueError(f"invalid {key} for {asset['id']}")
+    if seen != set(expected):
+        raise ValueError("voice corpus asset set is incomplete")
+
+
+def pilot(samples: int) -> np.ndarray:
+    """Return the deterministic 6 kchip/s pilot sequence."""
+    return np.random.default_rng(1).choice([-VOICE_PILOT_AMPLITUDE, VOICE_PILOT_AMPLITUDE], (samples + 7) // 8).repeat(8)[:samples]
+
+
+def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
+    """Write pilot-stamped speech and untouched room responses."""
+    validate_voice_manifest(manifest)
+    if output.exists():
+        raise FileExistsError(f"voice fixture already exists: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as temp:
+        staged = Path(temp)
+        written = []
+        for asset in manifest["assets"]:
+            source = files[asset["id"]]
+            samples = read_wav(source)
+            if asset["role"] in {"caller_prompt", "downlink_reply", "barge_in"}:
+                samples = np.clip(samples.astype(np.int32) + pilot(len(samples)), -32768, 32767).astype("<i2")
+            name = asset["path"]
+            write_wav(staged / name, samples)
+            stamped = dict(asset)
+            stamped["stamped_path"] = name
+            written.append(stamped)
+        corpus = dict(manifest)
+        corpus["pilot_chip_rate_hz"] = 6000
+        corpus["assets"] = written
+        (staged / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
+        os.chmod(staged, 0o755)
+        os.replace(staged, output)
+
+
+def stamp_voice_from_cache(cache: Path, output: Path) -> None:
+    """Fetch, verify, and stamp the pinned live voice corpus."""
+    manifest_path = fetch(cache, VOICE_MANIFEST)
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError("invalid voice corpus manifest JSON") from error
+    validate_voice_manifest(manifest)
+    files = {asset_id: fetch(cache, (url, digest)) for asset_id, url, digest in VOICE_ASSETS}
+    stamp_voice(manifest, files, output)
 
 
 def fetch(cache: Path, asset: tuple[str, str]) -> Path:
@@ -69,7 +169,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/moq-bench")
+    parser.add_argument("--voice", action="store_true", help="stamp the voice-epoch-1 corpus")
     args = parser.parse_args()
+    if args.voice:
+        stamp_voice_from_cache(args.cache, args.output)
+        return
     with tempfile.TemporaryDirectory() as temp:
         raw = Path(temp) / "source.y4m"
         subprocess.run(
