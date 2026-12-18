@@ -50,7 +50,7 @@ def validate_voice_manifest(manifest: dict) -> None:
     """Reject a manifest that cannot produce the immutable voice fixture."""
     if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
         raise ValueError("unsupported voice corpus manifest schema")
-    if (manifest.get("version"), manifest.get("epoch"), manifest.get("sample_rate_hz"), manifest.get("channels"), manifest.get("sample_format")) != ("voice-epoch-1", 1, RATE, 1, "pcm_s16le"):
+    if (manifest.get("suite"), manifest.get("version"), manifest.get("epoch"), manifest.get("sample_rate_hz"), manifest.get("channels"), manifest.get("sample_format")) != ("voice", "voice-epoch-1", 1, RATE, 1, "pcm_s16le"):
         raise ValueError("invalid voice corpus format or epoch")
     assets = manifest.get("assets")
     if not isinstance(assets, list) or len(assets) != len(VOICE_ASSETS):

@@ -18,6 +18,7 @@ class VoiceCorpus(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.manifest = {
             "schema_version": 1,
+            "suite": "voice",
             "version": "voice-epoch-1",
             "epoch": 1,
             "sample_rate_hz": 48000,
