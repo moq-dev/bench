@@ -110,6 +110,7 @@ def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
         corpus["pilot_chip_rate_hz"] = 6000
         corpus["assets"] = written
         (staged / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
+        os.chmod(staged, 0o755)
         os.replace(staged, output)
 
 
