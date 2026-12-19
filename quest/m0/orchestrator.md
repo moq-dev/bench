@@ -45,7 +45,8 @@ Implementation steps:
     per-process CPU/RSS throughout each run; void runs on host CPU saturation.
   - Run 3 fixed deterministic seeds per `(adapter, scenario)` cell and aggregate
     median + IQR/range.
-  - Run `moq-shaper --report <file>` and verify `moq-shaper` exited 0 AND the
+  - Run `moq-shaper --report <file>` and verify `moq-shaper` exited 0 (its
+    built-in exit `verify` of forwarding and profile phases passed) AND the
     impaired direction's `up.bytes`/`down.bytes` in the report is `>= 50%` of
     measured encoded media bytes in that direction (voiding any run where ICE
     or a TCP fallback bypassed the shaper).
