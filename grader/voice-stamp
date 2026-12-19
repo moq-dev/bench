@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -eu
+export PYTHONPATH="$(dirname "$0")/.."
+exec python3 -m grader.stamp --voice "$@"
