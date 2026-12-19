@@ -21,4 +21,4 @@ Never game, weaken, or silently alter benchmarks to make any transport (includin
 - Run `just check` (PR tier) and `just ci` (gate tier) before pushing.
 
 Quests: before any work, run `quest context` and follow it, unless this session already holds its rules.
-Change skills upstream in kixel-ai/quest and bump the flake input.
+Change skills upstream in kixel-ai/quest and update the host quest install.

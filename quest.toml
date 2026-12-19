@@ -11,6 +11,6 @@ run = "quest check"
 tier = "pr"
 run = "python3 -m unittest -v grader.test_golden"
 
-[tests.voice]
+[tests.voice-corpus]
 tier = "pr"
 run = "python3 -m unittest -v grader.test_voice"
