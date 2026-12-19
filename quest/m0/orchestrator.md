@@ -16,6 +16,14 @@ profiles, with structural anti-tamper enforcement so agents cannot silently
 bypass impairments, fall back to wrong codecs/transports, cherry-pick single
 noisy runs, or publish partial matrices.
 
+Decided 2026-12-19 (maintainer, `/quest-run`, advisor verdict revise on
+[moq-dev/moq#12631](https://github.com/moq-dev/moq/pull/12631)): ✅ enforce
+anti-bypass from `shaper.report.json`'s per-direction `up.bytes`/`down.bytes`
+against measured media bytes, since that floor is only known after the run
+(rejected: a combined up+down `moq-shaper --min-bytes` exit floor, which can hide
+a bypassed direction on asymmetric profiles; per-direction
+`--min-up-bytes`/`--min-down-bytes` flags duplicating the report).
+
 Implementation steps:
 
 - **Pin `moq-shaper` in `flake.nix`:** bump the `moq` flake input once
@@ -37,10 +45,11 @@ Implementation steps:
     per-process CPU/RSS throughout each run; void runs on host CPU saturation.
   - Run 3 fixed deterministic seeds per `(adapter, scenario)` cell and aggregate
     median + IQR/range.
-  - Enforce `moq-shaper --report <file> --min-bytes <floor>` and verify
-    `shaper.verify` exited 0 AND `shaper.bytes >= 50%` of measured encoded
-    media bytes in the impaired direction (voiding any run where ICE or a TCP
-    fallback bypassed the shaper).
+  - Run `moq-shaper --report <file>` and verify `moq-shaper` exited 0 (its
+    built-in exit `verify` of forwarding and profile phases passed) AND the
+    impaired direction's `up.bytes`/`down.bytes` in the report is `>= 50%` of
+    measured encoded media bytes in that direction (voiding any run where ICE
+    or a TCP fallback bypassed the shaper).
   - Validate `adapter.json` against the strict contract: negotiated video codec
     == H.264, audio codec == Opus, transport matches row declaration, pinned
     versions/SHAs present, ICE/hop target matches `moq-shaper`'s listen port.
@@ -57,7 +66,7 @@ Implementation steps:
 
 ## Waiting
 
-- moq-dev/moq: `moq-shaper` exported in `flake.nix` with `--min-bytes` anti-bypass verification (planned in `quest/0.22.x/media-transport-bench/shaper-flake-and-ice.md` via [moq-dev/moq#12429](https://github.com/moq-dev/moq/pull/12429)). Check: `nix build github:moq-dev/moq#moq-shaper` succeeds and `moq-shaper --help` lists `--min-bytes`.
+- moq-dev/moq: `moq-shaper` exported in `flake.nix` with per-direction `--report` byte counters and a WebRTC ICE non-bypass test ([moq-dev/moq#12631](https://github.com/moq-dev/moq/pull/12631), from `quest/0.22.x/media-transport-bench/shaper-flake-and-ice.md`). Check: moq-dev/moq#12631 is merged, `nix build github:moq-dev/moq#moq-shaper` succeeds, and `moq-shaper --help` lists `--report`.
 
 ## Closes
 
