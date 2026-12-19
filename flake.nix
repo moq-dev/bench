@@ -32,7 +32,6 @@
       nixpkgs,
       flake-utils,
       moq,
-      quest,
       ...
     }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
@@ -68,7 +67,6 @@
             (python3.withPackages (ps: [ ps.numpy ]))
             (callPackage ./grader/visqol.nix { })
             ffmpeg-full
-            quest.packages.${system}.default
             moq.packages.${system}.moq
             moq.packages.${system}.moq-relay
           ];
