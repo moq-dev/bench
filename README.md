@@ -31,6 +31,8 @@ Open-source, reproducible end-to-end A/V media transport benchmark suite and pub
 
 [Stamp inputs and grade a capture](grader/README.md) with the shared timestamp contract and schema v1 formulas.
 
+Install [`quest`](https://github.com/kixel-ai/quest/blob/main/SETUP.md) on the host before running checks (the Nix dev shell does not bundle it):
+
 ```bash
 nix develop --command just check   # PR checks
 nix develop --command just ci      # Full gate checks
