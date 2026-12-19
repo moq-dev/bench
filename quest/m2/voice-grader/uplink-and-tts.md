@@ -88,4 +88,3 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#8](https://github.com/moq-dev/bench/issues/8) - parent Voice AI corpus and grader issue
-- [Curate and pin Voice AI human speech and RIR corpus on corpus.moq.dev](/quest/m2/voice-grader/corpus.md) - supplies the pinned real-human `corpus.json` fixture bundle
