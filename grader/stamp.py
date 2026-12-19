@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import tempfile
@@ -103,16 +102,22 @@ def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
                 samples = np.clip(samples.astype(np.int32) + pilot(len(samples)), -32768, 32767).astype("<i2")
             name = asset["path"]
             write_wav(staged / name, samples)
-            stamped = dict(asset)
-            stamped["stamped_path"] = name
-            written.append(stamped)
+            written.append(dict(asset))
         corpus = dict(manifest)
         corpus["pilot_chip_rate_hz"] = 6000
+        corpus["pilot_amplitude"] = VOICE_PILOT_AMPLITUDE
+        corpus["pilot_seed"] = 1
         corpus["assets"] = written
         (staged / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
-        os.mkdir(output, 0o755)
-        for item in staged.iterdir():
-            os.replace(item, output / item.name)
+        published = output.parent / f".{output.name}.publish"
+        if published.exists():
+            raise FileExistsError(f"temporary voice fixture already exists: {published}")
+        staged.rename(published)
+        try:
+            published.rename(output)
+        except Exception:
+            published.rename(staged)
+            raise
 
 
 def stamp_voice_from_cache(cache: Path, output: Path) -> None:

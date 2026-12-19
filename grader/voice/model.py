@@ -34,10 +34,11 @@ def _safe_extract(archive: Path, destination: Path) -> Path:
 def model_dir(cache: Path | None = None) -> Path:
     """Fetch, verify, and unpack the exact model in the local cache."""
     cache = cache or Path.home() / ".cache/moq-bench"
-    unpacked = cache / "voice" / MODEL[1] / MODEL_DIR
+    unpacked = cache / "voice" / "models" / MODEL[1] / MODEL_DIR
     if all((unpacked / name).is_file() for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")):
         return unpacked
-    archive = fetch(cache / "voice", MODEL)
+    archive_cache = cache / "voice" / "archives"
+    archive = fetch(archive_cache, MODEL)
     with tempfile.TemporaryDirectory(dir=cache / "voice") as temp:
         model = _safe_extract(archive, Path(temp))
         unpacked.parent.mkdir(parents=True, exist_ok=True)
