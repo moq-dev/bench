@@ -51,6 +51,25 @@ class VoiceGolden(unittest.TestCase):
         self.assertGreaterEqual(result["underruns"], 1)
         self.assertGreater(result["silence_pct"], 0)
 
+    def test_rebind_dropout_counts_lost_word(self):
+        reference = fixture()
+        captured = reference.copy()
+        captured[30_000:45_000] = 0
+        corpus = {
+            "transcript": "alpha bravo charlie delta",
+            "entities": [],
+            "word_timestamps_ms": [250, 750, 1250, 1750],
+        }
+        result, _ = score_uplink(
+            reference,
+            captured,
+            corpus,
+            hypothesis={"text": "alpha charlie delta"},
+            metadata={"ip_rebind_ms": 750, "rebind_window_ms": 500},
+        )
+        self.assertGreaterEqual(result["rebind_words_lost"], 1)
+        self.assertGreater(result["rebind_wer"], 0)
+
     def test_bad_timestamps_fail_loud(self):
         reference = fixture(9_600)
         with tempfile.TemporaryDirectory() as directory:
@@ -80,7 +99,10 @@ class VoiceCorpus(unittest.TestCase):
             path = self.root / f"{asset_id}.wav"
             write_wav(path, np.resize(np.arange(4800, dtype="<i2"), 4800))
             self.files[asset_id] = path
-            self.manifest["assets"].append({"id": asset_id, "url": url, "sha256": digest, "path": f"{asset_id}.wav", "role": role, "sample_rate_hz": 48000, "channels": 1, "sample_format": "pcm_s16le"})
+            asset = {"id": asset_id, "url": url, "sha256": digest, "path": f"{asset_id}.wav", "role": role, "sample_rate_hz": 48000, "channels": 1, "sample_format": "pcm_s16le"}
+            if role == "caller_prompt":
+                asset.update({"transcript": "hello", "entities": ["hello"], "speech_windows_ms": [[0, 100]]})
+            self.manifest["assets"].append(asset)
 
     def tearDown(self):
         self.temp.cleanup()

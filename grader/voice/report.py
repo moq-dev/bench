@@ -2,8 +2,8 @@
 
 import json
 
-SCHEMA_VERSION = 2
-EPOCH = 2
+SCHEMA_VERSION = 1
+EPOCH = 1
 SUITE = "voice"
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")
 

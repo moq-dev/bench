@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import re
 import subprocess
 import tempfile
@@ -246,9 +247,15 @@ def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corp
             lost += 1
     hyp_words = normalize(text)
     timestamps = result.get("timestamps", []) if isinstance(result, dict) else []
-    hyp_window = hyp_words
-    if len(timestamps) == len(hyp_words):
-        hyp_window = [word for word, stamp in zip(hyp_words, timestamps) if lo <= float(stamp) * 1000 <= hi]
+    tokens = result.get("tokens", []) if isinstance(result, dict) else []
+    timestamped_words = []
+    if len(timestamps) == len(tokens) and tokens:
+        for token, stamp in zip(tokens, timestamps):
+            token_words = normalize(token)
+            timestamped_words.extend((word, float(stamp) * 1000) for word in token_words)
+    elif len(timestamps) == len(hyp_words):
+        timestamped_words = [(word, float(stamp) * 1000) for word, stamp in zip(hyp_words, timestamps)]
+    hyp_window = [word for word, stamp in timestamped_words if lo <= stamp <= hi] if timestamped_words else hyp_words
     expected_window = [words[i] for i in selected]
     return lost, word_error_rate(" ".join(expected_window), " ".join(hyp_window))
 
@@ -312,18 +319,15 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         lost, rebind_wer = _rebind_scores(expected, text, latency, reference, float(rebind), details, corpus, result)
         scores["rebind_words_lost"] = int(lost)
         scores["rebind_wer"] = float(rebind_wer)
-        if wire_series:
-            scores["post_interrupt_wire_bytes"] = _wire_bytes(wire_series, float(rebind))
     return scores, {"latency_ms": latency, "matches": matches, "transcript": result, "clean": clean}
 
 
 def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_series=None, scenario="tts-burst", corpus=None):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
     corpus = corpus or {}
-    padding = (-len(reference)) % audio.BLOCK
-    if padding:
-        seed, amplitude = _pilot_config(corpus)
-        reference = np.concatenate((reference, _pilot(padding, seed, amplitude))).astype(np.int16)
+    reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
+    if not len(reference):
+        raise ValueError("downlink reference is shorter than one 100 ms block")
     result, latency = audio.measure(reference, capture, clock, temp)
     matches = audio.locate(reference, capture, clock)
     received = [(sample, position) for sample, position in sorted(matches.items()) if sample // audio.STEP < len(latency) and latency[sample // audio.STEP] is not None]
@@ -355,24 +359,28 @@ def _srt_time(seconds):
     return f"{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}"
 
 
-def _render_evidence(conversation, output, reference, hypothesis, report):
+def _render_evidence(conversation, output, reference, hypothesis, report, duration_samples):
     """Render full-length waveforms with synced transcript and metric HUD."""
-    duration = max(len(reference), 1) / RATE
+    duration = max(duration_samples, 1) / RATE
     text_path = conversation.with_suffix(".srt")
     uplink = report.get("uplink", report)
     entities = report.get("entities", [])
-    entity_line = "entities: " + ("; ".join(str(item) for item in entities) if entities else "none")
+    entity_line = "entities: " + ("; ".join(("✓ " if _entity_accuracy([entity], hypothesis) == 100 else "✗ ") + str(entity) for entity in entities) if entities else "none")
     hud = (
         f"WER {uplink.get('wer', 0):.3f} | coverage {uplink.get('speech_coverage_pct', 0):.1f}% | "
         f"audio {uplink.get('audio_coverage_pct', 0):.1f}% | end {uplink.get('end_of_turn_ms') or 0:.1f} ms"
     )
     transcript = f"REFERENCE: {reference}\nHYPOTHESIS: {hypothesis}\n{entity_line}\n{hud}"
     text_path.write_text(f"1\n{_srt_time(0)} --> {_srt_time(duration)}\n{transcript}\n\n")
+    subtitle_options = ""
+    font = os.environ.get("GRADER_FONT")
+    if font:
+        subtitle_options = f":fontsdir='{Path(font).parent}':force_style='FontName=DejaVu Sans Mono'"
     graph = (
         "[0:a]channelsplit=channel_layout=stereo[left][right];"
         "[left]showwaves=s=640x360:mode=line:r=30[leftwave];"
         "[right]showwaves=s=640x360:mode=line:r=30[rightwave];"
-        f"[leftwave][rightwave]hstack,subtitles='{text_path}'[out]"
+        f"[leftwave][rightwave]hstack,subtitles='{text_path}'{subtitle_options}[out]"
     )
     subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(conversation), "-filter_complex", graph, "-map", "[out]", "-map", "0:a", "-shortest", "-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart", str(output)],
@@ -409,6 +417,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
     ref_path = reference_dir / uplink_asset.get("path", uplink_asset.get("stamped_path", ""))
     if not ref_path.is_file():
         raise FileNotFoundError(ref_path)
+    if not normalize(uplink_asset.get("transcript", "")):
+        raise ValueError("caller corpus asset is missing transcript metadata")
     capture_path = capture_dir / "audio.wav"
     reference, capture = _read(ref_path), _read(capture_path)
     wire = capture_dir / "wire_bytes_series.jsonl"
@@ -452,7 +462,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             for index, value in enumerate(details["latency_ms"]):
                 file.write(json.dumps({"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "sample_10ms": index, "latency_ms": value, "matched": value is not None}, allow_nan=False) + "\n")
         _write_conversation(reference, capture, temp / "conversation.wav")
-        _render_evidence(temp / "conversation.wav", temp / "comparison.mp4", _entities(uplink_asset)[0], uplink["hypothesis"], report)
+        _render_evidence(temp / "conversation.wav", temp / "comparison.mp4", _entities(uplink_asset)[0], uplink["hypothesis"], report, len(reference))
         if output.exists():
             raise ValueError("output already exists")
         temp.rename(output)
