@@ -14,7 +14,7 @@ from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.normalize import normalize
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms
+from .voice.score import _barge_in_metrics, _double_talk_text, _entity_accuracy, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
 
 def fixture(length=96_000):
@@ -28,27 +28,55 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
-        self.assertNotEqual(normalize("August 15, 1882"), normalize("August 16, 1883"))
-        for wrong in ("August 15, 1883", "5th of February", "1529", "twenty six hours", "five weeks", "Fan", "Mercy", "Saul's", "Burl"):
-            self.assertNotEqual(normalize("August 15, 1882 Pearl Paul's six weeks"), normalize(wrong))
+        for raw, spoken in (
+            ("I'd stay with Percy, Van wouldn't.", "i'd stay with percy van wouldn't"),
+            ("thirty-six hours until the 4th of February", "thirty six hours until the fourth of february"),
+            ("St. Paul's in 1519 and again in 1523", "saint paul's in fifteen nineteen and again in fifteen twenty three"),
+            ("Mr. Mrs. Dr. Prof. Jr. Sr.", "mister missus doctor professor junior senior"),
+            ("1900 2005 2020", "nineteen hundred two thousand five twenty twenty"),
+        ):
+            self.assertEqual(normalize(raw), spoken.split())
+        for expected, wrong in (
+            ("August 15, 1882", "August 16, 1882"), ("August 15, 1882", "August 15, 1883"),
+            ("fourth of February", "5th of February"), ("1519", "1529"),
+            ("thirty-six hours", "twenty six hours"), ("six weeks", "five weeks"),
+            ("Van", "Fan"), ("Percy", "Mercy"), ("Paul's", "Saul's"), ("Pearl", "Burl"),
+        ):
+            with self.subTest(wrong=wrong):
+                self.assertGreater(word_error_rate(expected, wrong), 0)
+                self.assertEqual(_entity_accuracy([expected, {"text": expected}], wrong), 0)
 
     def test_normalized_corpus_must_match_raw_transcript(self):
         with self.assertRaises(ValueError):
             score_uplink(fixture(), fixture(), {"transcript": "August 15", "normalized_transcript": "August 16"}, hypothesis="August 15")
 
-    def test_timestamp_expansion_preserves_raw_word_onsets(self):
-        self.assertEqual(
-            _word_times({"transcript": "2026 launch", "word_timestamps_ms": [100, 500]}, 4, 1000),
-            [100, 100, 100, 500],
-        )
-
-    def test_timestamp_expansion_uses_normalized_hypothesis_words(self):
-        clock = np.arange(48_000, dtype=float) / 48
+    def test_timestamp_expansion_in_rebind_and_double_talk(self):
+        asset = dict(transcript="August 21, 1882 today", entities=["1882", "today"])
+        reference = fixture(48_000)
         words, _ = _transcript_words(
-            {"text": "2026 launch", "tokens": ["▁2026", "▁launch"], "timestamps": [0, 0.5]},
-            clock,
+            dict(text=asset["transcript"], tokens=["▁August", "▁21,", "▁18", "82", "▁today"],
+                 timestamps=[0.1, 0.2, 0.6, 0.61, 0.9]),
+            np.arange(len(reference), dtype=float) / 48,
         )
-        self.assertEqual(words, [("twenty", 0.0), ("twenty", 0.0), ("six", 0.0), ("launch", 500.0)])
+        onsets = [100, 200, 200, 600, 600, 600, 900]
+        spoken = "august twenty first eighteen eighty two today".split()
+        self.assertEqual(words, list(zip(spoken, onsets)))
+        near = np.ones(100, dtype=bool)
+        talk = np.arange(100) == 60
+        latency = [0] * 100
+        latency[60] = None
+        for stamps in ([100, 200, 600, 900], onsets):
+            with self.subTest(stamps=stamps):
+                asset["word_timestamps_ms"] = stamps
+                self.assertEqual(_word_times(asset, len(spoken), 1000), onsets)
+                self.assertEqual(_rebind_scores(asset["transcript"], latency, reference, 600, {}, asset, words), (3, 0))
+                self.assertEqual(_double_talk_text(asset, words, near, talk), (0, 100))
+                self.assertEqual(_double_talk_text(asset, [], near, talk), (1, 0))
+        asset["word_timestamps_ms"] = [100, 200, 600]
+        with self.assertRaisesRegex(ValueError, "must match"):
+            _rebind_scores(asset["transcript"], latency, reference, 600, {}, asset, words)
+        with self.assertRaisesRegex(ValueError, "must match"):
+            _double_talk_text(asset, words, near, talk)
 
     def test_caller_projection_preserves_gaps_and_bpe_words(self):
         samples = np.full(960, 1000, dtype=np.int16)
@@ -113,19 +141,18 @@ class VoiceGolden(unittest.TestCase):
         report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
         validate(report)
 
-    def test_schema_one_reports_remain_readable(self):
-        reference = fixture()
-        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
-        report = {"schema_version": 1, "suite": "voice", "epoch": EPOCH, "uplink": result}
-        validate(report)
-
-    def test_supported_schema_versions_remain_readable(self):
+    def test_all_prior_schema_versions_remain_readable(self):
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (4, 1))
         self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4))
-
-    def test_schema_two_reports_remain_readable(self):
-        reference = fixture()
-        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
-        validate({"schema_version": 2, "suite": "voice", "epoch": EPOCH, "uplink": result})
+        section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+        report = dict(suite="voice", epoch=1, uplink=section)
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                validate(dict(report, schema_version=version))
+        with self.assertRaisesRegex(ValueError, "text_normalizer_version"):
+            validate(dict(report, schema_version=4))
+        with self.assertRaisesRegex(ValueError, "asr_model_sha256"):
+            validate(dict(report, schema_version=4, text_normalizer_version=1))
 
     def test_blackout_loses_coverage_and_entity(self):
         reference = fixture()

@@ -33,7 +33,7 @@ def validate(report):
             if key in section and section[key] is not None:
                 if type(section[key]) not in (int, float) or not math.isfinite(section[key]) or section[key] < 0:
                     raise ValueError(f"invalid barge-in metric {key}")
-    if version >= 3:
+    if version >= 4:
         normalizer_version = report.get("text_normalizer_version", sections[0].get("text_normalizer_version"))
         if type(normalizer_version) is not int or normalizer_version < 1:
             raise ValueError("missing voice provenance text_normalizer_version")
