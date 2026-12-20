@@ -347,7 +347,7 @@ class ImpairmentBoundary:
 
     def close(self) -> None:
         try:
-            os.killpg(self.process.pid, 15)
+            os.killpg(self.process.pid, 2)
         except ProcessLookupError:
             pass
         try:
@@ -359,7 +359,7 @@ class ImpairmentBoundary:
             self._counter_thread.join(timeout=1)
         if self.process.stdout is not None:
             self.process.stdout.close()
-        if self.process.returncode not in (0, -15, -9):
+        if self.process.returncode not in (0, -2, -15, -9):
             raise subprocess.CalledProcessError(self.process.returncode, self.process.args)
         if not self.report.is_file():
             raise ValueError("impairment boundary did not emit a report")
