@@ -11,10 +11,10 @@ import numpy as np
 
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
-from .voice.report import EPOCH, SCHEMA_VERSION, validate
+from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.normalize import normalize
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, grade, score_downlink, score_uplink, to_caller_ms
+from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms
 
 
 def fixture(length=96_000):
@@ -35,6 +35,20 @@ class VoiceGolden(unittest.TestCase):
     def test_normalized_corpus_must_match_raw_transcript(self):
         with self.assertRaises(ValueError):
             score_uplink(fixture(), fixture(), {"transcript": "August 15", "normalized_transcript": "August 16"}, hypothesis="August 15")
+
+    def test_timestamp_expansion_preserves_raw_word_onsets(self):
+        self.assertEqual(
+            _word_times({"transcript": "2026 launch", "word_timestamps_ms": [100, 500]}, 4, 1000),
+            [100, 100, 100, 500],
+        )
+
+    def test_timestamp_expansion_uses_normalized_hypothesis_words(self):
+        clock = np.arange(48_000, dtype=float) / 48
+        words, _ = _transcript_words(
+            {"text": "2026 launch", "tokens": ["▁2026", "▁launch"], "timestamps": [0, 0.5]},
+            clock,
+        )
+        self.assertEqual(words, [("twenty", 0.0), ("twenty", 0.0), ("six", 0.0), ("launch", 500.0)])
 
     def test_caller_projection_preserves_gaps_and_bpe_words(self):
         samples = np.full(960, 1000, dtype=np.int16)
@@ -104,6 +118,9 @@ class VoiceGolden(unittest.TestCase):
         result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
         report = {"schema_version": 1, "suite": "voice", "epoch": EPOCH, "uplink": result}
         validate(report)
+
+    def test_supported_schema_versions_remain_readable(self):
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4))
 
     def test_schema_two_reports_remain_readable(self):
         reference = fixture()
