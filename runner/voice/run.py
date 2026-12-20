@@ -83,13 +83,15 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 evidence = work / "evidence"
                 evidence.mkdir()
                 (evidence / "profile.toml").write_text(cell.profile_text(seed))
+                backend_report = stage / f"impairment-{cell.adapter}-{cell.profile}-{seed}.json"
                 backend_command = linux_netem_command(caller=f"caller-{seed}", agent=f"agent-{seed}",
                                                       veth_caller=f"veth-c-{seed}", veth_agent=f"veth-a-{seed}",
                                                       delay_ms=max(1, int(scenario_policy(cell.profile).get("rtt_ms", 20) / 2)),
                                                       rotate_ip=False,
                                                       rate_bps=tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("rate", {}).get("bits_per_second", 1000000),
-                                                      steps=tuple((float(step["at"].removesuffix("s")), int(step["bits_per_second"])) for step in tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("steps", [])))
-                backend_report = stage / f"impairment-{cell.adapter}-{cell.profile}-{seed}.json"
+                                                      steps=tuple((float(step["at"].removesuffix("s")), int(step["bits_per_second"])) for step in tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("steps", [])),
+                                                      report=str(backend_report), profile=cell.profile, seed=seed,
+                                                      direction=scenario_policy(cell.profile).get("direction", "up"))
                 boundary = ImpairmentBoundary.linux_netem(backend_command, f"10.231.0.2:9000", backend_report)
                 stop_sampling = Event()
                 sampler = WireBytesSampler(f"veth-c-{seed}", evidence / "wire_bytes_series.jsonl",
