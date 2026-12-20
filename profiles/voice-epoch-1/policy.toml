@@ -29,14 +29,14 @@ anchor = "utterance"
 kind = "uplink-blackout"
 direction = "up"
 blackout_ms = 200
-start_ms = 3500
+start_ms = 2500
 placement = "mid"
 anchor = "utterance"
 [scenarios.blackout-200-end]
 kind = "uplink-blackout"
 direction = "up"
 blackout_ms = 200
-start_ms = 4500
+start_ms = 5800
 placement = "end"
 anchor = "utterance"
 [scenarios.blackout-500-early]
@@ -50,14 +50,14 @@ anchor = "utterance"
 kind = "uplink-blackout"
 direction = "up"
 blackout_ms = 500
-start_ms = 3500
+start_ms = 2500
 placement = "mid"
 anchor = "utterance"
 [scenarios.blackout-500-end]
 kind = "uplink-blackout"
 direction = "up"
 blackout_ms = 500
-start_ms = 4000
+start_ms = 5500
 placement = "end"
 anchor = "utterance"
 [scenarios.blackout-1500-early]
@@ -71,14 +71,14 @@ anchor = "utterance"
 kind = "uplink-blackout"
 direction = "up"
 blackout_ms = 1500
-start_ms = 3500
+start_ms = 1500
 placement = "mid"
 anchor = "utterance"
 [scenarios.blackout-1500-end]
 kind = "uplink-blackout"
 direction = "up"
 blackout_ms = 1500
-start_ms = 3500
+start_ms = 4500
 placement = "end"
 anchor = "utterance"
 
@@ -88,70 +88,70 @@ kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 500
 max_latency_ms = 150
-start_ms = 3500
+start_ms = 2500
 [scenarios.pareto-500-350]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 500
 max_latency_ms = 350
-start_ms = 3500
+start_ms = 2500
 [scenarios.pareto-500-750]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 500
 max_latency_ms = 750
-start_ms = 3500
+start_ms = 2500
 [scenarios.pareto-500-1500]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 500
 max_latency_ms = 1500
-start_ms = 3500
+start_ms = 2500
 [scenarios.pareto-500-3000]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 500
 max_latency_ms = 3000
-start_ms = 3500
+start_ms = 2500
 [scenarios.pareto-1500-150]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 1500
 max_latency_ms = 150
-start_ms = 3500
+start_ms = 1500
 [scenarios.pareto-1500-350]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 1500
 max_latency_ms = 350
-start_ms = 3500
+start_ms = 1500
 [scenarios.pareto-1500-750]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 1500
 max_latency_ms = 750
-start_ms = 3500
+start_ms = 1500
 [scenarios.pareto-1500-1500]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 1500
 max_latency_ms = 1500
-start_ms = 3500
+start_ms = 1500
 [scenarios.pareto-1500-3000]
 anchor = "utterance"
 kind = "uplink-pareto"
 direction = "up"
 blackout_ms = 1500
 max_latency_ms = 3000
-start_ms = 3500
+start_ms = 1500
 
 [scenarios.cellular-bursty]
 kind = "uplink-bufferbloat"
