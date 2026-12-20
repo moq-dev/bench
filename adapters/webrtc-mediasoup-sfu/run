@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { networkInterfaces } from "node:os";
 import { parseArgs } from "node:util";
 import { createServer } from "node:http";
-import { createReadStream, appendFileSync, writeFileSync, globSync } from "node:fs";
+import { createReadStream, writeFileSync, readFileSync, globSync } from "node:fs";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { build } from "esbuild";
@@ -11,7 +11,6 @@ import { chromium } from "playwright-core";
 import * as mediasoup from "mediasoup";
 import assert from "node:assert/strict";
 import { observations } from "./stats.js";
-import * as y4m from "../chromium/y4m.mjs";
 
 assert(
 	Object.values(networkInterfaces())
@@ -41,47 +40,55 @@ const bundle = await build({
 	platform: "browser",
 });
 const header = "YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n";
-// Convert each contiguous lower-layer segment to the grader's fixed canvas.
-writeFileSync(args["output-video"], header);
-let scaler, closed;
-const native_sizes = [];
+const writer = spawn("python3", [new URL("../chromium/y4m.py", import.meta.url).pathname, "--output", args["output-video"]], { stdio: ["pipe", "pipe", "inherit"] });
+const writerClosed = once(writer, "close");
+let writerOutput = "";
+writer.stdout.setEncoding("utf8");
+writer.stdout.on("data", (chunk) => { writerOutput += chunk; });
 async function flush() {
-  if (!scaler) return;
-  scaler.stdin.end();
-  assert.equal((await closed)[0], 0);
-  scaler = undefined;
+  writer.stdin.end();
+  const [code] = await writerClosed;
+  assert.equal(code, 0, writerOutput);
+  return JSON.parse(writerOutput);
 }
 async function record(data) {
   if (data.length < 4) throw Error("short frame");
   const width = data.readUInt16LE(0), height = data.readUInt16LE(2);
   const bytes = data.subarray(4);
-  assert(width > 0 && width <= 1280 && height > 0 && height <= 720 && width % 2 === 0 && height % 2 === 0);
-  assert.equal(bytes.length, width * height * 1.5);
-  const key = width + "x" + height;
-  native_sizes.push([width, height]);
-  const resolution = key;
-  if (scaler && scaler.resolution !== resolution) await flush();
-  if (resolution === "1280x720") {
-    appendFileSync(args["output-video"], Buffer.from("FRAME\n"));
-    appendFileSync(args["output-video"], bytes);
-    return;
-  }
-  if (!scaler) {
-    scaler = spawn("ffmpeg", ["-v", "error", "-f", "rawvideo", "-s", resolution, "-pix_fmt", "yuv420p", "-r", "30", "-i", "pipe:0", "-vf", "scale=1280:720", "-f", "yuv4mpegpipe", "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
-    closed = once(scaler, "close");
-    scaler.resolution = resolution;
-    let first = true;
-    scaler.stdout.on("data", (chunk) => {
-      if (first) {
-        if (!chunk.includes(10)) return;
-        chunk = chunk.subarray(chunk.indexOf(10) + 1);
-        first = false;
-      }
-      appendFileSync(args["output-video"], chunk);
-    });
-  }
-  if (!scaler.stdin.write(bytes)) await once(scaler.stdin, "drain");
+  const chroma = Math.ceil(width / 2) * Math.ceil(height / 2);
+  assert(width > 0 && width <= 1280 && height > 0 && height <= 720);
+  assert.equal(bytes.length, width * height + 2 * chroma);
+  const framed = Buffer.allocUnsafe(4 + data.length);
+  framed.writeUInt32LE(data.length);
+  data.copy(framed, 4);
+  if (!writer.stdin.write(framed)) await once(writer.stdin, "drain");
 }
+
+function wavPcm(file) {
+  const wav = readFileSync(file);
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+  assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+  let offset = 12, channels, rate, bits;
+  while (offset + 8 <= wav.length) {
+    const type = wav.toString("ascii", offset, offset + 4);
+    const length = wav.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    assert(start + length <= wav.length, "truncated WAV chunk");
+    if (type === "fmt ") {
+      assert(length >= 16);
+      assert.equal(wav.readUInt16LE(start), 1);
+      channels = wav.readUInt16LE(start + 2);
+      rate = wav.readUInt32LE(start + 4);
+      bits = wav.readUInt16LE(start + 14);
+    } else if (type === "data") {
+      assert.equal(channels, 1); assert.equal(rate, 48000); assert.equal(bits, 16);
+      return wav.subarray(start, start + length);
+    }
+    offset = start + length + (length & 1);
+  }
+  throw Error("WAV has no data chunk");
+}
+const inputPcm = wavPcm(args["input-audio"]);
 const http = createServer(async (req, res) => {
 	const origin = "http://127.0.0.1:" + http.address().port;
 	if (
@@ -94,12 +101,14 @@ const http = createServer(async (req, res) => {
 		res.setHeader("Content-Type", "application/javascript");
 		return createReadStream(new URL("../chromium/worker.mjs", import.meta.url)).pipe(res);
 	}
-	if (req.url === "/video") return createReadStream(args["input-video"]).pipe(res);
-	if (req.url === "/audio.mjs") return createReadStream(new URL("../chromium/audio.mjs", import.meta.url)).pipe(res);
-	if (req.url === "/pcm" && req.method === "GET") { const wav = readFileSync(args["input-audio"]); return res.end(wav.subarray(44)); }
+	if (req.url === "/video") { res.setHeader("Content-Type", "video/yuv4mpeg"); return createReadStream(args["input-video"]).pipe(res); }
+	if (req.url === "/audio.mjs") { res.setHeader("Content-Type", "application/javascript"); return createReadStream(new URL("../chromium/audio.mjs", import.meta.url)).pipe(res); }
+	if (req.url === "/pcm" && req.method === "GET") { res.setHeader("Content-Type", "application/octet-stream"); return res.end(inputPcm); }
 	if (req.method === "POST" && req.headers.origin === origin && ["/frame", "/pcm"].includes(req.url)) {
-		const chunks = [];
-		for await (const chunk of req) chunks.push(chunk);
+		const limit = req.url === "/frame" ? 4 + 1280 * 720 + 2 * Math.ceil(1280 / 2) * Math.ceil(720 / 2) : 64 * 1024 * 1024;
+		if (req.headers["content-length"] && Number(req.headers["content-length"]) > limit) return res.writeHead(413).end();
+		const chunks = []; let total = 0;
+		for await (const chunk of req) { total += chunk.length; if (total > limit) return res.writeHead(413).end(); chunks.push(chunk); }
 		const body = Buffer.concat(chunks);
 		if (req.url === "/frame") await record(body);
 		else writeFileSync(args["output-audio"] + ".pcm", body);
@@ -215,7 +224,7 @@ try {
 	await Promise.all(Object.values(legs).map(({ page }) => page.evaluate(() => connected())));
 	const origin_ms = await sender.page.evaluate(() => play());
 	const { origin_ms: captured_origin, video_ms, audio } = await receiver.page.evaluate((origin) => finish(origin), origin_ms);
-	await flush();
+	const decoded_sizes = await flush();
 	const samples = readFileSync(args["output-audio"] + ".pcm");
 	const wav = Buffer.alloc(44);
 	wav.write("RIFF");
@@ -245,7 +254,7 @@ try {
 		consumers.map((c) => c.bytes),
 	);
 	manifest.consumer_layers = layers;
-	manifest.decoded_sizes = y4m.finish(native_sizes);
+	manifest.decoded_sizes = decoded_sizes;
 	manifest.versions = {
 		chromium: browser.version(),
 		mediasoup: mediasoup.version,
@@ -253,7 +262,7 @@ try {
 	};
 	writeFileSync(args["manifest-out"], JSON.stringify(manifest, null, 2));
 } finally {
-	scaler?.stdin.end();
+	if (!writer.stdin.destroyed) writer.stdin.destroy();
 	worker.close();
 	http.close();
 	http.closeAllConnections();

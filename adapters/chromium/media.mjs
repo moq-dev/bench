@@ -1,7 +1,9 @@
 // Chromium exposes the track interfaces on Window. Transfer their streams
 // so neither media loop shares an event loop with signaling or getStats().
 function worker(job, streams) {
-	const thread = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
+	// Adapters serve the worker beside the bundled peer script. An explicit
+	// same-origin URL survives esbuild's browser IIFE, where import.meta is empty.
+	const thread = new Worker('/worker.mjs', { type: 'module' });
 	const ready = Promise.withResolvers();
 	const finished = Promise.withResolvers();
 	let failure = ready.reject;

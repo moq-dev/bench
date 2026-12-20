@@ -30,7 +30,7 @@ export function observations(legs, mode, listen, counters) {
 			if (name === "sender" && stream.kind === "video" && stream.frames === 0 && stream.bytes === 0)
 				continue;
 			assert(Number.isSafeInteger(stream.bytes) && stream.bytes > 0, JSON.stringify(stream));
-			if (stream.kind === "video") assert(stream.backend?.trim());
+			if (stream.kind === "video") assert(stream.backend?.trim(), JSON.stringify(stream));
 		}
 	}
 	const { sender, receiver } = legs;

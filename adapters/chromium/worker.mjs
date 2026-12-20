@@ -92,7 +92,8 @@ async function receive({ video, audio }) {
 			let data;
 			try {
 				const { width, height } = frame.visibleRect;
-				data = new Uint8Array(4 + frame.allocationSize());
+				const chroma = Math.ceil(width / 2) * Math.ceil(height / 2);
+				data = new Uint8Array(4 + width * height + 2 * chroma);
 				new Uint16Array(data.buffer, 0, 2).set([width, height]);
 				if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
 				await frame.copyTo(data.subarray(4));
@@ -111,7 +112,7 @@ async function receive({ video, audio }) {
 			const { value: frame, done } = await sound.read();
 			if (done) return;
 			try {
-				if (frame.sampleRate !== 48000 || frame.numberOfChannels !== 1)
+				if (frame.sampleRate !== 48000 || ![1, 2].includes(frame.numberOfChannels))
 					throw Error('unexpected audio ' + frame.sampleRate + '/' + frame.numberOfChannels);
 				const pcm = new Int16Array(frame.numberOfFrames);
 				frame.copyTo(pcm, { planeIndex: 0, format: 's16' });
