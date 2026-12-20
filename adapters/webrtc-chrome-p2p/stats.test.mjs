@@ -4,18 +4,29 @@ import { observe, sample } from './stats.mjs';
 
 function peer(sending) {
 	const bytes = sending ? { bytesSent: 100 } : { bytesReceived: 80 };
-	const rtp = { type: sending ? 'outbound-rtp' : 'inbound-rtp', transportId: 'transport', ...bytes };
+	const rtp = {
+		type: sending ? 'outbound-rtp' : 'inbound-rtp',
+		transportId: 'transport',
+		ssrc: 1001,
+		mid: '0',
+		...bytes,
+	};
 	const rows = new Map(
 		Object.entries({
-			audio: { ...rtp, kind: 'audio', codecId: 'opus' },
+			audio: { ...rtp, kind: 'audio', codecId: 'opus', ssrc: sending ? 2001 : 2001 },
 			video: {
 				...rtp,
 				kind: 'video',
 				codecId: 'h264',
 				...(sending ? { encoderImplementation: 'encoder' } : { decoderImplementation: 'decoder' }),
 			},
-			opus: { mimeType: 'audio/opus' },
-			h264: { mimeType: 'video/H264' },
+			opus: {
+				mimeType: 'audio/opus',
+				clockRate: 48000,
+				channels: 2,
+				sdpFmtpLine: 'minptime=10',
+			},
+			h264: { mimeType: 'video/H264', clockRate: 90000, sdpFmtpLine: 'packetization-mode=1' },
 			transport: { selectedCandidatePairId: 'pair' },
 			pair: { state: 'succeeded', localCandidateId: 'local', remoteCandidateId: 'remote' },
 			local: {
@@ -82,4 +93,22 @@ test('record the selected pair and separate video and audio jitter counters', as
 	assert.equal(point.video.framesDropped, 0);
 	assert.equal(point.video.packetsLost, 1);
 	assert.equal(point.audio.jitterBufferDelay, 17);
+});
+
+test('retains negotiated formats and stream associations', async () => {
+	const result = await observe(peer(true), peer(false), 'sender', 5000, '127.0.0.1:3000');
+	assert.deepEqual(result.negotiated, {
+		audio: {
+			mimeType: 'audio/opus',
+			clockRate: 48000,
+			channels: 2,
+			sdpFmtpLine: 'minptime=10',
+		},
+		video: { mimeType: 'video/H264', clockRate: 90000, sdpFmtpLine: 'packetization-mode=1' },
+	});
+	assert.deepEqual(result.stream, {
+		video: { send: 1001, receive: 1001 },
+		audio: { send: 2001, receive: 2001 },
+		mid: '0',
+	});
 });

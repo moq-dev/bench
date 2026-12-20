@@ -35,3 +35,8 @@ estimate and RTT, the video encoder target and limitation durations, and
 per-track jitter buffer, drop and loss counters where exposed. WebRTC
 stats use seconds and bits per second. `elapsed_ms` is relative to the
 play request, and `bytesSent` is cumulative video payload.
+
+`adapter.json` also retains the runtime negotiated format and audio/video SSRC
+and MID association. Each trace point includes encoder QP totals, native frame
+size, jitter target and emitted counts, and the audio playout counters exposed
+by Chromium, including concealment and sample acceleration or deceleration.

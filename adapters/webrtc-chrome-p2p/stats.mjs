@@ -1,5 +1,9 @@
 export const codecs = { audio: 'audio/opus', video: 'video/H264' };
 
+function copyDefined(target, source, fields) {
+	for (const field of fields) if (source[field] !== undefined) target[field] = source[field];
+}
+
 async function inspect(pc, type, counter) {
 	const stats = await pc.getStats();
 	const result = { bytes: 0 };
@@ -8,13 +12,25 @@ async function inspect(pc, type, counter) {
 		if (row.type !== type) continue;
 		transportId ??= row.transportId;
 		if (row.transportId !== transportId) throw Error('unbundled RTP');
-		const mime = stats.get(row.codecId)?.mimeType;
+		const codec = stats.get(row.codecId);
+		const mime = codec?.mimeType;
 		if (mime !== codecs[row.kind] || result[row.kind] || !(row[counter] > 0))
 			throw Error('unexpected RTP ' + JSON.stringify(row));
 		result[row.kind] = mime.split('/')[1].toLowerCase();
+		result.formats ??= {};
+		copyDefined(result, row, ['ssrc', 'mid', 'rid', 'trackIdentifier']);
+		if (row.kind === 'audio') result.audioSsrc = row.ssrc;
+		result.formats[row.kind] = {};
+		copyDefined(result.formats[row.kind], codec, ['mimeType', 'clockRate', 'channels', 'sdpFmtpLine']);
 		result.bytes += row[counter];
 		if (row.kind === 'video') {
 			result.backend = row.encoderImplementation ?? row.decoderImplementation;
+			copyDefined(result, row, [
+				'codecId', 'ssrc', 'mid', 'rid', 'trackIdentifier', 'framesEncoded', 'framesDecoded',
+				'framesSent', 'framesReceived', 'framesDropped', 'qpSum', 'frameWidth', 'frameHeight',
+				'qualityLimitationReason', 'qualityLimitationDurations', 'packetsSent', 'packetsReceived',
+				'packetsLost', 'retransmittedPacketsSent', 'nackCount', 'pliCount', 'firCount',
+			]);
 			const transport = stats.get(row.transportId);
 			const pair = stats.get(transport.selectedCandidatePairId);
 			const local = stats.get(pair.localCandidateId),
@@ -68,9 +84,29 @@ export async function observe(sender, receiver, mode, port, bound) {
 		frames_encoded: tx.frames,
 		frames_decoded: rx.frames,
 		quality_limitation: tx.limitation,
+		negotiated: tx.formats,
+		stream: {
+			video: { send: tx.ssrc, receive: rx.ssrc },
+			audio: { send: tx.audioSsrc, receive: rx.audioSsrc },
+			mid: tx.mid ?? rx.mid,
+		},
 		encoded_bytes: { [sending ? 'up' : 'down']: tx.bytes },
 		received_bytes: rx.bytes,
 	};
+}
+
+function mediaPoint(row) {
+	if (!row) return undefined;
+	const result = {};
+	copyDefined(result, row, [
+		'framesDecoded', 'framesDropped', 'framesReceived', 'framesAssembledFromMultiplePackets',
+		'jitterBufferDelay', 'jitterBufferTarget', 'jitterBufferTargetDelay',
+		'jitterBufferMinimumDelay', 'jitterBufferEmittedCount', 'packetsLost',
+		'totalDecodeTime', 'totalProcessingDelay', 'totalSamplesReceived', 'totalSamplesDuration',
+		'concealedSamples', 'concealmentEvents', 'insertedSamplesForDeceleration',
+		'removedSamplesForAcceleration', 'qpSum', 'frameWidth', 'frameHeight',
+	]);
+	return result;
 }
 
 // Sample both ends together, including startup before the first encoded frame.
@@ -90,20 +126,13 @@ export async function sample(sender, receiver, elapsed_ms) {
 		framesEncoded: video?.framesEncoded,
 		frameWidth: video?.frameWidth,
 		frameHeight: video?.frameHeight,
+		qpSum: video?.qpSum,
 		qualityLimitationReason: video?.qualityLimitationReason,
 		qualityLimitationDurations: video?.qualityLimitationDurations,
 	};
 	for (const row of rx.values()) {
 		if (row.type !== 'inbound-rtp') continue;
-		const { framesDecoded, framesDropped, jitterBufferDelay, jitterBufferEmittedCount, packetsLost } =
-			row;
-		result[row.kind] = {
-			framesDecoded,
-			framesDropped,
-			jitterBufferDelay,
-			jitterBufferEmittedCount,
-			packetsLost,
-		};
+		result[row.kind] = mediaPoint(row);
 	}
 	return result;
 }
