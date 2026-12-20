@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Unscored socket endpoints. Only the test suite selects this executable."""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for flag in ("role", "control-dir", "bind-ip", "adapter", "scenario", "input-dir", "impairment-endpoint", "uplink-asset", "downlink-asset"):
+        parser.add_argument(f"--{flag}", required=True)
+    for flag in ("output-dir", "manifest-out", "events-out"):
+        parser.add_argument(f"--{flag}", type=Path, required=True)
+    parser.add_argument("--max-latency-ms", type=int, required=True)
+    args = parser.parse_args()
+    host, port = args.impairment_endpoint.split(":")
+    target = host, int(port)
+    transport = {"ws-opus": "websocket", "moq-native-direct": "quic",
+                 "moq-js-direct": "webtransport"}[args.adapter]
+    common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus",
+              "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
+              "mode": "agent", "bitrate_bps": 32000, "max_latency_ms": args.max_latency_ms,
+              "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder"}
+    rebind = args.scenario == "nat-rebind" and not os.environ.get("FIXTURE_STOP_EARLY")
+    tcp = transport == "websocket"
+    payload = bytes(range(256)) * 4
+    def duration():
+        if args.scenario.startswith("blackout-"):
+            _, length, placement = args.scenario.split("-")
+            return {"early": 0.5, "mid": 5.0, "end": 10.0}[placement] + int(length) / 1000 + 0.5
+        if args.scenario.startswith("pareto-"):
+            return 5.0 + int(args.scenario.split("-")[1]) / 1000 + 0.5
+        if args.scenario.startswith("cellular-"):
+            return 20.5
+        if args.scenario.startswith("tts-blackout-"):
+            return 1.5 + int(args.scenario.split("-")[2]) / 1000 + 0.5
+        return 0.0
+    (args.output_dir / args.role).write_text(os.readlink("/proc/self/ns/net"))
+    with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
+        sock.settimeout(10)
+        if args.role == "agent":
+            sock.bind(target)
+            if tcp:
+                sock.listen()
+            local = "%s:%d" % sock.getsockname()
+            print(json.dumps({"ready": local}), flush=True)
+            sent = 0
+            peers = []
+            if tcp:
+                for _ in range(2 if rebind else 1):
+                    conn, addr = sock.accept()
+                    peers.append("%s:%d" % addr)
+                    with conn:
+                        data = conn.recv(len(payload), socket.MSG_WAITALL)
+                        if args.scenario.startswith("tts-blackout-") and not (args.events_out.exists() and args.events_out.stat().st_size):
+                            with args.events_out.open("w") as events:
+                                print(json.dumps({"event": "first_audio", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
+                        conn.sendall(data)
+                        sent += len(data)
+                        if not rebind:
+                            while data := conn.recv(len(payload)):
+                                conn.sendall(data)
+                                sent += len(data)
+            else:
+                total = duration()
+                end = time.monotonic() + total if total else float("inf")
+                while True:
+                    data, addr = sock.recvfrom(65535)
+                    peer = "%s:%d" % addr
+                    if not peers or peers[-1] != peer:
+                        peers.append(peer)
+                    if args.scenario.startswith("tts-blackout-") and not (args.events_out.exists() and args.events_out.stat().st_size):
+                        with args.events_out.open("w") as events:
+                            print(json.dumps({"event": "first_audio", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
+                    sent += sock.sendto(data, addr)
+                    if (rebind and len(peers) == 2) or (not rebind and ((end and time.monotonic() >= end) or sent == 4 * len(payload))):
+                        break
+            args.manifest_out.write_text(json.dumps({**common, "local": local, "topology": "direct",
+                                                      "codec": "opus", "bitrate_bps": 32000,
+                                                      "max_latency_ms": args.max_latency_ms,
+                                                      "peer_history": peers,
+                                                      "encoded_bytes": {"down": sent}}))
+            (args.output_dir / "agent.metadata.json").write_text(json.dumps({
+                "uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset
+            }))
+            return
+        if rebind and tcp:
+            with args.events_out.open("w") as events:
+                print(json.dumps({"event": "utterance_started", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
+            with socket.create_connection(target, timeout=10) as first:
+                first.sendall(payload)
+                if first.recv(len(payload), socket.MSG_WAITALL) != payload:
+                    raise ValueError("first TCP connection failed")
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                addresses = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "dev", "veth-c"], text=True)
+                if "10.231.0.3/29" in addresses:
+                    break
+                time.sleep(0.01)
+            sock.bind(("10.231.0.3", 0))
+        sock.settimeout(0.1 if duration() else 10)
+        sock.connect(target)
+        sent = received = len(payload) if rebind and tcp else 0
+        started = time.monotonic()
+        with args.events_out.open("a") as events:
+            print(json.dumps({"event": "utterance_started", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
+        # UDP rebind is observed at the agent. Use a live round trip across the
+        # scheduled change, preserving the same local socket.
+        if rebind and not tcp:
+            start = time.monotonic()
+        total = duration()
+        for _ in range(1 if rebind else (4 if not total else 10000)):
+            sock.sendall(payload)
+            sent += len(payload)
+            try:
+                data = sock.recv(len(payload), socket.MSG_WAITALL)
+            except TimeoutError:
+                if total and time.monotonic() - started < total:
+                    continue
+                break
+            if data != payload:
+                raise ValueError("corrupt echo")
+            received += len(data)
+            if total and time.monotonic() - started >= total:
+                break
+            if total:
+                time.sleep(0.01)
+        if rebind and not tcp:
+            time.sleep(max(0, 5 - (time.monotonic() - start)))
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                addresses = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "dev", "veth-c"], text=True)
+                if "10.231.0.3/29" in addresses:
+                    break
+                time.sleep(0.01)
+            else:
+                raise ValueError("caller veth address did not rotate")
+            # Reconnect from the rotated caller source address.
+            sock.close()
+            sock = socket.socket(type=socket.SOCK_DGRAM)
+            sock.bind(("10.231.0.3", 0))
+            sock.connect(target)
+            sock.sendall(payload)
+            sent += len(payload)
+            if sock.recv(len(payload)) != payload:
+                raise ValueError("missing rebound echo")
+        local = "%s:%d" % sock.getsockname()
+        remote = "%s:%d" % sock.getpeername()
+    interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
+    args.manifest_out.write_text(json.dumps({
+        "adapter": args.adapter, "mode": "sender", "transport": transport,
+        "codec": "opus", "negotiated_codec": "opus",
+        "topology": "direct-browser-server" if transport == "webtransport" else "direct",
+        "sample_rate_hz": 48000, "channels": 1, "max_latency_ms": args.max_latency_ms,
+        "encoded_bytes": {"up": sent, "down": received}, "bitrate_bps": 32000,
+        "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder",
+        "versions": {"fixture": "1.0.0"}, "hop": {"local": local, "remote": remote},
+        "aec_mode": "fixture", "media_interface": interface,
+    }))
+    metadata = {
+        "scenario": args.scenario,
+        "scenario_kind": "nat-rebind" if args.scenario == "nat-rebind" else (
+            "clean" if args.scenario == "clean" else (
+                "downlink-blackout" if args.scenario.startswith("tts-blackout-") else (
+                    "uplink-pareto" if args.scenario.startswith("pareto-") else (
+                        "uplink-bufferbloat" if args.scenario.startswith("cellular-") else ("aec" if args.scenario == "aec" else "uplink-blackout")
+                    )
+                )
+            )
+        ),
+    }
+    if args.scenario == "aec":
+        metadata.update(rir_asset_id="rir-small-room", acoustic_delay_ms=80, enr_db=0)
+    metadata.update(uplink_asset_id=args.uplink_asset, downlink_asset_id=args.downlink_asset)
+    (args.output_dir / "caller.metadata.json").write_text(json.dumps(metadata))
+    with args.events_out.open("a") as events:
+        print(json.dumps({"event": "fixture-complete"}), file=events)
+
+
+if __name__ == "__main__":
+    main()

@@ -71,6 +71,8 @@
             nodejs_24
             just
             git
+            iproute2
+            util-linux
             (python3.withPackages (ps: [
               ps.numpy
               ps.pillow

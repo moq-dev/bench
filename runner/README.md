@@ -135,3 +135,59 @@ offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
 allowing initial convergence while checking drift. Two consecutive full
 one-second intervals below 5% host idle invalidate a capture. I/O wait and
 steal count as busy. Offline stamping and grading are outside that window.
+
+## Voice AI epoch-1 harness
+
+Voice adapters use the audio-only contract exposed by `python3 -m runner.voice`.
+The runner passes `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
+`--impairment-endpoint`, `--manifest-out`, `--events-out`, `--uplink-asset`,
+and `--downlink-asset` to each adapter. The asset flags carry the epoch policy's
+pinned IDs and each role's metadata must echo them.
+`ws-opus` negotiates Opus at 48 kHz mono. The explicit `ws-pcm16` row negotiates
+raw 24 kHz mono PCM16 binary frames. JSON manifests must contain live negotiated
+values, encoded byte counters for both directions, component pins, and the selected
+media hop. Command-line declarations are never accepted as runtime evidence.
+
+Each executable runs twice, with `--adapter` naming the row and `--role` set
+to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
+`--bind-ip` for the local media socket. The agent binds the requested
+`--impairment-endpoint` at port zero, prints one flushed JSON line such as
+`{"ready":"10.231.0.2:41234"}` with its assigned address, then serves media.
+All transports bind the agent veth. The caller connects to the endpoint supplied
+by the runner, and every media packet crosses the dedicated veth path.
+Both processes exit zero after media drain.
+
+Write separate observations to each role's `--manifest-out` and `--events-out`.
+Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
+rate, channels, and versions. The agent reports its bound `local` socket,
+`encoded_bytes.down`, and the ordered `peer_history` for every NAT-rebind flow.
+The caller reports `encoded_bytes.up`, selected hop, interface, and playout
+settings. Uplink profiles must emit a monotonic `utterance_started` or
+`speech_started` event. NAT-rebind callers bind the initial caller veth address
+and reconnect after the supervisor rotates it. Place
+`agent.metadata.json` and `caller.metadata.json` in the output
+directory alongside the grader's uplink and downlink captures. The epoch policy
+pins `uplink_asset_id = "caller-turn-01"` and `downlink_asset_id =
+"downlink-reply-01"`, and both role metadata files must report those IDs. Shared
+metadata fields must agree. The runner merges the observations before grading.
+
+Voice cells emit `impairment.report.json`. Every transport uses the unprivileged
+two-network-namespace Linux `veth` and `tc netem` harness, with the same
+directional packet accounting, queueing, bursts, slots, and event-anchored phase
+transitions. The backend enforces a directional 50% byte floor against encoded
+media. The orchestrator samples the dedicated media veth counters to
+`wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
+contains three deterministic seeds for every adapter/profile cell, Clean sanity
+passes, raw impairment and adapter reports, transcript and timeline JSONL, and
+playable conversation evidence. Any missing cell or changed evidence aborts the
+atomic publication.
+
+For downlink TTS profiles, the agent must write a monotonic `first_audio` event
+when the first reply audio is observed. The loss phase is applied on the agent
+veth from that event so the TTS transition is anchored to observed audio timing
+instead of process launch.
+# Voice netem host requirement
+
+Voice runs use the `tc netem seed` option. The runner checks that both the
+Linux kernel and iproute2 are version 6.7 or newer and fails with a clear error
+before capture when either requirement is unavailable.

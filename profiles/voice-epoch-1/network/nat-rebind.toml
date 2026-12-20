@@ -1,0 +1,10 @@
+name = "nat-rebind"
+seed = 1
+shared = true
+[up]
+delay = "30ms"
+[[up.steps]]
+at = "5s"
+rebind = true
+[down]
+delay = "30ms"

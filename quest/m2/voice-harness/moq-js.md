@@ -6,7 +6,7 @@ Implement the `voice-epoch-1` MoQ JS Direct (asymmetric browser↔server) and
 MoQ JS Relay (`@moq/publish` → `moq-relay` → `@moq/watch`) Voice AI adapters
 (`adapters/voice-moq-js/`) transporting Opus over WebTransport with
 faster-than-real-time TTS utterance publishing, `@moq/watch` bounded
-`lookahead` playout, `max_latency` Pareto sweeps, mid-utterance `moq-shaper`
+`lookahead` playout, `max_latency` Pareto sweeps, mid-utterance `linux tc netem`
 UDP IP-rebind roaming, cold connect timing, and baseline browser synthetic-RIR
 AEC measurement, emitting runtime-observed `adapter.json`.
 
@@ -17,7 +17,7 @@ AEC measurement, emitting runtime-observed `adapter.json`.
 - Implement both Direct (browser caller ↔ local MoQ server endpoint, tagged
   `topology: "direct-browser-server"`) and Relay (`@moq/publish` → `moq-relay`
   → `@moq/watch`) over WebTransport with WebSocket fallback disabled/voided so
-  all impaired packets traverse `moq-shaper` at the orchestrator's
+  all impaired packets traverse `linux tc netem` at the orchestrator's
   `--impairment-endpoint` over the dedicated two-netns media-only `veth`.
 - Drive uplink caller Opus utterances with the profile's `max_latency` setting
   for the bounded Pareto sweep, and publish downlink TTS replies faster than
@@ -33,7 +33,7 @@ AEC measurement, emitting runtime-observed `adapter.json`.
   SHA, negotiated Opus track, `lookahead_ms` / `max_latency_ms`, `aec_mode`,
   and layer diagnostics.
 - Verify Voice AI Clean baseline gate + burst/Pareto, TTS-burst, IP-rebind,
-  cold connect, and baseline RIR-AEC runs pass `moq-shaper` anti-bypass checks.
+  cold connect, and baseline RIR-AEC runs pass `linux tc netem` anti-bypass checks.
 
 ## Hosts
 
