@@ -262,7 +262,13 @@ def run(executable, adapter, latency, source, work):
                                 anchor = time.monotonic()
                         if phase < len(steps):
                             step = steps[phase]
-                            if anchor is not None and time.monotonic() - anchor >= float(step["at"].removesuffix("s")):
+                            step_at = float(step["at"].removesuffix("s"))
+                            if step.get("loss") == 0.0 and phase_evidence and phase_evidence[-1].get("loss") == 1.0:
+                                step_at = (
+                                    phase_evidence[-1]["timestamp_ms"] / 1000 - anchor
+                                    + policy["blackout_ms"] / 1000
+                                )
+                            if anchor is not None and time.monotonic() - anchor >= step_at:
                                 count = row[f"{direction}_bytes"]
                                 if count <= last_phase_bytes and step.get("loss", 0) != 0.0:
                                     time.sleep(0.01)
