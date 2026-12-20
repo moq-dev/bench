@@ -153,6 +153,7 @@ class Runner(unittest.TestCase):
             self.assertEqual(actual["down"]["bytes"], 13)
             self.assertEqual(actual["up"]["bytes"], 5)
             self.assertEqual(actual["seed"], 3)
+            self.assertEqual(actual["rebinds"], 0)
             # The shaper writes a report even when no datagram sees a later phase.
             cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
             with self.assertRaises(subprocess.CalledProcessError):
