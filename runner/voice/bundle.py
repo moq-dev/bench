@@ -71,7 +71,7 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) ->
                 raise ValueError(f"changed Voice evidence: {path}")
             report = json.loads((path / "report.json").read_text())
             validate(report)
-            if report["schema_version"] != SCHEMA_VERSION or report.get("scenario") != scenario_policy(cell.profile)["kind"]:
+            if report["schema_version"] != SCHEMA_VERSION or report.get("scenario") != cell.profile:
                 raise ValueError("mismatched Voice schema or scenario")
             if cell.profile == "clean":
                 clean(report)

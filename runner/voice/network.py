@@ -101,6 +101,27 @@ def _anchor_time(work, anchor_name, fallback):
     return None
 
 
+def _require_prebind_anchor(work, anchor_name):
+    """Require a media event before binding a UDP shaper phase clock."""
+    if anchor_name != "first-audio":
+        return
+    for role in ("agent", "caller"):
+        path = work / f"{role}.events.jsonl"
+        if not path.is_file():
+            continue
+        for line in path.read_text().splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("event") in {"first_audio", "tts_first_audio"}:
+                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
+                if type(stamp) not in (int, float):
+                    raise ValueError("first-audio event lacks a monotonic timestamp")
+                return
+    raise ValueError("UDP first-audio impairment requires a pre-bind first_audio event")
+
+
 @contextmanager
 def process(command, **kwargs):
     with subprocess.Popen(command, **kwargs) as child:
@@ -175,6 +196,9 @@ def run(executable, adapter, latency, source, work):
         target = json.loads(line)["ready"]
         if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
             raise ValueError(f"agent failed to bind: {target}")
+        anchor_name = scenario_policy(scenario).get("anchor", "utterance")
+        if not tcp:
+            _require_prebind_anchor(work, anchor_name)
         with route(target, work, profile, tcp) as (endpoint, shaper):
             phase = 0
             rebinds = 0

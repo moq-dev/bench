@@ -47,6 +47,9 @@ def main():
             if tcp:
                 sock.listen()
             local = "%s:%d" % sock.getsockname()
+            if args.scenario.startswith("tts-blackout-"):
+                with args.events_out.open("w") as events:
+                    print(json.dumps({"event": "first_audio", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
             print(json.dumps({"ready": local}), flush=True)
             sent = 0
             peers = []

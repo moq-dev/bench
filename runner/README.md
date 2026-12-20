@@ -173,3 +173,7 @@ contains three deterministic seeds for every adapter/profile cell, Clean sanity
 passes, raw impairment and adapter reports, transcript and timeline JSONL, and
 playable conversation evidence. Any missing cell or changed evidence aborts the
 atomic publication.
+
+For downlink TTS profiles, the agent must write a monotonic `first_audio` event
+before its ready announcement. The UDP shaper is bound only after that event so
+the TTS phase is anchored to observed audio timing instead of process launch.
