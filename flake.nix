@@ -62,6 +62,10 @@
           nativeBuildInputs = with pkgs; [
             bun
             go
+            pkg-config
+            libopus
+            x264
+            ffmpeg-full.dev
             nodejs_24
             just
             git
