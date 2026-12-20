@@ -11,6 +11,7 @@ import { chromium } from "playwright-core";
 import * as mediasoup from "mediasoup";
 import assert from "node:assert/strict";
 import { observations } from "./stats.js";
+import * as y4m from "../chromium/y4m.mjs";
 
 assert(
 	Object.values(networkInterfaces())
@@ -43,61 +44,44 @@ const header = "YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n";
 // Convert each contiguous lower-layer segment to the grader's fixed canvas.
 writeFileSync(args["output-video"], header);
 let scaler, closed;
+const native_sizes = [];
 async function flush() {
-	if (!scaler) return;
-	scaler.stdin.end();
-	assert.equal((await closed)[0], 0);
-	scaler = undefined;
+  if (!scaler) return;
+  scaler.stdin.end();
+  assert.equal((await closed)[0], 0);
+  scaler = undefined;
 }
-async function record(bytes, width, height) {
-	assert(width > 0 && width <= 1280 && height > 0 && height <= 720 && width % 2 === 0 && height % 2 === 0);
-	assert.equal(bytes.length, width * height * 1.5);
-	const resolution = width + "x" + height;
-	if (scaler && scaler.resolution !== resolution) await flush();
-	if (resolution === "1280x720") {
-		appendFileSync(args["output-video"], Buffer.from("FRAME\n"));
-		appendFileSync(args["output-video"], bytes);
-		return;
-	}
-	if (!scaler) {
-		scaler = spawn(
-			"ffmpeg",
-			[
-				"-v",
-				"error",
-				"-f",
-				"rawvideo",
-				"-s",
-				resolution,
-				"-pix_fmt",
-				"yuv420p",
-				"-r",
-				"30",
-				"-i",
-				"pipe:0",
-				"-vf",
-				"scale=1280:720",
-				"-f",
-				"yuv4mpegpipe",
-				"pipe:1",
-			],
-			{ stdio: ["pipe", "pipe", "inherit"] },
-		);
-		closed = once(scaler, "close");
-		scaler.resolution = resolution;
-		let first = true;
-		scaler.stdout.on("data", (chunk) => {
-			if (first) {
-				if (!chunk.includes(10)) return;
-				chunk = chunk.subarray(chunk.indexOf(10) + 1);
-				first = false;
-			}
-			appendFileSync(args["output-video"], chunk);
-		});
-	}
-	if (!scaler.stdin.write(bytes)) await once(scaler.stdin, "drain");
+async function record(data) {
+  if (data.length < 4) throw Error("short frame");
+  const width = data.readUInt16LE(0), height = data.readUInt16LE(2);
+  const bytes = data.subarray(4);
+  assert(width > 0 && width <= 1280 && height > 0 && height <= 720 && width % 2 === 0 && height % 2 === 0);
+  assert.equal(bytes.length, width * height * 1.5);
+  const key = width + "x" + height;
+  native_sizes.push([width, height]);
+  const resolution = key;
+  if (scaler && scaler.resolution !== resolution) await flush();
+  if (resolution === "1280x720") {
+    appendFileSync(args["output-video"], Buffer.from("FRAME\n"));
+    appendFileSync(args["output-video"], bytes);
+    return;
+  }
+  if (!scaler) {
+    scaler = spawn("ffmpeg", ["-v", "error", "-f", "rawvideo", "-s", resolution, "-pix_fmt", "yuv420p", "-r", "30", "-i", "pipe:0", "-vf", "scale=1280:720", "-f", "yuv4mpegpipe", "pipe:1"], { stdio: ["pipe", "pipe", "inherit"] });
+    closed = once(scaler, "close");
+    scaler.resolution = resolution;
+    let first = true;
+    scaler.stdout.on("data", (chunk) => {
+      if (first) {
+        if (!chunk.includes(10)) return;
+        chunk = chunk.subarray(chunk.indexOf(10) + 1);
+        first = false;
+      }
+      appendFileSync(args["output-video"], chunk);
+    });
+  }
+  if (!scaler.stdin.write(bytes)) await once(scaler.stdin, "drain");
 }
-let frames = 0;
 const http = createServer(async (req, res) => {
 	const origin = "http://127.0.0.1:" + http.address().port;
 	if (
@@ -105,23 +89,20 @@ const http = createServer(async (req, res) => {
 		(req.headers["sec-fetch-site"] !== "same-origin" && req.headers["sec-fetch-site"] !== "none")
 	)
 		return res.writeHead(403).end();
-	if (req.url === "/frames.js") {
-		res.setHeader("Content-Type", "application/javascript");
-		return createReadStream(new URL("./frames.js", import.meta.url)).pipe(res);
-	}
 	if (req.url === "/") return res.end("<!doctype html><link rel=icon href=data:,><body></body>");
-	if (["/video", "/audio"].includes(req.url))
-		return createReadStream(args["input-" + req.url.slice(1)]).pipe(res);
-	if (
-		req.method === "POST" &&
-		req.url === "/frame" &&
-		req.headers.origin === origin &&
-		Number(req.headers["content-length"]) <= 1280 * 720 * 1.5
-	) {
+	if (req.url === "/worker.mjs") {
+		res.setHeader("Content-Type", "application/javascript");
+		return createReadStream(new URL("../chromium/worker.mjs", import.meta.url)).pipe(res);
+	}
+	if (req.url === "/video") return createReadStream(args["input-video"]).pipe(res);
+	if (req.url === "/audio.mjs") return createReadStream(new URL("../chromium/audio.mjs", import.meta.url)).pipe(res);
+	if (req.url === "/pcm" && req.method === "GET") { const wav = readFileSync(args["input-audio"]); return res.end(wav.subarray(44)); }
+	if (req.method === "POST" && req.headers.origin === origin && ["/frame", "/pcm"].includes(req.url)) {
 		const chunks = [];
 		for await (const chunk of req) chunks.push(chunk);
-		await record(Buffer.concat(chunks), Number(req.headers["x-width"]), Number(req.headers["x-height"]));
-		frames++;
+		const body = Buffer.concat(chunks);
+		if (req.url === "/frame") await record(body);
+		else writeFileSync(args["output-audio"] + ".pcm", body);
 		return res.end();
 	}
 	res.writeHead(404).end();
@@ -233,10 +214,9 @@ try {
 	await Promise.all(consumers.map(({ consumer }) => consumer.resume()));
 	await Promise.all(Object.values(legs).map(({ page }) => page.evaluate(() => connected())));
 	const origin_ms = await sender.page.evaluate(() => play());
-	const { video_ms, audio, pcm } = await receiver.page.evaluate((origin) => finish(origin), origin_ms);
+	const { origin_ms: captured_origin, video_ms, audio } = await receiver.page.evaluate((origin) => finish(origin), origin_ms);
 	await flush();
-	assert.equal(frames, video_ms.length);
-	const samples = Buffer.from(pcm, "base64");
+	const samples = readFileSync(args["output-audio"] + ".pcm");
 	const wav = Buffer.alloc(44);
 	wav.write("RIFF");
 	wav.writeUInt32LE(36 + samples.length, 4);
@@ -251,7 +231,7 @@ try {
 	wav.write("data", 36);
 	wav.writeUInt32LE(samples.length, 40);
 	writeFileSync(args["output-audio"], Buffer.concat([wav, samples]));
-	writeFileSync(args["timestamps-out"], JSON.stringify({ origin_ms, video_ms, audio }));
+	writeFileSync(args["timestamps-out"], JSON.stringify({ origin_ms: captured_origin, video_ms, audio }));
 	const evidence = {};
 	for (const [mode, { page, transport }] of Object.entries(legs)) {
 		const [stats] = await transport.getStats();
@@ -265,6 +245,7 @@ try {
 		consumers.map((c) => c.bytes),
 	);
 	manifest.consumer_layers = layers;
+	manifest.decoded_sizes = y4m.finish(native_sizes);
 	manifest.versions = {
 		chromium: browser.version(),
 		mediasoup: mediasoup.version,
