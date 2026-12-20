@@ -1,0 +1,119 @@
+# A/V runner
+
+Run from the repository root on a dedicated benchmark host. The full command
+requires all nine executables listed in [the registry](matrix.py). They ship
+in the adapter quests. The host must support distinct loopback binds on
+127.0.0.1, 127.0.0.2 and 127.0.0.3. Linux has these by default.
+
+```sh
+quest gate nix develop --command python3 -m runner runs/1/new-run
+quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-chrome-p2p --scenario low-bw
+```
+
+The destination must be new. Either filter makes a diagnostic run, which
+includes Clean and never writes an index. The runner holds an exclusive
+host lock through grading and publication. A failed seed stops the entire
+invocation. Start over with a fresh matrix.
+
+## Adapter contract
+
+Install an executable at `adapters/<row>/run`. The runner invokes it once
+per seed with the following arguments. All file paths are absolute.
+
+| Argument | Contract |
+| --- | --- |
+| `--mode sender\|receiver` | Which peer connects to the shaper |
+| `--input-video`, `--input-audio` | Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
+| `--output-video`, `--output-audio`, `--timestamps-out` | Presentations, including gaps and repeats, per the [grader contract](../grader/README.md) |
+| `--client-ip` | Bind the shaped peer to this isolated loopback IP |
+| `--shaper-addr` | Only remote IP:port offered to that peer, including ICE candidates |
+| `--target-addr` | Bind the far endpoint (other peer, SFU or relay) to this IP:port. The shaper forwards here |
+| `--manifest-out` | Write the JSON observations below |
+
+Disable fallback paths and reject renegotiations that leave this contract.
+For a relay the other leg connects directly. For receiver mode, the receiver
+initiates the connection and media flows back through the shaper. Start
+promptly since steps run from shaper bind. Exit zero only after closing
+the capture and all child processes. Clean uses sender mode except that
+MoQ JS Direct also runs receiver mode to test its reversed media pipeline.
+
+Populate `adapter.json` from session metrics or selected ICE stats. An
+example of the shape for a browser P2P run follows. All values, including
+the remote socket, must reflect the actual run. Copying command arguments
+into a manifest cannot establish the selected path.
+
+```json
+{
+  "adapter": "webrtc-chrome-p2p", "mode": "sender",
+  "topology": "p2p", "transport": "webrtc-udp",
+  "video_codec": "h264", "audio_codec": "opus",
+  "encoder": "VideoToolbox", "decoder": "VideoToolbox",
+  "ice_pair": {"local": "127.0.0.3:43127", "remote": "127.0.0.1:48430"},
+  "versions": {"chromium": "145.0.7632.6"},
+  "encoded_bytes": {"up": 1593224}
+}
+```
+
+MoQ uses `hop` in place of `ice_pair`, with the same socket fields.
+Supply exact component versions or full git revisions for the registry's
+components. Both MoQ components must match the flake lock. Versions must
+remain constant across all seeds and scenarios for a row. Additional
+diagnostics are preserved. The runner can check consistency with independent
+shaper counters and grader measurements. Adapter reviews must still verify
+the origin of runtime observations.
+
+Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
+and Opus payload bytes offered to that leg before network loss, across all
+transmitted layers. Reject missing counters. The shaper must exit successfully
+and observe traffic both ways, with at least half the encoded bytes in the
+media direction. Reverse traffic cannot make up the difference.
+
+## Profiles and publication
+
+[Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
+near-zero profiles and its audio-quality A/V profiles from
+[the pinned source](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
+The runner swaps whole links when the original bottleneck points the other
+way. LiveTok-parity applies the cap and loss on the media path with equal
+propagation delays each way and the shaper's default 1500-byte burst and
+100 ms queue. The bandwidth drop starts at 10 s, like cellular-step, and
+recovers at 30 s. Every output includes the exact seeded TOML.
+
+Stationary scenarios play one 10-second clip. Dynamic scenarios include a
+full clip after recovery, with 85 seconds for the upstream A/V staircase.
+The shared stamper loops before assigning IDs and generating the audio pilot.
+Change profiles or policy in a new epoch.
+
+Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw shaper and
+adapter reports, resource samples, grader report, timeline and comparison
+MP4. The final index pairs quality, coverage and interruption metrics. Each
+summary spans seeds 1, 2 and 3 with median, inclusive IQR, minimum and
+maximum. A missing measurement in any seed yields a null summary. The runner
+checks the matrix and hashes of its verified evidence before atomically
+renaming the staged directory.
+
+## Calibration and host evidence
+
+Reproduce the codec reference with
+`quest gate nix develop --command python3 -m runner.calibrate`. The ten-second
+stamped clip at 720p30 scored about 85, 91 and 94 mean VMAF at 1.5, 2.5 and
+4 Mbps with x264 veryfast zerolatency, each with 100% frame coverage and
+zero freezes. Mono libopus at 32, 48 and 64 kbps
+scored about 3.21, 3.59 and 3.72 ViSQOL MOS, each with 100% audio coverage,
+zero silence and no underruns. This calibration is separate from the contender
+matrix.
+
+The runner logs cumulative host CPU and idle seconds, used memory and
+per-process CPU seconds and RSS for its process tree to `host.jsonl`.
+Take differences between monotonic samples for utilization. Sampling starts
+at adapter launch, repeats every second and ends at adapter exit.
+
+The epoch-1 Clean gates apply to every seed. Require 1280×720, at least
+29 effective fps and 98% frame coverage. Mean VMAF must reach 70 and ViSQOL
+MOS 2.8. These are sanity floors with room for software encoders, startup
+adaptation and VoIP Opus. Require at least 98% audio coverage and at most
+2% silence so a short surviving fragment cannot pass. Median signed lip
+offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
+allowing initial convergence while checking drift. Two consecutive full
+one-second intervals below 5% host idle invalidate a capture. I/O wait and
+steal count as busy. Offline stamping and grading are outside that window.

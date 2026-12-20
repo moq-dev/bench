@@ -59,6 +59,10 @@ downloaded and cached bytes must match the SHA-256 pins in [stamp.py](stamp.py).
   by 0.98 to leave headroom. The tracks are independent, so A/V offset
   measures transport timing relative to stamped media time.
 
+Use `grader/stamp --duration 30 .tmp/source` for longer scenarios. The
+stamper loops the raw clip before assigning unique frame IDs and generates
+one continuous pilot for the requested number of whole seconds.
+
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful

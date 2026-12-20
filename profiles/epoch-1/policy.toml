@@ -1,0 +1,23 @@
+min_idle_pct = 5
+max_silence_pct = 2
+
+[clean]
+"video.effective_fps" = 29
+"video.frames_received_pct" = 98
+"video.vmaf.mean" = 70
+"audio.visqol_mos" = 2.8
+"audio.audio_coverage_pct" = 98
+"av_sync.within_45ms_pct" = 80
+
+# One full fixture for stationary paths. Dynamic paths include recovery.
+[duration_s]
+clean = 10
+cellular-step = 30
+cellular-bursty = 30
+cellular-deep = 30
+av-bloat = 55
+av-staircase = 85
+3g = 10
+lossy-wifi = 10
+low-bw = 10
+bw-drop = 40

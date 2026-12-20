@@ -64,10 +64,6 @@ Implementation steps:
     a missing `adapter.json` field, a Clean baseline failure, a contended-host
     flag, and a partial matrix.
 
-## Waiting
-
-- moq-dev/moq: `moq-shaper` exported in `flake.nix` with per-direction `--report` byte counters and a WebRTC ICE non-bypass test ([moq-dev/moq#12631](https://github.com/moq-dev/moq/pull/12631), from `quest/0.22.x/media-transport-bench/shaper-flake-and-ice.md`). Check: moq-dev/moq#12631 is merged, `nix build github:moq-dev/moq#moq-shaper` succeeds, and `moq-shaper --help` lists `--report`.
-
 ## Closes
 
 - [moq-dev/bench#3](https://github.com/moq-dev/bench/issues/3)

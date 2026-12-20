@@ -1,0 +1,15 @@
+name = "lossy-wifi"
+seed = 1
+shared = true
+
+[up]
+delay = "60ms"
+loss = 0.05
+
+[up.rate]
+bits_per_second = 8000000
+burst = 1500
+queue = "100ms"
+
+[down]
+delay = "60ms"
