@@ -1,6 +1,7 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +12,8 @@ import numpy as np
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, validate
-from .voice.score import score_downlink, score_uplink
+from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
+from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, grade, score_downlink, score_uplink, to_caller_ms
 
 
 def fixture(length=96_000):
@@ -21,6 +23,59 @@ def fixture(length=96_000):
 
 
 class VoiceGolden(unittest.TestCase):
+    def test_caller_projection_preserves_gaps_and_bpe_words(self):
+        samples = np.full(960, 1000, dtype=np.int16)
+        clock = np.r_[np.arange(480, dtype=float) / 48, 20 + np.arange(480, dtype=float) / 48]
+        projected = _project_caller_grid(samples, clock, count=1440)
+        self.assertGreater(np.mean(projected[:480]), 900)
+        self.assertEqual(np.max(np.abs(projected[480:960])), 0)
+        result = dict(text="hello world", tokens=["▁hello", "▁wor", "ld"], timestamps=[0, 0.01, 0.015])
+        caller = to_caller_ms(clock + 70, {0: 0, 960: 480})
+        self.assertEqual(_transcript_words(result, caller), ([("hello", 0), ("world", 20)], {0, 2}))
+        np.testing.assert_array_equal(to_caller_ms(clock, {}), clock)
+
+    def test_barge_in_clock_gap_is_silence(self):
+        samples = np.zeros(48_000, dtype=np.int16)
+        clock = np.r_[np.arange(4_800, dtype=float) / 48, 300 + np.arange(43_200, dtype=float) / 48]
+        samples[:4_800] = 1000
+        result, _ = _barge_in_metrics(samples, clock, 0)
+        self.assertEqual(result["barge_in_stop_ms"], 100)
+
+    def test_barge_in_stop_and_residual_leak(self):
+        samples = np.zeros(48_000, dtype=np.int16)
+        samples[4_800:10_560] = 1_000
+        samples[16_800:18_240] = 1_000
+        clock = np.arange(len(samples), dtype=float) / 48
+        result, _ = _barge_in_metrics(samples, clock, 100)
+        self.assertAlmostEqual(result["barge_in_stop_ms"], 120, delta=10)
+        self.assertGreaterEqual(result["barge_in_post_stop_leak_ms"], 20)
+        late = np.zeros(60_000, dtype=np.int16)
+        late[4_800:45_600] = 1_000
+        late_result, _ = _barge_in_metrics(late, np.arange(len(late), dtype=float) / 48, 100)
+        self.assertAlmostEqual(late_result["barge_in_stop_ms"], 850, delta=10)
+
+    def test_synthetic_rir_delay_and_active_power(self):
+        render = np.repeat([1000, 0, 1000, 0, 0], 480)
+        near = np.repeat([0, 0, 0, 2000, 0], 480)
+        rir = np.array([8192, 4096], dtype=np.int16)
+        expected = np.pad(np.convolve(render, [0.25, 0.125]), (480, 0))
+        np.testing.assert_allclose(convolve_rir(render, rir, 10), expected, atol=1e-10)
+        for gain in (1.0, 0.001):
+            echo = synthesize_echo(render, np.array([gain]), 10, near, 0)
+            np.testing.assert_allclose(echo, np.roll(render, 480) * 2, atol=1e-9)
+            _, far, talk = derive_masks(near, echo)
+            passed, _ = score_aec(echo, echo, far, talk, set())
+            self.assertAlmostEqual(passed["erle_db"], 0)
+            self.assertEqual(passed["false_barge_in_rate_pct"], 100)
+            cancelled, _ = score_aec(echo, near, far, talk, set())
+            self.assertGreater(cancelled["erle_db"], 50)
+            self.assertEqual(cancelled["false_barge_in_rate_pct"], 0)
+
+    def test_adjacent_speech_is_not_double_talk(self):
+        near = np.repeat([1000, 0], 480)
+        with self.assertRaisesRegex(ValueError, "double-talk"):
+            derive_masks(near, near[::-1])
+
     def test_clean_prompt_and_schema(self):
         reference = fixture()
         corpus = {"transcript": "August fifteenth eighteen eighty two", "entities": ["August fifteenth", "eighteen eighty two"]}
@@ -29,6 +84,12 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(result["entity_accuracy_pct"], 100)
         self.assertEqual(result["speech_coverage_pct"], 100)
         report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
+        validate(report)
+
+    def test_schema_one_reports_remain_readable(self):
+        reference = fixture()
+        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
+        report = {"schema_version": 1, "suite": "voice", "epoch": EPOCH, "uplink": result}
         validate(report)
 
     def test_blackout_loses_coverage_and_entity(self):
@@ -122,7 +183,7 @@ class VoiceCorpus(unittest.TestCase):
             self.files[asset_id] = path
             asset = {"id": asset_id, "url": url, "sha256": digest, "path": f"{asset_id}.wav", "role": role, "sample_rate_hz": 48000, "channels": 1, "sample_format": "pcm_s16le"}
             if role == "caller_prompt":
-                asset.update({"transcript": "hello", "entities": ["hello"], "speech_windows_ms": [[0, 100]]})
+                asset.update({"transcript": "hello", "entities": ["hello"], "speech_windows_ms": [[0, 100]], "word_timestamps_ms": [50]})
             self.manifest["assets"].append(asset)
 
     def tearDown(self):
@@ -164,13 +225,207 @@ class VoiceCorpus(unittest.TestCase):
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
         (capture / "metadata.json").write_text('{"uplink_asset_id": "caller-turn-01"}')
         with patch("grader.voice.score.transcribe", return_value={"text": "hello", "tokens": [], "timestamps": []}):
-            from .voice.score import grade
-
             output = self.root / "nested" / "result"
             grade(first, capture, output)
         self.assertTrue((output / "report.json").is_file())
         self.assertTrue((output / "comparison.mp4").is_file())
         self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
+
+    def conversation(self, *, partial=False, timed=False, overlap_only=False):
+        self.capture = self.root / "capture"
+        self.capture.mkdir()
+        self.stamped = self.root / "stamped"
+        self.meta = dict(scenario="aec", render_tap=True, acoustic_delay_ms=20,
+                         enr_db=10 * np.log10(0.25).item(), rir_asset_id="rir-small-room",
+                         uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")
+        prompt = next(asset for asset in self.manifest["assets"] if asset["id"] == "caller-turn-01")
+        prompt.update(transcript="new bay new york york", entities=["new bay", {"text": "new york"}],
+                      speech_windows_ms=[[200, 400]])
+        if timed:
+            prompt["word_timestamps_ms"] = [210, 240, 270, 320, 370]
+        else:
+            del prompt["word_timestamps_ms"]
+        rng = np.random.default_rng(42)
+        near = rng.choice([-1000, 1000], 600 * 48).astype(np.int16)
+        near[:200 * 48] = near[400 * 48:] = 0
+        render = rng.choice([-500, 500], len(near)).astype(np.int16)
+        render[500 * 48:] = 0
+        if partial:
+            render[280 * 48:330 * 48] = 0
+        if overlap_only:
+            render[:180 * 48] = render[380 * 48:] = 0
+        write_wav(self.files["caller-turn-01"], near)
+        write_wav(self.files["downlink-reply-01"], render)
+        write_wav(self.files["rir-small-room"], np.array([16384]))
+        stamp_voice(self.manifest, self.files, self.stamped)
+        self.mic = read_wav(self.stamped / "caller-turn-01.wav")
+        self.render = read_wav(self.stamped / "downlink-reply-01.wav")
+        self.echo = np.roll(render, 20 * 48)
+        # The first mic sample is 50 ms before origin, with 80 ms transit.
+        self.clock("timestamps.json", 1000, [(0, 950)])
+        self.clock("downlink_timestamps.json", 990, [(0, 970)])
+        write_wav(self.capture / "downlink.wav", np.pad(self.render, (30 * 48, 0)))
+        self.asr = dict(text=prompt["transcript"], tokens=["▁new", "▁ba", "y", "▁new", "▁york", "▁york"],
+                        timestamps=[0.34, 0.37, 0.38, 0.40, 0.45, 0.50])
+
+    def clock(self, name, origin, blocks):
+        rows = [dict(sample=ms * 48, capture_ms=value) for ms, value in blocks]
+        (self.capture / name).write_text(json.dumps(dict(origin_ms=origin, audio=rows)))
+
+    def run_grade(self, mic, name="result"):
+        output = self.root / name
+        write_wav(self.capture / "audio.wav", np.pad(mic, (130 * 48, 0)))
+        (self.capture / "metadata.json").write_text(json.dumps(self.meta))
+        run = subprocess.run
+
+        def record_evidence(command, **kwargs):
+            if command[0] == "ffmpeg":
+                self.cues = (Path(command[-1]).parent.parent / "conversation.srt").read_text()
+            return run(command, **kwargs)
+
+        with patch("grader.voice.score.transcribe", return_value=self.asr) as oracle, patch("subprocess.run", record_evidence):
+            grade(self.stamped, self.capture, output)
+            oracle.assert_called_once()
+        rows = [json.loads(line) for line in (output / "voice-timeline.jsonl").read_text().splitlines()]
+        return json.loads((output / "report.json").read_text()), rows
+
+    def test_stamped_aec_pass_through(self):
+        self.conversation()
+        report, rows = self.run_grade(self.mic + self.echo)
+        aec = report["aec"]
+        self.assertAlmostEqual(aec["erle_db"], 0, delta=0.1)
+        self.assertEqual(aec["false_barge_in_rate_pct"], 100)
+        self.assertTrue(rows[10]["aec_residual_echo"])
+
+    def test_stamped_aec_ideal_untimed_and_timeline(self):
+        self.conversation()
+        write_wav(self.capture / "downlink.wav", np.pad(self.render // 4, (30 * 48, 0)))
+        mic = self.mic.copy()
+        mic[:200 * 48] //= 4
+        report, rows = self.run_grade(mic)
+        aec = report["aec"]
+        self.assertGreater(aec["erle_db"], 50)
+        self.assertEqual(aec["false_barge_in_rate_pct"], 0)
+        self.assertEqual(aec["double_talk_wer"], 0)
+        self.assertEqual(aec["speech_coverage_pct"], 100)
+        self.assertEqual(report["downlink"]["ttfa_ms"], 10)
+        self.assertEqual([r["sample_10ms"] for r in rows if r["aec_double_talk"]], list(range(20, 40)))
+        self.assertEqual([r["sample_10ms"] for r in rows if r["aec_far_end_only"]], [*range(2, 20), *range(40, 52)])
+        self.assertEqual(rows[20]["latency_ms"], 80)
+        self.assertEqual(len(rows), 60)
+        self.assertIn("00:00:00,200 --> 00:00:00,400", self.cues)
+        self.assertIn("\ndouble-talk\n", self.cues)
+
+    def test_stamped_aec_suppression_keeps_denominator(self):
+        self.conversation()
+        self.asr = dict(text="", tokens=[], timestamps=[])
+        report, rows = self.run_grade(np.zeros_like(self.mic))
+        self.assertEqual(report["aec"]["speech_coverage_pct"], 0)
+        self.assertEqual(report["aec"]["double_talk_wer"], 1)
+        self.assertEqual(report["aec"]["entity_accuracy_pct"], 0)
+        self.assertTrue(rows[25]["aec_double_talk"])
+        self.assertFalse(rows[25]["matched"])
+
+    def test_stamped_aec_partial_untimed_rejected(self):
+        self.conversation(partial=True)
+        with self.assertRaisesRegex(ValueError, "word_timestamps_ms"):
+            self.run_grade(self.mic)
+        self.assertFalse((self.root / "result").exists())
+
+    def test_stamped_aec_no_far_only_rejected(self):
+        self.conversation(overlap_only=True)
+        with self.assertRaisesRegex(ValueError, "far-end-only"):
+            self.run_grade(self.mic)
+
+    def test_stamped_aec_partial_timed_entity_and_asr(self):
+        self.conversation(partial=True, timed=True)
+        # "new york" crosses the echo gap, though both words occur elsewhere.
+        self.asr["tokens"][-1] = "▁wrong"
+        self.asr["tokens"].insert(0, "▁echo")
+        self.asr["timestamps"].insert(0, 0.23)
+        self.asr["text"] = "echo new bay new york wrong"
+        self.meta.update(ip_rebind_ms=240, rebind_window_ms=20)
+        mic = self.mic.copy()
+        mic[:200 * 48] = 0  # ASR echo precedes the first pilot match.
+        report, rows = self.run_grade(mic)
+        self.assertEqual(report["uplink"]["rebind_wer"], 0)
+        self.assertEqual(report["aec"]["entity_accuracy_pct"], 100)
+        self.assertEqual(report["aec"]["double_talk_wer"], 0.25)
+        self.assertAlmostEqual(report["aec"]["false_barge_in_rate_pct"], 100 / 30)
+        self.assertEqual(rows[32]["aec_segment"], "inactive")
+
+    def test_stamped_barge_gap_leak_bytes_and_timeline(self):
+        self.conversation()
+        self.meta.update(scenario="barge-in", burst_origin_ms=980, barge_in_onset_ms=1105)
+        # Non-aligned onset, 120 ms to stop, 100 ms gap, 30 ms leak.
+        speaker = np.r_[np.zeros(30 * 48), self.render[:225 * 48],
+                        self.render[325 * 48:355 * 48], np.zeros(120 * 48)]
+        write_wav(self.capture / "downlink.wav", speaker)
+        self.clock("downlink_timestamps.json", 990, [(0, 970), (255, 1325)])
+        wire = self.capture / "wire_bytes_series.jsonl"
+        wire.write_text("".join(json.dumps(dict(timestamp_ms=t, down_bytes=b)) + "\n"
+                                for t, b in [(1100, 100), (1200, 300), (1300, 700), (1500, 900)]))
+        report, rows = self.run_grade(self.mic)
+        down = report["downlink"]
+        self.assertEqual(down["ttfa_ms"], 20)
+        self.assertEqual(down["barge_in_stop_ms"], 120)
+        self.assertEqual(down["barge_in_post_stop_leak_ms"], 30)
+        self.assertEqual(down["post_interrupt_wire_bytes"], 290)
+        self.assertEqual(down["post_interrupt_tail_wire_bytes"], 790)
+        self.assertEqual(rows[10]["barge_in_onset_ms"], 105)
+        self.assertEqual(rows[22]["barge_in_silence_start_ms"], 225)
+        self.assertEqual(rows[25]["barge_in_phase"], "silent")
+        self.assertEqual([row["sample_10ms"] for row in rows if row["barge_in_phase"] == "leak"], [32, 33, 34])
+        self.assertEqual(rows[22]["barge_in_phase"], "silent")
+        self.assertIn("00:00:00,105 --> 00:00:00,225", self.cues)
+        self.assertIn("00:00:00,325 --> 00:00:00,355", self.cues)
+        for key in ("barge_in_stop_ms", "barge_in_post_stop_leak_ms", "post_interrupt_wire_bytes", "post_interrupt_tail_wire_bytes"):
+            for bad in (-1, float("nan"), float("inf")):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    validate({**report, "downlink": {**down, key: bad}})
+
+    def test_barge_requires_speaker_onset_and_valid_wire(self):
+        self.conversation()
+        self.meta["render_tap"] = False
+        with self.assertRaisesRegex(ValueError, "live render tap"):
+            self.run_grade(self.mic)
+        self.meta.update(scenario="barge-in")
+        with self.assertRaisesRegex(ValueError, "onset"):
+            self.run_grade(self.mic)
+        self.meta["barge_in_onset_ms"] = 1100
+        wire = self.capture / "wire_bytes_series.jsonl"
+        for points in ([(1000, 5), (1200, 2)], [(1200, 5)], [(1100, 1), (1090, 2)]):
+            wire.write_text("".join(json.dumps(dict(timestamp_ms=t, down_bytes=b)) + "\n" for t, b in points))
+            with self.assertRaisesRegex(ValueError, "wire"):
+                self.run_grade(self.mic)
+        (self.capture / "downlink.wav").unlink()
+        with self.assertRaisesRegex(ValueError, "downlink.wav"):
+            self.run_grade(self.mic)
+
+    def test_aec_partial_mic_gap_charges_missing_speech(self):
+        self.conversation(timed=True)
+        # Drop caller 250..300 ms from PCM while retaining the wall-clock gap.
+        self.clock("timestamps.json", 1000, [(0, 950), (380, 1380)])
+        mic = np.r_[self.mic[:250 * 48], self.mic[300 * 48:]]
+        self.asr["timestamps"] = [0.34, 0.37, 0.38, 0.40, 0.45]
+        self.asr["tokens"].pop(3)
+        self.asr["text"] = "new bay york york"
+        self.meta.update(ip_rebind_ms=350, rebind_window_ms=80)
+        report, rows = self.run_grade(mic)
+        self.assertEqual(report["uplink"]["rebind_wer"], 0)
+        self.assertEqual(report["aec"]["speech_coverage_pct"], 75)
+        self.assertEqual(report["aec"]["double_talk_wer"], 0.2)
+        self.assertFalse(rows[26]["matched"])
+        self.assertTrue(rows[26]["aec_double_talk"])
+        self.assertEqual(rows[30]["latency_ms"], 80)
+
+    def test_barge_short_trailing_silence_is_not_a_stop(self):
+        self.conversation()
+        self.meta.update(scenario="barge-in", barge_in_onset_ms=1100)
+        write_wav(self.capture / "downlink.wav", np.r_[self.render[:200 * 48], np.zeros(99 * 48)])
+        report, _ = self.run_grade(self.mic)
+        self.assertIsNone(report["downlink"]["barge_in_stop_ms"])
+        self.assertIsNone(report["downlink"]["barge_in_post_stop_leak_ms"])
 
 
 if __name__ == "__main__":

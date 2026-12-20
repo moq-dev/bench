@@ -72,6 +72,11 @@ diagnostics are preserved. The runner can check consistency with independent
 shaper counters and grader measurements. Adapter reviews must still verify
 the origin of runtime observations.
 
+Chromium WebRTC adapters must include the native `decoded_sizes` histogram
+returned by [the track writer](../adapters/chromium/), for example
+`{"640x360": 30, "1280x720": 270}`. Counts must cover every captured frame.
+The uniform Clean gates below apply to the captured canvas.
+
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
 transmitted layers. Reject missing counters. The shaper must exit successfully
@@ -82,7 +87,7 @@ media direction. Reverse traffic cannot make up the difference.
 
 [Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
 near-zero profiles and its audio-quality A/V profiles from
-[the pinned source](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
+[the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
 way. LiveTok-parity applies the cap and loss on the media path with equal
 propagation delays each way and the shaper's default 1500-byte burst and
