@@ -176,6 +176,7 @@ function watch(connection) {
 	const video_ms = [],
 		audio = [],
 		buffers = [],
+		missing = [],
 		rendered = {};
 	const output = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
 	let writes = Promise.resolve();
@@ -200,10 +201,15 @@ function watch(connection) {
 				new Blob(
 					[
 						`
+            // The player's render worklet reports what its ring owed and did not supply each
+            // quantum, before this downstream tap renders it. Time stretching never counts.
+            let missing = 0;
+            globalThis[Symbol.for("@moq/watch/rendered")] = (_frame, samples) => { missing = samples; };
             registerProcessor("tap", class extends AudioWorkletProcessor {
                 process(inputs) {
                     const samples = inputs[0][0] ?? new Float32Array(128);
-                    this.port.postMessage({time: currentTime, samples});
+                    this.port.postMessage({time: currentTime, samples, missing});
+                    missing = 0;
                     return true;
                 }
             });`,
@@ -227,6 +233,7 @@ function watch(connection) {
 			buffers.push(
 				Int16Array.from(data.samples, (x) => Math.min(32767, Math.max(-32768, Math.round(x * 32768)))),
 			);
+			missing.push(data.missing);
 		};
 		root.connect(tap);
 	});
@@ -255,6 +262,7 @@ function watch(connection) {
 			underruns: stats.underruns,
 			accelerated_ms: stats.accelerated.asMillis(),
 			trimmed_ms: stats.trimmed.asMillis(),
+			gaps: gaps(missing, buffers, setup, rate),
 		};
 		return {
 			video_ms,
@@ -269,6 +277,26 @@ function watch(connection) {
 			received: player.video.out.stats.peek()?.frames,
 		};
 	};
+}
+
+// Fold the render worklet's per-quantum shortfall into runs of missing samples after the origin,
+// ignoring the tune-in before the ring first supplies audio.
+function gaps(missing, buffers, setup, rate) {
+	const runs = [];
+	let at = -setup,
+		started = false,
+		open;
+	missing.forEach((samples, i) => {
+		const length = buffers[i].length;
+		if (!started && samples < length) started = true;
+		if (!started || !samples) open = undefined;
+		else if (at >= 0) {
+			if (!open) runs.push((open = { at_ms: ((at + length - samples) * 1000) / rate, ms: 0 }));
+			open.ms += (samples * 1000) / rate;
+		}
+		at += length;
+	});
+	return runs;
 }
 
 async function post(url, body) {

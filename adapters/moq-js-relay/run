@@ -108,7 +108,9 @@ def main():
         with subprocess.Popen([os.environ["BENCH_MOQ_JS_RELAY"], "--listen", addr, "--auth-public", "",
                                "--listen-tls-generate", "127.0.0.1", "--web-http-listen", addr,
                                "--internal-listen", addr], stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True) as relay:
+                              # Plain logs keep the bind scrape independent of the caller's terminal.
+                              env=dict(os.environ, NO_COLOR="1"), stderr=subprocess.STDOUT,
+                              text=True) as relay:
             logs = None
             try:
                 endpoints = bind(relay)

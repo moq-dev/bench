@@ -37,5 +37,8 @@ the isolated relay's subscriber payload counter, which includes MoQ catalog
 and media framing. This conservatively raises the anti-bypass denominator.
 The manifest includes layer catalogs, estimated send rates in bits per
 second, actual paint counts by height and audio playout statistics.
+Playout `gaps` list each run of samples the player's render worklet owed
+and did not supply after the origin, in milliseconds of capture time.
+Automatic time stretching appears only in `accelerated_ms`.
 Encoder and decoder names identify the observed WebCodecs APIs. Chromium
 does not expose their underlying codec library through those APIs.
