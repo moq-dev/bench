@@ -419,15 +419,11 @@ def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corp
     elif len(timestamps) == len(hyp_words):
         timestamped_words = [(word, float(stamp) * 1000) for word, stamp in zip(hyp_words, timestamps)]
     if timestamped_words:
-        points = sorted(
-            (float(to_caller_ms([capture_pos / 48], latency)[0]), ref_sample / 48)
-            for ref_sample, capture_pos in matches.items()
-        )
+        points = sorted((capture_pos / 48, ref_sample / 48) for ref_sample, capture_pos in matches.items())
         def reference_time(capture_time):
             if not points:
                 return capture_time
-            caller_time = float(to_caller_ms([capture_time], latency)[0])
-            return float(np.interp(caller_time, [point[0] for point in points], [point[1] for point in points]))
+            return float(np.interp(capture_time, [point[0] for point in points], [point[1] for point in points]))
         hyp_window = [word for word, stamp in timestamped_words if lo <= reference_time(stamp) <= hi]
     else:
         if hyp_words:
