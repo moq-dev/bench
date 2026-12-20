@@ -1,7 +1,7 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
 
 [repo]
-shell = ["grader/visqol.nix"]
+shell = ["adapters/webrtc-livekit-sfu/server.nix", "grader/visqol.nix"]
 
 [tests.quest-check]
 tier = "pr"
@@ -18,3 +18,7 @@ run = "python3 -m unittest -v runner.test_runner"
 [tests.voice-corpus]
 tier = "pr"
 run = "python3 -m unittest -v grader.test_voice"
+
+[tests.livekit-stats]
+tier = "pr"
+run = "node --test adapters/webrtc-livekit-sfu/stats.test.js"

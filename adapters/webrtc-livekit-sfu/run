@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Run one isolated LiveKit room with a single UDP mux."""
+import argparse
+import base64
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import wave
+
+import psutil
+
+HERE = Path(__file__).resolve().parent
+HOST = "127.0.0.1"
+
+
+def port(kind):
+    with socket.socket(type=kind) as sock:
+        sock.bind((HOST, 0))
+        return sock.getsockname()[1]
+
+
+def token(key, role):
+    def encode(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+    claims = dict(iss="bench", sub=role, exp=int(time.time()) + 300, video=dict(roomJoin=True, room="bench",
+                  canPublish=role == "sender", canSubscribe=role == "receiver"))
+    body = b".".join(encode(json.dumps(part).encode()) for part in
+                     (dict(alg="HS256", typ="JWT"), claims))
+    return (body + b"." + encode(hmac.digest(key.encode(), body, "sha256"))).decode()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["sender", "receiver"], required=True)
+    parser.add_argument("--shaper-addr", choices=["-"], required=True)
+    for name in ["input-video", "input-audio", "output-video", "output-audio",
+                 "timestamps-out", "manifest-out"]:
+        parser.add_argument("--" + name, required=True)
+    args = parser.parse_args()
+    key = secrets.token_hex(32)
+    udp = port(socket.SOCK_DGRAM)
+    signal = port(socket.SOCK_STREAM)
+    config = dict(port=signal, bind_addresses=[HOST], keys=dict(bench=key),
+                  rtc=dict(udp_port=udp, tcp_port=0, node_ip=HOST, use_external_ip=False,
+                           use_ice_lite=True, enable_loopback_candidate=True,
+                           ips=dict(includes=["127.0.0.1/32"])))
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "server.yaml"
+        path.write_text(json.dumps(config))
+        with subprocess.Popen(["livekit-server", "--config", path], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True) as server:
+            try:
+                for line in server.stdout:
+                    print(line, file=sys.stderr, end="")
+                    if "starting LiveKit server" in line:
+                        break
+                else:
+                    raise RuntimeError("LiveKit startup failed")
+                threading.Thread(target=lambda: sys.stderr.writelines(server.stdout), daemon=True).start()
+                version = json.loads(line.split("\t")[-1])["version"]
+                sockets = psutil.Process(server.pid).net_connections(kind="udp4")
+                if [s.laddr for s in sockets] != [(HOST, udp)]:
+                    raise RuntimeError(f"expected isolated LiveKit UDP mux, got {sockets}")
+                target = f"{HOST}:{udp}"
+                print(target, flush=True)
+                listen = input()
+                host, number = listen.split(":")
+                if host != "127.0.0.2" or not 0 < int(number) <= 65535:
+                    raise ValueError("invalid shaper")
+                chrome, = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-linux*/chrome")
+                payload = dict(chrome=str(chrome), version=version, **vars(args), target=target, listen=listen,
+                               url=f"ws://{HOST}:{signal}", sender=token(key, "sender"),
+                               receiver=token(key, "receiver"), pcm=directory + "/pcm")
+                subprocess.run(["node", HERE / "driver.js"], input=json.dumps(payload),
+                               text=True, stdout=sys.stderr, check=True)
+                with wave.open(args.output_audio, "wb") as audio:
+                    audio.setparams((1, 2, 48000, 0, "NONE", ""))
+                    audio.writeframes(Path(payload["pcm"]).read_bytes())
+            finally:
+                server.kill()
+
+
+if __name__ == "__main__":
+    main()
