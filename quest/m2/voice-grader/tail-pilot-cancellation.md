@@ -25,9 +25,12 @@ Decided 2026-12-19 (afk, `/quest-afk`):
 
 - ✅ Extend `audio.locate()` (`grader/audio.py`) to run 100 ms anchor search
   over whole 100 ms blocks (`range(0, len(reference) - BLOCK + 1, BLOCK)`) —
-  which already populates `candidates[start + BLOCK]` for the trailing partial
-  block — while matching every complete 10 ms step (`range(0, len(reference) -
-  STEP + 1, STEP)`) using the existing normalized correlation and RMS checks
+  which supplies the intact tail offset via `candidates[start + BLOCK]` —
+  plus a bounded tail-offset search inside the final partial block so
+  received steps shifted by a mid-tail gap still have candidate offsets
+  without a later whole-block anchor, while matching every complete 10 ms
+  step (`range(0, len(reference) - STEP + 1, STEP)`) using the existing
+  normalized correlation and RMS checks
   (rejected: zero-padding references to 100 ms, which distorts coverage
   denominators; unconditionally subtracting the pilot past matched steps, which
   would inject `-pilot` artifacts into dropped/silent tails).
@@ -42,11 +45,13 @@ Implementation steps:
 
 - **Complete 10 ms tail alignment (`grader/audio.py`, `grader/voice/score.py`):**
   - Update `audio.locate()` so anchor correlation iterates only complete 100 ms
-    blocks (`len(reference) >= BLOCK`) while the DP path matches all complete
-    10 ms steps across the entire reference (`len(reference) // STEP` steps).
-    Each trailing 10 ms step must still pass the real PCM normalized
-    correlation (`>= 0.5`), RMS floor (`>= 32`), monotonic non-overlap, and
-    contiguous clock checks.
+    blocks (`len(reference) >= BLOCK`), add a bounded tail-offset search for
+    the trailing partial block (when `len(reference) % BLOCK >= STEP`) to
+    supply shifted candidate offsets after a mid-tail deletion or jitter when
+    no subsequent whole-block anchor exists, and run the DP path across all
+    complete 10 ms steps (`len(reference) // STEP` steps). Each trailing 10 ms
+    step must still pass the real PCM normalized correlation (`>= 0.5`), RMS
+    floor (`>= 32`), monotonic non-overlap, and contiguous clock checks.
   - Remove the 100 ms block truncation in `score_uplink` (and `score_downlink`
     / AEC downlink cancellation), requiring `len(reference) >= audio.BLOCK` and
     scoring all complete 10 ms steps (`len(reference) // audio.STEP *
@@ -83,6 +88,11 @@ Implementation steps:
     (2) `audio_coverage_pct` (and `speech_coverage_pct` when active speech is
     dropped) strictly drops, and (3) `_cancel_matches()` leaves missing/silent
     tail samples untouched (zero `-pilot` artifact injected).
+  - **Tail-gap shift recovery proof**: delete a 10 ms interval inside the
+    final partial block (e.g. a 10 ms gap at 110 ms in a 190 ms fixture or
+    mid-tail in a 6460 ms fixture) and assert that the deleted step reports
+    `latency_ms = None` while genuinely received trailing steps at the
+    shifted offset still match and pilot-cancel cleanly.
   - Confirm `grader.test_golden` (`m0`) stays 100% unchanged and passing.
 
 ## Related

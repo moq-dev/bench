@@ -66,10 +66,20 @@ Implementation steps:
     `transcript`), ASR hypothesis text, high-stakes entities (string and
     `{"text": ...}` forms, preserving contiguous multi-word matching), and
     `_render_evidence` entity HUD checkmarks through the shared normalizer.
-  - Propagate onset timestamps in `_transcript_words()` when a single ASR word
-    expands into multiple spoken tokens (e.g. `"▁1882"` → `("eighteen", t)`,
-    `("eighty", t)`, `("two", t)`) so `_rebind_scores()` and
-    `_double_talk_text()` align consistently with normalized words.
+  - Propagate onset timestamps on both sides of normalization:
+    - In `_transcript_words()`, when a single ASR word expands into multiple
+      spoken tokens (e.g. `"▁1882"` → `("eighteen", t)`, `("eighty", t)`,
+      `("two", t)`), propagate that word's onset timestamp to every resulting
+      token.
+    - For reference `word_timestamps_ms` (consumed by `_word_times()`,
+      `_rebind_scores()`, and `_double_talk_text()`), accept timestamps
+      matching either the already-normalized token count or the raw reference
+      word count: when aligned to raw reference words (e.g. one corpus
+      timestamp on `"1882"`), normalize with per-word alignment in context
+      and propagate each raw word's timestamp to all expanded spoken tokens
+      (still failing loud on any mismatched count) so `_rebind_scores()`
+      never falls back to estimated uniform times and `_double_talk_text()`
+      never spuriously rejects expanded reference timestamps.
   - Preserve raw `reference` and raw `hypothesis` in `transcript.json` and
     `uplink.hypothesis` in `report.json` for auditability, and record
     `text_normalizer_version` and `asr_model_sha256` (from `grader/voice/model.py`)
@@ -88,8 +98,11 @@ Implementation steps:
     proper names (`Fan` vs `Van`, `Mercy` vs `Percy`, `Saul's` vs `Paul's`,
     `Burl` vs `Pearl`) always increase WER and fail entity accuracy.
   - Add context disambiguation tests (`15 weeks` vs `August 15`, `1,882` vs
-    `1882`, `Pearl St.` vs `St. Paul's`), timestamped BPE word expansion tests
-    for rebind/AEC, and backward-compatibility tests for schema 1 and 2 reports.
+    `1882`, `Pearl St.` vs `St. Paul's`), timestamped BPE word expansion and
+    reference `word_timestamps_ms` expansion tests covering both
+    `_rebind_scores()` and `_double_talk_text()` (plus negative tests for
+    mismatched timestamp counts), and backward-compatibility tests for schema
+    1 and 2 reports.
 
 ## Related
 

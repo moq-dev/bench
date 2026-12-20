@@ -44,11 +44,14 @@ Implementation steps:
     increment `SCHEMA_VERSION` by 1 from `main` (preserving all prior versions
     in `SUPPORTED_SCHEMA_VERSIONS`, `EPOCH = 1`) per Anti-Tamper Rule 6 so
     scores across oracle pins never mix.
-  - If replacing `caller-turn-02` on `corpus.moq.dev` instead: upload the
-    verified replacement `LibriTTS test-clean` proper-name + self-correction
-    prompt and updated manifest to R2, update the SHA-256 pins in
-    `grader/stamp.py` (pre-publication `voice-epoch-1` revision or bumped
-    corpus version per the maintainer's pick), and verify all 11 assets live.
+  - If replacing `caller-turn-02` on `corpus.moq.dev` instead: keep existing
+    corpus manifest and WAV URLs immutable (retain the old R2 objects so
+    earlier checkouts with empty caches never fail their pinned SHA-256
+    checks), publish the verified replacement `LibriTTS test-clean`
+    proper-name + self-correction prompt and updated manifest at new URLs
+    (even for a pre-publication `voice-epoch-1` revision, or a bumped corpus
+    version per the maintainer's pick), update both the URLs and SHA-256
+    pins in `grader/stamp.py`, and verify all 11 assets live.
 - **Enable repeatable live full-corpus regression (`quest.toml`, `justfile`):**
   - Add `[tests.voice-corpus-live]` in `quest.toml` (`tier = "nightly"`,
     `paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]`)
@@ -59,7 +62,10 @@ Implementation steps:
   - Run `just check`, `just ci`, and `just voice-verify` locally through
     `quest gate`, confirming all 4 pinned callers and both replies pass Clean
     floors (0% formatting-induced WER, 100% high-stakes entity accuracy
-    including `"Van"`, 100% intelligible turns, ViSQOL v3, `>=98%` speech/audio
+    across all entities of the active pinned prompts — including `"Van"` if
+    the current `caller-turn-02` is kept, or the replacement prompt's
+    entities if replaced — 100% intelligible turns, ViSQOL v3, `>=98%`
+    speech/audio
     coverage, exact tail pilot cancellation, byte-identical repeat runs,
     neutral Opus 32/48/64 kbps headroom, and all negative impairment controls).
 
