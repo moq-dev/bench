@@ -12,7 +12,7 @@ import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
-from .matrix import scenario_policy
+from .matrix import POLICY, scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -190,7 +190,8 @@ def run(executable, adapter, latency, source, work):
     control = work / "control"
     control.mkdir()
     args = [executable, "--adapter", adapter, "--scenario", scenario, "--max-latency-ms", latency,
-            "--input-dir", source, "--output-dir", work, "--control-dir", control]
+            "--input-dir", source, "--output-dir", work, "--control-dir", control,
+            "--uplink-asset", POLICY["uplink_asset_id"], "--downlink-asset", POLICY["downlink_asset_id"]]
 
     def command(role, ip, endpoint):
         return [*args, "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
@@ -298,7 +299,7 @@ def run(executable, adapter, latency, source, work):
                 raise ValueError(f"missing required Voice {anchor_name} event")
             if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
                 raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
-            if policy["kind"] in {"uplink-blackout", "downlink-blackout"}:
+            if policy["kind"] in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
                 restored = [
                     (left, right) for left, right in zip(phase_evidence, phase_evidence[1:])
                     if left.get("loss") == 1.0 and right.get("loss") == 0.0

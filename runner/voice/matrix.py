@@ -108,6 +108,19 @@ def validate_profiles() -> None:
             raise ValueError(f"invalid Voice profile identity: {name}")
         policy = scenario_policy(name)
         steps = profile.get(policy["direction"], {}).get("steps", [])
+        if steps and policy.get("start_ms") is not None:
+            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["start_ms"]:
+                raise ValueError(f"Voice profile start does not match policy: {name}")
+        if len(steps) >= 2 and policy.get("blackout_ms") is not None:
+            duration_ms = round((float(steps[-1]["at"].removesuffix("s")) - float(steps[0]["at"].removesuffix("s"))) * 1000)
+            if duration_ms != policy["blackout_ms"]:
+                raise ValueError(f"Voice profile blackout does not match policy: {name}")
+        if steps and policy.get("after_ttfa_ms") is not None:
+            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["after_ttfa_ms"]:
+                raise ValueError(f"Voice profile TTFA anchor does not match policy: {name}")
+        if steps and policy.get("rebind_ms") is not None:
+            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["rebind_ms"]:
+                raise ValueError(f"Voice profile rebind does not match policy: {name}")
         previous = 0.0
         for step in steps:
             at = step.get("at")
