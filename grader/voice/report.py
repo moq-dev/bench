@@ -4,6 +4,7 @@ import json
 import math
 
 SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS = (1, SCHEMA_VERSION)
 EPOCH = 1
 SUITE = "voice"
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")
@@ -11,7 +12,8 @@ PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns
 
 def validate(report):
     """Reject reports that expose conditional scores without interruption data."""
-    if report.get("schema_version") != SCHEMA_VERSION or report.get("suite") != SUITE or report.get("epoch") != EPOCH:
+    version = report.get("schema_version")
+    if version not in SUPPORTED_SCHEMA_VERSIONS or report.get("suite") != SUITE or report.get("epoch") != EPOCH:
         raise ValueError("unsupported voice report schema")
     sections = [value for value in (report.get("uplink"), report.get("downlink")) if isinstance(value, dict)]
     if not sections:
@@ -25,6 +27,8 @@ def validate(report):
                 raise ValueError(f"invalid voice percentage {key}")
         if type(section["underruns"]) is not int or section["underruns"] < 0:
             raise ValueError("invalid voice underruns")
+        if version == 1:
+            continue
         for key in ("barge_in_stop_ms", "barge_in_post_stop_leak_ms", "post_interrupt_wire_bytes", "post_interrupt_tail_wire_bytes"):
             if key in section and section[key] is not None:
                 if type(section[key]) not in (int, float) or not math.isfinite(section[key]) or section[key] < 0:

@@ -84,6 +84,12 @@ class VoiceGolden(unittest.TestCase):
         report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
         validate(report)
 
+    def test_schema_one_reports_remain_readable(self):
+        reference = fixture()
+        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
+        report = {"schema_version": 1, "suite": "voice", "epoch": EPOCH, "uplink": result}
+        validate(report)
+
     def test_blackout_loses_coverage_and_entity(self):
         reference = fixture()
         captured = reference.copy()
