@@ -116,7 +116,8 @@ matrix.
 The runner logs cumulative host CPU and idle seconds, used memory and
 per-process CPU seconds and RSS for its process tree to `host.jsonl`.
 Take differences between monotonic samples for utilization. Sampling starts
-at adapter launch, repeats every second and ends at adapter exit.
+when the runner sends the bound shaper address to the adapter, repeats
+every second and ends at adapter exit.
 
 The epoch-1 Clean gates apply to every seed. Require a 1280×720 capture,
 at least 29 effective fps and 98% frame coverage. The Y4M canvas alone
