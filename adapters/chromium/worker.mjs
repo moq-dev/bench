@@ -82,25 +82,32 @@ async function receive({ video, audio }) {
 	const sound = audio.getReader();
 	const video_ms = [];
 	const blocks = [];
-	async function pictures() {
-		for (;;) {
+	// Keep observing delivery while a loopback POST stalls. Bound copied
+	// frames by the same two seconds as the processor and drain on stop.
+	const pictures = new ReadableStream({
+		async pull(controller) {
 			const { value: frame, done } = await picture.read();
-			if (done) return;
+			if (done) return controller.close();
 			const time = now();
 			let data;
 			try {
 				const { width, height } = frame.visibleRect;
-				data = new Uint8Array(4 + width * height * 1.5);
+				data = new Uint8Array(4 + frame.allocationSize());
 				new Uint16Array(data.buffer, 0, 2).set([width, height]);
 				if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
 				await frame.copyTo(data.subarray(4));
 			} finally {
 				frame.close();
 			}
-			video_ms.push(time);
-			await transfer('frame', data);
-		}
-	}
+			// Distinguish frames delivered in one coarsened clock tick.
+			video_ms.push(Math.max(time, (video_ms.at(-1) ?? 0) + 0.001));
+			controller.enqueue(data);
+		},
+	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
+		// A typed-array POST makes DevTools copy each raw frame into its
+		// network events. Blob keeps the same bytes off the debugger pipe.
+		write: (data) => transfer('frame', new Blob([data])),
+	}));
 	async function samples() {
 		for (;;) {
 			const { value: frame, done } = await sound.read();
@@ -120,7 +127,7 @@ async function receive({ video, audio }) {
 		await Promise.all([picture.cancel(), sound.cancel()]);
 		return origin;
 	});
-	const [, , origin] = await Promise.all([pictures(), samples(), stop]);
+	const [, , origin] = await Promise.all([pictures, samples(), stop]);
 	const { audio: log, pcm } = recording(blocks, origin);
 	await transfer('pcm', pcm);
 	return { video_ms, audio: log };

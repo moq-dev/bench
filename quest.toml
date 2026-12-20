@@ -19,14 +19,18 @@ run = "python3 -m unittest -v runner.test_runner"
 tier = "pr"
 run = "python3 -m unittest -v grader.test_voice"
 
-[tests.webrtc-chrome-p2p]
+[tests.webrtc-pion-p2p]
 tier = "pr"
-run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs adapters/chromium/audio.test.mjs"
-
-[tests.chromium-y4m]
-tier = "pr"
-run = "python3 -m unittest -v adapters.chromium.test_y4m"
+run = "go test -C adapters/webrtc-pion-p2p ./..."
 
 [tests.str0m]
 tier = "pr"
 run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"
+
+[tests.chromium-audio]
+tier = "pr"
+run = "node --test adapters/chromium/audio.test.mjs"
+
+[tests.chromium-y4m]
+tier = "pr"
+run = "python3 -m unittest -v adapters.chromium.test_y4m"

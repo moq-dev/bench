@@ -27,3 +27,15 @@ test('keep silence and repeats, trim pre-roll and preserve gaps without callback
 		[0, -5, -5, 11].flatMap((x) => Array(480).fill(x)),
 	);
 });
+
+test('a delayed first read cannot hide a lost block or overlap the next segment', () => {
+	const pcm = new Int16Array(480);
+	const { audio } = recording([
+		{ time: 115, timestamp: 0, pcm },
+		{ time: 120, timestamp: 20000, pcm },
+	], 100);
+	assert.deepEqual(audio, [
+		{ sample: 0, capture_ms: 115 },
+		{ sample: 480, capture_ms: 135 },
+	]);
+});

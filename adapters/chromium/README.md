@@ -27,10 +27,17 @@ control origin. The workers resolve the following endpoints relative to
    uploading. Audio uses the first post-origin block and the 48 kHz sample
    clock, with new anchors for missing processor blocks.
 
-Acknowledge each frame in order. In Python, append the return value of
-`y4m.append(spool, payload)` to a list of decoded sizes for the manifest.
-Pass that seekable binary spool, the list and the output file to
-`y4m.finish`. It writes the largest received geometry because Y4M has a
-single header. Native frames pass through unchanged at that size. For
-smaller frames it scales each I420 plane separately with bilinear filtering.
-Only the manifest can distinguish layer changes within a capture.
+Acknowledge each frame in order. Append each native size returned by
+`y4m.append(spool, payload)` to a list. The epoch-1 Y4M reader requires
+even dimensions. Round the canvas up to even dimensions and preserve the
+native I420 chroma planes with rounded-up half width and height. Pass the seekable binary spool, sizes and output file to
+`y4m.finish`. Save its returned histogram as `adapter.json`'s `decoded_sizes`.
+The writer uses the largest received geometry for the single Y4M header
+and bilinear scaling per I420 plane for smaller frames. Total loss produces
+only a 720p header and empty counts. Below the grader’s 192×120 minimum
+the writer uses at least 320×180. The runner checks native count coverage
+and applies the same epoch-1 Clean gates to the canvas as for every adapter.
+
+Video uploads drain in order behind a two-second queue. Tied clock readings
+are ordered one microsecond apart. Audio gaps use processor timestamp deltas
+from the first retained block, independent of later callback jitter.
