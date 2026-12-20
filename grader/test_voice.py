@@ -11,9 +11,11 @@ import numpy as np
 
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
-from .voice.report import EPOCH, SCHEMA_VERSION, validate
+from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
+from .voice.model import ASR_MODEL_SHA256
+from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, grade, score_downlink, score_uplink, to_caller_ms
+from .voice.score import _barge_in_metrics, _double_talk_text, _entity_accuracy, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
 
 def fixture(length=96_000):
@@ -23,6 +25,83 @@ def fixture(length=96_000):
 
 
 class VoiceGolden(unittest.TestCase):
+    def test_spoken_normalization_context_and_negatives(self):
+        self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
+        self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
+        self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
+        for raw, spoken in (
+            ("I'd stay with Percy, Van wouldn't.", "i'd stay with percy van wouldn't"),
+            ("thirty-six hours until the 4th of February", "thirty six hours until the fourth of february"),
+            ("St. Paul's in 1519 and again in 1523", "saint paul's in fifteen nineteen and again in fifteen twenty three"),
+            ("Mr. Mrs. Dr. Prof. Jr. Sr.", "mister missus doctor professor junior senior"),
+            ("1900 2005 2020", "nineteen hundred two thousand five twenty twenty"),
+        ):
+            self.assertEqual(normalize(raw), spoken.split())
+        for expected, wrong in (
+            ("August 15, 1882", "August 16, 1882"), ("August 15, 1882", "August 15, 1883"),
+            ("fourth of February", "5th of February"), ("1519", "1529"),
+            ("thirty-six hours", "twenty six hours"), ("six weeks", "five weeks"),
+            ("Van", "Fan"), ("Percy", "Mercy"), ("Paul's", "Saul's"), ("Pearl", "Burl"),
+        ):
+            with self.subTest(wrong=wrong):
+                self.assertGreater(word_error_rate(expected, wrong), 0)
+                self.assertEqual(_entity_accuracy([expected, {"text": expected}], wrong), 0)
+
+    def test_written_context_survives_timestamp_alignment(self):
+        for raw, spoken in (
+            ("$1882", "one thousand eight hundred eighty two"),
+            ("$1500 $1", "one thousand five hundred one"),
+            ("£1900", "one thousand nine hundred"),
+            ("€2026", "two thousand twenty six"),
+            ("1,000th", "one thousandth"),
+            ("Pearl St. is closed", "pearl street is closed"),
+            ("Pearl St. today", "pearl street today"),
+            ("Main St., Boston", "main street boston"),
+            ("Main St, Boston", "main street boston"),
+            ("123 Main St 10th floor", "one hundred twenty three main street tenth floor"),
+            ("Oak Dr. is closed", "oak drive is closed"),
+            ("Dr. Smith", "doctor smith"),
+            ("St. Paul's", "saint paul's"),
+            ("In August, 15 people", "in august fifteen people"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize(raw), spoken.split())
+                self.assertEqual([word for group in normalize_aligned(raw.split()) for word in group], spoken.split())
+
+    def test_normalized_corpus_must_match_raw_transcript(self):
+        with self.assertRaises(ValueError):
+            score_uplink(fixture(), fixture(), {"transcript": "August 15", "normalized_transcript": "August 16"}, hypothesis="August 15")
+
+    def test_timestamp_expansion_in_rebind_and_double_talk(self):
+        asset = dict(transcript="August 21, 1882 today", entities=["1882", "today"])
+        reference = fixture(48_000)
+        words, _ = _transcript_words(
+            dict(text=asset["transcript"], tokens=["▁August", "▁21,", "▁18", "82", "▁today"],
+                 timestamps=[0.1, 0.2, 0.6, 0.61, 0.9]),
+            np.arange(len(reference), dtype=float) / 48,
+        )
+        onsets = [100, 200, 200, 600, 600, 600, 900]
+        spoken = "august twenty first eighteen eighty two today".split()
+        self.assertEqual(words, list(zip(spoken, onsets)))
+        near = np.ones(100, dtype=bool)
+        talk = np.arange(100) == 60
+        latency = [0] * 100
+        latency[60] = None
+        for stamps in ([100, 200, 600, 900], onsets):
+            with self.subTest(stamps=stamps):
+                asset["word_timestamps_ms"] = stamps
+                self.assertEqual(_word_times(asset, len(spoken), 1000), onsets)
+                self.assertEqual(_rebind_scores(asset["transcript"], latency, reference, 600, {}, asset, words), (3, 0))
+                self.assertEqual(_double_talk_text(asset, words, near, talk), (0, 100))
+                self.assertEqual(_double_talk_text(asset, [], near, talk), (1, 0))
+        with self.assertRaisesRegex(ValueError, "must match"):
+            _word_times(dict(asset, word_timestamps_ms="bad"), len(spoken), 1000)
+        asset["word_timestamps_ms"] = [100, 200, 600]
+        with self.assertRaisesRegex(ValueError, "must match"):
+            _rebind_scores(asset["transcript"], latency, reference, 600, {}, asset, words)
+        with self.assertRaisesRegex(ValueError, "must match"):
+            _double_talk_text(asset, words, near, talk)
+
     def test_caller_projection_preserves_gaps_and_bpe_words(self):
         samples = np.full(960, 1000, dtype=np.int16)
         clock = np.r_[np.arange(480, dtype=float) / 48, 20 + np.arange(480, dtype=float) / 48]
@@ -84,13 +163,28 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(result["entity_accuracy_pct"], 100)
         self.assertEqual(result["speech_coverage_pct"], 100)
         report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
-        validate(report)
+        self.assertNotIn("text_normalizer_version", result)
+        self.assertNotIn("asr_model_sha256", result)
+        validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256))
 
-    def test_schema_one_reports_remain_readable(self):
-        reference = fixture()
-        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
-        report = {"schema_version": 1, "suite": "voice", "epoch": EPOCH, "uplink": result}
-        validate(report)
+    def test_all_prior_schema_versions_remain_readable(self):
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (4, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4))
+        section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+        report = dict(suite="voice", epoch=1, uplink=section)
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                validate(dict(report, schema_version=version))
+        with self.assertRaisesRegex(ValueError, "text_normalizer_version"):
+            validate(dict(report, schema_version=4))
+        with self.assertRaisesRegex(ValueError, "asr_model_sha256"):
+            validate(dict(report, schema_version=4, text_normalizer_version=1, asr_model_sha256="invalid"))
+        provenance = dict(text_normalizer_version=1, asr_model_sha256=ASR_MODEL_SHA256)
+        with self.assertRaisesRegex(ValueError, "text_normalizer_version"):
+            validate(dict(report, schema_version=4, uplink=dict(section, **provenance)))
+        for version in (0, -1, True, 2, 99):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
+                validate(dict(report, schema_version=4, text_normalizer_version=version, asr_model_sha256=ASR_MODEL_SHA256))
 
     def test_blackout_loses_coverage_and_entity(self):
         reference = fixture()
@@ -224,10 +318,23 @@ class VoiceCorpus(unittest.TestCase):
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
         (capture / "metadata.json").write_text('{"uplink_asset_id": "caller-turn-01"}')
-        with patch("grader.voice.score.transcribe", return_value={"text": "hello", "tokens": [], "timestamps": []}):
-            output = self.root / "nested" / "result"
-            grade(first, capture, output)
-        self.assertTrue((output / "report.json").is_file())
+        corpus = json.loads((first / "corpus.json").read_text())
+        prompt = next(asset for asset in corpus["assets"] if asset["id"] == "caller-turn-01")
+        prompt.update(transcript="Hello!", normalized_transcript="hello")
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256)
+        for key, expected in (("raw", "Hello!"), ("spoken", "hello")):
+            if key == "spoken":
+                del prompt["transcript"]
+            (first / "corpus.json").write_text(json.dumps(corpus))
+            output = self.root / "nested" / key
+            with patch("grader.voice.score.transcribe", return_value={"text": "Hello", "tokens": [], "timestamps": []}):
+                grade(first, capture, output)
+            report = json.loads((output / "report.json").read_text())
+            for field, value in provenance.items():
+                self.assertEqual(report[field], value)
+                self.assertNotIn(field, report["uplink"])
+            self.assertEqual(json.loads((output / "transcript.json").read_text()),
+                             dict(reference=expected, hypothesis="Hello", entities=["hello"], **provenance))
         self.assertTrue((output / "comparison.mp4").is_file())
         self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
 

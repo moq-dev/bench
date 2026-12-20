@@ -102,7 +102,6 @@ Implementation steps:
 
 ## Required
 
-- [Versioned spoken-form text normalization for Voice AI grading](/quest/m2/voice-grader/text-normalization.md) - calibration measurements must use the versioned spoken-form normalizer rather than raw orthographic token matching
 - [Align and pilot-cancel incomplete final 100 ms blocks without fabricating coverage](/quest/m2/voice-grader/tail-pilot-cancellation.md) - calibration and Clean verification must run on fully pilot-cancelled prompts including 60/70/80 ms tails
 
 ## Related

@@ -13,6 +13,7 @@ MODEL = (
     "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
     "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
 )
+ASR_MODEL_SHA256 = MODEL[1]
 MODEL_DIR = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 
 
