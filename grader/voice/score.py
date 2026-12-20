@@ -617,20 +617,16 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             far_end, microphone, rir = audio.read_wav(far_path), capture, audio.read_wav(rir_path)
             delay_ms = metadata.get("acoustic_delay_ms", 0)
             enr_db = metadata.get("enr_db", 0)
-            reference_text, entities, _ = _entities(uplink_asset)
-            if isinstance(uplink_asset.get("word_timestamps_ms"), list):
-                active_times = {index * 10 for index, active in enumerate(mask) if active}
-                words = normalize(reference_text)
-                stamps = _word_times(uplink_asset, len(words), len(microphone) * 1000 / RATE)
-                selected = [index for index, stamp in enumerate(stamps) if int(float(stamp) // 10) * 10 in active_times]
-                reference_text = " ".join(words[index] for index in selected)
-                selected_words = {words[index] for index in selected}
-                entities = [entity for entity in entities if any(word in selected_words for word in normalize(entity.get("text", "") if isinstance(entity, dict) else entity))]
             # Both clocks are monotonic and share the scenario origin. This
             # maps the live render tap onto the virtual-mic clock without using
             # the post-AEC residual for correlation.
-            mic_clock = _clock(capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None, len(microphone))
+            mic_clock_path = capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None
+            mic_clock = _clock(mic_clock_path, len(microphone))
             render_clock = _clock(down_clock_path, len(far_end))
+            mic_origin = json.loads(mic_clock_path.read_text()).get("origin_ms", 0) if mic_clock_path else 0
+            render_origin = down_clock_data.get("origin_ms", 0)
+            mic_clock = mic_clock + float(mic_origin)
+            render_clock = render_clock + float(render_origin)
             render_alignment = {}
             for source in range(0, len(far_end) - audio.STEP + 1, audio.STEP):
                 destination = int(np.searchsorted(mic_clock, render_clock[source], side="left"))
@@ -655,6 +651,18 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
             double_talk_result = _hypothesis(isolated, None, cache)
             coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
+            reference_text, entities, _ = _entities(uplink_asset)
+            if not isinstance(uplink_asset.get("word_timestamps_ms"), list):
+                raise ValueError("AEC double-talk scoring requires word_timestamps_ms")
+            active_times = {index * 10 for index, active in enumerate(mask) if active}
+            words = normalize(reference_text)
+            stamps = _word_times(uplink_asset, len(words), len(microphone) * 1000 / RATE)
+            points = sorted((destination / 48, source / 48) for source, destination in details["matches"].items())
+            capture_stamps = [float(np.interp(stamp, [point[1] for point in points], [point[0] for point in points])) if points else stamp for stamp in stamps]
+            selected = [index for index, stamp in enumerate(capture_stamps) if int(float(stamp) // 10) * 10 in active_times]
+            reference_text = " ".join(words[index] for index in selected)
+            selected_words = {words[index] for index in selected}
+            entities = [entity for entity in entities if any(word in selected_words for word in normalize(entity.get("text", "") if isinstance(entity, dict) else entity))]
             aec = score_aec(
                 far_end,
                 unstamped,

@@ -159,7 +159,7 @@ class VoiceCorpus(unittest.TestCase):
             self.files[asset_id] = path
             asset = {"id": asset_id, "url": url, "sha256": digest, "path": f"{asset_id}.wav", "role": role, "sample_rate_hz": 48000, "channels": 1, "sample_format": "pcm_s16le"}
             if role == "caller_prompt":
-                asset.update({"transcript": "hello", "entities": ["hello"], "speech_windows_ms": [[0, 100]]})
+                asset.update({"transcript": "hello", "entities": ["hello"], "speech_windows_ms": [[0, 100]], "word_timestamps_ms": [50]})
             self.manifest["assets"].append(asset)
 
     def tearDown(self):
