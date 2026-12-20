@@ -138,7 +138,7 @@ steal count as busy. Offline stamping and grading are outside that window.
 
 ## Voice AI epoch-1 harness
 
-Voice adapters use the audio-only contract exposed by `python3 -m runner --voice`.
+Voice adapters use the audio-only contract exposed by `python3 -m runner.voice`.
 The runner passes `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
 `--impairment-endpoint`, `--manifest-out`, and `--events-out` to each adapter.
 `ws-opus` negotiates Opus at 48 kHz mono. The explicit `ws-pcm16` row negotiates

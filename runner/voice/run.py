@@ -15,7 +15,7 @@ from ..host import exclusive, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import AEC, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix
+from .matrix import AEC, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
 
 
 def executable(name):
@@ -167,7 +167,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--adapter", choices=tuple(VOICE_ADAPTERS))
-    parser.add_argument("--profile")
-    parser.add_argument("--max-latency-ms", type=int, default=750)
+    parser.add_argument("--profile", choices=voice_profiles())
+    parser.add_argument("--max-latency-ms", type=int, default=VOICE_DEFAULT_LATENCY_MS)
     args = parser.parse_args()
-    run_voice(args.output, adapter=args.adapter, profile=args.profile, max_latency_ms=args.max_latency_ms)
+    run_voice(args.output.resolve(), adapter=args.adapter, profile=args.profile, max_latency_ms=args.max_latency_ms)

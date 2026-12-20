@@ -71,23 +71,9 @@ def run(output: Path, adapter=None, scenario=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--voice", action="store_true", help="run the Voice AI epoch-1 harness")
     parser.add_argument("--adapter", choices=ROWS, help="diagnostic only, omits index.json")
     parser.add_argument("--scenario", choices=sum(GROUPS.values(), ()), help="also runs Clean, omits index.json")
-    from .voice.matrix import VOICE_ADAPTERS
-    parser.add_argument("--voice-adapter", choices=tuple(VOICE_ADAPTERS))
-    parser.add_argument("--voice-profile")
-    parser.add_argument("--max-latency-ms", type=int, default=750)
     args = parser.parse_args()
-    if args.voice and (args.adapter is not None or args.scenario is not None):
-        parser.error("--adapter and --scenario cannot be used with --voice")
-    if not args.voice and (args.voice_adapter is not None or args.voice_profile is not None):
-        parser.error("--voice-adapter and --voice-profile require --voice")
-    if args.voice:
-        from .voice.run import run_voice
-        run_voice(args.output.resolve(), adapter=args.voice_adapter, profile=args.voice_profile,
-                  max_latency_ms=args.max_latency_ms)
-        return
     run(args.output.resolve(), args.adapter, args.scenario)
 
 
