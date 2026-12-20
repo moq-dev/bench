@@ -150,7 +150,7 @@ Each executable runs twice, with `--adapter` naming the row and `--role` set
 to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
 `--bind-ip` for the local media socket. The agent binds the requested
 `--impairment-endpoint` at port zero, prints one flushed JSON line such as
-`{"ready":"127.0.0.1:41234"}` with its assigned address, then serves media.
+`{"ready":"10.231.0.2:41234"}` with its assigned address, then serves media.
 All transports bind the agent veth. The caller connects to the endpoint supplied
 by the runner, and every media packet crosses the dedicated veth path.
 Both processes exit zero after media drain.
@@ -160,7 +160,9 @@ Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
 rate, channels, and versions. The agent reports its bound `local` socket,
 `encoded_bytes.down`, and the ordered `peer_history` for TCP reconnects.
 The caller reports `encoded_bytes.up`, selected hop, interface, and playout
-settings. Place `agent.metadata.json` and `caller.metadata.json` in the output
+settings. Callers should bind the unspecified address in their caller namespace
+so the supervisor's source-IP rotation can trigger a clean reconnect. Place
+`agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. Shared metadata
 fields must agree. The runner merges the observations before grading.
 

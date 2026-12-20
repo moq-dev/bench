@@ -216,6 +216,8 @@ def run(executable, adapter, latency, source, work):
                             raise ValueError("wire counters regressed")
                         print(json.dumps(row), file=stream)
                         previous = row
+                        if caller.returncode == 0 and agent.returncode == 0:
+                            break
                         if anchor is None:
                             anchor = _anchor_time(work, anchor_name)
                             if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
