@@ -75,8 +75,17 @@ def capture(row, latency, source, work):
         raise ValueError("adapter changed the Voice reference")
 
 
+def _validate_role_assets(work: Path) -> None:
+    """Require both endpoint roles to report the pinned corpus assets."""
+    for role in ("caller", "agent"):
+        metadata = json.loads((work / f"{role}.metadata.json").read_text())
+        for key in ("uplink_asset_id", "downlink_asset_id"):
+            if metadata.get(key) != POLICY[key]:
+                raise ValueError(f"{role} metadata {key} does not match the epoch policy")
+
+
 def run_voice(output: Path, *, adapter: str | None = None, profile: str | None = None,
-              max_latency_ms: int = 750) -> None:
+              max_latency_ms: int = VOICE_DEFAULT_LATENCY_MS) -> None:
     """Run Clean first and atomically publish only a complete matrix."""
     output = output.absolute()
     if output.exists():
@@ -113,6 +122,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 if report["backend"] != "linux-netem":
                     raise ValueError("unexpected Voice impairment backend")
                 merge_roles(work, report["target"])
+                _validate_role_assets(work)
                 metadata_path = work / "metadata.json"
                 metadata = json.loads(metadata_path.read_text())
                 for key in ("uplink_asset_id", "downlink_asset_id"):

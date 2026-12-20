@@ -79,7 +79,8 @@ Implementation steps:
   - Define the uniform audio-only Voice AI adapter CLI contract (caller↔agent
     endpoints, no Pipecat or external voice orchestration framework, explicit
     `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
-    `--impairment-endpoint`, `--manifest-out`, `--events-out`).
+    `--impairment-endpoint`, `--manifest-out`, `--events-out`,
+    `--uplink-asset`, and `--downlink-asset`).
   - Reuse `m0`'s exclusive host benchmark lock, CPU/RSS contention monitor,
     3-seed median + IQR aggregator, and all-or-nothing epoch packager
     (emitting `runs/voice-epoch-<epoch>/<run-id>/`, e.g.,

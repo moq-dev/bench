@@ -6,10 +6,11 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from grader.stamp import VOICE_ROLES
+
 ROOT = Path(__file__).resolve().parents[2]
-VOICE_EPOCH = 1
-VOICE_SCHEMA_VERSION = 4
 POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
+VOICE_EPOCH = POLICY["epoch"]
 AEC = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "baseline" / "aec.toml").read_text())
 _AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
@@ -98,6 +99,11 @@ def validate_profiles() -> None:
         raise ValueError("invalid locked Voice AEC profile")
     if any(AEC.get(key) != POLICY["scenarios"]["aec"].get(key) for key in _AEC_KEYS):
         raise ValueError("Voice AEC profile and epoch policy disagree")
+    for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply")):
+        if VOICE_ROLES.get(POLICY.get(key), (None,))[0] != role:
+            raise ValueError(f"Voice policy {key} is not a {role} corpus asset")
+    if VOICE_ROLES.get(AEC.get("rir_asset_id"), (None,))[0] != "rir":
+        raise ValueError("Voice AEC RIR is not a pinned corpus asset")
     if type(AEC["acoustic_delay_ms"]) is not int or type(AEC["enr_db"]) not in (int, float):
         raise ValueError("invalid locked Voice AEC parameters")
     if set(voice_profiles()) != set(POLICY["scenarios"]):

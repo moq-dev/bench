@@ -143,6 +143,38 @@ class VoiceRunner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "renegotiation"):
             merge_roles(self.root, "10.231.0.2:1234")
 
+    def test_both_role_assets_are_required(self):
+        caller = {
+            "mode": "sender", "adapter": "ws-opus", "transport": "websocket",
+            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1,
+            "max_latency_ms": 750, "bitrate_bps": 32000,
+            "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder",
+            "versions": {"fixture": "1.0.0"}, "encoded_bytes": {"up": 100},
+        }
+        agent = {
+            **caller, "mode": "agent", "local": "10.231.0.2:1234",
+            "encoded_bytes": {"down": 100},
+        }
+        (self.root / "caller.json").write_text(json.dumps(caller))
+        (self.root / "agent.json").write_text(json.dumps(agent))
+        for role in ("caller", "agent"):
+            (self.root / f"{role}.metadata.json").write_text(json.dumps({
+                "uplink_asset_id": "caller-turn-01", "downlink_asset_id": "downlink-reply-01",
+            }))
+        merge_roles(self.root, "10.231.0.2:1234")
+        for role in ("caller", "agent"):
+            metadata = json.loads((self.root / f"{role}.metadata.json").read_text())
+            metadata.pop("uplink_asset_id")
+            (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
+            with self.assertRaises(ValueError):
+                run._validate_role_assets(self.root)
+            metadata["uplink_asset_id"] = "caller-turn-02"
+            (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
+            with self.assertRaises(ValueError):
+                run._validate_role_assets(self.root)
+            metadata["uplink_asset_id"] = "caller-turn-01"
+            (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
+
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
     @patch.object(run, "executable", lambda name: FIXTURE)

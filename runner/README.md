@@ -140,7 +140,9 @@ steal count as busy. Offline stamping and grading are outside that window.
 
 Voice adapters use the audio-only contract exposed by `python3 -m runner.voice`.
 The runner passes `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
-`--impairment-endpoint`, `--manifest-out`, and `--events-out` to each adapter.
+`--impairment-endpoint`, `--manifest-out`, `--events-out`, `--uplink-asset`,
+and `--downlink-asset` to each adapter. The asset flags carry the epoch policy's
+pinned IDs and each role's metadata must echo them.
 `ws-opus` negotiates Opus at 48 kHz mono. The explicit `ws-pcm16` row negotiates
 raw 24 kHz mono PCM16 binary frames. JSON manifests must contain live negotiated
 values, encoded byte counters for both directions, component pins, and the selected
@@ -166,7 +168,7 @@ and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. The epoch policy
 pins `uplink_asset_id = "caller-turn-01"` and `downlink_asset_id =
-"downlink-reply-01"`, and both role manifests must report those IDs. Shared
+"downlink-reply-01"`, and both role metadata files must report those IDs. Shared
 metadata fields must agree. The runner merges the observations before grading.
 
 Voice cells emit `impairment.report.json`. Every transport uses the unprivileged

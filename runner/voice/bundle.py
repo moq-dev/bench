@@ -9,7 +9,7 @@ from pathlib import Path
 
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from .matrix import VOICE_SEEDS, VoiceCell, voice_matrix
-from .matrix import POLICY, scenario_policy
+from .matrix import POLICY
 from runner.bundle import summarize
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "wire_bytes_series.jsonl", "host.jsonl",
