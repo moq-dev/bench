@@ -134,7 +134,8 @@ class WireBytesSampler:
 
 
 def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent: str,
-                        delay_ms: int, loss_pct: float = 0, rotate_ip: bool = False) -> list[str]:
+                        delay_ms: int, loss_pct: float = 0, rotate_ip: bool = False,
+                        rate_bps: int | None = None, steps: tuple[tuple[float, int], ...] = ()) -> list[str]:
     """Build an unprivileged two-netns media-only veth command."""
     if not all(isinstance(value, str) and value and "/" not in value for value in (caller, agent, veth_caller, veth_agent)):
         raise ValueError("invalid namespace or veth name")
@@ -156,9 +157,18 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
     ]
     if rotate_ip:
         script.append(f"ip -n {caller} addr replace 10.231.0.3/30 dev {veth_caller}")
-    script.extend([f"trap 'ip netns del {caller}; ip netns del {agent}' EXIT", "wait"])
+    if rate_bps is not None:
+        if rate_bps <= 0:
+            raise ValueError("netem rate must be positive")
+        script.extend([f"tc -n {caller} qdisc add dev {veth_caller} parent 1:1 handle 10: tbf rate {rate_bps}bit burst 32kbit latency 500ms",
+                       f"tc -n {agent} qdisc add dev {veth_agent} parent 1:1 handle 10: tbf rate {rate_bps}bit burst 32kbit latency 500ms"])
+    for at, rate in steps:
+        if at < 0 or rate <= 0:
+            raise ValueError("invalid netem step")
+        script.append(f"(sleep {at}; tc -n {caller} qdisc change dev {veth_caller} parent 1:1 handle 10: tbf rate {rate}bit burst 32kbit latency 500ms; tc -n {agent} qdisc change dev {veth_agent} parent 1:1 handle 10: tbf rate {rate}bit burst 32kbit latency 500ms) &")
+    script.extend([f"trap 'ip netns del {caller}; ip netns del {agent}' EXIT", "sleep infinity"])
     script.insert(0, "mount --make-rprivate /; mkdir -p /run/netns; mount -t tmpfs tmpfs /run/netns")
-    return ["unshare", "-Urm", "--map-root-user", "sh", "-c", "; ".join(script)]
+    return ["unshare", "-Urmn", "--map-root-user", "sh", "-c", "; ".join(script)]
 
 
 def run_linux_netem(command: list[str], report: Path, *, timeout: float | None = None) -> None:
@@ -204,7 +214,7 @@ class ImpairmentBoundary:
         except ProcessLookupError:
             pass
         self.process.wait()
-        if self.process.returncode:
+        if self.process.returncode not in (0, -15, -9):
             raise subprocess.CalledProcessError(self.process.returncode, self.process.args)
         if not self.report.is_file():
             raise ValueError("impairment boundary did not emit a report")

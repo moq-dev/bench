@@ -8,13 +8,16 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
+import tomllib
+from threading import Event
 from pathlib import Path
 
 from grader.voice.score import grade
 from ..host import exclusive, sample
 from .bundle import REQUIRED, clean, fingerprint, index
 from .contract import VoiceAdapter, verify_adapter
-from .impairment import ImpairmentBoundary, linux_netem_command, verify_impairment
+from .impairment import ImpairmentBoundary, WireBytesSampler, linux_netem_command, verify_impairment
 from .matrix import VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, scenario_policy, voice_matrix
 
 
@@ -83,12 +86,25 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 backend_command = linux_netem_command(caller=f"caller-{seed}", agent=f"agent-{seed}",
                                                       veth_caller=f"veth-c-{seed}", veth_agent=f"veth-a-{seed}",
                                                       delay_ms=max(1, int(scenario_policy(cell.profile).get("rtt_ms", 20) / 2)),
-                                                      rotate_ip=cell.profile == "nat-rebind")
-                boundary = ImpairmentBoundary.linux_netem(backend_command, f"10.231.0.2:9000", work / "impairment.report.json")
+                                                      rotate_ip=False,
+                                                      rate_bps=tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("rate", {}).get("bits_per_second", 1000000),
+                                                      steps=tuple((float(step["at"].removesuffix("s")), int(step["bits_per_second"])) for step in tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("steps", [])))
+                backend_report = stage / f"impairment-{cell.adapter}-{cell.profile}-{seed}.json"
+                boundary = ImpairmentBoundary.linux_netem(backend_command, f"10.231.0.2:9000", backend_report)
+                stop_sampling = Event()
+                sampler = WireBytesSampler(f"veth-c-{seed}", evidence / "wire_bytes_series.jsonl",
+                                           namespace_pid=boundary.process.pid)
+                sampling = threading.Thread(target=sampler.record, args=(stop_sampling.is_set,), daemon=True)
+                sampling.start()
                 try:
                     invoke_adapter(row, cell, seed, input_dir, work, boundary.endpoint, evidence / "adapter.json", work / "events.jsonl", cell_latency_ms, work / "host.jsonl")
                 finally:
+                    stop_sampling.set()
+                    sampling.join()
                     boundary.close()
+                if not backend_report.is_file():
+                    raise ValueError("orchestrator impairment backend omitted its report")
+                (work / "impairment.report.json").write_bytes(backend_report.read_bytes())
                 verify_adapter(evidence / "adapter.json", row, mode=cell.mode, max_latency_ms=cell_latency_ms)
                 metadata_path = work / "metadata.json"
                 if not metadata_path.is_file():
@@ -106,6 +122,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 destination = bundle / cell.path / str(seed)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 grade(input_dir, work, destination)
+                if cell.profile == "clean":
+                    clean(json.loads((destination / "report.json").read_text()))
                 for name in REQUIRED:
                     if name in ("profile.toml", "adapter.json"):
                         continue

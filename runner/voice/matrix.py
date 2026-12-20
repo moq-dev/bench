@@ -18,11 +18,10 @@ VOICE_ADAPTERS = {
     "moq-native-relay": ("quic", "ws-opus", "relay"),
     "moq-js-direct": ("webtransport", "ws-opus", "direct-browser-server"),
     "moq-js-relay": ("webtransport", "ws-opus", "relay"),
-    "webrtc-chrome-p2p": ("webrtc-udp", "ws-opus", "p2p"),
-    "webrtc-pion-p2p": ("webrtc-udp", "ws-opus", "p2p"),
-    "webrtc-str0m-p2p": ("webrtc-udp", "ws-opus", "p2p"),
+    "webrtc-chrome-default": ("webrtc-udp", "ws-opus", "p2p"),
+    "webrtc-chrome-tuned": ("webrtc-udp", "ws-opus", "p2p"),
     "webrtc-livekit-sfu": ("webrtc-udp", "ws-opus", "sfu"),
-    "webrtc-mediasoup-sfu": ("webrtc-udp", "ws-opus", "sfu"),
+    "webrtc-pion-p2p": ("webrtc-udp", "ws-opus", "p2p"),
 }
 
 
@@ -66,7 +65,7 @@ def _profile_path(name: str) -> Path:
 
 
 def voice_profiles() -> tuple[str, ...]:
-    return tuple(sorted(POLICY["scenarios"]))
+    return ("clean", *(name for name in sorted(POLICY["scenarios"]) if name != "clean"))
 
 
 def scenario_policy(name: str) -> dict:

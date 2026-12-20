@@ -6,7 +6,7 @@ delay = "20ms"
 [down]
 delay = "20ms"
 [down.rate]
-bits_per_second = 384000
+bits_per_second = 1000000
 burst = 1500
 queue = "500ms"
 [[down.steps]]
@@ -14,4 +14,4 @@ at = "1.5s"
 bits_per_second = 1
 [[down.steps]]
 at = "3.5s"
-bits_per_second = 384000
+bits_per_second = 1000000

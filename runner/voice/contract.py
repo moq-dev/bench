@@ -19,7 +19,7 @@ class VoiceAdapter:
     name: str
     transport: Literal["websocket", "webtransport", "webrtc-udp", "quic"]
     codec: Literal["ws-opus", "ws-pcm16"]
-    topology: Literal["direct", "relay", "p2p"] = "direct"
+    topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"] = "direct"
 
 
 @dataclass(frozen=True)

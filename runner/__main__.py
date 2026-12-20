@@ -74,10 +74,8 @@ def main():
     parser.add_argument("--voice", action="store_true", help="run the Voice AI epoch-1 harness")
     parser.add_argument("--adapter", choices=ROWS, help="diagnostic only, omits index.json")
     parser.add_argument("--scenario", choices=sum(GROUPS.values(), ()), help="also runs Clean, omits index.json")
-    parser.add_argument("--voice-adapter", choices=("ws-opus", "ws-pcm16", "moq-native-direct", "moq-native-relay",
-                                                     "moq-js-direct", "moq-js-relay", "webrtc-chrome-p2p",
-                                                     "webrtc-pion-p2p", "webrtc-str0m-p2p", "webrtc-livekit-sfu",
-                                                     "webrtc-mediasoup-sfu"))
+    from .voice.matrix import VOICE_ADAPTERS
+    parser.add_argument("--voice-adapter", choices=tuple(VOICE_ADAPTERS))
     parser.add_argument("--voice-profile")
     parser.add_argument("--max-latency-ms", type=int, default=750)
     args = parser.parse_args()
