@@ -30,6 +30,10 @@ class VoiceGolden(unittest.TestCase):
         result = _barge_in_metrics(samples, clock, 100)
         self.assertAlmostEqual(result["barge_in_stop_ms"], 120, delta=10)
         self.assertGreaterEqual(result["barge_in_post_stop_leak_ms"], 20)
+        late = np.zeros(60_000, dtype=np.int16)
+        late[4_800:45_600] = 1_000
+        late_result = _barge_in_metrics(late, np.arange(len(late), dtype=float) / 48, 100)
+        self.assertAlmostEqual(late_result["barge_in_stop_ms"], 850, delta=10)
 
     def test_synthetic_rir_pass_through_and_cancelled(self):
         far = np.random.default_rng(2).normal(0, 1_000, 48_000).astype(np.int16)
@@ -40,6 +44,8 @@ class VoiceGolden(unittest.TestCase):
         cancelled = score_aec(far, np.zeros_like(far), rir)
         self.assertGreater(cancelled["erle_db"], 50)
         self.assertEqual(cancelled["false_barge_in_rate_pct"], 0)
+        scaled = score_aec(far, far, np.array([32767], dtype=np.int16))
+        self.assertAlmostEqual(scaled["erle_db"], 0, delta=0.1)
 
     def test_clean_prompt_and_schema(self):
         reference = fixture()

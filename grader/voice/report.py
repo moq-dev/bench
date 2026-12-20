@@ -3,8 +3,8 @@
 import json
 import math
 
-SCHEMA_VERSION = 1
-EPOCH = 1
+SCHEMA_VERSION = 2
+EPOCH = 2
 SUITE = "voice"
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")
 
@@ -25,6 +25,15 @@ def validate(report):
                 raise ValueError(f"invalid voice percentage {key}")
         if type(section["underruns"]) is not int or section["underruns"] < 0:
             raise ValueError("invalid voice underruns")
+    aec = report.get("aec")
+    if aec is not None:
+        if not isinstance(aec, dict):
+            raise ValueError("invalid AEC report")
+        for key in ("erle_db", "false_barge_in_rate_pct", "double_talk_wer", "entity_accuracy_pct", "speech_coverage_pct"):
+            if key not in aec or aec[key] is None or type(aec[key]) not in (int, float) or not math.isfinite(aec[key]):
+                raise ValueError(f"missing paired AEC metric {key}")
+        if not 0 <= aec["false_barge_in_rate_pct"] <= 100 or not 0 <= aec["entity_accuracy_pct"] <= 100 or not 0 <= aec["speech_coverage_pct"] <= 100:
+            raise ValueError("invalid AEC percentage")
     return report
 
 

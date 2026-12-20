@@ -444,9 +444,10 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_s
     result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 - burst_origin_ms) if received else None
     result["speech_coverage_pct"] = float(_speech_coverage(reference, capture, clock, latency, corpus, active))
     if scenario == "barge-in":
-        result.update(_barge_in_metrics(_unstamp(capture, corpus), clock, burst_origin_ms, wire_series))
+        onset = corpus.get("barge_in_onset_ms", burst_origin_ms) if isinstance(corpus, dict) else burst_origin_ms
+        result.update(_barge_in_metrics(capture, clock, onset, wire_series))
     else:
-        result.update({"barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
+        result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
 
 
@@ -564,6 +565,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             down_capture = audio.read_wav(downlink_path)
             down_meta = dict(metadata)
             burst_origin = down_meta.get("burst_origin_ms", down_meta.get("interrupt_ms", 0))
+            if down_meta.get("scenario") == "barge-in":
+                if "barge_in_onset_ms" not in down_meta:
+                    raise ValueError("barge-in capture requires barge_in_onset_ms")
+                down_meta["barge_in_onset_ms"] = down_meta["barge_in_onset_ms"]
             downlink, _ = score_downlink(
                 down_ref,
                 down_capture,
@@ -572,7 +577,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 burst_origin_ms=float(burst_origin),
                 wire_series=wire if wire.exists() else None,
                 scenario=metadata.get("scenario", "tts-burst"),
-                corpus={**corpus, **downlink_asset},
+                corpus={**corpus, **downlink_asset, "barge_in_onset_ms": down_meta.get("barge_in_onset_ms", burst_origin)},
             )
             report["downlink"] = downlink
         scenario = metadata.get("scenario", "clean")
@@ -583,13 +588,19 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             mic_path = capture_dir / "aec_mic.wav"
             if not far_path.exists() or not mic_path.exists():
                 raise ValueError("AEC capture requires far_end.wav and aec_mic.wav")
-            from .rir import score_aec
             rir_asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
             rir_path = reference_dir / rir_asset.get("path", rir_asset.get("stamped_path", ""))
             far_end, microphone, rir = audio.read_wav(far_path), audio.read_wav(mic_path), audio.read_wav(rir_path)
             far_mask = metadata.get("far_end_only_windows")
             talk_mask = metadata.get("double_talk_windows")
-            double_talk_result = _hypothesis(microphone, None, cache) if talk_mask is not None else {"text": "", "tokens": []}
+            if talk_mask is not None:
+                mask = np.asarray(talk_mask, dtype=bool)
+                if len(mask) != len(microphone) // audio.STEP:
+                    raise ValueError("double-talk mask does not match microphone")
+                isolated = np.concatenate([microphone[index * audio.STEP : (index + 1) * audio.STEP] for index, active in enumerate(mask) if active])
+                double_talk_result = _hypothesis(_unstamp(isolated.astype(np.int16), corpus), None, cache)
+            else:
+                double_talk_result = {"text": "", "tokens": []}
             reference_text, entities, _ = _entities(uplink_asset)
             aec = score_aec(
                 far_end,
@@ -598,11 +609,11 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 delay_ms=metadata.get("acoustic_delay_ms", 0),
                 far_end_only=far_mask,
                 double_talk=talk_mask,
-                reference_text=metadata.get("double_talk_reference", reference_text),
-                hypothesis=metadata.get("double_talk_hypothesis", double_talk_result.get("text", "")),
-                entity_accuracy_pct=metadata.get("entity_accuracy_pct", _entity_accuracy(entities, double_talk_result.get("text", ""))),
-                speech_coverage_pct=metadata.get("speech_coverage_pct", 100.0),
-                far_end_tokens=metadata.get("far_end_tokens"),
+                reference_text=reference_text,
+                hypothesis=double_talk_result.get("text", ""),
+                entity_accuracy_pct=_entity_accuracy(entities, double_talk_result.get("text", "")),
+                speech_coverage_pct=100.0 if talk_mask is not None else None,
+                far_end_tokens=None,
             )
             report["aec"] = aec
         (result_dir / "report.json").write_text(serialize(report))
@@ -616,7 +627,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                     stop = onset + barge["barge_in_stop_ms"]
                     row.update({"barge_in_onset_ms": onset, "barge_in_silence_start_ms": stop, "barge_in_stop_ms": barge["barge_in_stop_ms"], "barge_in_post_stop_leak_ms": barge["barge_in_post_stop_leak_ms"]})
                 if "aec" in report:
-                    row.update({"aec_erle_db": report["aec"]["erle_db"], "aec_far_end_only": True, "aec_false_barge_in_rate_pct": report["aec"]["false_barge_in_rate_pct"]})
+                    mask = metadata.get("far_end_only_windows")
+                    far_only = bool(mask[index]) if isinstance(mask, list) and index < len(mask) else None
+                    row.update({"aec_erle_db": report["aec"]["erle_db"], "aec_far_end_only": far_only, "aec_false_barge_in_rate_pct": report["aec"]["false_barge_in_rate_pct"]})
                 file.write(json.dumps(row, allow_nan=False) + "\n")
         _write_conversation(reference, capture, result_dir / "conversation.wav")
         _render_evidence(result_dir / "conversation.wav", result_dir / "comparison.mp4", _entities(uplink_asset)[0], uplink["hypothesis"], report, max(len(reference), len(capture)))

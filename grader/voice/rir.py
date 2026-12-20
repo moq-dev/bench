@@ -29,7 +29,10 @@ def _wer(reference, hypothesis):
 def convolve_rir(render, rir, delay_ms=0):
     """Convolve a rendered speaker signal with a room impulse response."""
     render = np.asarray(render, dtype=np.float64)
-    rir = np.asarray(rir, dtype=np.float64)
+    raw_rir = np.asarray(rir)
+    rir = raw_rir.astype(np.float64)
+    if np.issubdtype(raw_rir.dtype, np.integer):
+        rir /= 32768.0
     if render.ndim != 1 or rir.ndim != 1 or not len(render) or not len(rir):
         raise ValueError("render and RIR must be non-empty mono signals")
     if type(delay_ms) not in (int, float) or not math.isfinite(delay_ms) or delay_ms < 0:
@@ -118,9 +121,3 @@ def score_aec(
     return result
 
 
-def score_rir(*args, **kwargs):
-    """Compatibility name for the synthetic-RIR scorer."""
-    return score_aec(*args, **kwargs)
-
-
-rir_convolve = convolve_rir
