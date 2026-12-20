@@ -26,7 +26,7 @@ def fixture(length=96_000):
 class VoiceGolden(unittest.TestCase):
     def test_spoken_normalization_context_and_negatives(self):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
-        self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "twenty", "six"])
+        self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
         self.assertNotEqual(normalize("August 15, 1882"), normalize("August 16, 1883"))
         for wrong in ("August 15, 1883", "5th of February", "1529", "twenty six hours", "five weeks", "Fan", "Mercy", "Saul's", "Burl"):

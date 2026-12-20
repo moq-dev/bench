@@ -15,7 +15,7 @@ import numpy as np
 
 from .. import audio
 from .model import ASR_MODEL_SHA256, transcribe
-from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_word_groups
+from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned
 from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
@@ -158,13 +158,9 @@ def _transcript_words(result, caller_clock):
         else:
             words.append((piece, start))
     expanded = []
-    groups = normalize_word_groups(result["text"])
-    if len(groups) == len(words):
-        for group, (_, onset) in zip(groups, words):
-            expanded.extend((token, onset) for token in group)
-    else:
-        for word, onset in words:
-            expanded.extend((token, onset) for token in normalize(word))
+    groups = normalize_aligned([word for word, _ in words])
+    for group, (_, onset) in zip(groups, words):
+        expanded.extend((token, onset) for token in group)
     return expanded, token_ticks
 
 
@@ -319,7 +315,7 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
 def _word_times(corpus, count, duration_ms):
     values = corpus.get("word_timestamps_ms") if isinstance(corpus, dict) else None
     raw_words = str(corpus.get("transcript", "")).split() if isinstance(corpus, dict) else []
-    groups = [sum(normalize_word_groups(word), []) for word in raw_words]
+    groups = normalize_aligned(raw_words)
     raw_count = len(groups)
     if isinstance(values, list) and len(values) in (count, raw_count):
         result = []
@@ -550,7 +546,7 @@ def _double_talk_text(asset, transcript, near, talk):
             raise ValueError("partial double-talk requires word_timestamps_ms")
     else:
         stamps = asset["word_timestamps_ms"]
-        groups = [sum(normalize_word_groups(word), []) for word in str(asset.get("transcript", "")).split()]
+        groups = normalize_aligned(str(asset.get("transcript", "")).split())
         if not isinstance(stamps, list) or len(stamps) not in (len(words), len(groups)):
             raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
         selected = [in_talk(ms) for ms in _word_times(asset, len(words), len(talk) * 10)]
