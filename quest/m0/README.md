@@ -16,4 +16,4 @@ Every quest in `m0` enforces the anti-tamper invariants in `AGENTS.md`
 `tc netem` `impairment.report.json` + byte floor, runtime-observed
 `adapter.json` including negotiated simulcast/ABR ladder verification, uniform
 warmup prefix + steady-state Clean sanity gate + first-class startup metrics,
-3 fixed-fixture runs with exclusive host lock, and coverage-paired metrics).
+3 fixed deterministic seeds with exclusive host lock, and coverage-paired metrics).

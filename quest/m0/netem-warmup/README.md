@@ -27,8 +27,10 @@ Once all child quests in `quest/m0/netem-warmup/` land:
     unchanged Clean quality/coverage/sync floors plus native 720p steady-state
     verification, tags `timeline.jsonl` rows with `phase`, and renders
     `comparison.mp4` with the phase overlay.
-- Audit `AGENTS.md`, `runner/README.md`, and `grader/README.md` to ensure no
-  stale loopback `moq-shaper` or cold-start-only `m0` contract wording remains.
+- Audit `AGENTS.md`, `runner/README.md` (including profile parity and
+  post-publication epoch-lock wording), and `grader/README.md` to ensure no
+  stale loopback `moq-shaper`, unseeded `netem`, or cold-start-only `m0`
+  contract wording remains.
 - Confirm `just ci` passes on the final head so the open browser adapter PRs
   ([moq-dev/bench#19](https://github.com/moq-dev/bench/pull/19),
   [moq-dev/bench#20](https://github.com/moq-dev/bench/pull/20),

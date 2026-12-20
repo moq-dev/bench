@@ -36,9 +36,10 @@ Decided 2026-12-20 (afk, `/quest-afk`, held for `/quest-back`):
   `--role peer` inside `ns-peer` on `10.231.0.2`) with a shared `--control-dir`
   for out-of-band signaling (`AF_UNIX`/files) and `origin.json`, rather than
   trusting an adapter to call `ip netns exec` itself.
-- ✅ Keep 3 independent trials per cell (`SEEDS = (1, 2, 3)` for stamped-fixture
-  determinism and median + IQR reporting), documenting that Linux kernel
-  `tc netem` uses the kernel PRNG rather than a userspace seed.
+- ✅ Preserve deterministic 3-seed impairment (`SEEDS = (1, 2, 3)`) by mapping
+  each profile's `seed` directly onto `tc netem ... seed <n>` (supported by
+  Linux kernel and `iproute2` >= 6.7), requiring kernel/`iproute2` >= 6.7 on
+  the benchmark host and recording `seed` in `impairment.report.json`.
 
 Implementation steps:
 
@@ -53,6 +54,9 @@ Implementation steps:
     neither loopback nor host interfaces can bridge the two namespaces.
   - Map every `profiles/epoch-1/` field faithfully onto Linux `tc` without
     silently ignoring any parameter:
+    - `seed`: pass `seed <n>` directly to `tc netem` (requiring Linux kernel
+      and `iproute2` >= 6.7; pin `iproute2` on Linux in `flake.nix` if needed
+      and fail loud if `tc netem` rejects `seed`).
     - `delay`, `jitter` + `jitter_model = "gaussian"` (`distribution normal`),
       `loss`, `batch` (`slot <window> <window> packets <count>`).
     - `rate.bits_per_second`, `rate.queue`, `rate.burst`: configure byte- and
@@ -77,12 +81,14 @@ Implementation steps:
     - `--role impaired` (in `ns-impaired`, `--local-ip 10.231.0.1`,
       `--peer-ip 10.231.0.2`): hosts the impaired sender (`mode=sender`) or
       impaired receiver (`mode=receiver`).
-    - Both roles receive `--mode sender|receiver`, `--warmup-s`,
-      `--control-dir` (shared temp dir for out-of-band SDP/control exchange and
-      Unix sockets so signaling/CDP never touch the impaired `veth` unless
-      inherent to the protocol), media paths (`--input-video`/`--input-audio` on
-      the sending role; `--output-video`/`--output-audio`/`--timestamps-out` on
-      the receiving role), and role manifest paths (`--manifest-out`).
+    - Both roles receive `--mode sender|receiver`, `--control-dir` (shared
+      temp dir for out-of-band SDP/control exchange and Unix sockets so
+      signaling/CDP never touch the impaired `veth` unless inherent to the
+      protocol), media paths (`--input-video`/`--input-audio` on the sending
+      role; `--output-video`/`--output-audio`/`--timestamps-out` on the
+      receiving role), and role manifest paths (`--manifest-out`). Do **not**
+      pass `--warmup-s` to adapters: adapters treat the full stamped input as
+      an opaque black box and never learn where the scored window starts.
   - Anchor `[[steps]]` transitions to runtime media start + `warmup_s`:
     - The sending role writes `origin.json` (`{"origin_ms": ...}`) into
       `--control-dir` immediately as frame 0 begins playing (cross-checked
@@ -93,10 +99,11 @@ Implementation steps:
       `av-staircase`, `bw-drop`) activate baseline `[up]`/`[down]` params before
       launch and apply every `[[steps]]` entry at `origin_ms + warmup_s * 1000
       + step.at_ms`.
-  - Emit `impairment.report.json` containing raw `ip -j -s link` and
-    `tc -j -s qdisc` start/step/end snapshots, directional kernel bytes
-    (`up.bytes`, `down.bytes`), observed vs scheduled step timestamps, and the
-    anti-bypass verdict:
+  - Emit `impairment.report.json` containing `backend: "linux-netem"`,
+    `profile`, `seed` (verified against the cell's seeded `profile.toml`), raw
+    `ip -j -s link` and `tc -j -s qdisc` start/step/end snapshots, directional
+    kernel bytes (`up.bytes`, `down.bytes`), observed vs scheduled step
+    timestamps, and the anti-bypass verdict:
     - Require `up.bytes > 0` and `down.bytes > 0`,
     - Require impaired-direction kernel bytes `>= 50%` of runtime-observed
       `adapter.json["encoded_bytes"][direction]`,
@@ -127,6 +134,9 @@ Implementation steps:
     - Non-flushing `tc qdisc change` step transitions (prove queued packets in a
       rate-limited bufferbloat qdisc survive a step rate drop and emerge rather
       than being flushed),
+    - Deterministic `tc netem seed <n>` propagation (verify the configured seed
+      is accepted by `tc netem` and recorded in `impairment.report.json`, and
+      reject mismatched profile/seed metadata),
     - Missing-step / early-exit rejection and `origin.json` vs
       `timestamps.json["origin_ms"]` mismatch rejection.
 

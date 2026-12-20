@@ -25,7 +25,7 @@ Implementation steps:
   - Separate top-level tabs for **Bufferbloat & dynamic-rate** vs
     **LiveTok-parity lossy & capped** suites.
   - Primary tables show raw steady-state metrics alongside first-class startup
-    metrics with median + IQR across the 3 runs: VMAF + `frames_received_pct`,
+    metrics with median + IQR across the 3 seeds: VMAF + `frames_received_pct`,
     ViSQOL v3 + `audio_coverage_pct` + `silence_pct`, audio & video latency
     (p50/p95), freeze % / max freeze, effective FPS, lip-sync offset (ms +
     ITU-R BT.1359 pass %), and startup (`time_to_first_frame_ms`,

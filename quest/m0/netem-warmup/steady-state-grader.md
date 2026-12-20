@@ -55,17 +55,26 @@ Decided 2026-12-20 (afk, `/quest-afk`, held for `/quest-back`):
 
 Implementation steps:
 
-- **Update `AGENTS.md` and `profiles/epoch-1/`:**
+- **Update `AGENTS.md`, `runner/README.md`, and `profiles/epoch-1/`:**
   - Update `AGENTS.md` Anti-Tamper Rules 4 and 6 to document the uniform
     declared warmup prefix, first-class startup metrics, steady-state Clean
-    gating (including native 720p verification), and pre-publication schema
-    version bump.
+    gating (including native 720p verification), and the pre-publication
+    `epoch = 1` / `SCHEMA_VERSION = 3` bump (keeping strict epoch-bump locking
+    for any change after first public publication).
+  - Update `runner/README.md` (`Profiles and publication` and Clean gates) to
+    document the pre-publication `epoch-1` update, how `av-bloat.toml` and
+    `av-staircase.toml` split the original `moq-dev/moq` 30 s pre-roll into
+    the uniform `warmup_s = 30` prefix plus a `+10s` scored pre-drop baseline,
+    and that post-publication changes require a new epoch.
   - Add `warmup_s = 30` to `profiles/epoch-1/policy.toml` (keeping all `[clean]`
     quality, coverage, silence, and lip-sync thresholds unchanged) and normalize
     `av-bloat.toml` / `av-staircase.toml` (`duration_s = 35` / `65` with steps
     starting at `+10s` into the scored window: `10s, 25s` and `10s, 22s, 34s,
     46s`) so every dynamic profile has a uniform 10 s scored pre-drop baseline
     after warmup.
+  - Keep `warmup_s` strictly inside `runner/` and `grader/` (never passed to
+    adapters) so adapters play the full stamped input as an opaque black box
+    and cannot change behavior at the scoring boundary.
 - **Upgrade `timestamps.json` and `grader/` (`grader/grade.py`, `video.py`,
   `audio.py`, `report.py`, `evidence.py`, `README.md`):**
   - Parse `timestamps.json["video"]` as `[{"capture_ms", "width", "height"}]`
