@@ -70,10 +70,18 @@ def _dilate(mask, windows=2):
     return np.convolve(mask.astype(np.int8), np.ones(2 * windows + 1, dtype=np.int8), mode="same") > 0
 
 
-def derive_masks(near_end, render, rir, *, delay_ms=0, enr_db=0):
+def derive_masks(near_end, render, rir, *, delay_ms=0, alignment=None):
     """Derive deterministic far-end-only and double-talk windows from signals."""
     near = np.asarray(near_end, dtype=np.float64)
-    echo = convolve_rir(np.asarray(render, dtype=np.float64), rir, delay_ms)
+    render = np.asarray(render, dtype=np.float64)
+    if alignment:
+        aligned = np.zeros_like(np.asarray(near_end, dtype=np.float64))
+        for source, destination in alignment.items():
+            length = min(STEP, len(render) - int(source), len(aligned) - int(destination))
+            if length > 0:
+                aligned[int(destination) : int(destination) + length] = render[int(source) : int(source) + length]
+        render = aligned
+    echo = convolve_rir(render, rir, delay_ms)
     count = min(len(near), len(echo)) // STEP
     if count == 0:
         raise ValueError("AEC signals are shorter than one scoring window")

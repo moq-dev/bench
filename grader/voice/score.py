@@ -269,7 +269,7 @@ def _wire_delta(path, start_ms, end_ms=None, direction="down"):
     return max(0, round(interpolate(end_ms) - interpolate(start_ms)))
 
 
-def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0, *, reference=None, matches=None):
+def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
     """Measure speaker stop and residual speech on 10 ms RMS windows."""
     if type(onset_ms) not in (int, float) or not math.isfinite(onset_ms):
         raise ValueError("invalid barge-in onset timestamp")
@@ -450,8 +450,7 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, barge_
     reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
     if not len(reference):
         raise ValueError("downlink reference is shorter than one 100 ms block")
-    matches, latency = _alignment(reference, capture, clock)
-    result, _ = audio.measure(reference, capture, clock, temp)
+    result, latency = audio.measure(reference, capture, clock, temp)
     active = _activity(reference, corpus)
     received = [tick for tick, value in enumerate(latency) if value is not None and active[tick * audio.STEP : (tick + 1) * audio.STEP].any()]
     result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 - burst_origin_ms) if received else None
@@ -616,17 +615,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             rir_asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
             rir_path = reference_dir / rir_asset.get("path", rir_asset.get("stamped_path", ""))
             far_end, microphone, rir = audio.read_wav(far_path), capture, audio.read_wav(rir_path)
-            unstamped = details["clean"].astype(np.float64)
             delay_ms = metadata.get("acoustic_delay_ms", 0)
             enr_db = metadata.get("enr_db", 0)
-            far_mask, talk_mask = derive_masks(unstamped, far_end, rir, delay_ms=delay_ms, enr_db=enr_db)
-            mask = np.asarray(talk_mask, dtype=bool)
-            active_indices = np.flatnonzero(mask)
-            if not len(active_indices):
-                raise ValueError("derived double-talk mask has no active windows")
-            isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
-            double_talk_result = _hypothesis(isolated, None, cache)
-            coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
             reference_text, entities, _ = _entities(uplink_asset)
             if isinstance(uplink_asset.get("word_timestamps_ms"), list):
                 active_times = {index * 10 for index, active in enumerate(mask) if active}
@@ -646,9 +636,28 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 destination = int(np.searchsorted(mic_clock, render_clock[source], side="left"))
                 if destination + audio.STEP <= len(microphone):
                     render_alignment[source] = destination
+            if not render_alignment:
+                raise ValueError("AEC render tap does not overlap the virtual-mic clock")
+            near_source = np.zeros(len(microphone), dtype=np.float64)
+            near_reference = _unstamp(reference, uplink_corpus).astype(np.float64)
+            for source, destination in details["matches"].items():
+                length = min(audio.STEP, len(near_reference) - source, len(near_source) - destination)
+                if length > 0:
+                    near_source[destination : destination + length] = near_reference[source : source + length]
+            if not np.any(near_source):
+                raise ValueError("AEC capture has no aligned near-end reference")
+            unstamped = details["clean"].astype(np.float64)
+            far_mask, talk_mask = derive_masks(near_source, far_end, rir, delay_ms=delay_ms, alignment=render_alignment)
+            mask = np.asarray(talk_mask, dtype=bool)
+            active_indices = np.flatnonzero(mask)
+            if not len(active_indices):
+                raise ValueError("derived double-talk mask has no active windows")
+            isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
+            double_talk_result = _hypothesis(isolated, None, cache)
+            coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
             aec = score_aec(
                 far_end,
-                microphone,
+                unstamped,
                 rir,
                 delay_ms=metadata.get("acoustic_delay_ms", 0),
                 far_end_only=far_mask,
@@ -659,7 +668,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 speech_coverage_pct=coverage,
                 far_end_tokens=None,
                 asr_windows=_asr_windows(details["transcript"]),
-                near_end=unstamped,
+                near_end=near_source,
                 enr_db=enr_db,
                 alignment=render_alignment,
             )
