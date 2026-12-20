@@ -63,6 +63,34 @@ def _mask_from_windows(mask, count):
     return values
 
 
+def _dilate(mask, windows=2):
+    mask = np.asarray(mask, dtype=bool)
+    if not mask.any() or windows <= 0:
+        return mask
+    return np.convolve(mask.astype(np.int8), np.ones(2 * windows + 1, dtype=np.int8), mode="same") > 0
+
+
+def derive_masks(near_end, render, rir, *, delay_ms=0, enr_db=0):
+    """Derive deterministic far-end-only and double-talk windows from signals."""
+    near = np.asarray(near_end, dtype=np.float64)
+    echo = convolve_rir(np.asarray(render, dtype=np.float64), rir, delay_ms)
+    count = min(len(near), len(echo)) // STEP
+    if count == 0:
+        raise ValueError("AEC signals are shorter than one scoring window")
+    near_power = np.asarray([_power(part) for part in _windows(near[:count * STEP], count)])
+    echo_power = np.asarray([_power(part) for part in _windows(echo[:count * STEP], count)])
+    near_active = near_power >= VAD_RMS ** 2
+    echo_active = echo_power >= VAD_RMS ** 2
+    # Guard the classifier against a boundary crossing between 10 ms frames.
+    near_active = _dilate(near_active)
+    echo_active = _dilate(echo_active)
+    far_only = echo_active & ~near_active
+    double_talk = echo_active & near_active
+    if not far_only.any() and not double_talk.any():
+        raise ValueError("AEC render has no active far-end or double-talk windows")
+    return far_only.tolist(), double_talk.tolist()
+
+
 def score_aec(
     far_end,
     microphone,
@@ -79,6 +107,7 @@ def score_aec(
     far_end_tokens=None,
     asr_windows=None,
     alignment=None,
+    enr_db=0,
 ):
     """Score ERLE, false barge-in, and double-talk transcript quality.
 
@@ -105,6 +134,12 @@ def score_aec(
                 aligned[destination : destination + length] = far_end[source : source + length]
         far_end = aligned
     echo = convolve_rir(far_end, rir, delay_ms)
+    if near_end is not None:
+        near = np.asarray(near_end, dtype=np.float64)
+        near_power = _power(near)
+        echo_power = _power(echo)
+        if near_power > 0 and echo_power > 0:
+            echo *= math.sqrt((near_power * 10 ** (float(enr_db) / 10)) / echo_power)
     if len(echo) < count * STEP:
         echo = np.pad(echo, (0, count * STEP - len(echo)))
     echo = echo[: count * STEP]

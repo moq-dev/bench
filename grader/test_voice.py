@@ -215,15 +215,18 @@ class VoiceCorpus(unittest.TestCase):
         capture = self.root / "capture-aec"
         capture.mkdir()
         microphone = read_wav(first / "caller-turn-01.wav")
+        microphone = np.concatenate([np.zeros(len(microphone) // 2, dtype=np.int16), microphone[len(microphone) // 2:]])
         write_wav(capture / "audio.wav", microphone)
-        write_wav(capture / "far_end.wav", np.zeros_like(microphone))
+        render = np.concatenate([microphone[:len(microphone) // 2] + 1000, np.zeros(len(microphone) - len(microphone) // 2, dtype=np.int16)])
+        write_wav(capture / "downlink.wav", render)
+        (capture / "downlink_timestamps.json").write_text(json.dumps({"origin_ms": 0, "audio": [{"sample": 0, "capture_ms": 0}]}))
         (capture / "metadata.json").write_text(json.dumps({
             "uplink_asset_id": "caller-turn-01",
             "scenario": "aec",
             "render_tap": True,
             "rir_asset_id": "rir-small-room",
-            "far_end_only_windows": [True] * 10,
-            "double_talk_windows": [True] * 10,
+            "downlink_asset_id": "downlink-reply-01",
+            "enr_db": 0,
         }))
         with patch("grader.voice.score.transcribe", return_value={"text": "hello", "tokens": [], "timestamps": []}):
             from .voice.score import grade

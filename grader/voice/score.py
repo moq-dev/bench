@@ -15,7 +15,7 @@ import numpy as np
 from .. import audio
 from .model import transcribe
 from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
-from .rir import score_aec
+from .rir import derive_masks, score_aec
 
 RATE = 48_000
 DEFAULT_PILOT_SEED = 1
@@ -92,7 +92,6 @@ def _clock(path, samples):
             or not 0 <= start < end <= samples
             or type(capture) not in (int, float)
             or not math.isfinite(capture)
-            or capture < origin
             or (previous_time is not None and capture <= previous_time)
         ):
             raise ValueError("invalid voice audio timestamp range")
@@ -279,22 +278,14 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0, *
         raise ValueError("barge-in capture and clock lengths differ")
     clock = np.asarray(clock, dtype=np.float64) + float(origin_ms)
     windows = []
-    if reference is not None and matches:
-        # Use the same pilot alignment as score_uplink, so transport jitter and
-        # capture padding do not move the silence boundary.
-        for sample, position in sorted(matches.items()):
-            end = min(position + audio.STEP, len(samples))
-            if end - position < audio.STEP or clock[end - 1] < onset_ms:
-                continue
-            rms = float(np.sqrt(np.mean(samples[position:end].astype(np.float64) ** 2)))
-            windows.append((float(clock[position]), float(clock[position] + 10), rms))
-    else:
-        for start in range(0, len(samples) - audio.STEP + 1, audio.STEP):
-            end = start + audio.STEP
-            if clock[end - 1] < onset_ms:
-                continue
-            rms = float(np.sqrt(np.mean(samples[start:end].astype(np.float64) ** 2)))
-            windows.append((float(clock[start]), float(clock[start] + 10), rms))
+    # This boundary must inspect every raw capture window. Pilot correlation
+    # intentionally rejects quiet windows and cannot detect sustained silence.
+    for start in range(0, len(samples) - audio.STEP + 1, audio.STEP):
+        end = start + audio.STEP
+        if clock[end - 1] < onset_ms:
+            continue
+        rms = float(np.sqrt(np.mean(samples[start:end].astype(np.float64) ** 2)))
+        windows.append((float(clock[start]), float(clock[start] + 10), rms))
     floor = 32.0
     sustained = 10
     silence_index = None
@@ -476,8 +467,6 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, barge_
                 onset,
                 wire_series,
                 clock_origin_ms,
-                reference=reference,
-                matches=matches,
             )
         )
     else:
@@ -618,36 +607,28 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             )
             report["downlink"] = downlink
         scenario = metadata.get("scenario", "clean")
-        if scenario in {"aec", "double-talk", "aec-double-talk"}:
+        if scenario == "aec":
             if metadata.get("render_tap") is not True:
                 raise ValueError("AEC captures must declare a live render tap")
-            far_path = capture_dir / "far_end.wav"
+            far_path = capture_dir / "downlink.wav"
             if not far_path.exists():
-                raise ValueError("AEC capture requires far_end.wav and the graded audio.wav uplink")
+                raise ValueError("AEC capture requires downlink.wav as the live render tap")
             rir_asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
             rir_path = reference_dir / rir_asset.get("path", rir_asset.get("stamped_path", ""))
             far_end, microphone, rir = audio.read_wav(far_path), capture, audio.read_wav(rir_path)
-            far_mask = metadata.get("far_end_only_windows")
-            talk_mask = metadata.get("double_talk_windows")
-            if not isinstance(far_mask, list) or not isinstance(talk_mask, list):
-                raise ValueError("AEC capture requires far_end_only_windows and double_talk_windows")
-            if talk_mask is not None:
-                mask = np.asarray(talk_mask, dtype=bool)
-                count = min(len(far_end), len(microphone)) // audio.STEP
-                if len(mask) != count:
-                    raise ValueError("double-talk mask does not match microphone")
-                unstamped = _unstamp(microphone.astype(np.int16), corpus).astype(np.float64)
-                active_indices = [index for index, active in enumerate(mask) if active]
-                if not active_indices:
-                    raise ValueError("double-talk mask has no active windows")
-                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
-                double_talk_result = _hypothesis(isolated, None, cache)
-                coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
-            else:
-                double_talk_result = {"text": "", "tokens": []}
-                coverage = None
+            unstamped = details["clean"].astype(np.float64)
+            delay_ms = metadata.get("acoustic_delay_ms", 0)
+            enr_db = metadata.get("enr_db", 0)
+            far_mask, talk_mask = derive_masks(unstamped, far_end, rir, delay_ms=delay_ms, enr_db=enr_db)
+            mask = np.asarray(talk_mask, dtype=bool)
+            active_indices = np.flatnonzero(mask)
+            if not len(active_indices):
+                raise ValueError("derived double-talk mask has no active windows")
+            isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
+            double_talk_result = _hypothesis(isolated, None, cache)
+            coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
             reference_text, entities, _ = _entities(uplink_asset)
-            if talk_mask is not None and isinstance(uplink_asset.get("word_timestamps_ms"), list):
+            if isinstance(uplink_asset.get("word_timestamps_ms"), list):
                 active_times = {index * 10 for index, active in enumerate(mask) if active}
                 words = normalize(reference_text)
                 stamps = _word_times(uplink_asset, len(words), len(microphone) * 1000 / RATE)
@@ -655,6 +636,16 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 reference_text = " ".join(words[index] for index in selected)
                 selected_words = {words[index] for index in selected}
                 entities = [entity for entity in entities if any(word in selected_words for word in normalize(entity.get("text", "") if isinstance(entity, dict) else entity))]
+            # Both clocks are monotonic and share the scenario origin. This
+            # maps the live render tap onto the virtual-mic clock without using
+            # the post-AEC residual for correlation.
+            mic_clock = _clock(capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None, len(microphone))
+            render_clock = _clock(down_clock_path, len(far_end))
+            render_alignment = {}
+            for source in range(0, len(far_end) - audio.STEP + 1, audio.STEP):
+                destination = int(np.searchsorted(mic_clock, render_clock[source], side="left"))
+                if destination + audio.STEP <= len(microphone):
+                    render_alignment[source] = destination
             aec = score_aec(
                 far_end,
                 microphone,
@@ -667,12 +658,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 entity_accuracy_pct=_entity_accuracy(entities, double_talk_result.get("text", "")),
                 speech_coverage_pct=coverage,
                 far_end_tokens=None,
-                asr_windows=metadata.get("asr_windows", _asr_windows(_hypothesis(unstamped, None, cache))),
-                alignment=_alignment(
-                    far_end,
-                    microphone,
-                    _clock(capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None, len(microphone)),
-                )[0],
+                asr_windows=_asr_windows(details["transcript"]),
+                near_end=unstamped,
+                enr_db=enr_db,
+                alignment=render_alignment,
             )
             report["aec"] = aec
         (result_dir / "report.json").write_text(serialize(report))
@@ -686,9 +675,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                     stop = onset + barge["barge_in_stop_ms"]
                     row.update({"barge_in_onset_ms": onset, "barge_in_silence_start_ms": stop, "barge_in_stop_ms": barge["barge_in_stop_ms"], "barge_in_post_stop_leak_ms": barge["barge_in_post_stop_leak_ms"]})
                 if "aec" in report:
-                    mask = metadata.get("far_end_only_windows")
-                    far_only = bool(mask[index]) if isinstance(mask, list) and index < len(mask) else None
-                    row.update({"aec_erle_db": report["aec"]["erle_db"], "aec_far_end_only": far_only, "aec_false_barge_in_rate_pct": report["aec"]["false_barge_in_rate_pct"]})
+                    far_only = bool(far_mask[index]) if index < len(far_mask) else None
+                    talk = bool(talk_mask[index]) if index < len(talk_mask) else None
+                    row.update({"aec_erle_db": report["aec"]["erle_db"], "aec_segment": "far-end-only" if far_only else ("double-talk" if talk else "inactive"), "aec_far_end_only": far_only, "aec_double_talk": talk, "aec_false_barge_in_rate_pct": report["aec"]["false_barge_in_rate_pct"]})
                 file.write(json.dumps(row, allow_nan=False) + "\n")
         _write_conversation(reference, capture, result_dir / "conversation.wav")
         _render_evidence(result_dir / "conversation.wav", result_dir / "comparison.mp4", _entities(uplink_asset)[0], uplink["hypothesis"], report, max(len(reference), len(capture)))
