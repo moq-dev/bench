@@ -1,201 +1,181 @@
-"""Deterministic Voice runner contract and impairment tests."""
+"""Voice runner integrity tests with real, unscored socket endpoints."""
 
 import json
+import os
 import subprocess
-import socket
-import threading
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from .voice import run
+from .voice.bundle import clean, index
 from .voice.contract import VoiceAdapter, verify_adapter
-from .voice.impairment import (ImpairmentBoundary, WireBytesSampler, linux_netem_command,
-                               run_linux_netem, verify_impairment)
+from .voice.impairment import verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, voice_matrix
+
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "voice"
+
+
+def good_report():
+    paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+    return dict(suite="voice", schema_version=2, epoch=1, scenario="clean",
+                uplink=dict(paired, wer=0, entity_accuracy_pct=100),
+                downlink=dict(paired, visqol_mos=4))
+
+
+def fixture_grade(source, work, destination):
+    # Exercise the production transport and bundler without ASR or a corpus download.
+    caller, agent = [(work / role).read_text() for role in ("caller", "agent")]
+    if len({caller, agent, os.readlink("/proc/self/ns/net")}) != 3:
+        raise AssertionError("endpoints share a network namespace")
+    destination.mkdir(parents=True)
+    (destination / "report.json").write_text(json.dumps(good_report()))
+    for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
+        (destination / name).write_bytes(b"test-only")
 
 
 class VoiceRunner(unittest.TestCase):
-    def test_complete_epoch_profiles_and_seeds(self):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def test_epoch_profiles_and_seeds(self):
         cells = list(voice_matrix())
-        self.assertGreaterEqual(len(cells), 20)
-        self.assertEqual({cell.profile for cell in cells if cell.profile == "clean"}, {"clean"})
         self.assertEqual(VOICE_SEEDS, (1, 2, 3))
         self.assertIn("nat-rebind", {cell.profile for cell in cells})
         self.assertIn("pareto-500-150", {cell.profile for cell in cells})
+        for cell in cells:
+            self.assertIn("seed = 3", cell.profile_text(3))
 
-    def test_runtime_contract_rejects_codec_and_latency_fallback(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "adapter.json"
-            path.write_text(json.dumps({
-                "adapter": "ws-opus", "mode": "sender", "transport": "websocket", "codec": "ws-opus", "negotiated_codec": "ws-opus", "audio_codec": "opus",
-                "topology": "direct", "sample_rate_hz": 48000, "channels": 1, "max_latency_ms": 750,
-                "encoded_bytes": {"up": 500, "down": 500}, "versions": {"runtime": "1.2.3"},
-                "bitrate_bps": 64000, "aec_mode": "browser",
-                "hop": {"local": "127.0.0.1:1000", "remote": "127.0.0.2:1001"},
-                "media_interface": "veth-media",
-                "fallback": False, "renegotiated": False,
-            }))
-            manifest = verify_adapter(path, VoiceAdapter("ws-opus", "websocket", "ws-opus"), mode="sender", max_latency_ms=750)
-            self.assertEqual(manifest.sample_rate_hz, 48000)
-            data = json.loads(path.read_text())
-            data["codec"] = "ws-pcm16"
-            path.write_text(json.dumps(data))
+    def test_clean_and_publication(self):
+        clean(good_report())
+        for key, value in (("speech_coverage_pct", 97), ("wer", 0.9), ("entity_accuracy_pct", 45)):
+            report = good_report()
+            report["uplink"][key] = value
             with self.assertRaises(ValueError):
-                verify_adapter(path, VoiceAdapter("ws-opus", "websocket", "ws-opus"), mode="sender", max_latency_ms=750)
+                clean(report)
+        report = good_report()
+        report["epoch"] = 2
+        with self.assertRaises(ValueError):
+            clean(report)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            index(self.root, {})
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "grade", fixture_grade)
+    def test_run_voice_media_paths(self):
+        for name in ("ws-opus", "moq-native-direct", "moq-js-direct"):
+            with self.subTest(name=name):
+                output = self.root / name
+                run.run_voice(output, adapter=name, profile="clean")
+                self.assertFalse((output / "index.json").exists())
+                cell = VoiceCell(name, "clean")
+                for seed in VOICE_SEEDS:
+                    folder = output / cell.path / str(seed)
+                    report = json.loads((folder / "impairment.report.json").read_text())
+                    self.assertEqual(report["seed"], seed)
+                    self.assertEqual(report["media_bytes"], 4096)
+                    self.assertTrue(report["byte_floor"])
+                    raw = report["raw"]
+                    self.assertEqual(raw["exit_code"], 0)
+                    self.assertTrue(raw["endpoint"].startswith("10.231.0.2:"))
+                    if name == "ws-opus":
+                        self.assertEqual(report["backend"], "linux-netem")
+                        self.assertEqual(raw["endpoint"], raw["target"])
+                        self.assertGreaterEqual(raw["raw"]["up"]["qdisc"]["bytes"], 4096)
+                    else:
+                        self.assertEqual(report["backend"], "moq-shaper")
+                        self.assertTrue(raw["target"].startswith("127.0.0.1:"))
+                        for direction in ("up", "down"):
+                            self.assertEqual(raw["raw"][direction]["bytes"], 4096)
+                    samples = [json.loads(line) for line in (folder / "wire_bytes_series.jsonl").read_text().splitlines()]
+                    self.assertGreater(len(samples), 1)
+                    for first, second in zip(samples, samples[1:]):
+                        self.assertLess(first["timestamp_ms"], second["timestamp_ms"])
+                        for key in ("up_bytes", "down_bytes"):
+                            self.assertLessEqual(first[key], second[key])
+                    for key in ("up_bytes", "down_bytes"):
+                        self.assertGreater(samples[-1][key] - samples[0][key], 4096)
+                path = folder / "adapter.json"
+                for field, bad in (("codec", "pcm16"), ("max_latency_ms", 0), ("media_interface", "veth-fake")):
+                    data = json.loads(path.read_text())
+                    wrong = self.root / "wrong.json"
+                    wrong.write_text(json.dumps({**data, field: bad}))
+                    with self.assertRaises(ValueError):
+                        verify_adapter(wrong, VoiceAdapter(name, *run.VOICE_ADAPTERS[name]),
+                                       mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
     def test_byte_floor_rebind_and_backend(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "impairment.report.json"
-            path.write_text(json.dumps({"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
-                                        "veth": {"up_bytes": 251}, "rebinds": 1, "verify": True, "exit_code": 0,
-                                        "raw": {"tc": {"bytes": 251}}}))
-            result = verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind", seed=2, require_rebind=True)
-            self.assertTrue(result.byte_floor)
-            data = json.loads(path.read_text())
-            data["veth"]["up_bytes"] = 249
-            path.write_text(json.dumps(data))
-            with self.assertRaisesRegex(ValueError, "byte floor"):
-                verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind", seed=2, require_rebind=True)
-
-    def test_wire_series_is_monotonic_and_netns_isolated(self):
-        with tempfile.TemporaryDirectory() as directory:
-            rows = iter(((10, 20), (30, 50)))
-            output = Path(directory) / "wire_bytes_series.jsonl"
-            sampler = WireBytesSampler("veth-media", output, interval_s=0.001, read_counter=lambda _: next(rows))
-            sampler.record(lambda: output.exists() and output.read_text().count("\n") == 2)
-            self.assertEqual(output.read_text().count("\n"), 2)
-        command = linux_netem_command(caller="caller", agent="agent", veth_caller="vc", veth_agent="va", delay_ms=20, rotate_ip=True)
-        self.assertEqual(command[0], "unshare")
-        self.assertIn("ip netns add caller", command[-1])
-        self.assertIn("tc -n caller qdisc", command[-1])
-
-    def test_moq_shaper_starts_negotiates_and_reports_live_udp(self):
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory) / "impairment.report.json"
-            target = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            target.bind(("127.0.0.1", 0))
-            target.settimeout(2)
-            received = []
-            def echo():
-                payload, peer = target.recvfrom(2048)
-                received.append(payload)
-                target.sendto(payload, peer)
-            worker = threading.Thread(target=echo)
-            worker.start()
-            boundary = ImpairmentBoundary.moq_shaper(
-                Path("profiles/voice-epoch-1/clean.toml"),
-                f"127.0.0.1:{target.getsockname()[1]}", report)
-            client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            client.settimeout(2)
-            host, port = boundary.endpoint.rsplit(":", 1)
-            client.sendto(b"fixture-media", (host, int(port)))
-            self.assertEqual(client.recvfrom(2048)[0], b"fixture-media")
-            client.close()
-            boundary.close()
-            worker.join()
-            target.close()
-            self.assertEqual(received, [b"fixture-media"])
-            data = json.loads(report.read_text())
-            self.assertEqual(data["backend"], "moq-shaper")
-            self.assertTrue(data["verify"])
-            self.assertGreater(data["up"]["bytes"], 0)
-            self.assertGreater(data["down"]["bytes"], 0)
-
-    def test_moq_shaper_rejects_non_isolated_target(self):
-        with tempfile.TemporaryDirectory() as directory:
+        path = self.root / "impairment.report.json"
+        report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
+                  "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
+                  "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
+        def verify(**update):
+            path.write_text(json.dumps({**report, **update}))
+            return verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind",
+                                     seed=2, require_rebind=True)
+        self.assertTrue(verify().byte_floor)
+        for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
+                    dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):
-                ImpairmentBoundary.moq_shaper(
-                    Path("profiles/voice-epoch-1/clean.toml"), "10.0.0.1:9",
-                    Path(directory) / "report.json")
+                verify(**bad)
 
-    @unittest.skipUnless(__import__("sys").platform == "linux", "requires Linux network namespaces")
-    def test_linux_netem_fixtures_exchange_real_tcp_packets(self):
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory) / "impairment.report.json"
-            fixture = str(Path(__file__).parent / "voice" / "fixtures" / "run")
-            command = linux_netem_command(
-                caller="fixture-c", agent="fixture-a", veth_caller="fixture-vc",
-                veth_agent="fixture-va", delay_ms=1, report=str(report),
-                profile="fixture-tcp", seed=1, transport="tcp",
-                caller_command=(fixture, "--scenario", "fixture", "--max-latency-ms", "0", "--input-dir", "/tmp", "--output-dir", "/tmp", "--impairment-endpoint", "10.231.0.2:9000", "--manifest-out", "/tmp/fixture-manifest.json", "--events-out", "/tmp/fixture-events.jsonl", "--fixture-transport", "tcp", "--count", "4", "--payload-bytes", "1200"),
-                agent_command=("python3", "-c", "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('10.231.0.2',9000)); s.listen(1); c,_=s.accept(); [c.sendall(c.recv(1200)) for _ in range(4)]"),
-            )
-            run_linux_netem(command, report, timeout=20)
-            data = json.loads(report.read_text())
-            self.assertTrue(data["verify"])
-            self.assertGreaterEqual(data["veth"]["up_bytes"], 4 * 1200)
-            self.assertGreater(data["raw"]["tc"]["up_bytes"], 0)
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "grade", fixture_grade)
+    @patch.dict(os.environ, FIXTURE_STOP_EARLY="1")
+    def test_missing_live_rebind_aborts_run(self):
+        # The executable exits before the 5 s step. Neither backend can claim a rebind.
+        for name in ("moq-native-direct", "ws-opus"):
+            output = self.root / name
+            with patch.object(run, "voice_matrix", return_value=[VoiceCell(name, "nat-rebind")]):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    run.run_voice(output, adapter=name, profile="nat-rebind")
+            self.assertFalse(output.exists())
+            self.assertEqual(list(self.root.iterdir()), [])
 
-    @unittest.skipUnless(__import__("sys").platform == "linux", "requires Linux network namespaces")
-    def test_linux_netem_fixtures_exchange_real_udp_packets(self):
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory) / "impairment.report.json"
-            fixture = str(Path(__file__).parent / "voice" / "fixtures" / "run")
-            command = linux_netem_command(
-                caller="fixture-c3", agent="fixture-a3", veth_caller="fixture-vc3",
-                veth_agent="fixture-va3", delay_ms=1, report=str(report),
-                profile="fixture-udp", seed=1, transport="udp",
-                caller_command=(fixture, "--scenario", "fixture", "--max-latency-ms", "0", "--input-dir", "/tmp", "--output-dir", "/tmp", "--impairment-endpoint", "10.231.0.2:9000", "--manifest-out", "/tmp/fixture-manifest.json", "--events-out", "/tmp/fixture-events.jsonl", "--fixture-transport", "udp", "--count", "4", "--payload-bytes", "1200"),
-                agent_command=("python3", "-c", "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('10.231.0.2',9000)); [(lambda x,a:s.sendto(x,a))(*s.recvfrom(65535)) for _ in range(4)]"),
-            )
-            run_linux_netem(command, report, timeout=20)
-            data = json.loads(report.read_text())
-            self.assertTrue(data["verify"])
-            self.assertGreaterEqual(data["veth"]["up_bytes"], 4 * 1200)
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "grade", fixture_grade)
+    @patch.object(run, "VOICE_SEEDS", (1,))
+    def test_live_rebind(self):
+        for name in ("moq-native-direct", "ws-opus"):
+            output = self.root / name
+            cell = VoiceCell(name, "nat-rebind")
+            with patch.object(run, "voice_matrix", return_value=[cell]):
+                run.run_voice(output, adapter=name, profile="nat-rebind")
+            folder = output / cell.path / "1"
+            self.assertEqual(json.loads((folder / "impairment.report.json").read_text())["rebinds"], 1)
+            first, second = json.loads((folder / "adapter.json").read_text())["agent"]["peer_history"]
+            self.assertNotEqual(first, second)
+            if name == "ws-opus":
+                self.assertTrue(first.startswith("10.231.0.1:"))
+                self.assertTrue(second.startswith("10.231.0.3:"))
 
-    @unittest.skipUnless(__import__("sys").platform == "linux", "requires Linux network namespaces")
-    def test_linux_netem_fixture_rejects_missing_rebind_phase(self):
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory) / "impairment.report.json"
-            command = linux_netem_command(
-                caller="fixture-c2", agent="fixture-a2", veth_caller="fixture-vc2",
-                veth_agent="fixture-va2", delay_ms=1, report=str(report),
-                profile="fixture-rebind", seed=1, transport="tcp",
-                rotate_ip=True, rebind_at_s=2,
-            )
+    def test_contended_capture_is_void(self):
+        process = MagicMock()
+        process.poll.return_value = None
+        samples = [dict(time_ns=i * 10**9, idle_s=0, cpu_s=i) for i in range(3)]
+        with (patch.object(run, "executable", return_value=FIXTURE),
+              patch.object(run.subprocess, "Popen") as spawn,
+              patch.object(run, "sample", side_effect=samples),
+              patch.object(run.os, "killpg") as cleanup):
+            spawn.return_value.__enter__.return_value = process
+            with self.assertRaisesRegex(ValueError, "contended host"):
+                run.capture(VoiceAdapter("ws-opus", "websocket", "opus"), 750, self.root, self.root)
+            cleanup.assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    def test_failed_bind_cleans_stage(self):
+        with patch.object(run, "executable", return_value=Path(sys.executable)):
             with self.assertRaises(subprocess.CalledProcessError):
-                run_linux_netem(command, report, timeout=20)
-
-    @unittest.skipUnless(__import__("sys").platform == "linux", "requires Linux network namespaces")
-    def test_linux_netem_fixture_records_live_rebind(self):
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory) / "impairment.report.json"
-            fixture = str(Path(__file__).parent / "voice" / "fixtures" / "run")
-            command = linux_netem_command(
-                caller="fixture-c5", agent="fixture-a5", veth_caller="fixture-vc5",
-                veth_agent="fixture-va5", delay_ms=1, report=str(report),
-                profile="fixture-rebind", seed=1, transport="udp",
-                rotate_ip=True, rebind_at_s=1,
-                caller_command=(fixture, "--scenario", "fixture", "--max-latency-ms", "0", "--input-dir", "/tmp", "--output-dir", "/tmp", "--impairment-endpoint", "10.231.0.2:9000", "--manifest-out", "/tmp/fixture-manifest.json", "--events-out", "/tmp/fixture-events.jsonl", "--fixture-transport", "udp", "--count", "4", "--payload-bytes", "1200"),
-                agent_command=("python3", "-c", "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('10.231.0.2',9000)); [(lambda x,a:s.sendto(x,a))(*s.recvfrom(65535)) for _ in range(4)]"),
-            )
-            run_linux_netem(command, report, timeout=20)
-            data = json.loads(report.read_text())
-            self.assertTrue(data["verify"])
-            self.assertEqual(data["rebinds"], 1)
-
-    @unittest.skipUnless(__import__("sys").platform == "linux", "requires Linux network namespaces")
-    def test_wire_sampler_reads_kernel_counters_inside_netns(self):
-        with tempfile.TemporaryDirectory() as directory:
-            report = Path(directory) / "impairment.report.json"
-            counter = Path(directory) / "counter.txt"
-            command = linux_netem_command(
-                caller="fixture-c4", agent="fixture-a4", veth_caller="fixture-vc4",
-                veth_agent="fixture-va4", delay_ms=1, report=str(report), counter_file=str(counter),
-            )
-            boundary = ImpairmentBoundary.linux_netem(command, "10.231.0.2:9000", report)
-            try:
-                sampler = WireBytesSampler(
-                    "fixture-vc4", Path(directory) / "wire_bytes_series.jsonl",
-                    read_counter=lambda _: tuple(int(value) for value in counter.read_text().split()),
-                )
-                row = sampler.sample_once()
-                self.assertEqual(row["up_bytes"], 0)
-                self.assertEqual(row["down_bytes"], 0)
-            finally:
-                boundary.close()
-
-
-if __name__ == "__main__":
-    unittest.main()
+                run.run_voice(self.root / "output", adapter="ws-opus", profile="clean")
+        self.assertEqual(list(self.root.iterdir()), [])

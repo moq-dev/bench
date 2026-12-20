@@ -146,7 +146,25 @@ raw 24 kHz mono PCM16 binary frames. JSON manifests must contain live negotiated
 values, encoded byte counters for both directions, component pins, and the selected
 media hop. Command-line declarations are never accepted as runtime evidence.
 
-Voice non-Clean cells emit `impairment.report.json`. UDP uses `moq-shaper --report`
+Each executable runs twice, with `--adapter` naming the row and `--role` set
+to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
+`--bind-ip` for the local media socket. The agent binds the requested
+`--impairment-endpoint` at port zero, prints one flushed JSON line such as
+`{"ready":"127.0.0.1:41234"}` with its assigned address, then serves media.
+TCP binds the agent veth. UDP, including WebTransport, binds agent loopback
+behind the shaper. The caller connects to the endpoint supplied by the runner.
+Both processes exit zero after media drain.
+
+Write separate observations to each role's `--manifest-out` and `--events-out`.
+Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
+rate, channels, and versions. The agent reports its bound `local` socket,
+`encoded_bytes.down`, and the ordered `peer_history` for TCP reconnects.
+The caller reports `encoded_bytes.up`, selected hop, interface, and playout
+settings. Place `agent.metadata.json` and `caller.metadata.json` in the output
+directory alongside the grader's uplink and downlink captures. Shared metadata
+fields must agree. The runner merges the observations before grading.
+
+Voice cells emit `impairment.report.json`. UDP uses `moq-shaper --report`
 and its exit-time verify. TCP uses the unprivileged two-network-namespace Linux
 `veth` and `tc netem` harness. Both backends enforce a directional 50% byte floor
 against encoded media. The orchestrator samples the dedicated media veth counters

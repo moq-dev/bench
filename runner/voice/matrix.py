@@ -12,16 +12,16 @@ VOICE_SCHEMA_VERSION = 2
 POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
 VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_ADAPTERS = {
-    "ws-opus": ("websocket", "ws-opus", "direct"),
-    "ws-pcm16": ("websocket", "ws-pcm16", "direct"),
-    "moq-native-direct": ("quic", "ws-opus", "direct"),
-    "moq-native-relay": ("quic", "ws-opus", "relay"),
-    "moq-js-direct": ("webtransport", "ws-opus", "direct-browser-server"),
-    "moq-js-relay": ("webtransport", "ws-opus", "relay"),
-    "webrtc-chrome-default": ("webrtc-udp", "ws-opus", "p2p"),
-    "webrtc-chrome-tuned": ("webrtc-udp", "ws-opus", "p2p"),
-    "webrtc-livekit-sfu": ("webrtc-udp", "ws-opus", "sfu"),
-    "webrtc-pion-p2p": ("webrtc-udp", "ws-opus", "p2p"),
+    "ws-opus": ("websocket", "opus", "direct"),
+    "ws-pcm16": ("websocket", "pcm16", "direct"),
+    "moq-native-direct": ("quic", "opus", "direct"),
+    "moq-native-relay": ("quic", "opus", "relay"),
+    "moq-js-direct": ("webtransport", "opus", "direct-browser-server"),
+    "moq-js-relay": ("webtransport", "opus", "relay"),
+    "webrtc-chrome-default": ("webrtc-udp", "opus", "p2p"),
+    "webrtc-chrome-tuned": ("webrtc-udp", "opus", "p2p"),
+    "webrtc-livekit-sfu": ("webrtc-udp", "opus", "sfu"),
+    "webrtc-pion-p2p": ("webrtc-udp", "opus", "p2p"),
 }
 
 
@@ -37,7 +37,7 @@ class VoiceCell:
 
     @property
     def codec(self):
-        return self.adapter
+        return VOICE_ADAPTERS[self.adapter][1]
 
     def profile_text(self, seed: int) -> str:
         if seed not in VOICE_SEEDS:

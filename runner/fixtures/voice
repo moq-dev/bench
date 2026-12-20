@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Unscored socket endpoints. Only the test suite selects this executable."""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+from pathlib import Path
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for flag in ("role", "control-dir", "bind-ip", "adapter", "scenario", "input-dir", "impairment-endpoint"):
+        parser.add_argument(f"--{flag}", required=True)
+    for flag in ("output-dir", "manifest-out", "events-out"):
+        parser.add_argument(f"--{flag}", type=Path, required=True)
+    parser.add_argument("--max-latency-ms", type=int, required=True)
+    args = parser.parse_args()
+    host, port = args.impairment_endpoint.split(":")
+    target = host, int(port)
+    transport = {"ws-opus": "websocket", "moq-native-direct": "quic",
+                 "moq-js-direct": "webtransport"}[args.adapter]
+    common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus",
+              "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"}}
+    rebind = args.scenario == "nat-rebind" and not os.environ.get("FIXTURE_STOP_EARLY")
+    tcp = transport == "websocket"
+    payload = bytes(range(256)) * 4
+    (args.output_dir / args.role).write_text(os.readlink("/proc/self/ns/net"))
+    with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
+        sock.settimeout(10)
+        if args.role == "agent":
+            sock.bind(target)
+            if tcp:
+                sock.listen()
+            local = "%s:%d" % sock.getsockname()
+            print(json.dumps({"ready": local}), flush=True)
+            sent = 0
+            peers = []
+            if tcp:
+                for _ in range(2 if rebind else 1):
+                    conn, addr = sock.accept()
+                    peers.append("%s:%d" % addr)
+                    with conn:
+                        data = conn.recv(len(payload), socket.MSG_WAITALL)
+                        conn.sendall(data)
+                        sent += len(data)
+                        if not rebind:
+                            while data := conn.recv(len(payload)):
+                                conn.sendall(data)
+                                sent += len(data)
+            else:
+                while True:
+                    data, addr = sock.recvfrom(65535)
+                    peer = "%s:%d" % addr
+                    if not peers or peers[-1] != peer:
+                        peers.append(peer)
+                    sent += sock.sendto(data, addr)
+                    if (rebind and len(peers) == 2) or (not rebind and sent == 4 * len(payload)):
+                        break
+            args.manifest_out.write_text(json.dumps({**common, "local": local, "peer_history": peers,
+                                                      "encoded_bytes": {"down": sent}}))
+            (args.output_dir / "agent.metadata.json").write_text(json.dumps({"uplink_asset_id": "fixture"}))
+            return
+        if rebind and tcp:
+            with subprocess.Popen(["ip", "-4", "monitor", "address"], stdout=subprocess.PIPE, text=True) as monitor:
+                try:
+                    with socket.create_connection(target, timeout=10) as first:
+                        first.sendall(payload)
+                        if first.recv(len(payload), socket.MSG_WAITALL) != payload:
+                            raise ValueError("first TCP connection failed")
+                        for event in monitor.stdout:
+                            if "10.231.0.3/" in event:
+                                break
+                finally:
+                    monitor.kill()
+        sock.connect(target)
+        sent = received = len(payload) if rebind and tcp else 0
+        # UDP rebind is observed at the agent. Use a live round trip across the
+        # scheduled change, preserving the same local socket.
+        if rebind and not tcp:
+            import time
+            start = time.monotonic()
+        for _ in range(1 if rebind else 4):
+            sock.sendall(payload)
+            sent += len(payload)
+            data = sock.recv(len(payload), socket.MSG_WAITALL)
+            if data != payload:
+                raise ValueError("corrupt echo")
+            received += len(data)
+        if rebind and not tcp:
+            time.sleep(max(0, 5 - (time.monotonic() - start)))
+            sock.sendall(payload)
+            sent += len(payload)
+            if sock.recv(len(payload)) != payload:
+                raise ValueError("missing rebound echo")
+        local = "%s:%d" % sock.getsockname()
+        remote = "%s:%d" % sock.getpeername()
+    interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
+    args.manifest_out.write_text(json.dumps({
+        "adapter": args.adapter, "mode": "sender", "transport": transport,
+        "codec": "opus", "negotiated_codec": "opus",
+        "topology": "direct-browser-server" if transport == "webtransport" else "direct",
+        "sample_rate_hz": 48000, "channels": 1, "max_latency_ms": args.max_latency_ms,
+        "encoded_bytes": {"up": sent, "down": received}, "bitrate_bps": 32000,
+        "versions": {"fixture": "1.0.0"}, "hop": {"local": local, "remote": remote},
+        "aec_mode": "fixture", "media_interface": interface,
+    }))
+    (args.output_dir / "caller.metadata.json").write_text(json.dumps({
+        "scenario": args.scenario,
+    }))
+    args.events_out.write_text('{"event":"fixture-complete"}\n')
+
+
+if __name__ == "__main__":
+    main()

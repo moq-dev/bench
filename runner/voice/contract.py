@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-_CODEC = {"ws-opus": "opus", "ws-pcm16": "pcm16"}
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
 
@@ -18,7 +17,7 @@ class VoiceAdapter:
 
     name: str
     transport: Literal["websocket", "webtransport", "webrtc-udp", "quic"]
-    codec: Literal["ws-opus", "ws-pcm16"]
+    codec: Literal["opus", "pcm16"]
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"] = "direct"
 
 
@@ -60,14 +59,11 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     for key, value in required.items():
         if data.get(key) != value:
             raise ValueError(f"expected runtime {key}={value}")
-    codec = _CODEC[expected.codec]
     if data.get("negotiated_codec") != expected.codec:
         raise ValueError("codec was not negotiated at runtime")
-    if data.get("audio_codec") != codec:
-        raise ValueError("unexpected negotiated Opus codec")
     sample_rate = data.get("sample_rate_hz")
     channels = data.get("channels")
-    if type(sample_rate) is not int or sample_rate != (24_000 if expected.codec == "ws-pcm16" else 48_000):
+    if type(sample_rate) is not int or sample_rate != (24_000 if expected.codec == "pcm16" else 48_000):
         raise ValueError("unexpected negotiated sample rate")
     if type(channels) is not int or channels != 1:
         raise ValueError("Voice AI requires mono audio")
@@ -104,3 +100,27 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
         raise ValueError("runtime media interface does not match the dedicated media leg")
     return VoiceManifest(expected.name, mode, expected.transport, expected.codec, sample_rate, channels,
                          observed_latency, {k: int(v) for k, v in encoded.items()}, versions, hop, data)
+
+def merge_roles(work: Path, target: str) -> None:
+    """Combine observations at the senders, rejecting conflicting session data."""
+    caller = json.loads((work / "caller.json").read_text())
+    agent = json.loads((work / "agent.json").read_text())
+    for key in ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels"):
+        if agent[key] != caller[key]:
+            raise ValueError(f"endpoint disagreement on {key}")
+    if agent["local"] != target or agent.get("fallback", False) is not False:
+        raise ValueError("agent did not use the negotiated socket")
+    caller["encoded_bytes"] = {"up": caller["encoded_bytes"]["up"], "down": agent["encoded_bytes"]["down"]}
+    if not caller["versions"] or not agent["versions"]:
+        raise ValueError("missing endpoint pins")
+    caller["versions"] = {f"{role}.{name}": pin for role, data in (("caller", caller), ("agent", agent))
+                          for name, pin in data["versions"].items()}
+    caller["agent"] = agent
+    (work / "adapter.json").write_text(json.dumps(caller))
+    metadata = {}
+    for role in ("caller", "agent"):
+        values = json.loads((work / f"{role}.metadata.json").read_text())
+        if any(key in metadata and metadata[key] != value for key, value in values.items()):
+            raise ValueError("conflicting endpoint metadata")
+        metadata.update(values)
+    (work / "metadata.json").write_text(json.dumps(metadata))
