@@ -71,9 +71,16 @@ def run(output: Path, adapter=None, scenario=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--voice", action="store_true", help="run the Voice AI epoch-1 harness")
     parser.add_argument("--adapter", choices=ROWS, help="diagnostic only, omits index.json")
     parser.add_argument("--scenario", choices=sum(GROUPS.values(), ()), help="also runs Clean, omits index.json")
+    parser.add_argument("--voice-adapter", choices=("ws-opus", "ws-pcm16"))
+    parser.add_argument("--voice-profile")
     args = parser.parse_args()
+    if args.voice:
+        from .voice.run import run_voice
+        run_voice(args.output.resolve(), adapter=args.voice_adapter, profile=args.voice_profile)
+        return
     run(args.output.resolve(), args.adapter, args.scenario)
 
 

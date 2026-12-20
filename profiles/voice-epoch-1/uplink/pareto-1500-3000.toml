@@ -1,0 +1,23 @@
+name = "pareto-1500-3000"
+seed = 1
+shared = true
+[voice]
+epoch = 1
+codec = "ws-opus"
+blackout_ms = 1500
+max_latency_ms = 3000
+[up]
+delay = "30ms"
+max_latency = "3000ms"
+[up.rate]
+bits_per_second = 384000
+burst = 1500
+queue = "500ms"
+[[up.steps]]
+at = "5s"
+bits_per_second = 1
+[[up.steps]]
+at = "6s"
+bits_per_second = 384000
+[down]
+delay = "30ms"

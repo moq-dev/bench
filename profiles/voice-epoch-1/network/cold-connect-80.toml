@@ -1,0 +1,12 @@
+name = "cold-connect-80"
+seed = 1
+shared = true
+[voice]
+epoch = 1
+codec = "ws-opus"
+cold_connect = true
+rtt_ms = 80
+[up]
+delay = "40ms"
+[down]
+delay = "40ms"

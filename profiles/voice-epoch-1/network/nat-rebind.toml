@@ -1,0 +1,14 @@
+name = "nat-rebind"
+seed = 1
+shared = true
+[voice]
+epoch = 1
+codec = "ws-opus"
+rebind = true
+[up]
+delay = "30ms"
+[[up.steps]]
+at = "5s"
+rebind = true
+[down]
+delay = "30ms"

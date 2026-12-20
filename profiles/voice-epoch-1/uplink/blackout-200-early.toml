@@ -1,0 +1,22 @@
+name = "blackout-200-early"
+seed = 1
+shared = true
+[voice]
+epoch = 1
+codec = "ws-opus"
+blackout_ms = 200
+placement = "early"
+[up]
+delay = "30ms"
+[up.rate]
+bits_per_second = 384000
+burst = 1500
+queue = "500ms"
+[[up.steps]]
+at = "0s"
+bits_per_second = 1
+[[up.steps]]
+at = "3s"
+bits_per_second = 384000
+[down]
+delay = "30ms"

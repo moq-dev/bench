@@ -135,3 +135,23 @@ offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
 allowing initial convergence while checking drift. Two consecutive full
 one-second intervals below 5% host idle invalidate a capture. I/O wait and
 steal count as busy. Offline stamping and grading are outside that window.
+
+## Voice AI epoch-1 harness
+
+Voice adapters use the audio-only contract exposed by `python3 -m runner --voice`.
+The runner passes `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
+`--impairment-endpoint`, `--manifest-out`, and `--events-out` to each adapter.
+`ws-opus` negotiates Opus at 48 kHz mono. The explicit `ws-pcm16` row negotiates
+raw 24 kHz mono PCM16 binary frames. JSON manifests must contain live negotiated
+values, encoded byte counters for both directions, component pins, and the selected
+media hop. Command-line declarations are never accepted as runtime evidence.
+
+Voice non-Clean cells emit `impairment.report.json`. UDP uses `moq-shaper --report`
+and its exit-time verify. TCP uses the unprivileged two-network-namespace Linux
+`veth` and `tc netem` harness. Both backends enforce a directional 50% byte floor
+against encoded media. The orchestrator samples the dedicated media veth counters
+to `wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
+contains three deterministic seeds for every adapter/profile cell, Clean sanity
+passes, raw impairment and adapter reports, transcript and timeline JSONL, and
+playable conversation evidence. Any missing cell or changed evidence aborts the
+atomic publication.

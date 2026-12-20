@@ -1,0 +1,10 @@
+epoch = 1
+schema_version = 2
+min_speech_coverage_pct = 98
+min_audio_coverage_pct = 98
+min_visqol_mos = 2.8
+max_wer = 0.2
+min_entity_accuracy_pct = 98
+max_silence_pct = 2
+max_latency_ms = [150, 350, 750, 1500, 3000]
+seeds = [1, 2, 3]
