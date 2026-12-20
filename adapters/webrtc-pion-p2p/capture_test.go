@@ -20,8 +20,8 @@ func TestOpusPlayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	r.audio.output, r.audio.count = out, 6
-	if _, err = out.Write(wavHeader(6 * samples * 2)); err != nil {
+	r.audio.output, r.audio.count = out, 8
+	if _, err = out.Write(wavHeader(r.audio.count * samples * 2)); err != nil {
 		t.Fatal(err)
 	}
 	data, err := r.c.encodeAudio(make([]byte, samples*2), 0)
@@ -30,16 +30,22 @@ func TestOpusPlayout(t *testing.T) {
 	}
 	var sink speaker
 	first := ^uint32(0) - samples
-	// Lose slot 1 and replay a duplicate and stale packet. A long queue then
-	// releases slots 3-5 together. All three must be audible, in order.
-	for _, p := range []struct{ slot, ms int }{{0, 0}, {2, 40}, {2, 41}, {1, 42}, {3, 560}, {4, 561}, {5, 562}} {
+	r.audio.start = first
+	// Lose slots 0 and 2 and replay a duplicate and stale packet. A long queue then
+	// releases slots 4, 5 and 7 together. All three must be audible, in order.
+	for _, p := range []struct{ slot, ms int }{{1, 20}, {3, 60}, {3, 61}, {2, 62}, {4, 580}, {5, 581}, {7, 582}} {
 		packet := &rtp.Packet{Header: rtp.Header{Timestamp: first + uint32(p.slot*samples)}, Payload: data}
 		if err := sink.play(&r, packet, func() time.Time { return r.origin.Add(time.Duration(p.ms) * time.Millisecond) }); err != nil {
 			t.Fatal(err)
 		}
-		if p.slot == 2 && !sink.videoAt(3600).Equal(r.origin.Add(40*time.Millisecond)) {
-			t.Fatal("loss shifted video")
+		if r.ms(sink.videoAt(1800)) != 20 {
+			t.Fatal("initial loss shifted video")
 		}
+	}
+	// Source 120 ms was lost while 80 and 100 ms were still queued. The
+	// 100 ms picture belongs at 600 ms even after the 140 ms packet arrives.
+	if r.ms(sink.videoAt(9000)) != 600 || r.ms(sink.videoAt(12600)) != 620 {
+		t.Fatalf("later loss moved queued audio: %v, %v", r.ms(sink.videoAt(9000)), r.ms(sink.videoAt(12600)))
 	}
 	if err := sink.finish(out); err != nil {
 		t.Fatal(err)
@@ -49,7 +55,7 @@ func TestOpusPlayout(t *testing.T) {
 		t.Fatalf("incorrect capture length: %d %v", len(wav), err)
 	}
 	b := r.times.Audio
-	if len(b) != 3 || b[0] != (block{0, 0}) || b[1] != (block{samples, 40}) || b[2] != (block{2 * samples, 560}) || r.ms(sink.end) != 620 || r.ms(sink.videoAt(9000)) != 600 {
+	if len(b) != 3 || b[0] != (block{0, 20}) || b[1] != (block{samples, 60}) || b[2] != (block{2 * samples, 580}) || r.ms(sink.end) != 640 {
 		t.Fatalf("unexpected playout %v, end %v", b, sink.end)
 	}
 }

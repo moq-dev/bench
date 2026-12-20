@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -64,49 +65,60 @@ const audioPeriod = time.Second * samples / rate
 // Serialize decoded PCM at 48 kHz. A late packet starts another block if
 // the device ran dry. A burst waits for the already queued samples to play.
 type speaker struct {
-	first, last uint32
-	end         time.Time
-	written     int
-	pcm         [samples * 2]byte
+	timeline []audioBuffer
+	end      time.Time
+	pcm      [samples * 2]byte
+}
+
+type audioBuffer struct {
+	source time.Duration
+	at     time.Time
 }
 
 func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
-	if a.written != 0 && int32(p.Timestamp-a.last) <= 0 {
-		return nil
+	ticks := p.Timestamp - r.audio.start
+	if ticks%samples != 0 || int(ticks/samples) >= r.audio.count {
+		return errors.New("Opus timestamp outside source buffers")
 	}
-	if a.written >= r.audio.count*samples {
-		return errors.New("more Opus packets than source buffers")
+	source := time.Duration(ticks) * time.Second / rate
+	n := len(a.timeline)
+	if n > 0 && source <= a.timeline[n-1].source {
+		return nil
 	}
 	if err := r.c.decodeAudio(p.Payload, a.pcm[:]); err != nil {
 		return err
 	}
-	if a.written == 0 {
-		a.first = p.Timestamp
-	}
 	now := clock()
 	if now.After(a.end) {
-		r.times.Audio = append(r.times.Audio, block{a.written, r.ms(now)})
+		r.times.Audio = append(r.times.Audio, block{n * samples, r.ms(now)})
 		a.end = now
 	}
+	a.timeline = append(a.timeline, audioBuffer{source, a.end})
 	a.end = a.end.Add(audioPeriod)
-	a.last = p.Timestamp
-	a.written += samples
 	_, err := r.audio.output.Write(a.pcm[:])
 	return err
 }
 
-// Audio is the playout master. Use RTP elapsed time, not the number of
-// received packets, so a lost packet never moves subsequent deadlines.
-func (a *speaker) videoAt(ticks int32) time.Time {
-	if a.written == 0 {
+// Use the buffer covering the picture's source time. Projecting backwards
+// from the newest audio would move queued pictures whenever a packet is lost.
+func (a *speaker) videoAt(ticks uint32) time.Time {
+	source := time.Duration(ticks) * time.Second / 90000
+	i := sort.Search(len(a.timeline), func(i int) bool { return a.timeline[i].source > source })
+	if i == 0 {
 		return time.Time{}
 	}
-	elapsed := time.Duration(a.last-a.first) * time.Second / rate
-	return a.end.Add(-audioPeriod - elapsed + time.Duration(ticks)*time.Second/90000)
+	b := a.timeline[i-1]
+	at := b.at.Add(source - b.source)
+	// A picture in a missing audio span cannot precede the previous buffer
+	// or hold back video past the next audible buffer.
+	if i < len(a.timeline) && at.After(a.timeline[i].at) {
+		return a.timeline[i].at
+	}
+	return at
 }
 
 func (a *speaker) finish(out *os.File) error {
-	_, err := out.WriteAt(wavHeader(a.written*2), 0)
+	_, err := out.WriteAt(wavHeader(len(a.timeline)*samples*2), 0)
 	return err
 }
 
@@ -123,14 +135,12 @@ type pictures struct {
 	queue   []fragment
 	next    uint16
 	started bool
-	first   uint32
 }
 
 func (v *pictures) push(p *rtp.Packet, now time.Time) {
 	if !v.started {
 		v.next = p.SequenceNumber
 		v.started = true
-		v.first = p.Timestamp
 	}
 	if int16(p.SequenceNumber-v.next) < 0 {
 		return
@@ -173,7 +183,7 @@ func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wa
 			}
 			continue
 		}
-		if delay := sink.videoAt(int32(first.Timestamp - v.first)).Sub(now); delay > 0 {
+		if delay := sink.videoAt(first.Timestamp).Sub(now); delay > 0 {
 			return nil, false, time.After(delay), nil
 		}
 		unit := v.queue[:i+1]
@@ -233,15 +243,16 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				if err := sink.play(r, p.data, time.Now); err != nil {
 					return err
 				}
-				continue
-			}
-			if err := r.video.observe(p); err != nil {
-				return err
-			}
-			ssrc = p.data.SSRC
-			video.push(p.data, time.Now())
-			if int32(p.data.Timestamp-video.first) > int32(r.video.count*(90000/fps)) {
-				return errors.New("H.264 timestamp outside clip")
+			} else {
+				if err := r.video.observe(p); err != nil {
+					return err
+				}
+				ssrc = p.data.SSRC
+				p.data.Timestamp -= r.video.start
+				if p.data.Timestamp >= uint32(r.video.count*(90000/fps)) {
+					return errors.New("H.264 timestamp outside clip")
+				}
+				video.push(p.data, time.Now())
 			}
 		case <-wake:
 		case <-tail:

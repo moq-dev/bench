@@ -51,6 +51,7 @@ type stream struct {
 	count          int
 	sent, received int
 	negotiated     string
+	start          uint32
 }
 
 func (s *stream) open(in, out string, codec webrtc.RTPCodecParameters) (err error) {

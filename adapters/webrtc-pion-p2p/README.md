@@ -30,5 +30,6 @@ Video uses Pion's H.264 depacketizer. The RTP marker closes a picture
 without waiting for the next frame. Sequence gaps allow one NACK interval
 plus the longest epoch round trip for repair. Early pictures wait for the
 corresponding playback time on the audio device, using elapsed RTP time
-from the first packet of each track. A late picture displays immediately
-after decoding. The display holds its last picture across gaps.
+from each track's randomized starting timestamp. Playback times are stored
+per audio buffer so a later loss cannot shift earlier pictures. A late
+picture displays immediately after decoding. The display holds its last picture across gaps.

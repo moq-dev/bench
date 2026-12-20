@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/netip"
 	"os"
 	"runtime/debug"
@@ -29,7 +30,10 @@ type run struct {
 }
 
 func (r *run) add(s *stream, id string) error {
-	track, err := webrtc.NewTrackLocalStaticSample(s.codec.RTPCodecCapability, id, "pion")
+	// Preserve the randomized RTP origins so a lost first packet on either
+	// track cannot change the relationship between their clocks.
+	s.start = rand.Uint32()
+	track, err := webrtc.NewTrackLocalStaticSample(s.codec.RTPCodecCapability, id, "pion", webrtc.WithRTPTimestamp(s.start))
 	if err != nil {
 		return err
 	}
