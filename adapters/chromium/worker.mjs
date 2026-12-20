@@ -92,8 +92,7 @@ async function receive({ video, audio }) {
 			let data;
 			try {
 				const { width, height } = frame.visibleRect;
-				const chroma = Math.ceil(width / 2) * Math.ceil(height / 2);
-				data = new Uint8Array(4 + width * height + 2 * chroma);
+				data = new Uint8Array(4 + frame.allocationSize());
 				new Uint16Array(data.buffer, 0, 2).set([width, height]);
 				if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
 				await frame.copyTo(data.subarray(4));
@@ -105,14 +104,16 @@ async function receive({ video, audio }) {
 			controller.enqueue(data);
 		},
 	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
-		write: (data) => transfer('frame', data),
+		// A typed-array POST makes DevTools copy each raw frame into its
+		// network events. Blob keeps the same bytes off the debugger pipe.
+		write: (data) => transfer('frame', new Blob([data])),
 	}));
 	async function samples() {
 		for (;;) {
 			const { value: frame, done } = await sound.read();
 			if (done) return;
 			try {
-				if (frame.sampleRate !== 48000 || ![1, 2].includes(frame.numberOfChannels))
+				if (frame.sampleRate !== 48000 || frame.numberOfChannels !== 1)
 					throw Error('unexpected audio ' + frame.sampleRate + '/' + frame.numberOfChannels);
 				const pcm = new Int16Array(frame.numberOfFrames);
 				frame.copyTo(pcm, { planeIndex: 0, format: 's16' });

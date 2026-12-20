@@ -1,11 +1,12 @@
 import { Device, version } from "mediasoup-client";
-import { source, capture } from "../chromium/media.mjs";
 
 const device = new Device();
-let transport, input, output, ready, openStream;
+let transport, input, output, ready, openStream, capture;
 window.setup = async ({ mode, routerRtpCapabilities }) => {
   await device.load({ routerRtpCapabilities });
-  if (mode === "sender") input = await source();
+  const media = await import(location.href + "/media.mjs");
+  capture = media.capture;
+  if (mode === "sender") input = await media.source();
   return device.recvRtpCapabilities;
 };
 function wire() {
@@ -24,7 +25,7 @@ window.send = async (options) => {
     publish({ kind, rtpParameters }).then(ok, fail));
   for (const track of input.stream.getTracks())
     await transport.produce({ track, streamId: "bench", codecOptions: {
-      opusStereo: true, opusDtx: true, opusFec: true, opusNack: true, videoGoogleStartBitrate: 1000,
+      opusStereo: false, opusDtx: true, opusFec: true, opusNack: true, videoGoogleStartBitrate: 1000,
     }, ...(track.kind === "video" ? { encodings: [
       { scaleResolutionDownBy: 4, maxBitrate: 500000, scalabilityMode: "L1T3" },
       { scaleResolutionDownBy: 2, maxBitrate: 1000000, scalabilityMode: "L1T3" },

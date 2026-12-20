@@ -101,6 +101,10 @@ const http = createServer(async (req, res) => {
 		res.setHeader("Content-Type", "application/javascript");
 		return createReadStream(new URL("../chromium/worker.mjs", import.meta.url)).pipe(res);
 	}
+	if (req.url === "/media.mjs") {
+		res.setHeader("Content-Type", "application/javascript");
+		return createReadStream(new URL("../chromium/media.mjs", import.meta.url)).pipe(res);
+	}
 	if (req.url === "/video") { res.setHeader("Content-Type", "video/yuv4mpeg"); return createReadStream(args["input-video"]).pipe(res); }
 	if (req.url === "/audio.mjs") { res.setHeader("Content-Type", "application/javascript"); return createReadStream(new URL("../chromium/audio.mjs", import.meta.url)).pipe(res); }
 	if (req.url === "/pcm" && req.method === "GET") { res.setHeader("Content-Type", "application/octet-stream"); return res.end(inputPcm); }
@@ -137,7 +141,7 @@ try {
 	});
 	const router = await worker.createRouter({
 		mediaCodecs: [
-			{ kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
+			{ kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 1 },
 			{
 				kind: "video",
 				mimeType: "video/H264",
@@ -244,7 +248,13 @@ try {
 	const evidence = {};
 	for (const [mode, { page, transport }] of Object.entries(legs)) {
 		const [stats] = await transport.getStats();
-		evidence[mode] = { ...(await page.evaluate(() => inspect())), tuple: stats.iceSelectedTuple };
+		const inspected = mode === "sender"
+			? await page.evaluate(async () => {
+				const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+				try { return await inspect(); } finally { stream.getTracks().forEach((track) => track.stop()); }
+			})
+			: await page.evaluate(() => inspect());
+		evidence[mode] = { ...inspected, tuple: stats.iceSelectedTuple };
 	}
 
 	const manifest = observations(
