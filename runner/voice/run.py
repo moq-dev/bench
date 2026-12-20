@@ -15,7 +15,7 @@ from ..host import exclusive, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import POLICY, ROOT, VOICE_ADAPTERS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix
+from .matrix import POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix
 
 
 def executable(name):
@@ -81,6 +81,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
     output = output.absolute()
     if output.exists():
         raise FileExistsError(output)
+    if adapter is None and profile is None and max_latency_ms != VOICE_DEFAULT_LATENCY_MS:
+        raise ValueError("full Voice publication uses the epoch default max latency")
     if profile is not None:
         scenario_policy(profile)
     cells = [cell for cell in voice_matrix() if (adapter is None or cell.adapter == adapter)
@@ -112,6 +114,14 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 if report["backend"] != expected:
                     raise ValueError("unexpected Voice impairment backend")
                 merge_roles(work, report["target"])
+                metadata_path = work / "metadata.json"
+                metadata = json.loads(metadata_path.read_text())
+                if policy["kind"] == "nat-rebind":
+                    observed = report.get("rebind_ms")
+                    if type(observed) not in (int, float) or observed < 0:
+                        raise ValueError("missing observed NAT rebind timing")
+                    metadata.update(rebind_ms=observed, rebind_window_ms=500)
+                    metadata_path.write_text(json.dumps(metadata))
                 manifest = verify_adapter(
                     work / "adapter.json", row, mode=cell.mode, max_latency_ms=latency,
                     expected_remote=report["endpoint"], expected_interface="veth-c")
@@ -119,11 +129,19 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                     profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind")
                 write_impairment_report(work / "impairment.report.json", verified)
-                metadata = json.loads((work / "metadata.json").read_text())
+                metadata = json.loads(metadata_path.read_text())
                 if metadata.get("scenario") != cell.profile or metadata.get("scenario_kind") != policy["kind"] or not metadata.get("uplink_asset_id"):
                     raise ValueError("invalid Voice capture metadata")
+                if policy["kind"] == "downlink-blackout":
+                    for name in ("downlink.wav", "downlink_timestamps.json"):
+                        if not (work / name).is_file():
+                            raise ValueError(f"{cell.profile} requires {name}")
                 destination = bundle / cell.path / str(seed)
                 grade(source, work, destination)
+                if policy["kind"] == "downlink-blackout":
+                    graded = json.loads((destination / "report.json").read_text())
+                    if not isinstance(graded.get("downlink"), dict):
+                        raise ValueError(f"{cell.profile} grading omitted downlink evidence")
                 if cell.profile == "clean":
                     clean(json.loads((destination / "report.json").read_text()))
                 for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl",

@@ -1,4 +1,4 @@
-name = "aec-rir"
+name = "aec"
 seed = 1
 shared = true
 [up]

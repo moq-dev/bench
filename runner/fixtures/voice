@@ -87,22 +87,24 @@ def main():
             (args.output_dir / "agent.metadata.json").write_text(json.dumps({"uplink_asset_id": "fixture"}))
             return
         if rebind and tcp:
-            with subprocess.Popen(["ip", "-4", "monitor", "address"], stdout=subprocess.PIPE, text=True) as monitor:
-                try:
-                    with socket.create_connection(target, timeout=10) as first:
-                        first.sendall(payload)
-                        if first.recv(len(payload), socket.MSG_WAITALL) != payload:
-                            raise ValueError("first TCP connection failed")
-                        for event in monitor.stdout:
-                            if "10.231.0.3/" in event:
-                                break
-                finally:
-                    monitor.kill()
+            with args.events_out.open("w") as events:
+                print(json.dumps({"event": "utterance_started", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
+            with socket.create_connection(target, timeout=10) as first:
+                first.sendall(payload)
+                if first.recv(len(payload), socket.MSG_WAITALL) != payload:
+                    raise ValueError("first TCP connection failed")
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                addresses = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "dev", "veth-c"], text=True)
+                if "10.231.0.3/29" in addresses:
+                    break
+                time.sleep(0.01)
+            sock.bind(("10.231.0.3", 0))
         sock.settimeout(0.1 if duration() else 10)
         sock.connect(target)
         sent = received = len(payload) if rebind and tcp else 0
         started = time.monotonic()
-        with args.events_out.open("w") as events:
+        with args.events_out.open("a") as events:
             print(json.dumps({"event": "utterance_started", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
         # UDP rebind is observed at the agent. Use a live round trip across the
         # scheduled change, preserving the same local socket.
@@ -127,10 +129,23 @@ def main():
                 time.sleep(0.01)
         if rebind and not tcp:
             time.sleep(max(0, 5 - (time.monotonic() - start)))
-            sock.sendall(payload)
-            sent += len(payload)
-            if sock.recv(len(payload)) != payload:
-                raise ValueError("missing rebound echo")
+            # Recreate the UDP flow after the supervisor rotates the veth
+            # address. This is the test-only equivalent of a real ICE source
+            # migration and gives the agent an observable second peer.
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rebound:
+                rebound.settimeout(10)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    addresses = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "dev", "veth-c"], text=True)
+                    if "10.231.0.3/29" in addresses:
+                        break
+                    time.sleep(0.01)
+                rebound.bind(("10.231.0.3", 0))
+                rebound.connect(target)
+                rebound.sendall(payload)
+                sent += len(payload)
+                if rebound.recv(len(payload)) != payload:
+                    raise ValueError("missing rebound echo")
         local = "%s:%d" % sock.getsockname()
         remote = "%s:%d" % sock.getpeername()
     interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
@@ -149,7 +164,7 @@ def main():
             "clean" if args.scenario == "clean" else (
                 "downlink-blackout" if args.scenario.startswith("tts-blackout-") else (
                     "uplink-pareto" if args.scenario.startswith("pareto-") else (
-                        "uplink-bufferbloat" if args.scenario.startswith("cellular-") else "uplink-blackout"
+                        "uplink-bufferbloat" if args.scenario.startswith("cellular-") else ("aec" if args.scenario == "aec" else "uplink-blackout")
                     )
                 )
             )

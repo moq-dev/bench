@@ -37,12 +37,61 @@ def setup():
     """], check=True)
 
 
+def _duration(value):
+    if not isinstance(value, str):
+        raise ValueError("netem duration must be a string")
+    if value.endswith("ms"):
+        return float(value[:-2]) / 1000
+    if value.endswith("s"):
+        return float(value[:-1])
+    raise ValueError(f"unsupported netem duration: {value}")
+
+
+def _without_steps(text, direction):
+    """Remove one dynamic step list while retaining all other TOML sections."""
+    header = f"[[{direction}.steps]]"
+    lines, skipping = [], False
+    for line in text.splitlines():
+        if line.strip() == header:
+            skipping = True
+            continue
+        if skipping and line.lstrip().startswith("["):
+            skipping = False
+        if not skipping:
+            lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
 def qdisc(direction, config, rate=None):
     interface = CALLER if direction == "up" else AGENT
     command = ["tc"] if direction == "up" else ["tc", "-n", "agent"]
     command += ["qdisc", "replace", "dev", interface, "root", "netem", "delay", config["delay"]]
+    if config.get("jitter") is not None:
+        command += [config["jitter"]]
+        model = config.get("jitter_model", "normal")
+        model = {"gaussian": "normal"}.get(model, model)
+        if model not in {"uniform", "normal", "pareto", "paretonormal"}:
+            raise ValueError(f"unsupported netem jitter model: {model}")
+        command += ["distribution", model]
     if rate:
         command += ["rate", f"{rate}bit"]
+    rate_config = config.get("rate", {})
+    if rate_config:
+        if not isinstance(rate_config, dict) or not isinstance(rate_config.get("queue"), str):
+            raise ValueError("netem rate.queue must be a duration")
+        queue_packets = max(1, round(rate * _duration(rate_config["queue"]) / 8 / 1200))
+        burst = rate_config.get("burst")
+        if type(burst) is not int or burst <= 0:
+            raise ValueError("netem rate.burst must be a positive byte count")
+        # tc netem has no token-bucket burst option. Its packet limit is the
+        # closest supported equivalent, and retaining the burst-sized floor
+        # prevents a profile from silently losing that bound.
+        command += ["limit", str(max(queue_packets, (burst + 1199) // 1200))]
+    batch = config.get("batch")
+    if batch:
+        if type(batch) is not dict or type(batch.get("count")) is not int or batch["count"] <= 0:
+            raise ValueError("netem batch.count must be a positive integer")
+        command += ["slot", batch["window"], batch["window"], "packets", str(batch["count"])]
     loss = config.get("loss", 0)
     if type(loss) not in (int, float) or not 0 <= loss <= 1:
         raise ValueError("netem loss must be a probability between zero and one")
@@ -68,12 +117,11 @@ def wire():
             "down_bytes": int((stats / "rx_bytes").read_text())}
 
 
-def _anchor_time(work, anchor_name, fallback):
+def _anchor_time(work, anchor_name):
     """Use an endpoint's media event as the impairment clock origin.
 
-    Adapters may report an explicit monotonic timestamp. A first observed media
-    byte is the safe fallback for older adapters and still avoids process-launch
-    timing, which varies with namespace setup and browser startup.
+    Adapters must report an explicit monotonic timestamp for anchored profiles.
+    Profiles without an anchor use the first observed media byte instead.
     """
     event_names = {
         "utterance": {"utterance_started", "speech_started"},
@@ -97,7 +145,6 @@ def _anchor_time(work, anchor_name, fallback):
             stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
             if type(stamp) in (int, float):
                 return float(stamp) / 1000
-            return fallback
     return None
 
 
@@ -112,7 +159,7 @@ def process(command, **kwargs):
 
 
 @contextmanager
-def route(target, work, profile, tcp, dynamic_downlink=False):
+def route(target, work, profile, tcp, dynamic_direction=None):
     if tcp:
         for direction in ("up", "down"):
             config = profile[direction]
@@ -121,8 +168,8 @@ def route(target, work, profile, tcp, dynamic_downlink=False):
         return
     shaper_profile = work / "shaper.toml"
     profile_text = (work / "profile.toml").read_text()
-    if dynamic_downlink:
-        profile_text = profile_text.split("[[down.steps]]", 1)[0]
+    if dynamic_direction:
+        profile_text = _without_steps(profile_text, dynamic_direction)
         shaper_profile.write_text(profile_text)
     else:
         shaper_profile = work / "profile.toml"
@@ -152,9 +199,9 @@ def run(executable, adapter, latency, source, work):
     tcp = VOICE_ADAPTERS[adapter][0] == "websocket"
     policy = scenario_policy(scenario)
     direction = policy["direction"]
-    anchor_name = policy.get("anchor", "utterance")
-    dynamic_downlink = not tcp and anchor_name == "first-audio"
-    steps = profile[direction].get("steps", []) if (tcp or dynamic_downlink) else []
+    anchor_name = policy.get("anchor")
+    dynamic_direction = direction if not tcp and profile[direction].get("steps") else None
+    steps = profile[direction].get("steps", []) if (tcp or dynamic_direction) else []
     bind = REMOTE if tcp else "127.0.0.1"
     control = work / "control"
     control.mkdir()
@@ -184,10 +231,9 @@ def run(executable, adapter, latency, source, work):
         target = json.loads(line)["ready"]
         if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
             raise ValueError(f"agent failed to bind: {target}")
-        with route(target, work, profile, tcp, dynamic_downlink) as (endpoint, shaper):
+        with route(target, work, profile, tcp, dynamic_direction) as (endpoint, shaper):
             phase = 0
             rebinds = 0
-            launch = time.monotonic()
             anchor = None
             phase_evidence = []
             with (work / "wire_bytes_series.jsonl").open("x") as stream:
@@ -206,11 +252,13 @@ def run(executable, adapter, latency, source, work):
                             raise ValueError("wire counters regressed")
                         print(json.dumps(row), file=stream)
                         previous = row
+                        if caller.returncode == 0 and direction == "up" and phase < len(steps):
+                            break
                         if anchor is None:
-                            anchor = _anchor_time(work, anchor_name, time.monotonic())
-                            if anchor is None and row[f"{direction}_bytes"] > initial:
+                            anchor = _anchor_time(work, anchor_name)
+                            if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
                                 anchor = time.monotonic()
-                        if caller.returncode == 0 and (agent.returncode == 0 or dynamic_downlink):
+                        if caller.returncode == 0 and (agent.returncode == 0 or dynamic_direction) and phase == len(steps):
                             break
                         if phase < len(steps):
                             step = steps[phase]
@@ -232,15 +280,27 @@ def run(executable, adapter, latency, source, work):
                                     rebinds += 1
                                 else:
                                     config = {**profile[direction], **step}
-                                    if dynamic_downlink:
-                                        config = {"delay": "0ms", "loss": step.get("loss", 0)}
-                                    qdisc(direction, config, None if dynamic_downlink else step.get("bits_per_second"))
+                                    if dynamic_direction:
+                                        # The pinned shaper already applies the
+                                        # base delay, jitter, queue and batch.
+                                        # This veth qdisc supplies only the
+                                        # event-relative step transition.
+                                        config = {"delay": "0ms", **step}
+                                    qdisc(direction, config, step.get("bits_per_second"))
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
                         time.sleep(0.01)
+                if dynamic_direction and agent.poll() is None:
+                    try:
+                        agent.wait(timeout=20)
+                    except subprocess.TimeoutExpired as error:
+                        raise TimeoutError("Voice agent did not drain after caller exit") from error
+                check_exit(agent)
+            if anchor_name and anchor is None:
+                raise ValueError(f"missing required Voice {anchor_name} event")
             if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
-                raise ValueError("missing live traffic across netem phases")
+                raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
     if tcp:
         raw = {key: counters(key) for key in ("up", "down")}
         if rebinds:
@@ -254,7 +314,13 @@ def run(executable, adapter, latency, source, work):
     else:
         native = json.loads((work / "shaper.report.json").read_text())
         report = {**native, "backend": "moq-shaper", "raw": native}
+    if rebinds:
+        rebind = next(item for item in phase_evidence if item["rebind"])
+        if anchor is None:
+            raise ValueError("rebind transition has no utterance anchor")
+        report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
     report.update(verify=True, exit_code=0, target=target, endpoint=endpoint,
+                  rebinds=rebinds,
                   phase_evidence=phase_evidence,
                   veth={key: row[key] for key in ("up_bytes", "down_bytes")})
     (work / "backend.json").write_text(json.dumps(report))

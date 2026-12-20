@@ -192,6 +192,6 @@ rtt_ms = 80
 kind = "cold-connect"
 direction = "up"
 rtt_ms = 200
-[scenarios.aec-rir]
+[scenarios.aec]
 kind = "aec"
 direction = "up"
