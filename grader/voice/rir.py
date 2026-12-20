@@ -38,7 +38,9 @@ def convolve_rir(render, rir, delay_ms=0):
     if type(delay_ms) not in (int, float) or not math.isfinite(delay_ms) or delay_ms < 0:
         raise ValueError("invalid acoustic delay")
     delay = round(delay_ms * RATE / 1000)
-    result = np.convolve(render, rir, mode="full")
+    size = len(render) + len(rir) - 1
+    fft_size = 1 << (size - 1).bit_length()
+    result = np.fft.irfft(np.fft.rfft(render, fft_size) * np.fft.rfft(rir, fft_size), fft_size)[:size]
     return np.pad(result, (delay, 0))
 
 

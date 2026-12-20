@@ -223,9 +223,11 @@ def _wire_delta(path, start_ms, end_ms=None, direction="down"):
         raise ValueError("wire byte counter decreases")
 
     def interpolate(time):
-        if time <= points[0][0]:
+        if time < points[0][0] or time > points[-1][0]:
+            raise ValueError("wire byte series does not cover requested interval")
+        if time == points[0][0]:
             return float(points[0][1])
-        if time >= points[-1][0]:
+        if time == points[-1][0]:
             return float(points[-1][1])
         for (left_time, left), (right_time, right) in zip(points, points[1:]):
             if left_time <= time <= right_time:
@@ -418,7 +420,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     return scores, {"latency_ms": latency, "matches": matches, "transcript": result, "clean": clean}
 
 
-def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0):
+def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
     corpus = corpus or {}
     reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
@@ -430,7 +432,9 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_s
     result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 - burst_origin_ms) if received else None
     result["speech_coverage_pct"] = float(_speech_coverage(reference, capture, clock, latency, corpus, active))
     if scenario == "barge-in":
-        onset = corpus.get("barge_in_onset_ms", burst_origin_ms) if isinstance(corpus, dict) else burst_origin_ms
+        if barge_in_onset_ms is None:
+            raise ValueError("barge-in scoring requires barge_in_onset_ms")
+        onset = barge_in_onset_ms
         result.update(_barge_in_metrics(capture, clock, onset, wire_series, clock_origin_ms))
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
@@ -564,7 +568,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 burst_origin_ms=float(burst_origin),
                 wire_series=wire if wire.exists() else None,
                 scenario=metadata.get("scenario", "tts-burst"),
-                corpus={**corpus, **downlink_asset, "barge_in_onset_ms": down_meta.get("barge_in_onset_ms", burst_origin)},
+                corpus={**corpus, **downlink_asset},
+                barge_in_onset_ms=down_meta.get("barge_in_onset_ms"),
                 clock_origin_ms=float(down_clock_data.get("origin_ms", 0)),
             )
             report["downlink"] = downlink
@@ -573,17 +578,19 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             if metadata.get("render_tap") is not True:
                 raise ValueError("AEC captures must declare a live render tap")
             far_path = capture_dir / "far_end.wav"
-            mic_path = capture_dir / "aec_mic.wav"
-            if not far_path.exists() or not mic_path.exists():
-                raise ValueError("AEC capture requires far_end.wav and aec_mic.wav")
+            if not far_path.exists():
+                raise ValueError("AEC capture requires far_end.wav and the graded audio.wav uplink")
             rir_asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
             rir_path = reference_dir / rir_asset.get("path", rir_asset.get("stamped_path", ""))
-            far_end, microphone, rir = audio.read_wav(far_path), audio.read_wav(mic_path), audio.read_wav(rir_path)
+            far_end, microphone, rir = audio.read_wav(far_path), capture, audio.read_wav(rir_path)
             far_mask = metadata.get("far_end_only_windows")
             talk_mask = metadata.get("double_talk_windows")
+            if not isinstance(far_mask, list) or not isinstance(talk_mask, list):
+                raise ValueError("AEC capture requires far_end_only_windows and double_talk_windows")
             if talk_mask is not None:
                 mask = np.asarray(talk_mask, dtype=bool)
-                if len(mask) != len(microphone) // audio.STEP:
+                count = min(len(far_end), len(microphone)) // audio.STEP
+                if len(mask) != count:
                     raise ValueError("double-talk mask does not match microphone")
                 unstamped = _unstamp(microphone.astype(np.int16), corpus).astype(np.float64)
                 active_indices = [index for index, active in enumerate(mask) if active]
