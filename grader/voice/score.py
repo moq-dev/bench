@@ -69,7 +69,7 @@ def _resample(samples, source_rate=RATE):
 def _clock(path, samples):
     """Parse a monotonic capture clock relative to its declared origin."""
     if path is None:
-        return np.arange(samples, dtype=np.float64) / 48
+        return np.arange(samples, dtype=np.float64) / 48, 0.0
     data = json.loads(Path(path).read_text())
     origin = data.get("origin_ms")
     blocks = data.get("audio")
@@ -79,7 +79,7 @@ def _clock(path, samples):
     if not samples:
         if blocks:
             raise ValueError("timestamps contain audio for an empty capture")
-        return clock
+        return clock, float(origin)
     if not blocks or blocks[0].get("sample") != 0:
         raise ValueError("voice audio timestamps must start at sample zero")
     previous_time = None
@@ -99,7 +99,45 @@ def _clock(path, samples):
         clock[start:end] = capture - origin + np.arange(end - start) / 48
     if not np.isfinite(clock).all() or np.any(np.diff(clock) <= 0):
         raise ValueError("voice audio clock is not strictly increasing")
-    return clock
+    return clock, float(origin)
+
+
+def _project_caller_grid(samples, clock_rel_ms, *, start_ms=0.0, count=None):
+    """Project a capture onto the uniform 48 kHz caller grid, leaving gaps silent."""
+    samples = np.asarray(samples)
+    clock = np.asarray(clock_rel_ms, dtype=np.float64)
+    if len(samples) != len(clock):
+        raise ValueError("capture and clock lengths differ")
+    if count is None:
+        count = max(0, math.ceil((float(clock[-1]) - start_ms) * 48)) if len(clock) else 0
+    if count < 0 or type(count) is not int:
+        raise ValueError("invalid caller grid length")
+    projected = np.zeros(count, dtype=np.float64)
+    if not len(samples) or not count:
+        return projected
+    times = np.arange(count, dtype=np.float64) / 48 + float(start_ms)
+    values = samples.astype(np.float64)
+    # A timestamp discontinuity is an absent capture interval. Interpolate only
+    # inside each continuous run so the gap cannot smear either signal across it.
+    expected = 1 / 48
+    breaks = np.flatnonzero(np.diff(clock) > expected * 1.5) + 1
+    for begin, end in zip(np.r_[0, breaks], np.r_[breaks, len(clock)]):
+        segment = clock[begin:end]
+        if not len(segment):
+            continue
+        first = max(0, math.ceil((segment[0] - start_ms) * 48))
+        last = min(count, math.floor((segment[-1] - start_ms) * 48) + 1)
+        if first < last:
+            projected[first:last] = np.interp(times[first:last], segment, values[begin:end])
+    return projected
+
+
+def to_caller_ms(mic_clock_ms, observed_latency):
+    """Map microphone clock values to caller time by subtracting observed latency."""
+    clock = np.asarray(mic_clock_ms, dtype=np.float64)
+    values = [float(value) for value in observed_latency if value is not None and math.isfinite(float(value))]
+    latency = float(np.median(values)) if values else 0.0
+    return clock - latency
 
 
 def _alignment(reference, capture, clock):
@@ -112,6 +150,32 @@ def _alignment(reference, capture, clock):
         if sample // audio.STEP < len(latency):
             latency[sample // audio.STEP] = float(clock[position] - sample / 48)
     return matches, latency
+
+
+def _transcript_words(result):
+    """Group BPE ASR tokens into words while retaining each word start time."""
+    if not isinstance(result, dict):
+        return []
+    tokens, timestamps = result.get("tokens", []), result.get("timestamps", [])
+    if not isinstance(tokens, list) or not isinstance(timestamps, list) or len(tokens) != len(timestamps):
+        return []
+    words = []
+    current, start = [], None
+    for token, stamp in zip(tokens, timestamps):
+        if type(stamp) not in (int, float) or not math.isfinite(stamp):
+            continue
+        token = str(token)
+        begins = token.startswith(("▁", " "))
+        piece = token.lstrip("▁ ")
+        if begins and current:
+            words.append(("".join(current), float(start) * 1000))
+            current = []
+        if start is None or begins:
+            start = float(stamp)
+        current.append(piece)
+    if current:
+        words.append(("".join(current), float(start) * 1000))
+    return words
 
 
 def _unstamp(samples, corpus):
@@ -190,18 +254,14 @@ def _hypothesis(samples, supplied=None, cache=None):
     return transcribe(_resample(samples), cache)
 
 
-def _asr_windows(result):
+def _asr_windows(result, mapper=None):
     """Convert timestamped ASR tokens to 10 ms false-barge windows."""
     if not isinstance(result, dict):
         return []
-    tokens, timestamps = result.get("tokens", []), result.get("timestamps", [])
-    if not isinstance(tokens, list) or not isinstance(timestamps, list) or len(tokens) != len(timestamps):
-        return []
     windows = []
-    for token, timestamp in zip(tokens, timestamps):
-        if type(timestamp) not in (int, float) or not math.isfinite(timestamp):
-            continue
-        windows.append({"start_ms": float(timestamp) * 1000, "end_ms": float(timestamp) * 1000 + 10, "tokens": [token]})
+    for token, timestamp in _transcript_words(result):
+        start = mapper(timestamp) if mapper else timestamp
+        windows.append({"start_ms": float(start), "end_ms": float(start) + 10, "tokens": [token]})
     return windows
 
 
@@ -277,15 +337,21 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
     if len(samples) != len(clock):
         raise ValueError("barge-in capture and clock lengths differ")
     clock = np.asarray(clock, dtype=np.float64) + float(origin_ms)
+    if len(clock) and np.any(np.diff(clock) <= 0):
+        raise ValueError("barge-in clock is not strictly increasing")
     windows = []
-    # This boundary must inspect every raw capture window. Pilot correlation
-    # intentionally rejects quiet windows and cannot detect sustained silence.
-    for start in range(0, len(samples) - audio.STEP + 1, audio.STEP):
-        end = start + audio.STEP
-        if clock[end - 1] < onset_ms:
-            continue
-        rms = float(np.sqrt(np.mean(samples[start:end].astype(np.float64) ** 2)))
-        windows.append((float(clock[start]), float(clock[start] + 10), rms))
+    if len(clock) and clock[-1] >= onset_ms:
+        count = math.ceil((clock[-1] - onset_ms) / 10) + 1
+        for index in range(count):
+            start_time = float(onset_ms + index * 10)
+            end_time = start_time + 10
+            selected = np.flatnonzero((clock >= start_time) & (clock < end_time))
+            if len(selected):
+                rms = float(np.sqrt(np.mean(samples[selected].astype(np.float64) ** 2)))
+            else:
+                # Missing timestamp intervals are measured as silence.
+                rms = 0.0
+            windows.append((start_time, end_time, rms))
     floor = 32.0
     sustained = 10
     silence_index = None
@@ -330,7 +396,7 @@ def _word_times(corpus, count, duration_ms):
     return [(index + 0.5) * duration_ms / count for index in range(count)]
 
 
-def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corpus, result, matches):
+def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corpus, result, matches, to_caller=None):
     window = float(metadata.get("rebind_window_ms", 500))
     if not math.isfinite(window) or window <= 0:
         raise ValueError("invalid rebind window")
@@ -349,26 +415,19 @@ def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corp
     tokens = result.get("tokens", []) if isinstance(result, dict) else []
     timestamped_words = []
     if len(timestamps) == len(tokens) and tokens:
-        current, current_time = [], None
-        for token, stamp in zip(tokens, timestamps):
-            token = str(token)
-            starts_word = token.startswith(("▁", " "))
-            piece = token.lstrip("▁ ")
-            if starts_word and current:
-                timestamped_words.append(("".join(current), current_time))
-                current = []
-            current_time = float(stamp) * 1000 if current_time is None or starts_word else current_time
-            current.append(piece)
-        if current:
-            timestamped_words.append(("".join(current), current_time))
+        timestamped_words = _transcript_words(result)
     elif len(timestamps) == len(hyp_words):
-        timestamped_words = [(word, float(stamp) * 1000) for word, stamp in zip(hyp_words, timestamps)]
+        timestamped_words = [
+            (word, float(to_caller_ms([float(stamp) * 1000], latency)[0]) if to_caller else float(stamp) * 1000)
+            for word, stamp in zip(hyp_words, timestamps)
+        ]
     if timestamped_words:
         points = sorted((capture_pos / 48, ref_sample / 48) for ref_sample, capture_pos in matches.items())
         def reference_time(capture_time):
             if not points:
                 return capture_time
-            return float(np.interp(capture_time, [point[0] for point in points], [point[1] for point in points]))
+            mapped = float(np.interp(capture_time, [point[0] for point in points], [point[1] for point in points]))
+            return float(to_caller(mapped) if to_caller else mapped)
         hyp_window = [word for word, stamp in timestamped_words if lo <= reference_time(stamp) <= hi]
     else:
         if hyp_words:
@@ -405,7 +464,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     if not len(reference):
         raise ValueError("uplink reference is shorter than one 100 ms block")
     capture = np.asarray(capture, dtype=np.int16)
-    clock = _clock(timestamps, len(capture))
+    clock, origin_ms = _clock(timestamps, len(capture))
     matches, latency = _alignment(reference, capture, clock)
     active = _activity(reference, corpus)
     clean = _cancel_matches(capture, reference, matches, corpus)
@@ -438,7 +497,8 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     if rebind is not None:
         if type(rebind) not in (int, float) or not math.isfinite(rebind) or rebind < 0:
             raise ValueError("invalid IP rebind timestamp")
-        lost, rebind_wer = _rebind_scores(expected, text, latency, reference, float(rebind), details, corpus, result, matches)
+        mapper = lambda value: float(to_caller_ms([value], latency)[0])
+        lost, rebind_wer = _rebind_scores(expected, text, latency, reference, float(rebind), details, corpus, result, matches, mapper)
         scores["rebind_words_lost"] = int(lost)
         scores["rebind_wer"] = float(rebind_wer)
     return scores, {"latency_ms": latency, "matches": matches, "transcript": result, "clean": clean}
@@ -450,10 +510,13 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, barge_
     reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
     if not len(reference):
         raise ValueError("downlink reference is shorter than one 100 ms block")
+    if isinstance(clock, tuple):
+        clock, parsed_origin = clock
+        clock_origin_ms = parsed_origin
     result, latency = audio.measure(reference, capture, clock, temp)
     active = _activity(reference, corpus)
     received = [tick for tick, value in enumerate(latency) if value is not None and active[tick * audio.STEP : (tick + 1) * audio.STEP].any()]
-    result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 - burst_origin_ms) if received else None
+    result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 + clock_origin_ms - burst_origin_ms) if received else None
     result["speech_coverage_pct"] = float(_speech_coverage(reference, capture, clock, latency, corpus, active))
     if scenario == "barge-in":
         if barge_in_onset_ms is None:
@@ -576,6 +639,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             cache=cache,
         )
         report = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "scenario": metadata.get("scenario", "clean"), "uplink": uplink, "entities": uplink_asset.get("entities", [])}
+        caller_grid_count = None
         downlink_path = capture_dir / "downlink.wav"
         if downlink_path.exists():
             downlink_asset = _select_asset(corpus, metadata, "downlink_reply", "downlink_asset_id")
@@ -606,101 +670,103 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             )
             report["downlink"] = downlink
         scenario = metadata.get("scenario", "clean")
+        if scenario == "barge-in" and "downlink" not in report:
+            raise ValueError("barge-in capture requires downlink.wav")
         if scenario == "aec":
             if metadata.get("render_tap") is not True:
                 raise ValueError("AEC captures must declare a live render tap")
-            far_path = capture_dir / "downlink.wav"
-            if not far_path.exists():
+            if "downlink" not in report:
                 raise ValueError("AEC capture requires downlink.wav as the live render tap")
             rir_asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
             rir_path = reference_dir / rir_asset.get("path", rir_asset.get("stamped_path", ""))
-            far_end, microphone, rir = audio.read_wav(far_path), capture, audio.read_wav(rir_path)
+            microphone = capture.astype(np.float64)
+            rir = audio.read_wav(rir_path)
             delay_ms = metadata.get("acoustic_delay_ms", 0)
             enr_db = metadata.get("enr_db", 0)
-            # Both clocks are monotonic and share the scenario origin. This
-            # maps the live render tap onto the virtual-mic clock without using
-            # the post-AEC residual for correlation.
-            mic_clock_path = capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None
-            mic_clock = _clock(mic_clock_path, len(microphone))
-            render_clock = _clock(down_clock_path, len(far_end))
-            mic_origin = json.loads(mic_clock_path.read_text()).get("origin_ms", 0) if mic_clock_path else 0
-            render_origin = down_clock_data.get("origin_ms", 0)
-            mic_clock = mic_clock + float(mic_origin)
-            render_clock = render_clock + float(render_origin)
-            observed_latency = [value for value in details["latency_ms"] if value is not None]
-            if observed_latency:
-                render_clock = render_clock + float(np.median(observed_latency))
-            render_alignment = {}
-            for source in range(0, len(far_end) - audio.STEP + 1, audio.STEP):
-                destination = int(np.searchsorted(mic_clock, render_clock[source], side="left"))
-                if destination + audio.STEP <= len(microphone):
-                    render_alignment[source] = destination
-            if not render_alignment:
-                raise ValueError("AEC render tap does not overlap the virtual-mic clock")
-            near_source = np.zeros(len(microphone), dtype=np.float64)
-            near_reference = _unstamp(reference, uplink_corpus).astype(np.float64)
-            for source, destination in details["matches"].items():
-                length = min(audio.STEP, len(near_reference) - source, len(near_source) - destination)
-                if length > 0:
-                    near_source[destination : destination + length] = near_reference[source : source + length]
-            if not np.any(near_source):
-                raise ValueError("AEC capture has no aligned near-end reference")
-            unstamped = details["clean"].astype(np.float64)
-            far_mask, talk_mask = derive_masks(near_source, far_end, rir, delay_ms=delay_ms, alignment=render_alignment)
+            mic_clock_rel, mic_origin = _clock(
+                capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None,
+                len(microphone),
+            )
+            render_clock_rel, render_origin = _clock(down_clock_path, len(down_capture))
+            observed_latency = details["latency_ms"]
+            caller_mic_clock = to_caller_ms(mic_clock_rel, observed_latency)
+            # Absolute origins put independently captured clocks on the same
+            # caller timeline. The uplink latency is removed once, by the
+            # shared mapper above, so acoustic delay remains a DSP parameter.
+            render_caller_clock = render_clock_rel + float(render_origin) - float(mic_origin)
+            render_caller_clock = to_caller_ms(render_caller_clock, observed_latency)
+            reference_clean = _unstamp(reference, uplink_corpus).astype(np.float64)
+            render_reference = _unstamp(down_ref, {**corpus, **downlink_asset})
+            render_matches, _ = _alignment(down_ref, down_capture, render_clock_rel)
+            render_clean = _cancel_matches(down_capture, down_ref, render_matches, {**corpus, **downlink_asset}).astype(np.float64)
+            count = max(
+                len(reference_clean),
+                math.ceil((float(caller_mic_clock[-1]) + 10) * 48) if len(caller_mic_clock) else 0,
+                math.ceil((float(render_caller_clock[-1]) + 10) * 48) if len(render_caller_clock) else 0,
+            )
+            if count < audio.STEP:
+                raise ValueError("AEC caller grid is empty")
+            caller_grid_count = count
+            near_grid = np.zeros(count, dtype=np.float64)
+            near_grid[: len(reference_clean)] = reference_clean
+            mic_grid = _project_caller_grid(microphone if len(microphone) else [], caller_mic_clock, count=count)
+            render_grid = _project_caller_grid(render_clean, render_caller_clock, count=count)
+            far_mask, talk_mask = derive_masks(near_grid, render_grid, rir, delay_ms=delay_ms, enr_db=enr_db)
             mask = np.asarray(talk_mask, dtype=bool)
             active_indices = np.flatnonzero(mask)
             if not len(active_indices):
                 raise ValueError("derived double-talk mask has no active windows")
+            active_near = np.asarray([np.sqrt(np.mean(near_grid[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in range(len(mask))])
             if not isinstance(uplink_asset.get("word_timestamps_ms"), list):
-                near_indices = np.flatnonzero(np.asarray([np.sqrt(np.mean(near_source[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in range(len(near_source) // audio.STEP)]))
-                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in near_indices])
+                if np.any(active_near & ~mask):
+                    raise ValueError("untimed AEC prompt is only valid when all near-end speech overlaps")
+                words = normalize(_entities(uplink_asset)[0])
+                selected = list(range(len(words)))
             else:
-                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
-            double_talk_result = _hypothesis(isolated, None, cache)
-            coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
-            reference_text, entities, _ = _entities(uplink_asset)
-            if not isinstance(uplink_asset.get("word_timestamps_ms"), list):
-                # The pinned epoch-1 corpus has no word timing metadata. Its
-                # complete prompt is the deterministic double-talk reference.
-                selected = list(range(len(normalize(reference_text))))
-                words = normalize(reference_text)
-                entities = entities
-                selected_words = set(words)
-                reference_text = " ".join(words)
-            else:
-                words = normalize(reference_text)
+                words = normalize(_entities(uplink_asset)[0])
                 if len(uplink_asset["word_timestamps_ms"]) != len(words):
                     raise ValueError("word_timestamps_ms must match transcript words")
-                active_times = {index * 10 for index, active in enumerate(mask) if active}
                 stamps = _word_times(uplink_asset, len(words), len(reference) * 1000 / RATE)
-                points = sorted((destination / 48, source / 48) for source, destination in details["matches"].items())
-                capture_stamps = [float(np.interp(stamp, [point[1] for point in points], [point[0] for point in points])) if points else stamp for stamp in stamps]
-                selected = [index for index, stamp in enumerate(capture_stamps) if int(float(stamp) // 10) * 10 in active_times]
-                reference_text = " ".join(words[index] for index in selected)
-                selected_words = {words[index] for index in selected}
-                entities = [entity for entity in entities if all(word in selected_words for word in normalize(entity.get("text", "") if isinstance(entity, dict) else entity))]
+                selected = [index for index, stamp in enumerate(stamps) if 0 <= stamp < len(mask) * 10 and mask[int(stamp // 10)]]
+            reference_text = " ".join(words[index] for index in selected)
+            selected_set = set(selected)
+            entities = []
+            for entity in _entities(uplink_asset)[1]:
+                entity_words = normalize(entity.get("text", "") if isinstance(entity, dict) else entity)
+                # Keep an entity only when its contiguous span is wholly in talk.
+                for first in range(len(words) - len(entity_words) + 1):
+                    if words[first : first + len(entity_words)] == entity_words and set(range(first, first + len(entity_words))) <= selected_set:
+                        entities.append(entity)
+                        break
+            transcript_words = _transcript_words(details["transcript"])
+            selected_hyp = []
+            for word, stamp in transcript_words:
+                caller_stamp = float(to_caller_ms([stamp], observed_latency)[0])
+                if 0 <= caller_stamp < len(mask) * 10 and mask[int(caller_stamp // 10)]:
+                    selected_hyp.append(word)
+            hypothesis = " ".join(selected_hyp) if transcript_words else details["transcript"].get("text", "")
+            coverage = 100 * sum(np.sqrt(np.mean(mic_grid[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
+            caller_mapper = lambda value: float(to_caller_ms([value], observed_latency)[0])
             aec = score_aec(
-                far_end,
-                unstamped,
+                render_grid,
+                mic_grid,
                 rir,
-                delay_ms=metadata.get("acoustic_delay_ms", 0),
+                delay_ms=delay_ms,
                 far_end_only=far_mask,
                 double_talk=talk_mask,
                 reference_text=reference_text,
-                hypothesis=double_talk_result.get("text", ""),
-                entity_accuracy_pct=_entity_accuracy(entities, double_talk_result.get("text", "")),
+                hypothesis=hypothesis,
+                entity_accuracy_pct=_entity_accuracy(entities, hypothesis),
                 speech_coverage_pct=coverage,
-                far_end_tokens=None,
-                asr_windows=_asr_windows(details["transcript"]),
-                near_end=near_source,
+                asr_windows=_asr_windows(details["transcript"], caller_mapper),
+                near_end=near_grid,
                 enr_db=enr_db,
-                alignment=render_alignment,
             )
             report["aec"] = aec
         (result_dir / "report.json").write_text(serialize(report))
         (result_dir / "transcript.json").write_text(json.dumps({"reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", [])}, indent=2) + "\n")
         with (result_dir / "voice-timeline.jsonl").open("w") as file:
-            timeline_count = max(len(details["latency_ms"]), len(far_mask) if "aec" in report else 0)
+            timeline_count = caller_grid_count // audio.STEP if caller_grid_count is not None else len(details["latency_ms"])
             for index in range(timeline_count):
                 value = details["latency_ms"][index] if index < len(details["latency_ms"]) else None
                 row = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "sample_10ms": index, "latency_ms": value, "matched": value is not None}

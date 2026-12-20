@@ -25,6 +25,10 @@ def validate(report):
                 raise ValueError(f"invalid voice percentage {key}")
         if type(section["underruns"]) is not int or section["underruns"] < 0:
             raise ValueError("invalid voice underruns")
+        for key in ("barge_in_stop_ms", "barge_in_post_stop_leak_ms", "post_interrupt_wire_bytes", "post_interrupt_tail_wire_bytes"):
+            if key in section and section[key] is not None:
+                if type(section[key]) not in (int, float) or not math.isfinite(section[key]) or section[key] < 0:
+                    raise ValueError(f"invalid barge-in metric {key}")
     aec = report.get("aec")
     if aec is not None:
         if not isinstance(aec, dict):

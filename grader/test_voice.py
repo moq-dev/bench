@@ -12,7 +12,7 @@ from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, validate
 from .voice.rir import score_aec
-from .voice.score import _barge_in_metrics, score_downlink, score_uplink
+from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, score_downlink, score_uplink, to_caller_ms
 
 
 def fixture(length=96_000):
@@ -22,6 +22,22 @@ def fixture(length=96_000):
 
 
 class VoiceGolden(unittest.TestCase):
+    def test_caller_projection_preserves_gaps_and_bpe_words(self):
+        samples = np.full(960, 1000, dtype=np.int16)
+        clock = np.r_[np.arange(480, dtype=float) / 48, 20 + np.arange(480, dtype=float) / 48]
+        projected = _project_caller_grid(samples, clock, count=1440)
+        self.assertGreater(np.mean(projected[:480]), 900)
+        self.assertEqual(np.max(np.abs(projected[480:960])), 0)
+        self.assertEqual(_transcript_words({"tokens": ["▁hello", "▁wor", "ld"], "timestamps": [0, 0.2, 0.21]}), [("hello", 0), ("world", 200)])
+        np.testing.assert_allclose(to_caller_ms([100, 110], [25, 35]), [70, 80])
+
+    def test_barge_in_clock_gap_is_silence(self):
+        samples = np.zeros(48_000, dtype=np.int16)
+        clock = np.r_[np.arange(4_800, dtype=float) / 48, 300 + np.arange(43_200, dtype=float) / 48]
+        samples[:4_800] = 1000
+        result = _barge_in_metrics(samples, clock, 0)
+        self.assertEqual(result["barge_in_stop_ms"], 100)
+
     def test_barge_in_stop_and_residual_leak(self):
         samples = np.zeros(48_000, dtype=np.int16)
         samples[4_800:10_560] = 1_000
