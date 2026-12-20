@@ -3,9 +3,9 @@
 import json
 import math
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SUPPORTED_SCHEMA_VERSIONS = (1, SCHEMA_VERSION)
-EPOCH = 1
+EPOCH = 2
 SUITE = "voice"
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")
 

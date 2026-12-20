@@ -6,6 +6,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from bisect import bisect_right
 
 from .report import percentiles
 
@@ -80,10 +81,10 @@ def locate(reference, captured, clock):
 
     # Dynamic programming over end positions enforces playback order and the
     # full-window no-overlap invariant while maximizing accepted correlation.
-    states = {0: (0.0, None)}
+    ends, paths = [0], [(0.0, None)]
     for sample in range(0, len(reference), STEP):
         ref = reference[sample : sample + STEP].astype(float)
-        pending = {}
+        pending = []
         for shift in sorted(shifts[sample]):
             pos = sample + shift
             if pos < 0 or pos + STEP > len(captured):
@@ -91,29 +92,26 @@ def locate(reference, captured, clock):
             if clock[pos + STEP - 1] - clock[pos] >= 10:
                 continue
             chunk = captured[pos : pos + STEP].astype(float)
-            if np.linalg.norm(chunk) < 32 * np.sqrt(STEP):
+            norm = np.linalg.norm(chunk)
+            if norm < 32 * np.sqrt(STEP):
                 continue
-            score = np.dot(ref, chunk) / (max(np.linalg.norm(ref), 1) * np.linalg.norm(chunk))
+            score = np.dot(ref, chunk) / (max(np.linalg.norm(ref), 1) * norm)
             if score < 0.5:
                 continue
-            previous = [(end, state) for end, state in states.items() if end <= pos]
-            if not previous:
+            i = bisect_right(ends, pos) - 1
+            pending.append((pos + STEP, paths[i][0] + score, (sample, pos, paths[i][1])))
+        for end, total, path in pending:
+            i = bisect_right(ends, end)
+            if paths[i - 1][0] >= total:
                 continue
-            end, (total, _) = max(previous, key=lambda item: item[1][0])
-            candidate = (total + score, (sample, pos, states[end][1]))
-            old = pending.get(pos + STEP)
-            if old is None or candidate[0] > old[0]:
-                pending[pos + STEP] = candidate
-        # Keep the best path for each end and retain earlier endpoints so a
-        # later window can bridge a genuine deletion or clock discontinuity.
-        for end, candidate in pending.items():
-            old = states.get(end)
-            if old is None or candidate[0] > old[0]:
-                states[end] = candidate
+            if ends[i - 1] == end:
+                i -= 1
+            j = i
+            while j < len(paths) and paths[j][0] <= total:
+                j += 1
+            ends[i:j], paths[i:j] = [end], [(total, path)]
 
-    if not states:
-        return {}
-    path = max(states.values(), key=lambda state: state[0])[1]
+    path = paths[-1][1]
     matches = {}
     while path:
         sample, pos, path = path

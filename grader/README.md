@@ -1,4 +1,4 @@
-# Black-box grader, epoch 1
+# Black-box grader, epoch 2
 
 Run from the repository root. The sender starts playing both stamped tracks
 at the same monotonic clock reading, at 30 frames and 48,000 samples per

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from . import bundle, host, transport
+from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
@@ -19,7 +20,7 @@ LISTEN = "127.0.0.2:4444"
 
 def report():
     return dict(
-        epoch=1, schema_version=1,
+        epoch=EPOCH, schema_version=SCHEMA_VERSION,
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
                    max_freeze_ms=100, effective_fps=29, vmaf=dict(mean=99, p05=95),
                    latency_ms=dict(p50=50, p95=70), ttff_ms=50),
@@ -118,7 +119,7 @@ class Runner(unittest.TestCase):
             bundle.index(self.root, {(SENDER, 1): report()})
         for field in ("epoch", "schema_version"):
             with self.assertRaisesRegex(ValueError, "incompatible"):
-                bundle.metrics({**report(), field: 2})
+                bundle.metrics({**report(), field: 1})
         self.assertEqual(bundle.summarize([7, 1, 3]), dict(median=3, iqr=3, min=1, max=7))
         self.assertIsNone(bundle.summarize([None, 1, 3]))
 
