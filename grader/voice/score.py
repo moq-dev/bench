@@ -273,7 +273,9 @@ def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corp
             return float(np.interp(capture_time, [point[0] for point in points], [point[1] for point in points]))
         hyp_window = [word for word, stamp in timestamped_words if lo <= reference_time(stamp) <= hi]
     else:
-        hyp_window = [] if hyp_words else []
+        if hyp_words:
+            raise ValueError("rebind scoring requires timestamped hypothesis words")
+        hyp_window = []
     expected_window = [words[i] for i in selected]
     return lost, word_error_rate(" ".join(expected_window), " ".join(hyp_window))
 

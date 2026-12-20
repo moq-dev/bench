@@ -46,6 +46,8 @@ def model_dir(cache: Path | None = None) -> Path:
         if staged.exists():
             shutil.rmtree(staged)
         shutil.copytree(model, staged)
+        if unpacked.exists():
+            shutil.rmtree(unpacked)
         staged.rename(unpacked)
     return unpacked
 

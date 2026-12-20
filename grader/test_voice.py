@@ -62,7 +62,7 @@ class VoiceGolden(unittest.TestCase):
             reference,
             captured,
             corpus,
-            hypothesis={"text": "alpha charlie delta"},
+            hypothesis={"text": "alpha charlie delta", "tokens": ["▁alpha", "▁charlie", "▁delta"], "timestamps": [0.2, 1.2, 1.7]},
             metadata={"ip_rebind_ms": 750, "rebind_window_ms": 500},
         )
         self.assertGreaterEqual(result["rebind_words_lost"], 1)
