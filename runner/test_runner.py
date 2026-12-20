@@ -77,6 +77,8 @@ class Runner(unittest.TestCase):
                 bundle.native_resolution(good, sizes)
         bundle.native_resolution(good, {"1280x720": 300})
         bundle.native_resolution(good, mixed)
+        with self.assertRaisesRegex(ValueError, "canvas"):
+            bundle.native_resolution(good, {"320x180": 300})
         for sizes in ({"1280x720": 299}, {"640x360": -1, "1280x720": 301}, {"bad": 300}):
             with self.assertRaises(ValueError):
                 bundle.native_resolution(good, sizes)

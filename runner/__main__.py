@@ -56,9 +56,11 @@ def run(output: Path, adapter=None, scenario=None):
                     report = json.loads((destination / "report.json").read_text())
                     values = metrics(report)
                     row = ROWS[cell.adapter]
-                    if row.transport == "webrtc-udp" and "chromium" in row.components:
-                        manifest = json.loads((destination / "adapter.json").read_text())
-                        native_resolution(report, manifest.get("decoded_sizes"))
+                    manifest = json.loads((destination / "adapter.json").read_text())
+                    if "decoded_sizes" in manifest:
+                        native_resolution(report, manifest["decoded_sizes"])
+                    elif row.transport == "webrtc-udp" and "chromium" in row.components:
+                        raise ValueError("Chromium WebRTC adapter missing decoded_sizes")
                     if cell.scenario == "clean":
                         clean(report, values)
                     completed[cell, seed] = fingerprint(destination)

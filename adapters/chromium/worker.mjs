@@ -92,10 +92,12 @@ async function receive({ video, audio }) {
 			let data;
 			try {
 				const { width, height } = frame.visibleRect;
-				data = new Uint8Array(4 + frame.allocationSize());
+                const format = frame.format;
+                if (format !== 'I420' && format !== 'NV12')
+                    throw Error('expected decoded I420 or NV12, got ' + format);
+                data = new Uint8Array(4 + frame.allocationSize({ format: 'I420' }));
 				new Uint16Array(data.buffer, 0, 2).set([width, height]);
-				if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
-				await frame.copyTo(data.subarray(4));
+                await frame.copyTo(data.subarray(4), { format: 'I420' });
 			} finally {
 				frame.close();
 			}
@@ -128,7 +130,9 @@ async function receive({ video, audio }) {
 		return origin;
 	});
 	const [, , origin] = await Promise.all([pictures, samples(), stop]);
-	const { audio: log, pcm } = recording(blocks, origin);
+    if (video_ms.some((time) => time < origin))
+        throw Error('video frame arrived before playout origin');
+    const { audio: log, pcm } = recording(blocks, origin);
 	await transfer('pcm', pcm);
 	return { video_ms, audio: log };
 }

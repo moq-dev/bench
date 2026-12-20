@@ -5,7 +5,8 @@ function worker(job, streams) {
 	const ready = Promise.withResolvers();
 	const finished = Promise.withResolvers();
 	let failure = ready.reject;
-	thread.onerror = (event) => failure(Error(event.message));
+	thread.onerror = (event) => failure(Error(`${event.filename ?? 'worker'}:${event.lineno ?? 0}: ${event.message}`));
+	thread.onmessageerror = () => failure(Error('worker message deserialization failed'));
 	thread.onmessage = ({ data }) => {
 		if (data === 'ready') {
 			failure = finished.reject;
@@ -50,7 +51,7 @@ export async function capture(stream) {
 	// captures the track directly, upstream of the device's output buffers.
 	const playout = new Audio();
 	playout.srcObject = new MediaStream(stream.getAudioTracks());
-	void playout.play();
+	await playout.play();
 	const output = worker('receive', tracks);
 	await output.ready;
 	return {

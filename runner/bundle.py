@@ -50,6 +50,19 @@ def native_resolution(report, sizes):
         raise ValueError("invalid decoded_sizes")
     if sum(sizes.values()) != sum(histogram.values()):
         raise ValueError("decoded_sizes does not cover the capture")
+    if sizes:
+        width, height = max(
+            (tuple(map(int, size.split("x"))) for size in sizes),
+            key=lambda dimensions: dimensions[0] * dimensions[1],
+        )
+        if width < 192 or height < 120:
+            width, height = max(width, 320), max(height, 180)
+        width += width % 2
+        height += height % 2
+    else:
+        width, height = 1280, 720
+    if histogram != {f"{width}x{height}": sum(histogram.values())}:
+        raise ValueError("decoded_sizes does not match the Y4M canvas")
 
 
 def clean(report, values):
