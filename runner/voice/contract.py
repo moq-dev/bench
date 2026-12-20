@@ -76,10 +76,15 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     bitrate = data.get("bitrate_bps")
     if type(bitrate) is not int or bitrate <= 0:
         raise ValueError("runtime negotiated bitrate is required")
+    for key in ("encoder_backend", "decoder_backend"):
+        if not isinstance(data.get(key), str) or not data[key]:
+            raise ValueError(f"runtime {key} observation is required")
     if expected.transport == "webrtc-udp":
         sdp = data.get("sdp_features")
         if not isinstance(sdp, dict) or any(type(sdp.get(key)) is not bool for key in ("red", "inband_fec", "dred", "audio_nack")):
             raise ValueError("runtime WebRTC SDP features are required")
+        if expected.name == "webrtc-chrome-tuned" and (not sdp["red"] or not sdp["inband_fec"]):
+            raise ValueError("tuned Chrome WebRTC requires negotiated RED and in-band FEC")
     if "aec_mode" not in data or not isinstance(data["aec_mode"], str) or not data["aec_mode"]:
         raise ValueError("runtime AEC mode is required")
     versions = data.get("versions")
@@ -107,9 +112,15 @@ def merge_roles(work: Path, target: str) -> None:
     agent = json.loads((work / "agent.json").read_text())
     if caller.get("mode") != "sender" or agent.get("mode") not in ("agent", "receiver"):
         raise ValueError("Voice endpoint roles do not match the runner contract")
-    for key in ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels", "bitrate_bps", "max_latency_ms"):
+    for key in ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms"):
         if agent[key] != caller[key]:
             raise ValueError(f"endpoint disagreement on {key}")
+    for role, data in (("caller", caller), ("agent", agent)):
+        if type(data.get("bitrate_bps")) is not int or data["bitrate_bps"] <= 0:
+            raise ValueError(f"{role} runtime negotiated bitrate is required")
+        for key in ("encoder_backend", "decoder_backend"):
+            if not isinstance(data.get(key), str) or not data[key]:
+                raise ValueError(f"{role} runtime {key} observation is required")
     caller_versions = caller.get("versions")
     agent_versions = agent.get("versions")
     if not isinstance(caller_versions, dict) or not isinstance(agent_versions, dict):

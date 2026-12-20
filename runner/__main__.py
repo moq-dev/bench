@@ -79,6 +79,10 @@ def main():
     parser.add_argument("--voice-profile")
     parser.add_argument("--max-latency-ms", type=int, default=750)
     args = parser.parse_args()
+    if args.voice and (args.adapter is not None or args.scenario is not None):
+        parser.error("--adapter and --scenario cannot be used with --voice")
+    if not args.voice and (args.voice_adapter is not None or args.voice_profile is not None):
+        parser.error("--voice-adapter and --voice-profile require --voice")
     if args.voice:
         from .voice.run import run_voice
         run_voice(args.output.resolve(), adapter=args.voice_adapter, profile=args.voice_profile,

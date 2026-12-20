@@ -8,8 +8,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 VOICE_EPOCH = 1
-VOICE_SCHEMA_VERSION = 2
+VOICE_SCHEMA_VERSION = 4
 POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
+AEC = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "baseline" / "aec.toml").read_text())
+_AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_TUNED_LATENCY_MS = POLICY["tuned_max_latency_ms"]
@@ -92,6 +94,12 @@ def latency_budget(adapter: str, scenario: dict, fallback: int | None = None) ->
 
 def validate_profiles() -> None:
     """Reject a profile matrix that cannot be consumed by the netem runner."""
+    if AEC.get("name") != "aec" or AEC.get("shared") is not True:
+        raise ValueError("invalid locked Voice AEC profile")
+    if any(AEC.get(key) != POLICY["scenarios"]["aec"].get(key) for key in _AEC_KEYS):
+        raise ValueError("Voice AEC profile and epoch policy disagree")
+    if type(AEC["acoustic_delay_ms"]) is not int or type(AEC["enr_db"]) not in (int, float):
+        raise ValueError("invalid locked Voice AEC parameters")
     if set(voice_profiles()) != set(POLICY["scenarios"]):
         raise ValueError("Voice policy and profile matrix disagree")
     for name in voice_profiles():

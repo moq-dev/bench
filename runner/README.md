@@ -182,3 +182,8 @@ For downlink TTS profiles, the agent must write a monotonic `first_audio` event
 when the first reply audio is observed. The loss phase is applied on the agent
 veth from that event so the TTS transition is anchored to observed audio timing
 instead of process launch.
+# Voice netem host requirement
+
+Voice runs use the `tc netem seed` option. The runner checks that both the
+Linux kernel and iproute2 are version 6.7 or newer and fails with a clear error
+before capture when either requirement is unavailable.

@@ -24,7 +24,8 @@ def main():
                  "moq-js-direct": "webtransport"}[args.adapter]
     common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus",
               "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
-              "mode": "agent", "bitrate_bps": 32000, "max_latency_ms": args.max_latency_ms}
+              "mode": "agent", "bitrate_bps": 32000, "max_latency_ms": args.max_latency_ms,
+              "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder"}
     rebind = args.scenario == "nat-rebind" and not os.environ.get("FIXTURE_STOP_EARLY")
     tcp = transport == "websocket"
     payload = bytes(range(256)) * 4
@@ -155,6 +156,7 @@ def main():
         "topology": "direct-browser-server" if transport == "webtransport" else "direct",
         "sample_rate_hz": 48000, "channels": 1, "max_latency_ms": args.max_latency_ms,
         "encoded_bytes": {"up": sent, "down": received}, "bitrate_bps": 32000,
+        "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder",
         "versions": {"fixture": "1.0.0"}, "hop": {"local": local, "remote": remote},
         "aec_mode": "fixture", "media_interface": interface,
     }))

@@ -1,11 +1,13 @@
 """Run one pair of voice endpoints inside an unprivileged Linux user namespace."""
 
 import json
+import platform
 import re
 import select
 import subprocess
 import sys
 import time
+import threading
 import tomllib
 from contextlib import contextmanager
 from pathlib import Path
@@ -35,6 +37,18 @@ def setup():
         ip -n agent link set veth-a up
         mount -t sysfs sysfs /sys
     """], check=True)
+
+
+def check_netem_seed_support():
+    """Require versions that implement the tc netem seed option."""
+    try:
+        version = subprocess.check_output(["tc", "-V"], text=True, stderr=subprocess.STDOUT)
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        raise RuntimeError("Voice netem requires iproute2 tc >= 6.7") from error
+    iproute = re.search(r"iproute2-(\d+)\.(\d+)", version)
+    kernel = re.match(r"(\d+)\.(\d+)", platform.release())
+    if not iproute or not kernel or (int(iproute[1]), int(iproute[2])) < (6, 7) or (int(kernel[1]), int(kernel[2])) < (6, 7):
+        raise RuntimeError("Voice netem seed requires Linux kernel >= 6.7 and iproute2 >= 6.7")
 
 
 def _duration(value):
@@ -117,7 +131,8 @@ def _anchor_time(work, anchor_name):
         "utterance": {"utterance_started", "speech_started"},
         "first-audio": {"first_audio", "tts_first_audio"},
     }.get(anchor_name, {"utterance_started", "speech_started", "first_audio", "tts_first_audio"})
-    for role in ("caller", "agent"):
+    roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
+    for role in roles:
         path = work / f"{role}.events.jsonl"
         if not path.is_file():
             continue
@@ -163,6 +178,7 @@ def check_exit(child):
 
 
 def run(executable, adapter, latency, source, work):
+    check_netem_seed_support()
     setup()
     profile = tomllib.loads((work / "profile.toml").read_text())
     scenario = profile["name"]
@@ -200,9 +216,12 @@ def run(executable, adapter, latency, source, work):
         else:
             raise ValueError("oversized Voice agent announcement")
         target = json.loads(line)["ready"]
-        agent.stdout.close()
         if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
             raise ValueError(f"agent failed to bind: {target}")
+        # Keep draining after the ready line so verbose adapters cannot block
+        # on the supervisor's stdout pipe.
+        drain = threading.Thread(target=agent.stdout.read, daemon=True)
+        drain.start()
         with route(target, profile) as endpoint:
             phase = 0
             rebinds = 0
@@ -210,6 +229,9 @@ def run(executable, adapter, latency, source, work):
             phase_evidence = []
             drain_deadline = None
             rebind_mode = None
+            started = time.monotonic()
+            max_step = max((float(step["at"].removesuffix("s")) for step in steps), default=0.0)
+            deadline = started + max(20.0, max_step + 40.0)
             with (work / "wire_bytes_series.jsonl").open("x") as stream:
                 previous = wire()
                 initial = previous[f"{direction}_bytes"]
@@ -217,6 +239,8 @@ def run(executable, adapter, latency, source, work):
                 print(json.dumps(previous), file=stream)
                 with process(command("caller", "10.231.0.1", endpoint)) as caller:
                     while True:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("Voice capture exceeded its profile deadline")
                         check_exit(agent)
                         check_exit(caller)
                         row = wire()
@@ -249,6 +273,7 @@ def run(executable, adapter, latency, source, work):
                                     "counter": count,
                                     "timestamp_ms": row["timestamp_ms"],
                                     "rebind": bool(step.get("rebind", False)),
+                                    "loss": step.get("loss", 0.0),
                                 }
                                 config = {**profile[direction], **step}
                                 qdisc(direction, config, step.get("bits_per_second"), profile["seed"])
@@ -257,6 +282,7 @@ def run(executable, adapter, latency, source, work):
                                     subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
                                     rebind_mode = "veth-address-rotation"
                                     rebinds += 1
+                                transition["timestamp_ms"] = wire()["timestamp_ms"]
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
@@ -266,6 +292,16 @@ def run(executable, adapter, latency, source, work):
                 raise ValueError(f"missing required Voice {anchor_name} event")
             if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
                 raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
+            if policy["kind"] in {"uplink-blackout", "downlink-blackout"}:
+                restored = [
+                    (left, right) for left, right in zip(phase_evidence, phase_evidence[1:])
+                    if left.get("loss") == 1.0 and right.get("loss") == 0.0
+                ]
+                if not restored or any(
+                    right["timestamp_ms"] - left["timestamp_ms"] < policy["blackout_ms"]
+                    for left, right in restored
+                ):
+                    raise ValueError("netem blackout was shortened by scheduling delay")
     raw = {key: counters(key) for key in ("up", "down")}
     if rebinds:
         agent_data = json.loads((work / "agent.json").read_text())

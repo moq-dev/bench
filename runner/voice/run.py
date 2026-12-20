@@ -15,7 +15,7 @@ from ..host import exclusive, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix
+from .matrix import AEC, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix
 
 
 def executable(name):
@@ -116,7 +116,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 metadata_path = work / "metadata.json"
                 metadata = json.loads(metadata_path.read_text())
                 if policy["kind"] == "aec":
-                    expected_aec = {key: policy[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
+                    expected_aec = {key: AEC[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
                     if any(metadata.get(key) != value for key, value in expected_aec.items()):
                         raise ValueError("AEC metadata does not match the epoch policy")
                     metadata.update(expected_aec)
@@ -125,8 +125,11 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     observed = report.get("rebind_ms")
                     if type(observed) not in (int, float) or observed < 0:
                         raise ValueError("missing observed NAT rebind timing")
-                    metadata["rebind_ms"] = observed
-                    metadata["ip_rebind_ms"] = observed
+                    # Adapter metadata is untrusted. The supervisor's measured
+                    # transition is the sole timestamp used by the grader.
+                    metadata.pop("rebind_ms", None)
+                    metadata.pop("ip_rebind_ms", None)
+                    metadata.update(rebind_ms=observed, ip_rebind_ms=observed)
                     metadata["rebind_window_ms"] = 500
                     metadata_path.write_text(json.dumps(metadata))
                 manifest = verify_adapter(
