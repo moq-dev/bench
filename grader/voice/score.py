@@ -14,19 +14,17 @@ from pathlib import Path
 import numpy as np
 
 from .. import audio
-from .model import transcribe
+from .model import ASR_MODEL_SHA256, transcribe
+from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned
 from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
 RATE = 48_000
 DEFAULT_PILOT_SEED = 1
 DEFAULT_PILOT_AMPLITUDE = 400
-WORD = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)?")
-
-
 def normalize(text):
     """Normalize transcript text for deterministic word scoring."""
-    return WORD.findall(str(text).lower())
+    return normalize_text(text)
 
 
 def word_error_rate(reference, hypothesis):
@@ -159,7 +157,11 @@ def _transcript_words(result, caller_clock):
             words[-1] = (word + piece, onset)
         else:
             words.append((piece, start))
-    return words, token_ticks
+    expanded = []
+    groups = normalize_aligned([word for word, _ in words])
+    for group, (_, onset) in zip(groups, words):
+        expanded.extend((token, onset) for token in group)
+    return expanded, token_ticks
 
 
 def _unstamp(samples, corpus):
@@ -202,10 +204,18 @@ def _speech_coverage(reference, captured, clock, latency, corpus=None, active=No
     return 100 * received / max(total, 1)
 
 
+def _reference_text(asset):
+    raw = asset.get("transcript", asset.get("text"))
+    spoken = asset.get("normalized_transcript")
+    if raw is not None and spoken is not None and normalize(raw) != normalize(spoken):
+        raise ValueError("normalized_transcript does not match transcript")
+    return spoken if spoken is not None else raw or ""
+
+
 def _entities(corpus):
     if isinstance(corpus, dict):
-        if "transcript" in corpus or "text" in corpus:
-            return corpus.get("transcript", corpus.get("text", "")), corpus.get("entities", corpus.get("high_stakes_entities", [])), corpus.get("speech_activity", corpus.get("speech_windows_ms"))
+        if "transcript" in corpus or "text" in corpus or "normalized_transcript" in corpus:
+            return _reference_text(corpus), corpus.get("entities", corpus.get("high_stakes_entities", [])), corpus.get("speech_activity", corpus.get("speech_windows_ms"))
         corpus = corpus.get("turns", corpus.get("utterances", []))
     if not isinstance(corpus, list):
         corpus = [corpus]
@@ -214,7 +224,7 @@ def _entities(corpus):
         if not isinstance(turn, dict):
             text.append(str(turn))
             continue
-        text.append(turn.get("transcript", turn.get("text", "")))
+        text.append(_reference_text(turn))
         entities.extend(turn.get("entities", turn.get("high_stakes_entities", [])))
         activity = activity or turn.get("speech_activity", turn.get("speech_windows_ms"))
     return " ".join(text), entities, activity
@@ -304,7 +314,9 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
 
 def _word_times(corpus, count, duration_ms):
     values = corpus.get("word_timestamps_ms") if isinstance(corpus, dict) else None
-    if isinstance(values, list) and len(values) == count:
+    if values is not None:
+        if not isinstance(values, list):
+            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
         result = []
         for value in values:
             if isinstance(value, dict):
@@ -312,7 +324,12 @@ def _word_times(corpus, count, duration_ms):
             if type(value) not in (int, float) or not math.isfinite(value):
                 raise ValueError("invalid corpus word timestamp")
             result.append(float(value))
-        return result
+        if len(result) == count:
+            return result
+        groups = normalize_aligned(str(corpus.get("transcript", corpus.get("text", ""))).split())
+        if len(result) != len(groups) or sum(map(len, groups)) != count:
+            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
+        return [stamp for stamp, group in zip(result, groups) for _ in group]
     if not count:
         return []
     return [(index + 0.5) * duration_ms / count for index in range(count)]
@@ -341,7 +358,7 @@ def _turn_intelligibility(corpus, text):
     turns = corpus.get("turns", corpus.get("utterances")) if isinstance(corpus, dict) else None
     if not isinstance(turns, list) or not turns:
         return 100.0 if word_error_rate(_entities(corpus)[0], text) <= 0.1 and _entity_accuracy(_entities(corpus)[1], text) == 100 else 0.0
-    expected = [turn.get("transcript", turn.get("text", "")) if isinstance(turn, dict) else str(turn) for turn in turns]
+    expected = [_reference_text(turn) if isinstance(turn, dict) else str(turn) for turn in turns]
     hyp = normalize(text)
     cursor = 0
     good = 0
@@ -522,13 +539,10 @@ def _double_talk_text(asset, transcript, near, talk):
 
     text, entities, _ = _entities(asset)
     words = normalize(text)
-    if "word_timestamps_ms" not in asset:
+    if asset.get("word_timestamps_ms") is None:
         if np.any(near & ~talk):
             raise ValueError("partial double-talk requires word_timestamps_ms")
     else:
-        stamps = asset["word_timestamps_ms"]
-        if not isinstance(stamps, list) or len(stamps) != len(words):
-            raise ValueError("word_timestamps_ms must match transcript words")
         selected = [in_talk(ms) for ms in _word_times(asset, len(words), len(talk) * 10)]
 
         def included(entity):
@@ -558,7 +572,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
     ref_path = reference_dir / uplink_asset.get("path", uplink_asset.get("stamped_path", ""))
     if not ref_path.is_file():
         raise FileNotFoundError(ref_path)
-    if not normalize(uplink_asset.get("transcript", "")):
+    if not normalize(_reference_text(uplink_asset)):
         raise ValueError("caller corpus asset is missing transcript metadata")
     capture_path = capture_dir / "audio.wav"
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
@@ -575,7 +589,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             metadata=metadata,
             cache=cache,
         )
-        report = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "scenario": metadata.get("scenario", "clean"), "uplink": uplink, "entities": uplink_asset.get("entities", [])}
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256)
+        report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
+                      scenario=metadata.get("scenario", "clean"), uplink=uplink,
+                      entities=uplink_asset.get("entities", []), **provenance)
         scenario = report["scenario"]
         downlink_path = capture_dir / "downlink.wav"
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
@@ -649,7 +666,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                     segment = "double-talk" if talk[i] else "far-end-only" if far[i] else "inactive"
                     phases.append("residual echo" if residual[i] else segment)
         (result_dir / "report.json").write_text(serialize(report))
-        (result_dir / "transcript.json").write_text(json.dumps({"reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", [])}, indent=2) + "\n")
+        raw = uplink_asset.get("transcript", uplink_asset.get("text", uplink_asset.get("normalized_transcript", "")))
+        transcript = dict(reference=raw, hypothesis=uplink["hypothesis"], entities=report["entities"], **provenance)
+        (result_dir / "transcript.json").write_text(json.dumps(transcript, indent=2) + "\n")
         with (result_dir / "voice-timeline.jsonl").open("w") as file:
             latency = details["latency_ms"]
             for i in range(len(phases) or len(latency)):

@@ -3,8 +3,10 @@
 import json
 import math
 
-SCHEMA_VERSION = 3
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)
+from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
+
+SCHEMA_VERSION = 4
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
 EPOCH = 1
 SUITE = "voice"
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")
@@ -33,6 +35,13 @@ def validate(report):
             if key in section and section[key] is not None:
                 if type(section[key]) not in (int, float) or not math.isfinite(section[key]) or section[key] < 0:
                     raise ValueError(f"invalid barge-in metric {key}")
+    if version >= 4:
+        normalizer_version = report.get("text_normalizer_version")
+        if type(normalizer_version) is not int or normalizer_version not in SUPPORTED_TEXT_NORMALIZER_VERSIONS:
+            raise ValueError("missing or invalid voice provenance text_normalizer_version")
+        digest = report.get("asr_model_sha256")
+        if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+            raise ValueError("missing or invalid voice provenance asr_model_sha256")
     aec = report.get("aec")
     if aec is not None:
         if not isinstance(aec, dict):
