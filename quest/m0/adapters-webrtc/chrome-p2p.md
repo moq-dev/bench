@@ -4,17 +4,18 @@
 
 Implement the Chrome WebRTC P2P adapter (`adapters/webrtc-chrome-p2p/`) driving
 two headless Chromium peers (`libwebrtc`, H.264 + Opus, single adaptive
-encoder) with SDP host candidates rewritten onto `moq-shaper` over isolated
-loopback, capturing black-box rendered video/audio and emitting a runtime
-`adapter.json` populated from WebRTC `getStats()`.
+encoder) across the runner's two-role Linux two-netns `veth` + `tc netem`
+boundary (`--role impaired|peer`), capturing black-box decoded video/audio with
+per-frame native dimensions and emitting a runtime `adapter.json` populated
+from WebRTC `getStats()`.
 
 ## Plan
 
-- Inject the harness-stamped Y4M + WAV into sender Chromium (`--use-file-for-fake-video-capture` / `--use-file-for-fake-audio-capture` or MediaStream canvas/AudioContext paced cleanly) and capture rendered canvas frames + WebAudio PCM tap on receiver Chromium with wall-clock presentation timestamps.
-- Negotiate H.264 (`setCodecPreferences`) + Opus only; fail loud if `getStats()` reports any other codec.
-- Route ICE UDP deterministically through `moq-shaper` by rewriting the remote SDP host candidate port to `moq-shaper`'s listen port and binding isolated loopback addresses so direct bypass is impossible.
-- Populate `adapter.json` directly from `RTCPeerConnection.getStats()` (selected candidate pair, negotiated codecs, encoder/decoder implementations, Chromium version, bytes sent/received).
-- Verify Clean baseline gate + one impaired profile (both sender and receiver impaired) pass anti-bypass checks.
+- Use the shared `adapters/chromium/` track-level workers to inject the harness-stamped Y4M + WAV into sender Chromium and capture decoded video frames (with per-frame native `width`/`height` in `timestamps.json["video"]`) + PCM audio on receiver Chromium with wall-clock presentation timestamps.
+- Negotiate H.264 (`setCodecPreferences`) + Opus only; fail loud if `getStats()` reports any other codec. Keep stock libwebrtc GCC and SDP untouched (no start-bitrate or degradationPreference hacks).
+- Implement the runner's two-role Linux netns contract (`--role impaired|peer`, `--local-ip`, `--peer-ip`, `--control-dir`): exchange SDP out-of-band via `--control-dir` and let stock ICE negotiate directly over the isolated `veth` endpoints (`10.231.0.1` <-> `10.231.0.2`) without SDP candidate rewriting.
+- Populate `adapter.json` directly from `RTCPeerConnection.getStats()` (selected candidate pair matching the netns `veth` endpoints, negotiated codecs, encoder/decoder implementations, Chromium version, bytes sent/received, native `decoded_sizes`).
+- Verify uniform steady-state Clean baseline gate, startup metrics, and impaired runs (both sender and receiver impaired) pass two-netns `tc netem` anti-bypass checks (`impairment.report.json`).
 
 ## Related
 

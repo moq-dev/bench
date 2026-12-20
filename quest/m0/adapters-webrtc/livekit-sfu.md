@@ -4,15 +4,16 @@
 
 Implement the LiveKit SFU adapter (`adapters/webrtc-livekit-sfu/`) running
 headless Chromium ↔ local LiveKit Go SFU ↔ headless Chromium with H.264
-simulcast + Opus, routing the impaired peer's single-port UDP mux through
-`moq-shaper`, and emitting runtime-observed `adapter.json`.
+simulcast + Opus under the runner's two-role Linux two-netns `veth` + `tc netem`
+contract (`--role impaired|peer`), emitting runtime-observed `adapter.json`
+including live simulcast RID evidence for `runner/simulcast.py`.
 
 ## Plan
 
-- Package/pin `livekit-server` in `flake.nix` and configure single-port UDP mux (`rtc.udp_port`) + isolated loopback so the impaired leg (sender or receiver) deterministically traverses `moq-shaper` while the clean leg connects directly.
-- Drive sender and receiver Chromium using `livekit-client` with idiomatic 3-rung H.264 simulcast + Opus (no bespoke external rate controller).
-- Emit `adapter.json` from Chromium `getStats()` + LiveKit server version (confirming `webrtc-udp`, H.264 + Opus, simulcast active, selected candidate hitting `moq-shaper`).
-- Verify Clean baseline gate + sender/receiver impaired runs pass anti-bypass checks.
+- Package/pin `livekit-server` in `flake.nix` and implement the runner's two-role Linux netns contract (`--role impaired|peer`, `--local-ip`, `--peer-ip`, `--control-dir`): run `livekit-server` (bound on `10.231.0.2`) and the unimpaired Chromium peer in `ns-peer`, and the impaired Chromium peer in `ns-impaired` (`10.231.0.1`), so stock ICE traverses the impaired `veth` without SDP host-candidate rewriting while the unimpaired leg stays on clean `ns-peer` loopback.
+- Drive sender and receiver Chromium using `adapters/chromium/` track workers and `livekit-client` with idiomatic 3-rung H.264 simulcast + Opus (no bespoke external rate controller), writing per-frame native dimensions in `timestamps.json["video"]`.
+- Emit `adapter.json` from Chromium `getStats()`, `RTCRtpSender.getParameters().encodings`, negotiated SDP, and LiveKit server stats/version (confirming `webrtc-udp`, H.264 + Opus, runtime `simulcast` RID observations for `runner/simulcast.py`, and selected netns `veth` ICE pair).
+- Verify uniform steady-state Clean baseline gate, startup metrics, and sender/receiver impaired runs (including `low-bw` top-down RID dormancy) pass two-netns `tc netem` anti-bypass checks (`impairment.report.json`).
 
 ## Related
 
