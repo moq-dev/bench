@@ -51,3 +51,16 @@ class TestCapture(unittest.TestCase):
             self.assertEqual(counts, {"160x90": 1})
             video = Video(path)
             self.assertEqual((video.width, video.height, len(video)), (320, 180, 1))
+
+    def test_odd_layer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "odd.y4m"
+            frames = io.BytesIO()
+            pixels = b'Y' * (240 * 135) + b'U' * 8160 + b'V' * 8160
+            size = y4m.append(frames, struct.pack('<HH', 240, 135) + pixels)
+            with path.open("wb") as output:
+                counts = y4m.finish(frames, [size], output)
+            self.assertEqual(counts, {"240x135": 1})
+            video = Video(path)
+            self.assertEqual((video.width, video.height), (240, 136))
+            self.assertEqual(video[0].tobytes(), b'Y' * (240 * 136) + b'U' * 8160 + b'V' * 8160)
