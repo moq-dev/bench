@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Run two Chromium peers with only a local control and capture channel."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import Queue
+from threading import Thread
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["sender", "receiver"], required=True)
+    parser.add_argument("--shaper-addr", choices=["-"], required=True)
+    for name in (
+        "input-video",
+        "input-audio",
+        "output-video",
+        "output-audio",
+        "timestamps-out",
+        "manifest-out",
+    ):
+        parser.add_argument("--" + name, type=Path, required=True)
+    args = parser.parse_args()
+    if {name for _, name in socket.if_nameindex()} != {"lo"}:
+        raise RuntimeError("run the benchmark in a loopback-only namespace (see adapter README)")
+    (chromium,) = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-*/chrome")
+    version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
+    prefix = "/" + secrets.token_urlsafe() + "/"
+    results = Queue()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, data=b"", mime="text/plain"):
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path == prefix:
+                self.reply(
+                    b'<video autoplay></video><script type=module src="peer.js"></script>', "text/html"
+                )
+            elif self.path in (prefix + name for name in ("peer.js", "stats.mjs", "canvas.js", "audio.js")):
+                self.reply(Path(__file__).with_name(self.path[len(prefix) :]).read_bytes(), "text/javascript")
+            elif self.path == prefix + "audio":
+                self.reply(args.input_audio.read_bytes())
+            elif self.path == prefix + "video":
+                self.send_response(200)
+                self.send_header("Content-Length", str(args.input_video.stat().st_size))
+                self.end_headers()
+                with args.input_video.open("rb") as file:
+                    self.connection.sendfile(file)
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            try:
+                if not self.path.startswith(prefix):
+                    return self.send_error(404)
+                name = self.path[len(prefix) :]
+                length = int(self.headers["Content-Length"])
+                # One canvas upload or the clip's PCM plus playout tail.
+                if not 0 <= length <= max(1280 * 720 * 4, args.input_audio.stat().st_size + 4 * 48000 * 2):
+                    raise ValueError("oversized capture message")
+                data = self.rfile.read(length)
+                if name == "mode":
+                    return self.reply(args.mode.encode())
+                if name == "target":
+                    print(data.decode(), flush=True)
+                    match = re.fullmatch(r"127\.0\.0\.2:([1-9]\d{0,4})\n", sys.stdin.readline())
+                    if not match or int(match[1]) > 65535:
+                        raise ValueError("invalid shaper")
+                    return self.reply(match[1].encode())
+                if name == "frame":
+                    if len(data) != 1280 * 720 * 4:
+                        raise ValueError("short frame")
+                    converter.stdin.write(data)
+                elif name == "pcm":
+                    with wave.open(str(args.output_audio), "wb") as out:
+                        out.setparams((1, 2, 48000, 0, "NONE", ""))
+                        out.writeframes(data)
+                elif name == "done":
+                    results.put(json.loads(data))
+                elif name == "error":
+                    raise RuntimeError(data.decode())
+                else:
+                    return self.send_error(404)
+                self.reply()
+            except Exception as error:
+                results.put(error)
+
+    with tempfile.TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}{prefix}"
+        command = [
+            chromium,
+            "--headless",
+            "--disable-background-networking",
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
+            "--disable-features=WebRtcHideLocalIpsWithMdns",
+            "--allow-loopback-in-peer-connection",
+            "--autoplay-policy=no-user-gesture-required",
+            f"--user-data-dir={profile}",
+            url,
+        ]
+        encode = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            "1280x720",
+            "-r",
+            "30",
+            "-i",
+            "pipe:0",
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "yuv4mpegpipe",
+            args.output_video,
+        ]
+        with (
+            subprocess.Popen(encode, stdin=subprocess.PIPE) as converter,
+            subprocess.Popen(command, stdout=sys.stderr) as browser,
+        ):
+            Thread(target=server.serve_forever, daemon=True).start()
+            Thread(
+                target=lambda: results.put(RuntimeError(f"Chromium exited {browser.wait()}")), daemon=True
+            ).start()
+            try:
+                result = results.get()
+                if isinstance(result, Exception):
+                    raise result
+            finally:
+                browser.terminate()
+                server.shutdown()
+        if converter.returncode:
+            raise RuntimeError("failed to convert canvas")
+        manifest = result["manifest"]
+        manifest["versions"] = {"chromium": version}
+        args.manifest_out.write_text(json.dumps(manifest, indent=2))
+        args.timestamps_out.write_text(json.dumps(result["timestamps"]))
+
+
+if __name__ == "__main__":
+    main()

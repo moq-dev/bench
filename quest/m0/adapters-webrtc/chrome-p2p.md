@@ -10,11 +10,9 @@ loopback, capturing black-box rendered video/audio and emitting a runtime
 
 ## Plan
 
-- Inject the harness-stamped Y4M + WAV into sender Chromium (`--use-file-for-fake-video-capture` / `--use-file-for-fake-audio-capture` or MediaStream canvas/AudioContext paced cleanly) and capture rendered canvas frames + WebAudio PCM tap on receiver Chromium with wall-clock presentation timestamps.
-- Negotiate H.264 (`setCodecPreferences`) + Opus only; fail loud if `getStats()` reports any other codec.
-- Route ICE UDP deterministically through `moq-shaper` by rewriting the remote SDP host candidate port to `moq-shaper`'s listen port and binding isolated loopback addresses so direct bypass is impossible.
-- Populate `adapter.json` directly from `RTCPeerConnection.getStats()` (selected candidate pair, negotiated codecs, encoder/decoder implementations, Chromium version, bytes sent/received).
-- Verify Clean baseline gate + one impaired profile (both sender and receiver impaired) pass anti-bypass checks.
+- The adapter now negotiates one H.264 + Opus stream, signals only the shaper candidate, captures canvas and Web Audio playout, and reports the selected ICE pair and RTP observations. Run the runner in the loopback-only namespace documented in the adapter README.
+- Resolve the Clean failure before counting impaired results. On Chromium 156.0.8078.4, libwebrtc reported bandwidth limitation and ended at 480×270. The receiver decoded 296 of 300 frames, but only 244 reached the canvas. Check presentation loss separately from encoder adaptation and investigate Web Audio latency against video playout. Preserve the stock controller, real presentation times and epoch gates.
+- Verify Clean and one impaired profile in both directions through the runner with all three seeds.
 
 ## Related
 
