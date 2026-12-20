@@ -1,0 +1,41 @@
+"""Exercise the runner boundary offline with a short, fragmented 720p stream."""
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from grader.audio import read_wav
+from grader.grade import clocks
+from grader.stamp import stamp
+from grader.y4m import Video, decode
+from runner.host import exclusive
+from runner.matrix import Cell
+from runner.transport import capture
+
+
+class Pion(unittest.TestCase):
+    def test_capture(self):
+        with exclusive(), tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = root / "raw.y4m"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=size=1280x720:rate=30:duration=1", raw], check=True)
+            source = root / "source"
+            stamp(Video(raw), 10000 * np.sin(np.arange(48000) * 0.1), source)
+            cell = Cell("webrtc-pion-p2p", "bufferbloat", "clean", "sender")
+            pins = capture(cell, 1, source, root)
+            self.assertIn("pion", pins)
+            video = Video(root / "video.y4m")
+            audio = read_wav(root / "audio.wav")
+            times, clock = clocks(root / "timestamps.json", len(video), len(audio))
+            self.assertEqual([decode(video, i) for i in range(len(video))], list(range(30)))
+            self.assertGreaterEqual(len(audio), 48000)
+            self.assertGreater(np.max(audio), 0)
+            self.assertGreaterEqual(times[-1], 29 * 1000 / 30)
+            self.assertGreaterEqual(clock[-1], 1000)
+            manifest = json.loads((root / "evidence/adapter.json").read_text())
+            self.assertGreater(manifest["twcc_reports"], 0)

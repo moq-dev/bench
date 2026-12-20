@@ -67,6 +67,7 @@
           '';
           nativeBuildInputs = with pkgs; [
             bun
+            go
             nodejs_24
             just
             git
