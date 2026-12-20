@@ -19,8 +19,19 @@ to the shaper, and the target learns a peer-reflexive return path. Chromium
 can redact that peer-reflexive remote IP. The initiating peer must report
 the full shaper address and both peers must report loopback socket binds.
 
-The sender feeds stamped I420 frames and WAV samples into one video generator
-and one AudioContext. Chromium chooses its own bitrate, frame rate and encoded
-dimensions. The receiver samples the displayed video on presentation, renders
-to a fixed 720p canvas and records Web Audio playout. The manifest includes
-the final decoded dimensions because the canvas alone cannot prove resolution.
+The [shared Chromium I/O module](../chromium/) moves injection and
+capture to separate workers. Both peers must be connected before playback.
+The permission tracks stop before negotiation. Chromium redacts codec
+implementation names without active capture, so the adapter briefly opens
+a local microphone for the final stats read after recording has ended.
+No permission track is sent.
+
+Chromium chooses its own bitrate, frame rate and dimensions. In
+`adapter.json`, `decoded_sizes` lists native width and height for each
+captured frame in order. Compare its length with `frames_decoded` to
+check for capture loss. The `trace` array samples both peers every 500 ms
+during playback and drain. It includes the selected pair's bandwidth
+estimate and RTT, the video encoder target and limitation durations, and
+per-track jitter buffer, drop and loss counters where exposed. WebRTC
+stats use seconds and bits per second. `elapsed_ms` is relative to the
+play request, and `bytesSent` is cumulative video payload.

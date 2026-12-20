@@ -16,6 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
 from threading import Thread
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from chromium import y4m
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -35,6 +38,13 @@ def main():
         raise RuntimeError("run the benchmark in a loopback-only namespace (see adapter README)")
     (chromium,) = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-*/chrome")
     version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
+    with wave.open(str(args.input_audio), "rb") as wav:
+        if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 48000):
+            raise ValueError("expected stamped mono 48 kHz PCM16")
+        pcm = wav.readframes(wav.getnframes())
+        if len(pcm) != wav.getnframes() * 2:
+            raise ValueError("short WAV")
+    sizes = []
     prefix = "/" + secrets.token_urlsafe() + "/"
     results = Queue()
 
@@ -54,13 +64,14 @@ def main():
 
         def do_GET(self):
             if self.path == prefix:
-                self.reply(
-                    b'<video autoplay></video><script type=module src="peer.js"></script>', "text/html"
-                )
-            elif self.path in (prefix + name for name in ("peer.js", "stats.mjs", "canvas.js", "audio.js")):
+                self.reply(b'<script type=module src="peer.js"></script>', "text/html")
+            elif self.path in (prefix + name for name in ("peer.js", "stats.mjs")):
                 self.reply(Path(__file__).with_name(self.path[len(prefix) :]).read_bytes(), "text/javascript")
-            elif self.path == prefix + "audio":
-                self.reply(args.input_audio.read_bytes())
+            elif self.path in (prefix + "media.mjs", prefix + "worker.mjs", prefix + "audio.mjs"):
+                path = Path(__file__).parent.parent / "chromium" / self.path[len(prefix) :]
+                self.reply(path.read_bytes(), "text/javascript")
+            elif self.path == prefix + "pcm":
+                self.reply(pcm)
             elif self.path == prefix + "video":
                 self.send_response(200)
                 self.send_header("Content-Length", str(args.input_video.stat().st_size))
@@ -76,8 +87,8 @@ def main():
                     return self.send_error(404)
                 name = self.path[len(prefix) :]
                 length = int(self.headers["Content-Length"])
-                # One canvas upload or the clip's PCM plus playout tail.
-                if not 0 <= length <= max(1280 * 720 * 4, args.input_audio.stat().st_size + 4 * 48000 * 2):
+                # One I420 frame or the clip's PCM plus playout tail.
+                if not 0 <= length <= max(4 + 1280 * 720 * 3 // 2, len(pcm) + 4 * 48000 * 2):
                     raise ValueError("oversized capture message")
                 data = self.rfile.read(length)
                 if name == "mode":
@@ -89,9 +100,7 @@ def main():
                         raise ValueError("invalid shaper")
                     return self.reply(match[1].encode())
                 if name == "frame":
-                    if len(data) != 1280 * 720 * 4:
-                        raise ValueError("short frame")
-                    converter.stdin.write(data)
+                    sizes.append(y4m.append(video, data))
                 elif name == "pcm":
                     with wave.open(str(args.output_audio), "wb") as out:
                         out.setparams((1, 2, 48000, 0, "NONE", ""))
@@ -99,6 +108,7 @@ def main():
                 elif name == "done":
                     results.put(json.loads(data))
                 elif name == "error":
+                    self.reply()
                     raise RuntimeError(data.decode())
                 else:
                     return self.send_error(404)
@@ -120,28 +130,8 @@ def main():
             f"--user-data-dir={profile}",
             url,
         ]
-        encode = [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgba",
-            "-s",
-            "1280x720",
-            "-r",
-            "30",
-            "-i",
-            "pipe:0",
-            "-pix_fmt",
-            "yuv420p",
-            "-f",
-            "yuv4mpegpipe",
-            args.output_video,
-        ]
         with (
-            subprocess.Popen(encode, stdin=subprocess.PIPE) as converter,
+            tempfile.TemporaryFile(dir=args.output_video.parent) as video,
             subprocess.Popen(command, stdout=sys.stderr) as browser,
         ):
             Thread(target=server.serve_forever, daemon=True).start()
@@ -154,10 +144,14 @@ def main():
                     raise result
             finally:
                 browser.terminate()
+                browser.wait()
                 server.shutdown()
-        if converter.returncode:
-            raise RuntimeError("failed to convert canvas")
+            if len(sizes) != len(result["timestamps"]["video_ms"]):
+                raise ValueError("capture frame count mismatch")
+            with args.output_video.open("wb") as output:
+                y4m.finish(video, sizes, output)
         manifest = result["manifest"]
+        manifest["decoded_sizes"] = sizes
         manifest["versions"] = {"chromium": version}
         args.manifest_out.write_text(json.dumps(manifest, indent=2))
         args.timestamps_out.write_text(json.dumps(result["timestamps"]))

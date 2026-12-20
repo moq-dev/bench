@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { observe } from './stats.mjs';
+import { observe, sample } from './stats.mjs';
 
 function peer(sending) {
 	const bytes = sending ? { bytesSent: 100 } : { bytesReceived: 80 };
@@ -57,3 +57,29 @@ for (const [row, change] of [
 		await assert.rejects(observe(sender, peer(false), 'sender', 5000, '127.0.0.1:3000'));
 	});
 }
+
+test('record the selected pair and separate video and audio jitter counters', async () => {
+	const sender = peer(true);
+	const receiver = peer(false);
+	sender.rows.get('transport').type = 'transport';
+	Object.assign(sender.rows.get('pair'), { availableOutgoingBitrate: 2300000, currentRoundTripTime: 0 });
+	Object.assign(sender.rows.get('video'), {
+		targetBitrate: 600000,
+		frameWidth: 320,
+		frameHeight: 180,
+		qualityLimitationReason: 'bandwidth',
+		qualityLimitationDurations: { bandwidth: 2 },
+	});
+	Object.assign(receiver.rows.get('video'), { framesDecoded: 55, framesDropped: 0, packetsLost: 1 });
+	receiver.rows.get('audio').jitterBufferDelay = 17;
+	const point = await sample(sender, receiver, 2000);
+	assert.equal(point.availableOutgoingBitrate, 2300000);
+	assert.equal(point.currentRoundTripTime, 0);
+	assert.equal(point.targetBitrate, 600000);
+	assert.deepEqual([point.frameWidth, point.frameHeight], [320, 180]);
+	assert.equal(point.qualityLimitationDurations[point.qualityLimitationReason], 2);
+	assert.equal(point.video.framesDecoded, 55);
+	assert.equal(point.video.framesDropped, 0);
+	assert.equal(point.video.packetsLost, 1);
+	assert.equal(point.audio.jitterBufferDelay, 17);
+});

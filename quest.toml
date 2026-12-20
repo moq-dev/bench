@@ -21,7 +21,11 @@ run = "python3 -m unittest -v grader.test_voice"
 
 [tests.webrtc-chrome-p2p]
 tier = "pr"
-run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs"
+run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs adapters/chromium/audio.test.mjs"
+
+[tests.chromium-y4m]
+tier = "pr"
+run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
 [tests.str0m]
 tier = "pr"

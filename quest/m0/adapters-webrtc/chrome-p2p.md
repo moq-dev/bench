@@ -1,4 +1,4 @@
-# [M] Chrome WebRTC P2P adapter
+# [L] Chrome WebRTC P2P adapter
 
 ## Goal
 
@@ -10,9 +10,15 @@ loopback, capturing black-box rendered video/audio and emitting a runtime
 
 ## Plan
 
-- The adapter now negotiates one H.264 + Opus stream, signals only the shaper candidate, captures canvas and Web Audio playout, and reports the selected ICE pair and RTP observations. Run the runner in the loopback-only namespace documented in the adapter README.
-- Resolve the Clean failure before counting impaired results. On Chromium 156.0.8078.4, libwebrtc reported bandwidth limitation and ended at 480×270. The receiver decoded 296 of 300 frames, but only 244 reached the canvas. Check presentation loss separately from encoder adaptation and investigate Web Audio latency against video playout. Preserve the stock controller, real presentation times and epoch gates.
-- Verify Clean and one impaired profile in both directions through the runner with all three seeds.
+- Use the shared Chromium workers for stamped track injection and processor capture. Keep both peers in the documented loopback-only namespace, using the stock controller, negotiated H.264 and Opus, and the shaper as the sole signaled route.
+- Resolve the Clean failure before counting impaired results. All three seeds on Chromium 156.0.8078.4 captured every decoded frame (296/300) with no shaper losses. The encoder still rose only from 320×180 to 480×270. Audio coverage and sync also missed the epoch gates.
+- Verify Clean and low-bw in both impaired directions through the runner with all three seeds.
+
+## Waiting
+
+- Maintainer: How should we investigate stock Chromium startup and playout after the Clean traces showed bandwidth limitation even on direct loopback?
+  - Trace libwebrtc adaptation and audio playout on the pinned build (Recommended) - isolate the encoder and audio clock behavior without changing controller settings or scoring
+  - Compare another Chromium build in a separate diagnostic - test for a version-specific regression before changing the pin
 
 ## Related
 

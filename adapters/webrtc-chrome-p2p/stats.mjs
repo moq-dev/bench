@@ -72,3 +72,38 @@ export async function observe(sender, receiver, mode, port, bound) {
 		received_bytes: rx.bytes,
 	};
 }
+
+// Sample both ends together, including startup before the first encoded frame.
+export async function sample(sender, receiver, elapsed_ms) {
+	const [tx, rx] = await Promise.all([sender.getStats(), receiver.getStats()]);
+	const rows = [...tx.values()];
+	const pair = tx.get(rows.find((r) => r.type === 'transport')?.selectedCandidatePairId);
+	const video = rows.find((r) => r.type === 'outbound-rtp' && r.kind === 'video');
+	const feedback = rows.find((r) => r.type === 'remote-inbound-rtp' && r.kind === 'video');
+	const result = {
+		elapsed_ms,
+		availableOutgoingBitrate: pair?.availableOutgoingBitrate,
+		currentRoundTripTime: pair?.currentRoundTripTime,
+		fractionLost: feedback?.fractionLost,
+		targetBitrate: video?.targetBitrate,
+		bytesSent: video?.bytesSent,
+		framesEncoded: video?.framesEncoded,
+		frameWidth: video?.frameWidth,
+		frameHeight: video?.frameHeight,
+		qualityLimitationReason: video?.qualityLimitationReason,
+		qualityLimitationDurations: video?.qualityLimitationDurations,
+	};
+	for (const row of rx.values()) {
+		if (row.type !== 'inbound-rtp') continue;
+		const { framesDecoded, framesDropped, jitterBufferDelay, jitterBufferEmittedCount, packetsLost } =
+			row;
+		result[row.kind] = {
+			framesDecoded,
+			framesDropped,
+			jitterBufferDelay,
+			jitterBufferEmittedCount,
+			packetsLost,
+		};
+	}
+	return result;
+}
