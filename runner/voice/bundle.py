@@ -82,7 +82,8 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) ->
             keys = set().union(*(value.keys() for value in values))
             for key in keys:
                 numbers = [value.get(key) for value in values]
-                if all(type(number) in (int, float) and math.isfinite(number) for number in numbers):
+                present = [number for number in numbers if number is not None]
+                if present and all(type(number) in (int, float) and math.isfinite(number) for number in present):
                     metrics[f"{section}.{key}"] = summarize(numbers)
         cells[str(cell.path)] = metrics
     return {"suite": "voice", "epoch": EPOCH, "schema_version": SCHEMA_VERSION,

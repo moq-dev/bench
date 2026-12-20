@@ -115,6 +115,11 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 merge_roles(work, report["target"])
                 metadata_path = work / "metadata.json"
                 metadata = json.loads(metadata_path.read_text())
+                for key in ("uplink_asset_id", "downlink_asset_id"):
+                    expected_asset = POLICY[key]
+                    if metadata.get(key) != expected_asset:
+                        raise ValueError(f"Voice metadata {key} does not match the epoch policy")
+                    metadata[key] = expected_asset
                 if policy["kind"] == "aec":
                     expected_aec = {key: AEC[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
                     if any(metadata.get(key) != value for key, value in expected_aec.items()):

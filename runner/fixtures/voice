@@ -85,7 +85,9 @@ def main():
                                                       "max_latency_ms": args.max_latency_ms,
                                                       "peer_history": peers,
                                                       "encoded_bytes": {"down": sent}}))
-            (args.output_dir / "agent.metadata.json").write_text(json.dumps({"uplink_asset_id": "fixture"}))
+            (args.output_dir / "agent.metadata.json").write_text(json.dumps({
+                "uplink_asset_id": "caller-turn-01", "downlink_asset_id": "downlink-reply-01"
+            }))
             return
         if rebind and tcp:
             with args.events_out.open("w") as events:
@@ -173,7 +175,8 @@ def main():
         ),
     }
     if args.scenario == "aec":
-        metadata.update(rir_asset_id="voice-epoch-1-rir", acoustic_delay_ms=80, enr_db=0)
+        metadata.update(rir_asset_id="rir-small-room", acoustic_delay_ms=80, enr_db=0)
+    metadata.update(uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")
     (args.output_dir / "caller.metadata.json").write_text(json.dumps(metadata))
     with args.events_out.open("a") as events:
         print(json.dumps({"event": "fixture-complete"}), file=events)

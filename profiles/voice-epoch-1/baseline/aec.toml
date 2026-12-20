@@ -1,7 +1,7 @@
 name = "aec"
 seed = 1
 shared = true
-rir_asset_id = "voice-epoch-1-rir"
+rir_asset_id = "rir-small-room"
 acoustic_delay_ms = 80
 enr_db = 0
 [up]

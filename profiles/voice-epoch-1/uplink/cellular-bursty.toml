@@ -13,10 +13,10 @@ queue = "500ms"
 count = 5
 window = "20ms"
 [[up.steps]]
-at = "10s"
+at = "2s"
 bits_per_second = 1000000
 [[up.steps]]
-at = "20s"
+at = "4s"
 bits_per_second = 2000000
 [down]
 delay = "20ms"
