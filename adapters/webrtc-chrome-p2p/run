@@ -149,9 +149,9 @@ def main():
             if len(sizes) != len(result["timestamps"]["video_ms"]):
                 raise ValueError("capture frame count mismatch")
             with args.output_video.open("wb") as output:
-                y4m.finish(video, sizes, output)
+                histogram = y4m.finish(video, sizes, output)
         manifest = result["manifest"]
-        manifest["decoded_sizes"] = sizes
+        manifest["decoded_sizes"] = histogram
         manifest["versions"] = {"chromium": version}
         args.manifest_out.write_text(json.dumps(manifest, indent=2))
         args.timestamps_out.write_text(json.dumps(result["timestamps"]))

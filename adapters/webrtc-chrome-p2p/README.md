@@ -27,8 +27,8 @@ a local microphone for the final stats read after recording has ended.
 No permission track is sent.
 
 Chromium chooses its own bitrate, frame rate and dimensions. In
-`adapter.json`, `decoded_sizes` lists native width and height for each
-captured frame in order. Compare its length with `frames_decoded` to
+`adapter.json`, `decoded_sizes` is the native width and height histogram
+returned by the shared Y4M writer. Compare its total with `frames_decoded` to
 check for capture loss. The `trace` array samples both peers every 500 ms
 during playback and drain. It includes the selected pair's bandwidth
 estimate and RTT, the video encoder target and limitation durations, and
