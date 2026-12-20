@@ -39,7 +39,6 @@ const bundle = await build({
 	write: false,
 	platform: "browser",
 });
-const header = "YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n";
 const writer = spawn("python3", [new URL("../chromium/y4m.py", import.meta.url).pathname, "--output", args["output-video"]], { stdio: ["pipe", "pipe", "inherit"] });
 const writerClosed = once(writer, "close");
 let writerOutput = "";
@@ -141,7 +140,8 @@ try {
 	});
 	const router = await worker.createRouter({
 		mediaCodecs: [
-			{ kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 1 },
+			// RFC 7587 maps Opus as opus/48000/2 even when the negotiated stream is mono.
+			{ kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
 			{
 				kind: "video",
 				mimeType: "video/H264",
@@ -178,7 +178,6 @@ try {
 		const capabilities = await page.evaluate((opts) => setup(opts), {
 			mode,
 			routerRtpCapabilities: router.rtpCapabilities,
-			header,
 		});
 		const { id, iceParameters, iceCandidates, dtlsParameters } = transport;
 		assert.equal(iceCandidates.length, 1);
@@ -227,6 +226,8 @@ try {
 	await Promise.all(consumers.map(({ consumer }) => consumer.resume()));
 	await Promise.all(Object.values(legs).map(({ page }) => page.evaluate(() => connected())));
 	const origin_ms = await sender.page.evaluate(() => play());
+	// Match str0m: cellular-deep queues 2 s, plus 1 s for transit and playout.
+	await new Promise((resolve) => setTimeout(resolve, 3000));
 	const { origin_ms: captured_origin, video_ms, audio } = await receiver.page.evaluate((origin) => finish(origin), origin_ms);
 	const decoded_sizes = await flush();
 	const samples = readFileSync(args["output-audio"] + ".pcm");
@@ -248,12 +249,10 @@ try {
 	const evidence = {};
 	for (const [mode, { page, transport }] of Object.entries(legs)) {
 		const [stats] = await transport.getStats();
-		const inspected = mode === "sender"
-			? await page.evaluate(async () => {
-				const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-				try { return await inspect(); } finally { stream.getTracks().forEach((track) => track.stop()); }
-			})
-			: await page.evaluate(() => inspect());
+		const inspected = await page.evaluate(async () => {
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			try { return await inspect(); } finally { stream.getTracks().forEach((track) => track.stop()); }
+		});
 		evidence[mode] = { ...inspected, tuple: stats.iceSelectedTuple };
 	}
 

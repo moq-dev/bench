@@ -16,8 +16,10 @@ quest gate nix develop --command unshare -Urn sh -ec '
 
 The npm install downloads the mediasoup worker for the host platform.
 The pinned Playwright browser comes from the flake. A fake microphone
-grants Chromium access to codec implementation stats. Only the stamped
-WAV and Y4M tracks are published.
+unlocks codec stats in each context after the three-second playout drain
+(two seconds of cellular-deep queue plus one second for transit and playout).
+Opus uses the RFC 7587 two-channel RTP mapping with stereo disabled.
+Only the stamped WAV and Y4M tracks are published.
 
 The [mediasoup demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js) supplies the webcam ladder and codec options.
 The sender offers 180p, 360p and 720p H.264 encodings. Chromium controls
@@ -29,8 +31,9 @@ return path from checks.
 
 The sender counter sums all outbound RTP payloads. For the receiver,
 mediasoup consumer traces count outgoing RTP payload before link loss.
-The receiver records displayed frames at compositor presentation times and
-passes native I420 payloads to the shared Python Y4M writer, which chooses
-the largest observed geometry and scales only smaller layers per plane. It
-also samples Web Audio at 48 kHz. No capture processing feeds back into the
-rate controller.
+The receiver records decoded frames as they arrive from
+`MediaStreamTrackProcessor` and passes native I420 payloads to the shared
+Python Y4M writer, which chooses the largest observed geometry and scales only
+smaller layers per plane. It captures decoded mono audio frames at 48 kHz and
+keeps an audio element playing so Chromium continues pulling the track. No
+capture processing feeds back into the rate controller.

@@ -23,14 +23,26 @@ export function observations(legs, mode, listen, counters) {
 			assert.equal(pair.remote, tuple.localAddress + ":" + tuple.localPort);
 		}
 		assert.equal(media.filter((s) => s.codec === "audio/opus").length, 1);
+		const opus = media.find((s) => s.codec === "audio/opus");
+		assert.equal(opus.clockRate, 48000, JSON.stringify(opus));
+		assert.equal(opus.channels, 2, JSON.stringify(opus));
+		assert(!/(^|;)\s*stereo=1(;|$)/i.test(opus.fmtp), JSON.stringify(opus));
 		assert.equal(media.filter((s) => s.codec === "video/h264").length, name === "sender" ? 3 : 1);
 		for (const stream of media) {
 			assert(["audio/opus", "video/h264"].includes(stream.codec));
+			assert.equal(stream.kind, stream.codec.split("/")[0]);
+			if (stream.kind === "video") {
+				assert.equal(stream.clockRate, 90000);
+				assert.equal(stream.channels, undefined);
+			}
 			// A negotiated RID can remain dormant for the whole impaired run.
 			if (name === "sender" && stream.kind === "video" && stream.frames === 0 && stream.bytes === 0)
 				continue;
 			assert(Number.isSafeInteger(stream.bytes) && stream.bytes > 0, JSON.stringify(stream));
-			if (stream.kind === "video") assert(stream.backend?.trim(), JSON.stringify(stream));
+			if (stream.kind === "video") {
+				assert(Number.isSafeInteger(stream.frames) && stream.frames > 0, JSON.stringify(stream));
+				assert(stream.backend?.trim(), JSON.stringify(stream));
+			}
 		}
 	}
 	const { sender, receiver } = legs;

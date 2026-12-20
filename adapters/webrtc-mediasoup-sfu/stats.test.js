@@ -7,9 +7,9 @@ function fixture(mode) {
 	const legs = {};
 	for (const name of ["sender", "receiver"]) {
 		const shaped = name === mode;
-		const media = [{ kind: "audio", codec: "audio/opus", bytes: 5 }];
+		const media = [{ kind: "audio", codec: "audio/opus", clockRate: 48000, channels: 2, bytes: 5 }];
 		for (const rid of name === "sender" ? ["a", "b", "c"] : ["d"]) {
-			media.push({ kind: "video", codec: "video/h264", rid, backend: "test", bytes: 10 });
+			media.push({ kind: "video", codec: "video/h264", rid, clockRate: 90000, frames: 1, backend: "test", bytes: 10 });
 		}
 		legs[name] = {
 			local: { address: "127.0.0.1", port: 1235, protocol: "udp" },
@@ -41,6 +41,12 @@ for (const mode of ["sender", "receiver"]) {
 			(leg) => leg.remote.port++,
 			(leg) => (leg.local.relatedAddress = "10.0.0.1"),
 			(leg) => leg.tuple.remotePort++,
+			(leg) => (leg.tuple.remoteIp = "10.0.0.1"),
+			(leg) => (leg.media[0].channels = 1),
+			(leg) => (leg.media[0].fmtp = "stereo=1"),
+			(leg) => (leg.media[0].clockRate = 8000),
+			(leg) => (leg.media[1].clockRate = 48000),
+			(leg) => (leg.media[1].frames = 0),
 			(leg) => (leg.local.protocol = "tcp"),
 			(leg) => leg.media.pop(),
 			(leg) => (leg.media[0].codec = "audio/pcmu"),
