@@ -42,7 +42,7 @@ class VoiceManifest:
 def _endpoint(value, *, allow_missing=False):
     if value is None and allow_missing:
         return None
-    if not isinstance(value, str) or not re.fullmatch(r"(?:127\.0\.0\.[12]|10\.231\.0\.[12]):[1-9][0-9]{0,4}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:127\.0\.0\.[12]|10\.231\.0\.[123]):[1-9][0-9]{0,4}", value):
         raise ValueError("voice media endpoint must be an isolated loopback or media-veth address")
     return value
 

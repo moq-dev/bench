@@ -37,13 +37,21 @@ def invoke_adapter(adapter: VoiceAdapter, cell: VoiceCell, seed: int, input_dir:
             host_log.parent.mkdir(parents=True, exist_ok=True)
             with host_log.open("x") as stream:
                 previous = None
+                saturated = False
                 while process.poll() is None:
                     current = sample()
-                    if previous is not None and current["time_ns"] <= previous:
+                    if previous is not None and current["time_ns"] <= previous[0]:
                         raise ValueError("host monitor clock regressed")
                     stream.write(json.dumps(current) + "\n")
                     stream.flush()
-                    previous = current["time_ns"]
+                    if previous is not None:
+                        idle = current["idle_s"] - previous[1]
+                        busy = current["cpu_s"] - previous[2]
+                        low = 100 * idle < 5 * (idle + busy)
+                        if low and saturated:
+                            raise ValueError("contended host: sustained CPU saturation")
+                        saturated = low
+                    previous = (current["time_ns"], current["idle_s"], current["cpu_s"])
                     try:
                         process.wait(timeout=1)
                     except subprocess.TimeoutExpired:
@@ -87,9 +95,9 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 backend_command = linux_netem_command(caller=f"caller-{seed}", agent=f"agent-{seed}",
                                                       veth_caller=f"veth-c-{seed}", veth_agent=f"veth-a-{seed}",
                                                       delay_ms=max(1, int(scenario_policy(cell.profile).get("rtt_ms", 20) / 2)),
-                                                      rotate_ip=False,
+                                                      rotate_ip=cell.profile == "nat-rebind",
                                                       rate_bps=tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("rate", {}).get("bits_per_second", 1000000),
-                                                      steps=tuple((float(step["at"].removesuffix("s")), int(step["bits_per_second"])) for step in tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("steps", [])),
+                                                      steps=tuple((float(step["at"].removesuffix("s")), int(step["bits_per_second"])) for step in tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("steps", []) if "bits_per_second" in step),
                                                       report=str(backend_report), profile=cell.profile, seed=seed,
                                                       direction=scenario_policy(cell.profile).get("direction", "up"))
                 boundary = ImpairmentBoundary.linux_netem(backend_command, f"10.231.0.2:9000", backend_report)

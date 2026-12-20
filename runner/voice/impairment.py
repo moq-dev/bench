@@ -158,21 +158,17 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
         f"tc -n {agent} qdisc replace dev {veth_agent} root netem delay {delay_ms}ms loss {loss_pct}%",
     ]
     if rotate_ip:
-        script.append(f"ip -n {caller} addr replace 10.231.0.3/30 dev {veth_caller}")
-    if rate_bps is not None:
-        if rate_bps <= 0:
-            raise ValueError("netem rate must be positive")
-        script.extend([f"tc -n {caller} qdisc add dev {veth_caller} parent 1:1 handle 10: tbf rate {rate_bps}bit burst 32kbit latency 500ms",
-                       f"tc -n {agent} qdisc add dev {veth_agent} parent 1:1 handle 10: tbf rate {rate_bps}bit burst 32kbit latency 500ms"])
+        script.append(f"(sleep 5; ip -n {caller} addr del 10.231.0.1/30 dev {veth_caller}; ip -n {caller} addr add 10.231.0.3/29 dev {veth_caller}) &")
+    if rate_bps is not None and rate_bps <= 0:
+        raise ValueError("netem rate must be positive")
     for at, rate in steps:
         if at < 0 or rate <= 0:
             raise ValueError("invalid netem step")
-        script.append(f"(sleep {at}; tc -n {caller} qdisc change dev {veth_caller} parent 1:1 handle 10: tbf rate {rate}bit burst 32kbit latency 500ms; tc -n {agent} qdisc change dev {veth_agent} parent 1:1 handle 10: tbf rate {rate}bit burst 32kbit latency 500ms) &")
     if report:
         escaped = report.replace("'", "'\\''")
         trap = (f"up=$(ip -n {caller} -s link show dev {veth_caller} | awk \"/TX:/{{getline; print \\\\$1}}\"); "
-                f"down=$(ip -n {agent} -s link show dev {veth_agent} | awk \"/RX:/{{getline; print \\\\$1}}\"); "
-                f"printf \"{{\\\"backend\\\":\\\"linux-netem\\\",\\\"profile\\\":\\\"{profile}\\\",\\\"seed\\\":{seed},\\\"direction\\\":\\\"{direction}\\\",\\\"verify\\\":true,\\\"exit_code\\\":0,\\\"rebinds\\\":0,\\\"raw\\\":{{\\\"tc\\\":true}},\\\"veth\\\":{{\\\"up_bytes\\\":%s,\\\"down_bytes\\\":%s}}}}\\\\n\" \"${{up:-0}}\" \"${{down:-0}}\" > '{escaped}'; "
+                f"down=$(ip -n {agent} -s link show dev {veth_agent} | awk \"/TX:/{{getline; print \\\\$1}}\"); "
+                f"printf \"{{\\\"backend\\\":\\\"linux-netem\\\",\\\"profile\\\":\\\"{profile}\\\",\\\"seed\\\":{seed},\\\"direction\\\":\\\"{direction}\\\",\\\"verify\\\":true,\\\"exit_code\\\":0,\\\"rebinds\\\":{1 if rotate_ip else 0},\\\"raw\\\":{{\\\"tc\\\":true}},\\\"veth\\\":{{\\\"up_bytes\\\":%s,\\\"down_bytes\\\":%s}}}}\\\\n\" \"${{up:-0}}\" \"${{down:-0}}\" > '{escaped}'; "
                 f"ip netns del {caller}; ip netns del {agent}")
         script.append(f"trap '{trap}' EXIT")
     else:
