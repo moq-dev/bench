@@ -24,7 +24,7 @@ Decided 2026-12-18 (maintainer, `/quest-import` on
 - ✅ Post-interrupt wire-byte measurement: record a monotonic-clock
   per-direction interface byte-counter time series (`wire_bytes_series.jsonl`)
   in the orchestrator over a dedicated media-only `veth` interface used by
-  every Voice transport with zero new upstream `moq-dev/moq` blocker), and let `grader/voice/` evaluate
+  every Voice transport with zero new upstream `moq-dev/moq` blocker, and let `grader/voice/` evaluate
   `post_interrupt_wire_bytes` at its offline-graded `barge_in_stop_ms`
   (rejected: upstream `moq-shaper` trace extension; drop wire bytes).
 - ✅ Extend `AGENTS.md` Anti-Tamper Rules 1, 2, 4, and 6 inside this quest

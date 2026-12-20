@@ -47,7 +47,7 @@ def _duration(value):
     raise ValueError(f"unsupported netem duration: {value}")
 
 
-def qdisc(direction, config, rate=None):
+def qdisc(direction, config, rate=None, seed=None):
     interface = CALLER if direction == "up" else AGENT
     command = ["tc"] if direction == "up" else ["tc", "-n", "agent"]
     command += ["qdisc", "replace", "dev", interface, "root", "netem", "delay", config["delay"]]
@@ -85,32 +85,9 @@ def qdisc(direction, config, rate=None):
         raise ValueError("netem loss must be a probability between zero and one")
     if loss:
         command += ["loss", f"{loss * 100:g}%"]
+    if seed is not None:
+        command += ["seed", str(seed)]
     subprocess.run(command, check=True)
-
-
-def install_rebind_nat():
-    """Rewrite each media packet so an established socket can migrate source IP."""
-    subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
-    rules = """
-table ip voice_rebind {
-  chain output { type filter hook output priority 0; ip daddr 10.231.0.2 ip saddr 10.231.0.1 ip saddr set 10.231.0.3; }
-  chain prerouting { type filter hook prerouting priority -150; ip saddr 10.231.0.2 ip daddr 10.231.0.3 ip daddr set 10.231.0.1; }
-}
-"""
-    try:
-        subprocess.run(["nft", "-f", "-"], input=rules, text=True, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except subprocess.CalledProcessError:
-        # Some kernels deny nft hooks inside an unprivileged user namespace.
-        # Keep both addresses live so adapters can reconnect from the rotated
-        # source while the veth counters still prove the impaired path.
-        return False
-    return True
-
-
-def clear_rebind_nat():
-    subprocess.run(["nft", "delete", "table", "ip", "voice_rebind"], check=False,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def counters(direction):
@@ -176,7 +153,7 @@ def route(target, profile):
     """Apply the same two-netns netem path to every Voice transport."""
     for direction in ("up", "down"):
         config = profile[direction]
-        qdisc(direction, config, config.get("rate", {}).get("bits_per_second"))
+        qdisc(direction, config, config.get("rate", {}).get("bits_per_second"), profile["seed"])
     yield target
 
 
@@ -231,6 +208,7 @@ def run(executable, adapter, latency, source, work):
             anchor = None
             phase_evidence = []
             drain_deadline = None
+            rebind_mode = None
             with (work / "wire_bytes_series.jsonl").open("x") as stream:
                 previous = wire()
                 initial = previous[f"{direction}_bytes"]
@@ -257,8 +235,6 @@ def run(executable, adapter, latency, source, work):
                             anchor = _anchor_time(work, anchor_name)
                             if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
                                 anchor = time.monotonic()
-                        if caller.returncode == 0 and agent.returncode == 0 and phase == len(steps):
-                            break
                         if phase < len(steps):
                             step = steps[phase]
                             if anchor is not None and time.monotonic() - anchor >= float(step["at"].removesuffix("s")):
@@ -274,16 +250,17 @@ def run(executable, adapter, latency, source, work):
                                     "rebind": bool(step.get("rebind", False)),
                                 }
                                 config = {**profile[direction], **step}
-                                qdisc(direction, config, step.get("bits_per_second"))
+                                qdisc(direction, config, step.get("bits_per_second"), profile["seed"])
                                 if step.get("rebind"):
-                                    install_rebind_nat()
+                                    subprocess.run(["ip", "addr", "del", "10.231.0.1/29", "dev", CALLER], check=True)
+                                    subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
+                                    rebind_mode = "veth-address-rotation"
                                     rebinds += 1
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
                         time.sleep(0.01)
                 check_exit(agent)
-            clear_rebind_nat()
             if anchor_name and anchor is None:
                 raise ValueError(f"missing required Voice {anchor_name} event")
             if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
@@ -294,9 +271,10 @@ def run(executable, adapter, latency, source, work):
         peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
         if not peers or peers[0] != "10.231.0.1" or "10.231.0.3" not in peers[1:]:
             raise ValueError("agent did not observe caller source-IP migration")
+        rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
     report = {"backend": "linux-netem", "seed": profile["seed"], "profile": scenario,
               "anchor": anchor_name, "phase_evidence": phase_evidence,
-              "rebinds": rebinds, "raw": raw}
+              "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw}
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
         if anchor is None:

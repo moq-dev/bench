@@ -4,7 +4,7 @@
 
 Implement both the stock **Chrome WebRTC P2P Default** and **Chrome WebRTC P2P
 Tuned** Voice AI adapters (`adapters/voice-webrtc-chrome/`) driving two
-headless Chromium `libwebrtc` peers (Opus audio) through `moq-shaper` over the
+headless Chromium `libwebrtc` peers (Opus audio) through `linux tc netem` over the
 orchestrator's dedicated two-netns media-only `veth`, requiring negotiated
 `audio/red` + Opus `useinbandfec=1` as the Tuned floor while enabling and
 logging Opus DRED and audio NACK whenever Chromium negotiates them in
@@ -31,7 +31,7 @@ Implementation steps:
     (`red`, `inband_fec`, `dred`, `audio_nack`) from live SDP + `getStats()` in
     `adapter.json`.
 - **Anti-bypass & scenarios:**
-  - Route ICE UDP deterministically through `moq-shaper` at the orchestrator's
+  - Route ICE UDP deterministically through `linux tc netem` at the orchestrator's
     `--impairment-endpoint` over the dedicated two-netns media-only `veth` by
     rewriting remote SDP host candidate address and port to
     `--impairment-endpoint` so `rebind = true` exercises real WebRTC
@@ -46,7 +46,7 @@ Implementation steps:
   - Populate `adapter.json` from live `RTCPeerConnection.getStats()` and
     negotiated SDP (selected candidate pair, Chromium version, Opus params,
     RED/FEC/DRED/NACK flags, `aec_mode`, bytes sent/received).
-  - Verify Clean baseline gate + impaired runs pass `moq-shaper` anti-bypass
+  - Verify Clean baseline gate + impaired runs pass `linux tc netem` anti-bypass
     verification.
 
 ## Hosts

@@ -19,7 +19,7 @@ Decided 2026-12-18 (maintainer, `/quest-import` on
 - ✅ Post-interrupt wire-byte measurement: reuse `orchestrator.md`'s dedicated
   `veth` monotonic-clock byte-counter time series (`wire_bytes_series.jsonl`)
   evaluated offline by `grader/voice/` at `barge_in_stop_ms` (zero new upstream
-  `moq-dev/moq` trace blocker; rejected: upstream `moq-shaper` trace extension;
+  `moq-dev/moq` trace blocker; rejected: upstream `linux tc netem` trace extension;
   drop wire bytes).
 
 Implementation steps:
