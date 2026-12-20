@@ -17,10 +17,6 @@ fallback disabled/voided, and emitting runtime-observed `adapter.json`.
 - Emit `adapter.json` from live session/catalog/feedback stats (actual `webtransport` session, negotiated H.264 + Opus renditions, `moq` git SHA, and layer diagnostic metrics for attribution).
 - Verify Clean baseline gate + sender/receiver impaired runs pass anti-bypass checks.
 
-## Waiting
-
-- moq-dev/moq: Forward a first-group skip a relay learns after its downstream join resolved ([moq-dev/moq#12640](https://github.com/moq-dev/moq/issues/12640)). Through `moq-relay` the viewer still trims the 80 ms Opus join warmup on every seed, leaving Clean audio coverage at 97.9–98.3%. Then bump the `moq` input and verify all three Clean seeds through the runner with automatic playout and both low-bandwidth directions.
-
 ## Related
 
 - [moq-dev/bench#4](https://github.com/moq-dev/bench/issues/4) - parent MoQ adapters issue
