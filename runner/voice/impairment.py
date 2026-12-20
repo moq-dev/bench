@@ -350,7 +350,11 @@ class ImpairmentBoundary:
             os.killpg(self.process.pid, 15)
         except ProcessLookupError:
             pass
-        self.process.wait()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(self.process.pid, 9)
+            self.process.wait()
         if self._counter_thread is not None:
             self._counter_thread.join(timeout=1)
         if self.process.stdout is not None:
