@@ -172,20 +172,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/moq-bench")
-    parser.add_argument("--voice", action="store_true", help="stamp the voice-epoch-1 corpus")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--voice", action="store_true", help="stamp the voice-epoch-1 corpus")
+    mode.add_argument("--duration", type=int, help="loop the unstamped clip to this many seconds")
     args = parser.parse_args()
     if args.voice:
         stamp_voice_from_cache(args.cache, args.output)
         return
-    with tempfile.TemporaryDirectory() as temp:
+    loop = []
+    length = []
+    if args.duration is not None:
+        if not 0 < args.duration * FPS <= 2**16:
+            parser.error("duration must fit positive playback and 16-bit frame IDs")
+        loop = ["-stream_loop", "-1"]
+        length = ["-frames:v", str(args.duration * FPS)]
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         raw = Path(temp) / "source.y4m"
         subprocess.run(
             [
                 "ffmpeg",
                 "-v",
                 "error",
+                *loop,
                 "-i",
                 fetch(args.cache, VIDEO),
+                *length,
                 "-vf",
                 "fps=30",
                 "-pix_fmt",

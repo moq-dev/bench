@@ -1,0 +1,15 @@
+name = "3g"
+seed = 1
+shared = true
+
+[up]
+delay = "75ms"
+loss = 0.005
+
+[up.rate]
+bits_per_second = 1500000
+burst = 1500
+queue = "100ms"
+
+[down]
+delay = "75ms"

@@ -1,0 +1,44 @@
+"""Reproduce epoch-1 Clean calibration independently of contender adapters."""
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+from grader import audio, video
+from grader.y4m import Video
+from .matrix import ROOT
+
+
+def main():
+    """Measure the pinned ten-second fixture with neutral codec settings."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        subprocess.run([ROOT / "grader/stamp", root], check=True)
+        source = Video(root / "video.y4m")
+        speech = audio.read_wav(root / "audio.wav")
+        for codec, rates in (("libopus", (32, 48, 64)), ("libx264", (1500, 2500, 4000))):
+            for rate in rates:
+                work = root / str(rate)
+                work.mkdir()
+                if codec == "libopus":
+                    name, encoded = "audio.wav", "stream.opus"
+                    options = ["-c:a", codec, "-b:a", f"{rate}k"]
+                else:
+                    name, encoded = "video.y4m", "stream.mp4"
+                    options = ["-c:v", codec, "-preset", "veryfast", "-tune", "zerolatency", "-b:v", f"{rate}k"]
+                subprocess.run(["ffmpeg", "-v", "error", "-i", root / name, *options, encoded], cwd=work, check=True)
+                subprocess.run(["ffmpeg", "-v", "error", "-i", encoded, name], cwd=work, check=True)
+                if codec == "libopus":
+                    pcm = audio.read_wav(work / name)
+                    score, _ = audio.measure(speech, pcm, np.arange(len(pcm)) / 48, work)
+                else:
+                    capture = Video(work / name)
+                    score, _, _ = video.measure(source, capture, np.arange(len(capture)) * 1000 / 30,
+                                                [None] * (len(speech) // audio.STEP), work)
+                print(codec, rate, score)
+
+
+if __name__ == "__main__":
+    main()

@@ -14,10 +14,6 @@ through `moq-shaper`, and emitting runtime-observed `adapter.json`.
 - Emit `adapter.json` from Chromium `getStats()` + mediasoup server stats/version (confirming `webrtc-udp`, H.264 + Opus, simulcast layers, selected candidate hitting `moq-shaper`).
 - Verify Clean baseline gate + sender/receiver impaired runs pass anti-bypass checks.
 
-## Required
-
-- [Dual 1:1 network impairment suite and anti-tamper orchestrator](/quest/m0/orchestrator.md) - runner interface, `moq-shaper` wiring, and `adapter.json` validator
-
 ## Related
 
 - [moq-dev/bench#5](https://github.com/moq-dev/bench/issues/5) - parent WebRTC adapters issue

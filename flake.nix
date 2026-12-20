@@ -64,12 +64,18 @@
             nodejs_24
             just
             git
-            (python3.withPackages (ps: [ ps.numpy ps.sherpa-onnx ]))
+            (python3.withPackages (ps: [
+              ps.numpy
+              ps.psutil
+              ps.sherpa-onnx
+              ps.tomli-w
+            ]))
             sherpa-onnx
             (callPackage ./grader/visqol.nix { })
             ffmpeg-full
             moq.packages.${system}.moq
             moq.packages.${system}.moq-relay
+            moq.packages.${system}.moq-shaper
           ];
         };
 

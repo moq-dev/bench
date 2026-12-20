@@ -117,7 +117,6 @@ Implementation steps:
 
 ## Required
 
-- [Dual 1:1 network impairment suite and anti-tamper orchestrator](/quest/m0/orchestrator.md) - shared runner lock, CPU/RSS contention monitor, `moq-shaper` harness, and all-or-nothing packager
 - [Voice AI barge-in speaker-silence and synthetic-RIR AEC graders](/quest/m2/voice-grader/barge-in-and-aec.md) - ships `grader/voice/` (via `uplink-and-tts.md`) and `grader/voice/rir.py` needed by `runner/voice/` and adapters without waiting on `corpus.md`'s manual R2 upload
 
 ## Related
