@@ -210,7 +210,7 @@ def run(executable, adapter, latency, source, work):
                             anchor = _anchor_time(work, anchor_name, time.monotonic())
                             if anchor is None and row[f"{direction}_bytes"] > initial:
                                 anchor = time.monotonic()
-                        if caller.returncode == agent.returncode == 0:
+                        if caller.returncode == 0 and (agent.returncode == 0 or dynamic_downlink):
                             break
                         if phase < len(steps):
                             step = steps[phase]
