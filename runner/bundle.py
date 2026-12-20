@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from statistics import median, quantiles
 
-from grader.report import serialize
+from grader.report import EPOCH, SCHEMA_VERSION, serialize
 from .matrix import POLICY, SEEDS, Cell, matrix
 
 TRANSPORT = ("profile.toml", "adapter.json", "shaper.report.json", "host.jsonl")
@@ -22,9 +22,9 @@ METRICS = {
 
 
 def metrics(report):
-    """Extract schema-v1 scores, preserving unavailable measurements."""
+    """Extract current-epoch scores, preserving unavailable measurements."""
     for field in ("schema_version", "epoch"):
-        if type(report.get(field)) is not int or report[field] != 1:
+        if type(report.get(field)) is not int or report[field] != (SCHEMA_VERSION if field == "schema_version" else EPOCH):
             raise ValueError(f"incompatible {field}")
     serialize(report["video"], report["audio"], report["av_sync"])
     result = {}
@@ -102,4 +102,4 @@ def index(root: Path, completed: dict[tuple[Cell, int], dict]):
             report = json.loads((path / "report.json").read_text())
             runs.append(metrics(report))
         cells[str(cell.path)] = {key: summarize([run[key] for run in runs]) for key in runs[0]}
-    return dict(epoch=1, schema_version=1, seeds=SEEDS, policy=POLICY, cells=cells)
+    return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY, cells=cells)
