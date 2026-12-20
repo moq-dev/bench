@@ -17,6 +17,10 @@ fallback disabled/voided, and emitting runtime-observed `adapter.json`.
 - Emit `adapter.json` from live session/catalog/feedback stats (actual `webtransport` session, negotiated H.264 + Opus renditions, `moq` git SHA, and layer diagnostic metrics for attribution).
 - Verify Clean baseline gate + sender/receiver impaired runs pass anti-bypass checks.
 
+## Waiting
+
+- moq-dev/moq: Resolve [the intermittent Clean audio coverage failure](https://github.com/moq-dev/moq/issues/12636), then verify all three seeds through the runner with automatic playout and both low-bandwidth directions.
+
 ## Related
 
 - [moq-dev/bench#4](https://github.com/moq-dev/bench/issues/4) - parent MoQ adapters issue

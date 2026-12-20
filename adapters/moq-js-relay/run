@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Run one pinned browser pair and an isolated relay for the matrix runner."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import wave
+from pathlib import Path
+from urllib.request import urlopen
+
+import psutil
+
+from evidence import downstream, upstream
+
+HERE = Path(__file__).resolve().parent
+HEADER = b"YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n"
+
+
+def prepare(work):
+    # Use MoQ's own workspace resolver, worklet bundler and locked Playwright.
+    source = Path(os.environ["BENCH_MOQ_JS_SOURCE"])
+    for name in ("js", "patches", "bench/browser"):
+        shutil.copytree(source / name, work / name)
+    for name in ("package.json", "bun.lock"):
+        shutil.copy(source / name, work)
+    for directory, _, _ in os.walk(work):
+        os.chmod(directory, 0o700)
+    (work / "js/libav/dist").symlink_to(os.environ["BENCH_MOQ_JS_LIBAV"])
+    entry = work / "bench/browser/page/media.ts"
+    entry.unlink()
+    shutil.copy(HERE / "page.js", entry)
+    for command in (["bun", "install", "--frozen-lockfile", "--ignore-scripts", "--filter", "@moq/bench-browser"],
+                    ["bun", "bench/browser/build.ts", "dist", f"pin={work}"]):
+        subprocess.run(command, cwd=work, stdout=sys.stderr, check=True)
+
+
+def bind(relay):
+    ports = {}
+    for line in relay.stdout:
+        print(line, file=sys.stderr, end="")
+        match = re.search(r'listening addr=(127\.0\.0\.1:\d+) kind="(http|quic)"', line)
+        if match:
+            ports[match[2]] = match[1]
+        if len(ports) == 2:
+            break
+    else:
+        raise RuntimeError("relay failed to bind")
+    # The internal HTTP listener does not log its ephemeral port.
+    metrics, = [f"{s.laddr.ip}:{s.laddr.port}" for s in psutil.Process(relay.pid).net_connections("tcp")
+                if s.status == "LISTEN" and f"{s.laddr.ip}:{s.laddr.port}" != ports["http"]]
+    with urlopen(f"http://{ports['http']}/certificate.sha256") as response:
+        pin = response.read().decode().strip()
+    if not re.fullmatch("[a-fA-F0-9]{64}", pin):
+        raise ValueError("invalid relay certificate hash")
+    return ports["quic"], pin, metrics
+
+
+def run(args, work, target, pin, metrics):
+    print(target, flush=True)
+    shaped = input()
+    if not re.fullmatch(r"127\.0\.0\.2:\d+", shaped) or not 0 < int(shaped.split(":")[1]) <= 65535:
+        raise ValueError("expected a bound shaper")
+    config = dict(vars(args), target=target, shaped=shaped, pin=pin, header=len(HEADER))
+    subprocess.run(["node", HERE / "driver.mjs", json.dumps(config)], cwd=work, check=True,
+                   stdout=sys.stderr)
+    result = json.loads((work / "result.json").read_text())
+    pcm = subprocess.check_output(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar",
+                                   str(result["sample_rate"]), "-ac", "1", "-i", work / "audio.raw",
+                                   "-ar", "48000", "-f", "s16le", "-"])
+    with wave.open(args.output_audio, "wb") as out:
+        out.setparams((1, 2, 48000, 0, "NONE", ""))
+        out.writeframes(pcm)
+    result["encoded_bytes"] = {"up": upstream(result["layers"])}
+    if args.mode == "receiver":
+        # Count relay egress before downstream loss, never decoder input or QUIC retransmits.
+        with urlopen(f"http://{metrics}/metrics") as response:
+            body = response.read().decode()
+        result["encoded_bytes"] = {"down": downstream(body)}
+    rev = os.environ["BENCH_MOQ_JS_REV"]
+    result["versions"].update({"moq": rev, "moq-relay": rev})
+    Path(args.manifest_out).write_text(json.dumps(result, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["sender", "receiver"], required=True)
+    parser.add_argument("--shaper-addr", choices=["-"], required=True)
+    for name in ("input-video", "input-audio", "output-video", "output-audio", "manifest-out", "timestamps-out"):
+        parser.add_argument("--" + name, required=True)
+    args = parser.parse_args()
+    with open(args.input_video, "rb") as video:
+        if video.readline(len(HEADER)) != HEADER:
+            raise ValueError("expected stamped 720p30 Y4M")
+    with wave.open(args.input_audio) as wav:
+        if wav.getparams()[:3] != (1, 2, 48000):
+            raise ValueError("expected mono 48 kHz PCM16")
+        args.samples = wav.getnframes()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        prepare(work)
+        addr = "127.0.0.1:0"
+        with subprocess.Popen([os.environ["BENCH_MOQ_JS_RELAY"], "--listen", addr, "--auth-public", "",
+                               "--listen-tls-generate", "127.0.0.1", "--web-http-listen", addr,
+                               "--internal-listen", addr], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True) as relay:
+            logs = None
+            try:
+                endpoints = bind(relay)
+                logs = threading.Thread(target=shutil.copyfileobj, args=(relay.stdout, sys.stderr))
+                logs.start()
+                run(args, work, *endpoints)
+            finally:
+                relay.terminate()
+                relay.wait()
+                if logs:
+                    logs.join()
+
+
+if __name__ == "__main__":
+    main()

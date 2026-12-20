@@ -47,6 +47,10 @@
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
+          BENCH_MOQ_JS_SOURCE = moq.outPath;
+          BENCH_MOQ_JS_REV = moq.rev or "unversioned";
+          BENCH_MOQ_JS_LIBAV = moq.packages.${system}.moq-libav;
+          BENCH_MOQ_JS_RELAY = "${moq.packages.${system}.moq-relay}/bin/moq-relay";
           GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
           shellHook = ''
             QUEST_DEV_SHELL=$PWD
