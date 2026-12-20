@@ -57,4 +57,3 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
-- [Voice AI barge-in speaker-silence and synthetic-RIR AEC graders](/quest/m2/voice-grader/barge-in-and-aec.md) - speaker-silence stop latency grader
