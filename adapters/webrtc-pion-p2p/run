@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec go run "$(dirname "$0")"/main.go "$@"
+cd "$(dirname "$0")"
+exec go run main.go "$@"
