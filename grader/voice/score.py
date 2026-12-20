@@ -597,11 +597,22 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 mask = np.asarray(talk_mask, dtype=bool)
                 if len(mask) != len(microphone) // audio.STEP:
                     raise ValueError("double-talk mask does not match microphone")
-                isolated = np.concatenate([microphone[index * audio.STEP : (index + 1) * audio.STEP] for index, active in enumerate(mask) if active])
-                double_talk_result = _hypothesis(_unstamp(isolated.astype(np.int16), corpus), None, cache)
+                unstamped = _unstamp(microphone.astype(np.int16), corpus)
+                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index, active in enumerate(mask) if active])
+                double_talk_result = _hypothesis(isolated, None, cache)
+                coverage = 100 * sum(np.sqrt(np.mean(microphone[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index, active in enumerate(mask) if active) / max(sum(mask), 1)
             else:
                 double_talk_result = {"text": "", "tokens": []}
+                coverage = None
             reference_text, entities, _ = _entities(uplink_asset)
+            if talk_mask is not None and isinstance(uplink_asset.get("word_timestamps_ms"), list):
+                active_times = [index * 10 for index, active in enumerate(mask) if active]
+                if active_times:
+                    lo, hi = min(active_times), max(active_times) + 10
+                    words = normalize(reference_text)
+                    stamps = uplink_asset["word_timestamps_ms"]
+                    reference_text = " ".join(word for word, stamp in zip(words, stamps) if lo <= float(stamp) < hi)
+                    entities = [entity for entity in entities if not isinstance(entity, dict) or lo <= float(entity.get("start_ms", lo)) < hi]
             aec = score_aec(
                 far_end,
                 microphone,
@@ -612,7 +623,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 reference_text=reference_text,
                 hypothesis=double_talk_result.get("text", ""),
                 entity_accuracy_pct=_entity_accuracy(entities, double_talk_result.get("text", "")),
-                speech_coverage_pct=100.0 if talk_mask is not None else None,
+                speech_coverage_pct=coverage,
                 far_end_tokens=None,
             )
             report["aec"] = aec
