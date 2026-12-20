@@ -17,10 +17,6 @@ fallback disabled/voided, and emitting runtime-observed `adapter.json`.
 - Emit `adapter.json` from live session/catalog/feedback stats (actual `webtransport` session, negotiated H.264 + Opus renditions, `moq` git SHA, and layer diagnostic metrics for attribution).
 - Verify Clean baseline gate + sender/receiver impaired runs pass anti-bypass checks.
 
-## Required
-
-- [Dual 1:1 network impairment suite and anti-tamper orchestrator](/quest/m0/orchestrator.md) - runner interface, `moq-shaper` wiring, and `adapter.json` validator
-
 ## Related
 
 - [moq-dev/bench#4](https://github.com/moq-dev/bench/issues/4) - parent MoQ adapters issue
