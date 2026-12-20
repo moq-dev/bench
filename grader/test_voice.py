@@ -1,15 +1,103 @@
-"""Offline checks for the immutable Voice AI corpus fixture."""
+"""Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
-import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
+from .voice.report import EPOCH, SCHEMA_VERSION, validate
+from .voice.score import score_downlink, score_uplink
+
+
+def fixture(length=96_000):
+    speech = np.random.default_rng(7).normal(0, 2500, length).astype("<i2")
+    pilot = np.random.default_rng(1).choice([-400, 400], (length + 7) // 8).repeat(8)[:length]
+    return (speech + pilot).astype("<i2")
+
+
+class VoiceGolden(unittest.TestCase):
+    def test_clean_prompt_and_schema(self):
+        reference = fixture()
+        corpus = {"transcript": "August fifteenth eighteen eighty two", "entities": ["August fifteenth", "eighteen eighty two"]}
+        result, _ = score_uplink(reference, reference, corpus, hypothesis={"text": corpus["transcript"]})
+        self.assertEqual(result["wer"], 0)
+        self.assertEqual(result["entity_accuracy_pct"], 100)
+        self.assertEqual(result["speech_coverage_pct"], 100)
+        report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
+        validate(report)
+
+    def test_blackout_loses_coverage_and_entity(self):
+        reference = fixture()
+        captured = reference.copy()
+        captured[24_000:48_000] = 0
+        corpus = {"transcript": "percy van would not come back in six weeks", "entities": ["six weeks"]}
+        result, _ = score_uplink(reference, captured, corpus, hypothesis={"text": "percy van would not come back"})
+        self.assertLess(result["speech_coverage_pct"], 100)
+        self.assertLess(result["entity_accuracy_pct"], 100)
+
+    def test_tts_stall_counts_underrun(self):
+        reference = fixture(48_000)
+        captured = reference.copy()
+        captured[19_200:28_800] = 0
+        with tempfile.TemporaryDirectory() as directory:
+            result, _ = score_downlink(reference, captured, 70 + np.arange(len(captured)) / 48, Path(directory))
+        self.assertGreaterEqual(result["underruns"], 1)
+        self.assertGreater(result["silence_pct"], 0)
+
+    def test_rebind_dropout_counts_lost_word(self):
+        reference = fixture()
+        captured = reference.copy()
+        captured[30_000:45_000] = 0
+        corpus = {
+            "transcript": "alpha bravo charlie delta",
+            "entities": [],
+            "word_timestamps_ms": [250, 750, 1250, 1750],
+        }
+        result, _ = score_uplink(
+            reference,
+            captured,
+            corpus,
+            hypothesis={"text": "alpha charlie delta", "tokens": ["▁alpha", "▁charlie", "▁delta"], "timestamps": [0.2, 1.2, 1.7]},
+            metadata={"ip_rebind_ms": 750, "rebind_window_ms": 500},
+        )
+        self.assertGreaterEqual(result["rebind_words_lost"], 1)
+        self.assertGreater(result["rebind_wer"], 0)
+
+    def test_arbitrary_prompt_length_and_clean_pause(self):
+        reference = fixture(111_853)
+        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis="hello")
+        self.assertEqual(result["wer"], 0)
+        speech = np.random.default_rng(9).normal(0, 2500, 96_000).astype(np.int16)
+        speech[24_000:36_000] = 0
+        stamped = (speech + np.random.default_rng(1).choice([-400, 400], 12_000).repeat(8)).astype(np.int16)
+        result, _ = score_uplink(stamped, stamped, {"transcript": "hello"}, hypothesis="hello")
+        self.assertEqual(result["underruns"], 0)
+        self.assertEqual(result["silence_pct"], 0)
+
+    def test_rebind_bpe_tokens_are_words(self):
+        reference = fixture()
+        result, _ = score_uplink(
+            reference,
+            reference,
+            {"transcript": "alpha bravo", "word_timestamps_ms": [250, 750]},
+            hypothesis={"text": "alpha bravo", "tokens": ["▁alpha", "▁bra", "vo"], "timestamps": [0.2, 0.7, 0.71]},
+            metadata={"ip_rebind_ms": 750, "rebind_window_ms": 500},
+        )
+        self.assertEqual(result["rebind_words_lost"], 0)
+        self.assertEqual(result["rebind_wer"], 0)
+
+    def test_bad_timestamps_fail_loud(self):
+        reference = fixture(9_600)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "timestamps.json"
+            path.write_text('{"origin_ms": 0, "audio": [{"sample": 1, "capture_ms": 0}]}')
+            with self.assertRaises(ValueError):
+                score_uplink(reference, reference, {"transcript": "hello"}, timestamps=path, hypothesis="hello")
 
 
 class VoiceCorpus(unittest.TestCase):
@@ -30,9 +118,12 @@ class VoiceCorpus(unittest.TestCase):
         for asset_id, url, digest in VOICE_ASSETS:
             role = "rir" if asset_id.startswith("rir-") else ("barge_in" if asset_id.startswith("barge-in") else ("downlink_reply" if asset_id.startswith("downlink") else "caller_prompt"))
             path = self.root / f"{asset_id}.wav"
-            write_wav(path, np.arange(32, dtype="<i2"))
+            write_wav(path, np.resize(np.arange(4800, dtype="<i2"), 4800))
             self.files[asset_id] = path
-            self.manifest["assets"].append({"id": asset_id, "url": url, "sha256": digest, "path": f"{asset_id}.wav", "role": role, "sample_rate_hz": 48000, "channels": 1, "sample_format": "pcm_s16le"})
+            asset = {"id": asset_id, "url": url, "sha256": digest, "path": f"{asset_id}.wav", "role": role, "sample_rate_hz": 48000, "channels": 1, "sample_format": "pcm_s16le"}
+            if role == "caller_prompt":
+                asset.update({"transcript": "hello", "entities": ["hello"], "speech_windows_ms": [[0, 100]]})
+            self.manifest["assets"].append(asset)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -45,7 +136,11 @@ class VoiceCorpus(unittest.TestCase):
         self.assertEqual((first / "corpus.json").read_bytes(), (second / "corpus.json").read_bytes())
         for asset_id, _, _ in VOICE_ASSETS:
             self.assertEqual((first / f"{asset_id}.wav").read_bytes(), (second / f"{asset_id}.wav").read_bytes())
-        self.assertEqual(json.loads((first / "corpus.json").read_text())["schema_version"], 1)
+        stamped = json.loads((first / "corpus.json").read_text())
+        self.assertEqual(stamped["schema_version"], 1)
+        self.assertEqual(stamped["pilot_amplitude"], 400)
+        self.assertEqual(stamped["pilot_seed"], 1)
+        self.assertNotIn("stamped_path", stamped["assets"][0])
         self.assertEqual(abs(read_wav(first / "caller-turn-01.wav")[0]), 400)
         self.assertEqual(read_wav(first / "rir-small-room.wav")[0], 0)
 
@@ -60,6 +155,22 @@ class VoiceCorpus(unittest.TestCase):
         (cache / digest).write_bytes(b"wrong")
         with self.assertRaises(ValueError):
             fetch(cache, ("https://invalid.example/asset", digest))
+
+    def test_stamped_fixture_grades_end_to_end(self):
+        first = self.root / "fixture"
+        stamp_voice(self.manifest, self.files, first)
+        capture = self.root / "capture"
+        capture.mkdir()
+        write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
+        (capture / "metadata.json").write_text('{"uplink_asset_id": "caller-turn-01"}')
+        with patch("grader.voice.score.transcribe", return_value={"text": "hello", "tokens": [], "timestamps": []}):
+            from .voice.score import grade
+
+            output = self.root / "nested" / "result"
+            grade(first, capture, output)
+        self.assertTrue((output / "report.json").is_file())
+        self.assertTrue((output / "comparison.mp4").is_file())
+        self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
 
 
 if __name__ == "__main__":
