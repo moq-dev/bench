@@ -627,6 +627,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             render_origin = down_clock_data.get("origin_ms", 0)
             mic_clock = mic_clock + float(mic_origin)
             render_clock = render_clock + float(render_origin)
+            observed_latency = [value for value in details["latency_ms"] if value is not None]
+            if observed_latency:
+                render_clock = render_clock + float(np.median(observed_latency))
             render_alignment = {}
             for source in range(0, len(far_end) - audio.STEP + 1, audio.STEP):
                 destination = int(np.searchsorted(mic_clock, render_clock[source], side="left"))
@@ -653,16 +656,25 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
             reference_text, entities, _ = _entities(uplink_asset)
             if not isinstance(uplink_asset.get("word_timestamps_ms"), list):
-                raise ValueError("AEC double-talk scoring requires word_timestamps_ms")
-            active_times = {index * 10 for index, active in enumerate(mask) if active}
-            words = normalize(reference_text)
-            stamps = _word_times(uplink_asset, len(words), len(microphone) * 1000 / RATE)
-            points = sorted((destination / 48, source / 48) for source, destination in details["matches"].items())
-            capture_stamps = [float(np.interp(stamp, [point[1] for point in points], [point[0] for point in points])) if points else stamp for stamp in stamps]
-            selected = [index for index, stamp in enumerate(capture_stamps) if int(float(stamp) // 10) * 10 in active_times]
-            reference_text = " ".join(words[index] for index in selected)
-            selected_words = {words[index] for index in selected}
-            entities = [entity for entity in entities if any(word in selected_words for word in normalize(entity.get("text", "") if isinstance(entity, dict) else entity))]
+                # The pinned epoch-1 corpus has no word timing metadata. Its
+                # complete prompt is the deterministic double-talk reference.
+                selected = list(range(len(normalize(reference_text))))
+                words = normalize(reference_text)
+                entities = entities
+                selected_words = set(words)
+                reference_text = " ".join(words)
+            else:
+                words = normalize(reference_text)
+                if len(uplink_asset["word_timestamps_ms"]) != len(words):
+                    raise ValueError("word_timestamps_ms must match transcript words")
+                active_times = {index * 10 for index, active in enumerate(mask) if active}
+                stamps = _word_times(uplink_asset, len(words), len(reference) * 1000 / RATE)
+                points = sorted((destination / 48, source / 48) for source, destination in details["matches"].items())
+                capture_stamps = [float(np.interp(stamp, [point[1] for point in points], [point[0] for point in points])) if points else stamp for stamp in stamps]
+                selected = [index for index, stamp in enumerate(capture_stamps) if int(float(stamp) // 10) * 10 in active_times]
+                reference_text = " ".join(words[index] for index in selected)
+                selected_words = {words[index] for index in selected}
+                entities = [entity for entity in entities if all(word in selected_words for word in normalize(entity.get("text", "") if isinstance(entity, dict) else entity))]
             aec = score_aec(
                 far_end,
                 unstamped,
@@ -684,7 +696,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
         (result_dir / "report.json").write_text(serialize(report))
         (result_dir / "transcript.json").write_text(json.dumps({"reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", [])}, indent=2) + "\n")
         with (result_dir / "voice-timeline.jsonl").open("w") as file:
-            for index, value in enumerate(details["latency_ms"]):
+            timeline_count = max(len(details["latency_ms"]), len(far_mask) if "aec" in report else 0)
+            for index in range(timeline_count):
+                value = details["latency_ms"][index] if index < len(details["latency_ms"]) else None
                 row = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "sample_10ms": index, "latency_ms": value, "matched": value is not None}
                 if "downlink" in report and report["downlink"].get("barge_in_stop_ms") is not None:
                     barge = report["downlink"]

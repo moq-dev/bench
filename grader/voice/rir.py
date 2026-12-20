@@ -127,9 +127,6 @@ def score_aec(
     microphone = np.asarray(microphone, dtype=np.float64)
     if far_end.ndim != 1 or microphone.ndim != 1 or not len(far_end) or not len(microphone):
         raise ValueError("AEC signals must be non-empty mono audio")
-    count = min(len(far_end), len(microphone)) // STEP
-    if count == 0:
-        raise ValueError("AEC signals are shorter than one scoring window")
     if alignment:
         # Put the rendered reference on the microphone clock before applying
         # the room response. This is the same capture alignment used by the
@@ -141,6 +138,9 @@ def score_aec(
             if length > 0:
                 aligned[destination : destination + length] = far_end[source : source + length]
         far_end = aligned
+    count = min(len(far_end), len(microphone)) // STEP
+    if count == 0:
+        raise ValueError("AEC signals are shorter than one scoring window")
     echo = convolve_rir(far_end, rir, delay_ms)
     if near_end is not None:
         near = np.asarray(near_end, dtype=np.float64)
