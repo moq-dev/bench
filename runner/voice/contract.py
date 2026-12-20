@@ -47,7 +47,8 @@ def _endpoint(value, *, allow_missing=False):
     return value
 
 
-def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency_ms: int) -> VoiceManifest:
+def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency_ms: int,
+                   expected_remote: str | None = None, expected_interface: str | None = None) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
@@ -91,11 +92,15 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     hop = data.get("hop", data.get("ice_pair"))
     if not isinstance(hop, dict) or _endpoint(hop.get("remote")) is None:
         raise ValueError("missing runtime media hop")
+    if expected_remote is not None and hop["remote"] != expected_remote:
+        raise ValueError("runtime media hop does not match the impairment endpoint")
     _endpoint(hop.get("local"), allow_missing=expected.transport in ("webtransport", "websocket"))
     if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
         raise ValueError("Voice adapter fallback or renegotiation invalidates the run")
     interface = data.get("media_interface")
     if not isinstance(interface, str) or not interface.startswith("veth-"):
         raise ValueError("Voice media must bind the dedicated veth interface")
+    if expected_interface is not None and interface != expected_interface:
+        raise ValueError("runtime media interface does not match the dedicated media leg")
     return VoiceManifest(expected.name, mode, expected.transport, expected.codec, sample_rate, channels,
                          observed_latency, {k: int(v) for k, v in encoded.items()}, versions, hop, data)

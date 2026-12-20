@@ -117,9 +117,9 @@ class VoiceRunner(unittest.TestCase):
             command = linux_netem_command(
                 caller="fixture-c", agent="fixture-a", veth_caller="fixture-vc",
                 veth_agent="fixture-va", delay_ms=1, report=str(report),
-                profile="fixture-tcp", seed=1, transport="tcp", exercise=True,
-                payload_bytes=1200, payload_count=4,
-                fixture=fixture,
+                profile="fixture-tcp", seed=1, transport="tcp",
+                caller_command=(fixture, "--scenario", "fixture", "--max-latency-ms", "0", "--input-dir", "/tmp", "--output-dir", "/tmp", "--impairment-endpoint", "10.231.0.2:9000", "--manifest-out", "/tmp/fixture-manifest.json", "--events-out", "/tmp/fixture-events.jsonl", "--fixture-transport", "tcp", "--count", "4", "--payload-bytes", "1200"),
+                agent_command=("python3", "-c", "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('10.231.0.2',9000)); s.listen(1); c,_=s.accept(); [c.sendall(c.recv(1200)) for _ in range(4)]"),
             )
             run_linux_netem(command, report, timeout=20)
             data = json.loads(report.read_text())
@@ -135,8 +135,9 @@ class VoiceRunner(unittest.TestCase):
             command = linux_netem_command(
                 caller="fixture-c3", agent="fixture-a3", veth_caller="fixture-vc3",
                 veth_agent="fixture-va3", delay_ms=1, report=str(report),
-                profile="fixture-udp", seed=1, transport="udp", exercise=True,
-                payload_bytes=1200, payload_count=4, fixture=fixture,
+                profile="fixture-udp", seed=1, transport="udp",
+                caller_command=(fixture, "--scenario", "fixture", "--max-latency-ms", "0", "--input-dir", "/tmp", "--output-dir", "/tmp", "--impairment-endpoint", "10.231.0.2:9000", "--manifest-out", "/tmp/fixture-manifest.json", "--events-out", "/tmp/fixture-events.jsonl", "--fixture-transport", "udp", "--count", "4", "--payload-bytes", "1200"),
+                agent_command=("python3", "-c", "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('10.231.0.2',9000)); [(lambda x,a:s.sendto(x,a))(*s.recvfrom(65535)) for _ in range(4)]"),
             )
             run_linux_netem(command, report, timeout=20)
             data = json.loads(report.read_text())
@@ -150,7 +151,7 @@ class VoiceRunner(unittest.TestCase):
             command = linux_netem_command(
                 caller="fixture-c2", agent="fixture-a2", veth_caller="fixture-vc2",
                 veth_agent="fixture-va2", delay_ms=1, report=str(report),
-                profile="fixture-rebind", seed=1, transport="tcp", exercise=True,
+                profile="fixture-rebind", seed=1, transport="tcp",
                 rotate_ip=True, rebind_at_s=2,
             )
             with self.assertRaises(subprocess.CalledProcessError):
@@ -164,8 +165,10 @@ class VoiceRunner(unittest.TestCase):
             command = linux_netem_command(
                 caller="fixture-c5", agent="fixture-a5", veth_caller="fixture-vc5",
                 veth_agent="fixture-va5", delay_ms=1, report=str(report),
-                profile="fixture-rebind", seed=1, transport="udp", exercise=True,
-                rotate_ip=True, rebind_at_s=1, fixture=fixture,
+                profile="fixture-rebind", seed=1, transport="udp",
+                rotate_ip=True, rebind_at_s=1,
+                caller_command=(fixture, "--scenario", "fixture", "--max-latency-ms", "0", "--input-dir", "/tmp", "--output-dir", "/tmp", "--impairment-endpoint", "10.231.0.2:9000", "--manifest-out", "/tmp/fixture-manifest.json", "--events-out", "/tmp/fixture-events.jsonl", "--fixture-transport", "udp", "--count", "4", "--payload-bytes", "1200"),
+                agent_command=("python3", "-c", "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('10.231.0.2',9000)); [(lambda x,a:s.sendto(x,a))(*s.recvfrom(65535)) for _ in range(4)]"),
             )
             run_linux_netem(command, report, timeout=20)
             data = json.loads(report.read_text())

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
+import shlex
 import subprocess
 import threading
 import time
@@ -150,9 +152,9 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
                         rate_bps: int | None = None, steps: tuple[tuple[float, int], ...] = (),
                         report: str | None = None, profile: str = "unknown", seed: int = 0,
                         direction: str = "up", transport: str = "tcp",
-                        exercise: bool = False, payload_bytes: int = 1200,
-                        payload_count: int = 4, rebind_at_s: float = 5.0,
-                        fixture: str | None = None, counter_file: str | None = None) -> list[str]:
+                        rebind_at_s: float = 5.0,
+                        counter_file: str | None = None,
+                        caller_command: tuple[str, ...] = (), agent_command: tuple[str, ...] = ()) -> list[str]:
     """Build an unprivileged two-netns media-only veth command."""
     if not all(isinstance(value, str) and value and "/" not in value for value in (caller, agent, veth_caller, veth_agent)):
         raise ValueError("invalid namespace or veth name")
@@ -160,12 +162,8 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
         raise ValueError("invalid netem impairment")
     if transport not in ("tcp", "udp"):
         raise ValueError("Linux netem supports TCP and UDP fixtures")
-    if type(payload_bytes) is not int or payload_bytes <= 0 or type(payload_count) is not int or payload_count <= 0:
-        raise ValueError("invalid fixture payload")
     if type(rebind_at_s) not in (int, float) or rebind_at_s < 0:
         raise ValueError("invalid rebind phase")
-    if fixture is not None and (not isinstance(fixture, str) or not fixture or "/" not in fixture):
-        raise ValueError("fixture must be an executable path")
     if counter_file is not None and (not isinstance(counter_file, str) or not counter_file.startswith("/")):
         raise ValueError("counter_file must be an absolute path")
     # The outer user namespace owns both network namespaces. No host network,
@@ -180,9 +178,13 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
         f"ip -n {agent} addr add 10.231.0.2/30 dev {veth_agent}",
         f"ip -n {caller} link set lo up", f"ip -n {agent} link set lo up",
         f"ip -n {caller} link set {veth_caller} up", f"ip -n {agent} link set {veth_agent} up",
-        f"tc -n {caller} qdisc replace dev {veth_caller} root netem delay {delay_ms}ms loss {loss_pct}%{rate_suffix}",
-        f"tc -n {agent} qdisc replace dev {veth_agent} root netem delay {delay_ms}ms loss {loss_pct}%{rate_suffix}",
     ]
+    if direction == "up":
+        script.append(f"tc -n {caller} qdisc replace dev {veth_caller} root netem delay {delay_ms}ms loss {loss_pct}%{rate_suffix}")
+    elif direction == "down":
+        script.append(f"tc -n {agent} qdisc replace dev {veth_agent} root netem delay {delay_ms}ms loss {loss_pct}%{rate_suffix}")
+    else:
+        raise ValueError("netem direction must be up or down")
     phase = f"{caller}.rebind"
     if rotate_ip:
         # The marker is written only after both kernel operations succeed. The
@@ -195,8 +197,7 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
         if at < 0 or rate <= 0:
             raise ValueError("invalid netem step")
         script.append(
-            f"(sleep {at}; tc -n {caller} qdisc change dev {veth_caller} root netem delay {delay_ms}ms loss {loss_pct}% rate {rate}bit; "
-            f"tc -n {agent} qdisc change dev {veth_agent} root netem delay {delay_ms}ms loss {loss_pct}% rate {rate}bit; echo 1 >> {phase_steps}) & true"
+            f"(sleep {at}; tc -n {caller if direction == 'up' else agent} qdisc change dev {veth_caller if direction == 'up' else veth_agent} root netem delay {delay_ms}ms loss {loss_pct}% rate {rate}bit; echo 1 >> {phase_steps}) & true"
         )
     if counter_file:
         escaped_counter = counter_file.replace("'", "'\\''")
@@ -207,39 +208,13 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
         )
         script.append(f"while ! test -s '{escaped_counter}'; do sleep 0.01; done")
     script.append("printf 'netem: ready\\n'")
-    if exercise:
-        # These fixtures are test-only. They deliberately use the same socket
-        # boundary as adapters and never enter the scored matrix.
-        if fixture:
-            server = ("import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
-                      f"s.bind(('10.231.0.2',9000)); "
-                      f"[(lambda x,a:s.sendto(x,a))(*s.recvfrom(65535)) for _ in range({payload_count})]") if transport == "udp" else (
-                      "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); "
-                      "s.bind(('10.231.0.2',9000)); s.listen(1); c,_=s.accept(); "
-                      f"[c.sendall(c.recv({payload_bytes})) for _ in range({payload_count})]")
-            client = (f"{fixture} --scenario fixture --max-latency-ms 0 --input-dir /tmp "
-                      f"--output-dir /tmp --impairment-endpoint 10.231.0.2:9000 "
-                      f"--manifest-out /tmp/fixture-manifest.json --events-out /tmp/fixture-events.jsonl "
-                      f"--fixture-transport {transport} --count {payload_count} --payload-bytes {payload_bytes}")
-        elif transport == "udp":
-            server = ("import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
-                      f"s.bind(('10.231.0.2',9000)); "
-                      f"[(lambda x,a:s.sendto(x,a))(*s.recvfrom(65535)) for _ in range({payload_count})]")
-            client = ("import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); "
-                      "s.bind(('10.231.0.1',0)); s.settimeout(10); "
-                      f"[s.sendto(b'x'*{payload_bytes},('10.231.0.2',9000)) for _ in range({payload_count})]; "
-                      f"[s.recvfrom(65535) for _ in range({payload_count})]")
-        else:
-            server = ("import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); "
-                      "s.bind(('10.231.0.2',9000)); s.listen(1); c,_=s.accept(); "
-                      f"[c.sendall(c.recv({payload_bytes})) for _ in range({payload_count})]")
-            client = ("import socket; s=socket.socket(); s.settimeout(10); s.connect(('10.231.0.2',9000)); "
-                      f"[s.sendall(b'x'*{payload_bytes}) or s.recv({payload_bytes}) for _ in range({payload_count})]")
+    if caller_command or agent_command:
+        if not caller_command or not agent_command:
+            raise ValueError("caller and agent commands must be supplied together")
         script.extend([
-            f"ip netns exec {agent} python3 -c \"{server}\" & server_pid=$!",
-            (f"ip netns exec {caller} sh -c \"{client}\"" if fixture else
-             f"ip netns exec {caller} python3 -c \"{client}\""),
-            "wait $server_pid",
+            f"ip netns exec {agent} {shlex.join(agent_command)} & agent_pid=$!",
+            f"ip netns exec {caller} {shlex.join(caller_command)}",
+            "wait $agent_pid",
         ])
         if rotate_ip:
             script.append(f"if [ {rebind_at_s} -le 1 ]; then wait $rebind_pid; fi")
@@ -249,8 +224,8 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
         # direction. qdisc stats are captured alongside it for auditability.
         trap = (f"status=$?; up=$(ip -n {caller} -s link show dev {veth_caller} | awk \"/TX:/{{getline; print \\$1}}\"); "
                 f"down=$(ip -n {agent} -s link show dev {veth_agent} | awk \"/TX:/{{getline; print \\$1}}\"); "
-                f"tc_up=$(tc -n {caller} -s qdisc show dev {veth_caller} | awk \"/Sent/{{print \\$4; exit}}\"); "
-                f"tc_down=$(tc -n {agent} -s qdisc show dev {veth_agent} | awk \"/Sent/{{print \\$4; exit}}\"); "
+                f"tc_up=$(tc -n {caller} -s qdisc show dev {veth_caller} | awk \"/Sent/{{print \\$2; exit}}\"); "
+                f"tc_down=$(tc -n {agent} -s qdisc show dev {veth_agent} | awk \"/Sent/{{print \\$2; exit}}\"); "
                 f"rebinds=0; verify=true; if {str(rotate_ip).lower()} && test -s {phase}; then rebinds=1; elif {str(rotate_ip).lower()}; then verify=false; status=1; fi; "
                 f"if [ $(test -f {phase_steps} && wc -l < {phase_steps} || echo 0) -ne {len(steps)} ]; then verify=false; status=1; fi; "
                 f"if [ $status -eq 143 ] || [ $status -eq 130 ]; then status=0; fi; "
@@ -261,7 +236,7 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
         script.append(f"trap '{trap}' EXIT")
     else:
         script.append(f"trap 'ip netns del {caller}; ip netns del {agent}' EXIT")
-    if not exercise:
+    if not (caller_command or agent_command):
         script.append("sleep infinity")
     script.insert(0, "mount --make-rprivate /; mkdir -p /run/netns; mount -t tmpfs tmpfs /run/netns")
     return ["unshare", "-Urmn", "--map-root-user", "sh", "-c", "; ".join(script)]
@@ -345,9 +320,12 @@ class ImpairmentBoundary:
                 raise ValueError("moq-shaper did not emit report counters")
         return boundary
 
-    def close(self) -> None:
+    def close(self, *, require_report: bool = False) -> None:
         try:
-            os.killpg(self.process.pid, 2)
+            # TERM lets the netem shell run its EXIT trap and persist the
+            # kernel counters. SIGKILL would discard the report on setup
+            # failures and leak the two named namespaces.
+            os.killpg(self.process.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
         try:
@@ -359,10 +337,12 @@ class ImpairmentBoundary:
             self._counter_thread.join(timeout=1)
         if self.process.stdout is not None:
             self.process.stdout.close()
-        if self.process.returncode not in (0, -2, -15, -9):
+        if self.process.returncode not in (0, -signal.SIGINT, -signal.SIGTERM, -signal.SIGKILL):
             raise subprocess.CalledProcessError(self.process.returncode, self.process.args)
-        if not self.report.is_file():
+        if require_report and not self.report.is_file():
             raise ValueError("impairment boundary did not emit a report")
+        if not self.report.is_file():
+            return
         # moq-shaper's raw report intentionally contains only counters. Add the
         # common backend verdict without discarding those counters.
         report = json.loads(self.report.read_text())

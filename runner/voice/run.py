@@ -17,15 +17,16 @@ from grader.voice.score import grade
 from ..host import exclusive, sample
 from .bundle import REQUIRED, clean, fingerprint, index
 from .contract import VoiceAdapter, verify_adapter
-from .impairment import ImpairmentBoundary, WireBytesSampler, linux_netem_command, verify_impairment
+from .impairment import (ImpairmentBoundary, WireBytesSampler, linux_netem_command,
+                         verify_impairment, write_impairment_report)
 from .matrix import VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, scenario_policy, voice_matrix
 
 
 def invoke_adapter(adapter: VoiceAdapter, cell: VoiceCell, seed: int, input_dir: Path, output_dir: Path,
                    impairment_endpoint: str, manifest: Path, events: Path, max_latency_ms: int,
-                   host_log: Path) -> None:
+                   host_log: Path, executable: Path | None = None) -> None:
     """Invoke one adapter through the uniform Voice CLI contract."""
-    executable = Path(__file__).resolve().parents[2] / "adapters" / adapter.name / "run"
+    executable = executable or (Path(__file__).resolve().parents[2] / "adapters" / adapter.name / "run")
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise FileNotFoundError(executable)
     command = [str(executable), "--scenario", cell.profile, "--max-latency-ms", str(max_latency_ms),
@@ -66,7 +67,7 @@ def invoke_adapter(adapter: VoiceAdapter, cell: VoiceCell, seed: int, input_dir:
 
 
 def run_voice(output: Path, *, adapter: str | None = None, profile: str | None = None,
-              max_latency_ms: int = 750) -> None:
+              max_latency_ms: int = 750, adapter_executable: Path | None = None) -> None:
     """Run clean plus selected Voice profiles and atomically publish a full matrix."""
     if output.exists():
         raise FileExistsError(output)
@@ -95,13 +96,30 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 counter_file = stage / f"counter-{cell.adapter}-{cell.profile}-{seed}.txt"
                 profile_data = tomllib.loads(cell.profile_text(seed))
                 policy_direction = scenario_policy(cell.profile).get("direction", "up")
-                if transport in ("quic", "webrtc-udp"):
+                boundary_manages_adapter = adapter_executable is not None
+                if transport in ("quic", "webrtc-udp") and not boundary_manages_adapter:
                     # UDP rows are shaped by the pinned userspace backend. The
                     # adapter connects only to the announced 127.0.0.2 socket.
                     boundary = ImpairmentBoundary.moq_shaper(
                         evidence / "profile.toml", "127.0.0.1:9000", backend_report,
                         counter_file=counter_file)
                 else:
+                    caller_command = ()
+                    agent_command = ()
+                    if boundary_manages_adapter:
+                        caller_command = (
+                            str(adapter_executable), "--scenario", cell.profile,
+                            "--max-latency-ms", str(cell_latency_ms), "--input-dir", str(input_dir),
+                            "--output-dir", str(work), "--impairment-endpoint", "10.231.0.2:9000",
+                            "--manifest-out", str(evidence / "adapter.json"),
+                            "--events-out", str(work / "events.jsonl"),
+                        )
+                        if transport in ("quic", "webrtc-udp"):
+                            # The injected caller is deliberately a test-only
+                            # executable. Production UDP rows stay on shaper.
+                            agent_command = ("python3", "-c", "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('10.231.0.2',9000)); [(lambda x,a:s.sendto(x,a))(*s.recvfrom(65535)) for _ in range(4)]")
+                        else:
+                            agent_command = ("python3", "-c", "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('10.231.0.2',9000)); s.listen(1); c,_=s.accept(); [c.sendall(c.recv(1200)) for _ in range(4)]")
                     backend_command = linux_netem_command(
                         caller=f"caller-{seed}", agent=f"agent-{seed}",
                         veth_caller=f"veth-c-{seed}", veth_agent=f"veth-a-{seed}",
@@ -112,33 +130,53 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                                    for step in profile_data.get(policy_direction, {}).get("steps", [])
                                    if "bits_per_second" in step),
                         report=str(backend_report), profile=cell.profile, seed=seed,
-                        direction=policy_direction, counter_file=str(counter_file))
+                        direction=policy_direction, counter_file=str(counter_file),
+                        caller_command=caller_command, agent_command=agent_command)
                     boundary = ImpairmentBoundary.linux_netem(backend_command, "10.231.0.2:9000", backend_report)
                 stop_sampling = Event()
-                sampler = WireBytesSampler(
-                    f"veth-c-{seed}" if transport not in ("quic", "webrtc-udp") else "veth-shaper",
-                    read_counter=lambda _: tuple(int(value) for value in counter_file.read_text().split()),
-                )
                 sampling_errors = []
-                def sample_wire_bytes():
-                    try:
-                        sampler.record(stop_sampling.is_set)
-                    except BaseException as error:
-                        sampling_errors.append(error)
-                sampling = threading.Thread(target=sample_wire_bytes, daemon=True)
-                sampling.start()
+                sampling = None
+                failure = None
                 try:
-                    invoke_adapter(row, cell, seed, input_dir, work, boundary.endpoint, evidence / "adapter.json", work / "events.jsonl", cell_latency_ms, work / "host.jsonl")
+                    sampler = WireBytesSampler(
+                        f"veth-c-{seed}" if transport not in ("quic", "webrtc-udp") else "veth-shaper",
+                        work / "wire_bytes_series.jsonl",
+                        read_counter=lambda _: tuple(int(value) for value in counter_file.read_text().split()),
+                    )
+                    def sample_wire_bytes():
+                        try:
+                            sampler.record(stop_sampling.is_set)
+                        except BaseException as error:
+                            sampling_errors.append(error)
+                    sampling = threading.Thread(target=sample_wire_bytes, daemon=True)
+                    sampling.start()
+                    if not boundary_manages_adapter:
+                        invoke_adapter(row, cell, seed, input_dir, work, boundary.endpoint, evidence / "adapter.json", work / "events.jsonl", cell_latency_ms, work / "host.jsonl", adapter_executable)
+                    else:
+                        boundary.process.wait()
+                except BaseException as error:
+                    failure = error
+                    raise
                 finally:
                     stop_sampling.set()
-                    sampling.join()
-                    boundary.close()
+                    if sampling is not None:
+                        sampling.join()
+                    try:
+                        boundary.close(require_report=True)
+                    except BaseException:
+                        if failure is None:
+                            raise
                     if sampling_errors:
                         raise sampling_errors[0]
                 if not backend_report.is_file():
                     raise ValueError("orchestrator impairment backend omitted its report")
                 (work / "impairment.report.json").write_bytes(backend_report.read_bytes())
-                verify_adapter(evidence / "adapter.json", row, mode=cell.mode, max_latency_ms=cell_latency_ms)
+                verify_adapter(
+                    evidence / "adapter.json", row, mode=cell.mode,
+                    max_latency_ms=cell_latency_ms,
+                    expected_remote=boundary.endpoint,
+                    expected_interface=(f"veth-c-{seed}" if boundary_manages_adapter or transport not in ("quic", "webrtc-udp") else "veth-shaper"),
+                )
                 metadata_path = work / "metadata.json"
                 if not metadata_path.is_file():
                     raise ValueError("Voice adapter must emit metadata.json with corpus asset IDs")
@@ -150,8 +188,13 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     raise ValueError("adapter did not emit impairment.report.json")
                 manifest = json.loads((evidence / "adapter.json").read_text())
                 direction = scenario_policy(cell.profile).get("direction", "up")
-                verify_impairment(report_path, direction=direction, encoded_bytes=manifest["encoded_bytes"][direction],
-                                  profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind")
+                verified = verify_impairment(report_path, direction=direction,
+                                             encoded_bytes=manifest["encoded_bytes"][direction],
+                                             profile=cell.profile, seed=seed,
+                                             require_rebind=cell.profile == "nat-rebind")
+                # Publish the common, validated report while retaining the raw
+                # backend counters under its `raw` member.
+                write_impairment_report(report_path, verified)
                 destination = bundle / cell.path / str(seed)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 grade(input_dir, work, destination)
