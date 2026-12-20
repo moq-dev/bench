@@ -22,11 +22,13 @@ The same x264 encoder consumes the live GCC estimate minus the audio budget
 for every frame. The manifest includes the final encoder setting, GCC
 statistics, TWCC report count and received RTP payload bytes.
 
-The receiver reassembles H.264 with Pion SampleBuilder. Opus has no NACK.
-It gets one TWCC interval (100 ms) of jitter buffering and one 20 ms PCM
-buffer ahead of the 48 kHz playback clock. At each deadline, libopus
-decodes that slot or conceals the loss. Late packets cannot delay later
-slots. Only a device underrun starts another timestamp block. Video follows
-the audio clock using the elapsed RTP time from the first video packet. The display
-holds the last picture across gaps. Each decoded frame records the actual
-presentation time, including decoder delays.
+The receiver plays Opus on arrival. It serializes bursts at 48 kHz and
+logs a new timestamp block when the audio device runs dry. Missing audio
+leaves a gap. A deep queue can leave a backlog even after the link recovers.
+
+Video uses Pion's H.264 depacketizer. The RTP marker closes a picture
+without waiting for the next frame. Sequence gaps allow one NACK interval
+plus the longest epoch round trip for repair. Early pictures wait for the
+corresponding playback time on the audio device, using elapsed RTP time
+from the first packet of each track. A late picture displays immediately
+after decoding. The display holds its last picture across gaps.

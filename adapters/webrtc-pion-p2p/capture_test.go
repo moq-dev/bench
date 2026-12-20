@@ -5,66 +5,78 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/pion/rtp"
 )
 
-func TestOpusGapDoesNotDelayPlayout(t *testing.T) {
+func TestOpusPlayout(t *testing.T) {
 	r := run{origin: time.Unix(0, 0)}
 	defer r.c.close()
 	if err := r.c.open(2500); err != nil {
 		t.Fatal(err)
 	}
-	out, err := os.CreateTemp(t.TempDir(), "pcm")
+	out, err := os.CreateTemp(t.TempDir(), "audio.wav")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	r.audio.output = out
-	var packets [][]byte
-	for i := 0; i < 6; i++ {
-		pcm := bytes.Repeat([]byte{0, byte(3*i + 1)}, samples)
-		packet, err := r.c.encodeAudio(pcm, i)
-		if err != nil {
-			t.Fatal(err)
-		}
-		packets = append(packets, packet)
+	r.audio.output, r.audio.count = out, 6
+	if _, err = out.Write(wavHeader(6 * samples * 2)); err != nil {
+		t.Fatal(err)
 	}
-	sink := speaker{slots: make([][]byte, len(packets))}
+	data, err := r.c.encodeAudio(make([]byte, samples*2), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sink speaker
 	first := ^uint32(0) - samples
-	for _, i := range []int{0, 3, 2, 2, 5} {
-		if err := sink.push(first+uint32(i*samples), packets[i], r.origin); err != nil {
+	// Lose slot 1 and replay a duplicate and stale packet. A long queue then
+	// releases slots 3-5 together. All three must be audible, in order.
+	for _, p := range []struct{ slot, ms int }{{0, 0}, {2, 40}, {2, 41}, {1, 42}, {3, 560}, {4, 561}, {5, 562}} {
+		packet := &rtp.Packet{Header: rtp.Header{Timestamp: first + uint32(p.slot*samples)}, Payload: data}
+		if err := sink.play(&r, packet, func() time.Time { return r.origin.Add(time.Duration(p.ms) * time.Millisecond) }); err != nil {
 			t.Fatal(err)
 		}
+		if p.slot == 2 && !sink.videoAt(3600).Equal(r.origin.Add(40*time.Millisecond)) {
+			t.Fatal("loss shifted video")
+		}
 	}
-	// Slot 1 is missing. Slot 4 arrives after its deadline, before the
-	// receiver has processed the timer. Both should use native PLC.
-	if err := sink.push(first+4*samples, packets[4], sink.deadline(4).Add(time.Nanosecond)); err != nil {
+	if err := sink.finish(out); err != nil {
 		t.Fatal(err)
 	}
-	base := sink.base
-	var reference codecs
-	defer reference.close()
-	if err := reference.open(2500); err != nil {
-		t.Fatal(err)
+	wav, err := os.ReadFile(out.Name())
+	if err != nil || len(wav) != 44+5*samples*2 || !bytes.Equal(wav[:44], wavHeader(5*samples*2)) {
+		t.Fatalf("incorrect capture length: %d %v", len(wav), err)
 	}
-	pcm := make([]byte, samples*2)
-	var want []byte
-	for i, packet := range packets {
-		if i == 1 || i == 4 {
-			packet = nil
-		}
-		if err := reference.decodeAudio(packet, pcm); err != nil {
-			t.Fatal(err)
-		}
-		want = append(want, pcm...)
-		if err := sink.present(&r, pcm, func() time.Time { return sink.deadline(i) }); err != nil {
-			t.Fatal(err)
-		}
-		if !sink.deadline(i + 1).Equal(base.Add(time.Duration(i) * audioPeriod)) {
-			t.Fatalf("playout drift after slot %d", i)
-		}
+	b := r.times.Audio
+	if len(b) != 3 || b[0] != (block{0, 0}) || b[1] != (block{samples, 40}) || b[2] != (block{2 * samples, 560}) || r.ms(sink.end) != 620 || r.ms(sink.videoAt(9000)) != 600 {
+		t.Fatalf("unexpected playout %v, end %v", b, sink.end)
 	}
-	got, err := os.ReadFile(out.Name())
-	if err != nil || !bytes.Equal(got, want) || len(r.times.Audio) != 1 {
-		t.Fatalf("expected continuous playback with concealment only in slots 1 and 4: %v, %v", err, r.times.Audio)
+}
+
+func TestMarkerAndNACK(t *testing.T) {
+	var v pictures
+	var sink speaker
+	now := time.Unix(0, 0)
+	push := func(seq uint16, marker bool, data ...byte) {
+		v.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: seq, Marker: marker}, Payload: data}, now)
+	}
+	push(65535, false, 0x7c, 0x85, 1)
+	push(1, true, 0x7c, 0x45, 3)
+	if data, lost, wait, err := v.pop(now, &sink); err != nil || lost || data != nil || wait == nil {
+		t.Fatal("did not wait for missing fragment")
+	}
+	push(0, false, 0x7c, 0x05, 2)
+	push(0, false, 0x7c, 0x05, 2)
+	data, lost, wait, err := v.pop(now, &sink)
+	if err != nil || lost || wait != nil || !bytes.Equal(data, []byte{0, 0, 0, 1, 0x65, 1, 2, 3}) {
+		t.Fatalf("expected immediate complete IDR, got %x %v", data, err)
+	}
+	push(3, true, 0x61, 4)
+	if _, lost, _, _ := v.pop(now.Add(reorder), &sink); !lost {
+		t.Fatal("expired gap did not request repair")
+	}
+	if data, _, _, _ := v.pop(now.Add(reorder), &sink); !bytes.Equal(data, []byte{0, 0, 0, 1, 0x61, 4}) {
+		t.Fatal("did not resume after loss")
 	}
 }
