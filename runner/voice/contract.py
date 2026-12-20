@@ -17,7 +17,7 @@ class VoiceAdapter:
     """A supported audio-only adapter row."""
 
     name: str
-    transport: Literal["websocket", "webtransport", "webrtc-udp"]
+    transport: Literal["websocket", "webtransport", "webrtc-udp", "quic"]
     codec: Literal["ws-opus", "ws-pcm16"]
     topology: Literal["direct", "relay", "p2p"] = "direct"
 
@@ -60,9 +60,9 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
         if data.get(key) != value:
             raise ValueError(f"expected runtime {key}={value}")
     codec = _CODEC[expected.codec]
-    if data.get("negotiated_codec", data.get("codec")) != expected.codec:
+    if data.get("negotiated_codec") != expected.codec:
         raise ValueError("codec was not negotiated at runtime")
-    if expected.codec == "ws-opus" and data.get("audio_codec", codec) != codec:
+    if data.get("audio_codec") != codec:
         raise ValueError("unexpected negotiated Opus codec")
     sample_rate = data.get("sample_rate_hz")
     channels = data.get("channels")
@@ -76,6 +76,15 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     encoded = data.get("encoded_bytes")
     if not isinstance(encoded, dict) or any(type(encoded.get(direction)) is not int or encoded[direction] <= 0 for direction in ("up", "down")):
         raise ValueError("runtime encoded byte counters are required in both directions")
+    bitrate = data.get("bitrate_bps")
+    if type(bitrate) is not int or bitrate <= 0:
+        raise ValueError("runtime negotiated bitrate is required")
+    if expected.transport == "webrtc-udp":
+        sdp = data.get("sdp_features")
+        if not isinstance(sdp, dict) or any(type(sdp.get(key)) is not bool for key in ("red", "inband_fec", "dred", "audio_nack")):
+            raise ValueError("runtime WebRTC SDP features are required")
+    if "aec_mode" not in data or not isinstance(data["aec_mode"], str) or not data["aec_mode"]:
+        raise ValueError("runtime AEC mode is required")
     versions = data.get("versions")
     if not isinstance(versions, dict) or not versions or any(not isinstance(v, str) or not _PIN.fullmatch(v) for v in versions.values()):
         raise ValueError("runtime component pins are required")

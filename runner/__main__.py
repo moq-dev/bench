@@ -76,10 +76,12 @@ def main():
     parser.add_argument("--scenario", choices=sum(GROUPS.values(), ()), help="also runs Clean, omits index.json")
     parser.add_argument("--voice-adapter", choices=("ws-opus", "ws-pcm16"))
     parser.add_argument("--voice-profile")
+    parser.add_argument("--max-latency-ms", type=int, default=750)
     args = parser.parse_args()
     if args.voice:
         from .voice.run import run_voice
-        run_voice(args.output.resolve(), adapter=args.voice_adapter, profile=args.voice_profile)
+        run_voice(args.output.resolve(), adapter=args.voice_adapter, profile=args.voice_profile,
+                  max_latency_ms=args.max_latency_ms)
         return
     run(args.output.resolve(), args.adapter, args.scenario)
 

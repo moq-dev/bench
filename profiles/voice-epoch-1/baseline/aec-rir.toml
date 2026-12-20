@@ -1,12 +1,6 @@
 name = "aec-rir"
 seed = 1
 shared = true
-[voice]
-epoch = 1
-codec = "ws-opus"
-aec = "synthetic-rir"
-render_tap = true
-acoustic_delay_ms = 20
 [up]
 delay = "1ms"
 [down]

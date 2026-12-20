@@ -1,11 +1,6 @@
 name = "blackout-1500-end"
 seed = 1
 shared = true
-[voice]
-epoch = 1
-codec = "ws-opus"
-blackout_ms = 1500
-placement = "end"
 [up]
 delay = "30ms"
 [up.rate]
@@ -16,7 +11,7 @@ queue = "500ms"
 at = "10s"
 bits_per_second = 1
 [[up.steps]]
-at = "13s"
+at = "11.5s"
 bits_per_second = 384000
 [down]
 delay = "30ms"

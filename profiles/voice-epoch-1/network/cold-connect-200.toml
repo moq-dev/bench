@@ -1,11 +1,6 @@
 name = "cold-connect-200"
 seed = 1
 shared = true
-[voice]
-epoch = 1
-codec = "ws-opus"
-cold_connect = true
-rtt_ms = 200
 [up]
 delay = "100ms"
 [down]

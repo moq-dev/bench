@@ -9,10 +9,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 VOICE_EPOCH = 1
 VOICE_SCHEMA_VERSION = 2
-VOICE_SEEDS = (1, 2, 3)
+POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
+VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_ADAPTERS = {
-    "ws-opus": ("websocket", "opus", "direct"),
-    "ws-pcm16": ("websocket", "pcm16", "direct"),
+    "ws-opus": ("websocket", "ws-opus", "direct"),
+    "ws-pcm16": ("websocket", "ws-pcm16", "direct"),
+    "moq-native-direct": ("quic", "ws-opus", "direct"),
+    "moq-native-relay": ("quic", "ws-opus", "relay"),
+    "moq-js-direct": ("webtransport", "ws-opus", "direct-browser-server"),
+    "moq-js-relay": ("webtransport", "ws-opus", "relay"),
+    "webrtc-chrome-p2p": ("webrtc-udp", "ws-opus", "p2p"),
+    "webrtc-pion-p2p": ("webrtc-udp", "ws-opus", "p2p"),
+    "webrtc-str0m-p2p": ("webrtc-udp", "ws-opus", "p2p"),
+    "webrtc-livekit-sfu": ("webrtc-udp", "ws-opus", "sfu"),
+    "webrtc-mediasoup-sfu": ("webrtc-udp", "ws-opus", "sfu"),
 }
 
 
@@ -34,8 +44,6 @@ class VoiceCell:
         if seed not in VOICE_SEEDS:
             raise ValueError("unsupported Voice deterministic seed")
         path = ROOT / "profiles" / "voice-epoch-1" / _profile_path(self.profile)
-        data = tomllib.loads(path.read_text())
-        data["seed"] = seed
         # Keep TOML serialization dependency-free and preserve the profile as an
         # immutable input. The runner's shaper accepts the original syntax.
         lines = path.read_text().splitlines()
@@ -49,7 +57,7 @@ class VoiceCell:
 
 
 def _profile_path(name: str) -> Path:
-    candidates = [Path("clean.toml"), Path("uplink") / f"{name}.toml", Path("downlink") / f"{name}.toml",
+    candidates = ([Path("clean.toml")] if name == "clean" else []) + [Path("uplink") / f"{name}.toml", Path("downlink") / f"{name}.toml",
                   Path("network") / f"{name}.toml", Path("baseline") / f"{name}.toml"]
     for candidate in candidates:
         if (ROOT / "profiles" / "voice-epoch-1" / candidate).is_file():
@@ -58,8 +66,15 @@ def _profile_path(name: str) -> Path:
 
 
 def voice_profiles() -> tuple[str, ...]:
-    root = ROOT / "profiles" / "voice-epoch-1"
-    return tuple(sorted(path.stem for path in root.rglob("*.toml") if path.name != "policy.toml"))
+    return tuple(sorted(POLICY["scenarios"]))
+
+
+def scenario_policy(name: str) -> dict:
+    """Return the epoch-locked metadata for a Voice scenario."""
+    try:
+        return dict(POLICY["scenarios"][name])
+    except KeyError as error:
+        raise ValueError(f"unknown Voice scenario {name}") from error
 
 
 def voice_matrix():

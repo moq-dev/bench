@@ -11,15 +11,16 @@ import tempfile
 from pathlib import Path
 
 from grader.voice.score import grade
-from ..host import exclusive, monitor
+from ..host import exclusive, sample
 from .bundle import REQUIRED, clean, fingerprint, index
 from .contract import VoiceAdapter, verify_adapter
-from .impairment import verify_impairment
-from .matrix import VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, voice_matrix
+from .impairment import ImpairmentBoundary, linux_netem_command, verify_impairment
+from .matrix import VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, scenario_policy, voice_matrix
 
 
 def invoke_adapter(adapter: VoiceAdapter, cell: VoiceCell, seed: int, input_dir: Path, output_dir: Path,
-                   impairment_endpoint: str, manifest: Path, events: Path, max_latency_ms: int) -> None:
+                   impairment_endpoint: str, manifest: Path, events: Path, max_latency_ms: int,
+                   host_log: Path) -> None:
     """Invoke one adapter through the uniform Voice CLI contract."""
     executable = Path(__file__).resolve().parents[2] / "adapters" / adapter.name / "run"
     if not executable.is_file() or not os.access(executable, os.X_OK):
@@ -30,14 +31,27 @@ def invoke_adapter(adapter: VoiceAdapter, cell: VoiceCell, seed: int, input_dir:
                "--events-out", str(events)]
     with subprocess.Popen(command, start_new_session=True) as process:
         try:
-            if process.wait() != 0:
+            host_log.parent.mkdir(parents=True, exist_ok=True)
+            with host_log.open("x") as stream:
+                previous = None
+                while process.poll() is None:
+                    current = sample()
+                    if previous is not None and current["time_ns"] <= previous:
+                        raise ValueError("host monitor clock regressed")
+                    stream.write(json.dumps(current) + "\n")
+                    stream.flush()
+                    previous = current["time_ns"]
+                    try:
+                        process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
+            if process.returncode != 0:
                 raise subprocess.CalledProcessError(process.returncode, command)
         finally:
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def run_voice(output: Path, *, adapter: str | None = None, profile: str | None = None,
@@ -56,23 +70,41 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         subprocess.run([str(Path(__file__).resolve().parents[2] / "grader/voice-stamp"), str(input_dir), "--voice"], check=True)
         completed = {}
         for cell in cells:
-            row = VoiceAdapter(cell.adapter, "websocket", cell.codec)
+            transport, codec, topology = VOICE_ADAPTERS[cell.adapter]
+            row = VoiceAdapter(cell.adapter, transport, codec, topology)
             for seed in VOICE_SEEDS:
+                cell_policy = scenario_policy(cell.profile)
+                cell_latency_ms = int(cell_policy.get("max_latency_ms", max_latency_ms))
                 work = stage / f"work-{cell.adapter}-{cell.profile}-{seed}"
                 work.mkdir()
                 evidence = work / "evidence"
                 evidence.mkdir()
                 (evidence / "profile.toml").write_text(cell.profile_text(seed))
-                invoke_adapter(row, cell, seed, input_dir, work, "127.0.0.2:0", evidence / "adapter.json", work / "events.jsonl", max_latency_ms)
-                verify_adapter(evidence / "adapter.json", row, mode=cell.mode, max_latency_ms=max_latency_ms)
+                backend_command = linux_netem_command(caller=f"caller-{seed}", agent=f"agent-{seed}",
+                                                      veth_caller=f"veth-c-{seed}", veth_agent=f"veth-a-{seed}",
+                                                      delay_ms=max(1, int(scenario_policy(cell.profile).get("rtt_ms", 20) / 2)),
+                                                      rotate_ip=cell.profile == "nat-rebind")
+                boundary = ImpairmentBoundary.linux_netem(backend_command, f"10.231.0.2:9000", work / "impairment.report.json")
+                try:
+                    invoke_adapter(row, cell, seed, input_dir, work, boundary.endpoint, evidence / "adapter.json", work / "events.jsonl", cell_latency_ms, work / "host.jsonl")
+                finally:
+                    boundary.close()
+                verify_adapter(evidence / "adapter.json", row, mode=cell.mode, max_latency_ms=cell_latency_ms)
+                metadata_path = work / "metadata.json"
+                if not metadata_path.is_file():
+                    raise ValueError("Voice adapter must emit metadata.json with corpus asset IDs")
+                metadata = json.loads(metadata_path.read_text())
+                if not isinstance(metadata, dict) or metadata.get("scenario") != cell_policy.get("kind", cell.profile) or not metadata.get("uplink_asset_id"):
+                    raise ValueError("invalid Voice capture metadata")
                 report_path = work / "impairment.report.json"
                 if not report_path.exists():
                     raise ValueError("adapter did not emit impairment.report.json")
                 manifest = json.loads((evidence / "adapter.json").read_text())
-                verify_impairment(report_path, direction="up", encoded_bytes=manifest["encoded_bytes"]["up"],
+                direction = scenario_policy(cell.profile).get("direction", "up")
+                verify_impairment(report_path, direction=direction, encoded_bytes=manifest["encoded_bytes"][direction],
                                   profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind")
                 destination = bundle / cell.path / str(seed)
-                destination.mkdir(parents=True)
+                destination.parent.mkdir(parents=True, exist_ok=True)
                 grade(input_dir, work, destination)
                 for name in REQUIRED:
                     if name in ("profile.toml", "adapter.json"):

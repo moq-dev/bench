@@ -1,10 +1,160 @@
 epoch = 1
 schema_version = 2
+seeds = [1, 2, 3]
 min_speech_coverage_pct = 98
 min_audio_coverage_pct = 98
 min_visqol_mos = 2.8
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2
-max_latency_ms = [150, 350, 750, 1500, 3000]
-seeds = [1, 2, 3]
+pareto_max_latency_ms = [150, 350, 750, 1500, 3000]
+
+[scenarios.clean]
+kind = "clean"
+direction = "up"
+
+[scenarios.blackout-200-early]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 0
+placement = "early"
+[scenarios.blackout-200-mid]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 5000
+placement = "mid"
+[scenarios.blackout-200-end]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 10000
+placement = "end"
+[scenarios.blackout-500-early]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 0
+placement = "early"
+[scenarios.blackout-500-mid]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 5000
+placement = "mid"
+[scenarios.blackout-500-end]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 10000
+placement = "end"
+[scenarios.blackout-1500-early]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 0
+placement = "early"
+[scenarios.blackout-1500-mid]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 5000
+placement = "mid"
+[scenarios.blackout-1500-end]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 10000
+placement = "end"
+
+[scenarios.pareto-500-150]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 150
+start_ms = 5000
+[scenarios.pareto-500-350]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 350
+start_ms = 5000
+[scenarios.pareto-500-750]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 750
+start_ms = 5000
+[scenarios.pareto-500-1500]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 1500
+start_ms = 5000
+[scenarios.pareto-500-3000]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 3000
+start_ms = 5000
+[scenarios.pareto-1500-150]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 150
+start_ms = 5000
+[scenarios.pareto-1500-350]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 350
+start_ms = 5000
+[scenarios.pareto-1500-750]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 750
+start_ms = 5000
+[scenarios.pareto-1500-1500]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 1500
+start_ms = 5000
+[scenarios.pareto-1500-3000]
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 3000
+start_ms = 5000
+
+[scenarios.tts-blackout-500]
+kind = "downlink-blackout"
+direction = "down"
+blackout_ms = 500
+after_ttfa_ms = 1500
+[scenarios.tts-blackout-2000]
+kind = "downlink-blackout"
+direction = "down"
+blackout_ms = 2000
+after_ttfa_ms = 1500
+[scenarios.nat-rebind]
+kind = "nat-rebind"
+direction = "up"
+rebind_ms = 5000
+[scenarios.cold-connect-20]
+kind = "cold-connect"
+direction = "up"
+rtt_ms = 20
+[scenarios.cold-connect-80]
+kind = "cold-connect"
+direction = "up"
+rtt_ms = 80
+[scenarios.cold-connect-200]
+kind = "cold-connect"
+direction = "up"
+rtt_ms = 200
+[scenarios.aec-rir]
+kind = "aec"
+direction = "up"

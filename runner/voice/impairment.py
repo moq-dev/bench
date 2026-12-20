@@ -53,8 +53,10 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         raise ValueError("unsupported impairment backend")
     if report.get("profile") != profile or type(report.get("seed")) is not int or report["seed"] != seed:
         raise ValueError("wrong impairment profile or seed")
-    if report.get("exit_code", 0) != 0 or report.get("verify") is False:
+    if report.get("exit_code") != 0 or report.get("verify") is not True:
         raise ValueError("impairment backend did not pass verify")
+    if not isinstance(report.get("raw"), dict) or not report["raw"]:
+        raise ValueError("missing raw impairment backend counters")
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise ValueError("invalid encoded media byte count")
     if backend == "moq-shaper":
@@ -84,17 +86,28 @@ class WireBytesSampler:
     """Record monotonic cumulative counters for a dedicated media interface."""
 
     def __init__(self, interface: str, output: Path, *, interval_s: float = 0.01,
-                 read_counter: Callable[[str], tuple[int, int]] | None = None):
+                 read_counter: Callable[[str], tuple[int, int]] | None = None,
+                 namespace_pid: int | None = None):
         if not interface or "/" in interface or interface in ("lo", "any"):
             raise ValueError("wire sampler requires a dedicated media interface")
         if interval_s <= 0:
             raise ValueError("wire sampling interval must be positive")
         self.interface, self.output, self.interval_s = interface, Path(output), interval_s
-        self.read_counter = read_counter or self._sysfs_counter
+        self.namespace_pid = namespace_pid
+        self.read_counter = read_counter or (self._proc_counter if namespace_pid is not None else self._sysfs_counter)
 
     def _sysfs_counter(self, interface: str) -> tuple[int, int]:
         root = Path("/sys/class/net") / interface / "statistics"
         return int((root / "tx_bytes").read_text()), int((root / "rx_bytes").read_text())
+
+    def _proc_counter(self, interface: str) -> tuple[int, int]:
+        """Read a veth from the network namespace that owns the media leg."""
+        for line in Path(f"/proc/{self.namespace_pid}/net/dev").read_text().splitlines()[2:]:
+            name, values = line.split(":", 1)
+            if name.strip() == interface:
+                fields = values.split()
+                return int(fields[8]), int(fields[0])
+        raise ValueError(f"media interface {interface} is absent from the network namespace")
 
     def sample_once(self) -> dict:
         tx, rx = self.read_counter(self.interface)
@@ -144,7 +157,8 @@ def linux_netem_command(*, caller: str, agent: str, veth_caller: str, veth_agent
     if rotate_ip:
         script.append(f"ip -n {caller} addr replace 10.231.0.3/30 dev {veth_caller}")
     script.extend([f"trap 'ip netns del {caller}; ip netns del {agent}' EXIT", "wait"])
-    return ["unshare", "-Ur", "--map-root-user", "sh", "-c", "; ".join(script)]
+    script.insert(0, "mount --make-rprivate /; mkdir -p /run/netns; mount -t tmpfs tmpfs /run/netns")
+    return ["unshare", "-Urm", "--map-root-user", "sh", "-c", "; ".join(script)]
 
 
 def run_linux_netem(command: list[str], report: Path, *, timeout: float | None = None) -> None:
@@ -158,34 +172,39 @@ def run_linux_netem(command: list[str], report: Path, *, timeout: float | None =
         raise ValueError("netem harness did not emit impairment.report.json")
 
 
-def probe_udp_forwarding(listen: tuple[str, int], target: tuple[str, int], *, payload: bytes = b"voice-probe") -> dict:
-    """Exercise a live shaper flow and return the observed source peer."""
-    import socket
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
-        server.bind(target)
-        server.settimeout(2)
-        client.settimeout(2)
-        client.sendto(payload, listen)
-        data, peer = server.recvfrom(len(payload) + 1)
-        if data != payload:
-            raise ValueError("shaper changed probe payload")
-        server.sendto(payload, peer)
-        echoed, _ = client.recvfrom(len(payload) + 1)
-        if echoed != payload:
-            raise ValueError("shaper did not forward probe response")
-        return {"forwarded": True, "target_peer": f"{peer[0]}:{peer[1]}", "bytes": len(payload) * 2}
+class ImpairmentBoundary:
+    """Own the lifetime of the selected impairment process for one cell."""
 
+    def __init__(self, process: subprocess.Popen, endpoint: str, report: Path):
+        self.process, self.endpoint, self.report = process, endpoint, Path(report)
 
-def probe_fresh_udp_flow_rejected(listen: tuple[str, int], target: tuple[str, int], *, payload: bytes = b"fresh-flow") -> None:
-    """Ensure an old UDP association cannot satisfy a fresh-flow probe."""
-    import socket
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
-        server.bind(target)
-        server.settimeout(0.2)
-        client.settimeout(0.2)
-        client.sendto(payload, listen)
+    @classmethod
+    def linux_netem(cls, command: list[str], endpoint: str, report: Path) -> "ImpairmentBoundary":
+        if not command or command[0] != "unshare":
+            raise ValueError("netem boundary must use unshare")
+        process = subprocess.Popen(command, start_new_session=True)
+        return cls(process, endpoint, report)
+
+    @classmethod
+    def moq_shaper(cls, profile: Path, target: str, report: Path) -> "ImpairmentBoundary":
+        command = ["moq-shaper", "--profile", str(profile), "--listen", "127.0.0.2:0",
+                   "--target", target, "--report", str(report)]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        line = process.stdout.readline().strip() if process.stdout else ""
+        endpoint = line.split()[1] if line.startswith("shaper:") and len(line.split()) > 1 else ""
+        if not endpoint:
+            process.kill()
+            process.wait()
+            raise ValueError("moq-shaper did not announce a media endpoint")
+        return cls(process, endpoint, report)
+
+    def close(self) -> None:
         try:
-            data, _ = server.recvfrom(len(payload) + 1)
-        except socket.timeout:
-            return
-        raise ValueError(f"fresh UDP flow bypassed shaper with {len(data)} bytes")
+            os.killpg(self.process.pid, 15)
+        except ProcessLookupError:
+            pass
+        self.process.wait()
+        if self.process.returncode:
+            raise subprocess.CalledProcessError(self.process.returncode, self.process.args)
+        if not self.report.is_file():
+            raise ValueError("impairment boundary did not emit a report")

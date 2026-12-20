@@ -24,9 +24,10 @@ class VoiceRunner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "adapter.json"
             path.write_text(json.dumps({
-                "adapter": "ws-opus", "mode": "sender", "transport": "websocket", "codec": "ws-opus",
+                "adapter": "ws-opus", "mode": "sender", "transport": "websocket", "codec": "ws-opus", "negotiated_codec": "ws-opus", "audio_codec": "opus",
                 "topology": "direct", "sample_rate_hz": 48000, "channels": 1, "max_latency_ms": 750,
                 "encoded_bytes": {"up": 500, "down": 500}, "versions": {"runtime": "1.2.3"},
+                "bitrate_bps": 64000, "aec_mode": "browser",
                 "hop": {"local": "127.0.0.1:1000", "remote": "127.0.0.2:1001"},
                 "media_interface": "veth-media",
                 "fallback": False, "renegotiated": False,
@@ -43,7 +44,8 @@ class VoiceRunner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "impairment.report.json"
             path.write_text(json.dumps({"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
-                                        "veth": {"up_bytes": 251}, "rebinds": 1, "verify": True, "exit_code": 0}))
+                                        "veth": {"up_bytes": 251}, "rebinds": 1, "verify": True, "exit_code": 0,
+                                        "raw": {"tc": {"bytes": 251}}}))
             result = verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind", seed=2, require_rebind=True)
             self.assertTrue(result.byte_floor)
             data = json.loads(path.read_text())
