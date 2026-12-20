@@ -164,7 +164,7 @@ def route(target, work, profile, tcp, dynamic_direction=None):
         for direction in ("up", "down"):
             config = profile[direction]
             qdisc(direction, config, config.get("rate", {}).get("bits_per_second"))
-        yield target, None
+        yield target, None, None
         return
     shaper_profile = work / "shaper.toml"
     profile_text = (work / "profile.toml").read_text()
@@ -176,12 +176,13 @@ def route(target, work, profile, tcp, dynamic_direction=None):
     command = [*IN_AGENT, "moq-shaper", "--listen", f"{REMOTE}:0", "--target", target,
                "--profile", shaper_profile, "--report", work / "shaper.report.json"]
     with process(command, stdout=subprocess.PIPE, text=True) as shaper:
+        shaper_start = time.monotonic()
         ready = shaper.stdout.readline().strip()
         suffix = f" -> {target}, seed {profile['seed']}, profile {profile['name']}"
         match = re.fullmatch(rf"shaper: ({re.escape(REMOTE)}:[0-9]+){re.escape(suffix)}", ready)
         if not match:
             raise ValueError(f"shaper failed to bind: {ready}")
-        yield match[1], shaper
+        yield match[1], shaper, shaper_start
         shaper.terminate()
         if shaper.wait():
             raise subprocess.CalledProcessError(shaper.returncode, command)
@@ -233,7 +234,7 @@ def run(executable, adapter, latency, source, work):
         target = json.loads(line)["ready"]
         if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
             raise ValueError(f"agent failed to bind: {target}")
-        with route(target, work, profile, tcp, dynamic_direction) as (endpoint, shaper):
+        with route(target, work, profile, tcp, dynamic_direction) as (endpoint, shaper, shaper_start):
             phase = 0
             rebinds = 0
             anchor = None
@@ -323,7 +324,14 @@ def run(executable, adapter, latency, source, work):
         rebind = next(item for item in phase_evidence if item["rebind"])
         if anchor is None:
             raise ValueError("rebind transition has no utterance anchor")
-        report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
+        if native_rebind:
+            step = next(item for item in profile[direction]["steps"] if item.get("rebind"))
+            observed = (shaper_start + float(step["at"].removesuffix("s")) - anchor) * 1000
+            if observed < 0:
+                raise ValueError("native shaper rebind preceded the utterance anchor")
+            report["rebind_ms"] = observed
+        else:
+            report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
     report.update(verify=True, exit_code=0, target=target, endpoint=endpoint,
                   phase_evidence=phase_evidence,
                   veth={key: row[key] for key in ("up_bytes", "down_bytes")})
