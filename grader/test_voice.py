@@ -12,6 +12,7 @@ import numpy as np
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, validate
+from .voice.normalize import normalize
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, grade, score_downlink, score_uplink, to_caller_ms
 
@@ -23,6 +24,16 @@ def fixture(length=96_000):
 
 
 class VoiceGolden(unittest.TestCase):
+    def test_spoken_normalization_context_and_negatives(self):
+        self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
+        self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "twenty", "six"])
+        self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
+        self.assertNotEqual(normalize("August 15, 1882"), normalize("August 16, 1883"))
+
+    def test_normalized_corpus_must_match_raw_transcript(self):
+        with self.assertRaises(ValueError):
+            score_uplink(fixture(), fixture(), {"transcript": "August 15", "normalized_transcript": "August 16"}, hypothesis="August 15")
+
     def test_caller_projection_preserves_gaps_and_bpe_words(self):
         samples = np.full(960, 1000, dtype=np.int16)
         clock = np.r_[np.arange(480, dtype=float) / 48, 20 + np.arange(480, dtype=float) / 48]
