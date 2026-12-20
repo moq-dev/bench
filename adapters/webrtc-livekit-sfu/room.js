@@ -33,7 +33,7 @@ async function benchmark(args) {
     setLocalDescription(desc) {
       // The SDK appends stereo=1 on renegotiation even for mono publishers.
       // Keep Opus's mono default for the shared 48 kHz track processor.
-      if (this.role === 'receiver') desc.sdp = desc.sdp.replace(/;stereo=1\b/g, '')
+      if (this.role === 'receiver' && desc?.sdp) desc.sdp = desc.sdp.replace(/;stereo=1\b/g, '')
       return super.setLocalDescription(desc)
     }
     setRemoteDescription(desc) {

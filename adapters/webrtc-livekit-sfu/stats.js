@@ -5,19 +5,26 @@ globalThis.observations = function observations({mode, target, listen}, tx, rx) 
   const received = rows(rx, 'inbound-rtp')
   const layers = sent.filter(s => s.kind === 'video')
   const video = received.find(s => s.kind === 'video')
-  if (sent.length !== 4 || received.length !== 2 || layers.length !== 3 ||
-      new Set(layers.map(s => s.rid)).size !== 3 || layers.some(s => !s.rid))
-    throw Error('missing simulcast or audio, RIDs=' + layers.map(s => s.rid).join(','))
-  const idle = layers.filter(s => !s.framesSent)
-  if (idle.length) throw Error('unsent simulcast RIDs=' + idle.map(s => s.rid).join(','))
+  function rejectLayers(reason) {
+    const counters = layers.map(({rid, framesSent, bytesSent, codecId}) => ({rid, framesSent, bytesSent, codecId}))
+    throw Error(reason + ' ' + JSON.stringify(counters))
+  }
+  if (sent.length !== 4 || received.length !== 2 || layers.length !== 3)
+    rejectLayers(`unexpected stream counts sent=${sent.length} received=${received.length}`)
+  if (new Set(layers.map(s => s.rid)).size !== 3 || layers.some(s => !s.rid))
+    rejectLayers('invalid simulcast RIDs')
+  if (layers.some(s => !s.framesSent)) rejectLayers('unsent simulcast RIDs')
   function leg(role, report, streams) {
     const remote = mode === role ? listen : target
     const transport = report.get(streams[0].transportId)
-    if (!transport || streams.some(s => s.transportId !== transport.id))
-      throw Error(role + ' invalid bundle ' + streams.map(s => s.kind + '=' + s.transportId).join(','))
+    if (!transport) throw Error(role + ' missing transport ' + streams[0].transportId)
+    if (streams.some(s => s.transportId !== transport.id)) {
+      const ids = streams.map(s => s.kind + '=' + s.transportId + (s.rid ? '/' + s.rid : ''))
+      throw Error(role + ' invalid bundle ' + ids.join(','))
+    }
     const pair = report.get(transport.selectedCandidatePairId)
     if (pair?.state !== 'succeeded')
-      throw Error(role + ' selected ICE pair ' + (pair?.state ?? 'missing'))
+      throw Error(`${role} selected ICE pair ${pair?.state ?? 'missing'} ice=${transport.iceState} dtls=${transport.dtlsState}`)
     const local = report.get(pair.localCandidateId)
     const peer = report.get(pair.remoteCandidateId)
     const address = c => c.address + ':' + c.port

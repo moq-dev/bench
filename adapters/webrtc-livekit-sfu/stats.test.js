@@ -60,3 +60,25 @@ test('distinguish an unsent RID, a failed ICE pair and an unbundled stream', () 
   split.rx.get('mic').transportId = 'other'
   assert.throws(split.read, /receiver.*video=transport.*audio=other/)
 })
+
+test('identify missing transport and selected pair records', () => {
+  const transport = fixture('sender')
+  transport.tx.delete('transport')
+  assert.throws(transport.read, /sender missing transport/)
+
+  const pair = fixture('receiver')
+  pair.rx.delete('pair')
+  assert.throws(pair.read, /receiver selected ICE pair missing/)
+})
+
+test('distinguish missing streams from invalid simulcast identifiers', () => {
+  const missing = fixture('sender')
+  missing.tx.delete('f')
+  assert.throws(missing.read, /stream counts/)
+
+  for (const rid of [undefined, 'h']) {
+    const invalid = fixture('sender')
+    invalid.tx.get('f').rid = rid
+    assert.throws(invalid.read, /invalid simulcast RIDs/)
+  }
+})
