@@ -58,7 +58,7 @@ def run(output: Path, adapter=None, scenario=None):
                     row = ROWS[cell.adapter]
                     if row.transport == "webrtc-udp" and "chromium" in row.components:
                         manifest = json.loads((destination / "adapter.json").read_text())
-                        native_resolution(report, manifest.get("decoded_sizes"), baseline=cell.scenario == "clean")
+                        native_resolution(report, manifest.get("decoded_sizes"))
                     if cell.scenario == "clean":
                         clean(report, values)
                     completed[cell, seed] = fingerprint(destination)

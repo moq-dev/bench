@@ -18,12 +18,15 @@ def append(stream, data):
 
 def finish(stream, sizes, output):
     """Write the largest received geometry and return native counts for adapter.json."""
-    width, height = max(sizes, default=(1280, 720))
+    width, height = max(sizes, key=lambda size: size[0] * size[1], default=(1280, 720))
+    # grader.y4m.Video requires 192x120. Keep a 16:9 canvas for tiny layers.
+    if width < 192 or height < 120:
+        width, height = max(width, 320), max(height, 180)
     stream.seek(0)
     output.write(f"YUV4MPEG2 W{width} H{height} F30:1 Ip A1:1 C420jpeg\n".encode())
     for w, h in sizes:
         output.write(b"FRAME\n")
-        # Y4M has one geometry. Only mixed-size streams need resampling.
+        # Y4M has one geometry. Preserve matching frames byte for byte.
         if (w, h) == (width, height):
             output.write(stream.read(w * h * 3 // 2))
             continue

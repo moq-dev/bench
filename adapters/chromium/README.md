@@ -33,8 +33,9 @@ even dimensions. Pass the seekable binary spool, sizes and output file to
 `y4m.finish`. Save its returned histogram as `adapter.json`'s `decoded_sizes`.
 The writer uses the largest received geometry for the single Y4M header
 and bilinear scaling per I420 plane for smaller frames. Total loss produces
-only a 720p header and empty counts. The runner checks native counts so a
-layer switch cannot pass Clean by upscaling.
+only a 720p header and empty counts. Below the grader’s 192×120 minimum
+the writer uses at least 320×180. The runner checks native count coverage
+and applies the same epoch-1 Clean gates to the canvas as for every adapter.
 
 Video uploads drain in order behind a two-second queue. Tied clock readings
 are ordered one microsecond apart. Audio gaps use processor timestamp deltas

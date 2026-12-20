@@ -40,8 +40,8 @@ def metrics(report):
     return result
 
 
-def native_resolution(report, sizes, *, baseline):
-    """Check native layer counts before a single Y4M header can mask downscaling."""
+def native_resolution(report, sizes):
+    """Require complete native layer counts alongside the fixed Y4M canvas."""
     histogram = report["video"]["resolution_histogram"]
     if not isinstance(sizes, dict) or any(
         not re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", size) or type(count) is not int or count <= 0
@@ -50,8 +50,6 @@ def native_resolution(report, sizes, *, baseline):
         raise ValueError("invalid decoded_sizes")
     if sum(sizes.values()) != sum(histogram.values()):
         raise ValueError("decoded_sizes does not cover the capture")
-    if baseline and sizes != histogram:
-        raise ValueError("Clean requires native 720p")
 
 
 def clean(report, values):

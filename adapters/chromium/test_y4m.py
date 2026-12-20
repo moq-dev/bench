@@ -42,3 +42,12 @@ class TestCapture(unittest.TestCase):
             with path.open("wb") as output:
                 self.assertEqual(y4m.finish(io.BytesIO(), [], output), {})
             self.assertEqual(len(Video(path)), 0)
+
+    def test_below_grader_minimum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "small.y4m"
+            with path.open("wb") as output:
+                counts = y4m.finish(io.BytesIO(bytes(160 * 90 * 3 // 2)), [(160, 90)], output)
+            self.assertEqual(counts, {"160x90": 1})
+            video = Video(path)
+            self.assertEqual((video.width, video.height, len(video)), (320, 180, 1))
