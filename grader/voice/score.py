@@ -190,7 +190,7 @@ def _cancel_matches(capture, reference, matches, corpus):
 
 
 def _wire_rows(path):
-    """Read the orchestrator's monotonic cumulative byte samples."""
+    """Read strict monotonic cumulative downlink byte samples."""
     rows = []
     previous = None
     for line in Path(path).read_text().splitlines():
@@ -199,6 +199,8 @@ def _wire_rows(path):
         if type(timestamp) not in (int, float) or not math.isfinite(timestamp) or (previous is not None and timestamp < previous):
             raise ValueError("invalid wire byte timestamp")
         previous = timestamp
+        if type(row.get("down_bytes")) is not int or row["down_bytes"] < 0:
+            raise ValueError("wire series requires non-negative cumulative down_bytes")
         rows.append((float(timestamp), row))
     if not rows:
         raise ValueError("wire byte series is empty")
@@ -206,14 +208,8 @@ def _wire_rows(path):
 
 
 def _wire_value(row, direction="down"):
-    """Extract a direction's counter from either supported wire-series shape."""
-    value = row.get(direction)
-    if isinstance(value, dict):
-        value = value.get("bytes", value.get("cumulative_bytes"))
-    if value is None and direction == "down":
-        value = row.get("bytes", row.get("cumulative_bytes"))
-    if value is None:
-        value = row.get(f"{direction}_bytes", row.get(f"{direction}_cumulative_bytes"))
+    """Extract the pinned cumulative direction counter."""
+    value = row.get(f"{direction}_bytes")
     if type(value) is not int or value < 0:
         raise ValueError("invalid wire byte count")
     return value
@@ -223,14 +219,8 @@ def _wire_delta(path, start_ms, end_ms=None, direction="down"):
     """Interpolate a cumulative direction counter at both clock boundaries."""
     rows = _wire_rows(path)
     points = [(time, _wire_value(row, direction)) for time, row in rows]
-    cumulative = any("cumulative_bytes" in row or isinstance(row.get(direction), dict) and "cumulative_bytes" in row.get(direction, {}) for _, row in rows)
-    if not cumulative:
-        total = 0
-        expanded = []
-        for time, value in points:
-            total += value
-            expanded.append((time, total))
-        points = expanded
+    if any(right < left for (_, left), (_, right) in zip(points, points[1:])):
+        raise ValueError("wire byte counter decreases")
 
     def interpolate(time):
         if time <= points[0][0]:
@@ -251,26 +241,21 @@ def _wire_delta(path, start_ms, end_ms=None, direction="down"):
     return max(0, round(interpolate(end_ms) - interpolate(start_ms)))
 
 
-def _wire_bytes(path, interrupt_ms=None):
-    if path is None or interrupt_ms is None:
-        return None
-    return _wire_delta(path, interrupt_ms)
-
-
-def _barge_in_metrics(capture, clock, onset_ms, wire_series=None):
+def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
     """Measure speaker stop and residual speech on 10 ms RMS windows."""
     if type(onset_ms) not in (int, float) or not math.isfinite(onset_ms):
         raise ValueError("invalid barge-in onset timestamp")
     samples = np.asarray(capture, dtype=np.int32)
     if len(samples) != len(clock):
         raise ValueError("barge-in capture and clock lengths differ")
+    clock = np.asarray(clock, dtype=np.float64) + float(origin_ms)
     windows = []
     for start in range(0, len(samples) - audio.STEP + 1, audio.STEP):
         end = start + audio.STEP
         if clock[end - 1] < onset_ms:
             continue
         rms = float(np.sqrt(np.mean(samples[start:end].astype(np.float64) ** 2)))
-        windows.append((float(clock[start]), float(clock[end - 1] + 10), rms))
+        windows.append((float(clock[start]), float(clock[start] + 10), rms))
     floor = 32.0
     sustained = 10
     silence_index = None
@@ -285,15 +270,16 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None):
         silence_start = max(onset_ms, windows[silence_index][0])
         stop = float(silence_start - onset_ms)
         residual = [item for item in windows[silence_index:] if item[2] >= floor]
-        leak = float(max((item[1] for item in residual), default=silence_start) - silence_start)
+        leak = float(len(residual) * 10)
     metrics = {
         "barge_in_stop_ms": stop,
         "barge_in_post_stop_leak_ms": leak,
         "post_interrupt_wire_bytes": None,
         "post_interrupt_tail_wire_bytes": None,
     }
-    if wire_series is not None and stop is not None:
-        metrics["post_interrupt_wire_bytes"] = _wire_delta(wire_series, onset_ms, onset_ms + stop)
+    if wire_series is not None:
+        if stop is not None:
+            metrics["post_interrupt_wire_bytes"] = _wire_delta(wire_series, onset_ms, onset_ms + stop)
         metrics["post_interrupt_tail_wire_bytes"] = _wire_delta(wire_series, onset_ms)
     return metrics
 
@@ -432,7 +418,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     return scores, {"latency_ms": latency, "matches": matches, "transcript": result, "clean": clean}
 
 
-def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_series=None, scenario="tts-burst", corpus=None):
+def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
     corpus = corpus or {}
     reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
@@ -445,7 +431,7 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_s
     result["speech_coverage_pct"] = float(_speech_coverage(reference, capture, clock, latency, corpus, active))
     if scenario == "barge-in":
         onset = corpus.get("barge_in_onset_ms", burst_origin_ms) if isinstance(corpus, dict) else burst_origin_ms
-        result.update(_barge_in_metrics(capture, clock, onset, wire_series))
+        result.update(_barge_in_metrics(capture, clock, onset, wire_series, clock_origin_ms))
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
@@ -563,6 +549,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             if not down_clock_path.exists():
                 raise ValueError("downlink capture requires downlink_timestamps.json")
             down_capture = audio.read_wav(downlink_path)
+            down_clock_data = json.loads(down_clock_path.read_text())
             down_meta = dict(metadata)
             burst_origin = down_meta.get("burst_origin_ms", down_meta.get("interrupt_ms", 0))
             if down_meta.get("scenario") == "barge-in":
@@ -578,6 +565,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 wire_series=wire if wire.exists() else None,
                 scenario=metadata.get("scenario", "tts-burst"),
                 corpus={**corpus, **downlink_asset, "barge_in_onset_ms": down_meta.get("barge_in_onset_ms", burst_origin)},
+                clock_origin_ms=float(down_clock_data.get("origin_ms", 0)),
             )
             report["downlink"] = downlink
         scenario = metadata.get("scenario", "clean")
@@ -597,22 +585,25 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 mask = np.asarray(talk_mask, dtype=bool)
                 if len(mask) != len(microphone) // audio.STEP:
                     raise ValueError("double-talk mask does not match microphone")
-                unstamped = _unstamp(microphone.astype(np.int16), corpus)
-                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index, active in enumerate(mask) if active])
+                unstamped = _unstamp(microphone.astype(np.int16), corpus).astype(np.float64)
+                active_indices = [index for index, active in enumerate(mask) if active]
+                if not active_indices:
+                    raise ValueError("double-talk mask has no active windows")
+                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
                 double_talk_result = _hypothesis(isolated, None, cache)
-                coverage = 100 * sum(np.sqrt(np.mean(microphone[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index, active in enumerate(mask) if active) / max(sum(mask), 1)
+                coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
             else:
                 double_talk_result = {"text": "", "tokens": []}
                 coverage = None
             reference_text, entities, _ = _entities(uplink_asset)
             if talk_mask is not None and isinstance(uplink_asset.get("word_timestamps_ms"), list):
-                active_times = [index * 10 for index, active in enumerate(mask) if active]
-                if active_times:
-                    lo, hi = min(active_times), max(active_times) + 10
-                    words = normalize(reference_text)
-                    stamps = uplink_asset["word_timestamps_ms"]
-                    reference_text = " ".join(word for word, stamp in zip(words, stamps) if lo <= float(stamp) < hi)
-                    entities = [entity for entity in entities if not isinstance(entity, dict) or lo <= float(entity.get("start_ms", lo)) < hi]
+                active_times = {index * 10 for index, active in enumerate(mask) if active}
+                words = normalize(reference_text)
+                stamps = _word_times(uplink_asset, len(words), len(microphone) * 1000 / RATE)
+                selected = [index for index, stamp in enumerate(stamps) if int(float(stamp) // 10) * 10 in active_times]
+                reference_text = " ".join(words[index] for index in selected)
+                selected_words = {words[index] for index in selected}
+                entities = [entity for entity in entities if any(word in selected_words for word in normalize(entity.get("text", "") if isinstance(entity, dict) else entity))]
             aec = score_aec(
                 far_end,
                 microphone,
