@@ -16,6 +16,16 @@ async function benchmark(args) {
       this.remote = args.mode === joining ? args.listen : args.target
       this.addEventListener('icecandidate', event => event.stopImmediatePropagation())
     }
+    // LiveKit signals the returned SDP directly. Renegotiation includes
+    // gathered host candidates even with trickle events suppressed.
+    async createOffer(options) {
+      const offer = await super.createOffer(options)
+      return { type: offer.type, sdp: strip(offer.sdp) }
+    }
+    async createAnswer(options) {
+      const answer = await super.createAnswer(options)
+      return { type: answer.type, sdp: strip(answer.sdp) }
+    }
     get localDescription() {
       const desc = super.localDescription
       return desc && new RTCSessionDescription({type: desc.type, sdp: strip(desc.sdp)})

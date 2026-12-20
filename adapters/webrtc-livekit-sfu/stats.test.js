@@ -46,3 +46,17 @@ test('reject bypass, codec changes, absent layers and missing sender reports', (
     assert.throws(sample.read)
   }
 })
+
+test('distinguish an unsent RID, a failed ICE pair and an unbundled stream', () => {
+  const idle = fixture('sender')
+  idle.tx.get('f').framesSent = 0
+  assert.throws(idle.read, /unsent.*f/)
+
+  const failed = fixture('receiver')
+  failed.rx.get('pair').state = 'failed'
+  assert.throws(failed.read, /receiver.*pair.*failed/)
+
+  const split = fixture('receiver')
+  split.rx.get('mic').transportId = 'other'
+  assert.throws(split.read, /receiver.*video=transport.*audio=other/)
+})

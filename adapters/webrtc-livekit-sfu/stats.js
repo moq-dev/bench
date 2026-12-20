@@ -6,13 +6,18 @@ globalThis.observations = function observations({mode, target, listen}, tx, rx) 
   const layers = sent.filter(s => s.kind === 'video')
   const video = received.find(s => s.kind === 'video')
   if (sent.length !== 4 || received.length !== 2 || layers.length !== 3 ||
-      new Set(layers.map(s => s.rid)).size !== 3 || layers.some(s => !s.rid || !s.framesSent))
-    throw Error('missing simulcast or audio')
-  function leg(report, streams, remote) {
+      new Set(layers.map(s => s.rid)).size !== 3 || layers.some(s => !s.rid))
+    throw Error('missing simulcast or audio, RIDs=' + layers.map(s => s.rid).join(','))
+  const idle = layers.filter(s => !s.framesSent)
+  if (idle.length) throw Error('unsent simulcast RIDs=' + idle.map(s => s.rid).join(','))
+  function leg(role, report, streams) {
+    const remote = mode === role ? listen : target
     const transport = report.get(streams[0].transportId)
+    if (!transport || streams.some(s => s.transportId !== transport.id))
+      throw Error(role + ' invalid bundle ' + streams.map(s => s.kind + '=' + s.transportId).join(','))
     const pair = report.get(transport.selectedCandidatePairId)
-    if (pair.state !== 'succeeded' || streams.some(s => s.transportId !== transport.id))
-      throw Error('not bundled')
+    if (pair?.state !== 'succeeded')
+      throw Error(role + ' selected ICE pair ' + (pair?.state ?? 'missing'))
     const local = report.get(pair.localCandidateId)
     const peer = report.get(pair.remoteCandidateId)
     const address = c => c.address + ':' + c.port
@@ -22,8 +27,8 @@ globalThis.observations = function observations({mode, target, listen}, tx, rx) 
     return { local: address(local), remote: address(peer), protocol: peer.protocol }
   }
   const legs = {
-    sender: leg(tx, sent, mode === 'sender' ? listen : target),
-    receiver: leg(rx, received, mode === 'receiver' ? listen : target)
+    sender: leg('sender', tx, sent),
+    receiver: leg('receiver', rx, received)
   }
   function codec(kind) {
     const observed = new Set()

@@ -10,7 +10,9 @@ quest gate nix develop --command python3 -m runner .tmp/livekit --adapter webrtc
 
 Each seed starts a private room on loopback. The two LiveKit clients share
 one Chromium page and clock, with separate bundled peer connections. ICE-lite
-learns each client from its checks. Only the shaped client gets the shaper
+learns each client from its checks. The adapter suppresses trickle events and
+strips gathered candidates from offers and answers, including renegotiations.
+Only the shaped client gets the shaper
 address in place of the server's candidate. The adapter validates both selected
 pairs and every media stream's transport before writing the manifest.
 
