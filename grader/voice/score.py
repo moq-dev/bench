@@ -651,7 +651,11 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             active_indices = np.flatnonzero(mask)
             if not len(active_indices):
                 raise ValueError("derived double-talk mask has no active windows")
-            isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
+            if not isinstance(uplink_asset.get("word_timestamps_ms"), list):
+                near_indices = np.flatnonzero(np.asarray([np.sqrt(np.mean(near_source[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in range(len(near_source) // audio.STEP)]))
+                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in near_indices])
+            else:
+                isolated = np.concatenate([unstamped[index * audio.STEP : (index + 1) * audio.STEP] for index in active_indices])
             double_talk_result = _hypothesis(isolated, None, cache)
             coverage = 100 * sum(np.sqrt(np.mean(unstamped[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
             reference_text, entities, _ = _entities(uplink_asset)
