@@ -47,9 +47,6 @@ def main():
             if tcp:
                 sock.listen()
             local = "%s:%d" % sock.getsockname()
-            if args.scenario.startswith("tts-blackout-"):
-                with args.events_out.open("w") as events:
-                    print(json.dumps({"event": "first_audio", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
             print(json.dumps({"ready": local}), flush=True)
             sent = 0
             peers = []
@@ -59,6 +56,9 @@ def main():
                     peers.append("%s:%d" % addr)
                     with conn:
                         data = conn.recv(len(payload), socket.MSG_WAITALL)
+                        if args.scenario.startswith("tts-blackout-") and not (args.events_out.exists() and args.events_out.stat().st_size):
+                            with args.events_out.open("w") as events:
+                                print(json.dumps({"event": "first_audio", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
                         conn.sendall(data)
                         sent += len(data)
                         if not rebind:
@@ -73,6 +73,9 @@ def main():
                     peer = "%s:%d" % addr
                     if not peers or peers[-1] != peer:
                         peers.append(peer)
+                    if args.scenario.startswith("tts-blackout-") and not (args.events_out.exists() and args.events_out.stat().st_size):
+                        with args.events_out.open("w") as events:
+                            print(json.dumps({"event": "first_audio", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
                     sent += sock.sendto(data, addr)
                     if (rebind and len(peers) == 2) or (not rebind and ((end and time.monotonic() >= end) or sent == 4 * len(payload))):
                         break
@@ -95,6 +98,7 @@ def main():
                                 break
                 finally:
                     monitor.kill()
+        sock.settimeout(0.1 if duration() else 10)
         sock.connect(target)
         sent = received = len(payload) if rebind and tcp else 0
         started = time.monotonic()
@@ -108,7 +112,12 @@ def main():
         for _ in range(1 if rebind else (4 if not total else 10000)):
             sock.sendall(payload)
             sent += len(payload)
-            data = sock.recv(len(payload), socket.MSG_WAITALL)
+            try:
+                data = sock.recv(len(payload), socket.MSG_WAITALL)
+            except TimeoutError:
+                if total and time.monotonic() - started < total:
+                    continue
+                raise
             if data != payload:
                 raise ValueError("corrupt echo")
             received += len(data)

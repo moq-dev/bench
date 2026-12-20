@@ -54,9 +54,9 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if not isinstance(report.get("raw"), dict) or not report["raw"]:
         raise ValueError("missing raw impairment backend counters")
     phases = report.get("phase_evidence")
-    if backend == "linux-netem":
+    if backend == "linux-netem" or phases is not None:
         if not isinstance(phases, list):
-            raise ValueError("missing Linux netem phase evidence")
+            raise ValueError("missing impairment phase evidence")
         previous = -1
         for phase in phases:
             if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:

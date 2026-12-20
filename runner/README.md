@@ -175,5 +175,6 @@ playable conversation evidence. Any missing cell or changed evidence aborts the
 atomic publication.
 
 For downlink TTS profiles, the agent must write a monotonic `first_audio` event
-before its ready announcement. The UDP shaper is bound only after that event so
+when the first reply audio is observed. UDP keeps the pinned shaper as the media
+path, then applies the profile's loss phase on the agent veth from that event so
 the TTS phase is anchored to observed audio timing instead of process launch.

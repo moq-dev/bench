@@ -101,27 +101,6 @@ def _anchor_time(work, anchor_name, fallback):
     return None
 
 
-def _require_prebind_anchor(work, anchor_name):
-    """Require a media event before binding a UDP shaper phase clock."""
-    if anchor_name != "first-audio":
-        return
-    for role in ("agent", "caller"):
-        path = work / f"{role}.events.jsonl"
-        if not path.is_file():
-            continue
-        for line in path.read_text().splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("event") in {"first_audio", "tts_first_audio"}:
-                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-                if type(stamp) not in (int, float):
-                    raise ValueError("first-audio event lacks a monotonic timestamp")
-                return
-    raise ValueError("UDP first-audio impairment requires a pre-bind first_audio event")
-
-
 @contextmanager
 def process(command, **kwargs):
     with subprocess.Popen(command, **kwargs) as child:
@@ -133,15 +112,22 @@ def process(command, **kwargs):
 
 
 @contextmanager
-def route(target, work, profile, tcp):
+def route(target, work, profile, tcp, dynamic_downlink=False):
     if tcp:
         for direction in ("up", "down"):
             config = profile[direction]
             qdisc(direction, config, config.get("rate", {}).get("bits_per_second"))
         yield target, None
         return
+    shaper_profile = work / "shaper.toml"
+    profile_text = (work / "profile.toml").read_text()
+    if dynamic_downlink:
+        profile_text = profile_text.split("[[down.steps]]", 1)[0]
+        shaper_profile.write_text(profile_text)
+    else:
+        shaper_profile = work / "profile.toml"
     command = [*IN_AGENT, "moq-shaper", "--listen", f"{REMOTE}:0", "--target", target,
-               "--profile", work / "profile.toml", "--report", work / "shaper.report.json"]
+               "--profile", shaper_profile, "--report", work / "shaper.report.json"]
     with process(command, stdout=subprocess.PIPE, text=True) as shaper:
         ready = shaper.stdout.readline().strip()
         suffix = f" -> {target}, seed {profile['seed']}, profile {profile['name']}"
@@ -164,9 +150,11 @@ def run(executable, adapter, latency, source, work):
     profile = tomllib.loads((work / "profile.toml").read_text())
     scenario = profile["name"]
     tcp = VOICE_ADAPTERS[adapter][0] == "websocket"
-    direction = scenario_policy(scenario)["direction"]
-    anchor_name = scenario_policy(scenario).get("anchor", "utterance")
-    steps = profile[direction].get("steps", []) if tcp else []
+    policy = scenario_policy(scenario)
+    direction = policy["direction"]
+    anchor_name = policy.get("anchor", "utterance")
+    dynamic_downlink = not tcp and anchor_name == "first-audio"
+    steps = profile[direction].get("steps", []) if (tcp or dynamic_downlink) else []
     bind = REMOTE if tcp else "127.0.0.1"
     control = work / "control"
     control.mkdir()
@@ -196,10 +184,7 @@ def run(executable, adapter, latency, source, work):
         target = json.loads(line)["ready"]
         if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
             raise ValueError(f"agent failed to bind: {target}")
-        anchor_name = scenario_policy(scenario).get("anchor", "utterance")
-        if not tcp:
-            _require_prebind_anchor(work, anchor_name)
-        with route(target, work, profile, tcp) as (endpoint, shaper):
+        with route(target, work, profile, tcp, dynamic_downlink) as (endpoint, shaper):
             phase = 0
             rebinds = 0
             launch = time.monotonic()
@@ -232,7 +217,8 @@ def run(executable, adapter, latency, source, work):
                             if anchor is not None and time.monotonic() - anchor >= float(step["at"].removesuffix("s")):
                                 count = row[f"{direction}_bytes"]
                                 if count <= last_phase_bytes:
-                                    raise ValueError("no traffic before netem transition")
+                                    time.sleep(0.01)
+                                    continue
                                 transition = {
                                     "phase": phase,
                                     "at_s": float(step["at"].removesuffix("s")),
@@ -245,7 +231,10 @@ def run(executable, adapter, latency, source, work):
                                     subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
                                     rebinds += 1
                                 else:
-                                    qdisc(direction, {**profile[direction], **step}, step.get("bits_per_second"))
+                                    config = {**profile[direction], **step}
+                                    if dynamic_downlink:
+                                        config = {"delay": "0ms", "loss": step.get("loss", 0)}
+                                    qdisc(direction, config, None if dynamic_downlink else step.get("bits_per_second"))
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
@@ -266,6 +255,7 @@ def run(executable, adapter, latency, source, work):
         native = json.loads((work / "shaper.report.json").read_text())
         report = {**native, "backend": "moq-shaper", "raw": native}
     report.update(verify=True, exit_code=0, target=target, endpoint=endpoint,
+                  phase_evidence=phase_evidence,
                   veth={key: row[key] for key in ("up_bytes", "down_bytes")})
     (work / "backend.json").write_text(json.dumps(report))
 
