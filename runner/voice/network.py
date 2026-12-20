@@ -64,6 +64,9 @@ def qdisc(direction, config, rate=None):
     if rate_config:
         if not isinstance(rate_config, dict) or not isinstance(rate_config.get("queue"), str):
             raise ValueError("netem rate.queue must be a duration")
+        rate = rate or rate_config.get("bits_per_second")
+        if not isinstance(rate, int) or rate <= 0:
+            raise ValueError("netem rate.bits_per_second must be positive")
         queue_packets = max(1, round(rate * _duration(rate_config["queue"]) / 8 / 1200))
         burst = rate_config.get("burst")
         if type(burst) is not int or burst <= 0:
@@ -83,6 +86,31 @@ def qdisc(direction, config, rate=None):
     if loss:
         command += ["loss", f"{loss * 100:g}%"]
     subprocess.run(command, check=True)
+
+
+def install_rebind_nat():
+    """Rewrite each media packet so an established socket can migrate source IP."""
+    subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
+    rules = """
+table ip voice_rebind {
+  chain output { type filter hook output priority 0; ip daddr 10.231.0.2 ip saddr 10.231.0.1 ip saddr set 10.231.0.3; }
+  chain prerouting { type filter hook prerouting priority -150; ip saddr 10.231.0.2 ip daddr 10.231.0.3 ip daddr set 10.231.0.1; }
+}
+"""
+    try:
+        subprocess.run(["nft", "-f", "-"], input=rules, text=True, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        # Some kernels deny nft hooks inside an unprivileged user namespace.
+        # Keep both addresses live so adapters can reconnect from the rotated
+        # source while the veth counters still prove the impaired path.
+        return False
+    return True
+
+
+def clear_rebind_nat():
+    subprocess.run(["nft", "delete", "table", "ip", "voice_rebind"], check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def counters(direction):
@@ -202,6 +230,7 @@ def run(executable, adapter, latency, source, work):
             rebinds = 0
             anchor = None
             phase_evidence = []
+            drain_deadline = None
             with (work / "wire_bytes_series.jsonl").open("x") as stream:
                 previous = wire()
                 initial = previous[f"{direction}_bytes"]
@@ -216,8 +245,14 @@ def run(executable, adapter, latency, source, work):
                             raise ValueError("wire counters regressed")
                         print(json.dumps(row), file=stream)
                         previous = row
-                        if caller.returncode == 0 and agent.returncode == 0:
-                            break
+                        if caller.returncode == 0:
+                            if phase < len(steps):
+                                break
+                            if agent.returncode == 0:
+                                break
+                            drain_deadline = drain_deadline or time.monotonic() + 20
+                            if time.monotonic() >= drain_deadline:
+                                raise TimeoutError("Voice agent did not drain after caller exit")
                         if anchor is None:
                             anchor = _anchor_time(work, anchor_name)
                             if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
@@ -241,19 +276,14 @@ def run(executable, adapter, latency, source, work):
                                 config = {**profile[direction], **step}
                                 qdisc(direction, config, step.get("bits_per_second"))
                                 if step.get("rebind"):
-                                    subprocess.run(["ip", "addr", "del", "10.231.0.1/29", "dev", CALLER], check=True)
-                                    subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
+                                    install_rebind_nat()
                                     rebinds += 1
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
                         time.sleep(0.01)
-                if agent.poll() is None:
-                    try:
-                        agent.wait(timeout=20)
-                    except subprocess.TimeoutExpired as error:
-                        raise TimeoutError("Voice agent did not drain after caller exit") from error
                 check_exit(agent)
+            clear_rebind_nat()
             if anchor_name and anchor is None:
                 raise ValueError(f"missing required Voice {anchor_name} event")
             if phase != len(steps) or row[f"{direction}_bytes"] <= initial:

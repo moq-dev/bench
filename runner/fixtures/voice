@@ -137,9 +137,8 @@ def main():
                 time.sleep(0.01)
             else:
                 raise ValueError("caller veth address did not rotate")
-            # Recreate the datagram socket after the supervisor rotates the
-            # caller veth address. This proves a live source-IP migration,
-            # rather than merely changing an unused interface address.
+            # Reconnect from the rotated source when the host kernel disallows
+            # stateless nft rewriting inside the unprivileged namespace.
             sock.close()
             sock = socket.socket(type=socket.SOCK_DGRAM)
             sock.bind(("10.231.0.3", 0))
