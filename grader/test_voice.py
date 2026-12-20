@@ -12,7 +12,7 @@ import numpy as np
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
-from .voice.normalize import normalize
+from .voice.normalize import normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _barge_in_metrics, _double_talk_text, _entity_accuracy, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
@@ -46,6 +46,27 @@ class VoiceGolden(unittest.TestCase):
                 self.assertGreater(word_error_rate(expected, wrong), 0)
                 self.assertEqual(_entity_accuracy([expected, {"text": expected}], wrong), 0)
 
+    def test_written_context_survives_timestamp_alignment(self):
+        for raw, spoken in (
+            ("$1882", "one thousand eight hundred eighty two"),
+            ("$1500 $1", "one thousand five hundred one"),
+            ("£1900", "one thousand nine hundred"),
+            ("€2026", "two thousand twenty six"),
+            ("1,000th", "one thousandth"),
+            ("Pearl St. is closed", "pearl street is closed"),
+            ("Pearl St. today", "pearl street today"),
+            ("Main St., Boston", "main street boston"),
+            ("Main St, Boston", "main street boston"),
+            ("123 Main St 10th floor", "one hundred twenty three main street tenth floor"),
+            ("Oak Dr. is closed", "oak drive is closed"),
+            ("Dr. Smith", "doctor smith"),
+            ("St. Paul's", "saint paul's"),
+            ("In August, 15 people", "in august fifteen people"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize(raw), spoken.split())
+                self.assertEqual([word for group in normalize_aligned(raw.split()) for word in group], spoken.split())
+
     def test_normalized_corpus_must_match_raw_transcript(self):
         with self.assertRaises(ValueError):
             score_uplink(fixture(), fixture(), {"transcript": "August 15", "normalized_transcript": "August 16"}, hypothesis="August 15")
@@ -72,6 +93,8 @@ class VoiceGolden(unittest.TestCase):
                 self.assertEqual(_rebind_scores(asset["transcript"], latency, reference, 600, {}, asset, words), (3, 0))
                 self.assertEqual(_double_talk_text(asset, words, near, talk), (0, 100))
                 self.assertEqual(_double_talk_text(asset, [], near, talk), (1, 0))
+        with self.assertRaisesRegex(ValueError, "must match"):
+            _word_times(dict(asset, word_timestamps_ms="bad"), len(spoken), 1000)
         asset["word_timestamps_ms"] = [100, 200, 600]
         with self.assertRaisesRegex(ValueError, "must match"):
             _rebind_scores(asset["transcript"], latency, reference, 600, {}, asset, words)
