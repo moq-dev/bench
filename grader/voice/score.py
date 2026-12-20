@@ -55,13 +55,14 @@ def _resample(samples, source_rate=RATE):
         return samples.astype(np.float32) / 32768
     if not len(samples):
         return np.empty(0, dtype=np.float32)
+    if not len(samples):
+        return np.empty(0, dtype=np.float32)
+    kernel_x = np.arange(-12, 13, dtype=np.float64)
+    kernel = np.sinc(kernel_x / 3) * np.hamming(len(kernel_x))
+    kernel /= kernel.sum()
+    filtered = np.convolve(samples.astype(np.float64), kernel, mode="same")
     count = round(len(samples) * 16_000 / source_rate)
-    positions = np.arange(count, dtype=np.float64) * source_rate / 16_000
-    return np.interp(positions, np.arange(len(samples)), samples).astype(np.float32) / 32768
-
-
-def _read(path):
-    return audio.read_wav(path)
+    return np.interp(np.arange(count, dtype=np.float64) * 3, np.arange(len(filtered)), filtered).astype(np.float32) / 32768
 
 
 def _clock(path, samples):
@@ -231,7 +232,7 @@ def _word_times(corpus, count, duration_ms):
     return [(index + 0.5) * duration_ms / count for index in range(count)]
 
 
-def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corpus, result):
+def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corpus, result, matches):
     window = float(metadata.get("rebind_window_ms", 500))
     if not math.isfinite(window) or window <= 0:
         raise ValueError("invalid rebind window")
@@ -250,12 +251,29 @@ def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corp
     tokens = result.get("tokens", []) if isinstance(result, dict) else []
     timestamped_words = []
     if len(timestamps) == len(tokens) and tokens:
+        current, current_time = [], None
         for token, stamp in zip(tokens, timestamps):
-            token_words = normalize(token)
-            timestamped_words.extend((word, float(stamp) * 1000) for word in token_words)
+            token = str(token)
+            starts_word = token.startswith(("▁", " "))
+            piece = token.lstrip("▁ ")
+            if starts_word and current:
+                timestamped_words.append(("".join(current), current_time))
+                current = []
+            current_time = float(stamp) * 1000 if current_time is None or starts_word else current_time
+            current.append(piece)
+        if current:
+            timestamped_words.append(("".join(current), current_time))
     elif len(timestamps) == len(hyp_words):
         timestamped_words = [(word, float(stamp) * 1000) for word, stamp in zip(hyp_words, timestamps)]
-    hyp_window = [word for word, stamp in timestamped_words if lo <= stamp <= hi] if timestamped_words else hyp_words
+    if timestamped_words:
+        points = sorted((capture_pos / 48, ref_sample / 48) for ref_sample, capture_pos in matches.items())
+        def reference_time(capture_time):
+            if not points:
+                return capture_time
+            return float(np.interp(capture_time, [point[0] for point in points], [point[1] for point in points]))
+        hyp_window = [word for word, stamp in timestamped_words if lo <= reference_time(stamp) <= hi]
+    else:
+        hyp_window = [] if hyp_words else []
     expected_window = [words[i] for i in selected]
     return lost, word_error_rate(" ".join(expected_window), " ".join(hyp_window))
 
@@ -275,13 +293,17 @@ def _turn_intelligibility(corpus, text):
         cursor += size
         turn = turns[turn_index]
         entities = turn.get("entities", []) if isinstance(turn, dict) else []
-        good += word_error_rate(item, " ".join(part)) <= 0.1 and _entity_accuracy(entities, part) == 100
+        part_text = " ".join(part)
+        good += word_error_rate(item, part_text) <= 0.1 and _entity_accuracy(entities, part_text) == 100
     return 100 * good / len(expected)
 
 
-def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, metadata=None, cache=None, wire_series=None):
+def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
     reference = np.asarray(reference, dtype=np.int16)
+    reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
+    if not len(reference):
+        raise ValueError("uplink reference is shorter than one 100 ms block")
     capture = np.asarray(capture, dtype=np.int16)
     clock = _clock(timestamps, len(capture))
     matches = audio.locate(reference, capture, clock) if len(capture) else {}
@@ -294,7 +316,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     expected, entities, _ = _entities(corpus)
     result = _hypothesis(clean, hypothesis, cache)
     text = result.get("text", "")
-    silence, underruns = audio.interruptions(clean, clock, latency) if len(capture) else (100.0, 0)
+    silence, underruns = audio.interruptions(capture, clock, latency) if len(capture) else (100.0, 0)
     scores = {
         "wer": word_error_rate(expected, text),
         "entity_accuracy_pct": _entity_accuracy(entities, text),
@@ -307,8 +329,12 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     }
     scores["intelligible_turn_pct"] = float(_turn_intelligibility(corpus, text))
     if matches:
-        final_sample, final_position = max(matches.items())
-        scores["end_of_turn_ms"] = float(clock[final_position] - final_sample / 48)
+        active_matches = [(sample, position) for sample, position in matches.items() if active[sample : sample + audio.STEP].any()]
+        if active_matches:
+            final_sample, final_position = max(active_matches)
+            scores["end_of_turn_ms"] = float(clock[final_position] - final_sample / 48)
+        else:
+            scores["end_of_turn_ms"] = None
     else:
         scores["end_of_turn_ms"] = None
     details = metadata or {}
@@ -316,7 +342,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     if rebind is not None:
         if type(rebind) not in (int, float) or not math.isfinite(rebind) or rebind < 0:
             raise ValueError("invalid IP rebind timestamp")
-        lost, rebind_wer = _rebind_scores(expected, text, latency, reference, float(rebind), details, corpus, result)
+        lost, rebind_wer = _rebind_scores(expected, text, latency, reference, float(rebind), details, corpus, result, matches)
         scores["rebind_words_lost"] = int(lost)
         scores["rebind_wer"] = float(rebind_wer)
     return scores, {"latency_ms": latency, "matches": matches, "transcript": result, "clean": clean}
@@ -329,15 +355,10 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_s
     if not len(reference):
         raise ValueError("downlink reference is shorter than one 100 ms block")
     result, latency = audio.measure(reference, capture, clock, temp)
-    matches = audio.locate(reference, capture, clock)
-    received = [(sample, position) for sample, position in sorted(matches.items()) if sample // audio.STEP < len(latency) and latency[sample // audio.STEP] is not None]
-    result["ttfa_ms"] = float(clock[received[0][1]] - burst_origin_ms) if received else None
-    clean = _cancel_matches(capture, reference, matches, corpus)
     active = _activity(reference, corpus)
-    result["speech_coverage_pct"] = float(_speech_coverage(reference, clean, clock, latency, corpus, active))
-    silence, underruns = audio.interruptions(clean, clock, latency) if len(capture) else (100.0, 0)
-    result["silence_pct"] = float(silence)
-    result["underruns"] = int(underruns)
+    received = [tick for tick, value in enumerate(latency) if value is not None and active[tick * audio.STEP : (tick + 1) * audio.STEP].any()]
+    result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 - burst_origin_ms) if received else None
+    result["speech_coverage_pct"] = float(_speech_coverage(reference, capture, clock, latency, corpus, active))
     result["post_interrupt_wire_bytes"] = _wire_bytes(wire_series, burst_origin_ms) if scenario == "barge-in" and wire_series else None
     return result, latency
 
@@ -362,7 +383,7 @@ def _srt_time(seconds):
 def _render_evidence(conversation, output, reference, hypothesis, report, duration_samples):
     """Render full-length waveforms with synced transcript and metric HUD."""
     duration = max(duration_samples, 1) / RATE
-    text_path = conversation.with_suffix(".srt")
+    text_path = output.parent.parent / "conversation.srt"
     uplink = report.get("uplink", report)
     entities = report.get("entities", [])
     entity_line = "entities: " + ("; ".join(("✓ " if _entity_accuracy([entity], hypothesis) == 100 else "✗ ") + str(entity) for entity in entities) if entities else "none")
@@ -399,6 +420,8 @@ def _select_asset(corpus, metadata, role, key):
     choices = [item for item in assets if isinstance(item, dict) and item.get("role") == role]
     if asset_id is not None:
         choices = [item for item in choices if item.get("id") == asset_id]
+    elif len(choices) != 1:
+        raise ValueError(f"{role} asset ID is required when the corpus has multiple choices")
     if not choices:
         raise ValueError(f"corpus has no {role} asset {asset_id or ''}".strip())
     return choices[0]
@@ -414,35 +437,38 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
     if not isinstance(metadata, dict):
         raise ValueError("capture metadata must be an object")
     uplink_asset = _select_asset(corpus, metadata, "caller_prompt", "uplink_asset_id")
+    uplink_corpus = dict(corpus)
+    uplink_corpus.update(uplink_asset)
     ref_path = reference_dir / uplink_asset.get("path", uplink_asset.get("stamped_path", ""))
     if not ref_path.is_file():
         raise FileNotFoundError(ref_path)
     if not normalize(uplink_asset.get("transcript", "")):
         raise ValueError("caller corpus asset is missing transcript metadata")
     capture_path = capture_dir / "audio.wav"
-    reference, capture = _read(ref_path), _read(capture_path)
+    reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
     wire = capture_dir / "wire_bytes_series.jsonl"
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
+        result_dir = temp / "result"
+        result_dir.mkdir()
         uplink, details = score_uplink(
             reference,
             capture,
-            uplink_asset,
+            uplink_corpus,
             timestamps=capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None,
             metadata=metadata,
             cache=cache,
-            wire_series=wire if wire.exists() else None,
         )
-        report = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "scenario": metadata.get("scenario", "clean"), "uplink": uplink, **uplink, "entities": uplink_asset.get("entities", [])}
+        report = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "scenario": metadata.get("scenario", "clean"), "uplink": uplink, "entities": uplink_asset.get("entities", [])}
         downlink_path = capture_dir / "downlink.wav"
         if downlink_path.exists():
             downlink_asset = _select_asset(corpus, metadata, "downlink_reply", "downlink_asset_id")
             down_ref_path = reference_dir / downlink_asset.get("path", downlink_asset.get("stamped_path", ""))
-            down_ref = _read(down_ref_path)
+            down_ref = audio.read_wav(down_ref_path)
             down_clock_path = capture_dir / "downlink_timestamps.json"
             if not down_clock_path.exists():
                 raise ValueError("downlink capture requires downlink_timestamps.json")
-            down_capture = _read(downlink_path)
+            down_capture = audio.read_wav(downlink_path)
             down_meta = dict(metadata)
             burst_origin = down_meta.get("burst_origin_ms", down_meta.get("interrupt_ms", 0))
             downlink, _ = score_downlink(
@@ -453,19 +479,19 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 burst_origin_ms=float(burst_origin),
                 wire_series=wire if wire.exists() else None,
                 scenario=metadata.get("scenario", "tts-burst"),
-                corpus=downlink_asset,
+                corpus={**corpus, **downlink_asset},
             )
             report["downlink"] = downlink
-        (temp / "report.json").write_text(serialize(report))
-        (temp / "transcript.json").write_text(json.dumps({"reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", [])}, indent=2) + "\n")
-        with (temp / "voice-timeline.jsonl").open("w") as file:
+        (result_dir / "report.json").write_text(serialize(report))
+        (result_dir / "transcript.json").write_text(json.dumps({"reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", [])}, indent=2) + "\n")
+        with (result_dir / "voice-timeline.jsonl").open("w") as file:
             for index, value in enumerate(details["latency_ms"]):
                 file.write(json.dumps({"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "sample_10ms": index, "latency_ms": value, "matched": value is not None}, allow_nan=False) + "\n")
-        _write_conversation(reference, capture, temp / "conversation.wav")
-        _render_evidence(temp / "conversation.wav", temp / "comparison.mp4", _entities(uplink_asset)[0], uplink["hypothesis"], report, len(reference))
+        _write_conversation(reference, capture, result_dir / "conversation.wav")
+        _render_evidence(result_dir / "conversation.wav", result_dir / "comparison.mp4", _entities(uplink_asset)[0], uplink["hypothesis"], report, max(len(reference), len(capture)))
         if output.exists():
             raise ValueError("output already exists")
-        temp.rename(output)
+        result_dir.rename(output)
 
 
 def main():

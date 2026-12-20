@@ -109,15 +109,12 @@ def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
         corpus["pilot_seed"] = 1
         corpus["assets"] = written
         (staged / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
-        published = output.parent / f".{output.name}.publish"
-        if published.exists():
-            raise FileExistsError(f"temporary voice fixture already exists: {published}")
-        staged.rename(published)
-        try:
-            published.rename(output)
-        except Exception:
-            published.rename(staged)
-            raise
+        result = staged / "result"
+        result.mkdir()
+        for item in tuple(staged.iterdir()):
+            if item != result:
+                item.rename(result / item.name)
+        result.rename(output)
 
 
 def stamp_voice_from_cache(cache: Path, output: Path) -> None:

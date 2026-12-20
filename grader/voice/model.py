@@ -42,9 +42,11 @@ def model_dir(cache: Path | None = None) -> Path:
     with tempfile.TemporaryDirectory(dir=cache / "voice") as temp:
         model = _safe_extract(archive, Path(temp))
         unpacked.parent.mkdir(parents=True, exist_ok=True)
-        if unpacked.exists():
-            shutil.rmtree(unpacked)
-        shutil.copytree(model, unpacked)
+        staged = unpacked.parent / f".{MODEL_DIR}.staged"
+        if staged.exists():
+            shutil.rmtree(staged)
+        shutil.copytree(model, staged)
+        staged.rename(unpacked)
     return unpacked
 
 

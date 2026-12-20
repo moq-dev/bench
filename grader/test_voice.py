@@ -1,6 +1,5 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
-import hashlib
 import json
 import tempfile
 import unittest
@@ -9,7 +8,6 @@ from unittest.mock import patch
 
 import numpy as np
 
-from . import audio
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, validate
@@ -30,7 +28,7 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(result["wer"], 0)
         self.assertEqual(result["entity_accuracy_pct"], 100)
         self.assertEqual(result["speech_coverage_pct"], 100)
-        report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, **result}
+        report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
         validate(report)
 
     def test_blackout_loses_coverage_and_entity(self):
@@ -69,6 +67,29 @@ class VoiceGolden(unittest.TestCase):
         )
         self.assertGreaterEqual(result["rebind_words_lost"], 1)
         self.assertGreater(result["rebind_wer"], 0)
+
+    def test_arbitrary_prompt_length_and_clean_pause(self):
+        reference = fixture(111_853)
+        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis="hello")
+        self.assertEqual(result["wer"], 0)
+        speech = np.random.default_rng(9).normal(0, 2500, 96_000).astype(np.int16)
+        speech[24_000:36_000] = 0
+        stamped = (speech + np.random.default_rng(1).choice([-400, 400], 12_000).repeat(8)).astype(np.int16)
+        result, _ = score_uplink(stamped, stamped, {"transcript": "hello"}, hypothesis="hello")
+        self.assertEqual(result["underruns"], 0)
+        self.assertEqual(result["silence_pct"], 0)
+
+    def test_rebind_bpe_tokens_are_words(self):
+        reference = fixture()
+        result, _ = score_uplink(
+            reference,
+            reference,
+            {"transcript": "alpha bravo", "word_timestamps_ms": [250, 750]},
+            hypothesis={"text": "alpha bravo", "tokens": ["▁alpha", "▁bra", "vo"], "timestamps": [0.2, 0.7, 0.71]},
+            metadata={"ip_rebind_ms": 750, "rebind_window_ms": 500},
+        )
+        self.assertEqual(result["rebind_words_lost"], 0)
+        self.assertEqual(result["rebind_wer"], 0)
 
     def test_bad_timestamps_fail_loud(self):
         reference = fixture(9_600)
@@ -141,6 +162,7 @@ class VoiceCorpus(unittest.TestCase):
         capture = self.root / "capture"
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
+        (capture / "metadata.json").write_text('{"uplink_asset_id": "caller-turn-01"}')
         with patch("grader.voice.score.transcribe", return_value={"text": "hello", "tokens": [], "timestamps": []}):
             from .voice.score import grade
 
@@ -148,6 +170,7 @@ class VoiceCorpus(unittest.TestCase):
             grade(first, capture, output)
         self.assertTrue((output / "report.json").is_file())
         self.assertTrue((output / "comparison.mp4").is_file())
+        self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
 
 
 if __name__ == "__main__":
