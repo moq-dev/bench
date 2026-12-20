@@ -3,6 +3,8 @@
 import json
 import math
 
+from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
+
 SCHEMA_VERSION = 4
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
 EPOCH = 1
@@ -34,12 +36,12 @@ def validate(report):
                 if type(section[key]) not in (int, float) or not math.isfinite(section[key]) or section[key] < 0:
                     raise ValueError(f"invalid barge-in metric {key}")
     if version >= 4:
-        normalizer_version = report.get("text_normalizer_version", sections[0].get("text_normalizer_version"))
-        if type(normalizer_version) is not int or normalizer_version < 1:
-            raise ValueError("missing voice provenance text_normalizer_version")
-        digest = report.get("asr_model_sha256", sections[0].get("asr_model_sha256"))
+        normalizer_version = report.get("text_normalizer_version")
+        if type(normalizer_version) is not int or normalizer_version not in SUPPORTED_TEXT_NORMALIZER_VERSIONS:
+            raise ValueError("missing or invalid voice provenance text_normalizer_version")
+        digest = report.get("asr_model_sha256")
         if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
-            raise ValueError("missing voice provenance asr_model_sha256")
+            raise ValueError("missing or invalid voice provenance asr_model_sha256")
     aec = report.get("aec")
     if aec is not None:
         if not isinstance(aec, dict):

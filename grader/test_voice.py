@@ -12,7 +12,8 @@ import numpy as np
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
-from .voice.normalize import normalize, normalize_aligned
+from .voice.model import ASR_MODEL_SHA256
+from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _barge_in_metrics, _double_talk_text, _entity_accuracy, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
@@ -162,7 +163,9 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(result["entity_accuracy_pct"], 100)
         self.assertEqual(result["speech_coverage_pct"], 100)
         report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
-        validate(report)
+        self.assertNotIn("text_normalizer_version", result)
+        self.assertNotIn("asr_model_sha256", result)
+        validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256))
 
     def test_all_prior_schema_versions_remain_readable(self):
         self.assertEqual((SCHEMA_VERSION, EPOCH), (4, 1))
@@ -175,7 +178,13 @@ class VoiceGolden(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "text_normalizer_version"):
             validate(dict(report, schema_version=4))
         with self.assertRaisesRegex(ValueError, "asr_model_sha256"):
-            validate(dict(report, schema_version=4, text_normalizer_version=1))
+            validate(dict(report, schema_version=4, text_normalizer_version=1, asr_model_sha256="invalid"))
+        provenance = dict(text_normalizer_version=1, asr_model_sha256=ASR_MODEL_SHA256)
+        with self.assertRaisesRegex(ValueError, "text_normalizer_version"):
+            validate(dict(report, schema_version=4, uplink=dict(section, **provenance)))
+        for version in (0, -1, True, 2, 99):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
+                validate(dict(report, schema_version=4, text_normalizer_version=version, asr_model_sha256=ASR_MODEL_SHA256))
 
     def test_blackout_loses_coverage_and_entity(self):
         reference = fixture()
@@ -309,10 +318,23 @@ class VoiceCorpus(unittest.TestCase):
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
         (capture / "metadata.json").write_text('{"uplink_asset_id": "caller-turn-01"}')
-        with patch("grader.voice.score.transcribe", return_value={"text": "hello", "tokens": [], "timestamps": []}):
-            output = self.root / "nested" / "result"
-            grade(first, capture, output)
-        self.assertTrue((output / "report.json").is_file())
+        corpus = json.loads((first / "corpus.json").read_text())
+        prompt = next(asset for asset in corpus["assets"] if asset["id"] == "caller-turn-01")
+        prompt.update(transcript="Hello!", normalized_transcript="hello")
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256)
+        for key, expected in (("raw", "Hello!"), ("spoken", "hello")):
+            if key == "spoken":
+                del prompt["transcript"]
+            (first / "corpus.json").write_text(json.dumps(corpus))
+            output = self.root / "nested" / key
+            with patch("grader.voice.score.transcribe", return_value={"text": "Hello", "tokens": [], "timestamps": []}):
+                grade(first, capture, output)
+            report = json.loads((output / "report.json").read_text())
+            for field, value in provenance.items():
+                self.assertEqual(report[field], value)
+                self.assertNotIn(field, report["uplink"])
+            self.assertEqual(json.loads((output / "transcript.json").read_text()),
+                             dict(reference=expected, hypothesis="Hello", entities=["hello"], **provenance))
         self.assertTrue((output / "comparison.mp4").is_file())
         self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
 

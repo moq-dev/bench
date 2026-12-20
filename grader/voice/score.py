@@ -398,8 +398,6 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         "underruns": int(underruns),
         "post_interrupt_wire_bytes": None,
         "hypothesis": text,
-        "text_normalizer_version": TEXT_NORMALIZER_VERSION,
-        "asr_model_sha256": ASR_MODEL_SHA256,
     }
     scores["intelligible_turn_pct"] = float(_turn_intelligibility(corpus, text))
     if matches:
@@ -574,7 +572,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
     ref_path = reference_dir / uplink_asset.get("path", uplink_asset.get("stamped_path", ""))
     if not ref_path.is_file():
         raise FileNotFoundError(ref_path)
-    if not normalize(uplink_asset.get("normalized_transcript", uplink_asset.get("transcript", ""))):
+    if not normalize(_reference_text(uplink_asset)):
         raise ValueError("caller corpus asset is missing transcript metadata")
     capture_path = capture_dir / "audio.wav"
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
@@ -591,7 +589,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             metadata=metadata,
             cache=cache,
         )
-        report = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "scenario": metadata.get("scenario", "clean"), "uplink": uplink, "entities": uplink_asset.get("entities", []), "text_normalizer_version": TEXT_NORMALIZER_VERSION, "asr_model_sha256": ASR_MODEL_SHA256}
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256)
+        report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
+                      scenario=metadata.get("scenario", "clean"), uplink=uplink,
+                      entities=uplink_asset.get("entities", []), **provenance)
         scenario = report["scenario"]
         downlink_path = capture_dir / "downlink.wav"
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
@@ -665,7 +666,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                     segment = "double-talk" if talk[i] else "far-end-only" if far[i] else "inactive"
                     phases.append("residual echo" if residual[i] else segment)
         (result_dir / "report.json").write_text(serialize(report))
-        (result_dir / "transcript.json").write_text(json.dumps({"reference": uplink_asset.get("transcript", uplink_asset.get("text", "")), "normalized_reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", []), "text_normalizer_version": TEXT_NORMALIZER_VERSION, "asr_model_sha256": ASR_MODEL_SHA256}, indent=2) + "\n")
+        raw = uplink_asset.get("transcript", uplink_asset.get("text", uplink_asset.get("normalized_transcript", "")))
+        transcript = dict(reference=raw, hypothesis=uplink["hypothesis"], entities=report["entities"], **provenance)
+        (result_dir / "transcript.json").write_text(json.dumps(transcript, indent=2) + "\n")
         with (result_dir / "voice-timeline.jsonl").open("w") as file:
             latency = details["latency_ms"]
             for i in range(len(phases) or len(latency)):

@@ -5,6 +5,7 @@ import unicodedata
 from typing import NamedTuple
 
 TEXT_NORMALIZER_VERSION = 1
+SUPPORTED_TEXT_NORMALIZER_VERSIONS = (TEXT_NORMALIZER_VERSION,)
 
 _MONTHS = {name: index for index, name in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"), 1)}
 _UNITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
