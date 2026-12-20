@@ -67,7 +67,7 @@ def main():
                 self.reply(b'<script type=module src="peer.js"></script>', "text/html")
             elif self.path in (prefix + name for name in ("peer.js", "stats.mjs")):
                 self.reply(Path(__file__).with_name(self.path[len(prefix) :]).read_bytes(), "text/javascript")
-            elif self.path in (prefix + "media.mjs", prefix + "worker.mjs", prefix + "audio.mjs", prefix + "video.mjs"):
+            elif self.path in (prefix + "media.mjs", prefix + "worker.mjs", prefix + "audio.mjs"):
                 path = Path(__file__).parent.parent / "chromium" / self.path[len(prefix) :]
                 self.reply(path.read_bytes(), "text/javascript")
             elif self.path == prefix + "pcm":

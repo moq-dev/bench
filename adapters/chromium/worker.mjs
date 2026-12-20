@@ -1,5 +1,5 @@
 import { recording } from './audio.mjs';
-import { copyI420 } from './video.mjs';
+import { copyI420 } from './media.mjs';
 const now = () => performance.timeOrigin + performance.now();
 const header = 'YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n';
 const decoder = new TextDecoder();
@@ -125,9 +125,8 @@ async function receive({ video, audio }) {
 		return origin;
 	});
 	const [, , origin] = await Promise.all([pictures, samples(), stop]);
-    if (video_ms.some((time) => time < origin))
-        throw Error('video frame arrived before playout origin');
-    const { audio: log, pcm } = recording(blocks, origin);
+	if (video_ms.some((time) => time < origin)) throw Error('video frame arrived before playout origin');
+	const { audio: log, pcm } = recording(blocks, origin);
 	await transfer('pcm', pcm);
 	return { video_ms, audio: log };
 }

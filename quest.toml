@@ -27,9 +27,9 @@ run = "go test -C adapters/webrtc-pion-p2p ./..."
 tier = "pr"
 run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"
 
-[tests.chromium-audio]
+[tests.chromium-media]
 tier = "pr"
-run = "node --test adapters/chromium/audio.test.mjs"
+run = "node --test adapters/chromium/audio.test.mjs adapters/chromium/video.test.mjs adapters/webrtc-chrome-p2p/stats.test.mjs"
 
 [tests.chromium-y4m]
 tier = "pr"

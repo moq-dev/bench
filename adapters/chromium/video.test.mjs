@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { copyI420 } from './video.mjs';
+import { copyI420 } from './media.mjs';
 
 test('copies native I420 without requesting a conversion', async () => {
 	const pixels = new Uint8Array(6).map((_, index) => index + 1);

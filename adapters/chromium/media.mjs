@@ -21,6 +21,18 @@ function worker(job, streams) {
 	return { thread, ready: ready.promise, finished: finished.promise };
 }
 
+// Chromium only accepts explicit copy formats for RGB conversions.
+export async function copyI420(frame) {
+	if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
+	const { width, height } = frame.visibleRect;
+	const data = new Uint8Array(4 + frame.allocationSize());
+	const header = new DataView(data.buffer);
+	header.setUint16(0, width, true);
+	header.setUint16(2, height, true);
+	await frame.copyTo(data.subarray(4));
+	return data;
+}
+
 // Prepare the stamped clip before negotiating media. Call play once connected.
 export async function source() {
 	const video = new MediaStreamTrackGenerator({ kind: 'video' });
