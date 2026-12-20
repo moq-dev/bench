@@ -396,7 +396,7 @@ def _word_times(corpus, count, duration_ms):
     return [(index + 0.5) * duration_ms / count for index in range(count)]
 
 
-def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corpus, result, matches, to_caller=None):
+def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corpus, result, matches):
     window = float(metadata.get("rebind_window_ms", 500))
     if not math.isfinite(window) or window <= 0:
         raise ValueError("invalid rebind window")
@@ -417,17 +417,17 @@ def _rebind_scores(expected, text, latency, reference, rebind_ms, metadata, corp
     if len(timestamps) == len(tokens) and tokens:
         timestamped_words = _transcript_words(result)
     elif len(timestamps) == len(hyp_words):
-        timestamped_words = [
-            (word, float(to_caller_ms([float(stamp) * 1000], latency)[0]) if to_caller else float(stamp) * 1000)
-            for word, stamp in zip(hyp_words, timestamps)
-        ]
+        timestamped_words = [(word, float(stamp) * 1000) for word, stamp in zip(hyp_words, timestamps)]
     if timestamped_words:
-        points = sorted((capture_pos / 48, ref_sample / 48) for ref_sample, capture_pos in matches.items())
+        points = sorted(
+            (float(to_caller_ms([capture_pos / 48], latency)[0]), ref_sample / 48)
+            for ref_sample, capture_pos in matches.items()
+        )
         def reference_time(capture_time):
             if not points:
                 return capture_time
-            mapped = float(np.interp(capture_time, [point[0] for point in points], [point[1] for point in points]))
-            return float(to_caller(mapped) if to_caller else mapped)
+            caller_time = float(to_caller_ms([capture_time], latency)[0])
+            return float(np.interp(caller_time, [point[0] for point in points], [point[1] for point in points]))
         hyp_window = [word for word, stamp in timestamped_words if lo <= reference_time(stamp) <= hi]
     else:
         if hyp_words:
@@ -497,8 +497,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     if rebind is not None:
         if type(rebind) not in (int, float) or not math.isfinite(rebind) or rebind < 0:
             raise ValueError("invalid IP rebind timestamp")
-        mapper = lambda value: float(to_caller_ms([value], latency)[0])
-        lost, rebind_wer = _rebind_scores(expected, text, latency, reference, float(rebind), details, corpus, result, matches, mapper)
+        lost, rebind_wer = _rebind_scores(expected, text, latency, reference, float(rebind), details, corpus, result, matches)
         scores["rebind_words_lost"] = int(lost)
         scores["rebind_wer"] = float(rebind_wer)
     return scores, {"latency_ms": latency, "matches": matches, "transcript": result, "clean": clean}
@@ -651,11 +650,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             down_capture = audio.read_wav(downlink_path)
             down_clock_data = json.loads(down_clock_path.read_text())
             down_meta = dict(metadata)
-            burst_origin = down_meta.get("burst_origin_ms", down_meta.get("interrupt_ms", 0))
+            burst_origin = down_meta.get("burst_origin_ms", down_meta.get("interrupt_ms", down_clock_data.get("origin_ms", 0)))
             if down_meta.get("scenario") == "barge-in":
                 if "barge_in_onset_ms" not in down_meta:
                     raise ValueError("barge-in capture requires barge_in_onset_ms")
-                down_meta["barge_in_onset_ms"] = down_meta["barge_in_onset_ms"]
             downlink, _ = score_downlink(
                 down_ref,
                 down_capture,
@@ -694,9 +692,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             # caller timeline. The uplink latency is removed once, by the
             # shared mapper above, so acoustic delay remains a DSP parameter.
             render_caller_clock = render_clock_rel + float(render_origin) - float(mic_origin)
-            render_caller_clock = to_caller_ms(render_caller_clock, observed_latency)
             reference_clean = _unstamp(reference, uplink_corpus).astype(np.float64)
-            render_reference = _unstamp(down_ref, {**corpus, **downlink_asset})
             render_matches, _ = _alignment(down_ref, down_capture, render_clock_rel)
             render_clean = _cancel_matches(down_capture, down_ref, render_matches, {**corpus, **downlink_asset}).astype(np.float64)
             count = max(
@@ -709,7 +705,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             caller_grid_count = count
             near_grid = np.zeros(count, dtype=np.float64)
             near_grid[: len(reference_clean)] = reference_clean
-            mic_grid = _project_caller_grid(microphone if len(microphone) else [], caller_mic_clock, count=count)
+            mic_grid = _project_caller_grid(details["clean"].astype(np.float64), caller_mic_clock, count=count)
             render_grid = _project_caller_grid(render_clean, render_caller_clock, count=count)
             far_mask, talk_mask = derive_masks(near_grid, render_grid, rir, delay_ms=delay_ms, enr_db=enr_db)
             mask = np.asarray(talk_mask, dtype=bool)
@@ -739,14 +735,21 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                         entities.append(entity)
                         break
             transcript_words = _transcript_words(details["transcript"])
+            points = sorted((capture_pos / 48, ref_sample / 48) for ref_sample, capture_pos in details["matches"].items())
+
+            def asr_to_caller_ms(value):
+                if not points:
+                    return float(value)
+                return float(np.interp(float(value), [point[0] for point in points], [point[1] for point in points]))
+
             selected_hyp = []
             for word, stamp in transcript_words:
-                caller_stamp = float(to_caller_ms([stamp], observed_latency)[0])
+                caller_stamp = asr_to_caller_ms(stamp)
                 if 0 <= caller_stamp < len(mask) * 10 and mask[int(caller_stamp // 10)]:
                     selected_hyp.append(word)
             hypothesis = " ".join(selected_hyp) if transcript_words else details["transcript"].get("text", "")
             coverage = 100 * sum(np.sqrt(np.mean(mic_grid[index * audio.STEP : (index + 1) * audio.STEP] ** 2)) >= 32 for index in active_indices) / len(active_indices)
-            caller_mapper = lambda value: float(to_caller_ms([value], observed_latency)[0])
+            caller_mapper = asr_to_caller_ms
             aec = score_aec(
                 render_grid,
                 mic_grid,
