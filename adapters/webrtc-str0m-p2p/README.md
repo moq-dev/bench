@@ -19,7 +19,9 @@ video and 64 kbps for mono Opus. The str0m TWCC estimate up to that demand,
 less the audio allocation, drives live x264 ABR and VBV reconfiguration.
 str0m owns the packet queue, pacing and retransmissions.
 
-The receiver presents each decoded frame immediately. PCM buffers play
+On a video gap the receiver requests a keyframe over RTCP unless the new
+frame already is one. The sender serves PLI or FIR with an IDR on the next
+input frame. The receiver presents each decoded frame immediately. PCM buffers play
 in order at 48 kHz, starting a new timestamp block when the queue runs dry.
 The capture includes three seconds of drain time for the two-second deep
 queue and the retransmission allowance used by moq-shaper's WebRTC test.

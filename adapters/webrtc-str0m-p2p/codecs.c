@@ -1,5 +1,6 @@
 // One process per seed. All codec calls run on the single RTC thread.
 #include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 #include <x264.h>
 #include <opus.h>
@@ -41,7 +42,12 @@ const char *start_codecs(int kbps) {
     return decoder->codec->name;
 }
 
-int encode_video(uint8_t *raw, int64_t pts, int kbps, uint8_t **encoded) {
+// x264_encoder_open is versioned by X264_BUILD at link time.
+int encoder_build(void) {
+    return X264_BUILD;
+}
+
+int encode_video(uint8_t *raw, int64_t pts, int kbps, bool force_idr, uint8_t **encoded) {
     x264_param_t p;
     x264_encoder_parameters(encoder, &p);
     if (kbps != p.rc.i_bitrate) {
@@ -51,6 +57,7 @@ int encode_video(uint8_t *raw, int64_t pts, int kbps, uint8_t **encoded) {
     x264_picture_t in, out;
     x264_picture_init(&in);
     in.i_pts = pts;
+    if (force_idr) in.i_type = X264_TYPE_IDR;
     in.img.i_csp = X264_CSP_I420;
     in.img.i_plane = 3;
     av_image_fill_arrays(in.img.plane, in.img.i_stride, raw, AV_PIX_FMT_YUV420P, 1280, 720, 1);

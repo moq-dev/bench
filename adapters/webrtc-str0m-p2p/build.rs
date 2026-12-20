@@ -19,9 +19,6 @@ fn main() {
     for lib in ["x264", "libavcodec", "libavutil", "opus"] {
         let info = pkg_config::probe_library(lib).unwrap();
         build.includes(info.include_paths);
-        if lib == "x264" {
-            println!("cargo:rustc-env=X264_VERSION={}", info.version);
-        }
     }
     build
         .cargo_metadata(false)

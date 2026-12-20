@@ -12,7 +12,7 @@ use std::{
 use str0m::{
     bwe::{Bitrate, BweKind},
     format::Codec,
-    media::{Direction, Frequency, MediaKind, MediaTime, Mid},
+    media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid},
     net::{Protocol, Receive},
     Candidate, Event, Input, Output, Rtc, RtcConfig,
 };
@@ -98,6 +98,7 @@ async fn main() -> Result<()> {
     let mut proxy = None;
     let mut origin = None;
     let mut end = None;
+    let mut keyframe_requests = 0;
     let mut estimates = Vec::new();
     let mut left = [0; 65536];
     let mut right = [0; 65536];
@@ -160,7 +161,17 @@ async fn main() -> Result<()> {
                     }
                     Output::Event(Event::MediaData(d)) => {
                         ensure!(i != sender);
+                        if d.mid == mids[1] && !d.contiguous && !d.is_keyframe() {
+                            rtc.writer(d.mid)
+                                .context("video feedback")?
+                                .request_keyframe(None, KeyframeRequestKind::Pli)?;
+                        }
                         media.receive(d, mids, origin.context("early media")?)?;
+                    }
+                    Output::Event(Event::KeyframeRequest(request)) => {
+                        ensure!(i == sender && request.mid == mids[1]);
+                        keyframe_requests += 1;
+                        media.force_idr = true;
                     }
                     Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc {
                         estimate, ..
@@ -206,11 +217,12 @@ async fn main() -> Result<()> {
         "ice_pair": {"local": p.local.addr, "remote": p.remote.addr},
         "video_codec": media.codecs[1],
         "audio_codec": media.codecs[0],
-        "encoder": concat!("x264 ", env!("X264_VERSION")),
+        "encoder": media.encoder,
         "decoder": format!("libavcodec/{}", media.decoder),
         "versions": {"str0m": env!("STR0M_VERSION")},
         "encoded_bytes": {(direction): media.bytes},
         "received_bytes": media.received,
+        "keyframe_requests": keyframe_requests,
         "twcc_kbps": estimates
     });
     media.finish(&args)?;

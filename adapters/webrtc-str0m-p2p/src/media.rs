@@ -9,7 +9,9 @@ const FRAME: usize = 1280 * 720 * 3 / 2;
 const HEADER: &str = "YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n";
 extern "C" {
     fn start_codecs(rate: i32) -> *const c_char;
-    fn encode_video(raw: *mut u8, pts: i64, rate: i32, out: *mut *const u8) -> i32;
+    fn encoder_build() -> i32;
+    fn encode_video(raw: *mut u8, pts: i64, rate: i32, force_idr: bool, out: *mut *const u8)
+        -> i32;
     fn encode_audio(pcm: *const i16, out: *mut u8, len: i32) -> i32;
     fn decode_video(data: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32;
     fn decode_audio(data: *const u8, len: i32, out: *mut i16) -> i32;
@@ -27,6 +29,8 @@ pub struct Media {
     audio_end: f64,
     v: usize,
     a: usize,
+    pub encoder: String,
+    pub force_idr: bool,
     pub rate: i32,
     pub bytes: usize,
     pub received: usize,
@@ -71,6 +75,8 @@ impl Media {
             audio_end: 0.,
             a: 0,
             v: 0,
+            encoder: format!("x264 build {}", unsafe { encoder_build() }),
+            force_idr: false,
             rate,
             bytes: 0,
             received: 0,
@@ -119,7 +125,13 @@ impl Media {
                 self.input.read_exact(&mut self.raw)?;
                 let mut ptr = std::ptr::null();
                 let size = unsafe {
-                    encode_video(self.raw.as_mut_ptr(), self.v as i64, self.rate, &mut ptr)
+                    encode_video(
+                        self.raw.as_mut_ptr(),
+                        self.v as i64,
+                        self.rate,
+                        std::mem::take(&mut self.force_idr),
+                        &mut ptr,
+                    )
                 };
                 ensure!(size > 0, "x264 failed");
                 // x264 owns the contiguous access unit until the next encode.
@@ -208,11 +220,17 @@ fn round_trip_across_live_reconfiguration() {
         let mut decoded = vec![0; FRAME];
         let mut raw = vec![128; FRAME];
         for (pts, rate) in [4000, 700, 4000].into_iter().enumerate() {
-            let luma = 64 + 32 * pts as u8;
+            let luma = 64;
             raw[..1280 * 720].fill(luma);
             let mut packet = std::ptr::null();
-            let n = encode_video(raw.as_mut_ptr(), pts as i64, rate, &mut packet);
+            let n = encode_video(raw.as_mut_ptr(), pts as i64, rate, pts == 2, &mut packet);
             assert!(n > 0);
+            let unit = std::slice::from_raw_parts(packet, n as usize);
+            assert_eq!(
+                unit.windows(4)
+                    .any(|w| w[..3] == [0, 0, 1] && w[3] & 31 == 5),
+                pts != 1
+            );
             assert_eq!(
                 decode_video(packet, n, decoded.as_mut_ptr(), FRAME as i32),
                 FRAME as i32
