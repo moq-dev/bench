@@ -1,0 +1,126 @@
+"""Deterministic synthetic-room echo and double-talk scoring."""
+
+import math
+import re
+
+import numpy as np
+
+RATE = 48_000
+STEP = RATE // 100
+VAD_RMS = 32.0
+WORD = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)?")
+
+
+def _normalize(text):
+    return WORD.findall(str(text).lower())
+
+
+def _wer(reference, hypothesis):
+    ref, hyp = _normalize(reference), _normalize(hypothesis)
+    row = list(range(len(hyp) + 1))
+    for i, expected in enumerate(ref, 1):
+        current = [i]
+        for j, actual in enumerate(hyp, 1):
+            current.append(min(current[-1] + 1, row[j] + 1, row[j - 1] + (expected != actual)))
+        row = current
+    return row[-1] / max(len(ref), 1)
+
+
+def convolve_rir(render, rir, delay_ms=0):
+    """Convolve a rendered speaker signal with a room impulse response."""
+    render = np.asarray(render, dtype=np.float64)
+    rir = np.asarray(rir, dtype=np.float64)
+    if render.ndim != 1 or rir.ndim != 1 or not len(render) or not len(rir):
+        raise ValueError("render and RIR must be non-empty mono signals")
+    if type(delay_ms) not in (int, float) or not math.isfinite(delay_ms) or delay_ms < 0:
+        raise ValueError("invalid acoustic delay")
+    delay = round(delay_ms * RATE / 1000)
+    result = np.convolve(render, rir, mode="full")
+    return np.pad(result, (delay, 0))
+
+
+def _windows(samples, count=None):
+    samples = np.asarray(samples, dtype=np.float64)
+    count = len(samples) // STEP if count is None else count
+    return [samples[index * STEP : (index + 1) * STEP] for index in range(count)]
+
+
+def _power(samples):
+    return float(np.mean(np.asarray(samples, dtype=np.float64) ** 2)) if len(samples) else 0.0
+
+
+def _mask_from_windows(mask, count):
+    if mask is None:
+        return np.ones(count, dtype=bool)
+    values = np.asarray(mask, dtype=bool)
+    if len(values) != count:
+        raise ValueError("AEC segment mask does not match audio")
+    return values
+
+
+def score_aec(
+    far_end,
+    microphone,
+    rir,
+    *,
+    delay_ms=0,
+    far_end_only=None,
+    double_talk=None,
+    near_end=None,
+    reference_text="",
+    hypothesis=None,
+    entity_accuracy_pct=None,
+    speech_coverage_pct=None,
+    far_end_tokens=None,
+):
+    """Score ERLE, false barge-in, and double-talk transcript quality.
+
+    ``far_end`` is the actual rendered speaker PCM captured from the contender.
+    Segment masks contain one boolean per 10 ms window and are supplied by the
+    orchestrator's scenario timeline.
+    """
+    far_end = np.asarray(far_end, dtype=np.float64)
+    microphone = np.asarray(microphone, dtype=np.float64)
+    if far_end.ndim != 1 or microphone.ndim != 1 or not len(far_end) or not len(microphone):
+        raise ValueError("AEC signals must be non-empty mono audio")
+    count = min(len(far_end), len(microphone)) // STEP
+    if count == 0:
+        raise ValueError("AEC signals are shorter than one scoring window")
+    echo = convolve_rir(far_end, rir, delay_ms)
+    if len(echo) < count * STEP:
+        echo = np.pad(echo, (0, count * STEP - len(echo)))
+    echo = echo[: count * STEP]
+    mic = microphone[: count * STEP]
+    far_mask = _mask_from_windows(far_end_only, count)
+    echo_windows = _windows(echo, count)
+    mic_windows = _windows(mic, count)
+    selected = [index for index in range(count) if far_mask[index]]
+    input_power = sum(_power(echo_windows[index]) for index in selected) / max(len(selected), 1)
+    residual_power = sum(_power(mic_windows[index]) for index in selected) / max(len(selected), 1)
+    erle = 10 * math.log10(max(input_power, 1e-12) / max(residual_power, 1e-12)) if selected else None
+    token_windows = far_end_tokens if isinstance(far_end_tokens, (list, tuple)) and len(far_end_tokens) == count else None
+    token_flag = lambda index: bool(token_windows[index]) if token_windows is not None else bool(far_end_tokens)
+    false = sum(_power(mic_windows[index]) ** 0.5 >= VAD_RMS or token_flag(index) for index in selected) / max(len(selected), 1) * 100 if selected else None
+    result = {
+        "erle_db": float(erle) if erle is not None else None,
+        "false_barge_in_rate_pct": float(false) if false is not None else None,
+        "far_end_only_windows": len(selected),
+    }
+    if double_talk is not None:
+        talk_mask = _mask_from_windows(double_talk, count)
+        talk_samples = mic[talk_mask.repeat(STEP)]
+        if not len(talk_samples):
+            raise ValueError("double-talk mask has no windows")
+        result["double_talk_rms"] = float(np.sqrt(_power(talk_samples)))
+        result["double_talk_wer"] = float(_wer(reference_text, hypothesis or ""))
+        result["entity_accuracy_pct"] = None if entity_accuracy_pct is None else float(entity_accuracy_pct)
+        result["speech_coverage_pct"] = None if speech_coverage_pct is None else float(speech_coverage_pct)
+    return result
+
+
+def score_rir(*args, **kwargs):
+    """Compatibility name for the synthetic-RIR scorer."""
+    return score_aec(*args, **kwargs)
+
+
+rir_convolve = convolve_rir

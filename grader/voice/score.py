@@ -15,6 +15,7 @@ import numpy as np
 from .. import audio
 from .model import transcribe
 from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
+from .rir import score_aec
 
 RATE = 48_000
 DEFAULT_PILOT_SEED = 1
@@ -188,32 +189,113 @@ def _cancel_matches(capture, reference, matches, corpus):
     return np.clip(clean, -32768, 32767).astype(np.int16)
 
 
-def _wire_bytes(path, interrupt_ms=None):
-    if path is None or interrupt_ms is None:
-        return None
-    before = None
-    after = []
-    cumulative = False
-    previous_timestamp = None
+def _wire_rows(path):
+    """Read the orchestrator's monotonic cumulative byte samples."""
+    rows = []
+    previous = None
     for line in Path(path).read_text().splitlines():
         row = json.loads(line)
         timestamp = row.get("timestamp_ms", row.get("time_ms", row.get("capture_ms")))
-        value = row.get("bytes", row.get("cumulative_bytes"))
-        if type(timestamp) not in (int, float) or not math.isfinite(timestamp) or (previous_timestamp is not None and timestamp < previous_timestamp):
+        if type(timestamp) not in (int, float) or not math.isfinite(timestamp) or (previous is not None and timestamp < previous):
             raise ValueError("invalid wire byte timestamp")
-        previous_timestamp = timestamp
-        cumulative = cumulative or "cumulative_bytes" in row
-        if type(value) is not int or value < 0:
-            raise ValueError("invalid wire byte count")
-        if timestamp < interrupt_ms:
-            before = value
-        else:
-            after.append(value)
-    if not after:
-        return 0
-    if cumulative:
-        return max(0, after[-1] - (before or 0))
-    return sum(after)
+        previous = timestamp
+        rows.append((float(timestamp), row))
+    if not rows:
+        raise ValueError("wire byte series is empty")
+    return rows
+
+
+def _wire_value(row, direction="down"):
+    """Extract a direction's counter from either supported wire-series shape."""
+    value = row.get(direction)
+    if isinstance(value, dict):
+        value = value.get("bytes", value.get("cumulative_bytes"))
+    if value is None and direction == "down":
+        value = row.get("bytes", row.get("cumulative_bytes"))
+    if value is None:
+        value = row.get(f"{direction}_bytes", row.get(f"{direction}_cumulative_bytes"))
+    if type(value) is not int or value < 0:
+        raise ValueError("invalid wire byte count")
+    return value
+
+
+def _wire_delta(path, start_ms, end_ms=None, direction="down"):
+    """Interpolate a cumulative direction counter at both clock boundaries."""
+    rows = _wire_rows(path)
+    points = [(time, _wire_value(row, direction)) for time, row in rows]
+    cumulative = any("cumulative_bytes" in row or isinstance(row.get(direction), dict) and "cumulative_bytes" in row.get(direction, {}) for _, row in rows)
+    if not cumulative:
+        total = 0
+        expanded = []
+        for time, value in points:
+            total += value
+            expanded.append((time, total))
+        points = expanded
+
+    def interpolate(time):
+        if time <= points[0][0]:
+            return float(points[0][1])
+        if time >= points[-1][0]:
+            return float(points[-1][1])
+        for (left_time, left), (right_time, right) in zip(points, points[1:]):
+            if left_time <= time <= right_time:
+                if right_time == left_time:
+                    return float(right)
+                fraction = (time - left_time) / (right_time - left_time)
+                return left + fraction * (right - left)
+        raise AssertionError("wire interpolation failed")
+
+    end_ms = points[-1][0] if end_ms is None else end_ms
+    if end_ms < start_ms:
+        raise ValueError("wire byte interval is reversed")
+    return max(0, round(interpolate(end_ms) - interpolate(start_ms)))
+
+
+def _wire_bytes(path, interrupt_ms=None):
+    if path is None or interrupt_ms is None:
+        return None
+    return _wire_delta(path, interrupt_ms)
+
+
+def _barge_in_metrics(capture, clock, onset_ms, wire_series=None):
+    """Measure speaker stop and residual speech on 10 ms RMS windows."""
+    if type(onset_ms) not in (int, float) or not math.isfinite(onset_ms):
+        raise ValueError("invalid barge-in onset timestamp")
+    samples = np.asarray(capture, dtype=np.int32)
+    if len(samples) != len(clock):
+        raise ValueError("barge-in capture and clock lengths differ")
+    windows = []
+    for start in range(0, len(samples) - audio.STEP + 1, audio.STEP):
+        end = start + audio.STEP
+        if clock[end - 1] < onset_ms:
+            continue
+        rms = float(np.sqrt(np.mean(samples[start:end].astype(np.float64) ** 2)))
+        windows.append((float(clock[start]), float(clock[end - 1] + 10), rms))
+    floor = 32.0
+    sustained = 10
+    silence_index = None
+    for index in range(len(windows) - sustained + 1):
+        if all(item[2] < floor for item in windows[index : index + sustained]):
+            silence_index = index
+            break
+    if silence_index is None:
+        stop = None
+        leak = None
+    else:
+        silence_start = max(onset_ms, windows[silence_index][0])
+        stop = float(silence_start - onset_ms)
+        residual = [item for item in windows[silence_index:] if item[2] >= floor]
+        leak = float(max((item[1] for item in residual), default=silence_start) - silence_start)
+    metrics = {
+        "barge_in_stop_ms": stop,
+        "barge_in_post_stop_leak_ms": leak,
+        "post_interrupt_wire_bytes": None,
+        "post_interrupt_tail_wire_bytes": None,
+    }
+    if wire_series is not None and stop is not None:
+        metrics["post_interrupt_wire_bytes"] = _wire_delta(wire_series, onset_ms, onset_ms + stop)
+        metrics["post_interrupt_tail_wire_bytes"] = _wire_delta(wire_series, onset_ms)
+    return metrics
 
 
 def _word_times(corpus, count, duration_ms):
@@ -361,7 +443,10 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, wire_s
     received = [tick for tick, value in enumerate(latency) if value is not None and active[tick * audio.STEP : (tick + 1) * audio.STEP].any()]
     result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 - burst_origin_ms) if received else None
     result["speech_coverage_pct"] = float(_speech_coverage(reference, capture, clock, latency, corpus, active))
-    result["post_interrupt_wire_bytes"] = _wire_bytes(wire_series, burst_origin_ms) if scenario == "barge-in" and wire_series else None
+    if scenario == "barge-in":
+        result.update(_barge_in_metrics(_unstamp(capture, corpus), clock, burst_origin_ms, wire_series))
+    else:
+        result.update({"barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
 
 
@@ -393,6 +478,12 @@ def _render_evidence(conversation, output, reference, hypothesis, report, durati
         f"WER {uplink.get('wer', 0):.3f} | coverage {uplink.get('speech_coverage_pct', 0):.1f}% | "
         f"audio {uplink.get('audio_coverage_pct', 0):.1f}% | end {uplink.get('end_of_turn_ms') or 0:.1f} ms"
     )
+    downlink = report.get("downlink")
+    if isinstance(downlink, dict) and downlink.get("barge_in_stop_ms") is not None:
+        hud += f" | barge stop {downlink['barge_in_stop_ms']:.1f} ms | leak {downlink.get('barge_in_post_stop_leak_ms') or 0:.1f} ms"
+    aec = report.get("aec")
+    if isinstance(aec, dict) and aec.get("erle_db") is not None:
+        hud += f" | ERLE {aec['erle_db']:.1f} dB | false barge {aec.get('false_barge_in_rate_pct', 0):.1f}%"
     transcript = f"REFERENCE: {reference}\nHYPOTHESIS: {hypothesis}\n{entity_line}\n{hud}"
     text_path.write_text(f"1\n{_srt_time(0)} --> {_srt_time(duration)}\n{transcript}\n\n")
     subtitle_options = ""
@@ -484,11 +575,49 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 corpus={**corpus, **downlink_asset},
             )
             report["downlink"] = downlink
+        scenario = metadata.get("scenario", "clean")
+        if scenario in {"aec", "double-talk", "aec-double-talk"}:
+            if metadata.get("render_tap") is not True:
+                raise ValueError("AEC captures must declare a live render tap")
+            far_path = capture_dir / "far_end.wav"
+            mic_path = capture_dir / "aec_mic.wav"
+            if not far_path.exists() or not mic_path.exists():
+                raise ValueError("AEC capture requires far_end.wav and aec_mic.wav")
+            from .rir import score_aec
+            rir_asset = _select_asset(corpus, metadata, "rir", "rir_asset_id")
+            rir_path = reference_dir / rir_asset.get("path", rir_asset.get("stamped_path", ""))
+            far_end, microphone, rir = audio.read_wav(far_path), audio.read_wav(mic_path), audio.read_wav(rir_path)
+            far_mask = metadata.get("far_end_only_windows")
+            talk_mask = metadata.get("double_talk_windows")
+            double_talk_result = _hypothesis(microphone, None, cache) if talk_mask is not None else {"text": "", "tokens": []}
+            reference_text, entities, _ = _entities(uplink_asset)
+            aec = score_aec(
+                far_end,
+                microphone,
+                rir,
+                delay_ms=metadata.get("acoustic_delay_ms", 0),
+                far_end_only=far_mask,
+                double_talk=talk_mask,
+                reference_text=metadata.get("double_talk_reference", reference_text),
+                hypothesis=metadata.get("double_talk_hypothesis", double_talk_result.get("text", "")),
+                entity_accuracy_pct=metadata.get("entity_accuracy_pct", _entity_accuracy(entities, double_talk_result.get("text", ""))),
+                speech_coverage_pct=metadata.get("speech_coverage_pct", 100.0),
+                far_end_tokens=metadata.get("far_end_tokens"),
+            )
+            report["aec"] = aec
         (result_dir / "report.json").write_text(serialize(report))
         (result_dir / "transcript.json").write_text(json.dumps({"reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", [])}, indent=2) + "\n")
         with (result_dir / "voice-timeline.jsonl").open("w") as file:
             for index, value in enumerate(details["latency_ms"]):
-                file.write(json.dumps({"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "sample_10ms": index, "latency_ms": value, "matched": value is not None}, allow_nan=False) + "\n")
+                row = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "sample_10ms": index, "latency_ms": value, "matched": value is not None}
+                if "downlink" in report and report["downlink"].get("barge_in_stop_ms") is not None:
+                    barge = report["downlink"]
+                    onset = float(metadata.get("barge_in_onset_ms", metadata.get("interrupt_ms", 0)))
+                    stop = onset + barge["barge_in_stop_ms"]
+                    row.update({"barge_in_onset_ms": onset, "barge_in_silence_start_ms": stop, "barge_in_stop_ms": barge["barge_in_stop_ms"], "barge_in_post_stop_leak_ms": barge["barge_in_post_stop_leak_ms"]})
+                if "aec" in report:
+                    row.update({"aec_erle_db": report["aec"]["erle_db"], "aec_far_end_only": True, "aec_false_barge_in_rate_pct": report["aec"]["false_barge_in_rate_pct"]})
+                file.write(json.dumps(row, allow_nan=False) + "\n")
         _write_conversation(reference, capture, result_dir / "conversation.wav")
         _render_evidence(result_dir / "conversation.wav", result_dir / "comparison.mp4", _entities(uplink_asset)[0], uplink["hypothesis"], report, max(len(reference), len(capture)))
         if output.exists():

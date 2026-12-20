@@ -11,7 +11,8 @@ import numpy as np
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
 from .voice.report import EPOCH, SCHEMA_VERSION, validate
-from .voice.score import score_downlink, score_uplink
+from .voice.rir import score_aec
+from .voice.score import _barge_in_metrics, score_downlink, score_uplink
 
 
 def fixture(length=96_000):
@@ -21,6 +22,25 @@ def fixture(length=96_000):
 
 
 class VoiceGolden(unittest.TestCase):
+    def test_barge_in_stop_and_residual_leak(self):
+        samples = np.zeros(48_000, dtype=np.int16)
+        samples[4_800:10_560] = 1_000
+        samples[16_800:18_240] = 1_000
+        clock = np.arange(len(samples), dtype=float) / 48
+        result = _barge_in_metrics(samples, clock, 100)
+        self.assertAlmostEqual(result["barge_in_stop_ms"], 120, delta=10)
+        self.assertGreaterEqual(result["barge_in_post_stop_leak_ms"], 20)
+
+    def test_synthetic_rir_pass_through_and_cancelled(self):
+        far = np.random.default_rng(2).normal(0, 1_000, 48_000).astype(np.int16)
+        rir = np.array([1.0], dtype=np.float64)
+        passed = score_aec(far, far, rir)
+        self.assertAlmostEqual(passed["erle_db"], 0, delta=0.1)
+        self.assertGreater(passed["false_barge_in_rate_pct"], 99)
+        cancelled = score_aec(far, np.zeros_like(far), rir)
+        self.assertGreater(cancelled["erle_db"], 50)
+        self.assertEqual(cancelled["false_barge_in_rate_pct"], 0)
+
     def test_clean_prompt_and_schema(self):
         reference = fixture()
         corpus = {"transcript": "August fifteenth eighteen eighty two", "entities": ["August fifteenth", "eighteen eighty two"]}
