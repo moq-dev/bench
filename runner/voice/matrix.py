@@ -11,6 +11,8 @@ VOICE_EPOCH = 1
 VOICE_SCHEMA_VERSION = 2
 POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
 VOICE_SEEDS = tuple(POLICY["seeds"])
+VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
+VOICE_TUNED_LATENCY_MS = POLICY["tuned_max_latency_ms"]
 VOICE_ADAPTERS = {
     "ws-opus": ("websocket", "opus", "direct"),
     "ws-pcm16": ("websocket", "pcm16", "direct"),
@@ -74,6 +76,44 @@ def scenario_policy(name: str) -> dict:
         return dict(POLICY["scenarios"][name])
     except KeyError as error:
         raise ValueError(f"unknown Voice scenario {name}") from error
+
+
+def latency_budget(adapter: str, scenario: dict, fallback: int | None = None) -> int:
+    """Select the epoch budget, including the explicitly tuned browser row."""
+    value = scenario.get("max_latency_ms")
+    if value is None:
+        value = VOICE_TUNED_LATENCY_MS if adapter.endswith("-tuned") else (
+            VOICE_DEFAULT_LATENCY_MS if fallback is None else fallback
+        )
+    if type(value) is not int or value <= 0:
+        raise ValueError("Voice max_latency_ms must be a positive integer")
+    return value
+
+
+def validate_profiles() -> None:
+    """Reject a profile matrix that cannot be consumed by the pinned shaper."""
+    if set(voice_profiles()) != set(POLICY["scenarios"]):
+        raise ValueError("Voice policy and profile matrix disagree")
+    for name in voice_profiles():
+        profile = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / _profile_path(name)).read_text())
+        if profile.get("name") != name or profile.get("shared") is not True:
+            raise ValueError(f"invalid Voice profile identity: {name}")
+        policy = scenario_policy(name)
+        steps = profile.get(policy["direction"], {}).get("steps", [])
+        previous = 0.0
+        for step in steps:
+            at = step.get("at")
+            if not isinstance(at, str) or not at.endswith("s") or float(at[:-1]) <= previous:
+                raise ValueError(f"Voice profile steps must increase after startup: {name}")
+            previous = float(at[:-1])
+        if policy.get("kind") in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
+            if not steps or steps[0].get("loss") != 1.0:
+                raise ValueError(f"Voice blackout must use explicit packet loss: {name}")
+            if steps[-1].get("loss") != 0.0:
+                raise ValueError(f"Voice blackout must restore packet loss: {name}")
+
+
+validate_profiles()
 
 
 def voice_matrix():

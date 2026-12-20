@@ -12,7 +12,7 @@ from .matrix import VOICE_SEEDS, VoiceCell, voice_matrix
 from .matrix import POLICY, scenario_policy
 from runner.bundle import summarize
 
-REQUIRED = ("profile.toml", "adapter.json", "impairment.report.json", "wire_bytes_series.jsonl", "host.jsonl",
+REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "wire_bytes_series.jsonl", "host.jsonl",
             "report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4")
 
 
@@ -57,6 +57,8 @@ def fingerprint(path: Path) -> dict[str, str]:
 
 def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) -> dict:
     """Publish only an exact, complete epoch matrix with unchanged evidence."""
+    if POLICY["epoch"] != EPOCH or POLICY["schema_version"] != SCHEMA_VERSION:
+        raise ValueError("Voice profile policy and grader schema are from different epochs")
     expected = {(cell, seed) for cell in voice_matrix() for seed in VOICE_SEEDS}
     if completed.keys() != expected:
         raise ValueError("incomplete or unexpected Voice matrix")

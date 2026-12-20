@@ -114,6 +114,7 @@ class VoiceRunner(unittest.TestCase):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
                   "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
+                  "phase_evidence": [{"phase": 0, "counter": 250, "timestamp_ms": 1.0}],
                   "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
         def verify(**update):
             path.write_text(json.dumps({**report, **update}))

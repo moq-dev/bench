@@ -15,7 +15,7 @@ from ..host import exclusive, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import POLICY, ROOT, VOICE_ADAPTERS, VOICE_SEEDS, scenario_policy, voice_matrix
+from .matrix import POLICY, ROOT, VOICE_ADAPTERS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix
 
 
 def executable(name):
@@ -97,7 +97,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
             row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
             policy = scenario_policy(cell.profile)
             direction = policy["direction"]
-            latency = policy.get("max_latency_ms", max_latency_ms)
+            latency = latency_budget(cell.adapter, policy, max_latency_ms)
             for seed in VOICE_SEEDS:
                 work = stage / "captures" / cell.path / str(seed)
                 work.mkdir(parents=True)
@@ -120,13 +120,13 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind")
                 write_impairment_report(work / "impairment.report.json", verified)
                 metadata = json.loads((work / "metadata.json").read_text())
-                if metadata.get("scenario") != policy["kind"] or not metadata.get("uplink_asset_id"):
+                if metadata.get("scenario") != cell.profile or metadata.get("scenario_kind") != policy["kind"] or not metadata.get("uplink_asset_id"):
                     raise ValueError("invalid Voice capture metadata")
                 destination = bundle / cell.path / str(seed)
                 grade(source, work, destination)
                 if cell.profile == "clean":
                     clean(json.loads((destination / "report.json").read_text()))
-                for name in ("profile.toml", "adapter.json", "host.jsonl",
+                for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl",
                              "wire_bytes_series.jsonl", "impairment.report.json"):
                     (work / name).rename(destination / name)
                 completed[cell, seed] = fingerprint(destination)

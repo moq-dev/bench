@@ -105,9 +105,18 @@ def merge_roles(work: Path, target: str) -> None:
     """Combine observations at the senders, rejecting conflicting session data."""
     caller = json.loads((work / "caller.json").read_text())
     agent = json.loads((work / "agent.json").read_text())
-    for key in ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels"):
+    if caller.get("mode") != "sender" or agent.get("mode") not in ("agent", "receiver"):
+        raise ValueError("Voice endpoint roles do not match the runner contract")
+    for key in ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels", "bitrate_bps", "max_latency_ms"):
         if agent[key] != caller[key]:
             raise ValueError(f"endpoint disagreement on {key}")
+    caller_versions = caller.get("versions")
+    agent_versions = agent.get("versions")
+    if not isinstance(caller_versions, dict) or not isinstance(agent_versions, dict):
+        raise ValueError("missing endpoint component pins")
+    for name in caller_versions.keys() & agent_versions.keys():
+        if caller_versions[name] != agent_versions[name]:
+            raise ValueError(f"endpoint disagreement on component pin {name}")
     if agent["local"] != target or agent.get("fallback", False) is not False:
         raise ValueError("agent did not use the negotiated socket")
     caller["encoded_bytes"] = {"up": caller["encoded_bytes"]["up"], "down": agent["encoded_bytes"]["down"]}

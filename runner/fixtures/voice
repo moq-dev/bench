@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -22,10 +23,22 @@ def main():
     transport = {"ws-opus": "websocket", "moq-native-direct": "quic",
                  "moq-js-direct": "webtransport"}[args.adapter]
     common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus",
-              "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"}}
+              "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
+              "mode": "agent", "bitrate_bps": 32000, "max_latency_ms": args.max_latency_ms}
     rebind = args.scenario == "nat-rebind" and not os.environ.get("FIXTURE_STOP_EARLY")
     tcp = transport == "websocket"
     payload = bytes(range(256)) * 4
+    def duration():
+        if args.scenario.startswith("blackout-"):
+            _, length, placement = args.scenario.split("-")
+            return {"early": 0.5, "mid": 5.0, "end": 10.0}[placement] + int(length) / 1000 + 0.5
+        if args.scenario.startswith("pareto-"):
+            return 5.0 + int(args.scenario.split("-")[1]) / 1000 + 0.5
+        if args.scenario.startswith("cellular-"):
+            return 20.5
+        if args.scenario.startswith("tts-blackout-"):
+            return 1.5 + int(args.scenario.split("-")[2]) / 1000 + 0.5
+        return 0.0
     (args.output_dir / args.role).write_text(os.readlink("/proc/self/ns/net"))
     with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
         sock.settimeout(10)
@@ -50,15 +63,20 @@ def main():
                                 conn.sendall(data)
                                 sent += len(data)
             else:
+                total = duration()
+                end = time.monotonic() + total if total else float("inf")
                 while True:
                     data, addr = sock.recvfrom(65535)
                     peer = "%s:%d" % addr
                     if not peers or peers[-1] != peer:
                         peers.append(peer)
                     sent += sock.sendto(data, addr)
-                    if (rebind and len(peers) == 2) or (not rebind and sent == 4 * len(payload)):
+                    if (rebind and len(peers) == 2) or (not rebind and ((end and time.monotonic() >= end) or sent == 4 * len(payload))):
                         break
-            args.manifest_out.write_text(json.dumps({**common, "local": local, "peer_history": peers,
+            args.manifest_out.write_text(json.dumps({**common, "local": local, "topology": "direct",
+                                                      "codec": "opus", "bitrate_bps": 32000,
+                                                      "max_latency_ms": args.max_latency_ms,
+                                                      "peer_history": peers,
                                                       "encoded_bytes": {"down": sent}}))
             (args.output_dir / "agent.metadata.json").write_text(json.dumps({"uplink_asset_id": "fixture"}))
             return
@@ -76,18 +94,25 @@ def main():
                     monitor.kill()
         sock.connect(target)
         sent = received = len(payload) if rebind and tcp else 0
+        started = time.monotonic()
+        with args.events_out.open("w") as events:
+            print(json.dumps({"event": "utterance_started", "monotonic_ms": time.monotonic_ns() / 1_000_000}), file=events, flush=True)
         # UDP rebind is observed at the agent. Use a live round trip across the
         # scheduled change, preserving the same local socket.
         if rebind and not tcp:
-            import time
             start = time.monotonic()
-        for _ in range(1 if rebind else 4):
+        total = duration()
+        for _ in range(1 if rebind else (4 if not total else 10000)):
             sock.sendall(payload)
             sent += len(payload)
             data = sock.recv(len(payload), socket.MSG_WAITALL)
             if data != payload:
                 raise ValueError("corrupt echo")
             received += len(data)
+            if total and time.monotonic() - started >= total:
+                break
+            if total:
+                time.sleep(0.01)
         if rebind and not tcp:
             time.sleep(max(0, 5 - (time.monotonic() - start)))
             sock.sendall(payload)
@@ -108,8 +133,18 @@ def main():
     }))
     (args.output_dir / "caller.metadata.json").write_text(json.dumps({
         "scenario": args.scenario,
+        "scenario_kind": "nat-rebind" if args.scenario == "nat-rebind" else (
+            "clean" if args.scenario == "clean" else (
+                "downlink-blackout" if args.scenario.startswith("tts-blackout-") else (
+                    "uplink-pareto" if args.scenario.startswith("pareto-") else (
+                        "uplink-bufferbloat" if args.scenario.startswith("cellular-") else "uplink-blackout"
+                    )
+                )
+            )
+        ),
     }))
-    args.events_out.write_text('{"event":"fixture-complete"}\n')
+    with args.events_out.open("a") as events:
+        print(json.dumps({"event": "fixture-complete"}), file=events)
 
 
 if __name__ == "__main__":

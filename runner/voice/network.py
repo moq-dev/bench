@@ -37,12 +37,17 @@ def setup():
     """], check=True)
 
 
-def qdisc(direction, config, rate):
+def qdisc(direction, config, rate=None):
     interface = CALLER if direction == "up" else AGENT
     command = ["tc"] if direction == "up" else ["tc", "-n", "agent"]
     command += ["qdisc", "replace", "dev", interface, "root", "netem", "delay", config["delay"]]
     if rate:
         command += ["rate", f"{rate}bit"]
+    loss = config.get("loss", 0)
+    if type(loss) not in (int, float) or not 0 <= loss <= 1:
+        raise ValueError("netem loss must be a probability between zero and one")
+    if loss:
+        command += ["loss", f"{loss * 100:g}%"]
     subprocess.run(command, check=True)
 
 
@@ -61,6 +66,39 @@ def wire():
     return {"timestamp_ms": time.monotonic_ns() / 1e6,
             "up_bytes": int((stats / "tx_bytes").read_text()),
             "down_bytes": int((stats / "rx_bytes").read_text())}
+
+
+def _anchor_time(work, anchor_name, fallback):
+    """Use an endpoint's media event as the impairment clock origin.
+
+    Adapters may report an explicit monotonic timestamp. A first observed media
+    byte is the safe fallback for older adapters and still avoids process-launch
+    timing, which varies with namespace setup and browser startup.
+    """
+    event_names = {
+        "utterance": {"utterance_started", "speech_started"},
+        "first-audio": {"first_audio", "tts_first_audio"},
+    }.get(anchor_name, {"utterance_started", "speech_started", "first_audio", "tts_first_audio"})
+    for role in ("caller", "agent"):
+        path = work / f"{role}.events.jsonl"
+        if not path.is_file():
+            continue
+        try:
+            lines = path.read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("event") not in event_names:
+                continue
+            stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
+            if type(stamp) in (int, float):
+                return float(stamp) / 1000
+            return fallback
+    return None
 
 
 @contextmanager
@@ -106,6 +144,7 @@ def run(executable, adapter, latency, source, work):
     scenario = profile["name"]
     tcp = VOICE_ADAPTERS[adapter][0] == "websocket"
     direction = scenario_policy(scenario)["direction"]
+    anchor_name = scenario_policy(scenario).get("anchor", "utterance")
     steps = profile[direction].get("steps", []) if tcp else []
     bind = REMOTE if tcp else "127.0.0.1"
     control = work / "control"
@@ -139,10 +178,13 @@ def run(executable, adapter, latency, source, work):
         with route(target, work, profile, tcp) as (endpoint, shaper):
             phase = 0
             rebinds = 0
-            start = time.monotonic()
+            launch = time.monotonic()
+            anchor = None
+            phase_evidence = []
             with (work / "wire_bytes_series.jsonl").open("x") as stream:
                 previous = wire()
-                baseline = previous[f"{direction}_bytes"]
+                initial = previous[f"{direction}_bytes"]
+                last_phase_bytes = initial
                 print(json.dumps(previous), file=stream)
                 with process(command("caller", "10.231.0.1", endpoint)) as caller:
                     while True:
@@ -155,24 +197,36 @@ def run(executable, adapter, latency, source, work):
                             raise ValueError("wire counters regressed")
                         print(json.dumps(row), file=stream)
                         previous = row
+                        if anchor is None:
+                            anchor = _anchor_time(work, anchor_name, time.monotonic())
+                            if anchor is None and row[f"{direction}_bytes"] > initial:
+                                anchor = time.monotonic()
                         if caller.returncode == agent.returncode == 0:
                             break
                         if phase < len(steps):
                             step = steps[phase]
-                            if time.monotonic() - start >= float(step["at"].removesuffix("s")):
+                            if anchor is not None and time.monotonic() - anchor >= float(step["at"].removesuffix("s")):
                                 count = row[f"{direction}_bytes"]
-                                if count <= baseline:
+                                if count <= last_phase_bytes:
                                     raise ValueError("no traffic before netem transition")
+                                transition = {
+                                    "phase": phase,
+                                    "at_s": float(step["at"].removesuffix("s")),
+                                    "counter": count,
+                                    "timestamp_ms": row["timestamp_ms"],
+                                    "rebind": bool(step.get("rebind", False)),
+                                }
                                 if step.get("rebind"):
                                     subprocess.run(["ip", "addr", "del", "10.231.0.1/29", "dev", CALLER], check=True)
                                     subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
                                     rebinds += 1
                                 else:
-                                    qdisc(direction, profile[direction], step["bits_per_second"])
-                                baseline = count
+                                    qdisc(direction, {**profile[direction], **step}, step.get("bits_per_second"))
+                                phase_evidence.append(transition)
+                                last_phase_bytes = count
                                 phase += 1
                         time.sleep(0.01)
-            if phase != len(steps) or row[f"{direction}_bytes"] <= baseline:
+            if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
                 raise ValueError("missing live traffic across netem phases")
     if tcp:
         raw = {key: counters(key) for key in ("up", "down")}
@@ -182,6 +236,7 @@ def run(executable, adapter, latency, source, work):
             if not peers or peers[0] != "10.231.0.1" or "10.231.0.3" not in peers[1:]:
                 raise ValueError("TCP agent did not observe caller reconnection after rebind")
         report = {"backend": "linux-netem", "seed": profile["seed"], "profile": scenario,
+                  "anchor": anchor_name, "phase_evidence": phase_evidence,
                   "rebinds": rebinds, "raw": raw}
     else:
         native = json.loads((work / "shaper.report.json").read_text())

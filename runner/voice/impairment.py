@@ -53,6 +53,17 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         raise ValueError("impairment backend did not pass verify")
     if not isinstance(report.get("raw"), dict) or not report["raw"]:
         raise ValueError("missing raw impairment backend counters")
+    phases = report.get("phase_evidence")
+    if backend == "linux-netem":
+        if not isinstance(phases, list):
+            raise ValueError("missing Linux netem phase evidence")
+        previous = -1
+        for phase in phases:
+            if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
+                raise ValueError("invalid Linux netem phase evidence")
+            if type(phase.get("counter")) is not int or type(phase.get("timestamp_ms")) not in (int, float):
+                raise ValueError("incomplete Linux netem phase evidence")
+            previous = phase["phase"]
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise ValueError("invalid encoded media byte count")
     counters = report.get("veth", {})
