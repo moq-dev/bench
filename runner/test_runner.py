@@ -14,7 +14,7 @@ from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
-LISTEN = "127.0.0.1:4444"
+LISTEN = "127.0.0.2:4444"
 
 
 def report():
@@ -37,10 +37,11 @@ class Runner(unittest.TestCase):
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
                              video_codec="h264", audio_codec="opus", encoder="hardware", decoder="libavcodec",
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201},
-                             ice_pair=dict(local="127.0.0.3:4567", remote=LISTEN))
+                             ice_pair=dict(local="127.0.0.1:4567", remote=LISTEN))
         self.shaped = dict(profile="low-bw", seed=1, up=dict(bytes=101), down=dict(bytes=9999))
 
     def verify(self, cell=SENDER):
+        (self.root / "profile.toml").write_text(cell.profile(1))
         (self.root / "adapter.json").write_text(json.dumps(self.manifest))
         (self.root / "shaper.report.json").write_text(json.dumps(self.shaped))
         transport.verify(cell, 1, LISTEN, self.root)
@@ -60,7 +61,7 @@ class Runner(unittest.TestCase):
         for key, value in (
             ("video_codec", "vp8"), ("audio_codec", "aac"), ("transport", "websocket"),
             ("encoder", ""), ("versions", {"chromium": "latest"}), ("encoded_bytes", {"up": True}),
-            ("ice_pair", dict(local="127.0.0.3:4567", remote="127.0.0.2:4444")),
+            ("ice_pair", dict(local="127.0.0.1:4567", remote="127.0.0.1:4444")),
         ):
             with self.subTest(key=key), patch.dict(self.manifest, {key: value}), self.assertRaises(ValueError):
                 self.verify()
@@ -125,11 +126,10 @@ class Runner(unittest.TestCase):
 
     def test_live_shaper(self):
         with socket.socket(type=socket.SOCK_DGRAM) as target, socket.socket(type=socket.SOCK_DGRAM) as client:
-            target.bind((transport.TARGET, 0))
-            client.bind((transport.CLIENT, 0))
+            target.bind((transport.PEER, 0))
             target.settimeout(5)
             client.settimeout(5)
-            address = f"{transport.TARGET}:{target.getsockname()[1]}"
+            address = f"{transport.PEER}:{target.getsockname()[1]}"
             with transport.shape(RECEIVER, 3, self.root, address) as (_, listen):
                 ip, port = listen.split(":")
                 client.sendto(b"query", (ip, int(port)))
@@ -148,6 +148,9 @@ class Runner(unittest.TestCase):
                     ip, port = listen.split(":")
                     client.sendto(b"first phase", (ip, int(port)))
                     target.recv(100)
+            failed = json.loads((self.root / "shaper.report.json").read_text())
+            self.assertEqual((failed["profile"], failed["seed"]), ("cellular-step", 1))
+            self.assertEqual(failed["up"]["bytes"], len(b"first phase"))
 
     def test_publication_requires_unchanged_complete_evidence(self):
         ready = {}
@@ -170,3 +173,56 @@ class Runner(unittest.TestCase):
             (path / "comparison.mp4").unlink()
             with self.assertRaisesRegex(ValueError, "missing evidence"):
                 bundle.index(self.root, ready)
+
+    def test_webtransport_without_local_port(self):
+        cell = Cell("moq-js-direct", SENDER.group, SENDER.scenario, SENDER.mode)
+        self.manifest.update(adapter=cell.adapter, topology="direct-browser-server", transport="webtransport",
+                             hop={"remote": LISTEN}, versions={"moq": transport.MOQ_REV, "chromium": "1.2.3"})
+        del self.manifest["ice_pair"]
+        self.verify(cell)
+        self.manifest["hop"]["local"] = "192.0.2.1:1234"
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            self.verify(cell)
+
+    def test_target_handshake(self):
+        source = self.root / "source"
+        source.mkdir()
+        executable = self.root / "adapters" / SENDER.adapter / "run"
+        executable.parent.mkdir(parents=True)
+        executable.write_text("""#!/usr/bin/env python3
+import json, socket, sys
+from pathlib import Path
+args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+assert args["--shaper-addr"] == "-"
+def address(pair):
+    return "%s:%d" % pair
+target = socket.socket(type=socket.SOCK_DGRAM)
+client = socket.socket(type=socket.SOCK_DGRAM)
+target.bind(("127.0.0.1", 0))
+target.settimeout(5)
+client.settimeout(5)
+print(address(target.getsockname()), flush=True)
+ip, port = input().split(":")
+client.connect((ip, int(port)))
+size = client.send(b"probe")
+data, peer = target.recvfrom(100)
+target.sendto(data, peer)
+assert client.recv(100) == data
+manifest = """ + repr(self.manifest) + """
+manifest.update(ice_pair=dict(local=address(client.getsockname()), remote=address(client.getpeername())),
+                encoded_bytes={"up": size})
+Path(args["--manifest-out"]).write_text(json.dumps(manifest))
+""")
+        executable.chmod(0o755)
+        with patch.object(transport, "ROOT", self.root):
+            pins = transport.capture(SENDER, 1, source, self.root)
+        self.assertEqual(pins, self.manifest["versions"])
+
+    def test_invalid_target(self):
+        stream = self.root / "target"
+        for line in (b"", b"127.0.0.1:0\n", b"127.0.0.2:1234\n", b"127.0.0.1:65536\n"):
+            stream.write_bytes(line)
+            with stream.open("rb") as file, self.assertRaises(ValueError):
+                transport.read_target(file)
+        with patch.object(transport.select, "select", return_value=([], [], [])), self.assertRaises(TimeoutError):
+            transport.read_target(None)

@@ -186,7 +186,8 @@ def main():
             parser.error("duration must fit positive playback and 16-bit frame IDs")
         loop = ["-stream_loop", "-1"]
         length = ["-frames:v", str(args.duration * FPS)]
-    with tempfile.TemporaryDirectory() as temp:
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         raw = Path(temp) / "source.y4m"
         subprocess.run(
             [

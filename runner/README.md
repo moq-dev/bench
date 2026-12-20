@@ -3,7 +3,7 @@
 Run from the repository root on a dedicated benchmark host. The full command
 requires all nine executables listed in [the registry](matrix.py). They ship
 in the adapter quests. The host must support distinct loopback binds on
-127.0.0.1, 127.0.0.2 and 127.0.0.3. Linux has these by default.
+127.0.0.1 and 127.0.0.2. Linux has these by default.
 
 ```sh
 quest gate nix develop --command python3 -m runner runs/1/new-run
@@ -25,10 +25,19 @@ per seed with the following arguments. All file paths are absolute.
 | `--mode sender\|receiver` | Which peer connects to the shaper |
 | `--input-video`, `--input-audio` | Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
 | `--output-video`, `--output-audio`, `--timestamps-out` | Presentations, including gaps and repeats, per the [grader contract](../grader/README.md) |
-| `--client-ip` | Bind the shaped peer to this isolated loopback IP |
-| `--shaper-addr` | Only remote IP:port offered to that peer, including ICE candidates |
-| `--target-addr` | Bind the far endpoint (other peer, SFU or relay) to this IP:port. The shaper forwards here |
+| `--shaper-addr -` | Read the only remote IP:port for the shaped peer from stdin after announcing the target |
 | `--manifest-out` | Write the JSON observations below |
+
+1. Bind the target (other peer, SFU or relay) to an ephemeral UDP port
+   on 127.0.0.1. Within the upstream audio-quality driver's 20-second
+   startup allowance, write its actual `127.0.0.1:port` followed by LF to
+   stdout and flush. The runner closes this pipe after that line. Direct
+   all logs and child output to stderr.
+2. Read one line from stdin. The runner starts the shaper only after
+   target readiness and returns the shaper's bound `127.0.0.2:port`.
+3. Connect from an ephemeral port on 127.0.0.1. For ICE, advertise only
+   the shaper to the initiating peer and withhold the initiator's direct
+   candidates from the target so it learns a peer-reflexive address.
 
 Disable fallback paths and reject renegotiations that leave this contract.
 For a relay the other leg connects directly. For receiver mode, the receiver
@@ -48,13 +57,14 @@ into a manifest cannot establish the selected path.
   "topology": "p2p", "transport": "webrtc-udp",
   "video_codec": "h264", "audio_codec": "opus",
   "encoder": "VideoToolbox", "decoder": "VideoToolbox",
-  "ice_pair": {"local": "127.0.0.3:43127", "remote": "127.0.0.1:48430"},
+  "ice_pair": {"local": "127.0.0.1:43127", "remote": "127.0.0.2:48430"},
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224}
 }
 ```
 
-MoQ uses `hop` in place of `ice_pair`, with the same socket fields.
+MoQ uses `hop` in place of `ice_pair`. Only WebTransport may omit
+`hop.local` because the browser API does not expose the local socket.
 Supply exact component versions or full git revisions for the registry's
 components. Both MoQ components must match the flake lock. Versions must
 remain constant across all seeds and scenarios for a row. Additional
@@ -108,8 +118,10 @@ per-process CPU seconds and RSS for its process tree to `host.jsonl`.
 Take differences between monotonic samples for utilization. Sampling starts
 at adapter launch, repeats every second and ends at adapter exit.
 
-The epoch-1 Clean gates apply to every seed. Require 1280×720, at least
-29 effective fps and 98% frame coverage. Mean VMAF must reach 70 and ViSQOL
+The epoch-1 Clean gates apply to every seed. Require a 1280×720 capture,
+at least 29 effective fps and 98% frame coverage. The Y4M canvas alone
+cannot identify an upscaled lower layer. VMAF checks the resulting image
+and adapters should preserve layer diagnostics. Mean VMAF must reach 70 and ViSQOL
 MOS 2.8. These are sanity floors with room for software encoders, startup
 adaptation and VoIP Opus. Require at least 98% audio coverage and at most
 2% silence so a short surviving fragment cannot pass. Median signed lip
