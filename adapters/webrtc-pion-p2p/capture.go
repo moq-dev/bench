@@ -122,8 +122,8 @@ func (a *speaker) finish(out *os.File) error {
 	return err
 }
 
-// Allow a report interval plus a round trip on epoch 1's longest
-// propagation path (3g, 75 ms each way). Only gaps wait for a NACK.
+// Only gaps wait for repair. Bound the wait at one Pion NACK interval
+// plus 150 ms, the longest baseline round trip in epoch 1 (3g).
 const reorder = 100*time.Millisecond + 2*75*time.Millisecond
 
 type fragment struct {

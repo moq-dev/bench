@@ -27,9 +27,19 @@ logs a new timestamp block when the audio device runs dry. Missing audio
 leaves a gap. A deep queue can leave a backlog even after the link recovers.
 
 Video uses Pion's H.264 depacketizer. The RTP marker closes a picture
-without waiting for the next frame. Sequence gaps allow one NACK interval
-plus the longest epoch round trip for repair. Early pictures wait for the
-corresponding playback time on the audio device, using elapsed RTP time
-from each track's randomized starting timestamp. Playback times are stored
-per audio buffer so a later loss cannot shift earlier pictures. A late
-picture displays immediately after decoding. The display holds its last picture across gaps.
+without waiting for the next frame. A sequence gap allows up to 250 ms for
+repair, covering Pion's 100 ms NACK interval plus 150 ms for the longest
+baseline round trip in epoch 1. A repair releases the gap immediately.
+Retransmissions that arrive after the receiver moves on are stale.
+
+The str0m adapter presents video on decode. Pion’s shared FIFO pacer can
+hold Opus behind a keyframe, and the audio device plays queued PCM at
+48 kHz. Immediate display then lets video run ahead of the audio even on
+Clean. Here early pictures wait for their audio buffer's playback time.
+That keeps lip sync but also carries audio backlog into video latency.
+
+Pion's randomized starting RTP timestamps give the tracks a common source
+origin even if a first packet is lost. Each queued PCM buffer keeps its
+own playback time so later losses cannot shift earlier pictures. Late
+pictures display immediately after decoding. The display holds its last
+picture across gaps.
