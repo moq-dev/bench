@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from .voice import run
 from .voice.bundle import clean, index
-from .voice.contract import VoiceAdapter, verify_adapter
+from .voice.contract import VoiceAdapter, merge_roles, verify_adapter
 from .voice.impairment import verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, voice_matrix
 from grader.voice.model import ASR_MODEL_SHA256
@@ -123,6 +123,25 @@ class VoiceRunner(unittest.TestCase):
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):
                 verify(**bad)
+
+    def test_agent_renegotiation_is_rejected(self):
+        caller = {
+            "mode": "sender", "adapter": "ws-opus", "transport": "websocket",
+            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1,
+            "max_latency_ms": 750, "bitrate_bps": 32000,
+            "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder",
+            "versions": {"fixture": "1.0.0"}, "encoded_bytes": {"up": 100},
+        }
+        agent = {
+            **caller, "mode": "agent", "local": "10.231.0.2:1234",
+            "encoded_bytes": {"down": 100}, "renegotiated": True,
+        }
+        (self.root / "caller.json").write_text(json.dumps(caller))
+        (self.root / "agent.json").write_text(json.dumps(agent))
+        for role in ("caller", "agent"):
+            (self.root / f"{role}.metadata.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "renegotiation"):
+            merge_roles(self.root, "10.231.0.2:1234")
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())

@@ -116,6 +116,8 @@ def merge_roles(work: Path, target: str) -> None:
         if agent[key] != caller[key]:
             raise ValueError(f"endpoint disagreement on {key}")
     for role, data in (("caller", caller), ("agent", agent)):
+        if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
+            raise ValueError(f"{role} fallback or renegotiation invalidates the run")
         if type(data.get("bitrate_bps")) is not int or data["bitrate_bps"] <= 0:
             raise ValueError(f"{role} runtime negotiated bitrate is required")
         for key in ("encoder_backend", "decoder_backend"):
@@ -128,7 +130,7 @@ def merge_roles(work: Path, target: str) -> None:
     for name in caller_versions.keys() & agent_versions.keys():
         if caller_versions[name] != agent_versions[name]:
             raise ValueError(f"endpoint disagreement on component pin {name}")
-    if agent["local"] != target or agent.get("fallback", False) is not False:
+    if agent["local"] != target:
         raise ValueError("agent did not use the negotiated socket")
     caller["encoded_bytes"] = {"up": caller["encoded_bytes"]["up"], "down": agent["encoded_bytes"]["down"]}
     if not caller["versions"] or not agent["versions"]:
