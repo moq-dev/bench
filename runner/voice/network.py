@@ -216,7 +216,7 @@ def run(executable, adapter, latency, source, work):
                             step = steps[phase]
                             if anchor is not None and time.monotonic() - anchor >= float(step["at"].removesuffix("s")):
                                 count = row[f"{direction}_bytes"]
-                                if count <= last_phase_bytes:
+                                if count <= last_phase_bytes and step.get("loss", 0) != 0.0:
                                     time.sleep(0.01)
                                     continue
                                 transition = {
