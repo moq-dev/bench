@@ -10,7 +10,7 @@ import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
-from .matrix import VOICE_ADAPTERS, scenario_policy
+from .matrix import scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -45,21 +45,6 @@ def _duration(value):
     if value.endswith("s"):
         return float(value[:-1])
     raise ValueError(f"unsupported netem duration: {value}")
-
-
-def _without_steps(text, direction):
-    """Remove one dynamic step list while retaining all other TOML sections."""
-    header = f"[[{direction}.steps]]"
-    lines, skipping = [], False
-    for line in text.splitlines():
-        if line.strip() == header:
-            skipping = True
-            continue
-        if skipping and line.lstrip().startswith("["):
-            skipping = False
-        if not skipping:
-            lines.append(line)
-    return "\n".join(lines) + "\n"
 
 
 def qdisc(direction, config, rate=None):
@@ -159,33 +144,12 @@ def process(command, **kwargs):
 
 
 @contextmanager
-def route(target, work, profile, tcp, dynamic_direction=None):
-    if tcp:
-        for direction in ("up", "down"):
-            config = profile[direction]
-            qdisc(direction, config, config.get("rate", {}).get("bits_per_second"))
-        yield target, None, None
-        return
-    shaper_profile = work / "shaper.toml"
-    profile_text = (work / "profile.toml").read_text()
-    if dynamic_direction:
-        profile_text = _without_steps(profile_text, dynamic_direction)
-        shaper_profile.write_text(profile_text)
-    else:
-        shaper_profile = work / "profile.toml"
-    command = [*IN_AGENT, "moq-shaper", "--listen", f"{REMOTE}:0", "--target", target,
-               "--profile", shaper_profile, "--report", work / "shaper.report.json"]
-    with process(command, stdout=subprocess.PIPE, text=True) as shaper:
-        shaper_start = time.monotonic()
-        ready = shaper.stdout.readline().strip()
-        suffix = f" -> {target}, seed {profile['seed']}, profile {profile['name']}"
-        match = re.fullmatch(rf"shaper: ({re.escape(REMOTE)}:[0-9]+){re.escape(suffix)}", ready)
-        if not match:
-            raise ValueError(f"shaper failed to bind: {ready}")
-        yield match[1], shaper, shaper_start
-        shaper.terminate()
-        if shaper.wait():
-            raise subprocess.CalledProcessError(shaper.returncode, command)
+def route(target, profile):
+    """Apply the same two-netns netem path to every Voice transport."""
+    for direction in ("up", "down"):
+        config = profile[direction]
+        qdisc(direction, config, config.get("rate", {}).get("bits_per_second"))
+    yield target
 
 
 def check_exit(child):
@@ -197,15 +161,11 @@ def run(executable, adapter, latency, source, work):
     setup()
     profile = tomllib.loads((work / "profile.toml").read_text())
     scenario = profile["name"]
-    tcp = VOICE_ADAPTERS[adapter][0] == "websocket"
     policy = scenario_policy(scenario)
     direction = policy["direction"]
     anchor_name = policy.get("anchor")
     profile_steps = profile[direction].get("steps", [])
-    native_rebind = not tcp and any(step.get("rebind", False) for step in profile_steps)
-    dynamic_direction = direction if not tcp and profile_steps and not native_rebind else None
-    steps = profile_steps if (tcp or dynamic_direction or native_rebind) else []
-    bind = REMOTE if tcp else "127.0.0.1"
+    steps = profile_steps
     control = work / "control"
     control.mkdir()
     args = [executable, "--adapter", adapter, "--scenario", scenario, "--max-latency-ms", latency,
@@ -215,6 +175,9 @@ def run(executable, adapter, latency, source, work):
         return [*args, "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
                 "--manifest-out", work / f"{role}.json", "--events-out", work / f"{role}.events.jsonl"]
 
+    # The agent always binds its veth address. This keeps UDP, TCP, QUIC, and
+    # WebTransport on the same isolated L3 path with identical accounting.
+    bind = REMOTE
     agent_command = [*IN_AGENT, *command("agent", bind, f"{bind}:0")]
     with process(agent_command, stdout=subprocess.PIPE, bufsize=0) as agent:
         # Use the same 20 s startup window as runner.transport.read_target.
@@ -234,7 +197,7 @@ def run(executable, adapter, latency, source, work):
         target = json.loads(line)["ready"]
         if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
             raise ValueError(f"agent failed to bind: {target}")
-        with route(target, work, profile, tcp, dynamic_direction) as (endpoint, shaper, shaper_start):
+        with route(target, profile) as endpoint:
             phase = 0
             rebinds = 0
             anchor = None
@@ -248,20 +211,16 @@ def run(executable, adapter, latency, source, work):
                     while True:
                         check_exit(agent)
                         check_exit(caller)
-                        if shaper and shaper.poll() is not None:
-                            raise ValueError("shaper exited during capture")
                         row = wire()
                         if row["timestamp_ms"] <= previous["timestamp_ms"] or any(row[key] < previous[key] for key in row):
                             raise ValueError("wire counters regressed")
                         print(json.dumps(row), file=stream)
                         previous = row
-                        if caller.returncode == 0 and phase < len(steps):
-                            break
                         if anchor is None:
                             anchor = _anchor_time(work, anchor_name)
                             if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
                                 anchor = time.monotonic()
-                        if caller.returncode == 0 and (agent.returncode == 0 or dynamic_direction) and phase == len(steps):
+                        if caller.returncode == 0 and agent.returncode == 0 and phase == len(steps):
                             break
                         if phase < len(steps):
                             step = steps[phase]
@@ -277,25 +236,17 @@ def run(executable, adapter, latency, source, work):
                                     "timestamp_ms": row["timestamp_ms"],
                                     "rebind": bool(step.get("rebind", False)),
                                 }
+                                config = {**profile[direction], **step}
+                                qdisc(direction, config, step.get("bits_per_second"))
                                 if step.get("rebind"):
-                                    if tcp:
-                                        subprocess.run(["ip", "addr", "del", "10.231.0.1/29", "dev", CALLER], check=True)
-                                        subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
+                                    subprocess.run(["ip", "addr", "del", "10.231.0.1/29", "dev", CALLER], check=True)
+                                    subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
                                     rebinds += 1
-                                else:
-                                    config = {**profile[direction], **step}
-                                    if dynamic_direction:
-                                        # The pinned shaper already applies the
-                                        # base delay, jitter, queue and batch.
-                                        # This veth qdisc supplies only the
-                                        # event-relative step transition.
-                                        config = {"delay": "0ms", **step}
-                                    qdisc(direction, config, step.get("bits_per_second"))
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
                         time.sleep(0.01)
-                if dynamic_direction and agent.poll() is None:
+                if agent.poll() is None:
                     try:
                         agent.wait(timeout=20)
                     except subprocess.TimeoutExpired as error:
@@ -305,38 +256,24 @@ def run(executable, adapter, latency, source, work):
                 raise ValueError(f"missing required Voice {anchor_name} event")
             if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
                 raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
-    if tcp:
-        raw = {key: counters(key) for key in ("up", "down")}
-        if rebinds:
-            agent_data = json.loads((work / "agent.json").read_text())
-            peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
-            if not peers or peers[0] != "10.231.0.1" or "10.231.0.3" not in peers[1:]:
-                raise ValueError("TCP agent did not observe caller reconnection after rebind")
-        report = {"backend": "linux-netem", "seed": profile["seed"], "profile": scenario,
-                  "anchor": anchor_name, "phase_evidence": phase_evidence,
-                  "rebinds": rebinds, "raw": raw}
-    else:
-        native = json.loads((work / "shaper.report.json").read_text())
-        report = {**native, "backend": "moq-shaper", "raw": native}
-        if native_rebind:
-            report["rebinds"] = native.get("rebinds", 0)
+    raw = {key: counters(key) for key in ("up", "down")}
+    if rebinds:
+        agent_data = json.loads((work / "agent.json").read_text())
+        peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
+        if not peers or peers[0] != "10.231.0.1" or "10.231.0.3" not in peers[1:]:
+            raise ValueError("agent did not observe caller source-IP migration")
+    report = {"backend": "linux-netem", "seed": profile["seed"], "profile": scenario,
+              "anchor": anchor_name, "phase_evidence": phase_evidence,
+              "rebinds": rebinds, "raw": raw}
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
         if anchor is None:
             raise ValueError("rebind transition has no utterance anchor")
-        if native_rebind:
-            step = next(item for item in profile[direction]["steps"] if item.get("rebind"))
-            observed = (shaper_start + float(step["at"].removesuffix("s")) - anchor) * 1000
-            if observed < 0:
-                raise ValueError("native shaper rebind preceded the utterance anchor")
-            report["rebind_ms"] = observed
-        else:
-            report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
+        report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
     report.update(verify=True, exit_code=0, target=target, endpoint=endpoint,
                   phase_evidence=phase_evidence,
                   veth={key: row[key] for key in ("up_bytes", "down_bytes")})
-    if not native_rebind:
-        report["rebinds"] = rebinds
+    report["rebinds"] = rebinds
     (work / "backend.json").write_text(json.dumps(report))
 
 

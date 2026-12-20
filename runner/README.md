@@ -151,8 +151,8 @@ to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
 `--bind-ip` for the local media socket. The agent binds the requested
 `--impairment-endpoint` at port zero, prints one flushed JSON line such as
 `{"ready":"127.0.0.1:41234"}` with its assigned address, then serves media.
-TCP binds the agent veth. UDP, including WebTransport, binds agent loopback
-behind the shaper. The caller connects to the endpoint supplied by the runner.
+All transports bind the agent veth. The caller connects to the endpoint supplied
+by the runner, and every media packet crosses the dedicated veth path.
 Both processes exit zero after media drain.
 
 Write separate observations to each role's `--manifest-out` and `--events-out`.
@@ -164,17 +164,18 @@ settings. Place `agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. Shared metadata
 fields must agree. The runner merges the observations before grading.
 
-Voice cells emit `impairment.report.json`. UDP uses `moq-shaper --report`
-and its exit-time verify. TCP uses the unprivileged two-network-namespace Linux
-`veth` and `tc netem` harness. Both backends enforce a directional 50% byte floor
-against encoded media. The orchestrator samples the dedicated media veth counters
-to `wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
+Voice cells emit `impairment.report.json`. Every transport uses the unprivileged
+two-network-namespace Linux `veth` and `tc netem` harness, with the same
+directional packet accounting, queueing, bursts, slots, and event-anchored phase
+transitions. The backend enforces a directional 50% byte floor against encoded
+media. The orchestrator samples the dedicated media veth counters to
+`wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
 contains three deterministic seeds for every adapter/profile cell, Clean sanity
 passes, raw impairment and adapter reports, transcript and timeline JSONL, and
 playable conversation evidence. Any missing cell or changed evidence aborts the
 atomic publication.
 
 For downlink TTS profiles, the agent must write a monotonic `first_audio` event
-when the first reply audio is observed. UDP keeps the pinned shaper as the media
-path, then applies the profile's loss phase on the agent veth from that event so
-the TTS phase is anchored to observed audio timing instead of process launch.
+when the first reply audio is observed. The loss phase is applied on the agent
+veth from that event so the TTS transition is anchored to observed audio timing
+instead of process launch.

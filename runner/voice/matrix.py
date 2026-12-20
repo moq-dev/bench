@@ -46,7 +46,7 @@ class VoiceCell:
             raise ValueError("unsupported Voice deterministic seed")
         path = ROOT / "profiles" / "voice-epoch-1" / _profile_path(self.profile)
         # Keep TOML serialization dependency-free and preserve the profile as an
-        # immutable input. The runner's shaper accepts the original syntax.
+        # immutable input. The netem runner accepts the original syntax.
         lines = path.read_text().splitlines()
         for index, line in enumerate(lines):
             if line.startswith("seed ="):
@@ -91,7 +91,7 @@ def latency_budget(adapter: str, scenario: dict, fallback: int | None = None) ->
 
 
 def validate_profiles() -> None:
-    """Reject a profile matrix that cannot be consumed by the pinned shaper."""
+    """Reject a profile matrix that cannot be consumed by the netem runner."""
     if set(voice_profiles()) != set(POLICY["scenarios"]):
         raise ValueError("Voice policy and profile matrix disagree")
     for name in voice_profiles():

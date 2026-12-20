@@ -84,15 +84,10 @@ class VoiceRunner(unittest.TestCase):
                     raw = report["raw"]
                     self.assertEqual(raw["exit_code"], 0)
                     self.assertTrue(raw["endpoint"].startswith("10.231.0.2:"))
-                    if name == "ws-opus":
-                        self.assertEqual(report["backend"], "linux-netem")
-                        self.assertEqual(raw["endpoint"], raw["target"])
-                        self.assertGreaterEqual(raw["raw"]["up"]["qdisc"]["bytes"], 4096)
-                    else:
-                        self.assertEqual(report["backend"], "moq-shaper")
-                        self.assertTrue(raw["target"].startswith("127.0.0.1:"))
-                        for direction in ("up", "down"):
-                            self.assertEqual(raw["raw"][direction]["bytes"], 4096)
+                    self.assertEqual(report["backend"], "linux-netem")
+                    self.assertEqual(raw["endpoint"], raw["target"])
+                    for direction in ("up", "down"):
+                        self.assertGreaterEqual(raw["raw"][direction]["qdisc"]["bytes"], 4096)
                     samples = [json.loads(line) for line in (folder / "wire_bytes_series.jsonl").read_text().splitlines()]
                     self.assertGreater(len(samples), 1)
                     for first, second in zip(samples, samples[1:]):
@@ -156,9 +151,8 @@ class VoiceRunner(unittest.TestCase):
             self.assertEqual(json.loads((folder / "impairment.report.json").read_text())["rebinds"], 1)
             first, second = json.loads((folder / "adapter.json").read_text())["agent"]["peer_history"]
             self.assertNotEqual(first, second)
-            if name == "ws-opus":
-                self.assertTrue(first.startswith("10.231.0.1:"))
-                self.assertTrue(second.startswith("10.231.0.3:"))
+            self.assertTrue(first.startswith("10.231.0.1:"))
+            self.assertTrue(second.startswith("10.231.0.3:"))
 
     def test_contended_capture_is_void(self):
         process = MagicMock()

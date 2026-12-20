@@ -110,8 +110,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     raise ValueError("changed Voice impairment profile")
                 backend = work / "backend.json"
                 report = json.loads(backend.read_text())
-                expected = "linux-netem" if row.transport == "websocket" else "moq-shaper"
-                if report["backend"] != expected:
+                if report["backend"] != "linux-netem":
                     raise ValueError("unexpected Voice impairment backend")
                 merge_roles(work, report["target"])
                 metadata_path = work / "metadata.json"

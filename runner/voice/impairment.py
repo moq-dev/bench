@@ -9,7 +9,7 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class ImpairmentReport:
-    """Unified report emitted by either UDP shaper or Linux netem."""
+    """Unified report emitted by the Linux netem backend."""
 
     backend: str
     profile: str
@@ -42,10 +42,10 @@ def _counter(report: dict, direction: str) -> int:
 
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,
                       seed: int, require_rebind: bool = False) -> ImpairmentReport:
-    """Verify shaper or netem counters and enforce the directional byte floor."""
+    """Verify netem counters and enforce the directional byte floor."""
     report = json.loads(Path(path).read_text())
     backend = report.get("backend")
-    if backend not in ("moq-shaper", "linux-netem"):
+    if backend != "linux-netem":
         raise ValueError("unsupported impairment backend")
     if report.get("profile") != profile or type(report.get("seed")) is not int or report["seed"] != seed:
         raise ValueError("wrong impairment profile or seed")
@@ -54,30 +54,26 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if not isinstance(report.get("raw"), dict) or not report["raw"]:
         raise ValueError("missing raw impairment backend counters")
     phases = report.get("phase_evidence")
-    if backend == "linux-netem" or phases is not None:
-        if not isinstance(phases, list):
-            raise ValueError("missing impairment phase evidence")
-        previous = -1
-        for phase in phases:
-            if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
-                raise ValueError("invalid Linux netem phase evidence")
-            if type(phase.get("counter")) is not int or type(phase.get("timestamp_ms")) not in (int, float):
-                raise ValueError("incomplete Linux netem phase evidence")
-            previous = phase["phase"]
+    if not isinstance(phases, list):
+        raise ValueError("missing impairment phase evidence")
+    previous = -1
+    for phase in phases:
+        if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
+            raise ValueError("invalid Linux netem phase evidence")
+        if type(phase.get("counter")) is not int or type(phase.get("timestamp_ms")) not in (int, float):
+            raise ValueError("incomplete Linux netem phase evidence")
+        previous = phase["phase"]
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise ValueError("invalid encoded media byte count")
     counters = report.get("veth", {})
     wire = counters.get(f"{direction}_bytes")
     if type(wire) is not int or 2 * wire < encoded_bytes:
         raise ValueError("impaired veth byte floor failed")
-    if backend == "moq-shaper":
-        impaired = _counter(report, direction)
-    else:
-        raw = report["raw"].get(direction, {})
-        qdisc = raw.get("qdisc", {})
-        if qdisc.get("kind") != "netem" or type(raw.get("tx_bytes")) is not int:
-            raise ValueError("missing kernel netem counters")
-        impaired = min(raw["tx_bytes"], _counter({"qdisc": qdisc}, "qdisc"))
+    raw = report["raw"].get(direction, {})
+    qdisc = raw.get("qdisc", {})
+    if qdisc.get("kind") != "netem" or type(raw.get("tx_bytes")) is not int:
+        raise ValueError("missing kernel netem counters")
+    impaired = min(raw["tx_bytes"], _counter({"qdisc": qdisc}, "qdisc"))
     if 2 * impaired < encoded_bytes:
         raise ValueError("impaired veth/shaper byte floor failed")
     rebinds = report.get("rebinds", 0)

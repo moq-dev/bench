@@ -23,9 +23,8 @@ Decided 2026-12-18 (maintainer, `/quest-import` on
   for `0.24` Wasm Sonora AEC3 (rejected: hold launch until `0.23` barge-in).
 - ✅ Post-interrupt wire-byte measurement: record a monotonic-clock
   per-direction interface byte-counter time series (`wire_bytes_series.jsonl`)
-  in the orchestrator over a dedicated media-only `veth` interface (used for
-  both `moq-shaper` UDP and Linux `netem` TCP runs with zero new upstream
-  `moq-dev/moq` blocker), and let `grader/voice/` evaluate
+  in the orchestrator over a dedicated media-only `veth` interface used by
+  every Voice transport with zero new upstream `moq-dev/moq` blocker), and let `grader/voice/` evaluate
   `post_interrupt_wire_bytes` at its offline-graded `barge_in_stop_ms`
   (rejected: upstream `moq-shaper` trace extension; drop wire bytes).
 - ✅ Extend `AGENTS.md` Anti-Tamper Rules 1, 2, 4, and 6 inside this quest
@@ -44,12 +43,11 @@ Implementation steps:
     base64 JSON framing overhead) solely for the explicit `ws-pcm16` row, using
     each stack's built-in congestion control and adaptation (no bespoke rate
     controllers or custom frame droppers).
-  - Rule 2: generalize impairment anti-bypass verification to cover both
-    `moq-shaper --report` + `verify` (UDP transports) AND unprivileged Linux
-    two-netns `veth` + `tc netem` (`tc -s qdisc` / `ip -s link` verifying
-    `>= 50%` of measured encoded media bytes traversed the impaired `veth`
-    interface, plus netns IP rotation for TCP rebind), emitting a unified
-    `impairment.report.json` alongside raw backend stats.
+  - Rule 2: Voice uses one unprivileged Linux two-netns `veth` + `tc netem`
+    backend for UDP and TCP. `tc -s qdisc` / `ip -s link` verify `>= 50%` of
+    measured encoded media bytes traversed the impaired `veth` interface, and
+    caller-netns IP rotation verifies source migration for NAT rebind. The
+    unified `impairment.report.json` includes raw backend stats.
   - Rule 4: specify Voice AI Clean baseline sanity gates (48 kHz mono PCM16
     capture, `>= 98%` speech-frame coverage, ViSQOL v3, WER, and high-stakes
     entity accuracy floors) required before impaired Voice AI scenarios count.
@@ -68,11 +66,10 @@ Implementation steps:
     one tuned budget across 3 fixed deterministic seeds.
   - Downlink **500 ms and 2 s blackouts** mid-TTS reply (at `t = 1.5 s` after
     TTFA on the faster-than-real-time TTS burst).
-  - Mid-utterance **NAT / source-IP rebind**. For UDP use `rebind = true`
-    on `[[up.steps]]` to change the target-facing source port of a live flow.
-    Require both a successful shaper exit (every configured step crossed)
-    and a positive top-level `rebinds` count in the report. For TCP rotate
-    the netns veth IP.
+  - Mid-utterance **NAT / source-IP rebind**. Use `rebind = true` on
+    `[[up.steps]]` to rotate the caller netns address for both UDP and TCP.
+    Require every configured phase to cross, a live source migration observed by
+    the agent, and a positive top-level `rebinds` count in the report.
   - **Cold connect sweep** at `20 ms`, `80 ms`, and `200 ms` RTT.
   - **Baseline synthetic-RIR double-talk AEC** profile (clean network +
     live render-tap → RIR + fixed acoustic delay → virtual mic echo loop,
@@ -91,20 +88,19 @@ Implementation steps:
     caller and agent `veth` endpoints in **two separate network namespaces
     sharing one unprivileged user namespace** (structurally preventing
     `RT_TABLE_LOCAL` / `lo` short-circuiting), emitting unified
-    `impairment.report.json` (`backend: "moq-shaper" | "linux-netem"`,
-    impaired-direction bytes, `>= 50%` byte-floor verdict, rebind count).
-  - Route the impaired media leg for both `moq-shaper` UDP runs and Linux
-    `netem` TCP runs across that dedicated media-only `veth` (isolated from
-    Playwright CDP and signaling), and record a monotonic-clock per-direction
+    `impairment.report.json` (`backend: "linux-netem"`, impaired-direction
+    bytes, `>= 50%` byte-floor verdict, rebind count).
+  - Route every Voice media leg across that dedicated media-only `veth` with
+    Linux `tc netem` (isolated from Playwright CDP and signaling), and record a monotonic-clock per-direction
     cumulative byte-counter time series (`wire_bytes_series.jsonl`, sampling
     `/sys/class/net/<veth>/statistics/{tx,rx}_bytes` at 10 ms intervals) for
     the full run so `grader/voice/` evaluates `post_interrupt_wire_bytes`
-    offline at its graded `barge_in_stop_ms` with zero `moq-shaper` changes.
+    offline at its graded `barge_in_stop_ms` without changing `moq-shaper`.
   - Validate runtime-observed Voice AI `adapter.json` (transport, codec,
     bitrate/sample rate, pinned versions/SHAs, hop/veth binding, `max_latency`,
     negotiated WebRTC SDP features, AEC mode) and Voice AI Clean gates.
 - **Unit & negative tests (`quest.toml` `pr` tier):**
-  - Reject shaper/netem bypass (`< 50%` bytes), missing `rebind` transitions,
+  - Reject netem bypass (`< 50%` bytes), missing `rebind` transitions,
     codec mismatch (`ws-opus` vs `ws-pcm16`), Clean gate failure, host
     contention, and mixed-epoch or partial matrices.
   - Exercise two-netns `veth` + `tc netem` byte-counter verification and
