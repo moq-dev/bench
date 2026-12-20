@@ -104,7 +104,9 @@ async function receive({ video, audio }) {
 			controller.enqueue(data);
 		},
 	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
-		write: (data) => transfer('frame', data),
+		// A typed-array POST makes DevTools copy each raw frame into its
+		// network events. Blob keeps the same bytes off the debugger pipe.
+		write: (data) => transfer('frame', new Blob([data])),
 	}));
 	async function samples() {
 		for (;;) {
