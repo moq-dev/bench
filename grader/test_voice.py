@@ -29,6 +29,8 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
         self.assertNotEqual(normalize("August 15, 1882"), normalize("August 16, 1883"))
+        for wrong in ("August 15, 1883", "5th of February", "1529", "twenty six hours", "five weeks", "Fan", "Mercy", "Saul's", "Burl"):
+            self.assertNotEqual(normalize("August 15, 1882 Pearl Paul's six weeks"), normalize(wrong))
 
     def test_normalized_corpus_must_match_raw_transcript(self):
         with self.assertRaises(ValueError):
@@ -102,6 +104,11 @@ class VoiceGolden(unittest.TestCase):
         result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
         report = {"schema_version": 1, "suite": "voice", "epoch": EPOCH, "uplink": result}
         validate(report)
+
+    def test_schema_two_reports_remain_readable(self):
+        reference = fixture()
+        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
+        validate({"schema_version": 2, "suite": "voice", "epoch": EPOCH, "uplink": result})
 
     def test_blackout_loses_coverage_and_entity(self):
         reference = fixture()

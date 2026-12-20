@@ -9,7 +9,7 @@ _MONTHS = {name: index for index, name in enumerate(("january", "february", "mar
 _UNITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _TEENS = ("ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
 _TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
-_ORDINALS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth", 10: "tenth", 11: "eleventh", 12: "twelfth", 13: "thirteenth", 14: "fourteenth", 15: "fifteenth", 16: "sixteenth", 17: "seventeenth", 18: "eighteenth", 19: "nineteenth", 20: "twentieth", 30: "thirtieth", 40: "fortieth", 50: "fiftieth", 60: "sixtieth", 70: "seventieth", 80: "eightieth", 90: "ninetieth,", 100: "hundredth", 1000: "thousandth", 1_000_000: "millionth"}
+_ORDINALS = {0: "zeroth", 1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth", 10: "tenth", 11: "eleventh", 12: "twelfth", 13: "thirteenth", 14: "fourteenth", 15: "fifteenth", 16: "sixteenth", 17: "seventeenth", 18: "eighteenth", 19: "nineteenth", 20: "twentieth", 30: "thirtieth", 40: "fortieth", 50: "fiftieth", 60: "sixtieth", 70: "seventieth", 80: "eightieth", 90: "ninetieth", 100: "hundredth", 1000: "thousandth", 1_000_000: "millionth"}
 _ORDINAL_SUFFIX = re.compile(r"^(\d+)(?:st|nd|rd|th)$")
 _INTEGER = re.compile(r"^\d[\d,]*$")
 _WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
@@ -40,7 +40,7 @@ def _ordinal(number):
     if number < 100:
         return [_TENS[number // 10]] + _ORDINALS[number % 10].split()
     if number < 1000:
-        prefix = _under_thousand(number - number % 100) if number % 100 else []
+        prefix = _under_thousand(number // 100) + ["hundred"]
         return prefix + ([_ORDINALS[100]] if number % 100 == 0 else _ordinal(number % 100))
     for scale, name in ((1_000_000, "million"), (1000, "thousand")):
         if number >= scale:
@@ -55,10 +55,10 @@ def _year(number):
         if number < 2010:
             return ["two", "thousand"] + ([] if number == 2000 else _cardinal(number % 100))
         if number < 2020:
-            return ["twenty", _UNITS[number % 10]]
+            return ["twenty"] + _cardinal(number % 100)
         return ["twenty", "twenty"] + ([] if number == 2020 else _cardinal(number % 100))
     high, low = divmod(number, 100)
-    return _cardinal(high) + ([] if low == 0 else (["oh", _UNITS[low]] if low < 10 else _cardinal(low)))
+    return _cardinal(high) + (["hundred"] if low == 0 else (["oh", _UNITS[low]] if low < 10 else _cardinal(low)))
 
 
 def _clean(text):
@@ -90,7 +90,7 @@ def _expand(tokens):
         elif token == "st":
             previous = tokens[index - 1] if index else ""
             following = tokens[index + 1] if index + 1 < len(tokens) else ""
-            output.append(["street"] if previous in street_words or not following or following == "st" else ["saint"])
+            output.append(["street"] if previous in street_words or following in ("st", "near", "on", "at", "the", "and", "of", "in", "") else ["saint"])
         elif token in _MONTHS and index + 1 < len(tokens):
             output.append([token])
         elif (match := _ORDINAL_SUFFIX.match(token)):

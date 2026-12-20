@@ -29,15 +29,17 @@ def validate(report):
             raise ValueError("invalid voice underruns")
         if version == 1:
             continue
-        if version >= 3:
-            for key in ("text_normalizer_version", "asr_model_sha256"):
-                value = report.get(key, sections[0].get(key))
-                if (key == "text_normalizer_version" and type(value) is not int) or (key == "asr_model_sha256" and not isinstance(value, str)):
-                    raise ValueError(f"missing voice provenance {key}")
         for key in ("barge_in_stop_ms", "barge_in_post_stop_leak_ms", "post_interrupt_wire_bytes", "post_interrupt_tail_wire_bytes"):
             if key in section and section[key] is not None:
                 if type(section[key]) not in (int, float) or not math.isfinite(section[key]) or section[key] < 0:
                     raise ValueError(f"invalid barge-in metric {key}")
+    if version >= 3:
+        normalizer_version = report.get("text_normalizer_version", sections[0].get("text_normalizer_version"))
+        if type(normalizer_version) is not int or normalizer_version < 1:
+            raise ValueError("missing voice provenance text_normalizer_version")
+        digest = report.get("asr_model_sha256", sections[0].get("asr_model_sha256"))
+        if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+            raise ValueError("missing voice provenance asr_model_sha256")
     aec = report.get("aec")
     if aec is not None:
         if not isinstance(aec, dict):
