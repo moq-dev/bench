@@ -22,7 +22,8 @@ class TestCapture(unittest.TestCase):
                     native.append(y4m.append(frames, struct.pack('<HH', w, h) + pixels))
                 path = Path(tmp) / "video.y4m"
                 with path.open("wb") as output:
-                    y4m.finish(frames, native, output)
+                    histogram = y4m.finish(frames, native, output)
+                self.assertEqual(histogram, {f"{w}x{h}": sizes.count((w, h)) for w, h in sizes})
                 video = Video(path)
                 self.assertEqual(native, sizes)
                 self.assertEqual((video.width, video.height), (480, 270))
@@ -34,3 +35,10 @@ class TestCapture(unittest.TestCase):
         for w, h, count in [(321, 180, 86670), (320, 180, 86399), (0, 0, 0), (1282, 720, 1384560)]:
             with self.assertRaises(ValueError):
                 y4m.append(io.BytesIO(), struct.pack('<HH', w, h) + bytes(count))
+
+    def test_total_loss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "empty.y4m"
+            with path.open("wb") as output:
+                self.assertEqual(y4m.finish(io.BytesIO(), [], output), {})
+            self.assertEqual(len(Video(path)), 0)

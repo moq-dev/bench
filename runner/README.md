@@ -72,6 +72,11 @@ diagnostics are preserved. The runner can check consistency with independent
 shaper counters and grader measurements. Adapter reviews must still verify
 the origin of runtime observations.
 
+Chromium WebRTC adapters must include the native `decoded_sizes` histogram
+returned by [the track writer](../adapters/chromium/), for example
+`{"640x360": 30, "1280x720": 270}`. Counts must cover every captured frame.
+Clean requires native 720p throughout, including startup.
+
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
 transmitted layers. Reject missing counters. The shaper must exit successfully

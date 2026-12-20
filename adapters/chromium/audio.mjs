@@ -13,7 +13,10 @@ export function recording(blocks, origin) {
 		const elapsed = anchor && ((block.timestamp - anchor.timestamp) / 1000) * 48;
 		if (!anchor || Math.round((elapsed - (sample - anchor.sample)) / block.pcm.length) > 0) {
 			anchor = { timestamp: block.timestamp, sample };
-			audio.push({ sample, capture_ms: block.time });
+			// Re-anchor on the processor clock. Callback delays can otherwise
+			// make successive segments overlap.
+			const capture_ms = kept[0].time + (block.timestamp - kept[0].timestamp) / 1000;
+			audio.push({ sample, capture_ms });
 		}
 		pcm.set(block.pcm, sample);
 		sample += block.pcm.length;

@@ -69,6 +69,18 @@ class Runner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
 
+    def test_native_resolution(self):
+        good = report()
+        mixed = {"640x360": 1, "1280x720": 299}
+        for sizes in (mixed, {"1280x720": 299}, {}, None):
+            with self.subTest(sizes=sizes), self.assertRaises(ValueError):
+                bundle.native_resolution(good, sizes, baseline=True)
+        bundle.native_resolution(good, {"1280x720": 300}, baseline=True)
+        bundle.native_resolution(good, mixed, baseline=False)
+        for sizes in ({"1280x720": 299}, {"640x360": -1, "1280x720": 301}, {"bad": 300}):
+            with self.assertRaises(ValueError):
+                bundle.native_resolution(good, sizes, baseline=False)
+
     def test_bad_baseline(self):
         good = report()
         bundle.clean(good, bundle.metrics(good))

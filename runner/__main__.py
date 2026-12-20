@@ -9,7 +9,7 @@ from pathlib import Path
 
 from grader.grade import grade
 from grader.y4m import FPS, Video
-from .bundle import TRANSPORT, clean, fingerprint, index, metrics
+from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
 from .host import exclusive
 from .matrix import GROUPS, POLICY, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
@@ -55,6 +55,10 @@ def run(output: Path, adapter=None, scenario=None):
                         (work / "evidence" / name).rename(destination / name)
                     report = json.loads((destination / "report.json").read_text())
                     values = metrics(report)
+                    row = ROWS[cell.adapter]
+                    if row.transport == "webrtc-udp" and "chromium" in row.components:
+                        manifest = json.loads((destination / "adapter.json").read_text())
+                        native_resolution(report, manifest.get("decoded_sizes"), baseline=cell.scenario == "clean")
                     if cell.scenario == "clean":
                         clean(report, values)
                     completed[cell, seed] = fingerprint(destination)

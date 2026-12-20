@@ -1,5 +1,6 @@
 """Write processor I420 frames to a single-size epoch-1 capture."""
 
+from collections import Counter
 import struct
 
 from PIL import Image
@@ -16,8 +17,8 @@ def append(stream, data):
 
 
 def finish(stream, sizes, output):
-    """Stream Y4M at the largest received size, without inventing a 720p layer."""
-    width, height = max(sizes)
+    """Write the largest received geometry and return native counts for adapter.json."""
+    width, height = max(sizes, default=(1280, 720))
     stream.seek(0)
     output.write(f"YUV4MPEG2 W{width} H{height} F30:1 Ip A1:1 C420jpeg\n".encode())
     for w, h in sizes:
@@ -31,3 +32,4 @@ def finish(stream, sizes, output):
             plane = Image.frombytes("L", size, stream.read(size[0] * size[1]))
             target = width // divisor, height // divisor
             output.write(plane.resize(target, Image.Resampling.BILINEAR).tobytes())
+    return dict(Counter(f"{w}x{h}" for w, h in sizes))
