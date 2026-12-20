@@ -1,4 +1,5 @@
 import { recording } from './audio.mjs';
+import { copyI420 } from './video.mjs';
 const now = () => performance.timeOrigin + performance.now();
 const header = 'YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n';
 const decoder = new TextDecoder();
@@ -91,13 +92,7 @@ async function receive({ video, audio }) {
 			const time = now();
 			let data;
 			try {
-				const { width, height } = frame.visibleRect;
-                const format = frame.format;
-                if (format !== 'I420' && format !== 'NV12')
-                    throw Error('expected decoded I420 or NV12, got ' + format);
-                data = new Uint8Array(4 + frame.allocationSize({ format: 'I420' }));
-				new Uint16Array(data.buffer, 0, 2).set([width, height]);
-                await frame.copyTo(data.subarray(4), { format: 'I420' });
+				data = await copyI420(frame);
 			} finally {
 				frame.close();
 			}
