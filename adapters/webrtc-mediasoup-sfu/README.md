@@ -29,6 +29,8 @@ return path from checks.
 
 The sender counter sums all outbound RTP payloads. For the receiver,
 mediasoup consumer traces count outgoing RTP payload before link loss.
-The receiver records displayed frames at compositor presentation times,
-scaling lower layers to the grader's 720p canvas, and samples Web Audio
-at 48 kHz. No capture processing feeds back into the rate controller.
+The receiver records displayed frames at compositor presentation times and
+passes native I420 payloads to the shared Python Y4M writer, which chooses
+the largest observed geometry and scales only smaller layers per plane. It
+also samples Web Audio at 48 kHz. No capture processing feeds back into the
+rate controller.
