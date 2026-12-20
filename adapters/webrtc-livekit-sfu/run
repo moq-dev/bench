@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,9 @@ import wave
 import psutil
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from chromium import y4m
+
 HOST = "127.0.0.1"
 
 
@@ -80,8 +84,30 @@ def main():
                 payload = dict(chrome=str(chrome), version=version, **vars(args), target=target, listen=listen,
                                url=f"ws://{HOST}:{signal}", sender=token(key, "sender"),
                                receiver=token(key, "receiver"), pcm=directory + "/pcm")
-                subprocess.run(["node", HERE / "driver.js"], input=json.dumps(payload),
-                               text=True, stdout=sys.stderr, check=True)
+                with wave.open(args.input_audio) as audio:
+                    if audio.getparams()[:3] != (1, 2, 48000):
+                        raise ValueError("expected mono 48 kHz PCM16")
+                    payload["input_pcm"] = directory + "/source.pcm"
+                    Path(payload["input_pcm"]).write_bytes(audio.readframes(audio.getnframes()))
+                sizes = []
+                with tempfile.TemporaryFile() as spool:
+                    with subprocess.Popen(["node", HERE / "driver.js"], stdin=subprocess.PIPE,
+                                          stdout=subprocess.PIPE) as driver:
+                        try:
+                            driver.stdin.write(json.dumps(payload).encode())
+                            driver.stdin.close()
+                            while header := driver.stdout.read(4):
+                                length, = struct.unpack("<I", header)
+                                sizes.append(y4m.append(spool, driver.stdout.read(length)))
+                            if driver.wait():
+                                raise subprocess.CalledProcessError(driver.returncode, driver.args)
+                        finally:
+                            driver.kill()
+                    manifest = Path(args.manifest_out)
+                    data = json.loads(manifest.read_text())
+                    with open(args.output_video, "wb") as output:
+                        data["decoded_sizes"] = y4m.finish(spool, sizes, output)
+                    manifest.write_text(json.dumps(data))
                 with wave.open(args.output_audio, "wb") as audio:
                     audio.setparams((1, 2, 48000, 0, "NONE", ""))
                     audio.writeframes(Path(payload["pcm"]).read_bytes())

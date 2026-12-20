@@ -13,11 +13,31 @@ const server = createServer(async (req, res) => {
       res.setHeader('Content-Type', 'text/html')
       return res.end('<!doctype html>')
     }
-    for (const kind of ['video', 'audio']) {
-      if (req.url !== root + '/' + kind) continue
-      if (req.method === 'GET') return await pipeline(createReadStream(args['input_' + kind]), res)
-      if (req.method === 'POST') {
-        await pipeline(req, createWriteStream(kind === 'video' ? args.output_video : args.pcm, {flags: 'a'}))
+    const path = req.url.slice(root.length + 1)
+    if (req.url.startsWith(root + '/')) {
+      if (req.method === 'GET') {
+        if (['media.mjs', 'worker.mjs', 'audio.mjs'].includes(path)) {
+          res.setHeader('Content-Type', 'text/javascript')
+          return await pipeline(createReadStream(import.meta.dirname + '/../chromium/' + path), res)
+        }
+        if (path === 'video' || path === 'pcm')
+          return await pipeline(createReadStream(args['input_' + path]), res)
+      }
+      if (req.method === 'POST' && path === 'pcm') {
+        await pipeline(req, createWriteStream(args.pcm))
+        return res.end()
+      }
+      if (req.method === 'POST' && path === 'frame') {
+        // The worker awaits each acknowledgement. Frame stdout for the Python writer.
+        const length = Number(req.headers['content-length'])
+        if (!Number.isInteger(length) || length < 4 || length > 4 + 1280 * 720 * 1.5)
+          throw Error('invalid frame length')
+        const header = Buffer.alloc(4)
+        header.writeUInt32LE(length)
+        process.stdout.write(header)
+        for await (const chunk of req) {
+          if (!process.stdout.write(chunk)) await once(process.stdout, 'drain')
+        }
         return res.end()
       }
     }
