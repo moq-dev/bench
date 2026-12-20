@@ -54,10 +54,8 @@ def _year(number):
     if number >= 2000:
         if number < 2010:
             return ["two", "thousand"] + ([] if number == 2000 else _cardinal(number % 100))
-        if number < 2020:
-            return ["twenty"] + _cardinal(number % 100)
         high, low = divmod(number, 100)
-        return ["twenty", _TENS[low // 10]] + ([] if low == 0 else _under_thousand(low % 10))
+        return _cardinal(high) + ([] if low == 0 else (["oh", _UNITS[low]] if low < 10 else _cardinal(low)))
     high, low = divmod(number, 100)
     return _cardinal(high) + (["hundred"] if low == 0 else (["oh", _UNITS[low]] if low < 10 else _cardinal(low)))
 
