@@ -200,8 +200,10 @@ def run(executable, adapter, latency, source, work):
     policy = scenario_policy(scenario)
     direction = policy["direction"]
     anchor_name = policy.get("anchor")
-    dynamic_direction = direction if not tcp and profile[direction].get("steps") else None
-    steps = profile[direction].get("steps", []) if (tcp or dynamic_direction) else []
+    profile_steps = profile[direction].get("steps", [])
+    native_rebind = not tcp and any(step.get("rebind", False) for step in profile_steps)
+    dynamic_direction = direction if not tcp and profile_steps and not native_rebind else None
+    steps = profile_steps if (tcp or dynamic_direction or native_rebind) else []
     bind = REMOTE if tcp else "127.0.0.1"
     control = work / "control"
     control.mkdir()
@@ -252,7 +254,7 @@ def run(executable, adapter, latency, source, work):
                             raise ValueError("wire counters regressed")
                         print(json.dumps(row), file=stream)
                         previous = row
-                        if caller.returncode == 0 and direction == "up" and phase < len(steps):
+                        if caller.returncode == 0 and phase < len(steps):
                             break
                         if anchor is None:
                             anchor = _anchor_time(work, anchor_name)
@@ -275,8 +277,9 @@ def run(executable, adapter, latency, source, work):
                                     "rebind": bool(step.get("rebind", False)),
                                 }
                                 if step.get("rebind"):
-                                    subprocess.run(["ip", "addr", "del", "10.231.0.1/29", "dev", CALLER], check=True)
-                                    subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
+                                    if tcp:
+                                        subprocess.run(["ip", "addr", "del", "10.231.0.1/29", "dev", CALLER], check=True)
+                                        subprocess.run(["ip", "addr", "add", "10.231.0.3/29", "dev", CALLER], check=True)
                                     rebinds += 1
                                 else:
                                     config = {**profile[direction], **step}
@@ -314,15 +317,18 @@ def run(executable, adapter, latency, source, work):
     else:
         native = json.loads((work / "shaper.report.json").read_text())
         report = {**native, "backend": "moq-shaper", "raw": native}
+        if native_rebind:
+            report["rebinds"] = native.get("rebinds", 0)
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
         if anchor is None:
             raise ValueError("rebind transition has no utterance anchor")
         report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
     report.update(verify=True, exit_code=0, target=target, endpoint=endpoint,
-                  rebinds=rebinds,
                   phase_evidence=phase_evidence,
                   veth={key: row[key] for key in ("up_bytes", "down_bytes")})
+    if not native_rebind:
+        report["rebinds"] = rebinds
     (work / "backend.json").write_text(json.dumps(report))
 
 

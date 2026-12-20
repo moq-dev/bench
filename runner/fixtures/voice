@@ -129,23 +129,10 @@ def main():
                 time.sleep(0.01)
         if rebind and not tcp:
             time.sleep(max(0, 5 - (time.monotonic() - start)))
-            # Recreate the UDP flow after the supervisor rotates the veth
-            # address. This is the test-only equivalent of a real ICE source
-            # migration and gives the agent an observable second peer.
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rebound:
-                rebound.settimeout(10)
-                deadline = time.monotonic() + 2
-                while time.monotonic() < deadline:
-                    addresses = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "dev", "veth-c"], text=True)
-                    if "10.231.0.3/29" in addresses:
-                        break
-                    time.sleep(0.01)
-                rebound.bind(("10.231.0.3", 0))
-                rebound.connect(target)
-                rebound.sendall(payload)
-                sent += len(payload)
-                if rebound.recv(len(payload)) != payload:
-                    raise ValueError("missing rebound echo")
+            sock.sendall(payload)
+            sent += len(payload)
+            if sock.recv(len(payload)) != payload:
+                raise ValueError("missing rebound echo")
         local = "%s:%d" % sock.getsockname()
         remote = "%s:%d" % sock.getpeername()
     interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
