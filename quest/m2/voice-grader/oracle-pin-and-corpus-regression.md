@@ -26,10 +26,13 @@ Decided 2026-12-19 (afk, `/quest-afk`, unsure — recorded for `/quest-back`):
   `paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]` plus a
   one-command `just voice-verify` (`quest test --only voice-corpus-live`)
   recipe so unrelated `m0`/adapter pushes do not force a 460–1069 MiB cold
-  model download in `.githooks/pre-push` (`just ci`), while voice-grader work
-  and nightly/release-gate runs execute the live regression deterministically
-  (alternatives: put `voice-corpus-live` in `tier = "gate"` so every `just ci`
-  runs it from `~/.cache/moq-bench`; keep it manual-only outside `quest.toml`).
+  model download in `.githooks/pre-push` (`just ci`), while voice-grader PRs
+  and verification runs execute the live regression deterministically via
+  `just voice-verify` (note: no automated nightly workflow exists in this repo
+  yet, so `nightly` currently functions as an opt-in tier invoked by
+  `just voice-verify` until a scheduled runner is added; alternatives: put
+  `voice-corpus-live` in `tier = "gate"` so every `just ci` runs it from
+  `~/.cache/moq-bench`; keep it manual-only outside `quest.toml`).
 
 Implementation steps:
 

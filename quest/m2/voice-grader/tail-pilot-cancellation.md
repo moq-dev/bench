@@ -65,11 +65,18 @@ Implementation steps:
   `grader/test_golden.py`):**
   - **Positive cancellation proof**: on non-100ms-multiple stamped fixtures
     matching `6460`, `7970`, `6080`, `8090`, and `8010` ms (plus exact `6900`
-    ms and arbitrary sub-10ms lengths), assert `details["clean"]` equals the
-    original unstamped PCM sample-for-sample (accounting only for ±32767 int16
-    clipping if any) and independently verify near-zero normalized correlation
-    with the known 6 kchip/s pilot across the final 60/70/80/90/10 ms tails
-    (covering both `fit_gain=False` uplink and `fit_gain=True` AEC render/mic).
+    ms and arbitrary sub-10ms lengths):
+    - For fixed-gain uplink cancellation (`fit_gain=False`), assert
+      `details["clean"]` equals the original unstamped PCM sample-for-sample
+      (accounting only for ±32767 int16 clipping if any) and independently
+      verify near-zero normalized correlation with the known 6 kchip/s pilot
+      across the final 60/70/80/90/10 ms tails.
+    - For fitted-gain AEC cancellation (`fit_gain=True`, where `score.py:250`
+      estimates least-squares gain including speech-onto-pilot projection),
+      verify both exact known-gain pilot removal on a controlled fixture
+      (pilot-only or pilot-orthogonal tail) and agreement with an independently
+      computed least-squares projection (zero residual pilot projection across
+      the final partial block) on general speech fixtures.
   - **Negative anti-fabrication proof**: zero out, truncate, or replace the
     final 60/70/80 ms of the capture (including cases with active speech in the
     tail) and assert that (1) trailing 10 ms ticks report `latency_ms = None`,

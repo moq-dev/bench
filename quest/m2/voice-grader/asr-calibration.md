@@ -61,7 +61,12 @@ Implementation steps:
          impairment degrades its paired metrics without hiding coverage.
        - Enforces the original Voice AI Clean baseline floors (`WER`, 100%
          high-stakes entity accuracy, `100%` intelligible turns, ViSQOL v3,
-         `>=98%` speech/audio coverage, zero silence/underruns).
+         `>=98%` speech/audio coverage, zero silence/underruns). Until
+         [`oracle-pin-and-corpus-regression.md`](/quest/m2/voice-grader/oracle-pin-and-corpus-regression.md)
+         lands, `--verify` is expected to report the `caller-turn-02` `"Van"` →
+         `"Fan"` entity failure under the current `v2-int8` pin; this PR
+         records that expected failure rather than gating on it or working
+         around it.
     2. `--compare-checkpoints` (blind offline ASR calibration):
        - Evaluates pinned `sherpa-onnx` offline Parakeet checkpoints from
          `k2-fsa/sherpa-onnx` `asr-models` — `parakeet-tdt-0.6b-v2-int8`
@@ -87,9 +92,10 @@ Implementation steps:
     neither `hotwords_file` nor reference text/entities are ever supplied to
     the recognizer).
 - **Run and report calibration evidence in this PR:**
-  - Execute `grader/voice-calibrate --compare-checkpoints` locally through
-    `quest gate` and include the full empirical comparison table in the PR's
-    `## Validation` section so the maintainer can immediately decide
+  - Execute `quest gate grader/voice-calibrate --compare-checkpoints` directly
+    (not via `quest test`) and include the full empirical comparison table and
+    observed `--verify` output in the PR's `## Validation` section so the
+    maintainer can immediately decide
     [`oracle-pin-and-corpus-regression.md`](/quest/m2/voice-grader/oracle-pin-and-corpus-regression.md)
     without guesswork. Do not modify `grader/voice/model.py`, `grader/stamp.py`,
     or `quest.toml` in this quest.
