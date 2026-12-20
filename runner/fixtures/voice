@@ -137,8 +137,7 @@ def main():
                 time.sleep(0.01)
             else:
                 raise ValueError("caller veth address did not rotate")
-            # Reconnect from the rotated source when the host kernel disallows
-            # stateless nft rewriting inside the unprivileged namespace.
+            # Reconnect from the rotated caller source address.
             sock.close()
             sock = socket.socket(type=socket.SOCK_DGRAM)
             sock.bind(("10.231.0.3", 0))
@@ -159,7 +158,7 @@ def main():
         "versions": {"fixture": "1.0.0"}, "hop": {"local": local, "remote": remote},
         "aec_mode": "fixture", "media_interface": interface,
     }))
-    (args.output_dir / "caller.metadata.json").write_text(json.dumps({
+    metadata = {
         "scenario": args.scenario,
         "scenario_kind": "nat-rebind" if args.scenario == "nat-rebind" else (
             "clean" if args.scenario == "clean" else (
@@ -170,7 +169,10 @@ def main():
                 )
             )
         ),
-    }))
+    }
+    if args.scenario == "aec":
+        metadata.update(rir_asset_id="voice-epoch-1-rir", acoustic_delay_ms=80, enr_db=0)
+    (args.output_dir / "caller.metadata.json").write_text(json.dumps(metadata))
     with args.events_out.open("a") as events:
         print(json.dumps({"event": "fixture-complete"}), file=events)
 

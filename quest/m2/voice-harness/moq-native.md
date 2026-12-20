@@ -22,8 +22,8 @@ IP-rebind migration, and cold connect sweeps with runtime-observed
 - Configure bounded `lookahead` playout for downlink faster-than-real-time TTS
   bursts and pass the scenario's `max_latency` budget for uplink burst/Pareto
   runs.
-- Exercise mid-utterance `linux tc netem` UDP `rebind = true` (real QUIC connection
-  migration) and `20 ms` / `80 ms` / `200 ms` RTT cold-connect sweeps.
+- Exercise mid-utterance caller-veth address rotation with explicit QUIC reconnect
+  evidence and `20 ms` / `80 ms` / `200 ms` RTT cold-connect sweeps.
 - Emit `adapter.json` from live `moq` session/metrics state (QUIC transport,
   negotiated Opus, `moq` git SHA, `lookahead_ms`, `max_latency_ms`, bytes
   sent/received).

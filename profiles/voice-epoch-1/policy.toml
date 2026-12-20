@@ -180,6 +180,9 @@ anchor = "utterance"
 kind = "nat-rebind"
 direction = "up"
 rebind_ms = 5000
+rir_asset_id = "voice-epoch-1-rir"
+acoustic_delay_ms = 80
+enr_db = 0
 [scenarios.cold-connect-20]
 kind = "cold-connect"
 direction = "up"
@@ -195,3 +198,6 @@ rtt_ms = 200
 [scenarios.aec]
 kind = "aec"
 direction = "up"
+rir_asset_id = "voice-epoch-1-rir"
+acoustic_delay_ms = 80
+enr_db = 0

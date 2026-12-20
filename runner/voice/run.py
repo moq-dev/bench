@@ -115,11 +115,19 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 merge_roles(work, report["target"])
                 metadata_path = work / "metadata.json"
                 metadata = json.loads(metadata_path.read_text())
+                if policy["kind"] == "aec":
+                    expected_aec = {key: policy[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
+                    if any(metadata.get(key) != value for key, value in expected_aec.items()):
+                        raise ValueError("AEC metadata does not match the epoch policy")
+                    metadata.update(expected_aec)
+                    metadata_path.write_text(json.dumps(metadata))
                 if policy["kind"] == "nat-rebind":
                     observed = report.get("rebind_ms")
                     if type(observed) not in (int, float) or observed < 0:
                         raise ValueError("missing observed NAT rebind timing")
-                    metadata.update(rebind_ms=observed, rebind_window_ms=500)
+                    metadata["rebind_ms"] = observed
+                    metadata["ip_rebind_ms"] = observed
+                    metadata["rebind_window_ms"] = 500
                     metadata_path.write_text(json.dumps(metadata))
                 manifest = verify_adapter(
                     work / "adapter.json", row, mode=cell.mode, max_latency_ms=latency,

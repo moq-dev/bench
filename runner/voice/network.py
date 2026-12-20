@@ -58,8 +58,6 @@ def qdisc(direction, config, rate=None, seed=None):
         if model not in {"uniform", "normal", "pareto", "paretonormal"}:
             raise ValueError(f"unsupported netem jitter model: {model}")
         command += ["distribution", model]
-    if rate:
-        command += ["rate", f"{rate}bit"]
     rate_config = config.get("rate", {})
     if rate_config:
         if not isinstance(rate_config, dict) or not isinstance(rate_config.get("queue"), str):
@@ -75,6 +73,8 @@ def qdisc(direction, config, rate=None, seed=None):
         # closest supported equivalent, and retaining the burst-sized floor
         # prevents a profile from silently losing that bound.
         command += ["limit", str(max(queue_packets, (burst + 1199) // 1200))]
+    if rate:
+        command += ["rate", f"{rate}bit"]
     batch = config.get("batch")
     if batch:
         if type(batch) is not dict or type(batch.get("count")) is not int or batch["count"] <= 0:
@@ -200,6 +200,7 @@ def run(executable, adapter, latency, source, work):
         else:
             raise ValueError("oversized Voice agent announcement")
         target = json.loads(line)["ready"]
+        agent.stdout.close()
         if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
             raise ValueError(f"agent failed to bind: {target}")
         with route(target, profile) as endpoint:
