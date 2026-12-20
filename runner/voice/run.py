@@ -92,19 +92,40 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 evidence.mkdir()
                 (evidence / "profile.toml").write_text(cell.profile_text(seed))
                 backend_report = stage / f"impairment-{cell.adapter}-{cell.profile}-{seed}.json"
-                backend_command = linux_netem_command(caller=f"caller-{seed}", agent=f"agent-{seed}",
-                                                      veth_caller=f"veth-c-{seed}", veth_agent=f"veth-a-{seed}",
-                                                      delay_ms=max(1, int(scenario_policy(cell.profile).get("rtt_ms", 20) / 2)),
-                                                      rotate_ip=cell.profile == "nat-rebind",
-                                                      rate_bps=tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("rate", {}).get("bits_per_second", 1000000),
-                                                      steps=tuple((float(step["at"].removesuffix("s")), int(step["bits_per_second"])) for step in tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile).get("direction", "up"), {}).get("steps", []) if "bits_per_second" in step),
-                                                      report=str(backend_report), profile=cell.profile, seed=seed,
-                                                      direction=scenario_policy(cell.profile).get("direction", "up"))
-                boundary = ImpairmentBoundary.linux_netem(backend_command, f"10.231.0.2:9000", backend_report)
+                counter_file = stage / f"counter-{cell.adapter}-{cell.profile}-{seed}.txt"
+                profile_data = tomllib.loads(cell.profile_text(seed))
+                policy_direction = scenario_policy(cell.profile).get("direction", "up")
+                if transport in ("quic", "webrtc-udp"):
+                    # UDP rows are shaped by the pinned userspace backend. The
+                    # adapter connects only to the announced 127.0.0.2 socket.
+                    boundary = ImpairmentBoundary.moq_shaper(
+                        evidence / "profile.toml", "127.0.0.1:9000", backend_report,
+                        counter_file=counter_file)
+                else:
+                    backend_command = linux_netem_command(
+                        caller=f"caller-{seed}", agent=f"agent-{seed}",
+                        veth_caller=f"veth-c-{seed}", veth_agent=f"veth-a-{seed}",
+                        delay_ms=max(1, int(scenario_policy(cell.profile).get("rtt_ms", 20) / 2)),
+                        rotate_ip=cell.profile == "nat-rebind",
+                        rate_bps=profile_data.get(policy_direction, {}).get("rate", {}).get("bits_per_second"),
+                        steps=tuple((float(step["at"].removesuffix("s")), int(step["bits_per_second"]))
+                                   for step in profile_data.get(policy_direction, {}).get("steps", [])
+                                   if "bits_per_second" in step),
+                        report=str(backend_report), profile=cell.profile, seed=seed,
+                        direction=policy_direction, counter_file=str(counter_file))
+                    boundary = ImpairmentBoundary.linux_netem(backend_command, "10.231.0.2:9000", backend_report)
                 stop_sampling = Event()
-                sampler = WireBytesSampler(f"veth-c-{seed}", evidence / "wire_bytes_series.jsonl",
-                                           namespace_pid=boundary.process.pid)
-                sampling = threading.Thread(target=sampler.record, args=(stop_sampling.is_set,), daemon=True)
+                sampler = WireBytesSampler(
+                    f"veth-c-{seed}" if transport not in ("quic", "webrtc-udp") else "veth-shaper",
+                    read_counter=lambda _: tuple(int(value) for value in counter_file.read_text().split()),
+                )
+                sampling_errors = []
+                def sample_wire_bytes():
+                    try:
+                        sampler.record(stop_sampling.is_set)
+                    except BaseException as error:
+                        sampling_errors.append(error)
+                sampling = threading.Thread(target=sample_wire_bytes, daemon=True)
                 sampling.start()
                 try:
                     invoke_adapter(row, cell, seed, input_dir, work, boundary.endpoint, evidence / "adapter.json", work / "events.jsonl", cell_latency_ms, work / "host.jsonl")
@@ -112,6 +133,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     stop_sampling.set()
                     sampling.join()
                     boundary.close()
+                    if sampling_errors:
+                        raise sampling_errors[0]
                 if not backend_report.is_file():
                     raise ValueError("orchestrator impairment backend omitted its report")
                 (work / "impairment.report.json").write_bytes(backend_report.read_bytes())
