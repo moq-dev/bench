@@ -103,6 +103,18 @@ def _clock(path, samples):
     return clock
 
 
+def _alignment(reference, capture, clock):
+    """Return the pilot alignment shared by every voice scoring path."""
+    reference = np.asarray(reference, dtype=np.int16)
+    capture = np.asarray(capture, dtype=np.int16)
+    matches = audio.locate(reference, capture, clock) if len(capture) else {}
+    latency = [None] * math.ceil(len(reference) / audio.STEP)
+    for sample, position in matches.items():
+        if sample // audio.STEP < len(latency):
+            latency[sample // audio.STEP] = float(clock[position] - sample / 48)
+    return matches, latency
+
+
 def _unstamp(samples, corpus):
     seed, amplitude = _pilot_config(corpus)
     pilot = _pilot(len(samples), seed, amplitude)
@@ -179,6 +191,21 @@ def _hypothesis(samples, supplied=None, cache=None):
     return transcribe(_resample(samples), cache)
 
 
+def _asr_windows(result):
+    """Convert timestamped ASR tokens to 10 ms false-barge windows."""
+    if not isinstance(result, dict):
+        return []
+    tokens, timestamps = result.get("tokens", []), result.get("timestamps", [])
+    if not isinstance(tokens, list) or not isinstance(timestamps, list) or len(tokens) != len(timestamps):
+        return []
+    windows = []
+    for token, timestamp in zip(tokens, timestamps):
+        if type(timestamp) not in (int, float) or not math.isfinite(timestamp):
+            continue
+        windows.append({"start_ms": float(timestamp) * 1000, "end_ms": float(timestamp) * 1000 + 10, "tokens": [token]})
+    return windows
+
+
 def _cancel_matches(capture, reference, matches, corpus):
     clean = np.asarray(capture, dtype=np.int32).copy()
     seed, amplitude = _pilot_config(corpus)
@@ -243,7 +270,7 @@ def _wire_delta(path, start_ms, end_ms=None, direction="down"):
     return max(0, round(interpolate(end_ms) - interpolate(start_ms)))
 
 
-def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
+def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0, *, reference=None, matches=None):
     """Measure speaker stop and residual speech on 10 ms RMS windows."""
     if type(onset_ms) not in (int, float) or not math.isfinite(onset_ms):
         raise ValueError("invalid barge-in onset timestamp")
@@ -252,12 +279,22 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
         raise ValueError("barge-in capture and clock lengths differ")
     clock = np.asarray(clock, dtype=np.float64) + float(origin_ms)
     windows = []
-    for start in range(0, len(samples) - audio.STEP + 1, audio.STEP):
-        end = start + audio.STEP
-        if clock[end - 1] < onset_ms:
-            continue
-        rms = float(np.sqrt(np.mean(samples[start:end].astype(np.float64) ** 2)))
-        windows.append((float(clock[start]), float(clock[start] + 10), rms))
+    if reference is not None and matches:
+        # Use the same pilot alignment as score_uplink, so transport jitter and
+        # capture padding do not move the silence boundary.
+        for sample, position in sorted(matches.items()):
+            end = min(position + audio.STEP, len(samples))
+            if end - position < audio.STEP or clock[end - 1] < onset_ms:
+                continue
+            rms = float(np.sqrt(np.mean(samples[position:end].astype(np.float64) ** 2)))
+            windows.append((float(clock[position]), float(clock[position] + 10), rms))
+    else:
+        for start in range(0, len(samples) - audio.STEP + 1, audio.STEP):
+            end = start + audio.STEP
+            if clock[end - 1] < onset_ms:
+                continue
+            rms = float(np.sqrt(np.mean(samples[start:end].astype(np.float64) ** 2)))
+            windows.append((float(clock[start]), float(clock[start] + 10), rms))
     floor = 32.0
     sustained = 10
     silence_index = None
@@ -378,11 +415,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         raise ValueError("uplink reference is shorter than one 100 ms block")
     capture = np.asarray(capture, dtype=np.int16)
     clock = _clock(timestamps, len(capture))
-    matches = audio.locate(reference, capture, clock) if len(capture) else {}
-    latency = [None] * math.ceil(len(reference) / audio.STEP)
-    for sample, position in matches.items():
-        if sample // audio.STEP < len(latency):
-            latency[sample // audio.STEP] = float(clock[position] - sample / 48)
+    matches, latency = _alignment(reference, capture, clock)
     active = _activity(reference, corpus)
     clean = _cancel_matches(capture, reference, matches, corpus)
     expected, entities, _ = _entities(corpus)
@@ -426,7 +459,8 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, barge_
     reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
     if not len(reference):
         raise ValueError("downlink reference is shorter than one 100 ms block")
-    result, latency = audio.measure(reference, capture, clock, temp)
+    matches, latency = _alignment(reference, capture, clock)
+    result, _ = audio.measure(reference, capture, clock, temp)
     active = _activity(reference, corpus)
     received = [tick for tick, value in enumerate(latency) if value is not None and active[tick * audio.STEP : (tick + 1) * audio.STEP].any()]
     result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 - burst_origin_ms) if received else None
@@ -435,7 +469,17 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=0, barge_
         if barge_in_onset_ms is None:
             raise ValueError("barge-in scoring requires barge_in_onset_ms")
         onset = barge_in_onset_ms
-        result.update(_barge_in_metrics(capture, clock, onset, wire_series, clock_origin_ms))
+        result.update(
+            _barge_in_metrics(
+                capture,
+                clock,
+                onset,
+                wire_series,
+                clock_origin_ms,
+                reference=reference,
+                matches=matches,
+            )
+        )
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
@@ -623,6 +667,12 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 entity_accuracy_pct=_entity_accuracy(entities, double_talk_result.get("text", "")),
                 speech_coverage_pct=coverage,
                 far_end_tokens=None,
+                asr_windows=metadata.get("asr_windows", _asr_windows(_hypothesis(unstamped, None, cache))),
+                alignment=_alignment(
+                    far_end,
+                    microphone,
+                    _clock(capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None, len(microphone)),
+                )[0],
             )
             report["aec"] = aec
         (result_dir / "report.json").write_text(serialize(report))

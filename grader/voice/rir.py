@@ -77,6 +77,8 @@ def score_aec(
     entity_accuracy_pct=None,
     speech_coverage_pct=None,
     far_end_tokens=None,
+    asr_windows=None,
+    alignment=None,
 ):
     """Score ERLE, false barge-in, and double-talk transcript quality.
 
@@ -91,6 +93,17 @@ def score_aec(
     count = min(len(far_end), len(microphone)) // STEP
     if count == 0:
         raise ValueError("AEC signals are shorter than one scoring window")
+    if alignment:
+        # Put the rendered reference on the microphone clock before applying
+        # the room response. This is the same capture alignment used by the
+        # uplink grader and handles jitter-buffer padding without a new clock.
+        aligned = np.zeros_like(microphone)
+        for source, destination in alignment.items():
+            source, destination = int(source), int(destination)
+            length = min(STEP, len(far_end) - source, len(aligned) - destination)
+            if length > 0:
+                aligned[destination : destination + length] = far_end[source : source + length]
+        far_end = aligned
     echo = convolve_rir(far_end, rir, delay_ms)
     if len(echo) < count * STEP:
         echo = np.pad(echo, (0, count * STEP - len(echo)))
@@ -104,7 +117,21 @@ def score_aec(
     residual_power = sum(_power(mic_windows[index]) for index in selected) / max(len(selected), 1)
     erle = 10 * math.log10(max(input_power, 1e-12) / max(residual_power, 1e-12)) if selected else None
     token_windows = far_end_tokens if isinstance(far_end_tokens, (list, tuple)) and len(far_end_tokens) == count else None
-    token_flag = lambda index: bool(token_windows[index]) if token_windows is not None else bool(far_end_tokens)
+    asr_flags = np.zeros(count, dtype=bool)
+    if isinstance(asr_windows, (list, tuple)):
+        for window in asr_windows:
+            if isinstance(window, dict):
+                start, end = window.get("start_ms"), window.get("end_ms", window.get("start_ms"))
+                has_token = bool(window.get("tokens", window.get("text", "")))
+            elif isinstance(window, (list, tuple)) and len(window) == 2:
+                start, end, has_token = window[0], window[1], True
+            else:
+                continue
+            if type(start) in (int, float) and type(end) in (int, float) and end >= start and has_token:
+                first = max(0, math.floor(float(start) / 10))
+                last = min(count, math.ceil(float(end) / 10))
+                asr_flags[first:last] = True
+    token_flag = lambda index: bool(asr_flags[index]) or (bool(token_windows[index]) if token_windows is not None else bool(far_end_tokens))
     false = sum(_power(mic_windows[index]) ** 0.5 >= VAD_RMS or token_flag(index) for index in selected) / max(len(selected), 1) * 100 if selected else None
     result = {
         "erle_db": float(erle) if erle is not None else None,

@@ -47,6 +47,17 @@ class VoiceGolden(unittest.TestCase):
         scaled = score_aec(far, far, np.array([32767], dtype=np.int16))
         self.assertAlmostEqual(scaled["erle_db"], 0, delta=0.1)
 
+    def test_aec_false_barge_uses_asr_windows(self):
+        far = np.zeros(48_000, dtype=np.int16)
+        result = score_aec(
+            far,
+            np.zeros_like(far),
+            np.array([1.0]),
+            far_end_only=[True] * 100,
+            asr_windows=[{"start_ms": 200, "end_ms": 210, "tokens": ["echo"]}],
+        )
+        self.assertGreater(result["false_barge_in_rate_pct"], 0)
+
     def test_clean_prompt_and_schema(self):
         reference = fixture()
         corpus = {"transcript": "August fifteenth eighteen eighty two", "entities": ["August fifteenth", "eighteen eighty two"]}
@@ -197,6 +208,31 @@ class VoiceCorpus(unittest.TestCase):
         self.assertTrue((output / "report.json").is_file())
         self.assertTrue((output / "comparison.mp4").is_file())
         self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
+
+    def test_stamped_fixture_grades_aec_end_to_end(self):
+        first = self.root / "fixture-aec"
+        stamp_voice(self.manifest, self.files, first)
+        capture = self.root / "capture-aec"
+        capture.mkdir()
+        microphone = read_wav(first / "caller-turn-01.wav")
+        write_wav(capture / "audio.wav", microphone)
+        write_wav(capture / "far_end.wav", np.zeros_like(microphone))
+        (capture / "metadata.json").write_text(json.dumps({
+            "uplink_asset_id": "caller-turn-01",
+            "scenario": "aec",
+            "render_tap": True,
+            "rir_asset_id": "rir-small-room",
+            "far_end_only_windows": [True] * 10,
+            "double_talk_windows": [True] * 10,
+        }))
+        with patch("grader.voice.score.transcribe", return_value={"text": "hello", "tokens": [], "timestamps": []}):
+            from .voice.score import grade
+
+            output = self.root / "nested-aec" / "result"
+            grade(first, capture, output)
+        report = json.loads((output / "report.json").read_text())
+        self.assertIn("aec", report)
+        self.assertEqual(report["aec"]["double_talk_wer"], 0)
 
 
 if __name__ == "__main__":
