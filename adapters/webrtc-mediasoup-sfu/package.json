@@ -1,0 +1,11 @@
+{
+  "name": "webrtc-mediasoup-sfu",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "mediasoup": "3.34.1",
+    "mediasoup-client": "3.29.0",
+    "playwright-core": "1.66.1"
+  }
+}
