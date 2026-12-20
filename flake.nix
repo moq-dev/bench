@@ -49,6 +49,12 @@
           inherit PLAYWRIGHT_BROWSERS_PATH;
           GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
           shellHook = ''
+            # Keep the shared mbx Cargo cache in front of the toolchain Cargo.
+            status=$(mbx setup --status 2>/dev/null || true)
+            shim=$(printf '%s\n' "$status" | sed -n '1s/.*: //p')
+            if [ -x "$shim" ]; then
+              export PATH="$(dirname "$shim"):$PATH"
+            fi
             QUEST_DEV_SHELL=$PWD
             while [ ! -f "$QUEST_DEV_SHELL/flake.nix" ] && [ "$QUEST_DEV_SHELL" != / ]; do
               QUEST_DEV_SHELL=$(dirname "$QUEST_DEV_SHELL")
@@ -64,12 +70,25 @@
             nodejs_24
             just
             git
-            (python3.withPackages (ps: [ ps.numpy ps.sherpa-onnx ]))
+            (python3.withPackages (ps: [
+              ps.numpy
+              ps.psutil
+              ps.sherpa-onnx
+              ps.tomli-w
+            ]))
             sherpa-onnx
             (callPackage ./grader/visqol.nix { })
             ffmpeg-full
+            cargo
+            rustc
+            rustfmt
+            pkg-config
+            x264
+            libopus
+            ffmpeg-full.dev
             moq.packages.${system}.moq
             moq.packages.${system}.moq-relay
+            moq.packages.${system}.moq-shaper
           ];
         };
 

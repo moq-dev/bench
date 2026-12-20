@@ -16,10 +16,6 @@ loopback, capturing black-box rendered video/audio and emitting a runtime
 - Populate `adapter.json` directly from `RTCPeerConnection.getStats()` (selected candidate pair, negotiated codecs, encoder/decoder implementations, Chromium version, bytes sent/received).
 - Verify Clean baseline gate + one impaired profile (both sender and receiver impaired) pass anti-bypass checks.
 
-## Required
-
-- [Dual 1:1 network impairment suite and anti-tamper orchestrator](/quest/m0/orchestrator.md) - runner interface, `moq-shaper` wiring, and `adapter.json` validator
-
 ## Related
 
 - [moq-dev/bench#5](https://github.com/moq-dev/bench/issues/5) - parent WebRTC adapters issue

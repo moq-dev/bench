@@ -11,6 +11,14 @@ run = "quest check"
 tier = "pr"
 run = "python3 -m unittest -v grader.test_golden"
 
+[tests.runner]
+tier = "pr"
+run = "python3 -m unittest -v runner.test_runner"
+
 [tests.voice-corpus]
 tier = "pr"
 run = "python3 -m unittest -v grader.test_voice"
+
+[tests.str0m]
+tier = "pr"
+run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"

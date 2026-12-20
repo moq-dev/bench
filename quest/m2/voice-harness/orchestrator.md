@@ -115,10 +115,6 @@ Implementation steps:
 
 - moq-dev/moq: seeded UDP NAT/IP-rebind steps (`rebind = true` on `[[up.steps]]` and `rebinds` verification in `rs/moq-shaper`, planned in `quest/0.22.x/voice-ai-bench/shaper-rebind.md` via [moq-dev/moq#12529](https://github.com/moq-dev/moq/pull/12529)). Check: `moq-shaper` from the pinned `moq` flake input accepts `rebind = true` in a profile TOML and emits `rebinds >= 1` in `report.json`.
 
-## Required
-
-- [Dual 1:1 network impairment suite and anti-tamper orchestrator](/quest/m0/orchestrator.md) - shared runner lock, CPU/RSS contention monitor, `moq-shaper` harness, and all-or-nothing packager
-
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
