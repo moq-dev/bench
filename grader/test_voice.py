@@ -11,7 +11,7 @@ import numpy as np
 
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
-from .voice.report import EPOCH, SCHEMA_VERSION, validate
+from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _barge_in_metrics, _project_caller_grid, _transcript_words, grade, score_downlink, score_uplink, to_caller_ms
 
@@ -91,6 +91,14 @@ class VoiceGolden(unittest.TestCase):
         result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis={"text": "hello"})
         report = {"schema_version": 1, "suite": "voice", "epoch": EPOCH, "uplink": result}
         validate(report)
+
+    def test_all_prior_schema_versions_remain_readable(self):
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3))
+        reference = fixture()
+        result, _ = score_uplink(reference, reference, {"transcript": "hello"}, hypothesis="hello")
+        for version in SUPPORTED_SCHEMA_VERSIONS:
+            with self.subTest(version=version):
+                validate({"schema_version": version, "suite": "voice", "epoch": EPOCH, "uplink": result})
 
     def test_blackout_loses_coverage_and_entity(self):
         reference = fixture()

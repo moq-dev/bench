@@ -117,9 +117,10 @@ class Runner(unittest.TestCase):
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
             bundle.index(self.root, {(SENDER, 1): report()})
+        invalid = {"epoch": EPOCH + 1, "schema_version": SCHEMA_VERSION - 1}
         for field in ("epoch", "schema_version"):
             with self.assertRaisesRegex(ValueError, "incompatible"):
-                bundle.metrics({**report(), field: 1})
+                bundle.metrics({**report(), field: invalid[field]})
         self.assertEqual(bundle.summarize([7, 1, 3]), dict(median=3, iqr=3, min=1, max=7))
         self.assertIsNone(bundle.summarize([None, 1, 3]))
 

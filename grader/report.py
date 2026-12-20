@@ -1,11 +1,11 @@
-"""Schema v1 summaries shared by the grader and timeline."""
+"""Schema v2 summaries shared by the grader and timeline."""
 
 import json
 
 import numpy as np
 
 SCHEMA_VERSION = 2
-EPOCH = 2
+EPOCH = 1
 SUPPORTED_SCHEMA_VERSIONS = (1, SCHEMA_VERSION)
 
 

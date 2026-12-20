@@ -1,4 +1,4 @@
-# Black-box grader, epoch 2
+# Black-box grader, epoch 1
 
 Run from the repository root. The sender starts playing both stamped tracks
 at the same monotonic clock reading, at 30 frames and 48,000 samples per
@@ -67,7 +67,7 @@ one continuous pilot for the requested number of whole seconds.
 
 The destination must be new or empty. It appears only after successful
 scoring and rendering. `report.json` contains `schema_version: 2` and
-`epoch: 2`. All percentiles use linear interpolation. Missing measurements
+`epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
 metrics. Change the schema version and epoch before changing these formulas.
 
