@@ -3,8 +3,6 @@
 import csv
 import subprocess
 import wave
-from bisect import bisect_right
-from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +34,8 @@ def write_wav(path: Path, samples: np.ndarray):
 
 
 def locate(reference, captured, clock):
-    """Use competing correlation peaks to map 10 ms intervals in playback order."""
-    # Zero padding lets a clipped first/last anchor still establish timing.
+    """Use correlation peaks to map 10 ms intervals in playback order."""
+    # Zero padding lets a clipped first or last anchor establish timing.
     padded = np.pad(captured.astype(float), (BLOCK, BLOCK + (-len(captured) % 8)))
     signal = padded.reshape(-1, 8).mean(axis=1)
     width = BLOCK // 8
@@ -45,14 +43,15 @@ def locate(reference, captured, clock):
     spectrum = np.fft.rfft(signal, size)
     energy = np.cumsum(np.r_[0, signal**2])
     norm = np.sqrt(np.maximum(energy[width:] - energy[:-width], 1))
-    candidates = defaultdict(set)
+    anchors = {}
     for start in range(0, len(reference), BLOCK):
         target = reference[start : start + BLOCK].astype(float)
         anchor = target.reshape(-1, 8).mean(axis=1)
-        product = spectrum * np.fft.rfft(anchor[::-1], size)
-        corr = np.fft.irfft(product, size)[width - 1 : len(signal)]
+        corr = np.fft.irfft(spectrum * np.fft.rfft(anchor[::-1], size), size)[
+            width - 1 : len(signal)
+        ]
         scores = corr / (norm * max(np.linalg.norm(anchor), 1))
-        # Keep alternate repeats, even when the pilot is partly lost to Opus.
+        peaks = []
         for _ in range(4):
             peak = int(scores.argmax())
             if scores[peak] < 0.5:
@@ -63,44 +62,59 @@ def locate(reference, captured, clock):
                 range(max(guess - 7, 0), min(guess + 8, len(padded) - BLOCK + 1)),
                 key=lambda pos: np.dot(target, padded[pos : pos + BLOCK]),
             )
-            # Neighboring anchors supply the offsets on either side of a skip.
-            for block in (start - BLOCK, start, start + BLOCK):
-                candidates[block].add(best - BLOCK - start)
+            peaks.append(best - BLOCK - start)
+        if peaks:
+            anchors[start] = peaks
 
-    # Keep the best cumulative score for each end position. A path ending
-    # later with a lower score can never win, so remove dominated paths.
-    ends, paths = [0], [(0.0, None)]
+    # Expand each anchor locally. Opus can move adjacent 10 ms boundaries by a
+    # few samples even when the transport clock is constant. A broad local
+    # search lets the path choose those boundaries instead of dropping a window.
+    shifts = {}
+    for sample in range(0, len(reference), STEP):
+        block = sample // BLOCK * BLOCK
+        values = set()
+        for anchor in (block - BLOCK, block, block + BLOCK):
+            for shift in anchors.get(anchor, ()):
+                values.update(range(shift - 24, shift + 25))
+        shifts[sample] = values
+
+    # Dynamic programming over end positions enforces playback order and the
+    # full-window no-overlap invariant while maximizing accepted correlation.
+    states = {0: (0.0, None)}
     for sample in range(0, len(reference), STEP):
         ref = reference[sample : sample + STEP].astype(float)
-        pending = []
-        for shift in sorted(candidates[sample // BLOCK * BLOCK]):
+        pending = {}
+        for shift in sorted(shifts[sample]):
             pos = sample + shift
             if pos < 0 or pos + STEP > len(captured):
                 continue
             if clock[pos + STEP - 1] - clock[pos] >= 10:
                 continue
             chunk = captured[pos : pos + STEP].astype(float)
-            norm = np.linalg.norm(chunk)
-            if norm < 32 * np.sqrt(STEP):
+            if np.linalg.norm(chunk) < 32 * np.sqrt(STEP):
                 continue
-            score = np.dot(ref, chunk) / (max(np.linalg.norm(ref), 1) * norm)
+            score = np.dot(ref, chunk) / (max(np.linalg.norm(ref), 1) * np.linalg.norm(chunk))
             if score < 0.5:
                 continue
-            total, prev = paths[bisect_right(ends, pos) - 1]
-            pending.append((pos + STEP, total + score, (sample, pos, prev)))
-        for end, total, path in pending:
-            i = bisect_right(ends, end)
-            if paths[i - 1][0] >= total:
+            previous = [(end, state) for end, state in states.items() if end <= pos]
+            if not previous:
                 continue
-            if ends[i - 1] == end:
-                i -= 1
-            j = i
-            while j < len(paths) and paths[j][0] <= total:
-                j += 1
-            ends[i:j], paths[i:j] = [end], [(total, path)]
+            end, (total, _) = max(previous, key=lambda item: item[1][0])
+            candidate = (total + score, (sample, pos, states[end][1]))
+            old = pending.get(pos + STEP)
+            if old is None or candidate[0] > old[0]:
+                pending[pos + STEP] = candidate
+        # Keep the best path for each end and retain earlier endpoints so a
+        # later window can bridge a genuine deletion or clock discontinuity.
+        for end, candidate in pending.items():
+            old = states.get(end)
+            if old is None or candidate[0] > old[0]:
+                states[end] = candidate
 
+    if not states:
+        return {}
+    path = max(states.values(), key=lambda state: state[0])[1]
     matches = {}
-    path = paths[-1][1]
     while path:
         sample, pos, path = path
         matches[sample] = pos

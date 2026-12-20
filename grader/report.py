@@ -4,6 +4,10 @@ import json
 
 import numpy as np
 
+SCHEMA_VERSION = 2
+EPOCH = 2
+SUPPORTED_SCHEMA_VERSIONS = (1, SCHEMA_VERSION)
+
 
 def percentiles(values):
     """Report unavailable measurements as null, including complete outages."""
@@ -28,7 +32,7 @@ def serialize(video, audio, sync):
                 raise ValueError(f"invalid percentage for {key}")
     return (
         json.dumps(
-            {"schema_version": 1, "epoch": 1, "video": video, "audio": audio, "av_sync": sync},
+            {"schema_version": SCHEMA_VERSION, "epoch": EPOCH, "video": video, "audio": audio, "av_sync": sync},
             indent=2,
             allow_nan=False,
         )
