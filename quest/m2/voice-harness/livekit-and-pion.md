@@ -50,4 +50,3 @@ runtime-observed `adapter.json`.
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
 - [LiveKit SFU WebRTC adapter](/quest/m0/adapters-webrtc/livekit-sfu.md) - shared local `livekit-server` Nix pin and single-port UDP mux wiring
-- [Pion WebRTC P2P adapter](/quest/m0/adapters-webrtc/pion-p2p.md) - shared Go toolchain and Pion single-port UDP mux patterns
