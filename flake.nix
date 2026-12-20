@@ -73,6 +73,7 @@
             git
             (python3.withPackages (ps: [
               ps.numpy
+              ps.pillow
               ps.psutil
               ps.sherpa-onnx
               ps.tomli-w

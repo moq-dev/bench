@@ -26,3 +26,11 @@ run = "go test -C adapters/webrtc-pion-p2p ./..."
 [tests.str0m]
 tier = "pr"
 run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"
+
+[tests.chromium-audio]
+tier = "pr"
+run = "node --test adapters/chromium/audio.test.mjs"
+
+[tests.chromium-y4m]
+tier = "pr"
+run = "python3 -m unittest -v adapters.chromium.test_y4m"
