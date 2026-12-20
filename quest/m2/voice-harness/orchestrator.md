@@ -68,8 +68,11 @@ Implementation steps:
     one tuned budget across 3 fixed deterministic seeds.
   - Downlink **500 ms and 2 s blackouts** mid-TTS reply (at `t = 1.5 s` after
     TTFA on the faster-than-real-time TTS burst).
-  - Mid-utterance **NAT / source-IP rebind** (`moq-shaper` `[[up.steps]]`
-    `rebind = true` for UDP transports; netns veth IP rotation for TCP).
+  - Mid-utterance **NAT / source-IP rebind**. For UDP use `rebind = true`
+    on `[[up.steps]]` to change the target-facing source port of a live flow.
+    Require both a successful shaper exit (every configured step crossed)
+    and a positive top-level `rebinds` count in the report. For TCP rotate
+    the netns veth IP.
   - **Cold connect sweep** at `20 ms`, `80 ms`, and `200 ms` RTT.
   - **Baseline synthetic-RIR double-talk AEC** profile (clean network +
     live render-tap → RIR + fixed acoustic delay → virtual mic echo loop,
@@ -110,10 +113,6 @@ Implementation steps:
 ## Hosts
 
 - linux - packet-level TCP impairment (`unshare -Urn` veth + `tc netem`) and `tc`/`ip` byte-counter anti-bypass verification require Linux network namespaces
-
-## Waiting
-
-- moq-dev/moq: seeded UDP NAT/IP-rebind steps (`rebind = true` on `[[up.steps]]` and `rebinds` verification in `rs/moq-shaper`, planned in `quest/0.22.x/voice-ai-bench/shaper-rebind.md` via [moq-dev/moq#12529](https://github.com/moq-dev/moq/pull/12529)). Check: `moq-shaper` from the pinned `moq` flake input accepts `rebind = true` in a profile TOML and emits `rebinds >= 1` in `report.json`.
 
 ## Related
 
