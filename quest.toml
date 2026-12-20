@@ -22,3 +22,7 @@ run = "python3 -m unittest -v grader.test_voice"
 [tests.webrtc-pion-p2p]
 tier = "pr"
 run = "go test -C adapters/webrtc-pion-p2p ./..."
+
+[tests.str0m]
+tier = "pr"
+run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"
