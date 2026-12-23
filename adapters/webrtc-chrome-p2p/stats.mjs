@@ -23,7 +23,8 @@ export async function observe(pc, sending) {
 	const pair = stats.get(stats.get(video.transportId).selectedCandidatePairId);
 	const local = stats.get(pair?.localCandidateId);
 	const remote = stats.get(pair?.remoteCandidateId);
-	if (pair?.state !== 'succeeded' || !local?.address || !remote?.address || local.protocol !== remote.protocol)
+	// A selected pair's state drops to in-progress during every consent check.
+	if (!pair?.nominated || !local?.address || !remote?.address || local.protocol !== remote.protocol)
 		throw Error('invalid ICE pair ' + JSON.stringify({ pair, local, remote }));
 	const name = (kind) => formats[kind].mimeType.split('/')[1].toLowerCase();
 	return {

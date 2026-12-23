@@ -18,7 +18,8 @@ function peer(sending) {
 			transport: { type: 'transport', selectedCandidatePairId: 'pair' },
 			pair: {
 				type: 'candidate-pair',
-				state: 'succeeded',
+				state: 'in-progress',
+				nominated: true,
 				localCandidateId: 'local',
 				remoteCandidateId: 'remote',
 				availableOutgoingBitrate: 2300000,
@@ -41,14 +42,14 @@ for (const sending of [true, false]) {
 			backend: sending ? 'encoder' : 'decoder',
 			bytes: sending ? 200 : 160,
 		});
-		assert.equal(raw.pair.state, 'succeeded');
+		assert.equal(raw.pair.nominated, true);
 	});
 }
 
 for (const [row, change] of [
 	['remote', { address: undefined }],
 	['remote', { protocol: 'tcp' }],
-	['pair', { state: 'failed' }],
+	['pair', { nominated: false }],
 	['audio', { transportId: 'other' }],
 	['audio', { bytesSent: undefined }],
 	['video', { retransmittedBytesSent: undefined }],
