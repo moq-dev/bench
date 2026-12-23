@@ -56,7 +56,7 @@ def browse(args, host, server, work):
 
 def sent(args, observed):
     """Describe the publisher's encoders."""
-    manifest = {"encoder": observed["encoder"], "estimates": observed["estimates"], "layers": observed["layers"],
+    manifest = {"encoder": observed["encoder"], "estimates": observed["estimates"], "layers": observed["layers"], "offered": observed["offered"],
                 "audio_layer": observed["audio"], "ladder": {"active_renditions": active(observed["layers"])}}
     total = upstream(observed["layers"], observed["audio"])
     return manifest | ({"encoded_bytes": {"up": total}} if args.mode == "sender" else {})
