@@ -1,7 +1,7 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
 
 [repo]
-shell = ["grader/visqol.nix"]
+shell = ["grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/caller.mjs"]
 
 [tests.quest-check]
 tier = "pr"
