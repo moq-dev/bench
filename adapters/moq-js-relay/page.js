@@ -37,28 +37,6 @@ function observe(type, method) {
 	};
 }
 
-// Count what MoQ hands to QUIC on its group streams. Its encoders also produce groups that MoQ
-// itself drops while the link is behind, which never reach the transport.
-let offered = 0;
-let accepted = 0;
-const open = WebTransport.prototype.createUnidirectionalStream;
-WebTransport.prototype.createUnidirectionalStream = async function (...args) {
-	const stream = await open.apply(this, args);
-	const getWriter = stream.getWriter;
-	stream.getWriter = () => {
-		const writer = getWriter.call(stream);
-		const write = writer.write;
-		writer.write = (chunk) => {
-			offered += chunk.byteLength;
-			const done = write.call(writer, chunk);
-			done.then(() => (accepted += chunk.byteLength), () => {});
-			return done;
-		};
-		return writer;
-	};
-	return stream;
-};
-
 let connection;
 let sessions = 0;
 window.connect = async ({ endpoint, pin }) => {
@@ -173,7 +151,6 @@ window.publish = () => {
 		...session(),
 		encoder: encoder(),
 		estimates,
-		offered: { offered, accepted },
 		layers: ladder.map(({ name, out }) => ({ name, ...out.stats.peek(), catalog: out.catalog.peek() })),
 		audio: { ...speech.out.stats.peek(), catalog: speech.out.catalog.peek() },
 	});
