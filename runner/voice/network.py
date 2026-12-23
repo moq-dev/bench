@@ -328,7 +328,7 @@ def run(executable, adapter, latency, source, work):
                                     "at_s": float(step["at"].removesuffix("s")),
                                     "counter": count,
                                     # tc applied the change between these two stamps.
-                                    "requested_ms": row["timestamp_ms"],
+                                    "requested_ms": time.monotonic_ns() / 1e6,
                                     "rebind": bool(step.get("rebind", False)),
                                     "loss": step.get("loss", 0.0),
                                 }
