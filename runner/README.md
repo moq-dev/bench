@@ -202,7 +202,8 @@ quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-1/new-
 ```
 
 netem counts queue entries, and segmentation offload would let one entry carry a
-whole TCP or QUIC batch. A `tbf` parent on both veth ends splits them, so no entry
-exceeds one 1514-byte Ethernet frame for either protocol. Voice runs also use the
+whole TCP or QUIC batch. `gso_max_segs 1` stops TCP batches at the sender, and a
+`tbf` parent on both veth ends splits `UDP_SEGMENT` batches, so no entry exceeds
+one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs also use the
 `tc netem seed` option, so the runner fails before capture unless the Linux
 kernel and iproute2 are both version 6.7 or newer.

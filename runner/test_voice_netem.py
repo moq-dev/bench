@@ -132,3 +132,30 @@ print(largest)
                                                   sys.executable, "-c", script, protocol], text=True)
                 # A 1500-byte MTU plus the Ethernet header.
                 self.assertTrue(0 < float(output) <= 1514, output)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    def test_blackout_is_wire_loss_to_tcp(self):
+        script = """
+import socket, struct, subprocess, sys
+from runner.voice import network
+network.setup()
+network.qdisc("up", {"delay": "50ms"})
+sink = subprocess.Popen([*network.IN_AGENT, sys.executable, "-c",
+    "import socket; s = socket.create_server(('10.231.0.2', 5000)); print(flush=True); c = s.accept()[0]; c.recv(1)"],
+    stdout=subprocess.PIPE)
+sink.stdout.readline()
+with socket.create_connection(("10.231.0.2", 5000)) as sock:
+    network.qdisc("up", {"delay": "50ms", "loss": 1.0})
+    sock.setblocking(False)
+    sock.send(bytes(14_000))
+    info = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)
+sink.kill()
+# tcp_info: tcpi_ca_state is byte 1, tcpi_unacked the fifth u32.
+print(info[1], struct.unpack_from("I", info, 24)[0])
+"""
+        output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
+                                          sys.executable, "-c", script], text=True)
+        state, unacked = map(int, output.split())
+        # A local drop would enter TCP_CA_CWR (2) and leave the data unsent.
+        self.assertNotEqual(state, 2)
+        self.assertGreater(unacked, 1)

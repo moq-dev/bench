@@ -29,9 +29,13 @@ def setup():
         mount -t tmpfs tmpfs /run/netns
         ip netns add agent
         ip link add veth-c type veth peer name veth-a netns agent
-        # netem counts queue entries, so an offloaded TCP or QUIC batch would
-        # occupy one slot and share one loss draw. tbf splits any entry above
-        # its burst, one Ethernet frame, at a rate far beyond every profile.
+        # netem counts queue entries, so an offloaded batch would occupy one
+        # slot and share one loss draw. TCP honors gso_max_segs. UDP_SEGMENT
+        # ignores it, so tbf splits any entry above its burst, one Ethernet
+        # frame, at a rate far beyond every profile. tbf alone is not enough: it
+        # reports a fully lost TCP batch as a local drop, not as wire loss.
+        ip link set veth-c gso_max_segs 1
+        ip -n agent link set veth-a gso_max_segs 1
         frame="root handle 1: tbf rate 10gbit burst 1514 latency 1s"
         tc qdisc add dev veth-c $frame
         tc -n agent qdisc add dev veth-a $frame
