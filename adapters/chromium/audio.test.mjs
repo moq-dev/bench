@@ -88,3 +88,47 @@ test('the receiver logs the native size of every frame', async () => {
 		globalThis.fetch = fetch;
 	}
 });
+
+test('the sender reports its origin before the clip ends', { timeout: 10_000 }, async () => {
+	const messages = [];
+	const arrived = [];
+	const next = () => new Promise((resolve) => arrived.push(resolve));
+	const { postMessage, fetch } = globalThis;
+	globalThis.self = globalThis;
+	globalThis.close = () => {};
+	globalThis.postMessage = (value) => {
+		messages.push(value);
+		arrived.shift()?.();
+	};
+	globalThis.VideoFrame = globalThis.AudioData = class {
+		close() {}
+	};
+	const frame = Buffer.concat([Buffer.from('FRAME\n'), Buffer.alloc(1280 * 720 * 1.5)]);
+	const clip = Buffer.concat([Buffer.from('YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n'), ...Array(30).fill(frame)]);
+	// Node's Blob streams are byte streams, which the worker's BYOB reads need.
+	globalThis.fetch = async (path) => (path === 'pcm'
+		? new Response(new Uint8Array(96000))
+		: { ok: true, body: new Blob([clip]).stream() });
+	try {
+		// A command replaces the job handler, so take a fresh worker.
+		await import('./worker.mjs?send');
+		const { promise: held, resolve: release } = Promise.withResolvers();
+		const track = () => new WritableStream({ write: () => held });
+		let arrival = next();
+		self.onmessage({ data: { job: 'send', video: track(), audio: track() } });
+		await arrival;
+		assert.equal(messages.at(-1), 'ready');
+		arrival = next();
+		const before = performance.timeOrigin + performance.now();
+		self.onmessage({ data: { command: 'play' } });
+		await arrival;
+		// Neither track has accepted its first write yet.
+		assert.ok(messages.at(-1).origin >= before);
+		arrival = next();
+		release();
+		await arrival;
+		assert.deepEqual(messages.at(-1), {});
+	} finally {
+		Object.assign(globalThis, { postMessage, fetch });
+	}
+});

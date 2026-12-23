@@ -18,10 +18,14 @@ control origin. The workers resolve the following endpoints relative to
    each kind. Allow autoplay so Chromium pulls remote audio. Capture reads
    the processor tracks directly, before device buffering.
 3. Once both peers are connected, await `input.play()` on the source handle.
-   It returns the scheduled origin in milliseconds after writing the clip.
-   Both workers use `performance.timeOrigin + performance.now()` on the same
-   host. Keep capture active through the playout tail.
-4. Await `output.stop(origin)` on the capture handle. Save its result as
+   It returns the origin in milliseconds as frame zero starts. Write it to
+   `origin.json` then. `input.finished` resolves after the whole clip.
+   Keep capture active through the playout tail.
+4. Workers and their page read `performance.timeOrigin + performance.now()`,
+   which trails or leads `CLOCK_MONOTONIC` by one constant per page. Measure it
+   once. Add it to the sender's origin and to every `capture_ms`, and subtract
+   it from the `origin_ms` that the receiver passes to `stop`.
+5. Await `output.stop(origin)` on the capture handle. Save its result as
    [timestamps.json](../../grader/README.md#timestamp-contract). Each video
    entry has the frame's native size. Its time is observed when the processor delivers each frame, before copying or
    uploading. Audio uses the first post-origin block and the 48 kHz sample

@@ -1,93 +1,100 @@
-async function benchmark(args) {
-  const { Room, RoomEvent, VideoPresets, Track } = LivekitClient
-  const { source, capture } = await import(location.href + '/media.mjs')
-  const input = await source()
-  const peers = {}
-  let joining
-  let failure
-  // LiveKit uses one bundled PC per participant. ICE-lite learns the client
-  // address from authenticated checks, never from a signalled host candidate.
+// Longer than epoch 1's deepest queue (2 s in cellular-deep) plus a second of propagation, repair and playout.
+const TAIL_MS = 3000
+
+async function benchmark({ mode, sending, url, token, offset }) {
+  const { Room, RoomEvent, setLogLevel } = LivekitClient
+  setLogLevel('warn')
+  // The SDK keeps its connection private. Hold on to it for getStats() and the SDP.
+  const connections = []
   window.RTCPeerConnection = class extends RTCPeerConnection {
     constructor(config) {
-      super({ ...config, iceServers: [] })
-      if (peers[joining]) throw Error('unexpected additional connection')
-      peers[joining] = this
-      this.role = joining
-      this.remote = args.mode === joining ? args.listen : args.target
-      this.addEventListener('icecandidate', event => event.stopImmediatePropagation())
-    }
-    // LiveKit signals the returned SDP directly. Renegotiation includes
-    // gathered host candidates even with trickle events suppressed.
-    async createOffer(options) {
-      const offer = await super.createOffer(options)
-      return { type: offer.type, sdp: strip(offer.sdp) }
-    }
-    async createAnswer(options) {
-      const answer = await super.createAnswer(options)
-      return { type: answer.type, sdp: strip(answer.sdp) }
-    }
-    get localDescription() {
-      const desc = super.localDescription
-      return desc && new RTCSessionDescription({type: desc.type, sdp: strip(desc.sdp)})
+      super(config)
+      connections.push(this)
     }
     setLocalDescription(desc) {
       // The SDK appends stereo=1 on renegotiation even for mono publishers.
       // Keep Opus's mono default for the shared 48 kHz track processor.
-      if (this.role === 'receiver' && desc?.sdp) desc.sdp = desc.sdp.replace(/;stereo=1\b/g, '')
+      if (!sending && desc?.sdp) desc.sdp = desc.sdp.replace(/;stereo=1\b/g, '')
       return super.setLocalDescription(desc)
     }
-    setRemoteDescription(desc) {
-      return super.setRemoteDescription({ type: desc.type, sdp: strip(desc.sdp) })
-    }
-    addIceCandidate(candidate) {
-      if (!candidate?.candidate) return Promise.resolve()
-      const parts = candidate.candidate.split(' ')
-      if (parts[2].toLowerCase() !== 'udp' || parts[4] + ':' + parts[5] !== args.target) {
-        failure = Error('unexpected SFU candidate ' + candidate.candidate)
-        return Promise.reject(failure)
-      }
-      ;[parts[4], parts[5]] = this.remote.split(':')
-      return super.addIceCandidate({ sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex, candidate: parts.join(' ') })
-    }
   }
-  function strip(sdp) {
-    return sdp.replace(/^a=candidate:.*\r\n/gm, '')
+  const room = new Room({ dynacast: false })
+  let closing = false
+  for (const event of [RoomEvent.Reconnecting, RoomEvent.SignalReconnecting, RoomEvent.Disconnected]) {
+    room.on(event, () => {
+      // Unhandled on purpose: the driver aborts on any page error.
+      if (!closing) Promise.reject(Error('LiveKit ' + event))
+    })
   }
-  let output
-  const tracks = new MediaStream()
-  const receiver = new Room()
-  receiver.on(RoomEvent.TrackSubscribed, track => {
-    tracks.addTrack(track.mediaStreamTrack)
-    if (tracks.getAudioTracks().length && tracks.getVideoTracks().length) output = capture(tracks)
-  })
-  const sender = new Room({ dynacast: false })
-  for (const [role, room] of Object.entries({ receiver, sender })) {
-    joining = role
-    room.on(RoomEvent.Reconnecting, () => failure = Error('unexpected reconnect'))
-    await room.connect(args.url, args[role], { autoSubscribe: role === 'receiver' })
-  }
+  const connect = () => room.connect(url, token, { autoSubscribe: !sending, rtcConfig: { iceServers: [] } })
+  const { manifest, times } = await (sending ? send(room, connect, offset) : receive(room, connect, offset))
+
+  if (connections.length !== 1) throw Error('expected one peer connection, got ' + connections.length)
+  // Chromium names codec implementations only during active device capture.
+  // Open an unpublished fake microphone after playout to read them.
+  const device = await navigator.mediaDevices.getUserMedia({ audio: true })
+  const observed = observe(mode, sending, connections[0], await connections[0].getStats())
+  device.getTracks().forEach(track => track.stop())
+  if (manifest) observed.simulcast = { ...observed.simulcast, ...manifest }
+  if (sending) await announce('observed', {})
+  else await wait('observed')
+  closing = true
+  await room.disconnect()
+  return { manifest: observed, times }
+}
+
+async function send(room, connect, offset) {
+  const { VideoPresets, Track } = LivekitClient
+  const { source } = await import(location.href + '/media.mjs')
+  const input = await source()
+  await connect()
   await Promise.all([
-    sender.localParticipant.publishTrack(input.stream.getVideoTracks()[0], {
-      source: Track.Source.Camera, videoCodec: 'h264', simulcast: true,
+    room.localParticipant.publishTrack(input.stream.getVideoTracks()[0], {
+      source: Track.Source.Camera, videoCodec: 'h264', backupCodec: false, simulcast: true,
       videoEncoding: VideoPresets.h720.encoding,
       videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360]
     }),
-    sender.localParticipant.publishTrack(input.stream.getAudioTracks()[0], {
+    room.localParticipant.publishTrack(input.stream.getAudioTracks()[0], {
       source: Track.Source.Microphone, dtx: false, red: false
     })
   ])
-  // LiveKit announces video to subscribers only after receiving publisher RTP.
-  const origin = await input.play()
-  await new Promise(resolve => setTimeout(resolve, 1000))
+  // LiveKit announces video to subscribers only after receiving publisher RTP,
+  // so wait for the receiver to join but not for its subscriptions.
+  await wait('joined')
+  await announce('origin', { origin_ms: await input.play() + offset })
+  await input.finished
+  await announce('ended', {})
+  await wait('drained')
+  return { manifest: await registered() }
+}
+
+async function receive(room, connect, offset) {
+  const { capture } = await import(location.href + '/media.mjs')
+  const tracks = new MediaStream()
+  let output
+  room.on(LivekitClient.RoomEvent.TrackSubscribed, track => {
+    tracks.addTrack(track.mediaStreamTrack)
+    if (tracks.getTracks().length === 2) output = capture(tracks)
+  })
+  await connect()
+  await announce('joined', {})
+  const { origin_ms } = await wait('origin')
+  await wait('ended')
+  await new Promise(resolve => setTimeout(resolve, TAIL_MS))
   if (!output) throw Error('missing LiveKit subscription')
-  const times = await (await output).stop(origin)
-  if (failure) throw failure
-  // Chromium exposes implementation names only during active device capture.
-  // Open an unpublished fake mic after playout so ICE gathering stays isolated.
-  await revealBackends()
-  const devices = await navigator.mediaDevices.getUserMedia({audio: true})
-  const manifest = observations(args, await peers.sender.getStats(), await peers.receiver.getStats())
-  devices.getTracks().forEach(track => track.stop())
-  await Promise.all([sender.disconnect(), receiver.disconnect()])
-  return {manifest, times}
+  const { video, audio } = await (await output).stop(origin_ms - offset)
+  const shift = entry => ({ ...entry, capture_ms: entry.capture_ms + offset })
+  const manifest = await registered()
+  await announce('drained', {})
+  return { manifest, times: { origin_ms, video: video.map(shift), audio: audio.map(shift) } }
+}
+
+// Only the role beside the SFU can ask it for the publisher's simulcast layers.
+async function registered() {
+  const tracks = await published()
+  if (!tracks) return
+  const video = tracks.filter(track => track.type === 'VIDEO')
+  if (video.length !== 1) throw Error('expected one published video track, got ' + video.length)
+  console.log('SFU track ' + JSON.stringify(video[0]))
+  return { sfu_rids: video[0].layers.map(({ rid }) => rid) }
 }

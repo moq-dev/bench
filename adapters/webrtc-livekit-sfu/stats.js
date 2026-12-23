@@ -1,70 +1,86 @@
-// Resolve both legs through the transport referenced by the actual RTP streams.
-globalThis.observations = function observations({mode, target, listen}, tx, rx) {
-  const rows = (report, type) => [...report.values()].filter(s => s.type === type)
-  const sent = rows(tx, 'outbound-rtp')
-  const received = rows(rx, 'inbound-rtp')
-  const layers = sent.filter(s => s.kind === 'video')
-  const video = received.find(s => s.kind === 'video')
-  function rejectLayers(reason) {
-    const counters = layers.map(({rid, framesSent, bytesSent, codecId}) => ({rid, framesSent, bytesSent, codecId}))
-    throw Error(reason + ' ' + JSON.stringify(counters))
-  }
-  if (sent.length !== 4 || received.length !== 2 || layers.length !== 3)
-    rejectLayers(`unexpected stream counts sent=${sent.length} received=${received.length}`)
-  if (new Set(layers.map(s => s.rid)).size !== 3 || layers.some(s => !s.rid))
-    rejectLayers('invalid simulcast RIDs')
-  if (layers.some(s => !s.framesSent)) rejectLayers('unsent simulcast RIDs')
-  function leg(role, report, streams) {
-    const remote = mode === role ? listen : target
-    const transport = report.get(streams[0].transportId)
-    if (!transport) throw Error(role + ' missing transport ' + streams[0].transportId)
-    if (streams.some(s => s.transportId !== transport.id)) {
-      const ids = streams.map(s => s.kind + '=' + s.transportId + (s.rid ? '/' + s.rid : ''))
-      throw Error(role + ' invalid bundle ' + ids.join(','))
-    }
-    const pair = report.get(transport.selectedCandidatePairId)
-    if (pair?.state !== 'succeeded')
-      throw Error(`${role} selected ICE pair ${pair?.state ?? 'missing'} ice=${transport.iceState} dtls=${transport.dtlsState}`)
-    const local = report.get(pair.localCandidateId)
-    const peer = report.get(pair.remoteCandidateId)
-    const address = c => c.address + ':' + c.port
-    if (local.protocol !== 'udp' || peer.protocol !== local.protocol ||
-        local.address !== '127.0.0.1' || address(peer) !== remote)
-      throw Error('unexpected ICE pair ' + address(local) + ' -> ' + address(peer))
-    return { local: address(local), remote: address(peer), protocol: peer.protocol }
-  }
-  const legs = {
-    sender: leg('sender', tx, sent),
-    receiver: leg('receiver', rx, received)
-  }
+// Report one role's end of the call from its live connection.
+globalThis.observe = function observe(mode, sending, connection, report) {
+  const rows = type => [...report.values()].filter(s => s.type === type)
+  const streams = rows(sending ? 'outbound-rtp' : 'inbound-rtp')
+  const media = kind => streams.filter(s => s.kind === kind)
+  if (media('audio').length !== 1 || media('video').length !== (sending ? 3 : 1))
+    throw Error('unexpected streams ' + JSON.stringify(streams.map(({ kind, rid, codecId }) => ({ kind, rid, codecId }))))
+
+  const { protocol, ...ice_pair } = pair(report, streams)
+  const mime = s => report.get(s.codecId)?.mimeType.toLowerCase()
   function codec(kind) {
-    const observed = new Set()
-    for (const [report, streams] of [[tx, sent], [rx, received]]) {
-      const media = streams.filter(s => s.kind === kind)
-      if (!media.length) throw Error('missing ' + kind)
-      for (const s of media) observed.add(report.get(s.codecId).mimeType.toLowerCase())
-    }
-    if (observed.size !== 1 || !observed.has(kind === 'audio' ? 'audio/opus' : 'video/h264'))
-      throw Error('unexpected codecs ' + [...observed])
-    return [...observed][0].split('/')[1]
+    // A layer that never sent has no codec yet.
+    const [name, other] = new Set(media(kind).map(mime).filter(Boolean))
+    if (!name || other) throw Error(`unexpected ${kind} codecs ${name} ${other}`)
+    return name.split('/')[1]
   }
-  // Remote outbound counters come from the SFU's RTCP sender reports, before loss.
-  const outbound = mode === 'sender' ? sent : received.map(s => rx.get(s.remoteId))
-  if (outbound.some(s => !s?.bytesSent)) throw Error('missing RTP sender counters')
-  const bytes = outbound.reduce((sum, s) => sum + s.bytesSent, 0)
-  const encoder = layers[0].encoderImplementation
-  const decoder = video.decoderImplementation
-  if (!encoder || !decoder || layers.some(s => s.encoderImplementation !== encoder))
-    throw Error('missing or inconsistent backend ' + encoder + '/' + decoder)
+  const manifest = {
+    adapter: 'webrtc-livekit-sfu', mode, topology: 'sfu', transport: 'webrtc-' + protocol,
+    video_codec: codec('video'), audio_codec: codec('audio'), ice_pair
+  }
+  if (!sending) {
+    manifest.decoder = media('video')[0].decoderImplementation
+    manifest.audio_energy = { received: media('audio')[0].totalAudioEnergy }
+    if (mode === 'receiver') {
+      // The SFU's RTCP sender reports count what it sent before loss.
+      const sent = streams.map(s => report.get(s.remoteId)?.bytesSent)
+      if (!sent.every(bytes => bytes > 0)) throw Error('missing RTP sender counters')
+      manifest.encoded_bytes = { down: sent.reduce((sum, bytes) => sum + bytes) }
+    }
+    return manifest
+  }
+
+  const layers = media('video')
+  // Dormant layers may not name an encoder. The runner checks that the rest agree.
+  manifest.encoder = layers.map(s => s.encoderImplementation).find(Boolean)
+  manifest.audio_energy = { sent: rows('media-source').find(s => s.kind === 'audio')?.totalAudioEnergy }
+  if (mode === 'sender') manifest.encoded_bytes = { up: streams.reduce((sum, s) => sum + s.bytesSent, 0) }
+  const { sender, mid } = connection.getTransceivers().find(({ sender }) => sender.track?.kind === 'video')
+  manifest.simulcast = {
+    encodings: sender.getParameters().encodings.map(({ rid, active, scaleResolutionDownBy, maxBitrate, maxFramerate }) =>
+      ({ rid, active, scale_resolution_down_by: scaleResolutionDownBy, max_bitrate: maxBitrate, max_framerate: maxFramerate })),
+    ...negotiated(mid, connection.currentLocalDescription.sdp, connection.currentRemoteDescription.sdp),
+    layers: layers.map(s => ({
+      rid: s.rid, active: s.active, codec: mime(s), encoder: s.encoderImplementation,
+      frames_sent: s.framesSent, bytes_sent: s.bytesSent, frame_width: s.frameWidth, frame_height: s.frameHeight,
+      quality_limitation_reason: s.qualityLimitationReason, quality_limitation_durations: s.qualityLimitationDurations
+    }))
+  }
+  return manifest
+}
+
+// Resolve the path through the transport that carried the actual RTP streams.
+function pair(report, streams) {
+  const transport = report.get(streams[0].transportId)
+  if (!transport) throw Error('missing transport ' + streams[0].transportId)
+  if (streams.some(s => s.transportId !== transport.id))
+    throw Error('invalid bundle ' + streams.map(s => `${s.kind}/${s.rid}=${s.transportId}`))
+  const selected = report.get(transport.selectedCandidatePairId)
+  if (selected?.state !== 'succeeded')
+    throw Error(`selected ICE pair ${selected?.state ?? 'missing'} ice=${transport.iceState} dtls=${transport.dtlsState}`)
+  const local = report.get(selected.localCandidateId)
+  const remote = report.get(selected.remoteCandidateId)
+  if (local.protocol !== remote.protocol) throw Error(`mixed ICE protocols ${local.protocol} ${remote.protocol}`)
+  const address = c => c.address + ':' + c.port
+  return { local: address(local), remote: address(remote), protocol: local.protocol }
+}
+
+// Read the simulcast RIDs and codecs that the publisher offered and the SFU accepted.
+function negotiated(mid, local, remote) {
+  // The SDK also negotiates idle sections for tracks it might receive.
+  const [offer, answer] = [local, remote].map(sdp =>
+    sdp.split(/^(?=m=)/m).find(section => section.split('\r\n').includes('a=mid:' + mid)))
+  function rids(section, direction) {
+    const line = section.match(new RegExp(`^a=simulcast:.*?\\b${direction} (\\S+)`, 'm'))?.[1] ?? ''
+    const declared = new Set([...section.matchAll(new RegExp(`^a=rid:(\\S+) ${direction}\\b`, 'gm'))].map(m => m[1]))
+    // A leading ~ marks a layer paused from the start.
+    return line.split(/[;,]/).filter(rid => !rid.startsWith('~') && declared.has(rid))
+  }
+  const accepted = new Set(rids(answer, 'recv'))
+  const names = new Map([...answer.matchAll(/^a=rtpmap:(\d+) ([^/]+)/gm)].map(m => [m[1], m[2].toLowerCase()]))
+  const codecs = answer.match(/^m=video \S+ \S+ (.*)/)[1].trim().split(' ').map(payload => names.get(payload))
   return {
-    adapter: 'webrtc-livekit-sfu', mode, topology: 'sfu', transport: 'webrtc-' + legs[mode].protocol,
-    video_codec: codec('video'), audio_codec: codec('audio'), encoder, decoder,
-    ice_pair: legs[mode], legs, encoded_bytes: mode === 'sender' ? {up: bytes} : {down: bytes},
-    audio_energy: {
-      sent: rows(tx, "media-source").find(s => s.kind === "audio")?.totalAudioEnergy,
-      received: received.find(s => s.kind === "audio").totalAudioEnergy
-    },
-    layers: layers.map(({rid, frameWidth, frameHeight, framesSent, bytesSent, qualityLimitationDurations}) =>
-      ({rid, frameWidth, frameHeight, framesSent, bytesSent, qualityLimitationDurations}))
+    sdp_rids: rids(offer, 'send').filter(rid => accepted.has(rid)),
+    sdp_video_codecs: [...new Set(codecs)].filter(name => !/^(rtx|red|ulpfec|flexfec.*)$/.test(name))
   }
 }

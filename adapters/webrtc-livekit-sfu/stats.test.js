@@ -2,83 +2,95 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import './stats.js'
 
-function fixture(mode) {
-  const target = '127.0.0.1:1234'
-  const listen = '127.0.0.2:4321'
-  function report(role) {
-    const [address, port] = (mode === role ? listen : target).split(':')
-    const stats = new Map([
-      ['transport', {id: 'transport', selectedCandidatePairId: 'pair'}],
-      ['pair', {state: 'succeeded', localCandidateId: 'local', remoteCandidateId: 'remote'}],
-      ['local', {address: '127.0.0.1', port: 2000, protocol: 'udp'}],
-      ['remote', {address, port, protocol: 'udp'}],
-      ['audio', {mimeType: 'audio/opus'}], ['video', {mimeType: 'video/H264'}]
-    ])
-    for (const rid of role === 'sender' ? ['q', 'h', 'f', 'mic'] : ['f', 'mic']) {
-      const kind = rid === 'mic' ? 'audio' : 'video'
-      stats.set(rid, {kind, rid, codecId: kind, transportId: 'transport',
-        type: role === 'sender' ? 'outbound-rtp' : 'inbound-rtp',
-        framesSent: 5, bytesSent: 100, bytesReceived: 30, remoteId: 'sr-' + rid,
-        encoderImplementation: 'enc', decoderImplementation: 'dec'})
-      stats.set('sr-' + rid, {type: 'remote-outbound-rtp', bytesSent: 80})
-    }
-    return stats
+const RIDS = ['q', 'h', 'f']
+const video = (direction, rids, extra = '') => [
+  'm=video 9 UDP/TLS/RTP/SAVPF 102 103', 'a=mid:8', 'a=rtpmap:102 H264/90000', 'a=rtpmap:103 rtx/90000',
+  ...RIDS.map(rid => `a=rid:${rid} ${direction}`), `a=simulcast:${direction} ${rids}`, extra, ''
+].join('\r\n')
+// The SDK keeps idle sections for tracks it might receive.
+const idle = 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:3\r\na=rtpmap:96 VP8/90000\r\n'
+
+function fixture(sending, mode = sending ? 'sender' : 'receiver') {
+  const report = new Map([
+    ['transport', { id: 'transport', selectedCandidatePairId: 'pair' }],
+    ['pair', { state: 'succeeded', localCandidateId: 'local', remoteCandidateId: 'remote' }],
+    ['local', { address: '10.231.0.1', port: 2000, protocol: 'udp' }],
+    ['remote', { address: '10.231.0.2', port: 7882, protocol: 'udp' }],
+    ['audio', { mimeType: 'audio/opus' }], ['video', { mimeType: 'video/H264' }]
+  ])
+  for (const id of sending ? ['f', 'q', 'h', 'mic'] : ['camera', 'mic']) {
+    const kind = id === 'mic' ? 'audio' : 'video'
+    report.set(id, {
+      type: sending ? 'outbound-rtp' : 'inbound-rtp', kind, rid: RIDS.includes(id) ? id : undefined,
+      active: true, codecId: kind, transportId: 'transport', framesSent: 5, bytesSent: 100, bytesReceived: 30,
+      encoderImplementation: 'enc', decoderImplementation: 'dec', remoteId: 'sr-' + id, frameHeight: 180,
+      qualityLimitationReason: 'none', qualityLimitationDurations: { none: 1 }
+    })
+    report.set('sr-' + id, { type: 'remote-outbound-rtp', bytesSent: 80 })
   }
-  const tx = report('sender'), rx = report('receiver')
-  return {tx, rx, read: () => observations({mode, target, listen}, tx, rx)}
+  const encodings = RIDS.map((rid, i) => ({ rid, active: true, scaleResolutionDownBy: 4 >> i }))
+  const sender = { track: { kind: 'video' }, getParameters: () => ({ encodings }) }
+  const connection = {
+    getTransceivers: () => [{ mid: '3', sender: { track: null } }, { mid: '8', sender }],
+    currentLocalDescription: { sdp: idle + video('send', 'q;h;f') },
+    currentRemoteDescription: { sdp: idle + video('recv', 'q;h;f') }
+  }
+  return { report, connection, read: () => observe(mode, sending, connection, report) }
 }
 
-test('sum every transmitted layer and use SFU reports before receiver loss', () => {
-  assert.deepEqual(fixture('sender').read().encoded_bytes, {up: 400})
-  assert.deepEqual(fixture('receiver').read().encoded_bytes, {down: 160})
+test('only the role that offers media to the impaired leg counts its bytes', () => {
+  assert.deepEqual(fixture(true).read().encoded_bytes, { up: 400 })
+  assert.equal(fixture(false, 'sender').read().encoded_bytes, undefined)
+  // The SFU's own counters, not what survived the link.
+  assert.deepEqual(fixture(false).read().encoded_bytes, { down: 160 })
+  assert.equal(fixture(true, 'receiver').read().encoded_bytes, undefined)
 })
 
-test('reject bypass, codec changes, absent layers and missing sender reports', () => {
-  for (const change of [
-    ({tx}) => tx.get('remote').address = '127.0.0.2',
-    ({rx}) => rx.get('remote').address = '127.0.0.1',
-    ({rx}) => rx.get('video').mimeType = 'video/VP8',
-    ({tx}) => tx.delete('h'),
-    ({rx}) => rx.delete('sr-mic')
+test('report the selected path and every negotiated RID', () => {
+  const { ice_pair, transport, simulcast } = fixture(true).read()
+  assert.equal(transport, 'webrtc-udp')
+  assert.deepEqual(ice_pair, { local: '10.231.0.1:2000', remote: '10.231.0.2:7882' })
+  assert.deepEqual(simulcast.encodings.map(e => [e.rid, e.scale_resolution_down_by]), [['q', 4], ['h', 2], ['f', 1]])
+  assert.deepEqual(simulcast.sdp_rids, RIDS)
+  assert.deepEqual(simulcast.sdp_video_codecs, ['h264'])
+  assert.deepEqual(simulcast.layers.map(l => [l.rid, l.codec]), [['f', 'video/h264'], ['q', 'video/h264'], ['h', 'video/h264']])
+})
+
+test('expose RIDs and codecs that the SFU did not accept', () => {
+  const refused = fixture(true)
+  refused.connection.currentRemoteDescription.sdp = idle + video('recv', 'q;~h;f', 'a=rtpmap:104 VP8/90000').replace('102 103', '102 103 104')
+  const { simulcast } = refused.read()
+  assert.deepEqual(simulcast.sdp_rids, ['q', 'f'])
+  assert.deepEqual(simulcast.sdp_video_codecs, ['h264', 'vp8'])
+
+  const single = fixture(true)
+  single.connection.currentRemoteDescription.sdp = idle + video('recv', 'q;h;f').replace(/a=simulcast.*\r\n/, '')
+  assert.deepEqual(single.read().simulcast.sdp_rids, [])
+})
+
+test('report a dormant layer without a codec or encoder', () => {
+  const { report, read } = fixture(true)
+  Object.assign(report.get('f'), { framesSent: 0, bytesSent: 0, codecId: undefined, encoderImplementation: undefined })
+  const manifest = read()
+  assert.equal(manifest.encoder, 'enc')
+  assert.equal(manifest.video_codec, 'h264')
+  const [layer] = manifest.simulcast.layers
+  assert.deepEqual([layer.rid, layer.frames_sent, layer.codec, layer.encoder], ['f', 0, undefined, undefined])
+})
+
+test('reject incomplete or inconsistent observations', () => {
+  for (const [sending, change, reason] of [
+    [true, r => r.delete('h'), /unexpected streams/],
+    [true, r => r.set('other', { mimeType: 'video/VP8' }) && (r.get('h').codecId = 'other'), /unexpected video codecs/],
+    [true, r => r.delete('transport'), /missing transport/],
+    [true, r => r.get('pair').state = 'failed', /ICE pair failed/],
+    [true, r => r.delete('pair'), /ICE pair missing/],
+    [false, r => r.get('mic').transportId = 'other', /invalid bundle.*audio.*other/],
+    [false, r => r.get('remote').protocol = 'tcp', /mixed ICE protocols/],
+    [false, r => r.delete('sr-mic'), /missing RTP sender counters/]
   ]) {
-    const sample = fixture('receiver')
-    change(sample)
-    assert.throws(sample.read)
-  }
-})
-
-test('distinguish an unsent RID, a failed ICE pair and an unbundled stream', () => {
-  const idle = fixture('sender')
-  idle.tx.get('f').framesSent = 0
-  assert.throws(idle.read, /unsent.*f/)
-
-  const failed = fixture('receiver')
-  failed.rx.get('pair').state = 'failed'
-  assert.throws(failed.read, /receiver.*pair.*failed/)
-
-  const split = fixture('receiver')
-  split.rx.get('mic').transportId = 'other'
-  assert.throws(split.read, /receiver.*video=transport.*audio=other/)
-})
-
-test('identify missing transport and selected pair records', () => {
-  const transport = fixture('sender')
-  transport.tx.delete('transport')
-  assert.throws(transport.read, /sender missing transport/)
-
-  const pair = fixture('receiver')
-  pair.rx.delete('pair')
-  assert.throws(pair.read, /receiver selected ICE pair missing/)
-})
-
-test('distinguish missing streams from invalid simulcast identifiers', () => {
-  const missing = fixture('sender')
-  missing.tx.delete('f')
-  assert.throws(missing.read, /stream counts/)
-
-  for (const rid of [undefined, 'h']) {
-    const invalid = fixture('sender')
-    invalid.tx.get('f').rid = rid
-    assert.throws(invalid.read, /invalid simulcast RIDs/)
+    const { report, read } = fixture(sending)
+    change(report)
+    assert.throws(read, reason)
   }
 })

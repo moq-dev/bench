@@ -3,13 +3,19 @@
 function worker(job, streams) {
 	const thread = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
 	const ready = Promise.withResolvers();
+	const started = Promise.withResolvers();
 	const finished = Promise.withResolvers();
 	let failure = ready.reject;
 	thread.onerror = (event) => failure(Error(event.message));
 	thread.onmessage = ({ data }) => {
 		if (data === 'ready') {
-			failure = finished.reject;
+			failure = (error) => {
+				started.reject(error);
+				finished.reject(error);
+			};
 			ready.resolve();
+		} else if ('origin' in data) {
+			started.resolve(data.origin);
 		} else if (data.error) {
 			failure(Error(data.error));
 		} else {
@@ -17,7 +23,7 @@ function worker(job, streams) {
 		}
 	};
 	thread.postMessage({ job, ...streams }, Object.values(streams));
-	return { thread, ready: ready.promise, finished: finished.promise };
+	return { thread, ready: ready.promise, started: started.promise, finished: finished.promise };
 }
 
 // Prepare the stamped clip before negotiating media. Call play once connected.
@@ -28,10 +34,12 @@ export async function source() {
 	await input.ready;
 	return {
 		stream: new MediaStream([video, audio]),
+		// Resolves with the origin as frame zero starts, long before `finished`.
 		play() {
 			input.thread.postMessage({ command: 'play' });
-			return input.finished;
+			return input.started;
 		},
+		finished: input.finished,
 	};
 }
 
