@@ -1,0 +1,130 @@
+"""Runtime evidence that an SFU simulcast or relay ABR ladder was really offered."""
+
+from .matrix import ROWS, Cell
+
+LIMITATIONS = ("bandwidth", "cpu", "none", "other")
+
+
+def verify(cell: Cell, manifest: dict):
+    """Reject a missing or collapsed ladder for topologies that require one."""
+    topology = ROWS[cell.adapter].topology
+    if topology == "sfu":
+        simulcast(cell, section(manifest, "simulcast"))
+    elif topology == "relay":
+        ladder(cell, section(manifest, "ladder"))
+
+
+def simulcast(cell: Cell, observed: dict):
+    """Allow only bandwidth-limited top rungs of a shaped uplink to stay dormant."""
+    encodings = records(observed, "encodings")
+    rids = names(encodings, "encodings", "rid")
+    if len(rids) != 3:
+        raise ValueError(f"expected 3 simulcast encodings, got {rids}")
+    layers = records(observed, "layers")
+    for source, found in (("sdp_rids", observed.get("sdp_rids")), ("sfu_rids", observed.get("sfu_rids")),
+                          ("layers", names(layers, "layers", "rid"))):
+        if not isinstance(found, list) or len(found) != 3 or any(rid not in found for rid in rids):
+            raise ValueError(f"simulcast {source} {found} do not match encodings {rids}")
+    if observed.get("sdp_video_codecs") != ["h264"]:
+        raise ValueError("SDP negotiated a video codec other than h264")
+    for entry in (*encodings, *layers):
+        if entry.get("active") is not True:
+            raise ValueError(f"inactive simulcast RID {entry['rid']}")
+    scales = [entry.get("scale_resolution_down_by") for entry in encodings]
+    if not all(number(scale) and scale > 0 for scale in scales) or not descending(scales):
+        raise ValueError(f"simulcast encodings are not ordered lowest rung first: {scales}")
+
+    # Encodings define the rung order, since getStats() does not promise one.
+    layers = sorted(layers, key=lambda layer: rids.index(layer["rid"]))
+    for layer in layers:
+        durations = layer.get("quality_limitation_durations")
+        if (layer.get("quality_limitation_reason") not in LIMITATIONS or not isinstance(durations, dict)
+                or not all(number(durations.get(reason)) for reason in LIMITATIONS)):
+            raise ValueError(f"missing quality limitation on {layer['rid']}")
+        if layer.get("codec") not in (None, "video/h264"):
+            raise ValueError(f"unexpected codec on {layer['rid']}")
+    sending = [transmitted(layer, "rid") for layer in layers]
+    active = [layer for layer, sent in zip(layers, sending) if sent]
+    if not active:
+        raise ValueError("no simulcast RID transmitted")
+    if any(layer.get("codec") != "video/h264" for layer in active):
+        raise ValueError("missing codec on a transmitting RID")
+    encoders = [layer.get("encoder") for layer in active]
+    if not all(isinstance(name, str) and name.strip() for name in encoders) or len(set(encoders)) != 1:
+        raise ValueError(f"missing or inconsistent simulcast encoder: {encoders}")
+
+    if cell.scenario == "clean" or cell.mode == "receiver":
+        if not all(sending):
+            raise ValueError("dormant simulcast RID on an unimpaired uplink")
+        # Only checked here: Chromium zeroes the size of a rung that stops sending.
+        heights = [layer.get("frame_height") for layer in layers]
+        if not all(map(number, heights)) or not descending(heights[::-1]) or heights[-1] != 720:
+            raise ValueError(f"simulcast heights do not ascend to 720: {heights}")
+    elif not all(sending):
+        if not descending(sending, strict=False):
+            raise ValueError("dormant simulcast RID below a transmitting one")
+        if not any(layer["quality_limitation_durations"]["bandwidth"] > 0 for layer in active):
+            raise ValueError("dormant simulcast RID without bandwidth limitation")
+
+
+def ladder(cell: Cell, observed: dict):
+    """Require the full catalog, and 720p delivery unless the link is impaired."""
+    catalog = records(observed, "catalog_renditions")
+    offered = names(catalog, "catalog_renditions", "name")
+    codecs = [rendition.get("codec") for rendition in catalog]
+    if not all(isinstance(codec, str) and codec.startswith(("avc1.", "avc3.")) for codec in codecs):
+        raise ValueError(f"unexpected catalog codecs: {codecs}")
+    sizes = [(rendition.get("width"), rendition.get("height")) for rendition in catalog]
+    if (len(sizes) != 3 or not all(number(side) and side > 0 for size in sizes for side in size)
+            or not all(descending(sides[::-1]) for sides in zip(*sizes)) or sizes[-1] != (1280, 720)):
+        raise ValueError(f"catalog is not 3 renditions ascending to 1280x720: {sizes}")
+    active = records(observed, "active_renditions")
+    sent = names(active, "active_renditions", "name")
+    if not active or not all(transmitted(rendition, "name") for rendition in active):
+        raise ValueError("no transmitted bytes on an active rendition")
+    if not set(sent) <= set(offered):
+        raise ValueError(f"active renditions {sent} are not in the catalog {offered}")
+    if cell.scenario == "clean" and offered[-1] not in sent:
+        raise ValueError("1280x720 rendition inactive on clean")
+
+
+def section(manifest, key):
+    """Return an evidence object that this topology must report."""
+    value = manifest.get(key)
+    if not isinstance(value, dict):
+        raise ValueError(f"missing {key} observations")
+    return value
+
+
+def records(observed, key):
+    """Return a list of evidence objects."""
+    value = observed.get(key)
+    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
+        raise ValueError(f"missing {key}")
+    return value
+
+
+def names(entries, source, key):
+    """Return each entry's identifier, rejecting blanks and duplicates."""
+    found = [entry.get(key) for entry in entries]
+    if not all(isinstance(name, str) and name for name in found) or len(set(found)) != len(found):
+        raise ValueError(f"invalid {source} {key}s: {found}")
+    return found
+
+
+def number(value):
+    """Accept a non-negative JSON number, which excludes booleans."""
+    return type(value) in (int, float) and value >= 0
+
+
+def descending(values, strict=True):
+    """Compare neighbors only, so callers reverse for ascending order."""
+    return all(a > b or (not strict and a == b) for a, b in zip(values, values[1:]))
+
+
+def transmitted(entry, key):
+    """Whether media was sent, rejecting frames without bytes and the reverse."""
+    frames, size = entry.get("frames_sent"), entry.get("bytes_sent")
+    if type(frames) is not int or type(size) is not int or min(frames, size) < 0 or (frames > 0) != (size > 0):
+        raise ValueError(f"inconsistent counters on {entry[key]}: {frames} frames, {size} bytes")
+    return frames > 0

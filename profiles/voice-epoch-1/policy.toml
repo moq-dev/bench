@@ -1,0 +1,275 @@
+epoch = 1
+schema_version = 5
+seeds = [1, 2, 3]
+min_idle_pct = 5
+min_speech_coverage_pct = 98
+min_audio_coverage_pct = 98
+min_visqol_mos = 2.8
+max_wer = 0.2
+min_entity_accuracy_pct = 98
+max_silence_pct = 2
+pareto_max_latency_ms = [150, 350, 750, 1500, 3000]
+default_max_latency_ms = 750
+tuned_max_latency_ms = 1500
+uplink_asset_id = "caller-turn-01"
+downlink_asset_id = "downlink-reply-01"
+
+[scenarios.clean]
+kind = "clean"
+direction = "up"
+
+[scenarios.blackout-200-early]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 500
+placement = "early"
+anchor = "utterance"
+[scenarios.blackout-200-mid]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 2500
+placement = "mid"
+anchor = "utterance"
+[scenarios.blackout-200-end]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 5800
+placement = "end"
+anchor = "utterance"
+[scenarios.blackout-500-early]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 500
+placement = "early"
+anchor = "utterance"
+[scenarios.blackout-500-mid]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 2500
+placement = "mid"
+anchor = "utterance"
+[scenarios.blackout-500-end]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 5500
+placement = "end"
+anchor = "utterance"
+[scenarios.blackout-1500-early]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 500
+placement = "early"
+anchor = "utterance"
+[scenarios.blackout-1500-mid]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 1500
+placement = "mid"
+anchor = "utterance"
+[scenarios.blackout-1500-end]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 4500
+placement = "end"
+anchor = "utterance"
+
+[scenarios.blackout-200-early-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 500
+placement = "early"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-200-mid-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 2500
+placement = "mid"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-200-end-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 200
+start_ms = 5800
+placement = "end"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-500-early-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 500
+placement = "early"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-500-mid-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 2500
+placement = "mid"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-500-end-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 500
+start_ms = 5500
+placement = "end"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-1500-early-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 500
+placement = "early"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-1500-mid-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 1500
+placement = "mid"
+anchor = "utterance"
+max_latency_ms = 1500
+[scenarios.blackout-1500-end-tuned]
+kind = "uplink-blackout"
+direction = "up"
+blackout_ms = 1500
+start_ms = 4500
+placement = "end"
+anchor = "utterance"
+max_latency_ms = 1500
+
+[scenarios.pareto-500-150]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 150
+start_ms = 2500
+[scenarios.pareto-500-350]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 350
+start_ms = 2500
+[scenarios.pareto-500-750]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 750
+start_ms = 2500
+[scenarios.pareto-500-1500]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 1500
+start_ms = 2500
+[scenarios.pareto-500-3000]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 500
+max_latency_ms = 3000
+start_ms = 2500
+[scenarios.pareto-1500-150]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 150
+start_ms = 1500
+[scenarios.pareto-1500-350]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 350
+start_ms = 1500
+[scenarios.pareto-1500-750]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 750
+start_ms = 1500
+[scenarios.pareto-1500-1500]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 1500
+start_ms = 1500
+[scenarios.pareto-1500-3000]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 3000
+start_ms = 1500
+
+[scenarios.cellular-bursty]
+kind = "uplink-bufferbloat"
+direction = "up"
+anchor = "utterance"
+[scenarios.cellular-deep]
+kind = "uplink-bufferbloat"
+direction = "up"
+anchor = "utterance"
+[scenarios.cellular-step]
+kind = "uplink-bufferbloat"
+direction = "up"
+anchor = "utterance"
+[scenarios.tts-blackout-500]
+anchor = "first-audio"
+kind = "downlink-blackout"
+direction = "down"
+blackout_ms = 500
+after_ttfa_ms = 1500
+[scenarios.tts-blackout-2000]
+anchor = "first-audio"
+kind = "downlink-blackout"
+direction = "down"
+blackout_ms = 2000
+after_ttfa_ms = 1500
+[scenarios.nat-rebind]
+anchor = "utterance"
+kind = "nat-rebind"
+direction = "up"
+rebind_ms = 5000
+[scenarios.cold-connect-20]
+kind = "cold-connect"
+direction = "up"
+rtt_ms = 20
+[scenarios.cold-connect-80]
+kind = "cold-connect"
+direction = "up"
+rtt_ms = 80
+[scenarios.cold-connect-200]
+kind = "cold-connect"
+direction = "up"
+rtt_ms = 200
+[scenarios.aec]
+kind = "aec"
+direction = "up"
+rir_asset_id = "rir-small-room"
+acoustic_delay_ms = 80
+enr_db = 0

@@ -1,28 +1,33 @@
-"""Negative contracts plus live UDP probes against the pinned shaper."""
+"""Negative contracts plus live captures across real network namespaces."""
 
 import json
-import socket
+import os
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from . import bundle, host, transport
+from . import bundle, host, netns, transport
+from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
-LISTEN = "127.0.0.2:4444"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
 
 
 def report():
     return dict(
-        epoch=1, schema_version=1,
+        epoch=EPOCH, schema_version=SCHEMA_VERSION,
+        startup=dict(warmup_s=POLICY["warmup_s"], time_to_first_frame_ms=50, time_to_720p_ms=24253,
+                     time_to_first_audio_ms=60),
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
                    max_freeze_ms=100, effective_fps=29, vmaf=dict(mean=99, p05=95),
-                   latency_ms=dict(p50=50, p95=70), ttff_ms=50),
+                   latency_ms=dict(p50=50, p95=70)),
         audio=dict(audio_coverage_pct=100, silence_pct=0, underruns=0, visqol_mos=4.7,
                    latency_ms=dict(p50=60, p95=80)),
         av_sync=dict(lip_sync_ms=dict(p50=-30, p95=10), within_10ms_pct=50, within_45ms_pct=100),
@@ -36,23 +41,21 @@ class Runner(unittest.TestCase):
         self.root = Path(temp.name)
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
                              video_codec="h264", audio_codec="opus", encoder="hardware", decoder="libavcodec",
-                             versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201},
-                             ice_pair=dict(local="127.0.0.1:4567", remote=LISTEN))
-        self.shaped = dict(profile="low-bw", seed=1, up=dict(bytes=101), down=dict(bytes=9999))
+                             versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR)
+        queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
+        self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
+                             snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999))
 
-    def verify(self, cell=SENDER):
-        (self.root / "profile.toml").write_text(cell.profile(1))
-        (self.root / "adapter.json").write_text(json.dumps(self.manifest))
-        (self.root / "shaper.report.json").write_text(json.dumps(self.shaped))
-        transport.verify(cell, 1, LISTEN, self.root)
+    def verify(self, cell=SENDER, origin=5000):
+        return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
 
     def test_directional_byte_floor(self):
         for cell, other in ((SENDER, "down"), (RECEIVER, "up")):
             self.manifest.update(mode=cell.mode, encoded_bytes={cell.direction: 201})
-            self.shaped[other]["bytes"] = 9999
-            self.shaped[cell.direction]["bytes"] = 101
+            self.impaired[other]["bytes"] = 9999
+            self.impaired[cell.direction]["bytes"] = 101
             self.verify(cell)
-            self.shaped[cell.direction]["bytes"] = 100
+            self.impaired[cell.direction]["bytes"] = 100
             with self.assertRaisesRegex(ValueError, "bypassed"):
                 self.verify(cell)
 
@@ -61,7 +64,9 @@ class Runner(unittest.TestCase):
         for key, value in (
             ("video_codec", "vp8"), ("audio_codec", "aac"), ("transport", "websocket"),
             ("encoder", ""), ("versions", {"chromium": "latest"}), ("encoded_bytes", {"up": True}),
-            ("ice_pair", dict(local="127.0.0.1:4567", remote="127.0.0.1:4444")),
+            ("ice_pair", {**PAIR, "remote": "127.0.0.1:4444"}), ("ice_pair", {**PAIR, "remote": "10.231.0.1:4444"}),
+            ("ice_pair", {**PAIR, "local": "10.231.0.2:4567"}), ("ice_pair", {**PAIR, "remote": "10.231.0.2:0"}),
+            ("ice_pair", {**PAIR, "local": "192.0.2.1:4567"}), ("ice_pair", {"remote": PAIR["remote"]}),
         ):
             with self.subTest(key=key), patch.dict(self.manifest, {key: value}), self.assertRaises(ValueError):
                 self.verify()
@@ -69,23 +74,63 @@ class Runner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
 
+    def test_bad_impairment(self):
+        self.verify()
+        unseeded = dict(qdiscs=[{}, dict(options=dict(seed=2))])
+        for key, value in (("backend", "moq-shaper"), ("profile", "3g"), ("seed", 2), ("seed", True),
+                           ("up", {}), ("down", dict(bytes=0)), ("steps", [dict(direction="up", at_ms=0, bits_per_second=1)]),
+                           ("snapshots", [dict(up=unseeded, down=unseeded)])):
+            with self.subTest(key=key), patch.dict(self.impaired, {key: value}), self.assertRaises(ValueError):
+                self.verify()
+        with self.assertRaisesRegex(ValueError, "disagree on origin_ms"):
+            self.verify(origin=5001)
+
+    def test_step_schedule(self):
+        cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
+        steps = [dict(direction="up", at_ms=at, bits_per_second=rate, scheduled_ms=35000 + at, applied_ms=35001 + at)
+                 for at, rate in ((10000, 500_000), (20000, 2_000_000))]
+        self.impaired.update(profile="cellular-step", steps=steps)
+        self.verify(cell)
+        for bad in (steps[:1], steps[::-1], [steps[0], {**steps[1], "bits_per_second": 1}],
+                    [steps[0], {**steps[1], "applied_ms": 54999}], [steps[0], {**steps[1], "applied_ms": 56000}]):
+            with self.subTest(steps=bad), patch.dict(self.impaired, steps=bad), self.assertRaisesRegex(ValueError, "step"):
+                self.verify(cell)
+
+    def test_merge(self):
+        near = dict(mode="sender", encoder="x264", versions=dict(chromium="1.2.3"), ice_pair=PAIR)
+        far = dict(mode="sender", decoder="lavc", versions=dict(other="1.2.4"),
+                   ice_pair=dict(local=PAIR["remote"], remote=PAIR["local"]))
+        merged = transport.merge(SENDER, near, far)
+        self.assertEqual((merged["ice_pair"], merged["encoder"], merged["decoder"]), (PAIR, "x264", "lavc"))
+        self.assertEqual(merged["versions"], dict(chromium="1.2.3", other="1.2.4"))
+        self.assertEqual(merged["peer"], far)
+        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", PAIR), ("ice_pair", None)):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "roles"):
+                transport.merge(SENDER, near, {**far, key: value})
+        # An SFU's own peer uses the clean loopback, so only the impaired hop counts.
+        relayed = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
+        lan = dict(local="127.0.0.1:1", remote="127.0.0.1:2")
+        self.assertEqual(transport.merge(relayed, near, {**far, "ice_pair": lan})["ice_pair"], PAIR)
+
     def test_native_resolution(self):
-        good = report()
-        mixed = {"640x360": 1, "1280x720": 299}
-        for sizes in ({}, None):
-            with self.subTest(sizes=sizes), self.assertRaises(ValueError):
-                bundle.native_resolution(good, sizes)
-        bundle.native_resolution(good, {"1280x720": 300})
-        bundle.native_resolution(good, mixed)
-        for sizes in ({"1280x720": 299}, {"640x360": -1, "1280x720": 301}, {"bad": 300}):
-            with self.assertRaises(ValueError):
-                bundle.native_resolution(good, sizes)
+        shown = [dict(capture_ms=i, width=640, height=360) for i in range(2)]
+        shown += [dict(capture_ms=i, width=1280, height=720) for i in range(2, 300)]
+        bundle.native_resolution(dict(video=shown), {"1280x720": 298, "640x360": 2})
+        bundle.native_resolution(dict(video=[]), {})
+        # The third entry has the right total but moves a frame to another layer.
+        for sizes in ({}, None, {"640x360": 1, "1280x720": 299}, {"640x360": 2, "1280x720": 297},
+                      {"640x360": -1, "1280x720": 301}, {"bad": 300}):
+            with self.subTest(sizes=sizes), self.assertRaisesRegex(ValueError, "decoded_sizes"):
+                bundle.native_resolution(dict(video=shown), sizes)
 
     def test_bad_baseline(self):
         good = report()
         bundle.clean(good, bundle.metrics(good))
         for section, key, value in (
-            ("video", "resolution_histogram", {"640x360": 300}), ("video", "effective_fps", 28.99),
+            ("startup", "time_to_first_frame_ms", None), ("startup", "time_to_first_audio_ms", None),
+            ("startup", "time_to_720p_ms", None), ("startup", "time_to_720p_ms", 30000.1),
+            ("startup", "warmup_s", 0), ("video", "resolution_histogram", {}),
+            ("video", "resolution_histogram", {"640x360": 1, "1280x720": 299}), ("video", "effective_fps", 28.99),
             ("video", "frames_received_pct", 97.99), ("video", "vmaf", None),
             ("video", "vmaf", {"mean": 69.99, "p05": 0}), ("audio", "visqol_mos", 2.79),
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
@@ -103,10 +148,10 @@ class Runner(unittest.TestCase):
         adapter = Mock(returncode=None)
         adapter.wait.side_effect = subprocess.TimeoutExpired("adapter", 1)
         with patch.object(host, "sample", side_effect=samples), self.assertRaisesRegex(ValueError, "contended"):
-            host.monitor(adapter, Mock(**{"poll.return_value": None}), self.root / "host.jsonl")
+            host.monitor(adapter, self.root / "host.jsonl")
         adapter.wait.side_effect = lambda **kwargs: setattr(adapter, "returncode", 0)
         with patch.object(host, "sample", side_effect=samples[:2]):
-            host.monitor(adapter, Mock(**{"poll.return_value": None}), self.root / "spike.jsonl")
+            host.monitor(adapter, self.root / "spike.jsonl")
 
     def test_matrix(self):
         cells = list(matrix())
@@ -116,9 +161,10 @@ class Runner(unittest.TestCase):
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
             bundle.index(self.root, {(SENDER, 1): report()})
+        invalid = {"epoch": EPOCH + 1, "schema_version": SCHEMA_VERSION - 1}
         for field in ("epoch", "schema_version"):
             with self.assertRaisesRegex(ValueError, "incompatible"):
-                bundle.metrics({**report(), field: 2})
+                bundle.metrics({**report(), field: invalid[field]})
         self.assertEqual(bundle.summarize([7, 1, 3]), dict(median=3, iqr=3, min=1, max=7))
         self.assertIsNone(bundle.summarize([None, 1, 3]))
 
@@ -133,36 +179,10 @@ class Runner(unittest.TestCase):
                 self.assertIn("rate", up["up"])
                 self.assertEqual(up["up"], down["down"])
                 self.assertEqual(up["down"], down["up"])
-                for step in up["up"].get("steps", []):
-                    self.assertLess(int(step["at"].removesuffix("s")), POLICY["duration_s"][name])
-
-    def test_live_shaper(self):
-        with socket.socket(type=socket.SOCK_DGRAM) as target, socket.socket(type=socket.SOCK_DGRAM) as client:
-            target.bind((transport.PEER, 0))
-            target.settimeout(5)
-            client.settimeout(5)
-            address = f"{transport.PEER}:{target.getsockname()[1]}"
-            with transport.shape(RECEIVER, 3, self.root, address) as (_, listen):
-                ip, port = listen.split(":")
-                client.sendto(b"query", (ip, int(port)))
-                data, peer = target.recvfrom(100)
-                self.assertEqual(data, b"query")
-                target.sendto(b"media payload", peer)
-                self.assertEqual(client.recv(100), b"media payload")
-            actual = json.loads((self.root / "shaper.report.json").read_text())
-            self.assertEqual(actual["down"]["bytes"], 13)
-            self.assertEqual(actual["up"]["bytes"], 5)
-            self.assertEqual(actual["seed"], 3)
-            # The shaper writes a report even when no datagram sees a later phase.
-            cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
-            with self.assertRaises(subprocess.CalledProcessError):
-                with transport.shape(cell, 1, self.root, address) as (_, listen):
-                    ip, port = listen.split(":")
-                    client.sendto(b"first phase", (ip, int(port)))
-                    target.recv(100)
-            failed = json.loads((self.root / "shaper.report.json").read_text())
-            self.assertEqual((failed["profile"], failed["seed"]), ("cellular-step", 1))
-            self.assertEqual(failed["up"]["bytes"], len(b"first phase"))
+                # Steps count from the scored window, after a 10 s baseline.
+                steps = [int(step["at"].removesuffix("s")) for step in up["up"].get("steps", [])]
+                self.assertEqual(steps[:1], [10] if steps else [])
+                self.assertLess(max(steps, default=0), POLICY["duration_s"][name])
 
     def test_publication_requires_unchanged_complete_evidence(self):
         ready = {}
@@ -179,6 +199,7 @@ class Runner(unittest.TestCase):
             summary = result["cells"][str(SENDER.path)]
             self.assertEqual(summary["video.frames_received_pct"]["median"], 98)
             self.assertEqual(summary["audio.silence_pct"]["median"], 0)
+            self.assertEqual(summary["startup.time_to_720p_ms"]["median"], 24253)
             (path / "adapter.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 bundle.index(self.root, ready)
@@ -189,52 +210,144 @@ class Runner(unittest.TestCase):
     def test_webtransport_without_local_port(self):
         cell = Cell("moq-js-direct", SENDER.group, SENDER.scenario, SENDER.mode)
         self.manifest.update(adapter=cell.adapter, topology="direct-browser-server", transport="webtransport",
-                             hop={"remote": LISTEN}, versions={"moq": transport.MOQ_REV, "chromium": "1.2.3"})
+                             hop={"remote": PAIR["remote"]}, versions={"moq": transport.MOQ_REV, "chromium": "1.2.3"})
         del self.manifest["ice_pair"]
         self.verify(cell)
         self.manifest["hop"]["local"] = "192.0.2.1:1234"
-        with self.assertRaisesRegex(ValueError, "loopback"):
+        with self.assertRaisesRegex(ValueError, "expected media endpoint"):
             self.verify(cell)
 
-    def test_target_handshake(self):
-        source = self.root / "source"
-        source.mkdir()
-        executable = self.root / "adapters" / SENDER.adapter / "run"
-        executable.parent.mkdir(parents=True)
-        executable.write_text("""#!/usr/bin/env python3
-import json, socket, sys
-from pathlib import Path
-args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
-assert args["--shaper-addr"] == "-"
-def address(pair):
-    return "%s:%d" % pair
-target = socket.socket(type=socket.SOCK_DGRAM)
-client = socket.socket(type=socket.SOCK_DGRAM)
-target.bind(("127.0.0.1", 0))
-target.settimeout(5)
-client.settimeout(5)
-print(address(target.getsockname()), flush=True)
-ip, port = input().split(":")
-client.connect((ip, int(port)))
-size = client.send(b"probe")
-data, peer = target.recvfrom(100)
-target.sendto(data, peer)
-assert client.recv(100) == data
-manifest = """ + repr(self.manifest) + """
-manifest.update(ice_pair=dict(local=address(client.getsockname()), remote=address(client.getpeername())),
-                encoded_bytes={"up": size})
-Path(args["--manifest-out"]).write_text(json.dumps(manifest))
-""")
-        executable.chmod(0o755)
-        with patch.object(transport, "ROOT", self.root):
-            pins = transport.capture(SENDER, 1, source, self.root)
-        self.assertEqual(pins, self.manifest["versions"])
+    def test_ladder_evidence_is_required(self):
+        cell = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
+        self.manifest.update(adapter=cell.adapter, topology="sfu", versions={"chromium": "1.2.3", "livekit": "1.2.3"})
+        with self.assertRaisesRegex(ValueError, "missing simulcast"):
+            self.verify(cell)
 
-    def test_invalid_target(self):
-        stream = self.root / "target"
-        for line in (b"", b"127.0.0.1:0\n", b"127.0.0.2:1234\n", b"127.0.0.1:65536\n"):
-            stream.write_bytes(line)
-            with stream.open("rb") as file, self.assertRaises(ValueError):
-                transport.read_target(file)
-        with patch.object(transport.select, "select", return_value=([], [], [])), self.assertRaises(TimeoutError):
-            transport.read_target(None)
+
+@unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+class Netns(unittest.TestCase):
+    """Run the fixture roles, or raw datagrams, over the kernel's own queues."""
+
+    def capture(self, cell=SENDER, seed=1, profile=None, **bend):
+        """Capture with one bent observation. Return the evidence folder and supervisor log."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        source, work = root / "source", root / "work"
+        source.mkdir()
+        work.mkdir()
+        executable = root / "adapters" / cell.adapter / "run"
+        executable.parent.mkdir(parents=True)
+        executable.symlink_to(FIXTURES / "av")
+        self.log = root / "log"
+        with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
+              # Fixture runs publish no scores, so they do not need an idle host.
+              patch.dict(POLICY, warmup_s=0.5, min_idle_pct=0), self.log.open("w") as log,
+              patch.object(transport.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
+                           popen(*args, stderr=log, **options)),
+              patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
+            pins = transport.capture(cell, seed, source, work)
+        self.assertEqual(pins, {"chromium": "145.0.0.1"})
+        return json.loads((work / "evidence/impairment.report.json").read_text())
+
+    def test_both_modes(self):
+        # The fixture also requires isolated loopbacks and no route but the veth.
+        for cell, seed in ((SENDER, 2), (RECEIVER, 3)):
+            with self.subTest(mode=cell.mode):
+                actual = self.capture(cell, seed)
+                self.assertEqual((actual["backend"], actual["profile"], actual["seed"]), ("linux-netem", "low-bw", seed))
+                self.assertTrue(actual["verdict"]["byte_floor"])
+                self.assertGreaterEqual(actual[cell.direction]["bytes"], actual["verdict"]["encoded_bytes"])
+                for direction in ("up", "down"):
+                    queue = actual["snapshots"][-1][direction]["qdiscs"][1]
+                    self.assertEqual((queue["options"]["seed"], queue["options"]["delay"]["delay"]), (seed, 0.04))
+
+    def test_bent_observations(self):
+        for reason, bend in (("bypassed", dict(inflate=2.5)), ("different ICE pairs", dict(remote="127.0.0.1:9")),
+                             ("disagree on origin_ms", dict(skew=1))):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                self.capture(**bend)
+        for origin in (0, 1e15):
+            with self.subTest(origin=origin), self.assertRaises(subprocess.CalledProcessError):
+                self.capture(origin_ms=origin)
+            self.assertIn("not on the capture's monotonic clock", self.log.read_text())
+
+    def test_anchored_steps(self):
+        cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
+        profile = cell.profile(1).replace('"10s"', '"300ms"').replace('"20s"', '"600ms"')
+        actual = self.capture(cell, profile=profile, seconds=1.4)
+        for step, at, rate in zip(actual["steps"], (300, 600), (500_000, 2_000_000), strict=True):
+            self.assertEqual((step["at_ms"], step["bits_per_second"]), (at, rate))
+            self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 500 + at)
+            self.assertGreaterEqual(step["applied_ms"], step["scheduled_ms"])
+        rates = [snap["up"]["qdiscs"][2]["options"]["rate"] * 8 for snap in actual["snapshots"]]
+        self.assertEqual(rates, [2_000_000, 500_000, 2_000_000, 2_000_000])
+        for reason, bend in (("before 2 impairment steps", dict(seconds=0.2)),
+                             ("before 1 impairment steps", dict(seconds=0.95)),
+                             ("no traffic after the last impairment step", dict(seconds=0.95, linger=0.5))):
+            with self.subTest(reason=reason):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.capture(cell, profile=profile, **bend)
+                self.assertIn(reason, self.log.read_text())
+
+    def test_unsupported_profiles(self):
+        good = dict(delay="1ms", rate=dict(bits_per_second=1_000_000, burst=1500, queue="100ms"))
+        link = Mock()
+        netns.impair(link, good, 1)
+        for bad in (dict(reorder=0.1), dict(jitter="1ms"), dict(jitter="1ms", jitter_model="uniform"),
+                    dict(rate=dict(bits_per_second=1_000_000)), dict(batch=dict(count=5)),
+                    dict(steps=[dict(at="1s", loss=1.0)]), dict(rate={**good["rate"], "queue": "1ms"}),
+                    dict(rate={**good["rate"], "burst": 1000}), dict(loss=2), dict(delay=1)):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
+                netns.impair(link, {**good, **bad}, 1)
+        with self.assertRaisesRegex(ValueError, "need a rate"):
+            netns.impair(link, dict(steps=[dict(at="1s", bits_per_second=1)]), 1)
+
+    def test_kernel_queues(self):
+        output = subprocess.check_output([*netns.UNSHARE, sys.executable, FIXTURES / "queue"],
+                                         env={**os.environ, "PYTHONPATH": str(FIXTURES.parents[1])})
+        actual = json.loads(output)
+        for cell in matrix():
+            if cell.adapter != SENDER.adapter or cell.scenario == "clean":
+                continue
+            with self.subTest(cell=cell):
+                config = tomllib.loads(cell.profile(3))[cell.direction]
+                rates = [config["rate"], *config.get("steps", ())]
+                phases = actual["profiles"][f"{cell.scenario}/{cell.mode}"]
+                for (segment, path, bottleneck), rate in zip(phases, rates, strict=True):
+                    options = path["options"]
+                    self.assertEqual((segment["kind"], path["kind"], options["seed"]), ("tbf", "netem", 3))
+                    self.assertEqual(options.get("delay", {}).get("delay", 0), netns.duration(config.get("delay", "0s")))
+                    self.assertEqual(options.get("delay", {}).get("jitter", 0), netns.duration(config.get("jitter", "0s")))
+                    self.assertAlmostEqual(options.get("loss-random", {}).get("loss", 0), config.get("loss", 0), 6)
+                    held = bottleneck["options"]
+                    if "batch" in config:
+                        self.assertEqual(held["rate"]["rate"] * 8, rate["bits_per_second"])
+                        self.assertEqual((held["slot"]["packets"], held["slot"]["min-delay"], held["slot"]["max-delay"]),
+                                         (5, 0.02, 0.02))
+                    else:
+                        self.assertEqual(held["rate"] * 8, rate["bits_per_second"])
+                        # tc reports the queue without the one frame in the bucket.
+                        frame = netns.FRAME * 8 / rate["bits_per_second"]
+                        self.assertAlmostEqual(held["lat"] / 1e6 + frame, netns.duration(config["rate"]["queue"]), 3)
+        for name in ("tbf", "batch"):
+            with self.subTest(step=name):
+                self.assertGreater(actual[name]["held"], 40)
+                self.assertEqual(actual[name]["order"], list(range(80)))
+        # The token bucket drains its backlog of 1042-byte frames at the new 1 Mbit/s.
+        self.assertAlmostEqual(actual["tbf"]["last_s"], actual["tbf"]["held"] * 1042 * 8 / 1e6, delta=0.05)
+        # Full 1514-byte frames pass, and the backlog behind the first waits at most 100 ms.
+        self.assertGreater(actual["queue"]["count"], 1)
+        self.assertLess(actual["queue"]["wait_s"], 0.1 + 0.02)
+        self.assertEqual(actual["jitter"], list(range(300)))
+        self.assertEqual(actual["neighbors"], [["PERMANENT"], ["PERMANENT"]])
+        self.assertEqual(actual["unsolicited"], 0)
+        first, again, other = actual["losses"]
+        self.assertTrue(first)
+        self.assertEqual(first, again)
+        self.assertNotEqual(first, other)
+        self.assertEqual(actual["gso"], first)
+
+
+if __name__ == "__main__":
+    unittest.main()

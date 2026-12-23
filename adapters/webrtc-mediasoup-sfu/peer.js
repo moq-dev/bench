@@ -1,63 +1,122 @@
-import { Device, version } from "mediasoup-client";
+import { Device, version } from 'mediasoup-client';
+import { capture, monotonic, source } from './media.mjs';
+import { observe } from './stats.js';
 
-const device = new Device();
-let transport, input, output, ready, openStream, capture;
-window.setup = async ({ mode, routerRtpCapabilities }) => {
-  await device.load({ routerRtpCapabilities });
-  const media = await import(new URL("media.mjs", location.href));
-  capture = media.capture;
-  if (mode === "sender") input = await media.source();
-  return device.recvRtpCapabilities;
-};
-function wire() {
-  ready = Promise.withResolvers();
-  transport.on("connect", ({ dtlsParameters }, ok, fail) => connect(dtlsParameters).then(ok, fail));
-  transport.on("connectionstatechange", (state) => {
-    if (state === "connected") ready.resolve();
-    if (["disconnected", "failed"].includes(state)) ready.reject(Error(state));
-  });
+async function request(path, options) {
+	const response = await fetch(path, options);
+	if (!response.ok) throw Error(path + ': ' + response.status);
+	return response;
 }
-window.connected = () => ready.promise;
-window.send = async (options) => {
-  transport = device.createSendTransport(options);
-  wire();
-  transport.on("produce", ({ kind, rtpParameters }, ok, fail) =>
-    publish({ kind, rtpParameters }).then(ok, fail));
-  for (const track of input.stream.getTracks())
-    await transport.produce({ track, streamId: "bench", codecOptions: {
-      opusStereo: false, opusDtx: true, opusFec: true, opusNack: true, videoGoogleStartBitrate: 1000,
-    }, ...(track.kind === "video" ? { encodings: [
-      { scaleResolutionDownBy: 4, maxBitrate: 500000, scalabilityMode: "L1T3" },
-      { scaleResolutionDownBy: 2, maxBitrate: 1000000, scalabilityMode: "L1T3" },
-      { scaleResolutionDownBy: 1, maxBitrate: 5000000, scalabilityMode: "L1T3" },
-    ] } : {}) });
-};
-window.play = () => input.play();
-window.receive = async ({ options, subscriptions }) => {
-  openStream = new MediaStream();
-  transport = device.createRecvTransport(options);
-  wire();
-  for (const sub of subscriptions)
-    openStream.addTrack((await transport.consume({ ...sub, streamId: "bench" })).track);
-  output = await capture(openStream);
-};
-window.finish = (origin) => output.stop(origin);
-window.inspect = async () => {
-  const stats = await transport.getStats();
-  const values = [...stats.values()];
-  const streams = values.filter((s) => ["outbound-rtp", "inbound-rtp"].includes(s.type));
-  const bundle = stats.get(streams[0]?.transportId);
-  const pair = stats.get(bundle?.selectedCandidatePairId);
-  if (!bundle || pair?.state !== "succeeded" || streams.some(s => s.transportId !== bundle.id))
-    throw Error("expected one selected UDP pair for all RTP streams");
-  const local = stats.get(pair.localCandidateId), remote = stats.get(pair.remoteCandidateId);
-  const media = streams.filter(s => s.codecId || s.framesDecoded !== 0).map((s) => ({
-    kind: s.kind, ssrc: s.ssrc, codec: stats.get(s.codecId)?.mimeType.toLowerCase(),
-    clockRate: stats.get(s.codecId)?.clockRate, channels: stats.get(s.codecId)?.channels,
-    fmtp: stats.get(s.codecId)?.sdpFmtpLine, backend: s.encoderImplementation ?? s.decoderImplementation,
-    rid: s.rid, frames: s.framesEncoded ?? s.framesDecoded, bytes: s.bytesSent ?? s.bytesReceived,
-    width: s.frameWidth, height: s.frameHeight,
-  }));
-  const candidate = ({ address, port, protocol, candidateType, relatedAddress, relatedPort }) => ({ address, port, protocol, candidateType, relatedAddress, relatedPort });
-  return { local: candidate(local), remote: candidate(remote), media, version };
-};
+
+// Signal through files the SFU and the other role can read. Reading waits for the file.
+const read = async (name) => (await request('control/' + name)).json();
+const publish = (name, value) => request('control/' + name, { method: 'POST', body: JSON.stringify(value) });
+async function call(name, value) {
+	await publish(name, value);
+	return read(name + '-reply');
+}
+
+const { role, mode } = await (await request('config')).json();
+const sending = (role === 'impaired') === (mode === 'sender');
+
+function wire(transport) {
+	transport.on('connect', ({ dtlsParameters }, done, fail) => {
+		call('connect-' + role, dtlsParameters).then(done, fail);
+	});
+	return new Promise((resolve, reject) => {
+		transport.on('connectionstatechange', (state) => {
+			if (state === 'connected') resolve();
+			if (state === 'failed') reject(Error('ICE failed'));
+		});
+	});
+}
+
+async function send(device, options, offset) {
+	const input = await source();
+	const transport = device.createSendTransport(options);
+	const connected = wire(transport);
+	transport.on('produce', ({ kind, rtpParameters }, done, fail) => {
+		call('produce-' + kind, { role, kind, rtpParameters }).then(done, fail);
+	});
+	let video;
+	for (const track of input.stream.getTracks()) {
+		// The ladder and codec options of the mediasoup demo's RoomClient.
+		const producer = await transport.produce({
+			track,
+			streamId: 'bench',
+			codecOptions: {
+				opusStereo: false,
+				opusDtx: true,
+				opusFec: true,
+				opusNack: true,
+				videoGoogleStartBitrate: 1000,
+			},
+			...(track.kind === 'video' && {
+				encodings: [
+					{ scaleResolutionDownBy: 4, maxBitrate: 500000, scalabilityMode: 'L1T3' },
+					{ scaleResolutionDownBy: 2, maxBitrate: 1000000, scalabilityMode: 'L1T3' },
+					{ scaleResolutionDownBy: 1, maxBitrate: 5000000, scalabilityMode: 'L1T3' },
+				],
+			}),
+		});
+		if (track.kind === 'video') video = producer.rtpSender;
+	}
+	await connected;
+	// Both legs must finish DTLS and attach capture, or early media is lost.
+	await read('receiving');
+	const { origin, finished } = await input.play();
+	await publish('origin', { origin_ms: origin + offset });
+	await finished;
+	await publish('sent', {});
+	// Keep answering NACKs until the receiver has drained.
+	await read('received');
+	return { transport, video };
+}
+
+async function receive(device, options, offset) {
+	const transport = device.createRecvTransport(options);
+	const connected = wire(transport);
+	const incoming = new MediaStream();
+	for (const subscription of await call('consume', { role, rtpCapabilities: device.recvRtpCapabilities }))
+		incoming.addTrack((await transport.consume({ ...subscription, streamId: 'bench' })).track);
+	const output = await capture(incoming);
+	await connected;
+	await call('resume', {});
+	await publish('receiving', {});
+	await read('sent');
+	// Include delayed playout beyond the longest epoch-1 queue.
+	await new Promise((resolve) => setTimeout(resolve, 3000));
+	const { origin_ms } = await read('origin');
+	return { transport, timestamps: await output.stop(origin_ms, offset) };
+}
+
+async function run() {
+	// Reveal host candidates without keeping any fake device active during playback.
+	const permission = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+	for (const track of permission.getTracks()) track.stop();
+	const offset = await monotonic();
+	const { rtpCapabilities, transports } = await read('router');
+	const device = new Device();
+	await device.load({ routerRtpCapabilities: rtpCapabilities });
+	const { transport, video, timestamps } = await (sending ? send : receive)(device, transports[role], offset);
+
+	// This Chromium build redacts codec implementations without an active
+	// device. Read them after capture, without sending the permission track.
+	const unlock = await navigator.mediaDevices.getUserMedia({ audio: true });
+	const manifest = observe({
+		stats: await transport.getStats(),
+		tuple: await call('tuple-' + role, {}),
+		// mediasoup-client exposes no public handle on its peer connection.
+		local: transport.handler._pc.localDescription.sdp,
+		remote: transport.handler._pc.remoteDescription.sdp,
+		encodings: video?.getParameters().encodings,
+		up: sending && role === 'impaired',
+	});
+	for (const track of unlock.getTracks()) track.stop();
+	manifest.versions = { 'mediasoup-client': version };
+	await request('done', { method: 'POST', body: JSON.stringify({ manifest, timestamps }) });
+}
+
+const fail = (error) => request('error', { method: 'POST', body: error?.stack ?? String(error) });
+window.onunhandledrejection = ({ reason }) => fail(reason);
+run().catch(fail);

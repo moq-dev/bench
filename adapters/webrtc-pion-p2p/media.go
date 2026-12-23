@@ -54,10 +54,9 @@ type stream struct {
 	start          uint32
 }
 
-func (s *stream) open(in, out string, codec webrtc.RTPCodecParameters) (err error) {
+func (s *stream) source(path string, codec webrtc.RTPCodecParameters) (err error) {
 	s.codec = codec
-	s.input, err = os.Open(in)
-	if err != nil {
+	if s.input, err = os.Open(path); err != nil {
 		return err
 	}
 	info, err := s.input.Stat()
@@ -65,25 +64,25 @@ func (s *stream) open(in, out string, codec webrtc.RTPCodecParameters) (err erro
 		return err
 	}
 	size := int(info.Size())
-	var header []byte
-	var unit int
+	header, unit := wavHeader(size-44), samples*2
 	if codec.MimeType == webrtc.MimeTypeH264 {
-		header = []byte(y4m)
-		unit = frameBytes + len(marker)
-	} else {
-		header = wavHeader(size - 44)
-		unit = samples * 2
+		header, unit = []byte(y4m), frameBytes+len(marker)
 	}
 	if size <= len(header) || (size-len(header))%unit != 0 {
-		return fmt.Errorf("incomplete stamped input %s", in)
+		return fmt.Errorf("incomplete stamped input %s", path)
 	}
 	s.count = (size - len(header)) / unit
-	if err = expect(s.input, header); err != nil {
+	return expect(s.input, header)
+}
+
+func (s *stream) sink(path string, codec webrtc.RTPCodecParameters) (err error) {
+	s.codec = codec
+	if s.output, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644); err != nil {
 		return err
 	}
-	s.output, err = os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-	if err != nil {
-		return err
+	header := wavHeader(0)
+	if codec.MimeType == webrtc.MimeTypeH264 {
+		header = []byte(y4m)
 	}
 	_, err = s.output.Write(header)
 	return err

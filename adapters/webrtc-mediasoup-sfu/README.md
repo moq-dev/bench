@@ -1,39 +1,42 @@
 # mediasoup SFU
 
-Use the Linux dev shell. Fetch the stamped fixture once with networking
-enabled, then run the whole runner in a fresh loopback-only namespace.
-Chromium can otherwise send ICE checks from another local interface.
-The SFU, shaper and both browser contexts must share that namespace.
+Run from the repository root. Install the pinned packages first, because the
+runner's namespaces have no route for downloads. The install fetches
+mediasoup's prebuilt worker for the host.
 
 ```sh
 quest gate nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
-quest gate nix develop --command grader/stamp .tmp/mediasoup-source
-quest gate nix develop --command unshare -Urn sh -ec '
-  ip link set lo up
-  exec python3 -m runner .tmp/mediasoup-trial --adapter webrtc-mediasoup-sfu --scenario low-bw
-'
+quest gate nix develop --command python3 -m runner .tmp/mediasoup --adapter webrtc-mediasoup-sfu --scenario low-bw
 ```
 
-The npm install downloads the mediasoup worker for the host platform.
-The pinned Playwright browser comes from the flake. A fake microphone
-unlocks codec stats in each context after the three-second playout drain
-(two seconds of cellular-deep queue plus one second for transit and playout).
-Opus uses the RFC 7587 two-channel RTP mapping with stereo disabled.
-Only the stamped WAV and Y4M tracks are published.
+Each role runs its own headless Chromium with mediasoup-client on its end of
+the [runner's veth](../../runner/README.md#adapter-contract). The peer role
+also starts `sfu.mjs`, which binds one UDP transport on `10.231.0.2` for the
+impaired leg and one on `127.0.0.1` for the unimpaired leg. Chromium's stock
+ICE gathers only the veth address, so the unimpaired browser reaches
+`127.0.0.1` from `10.231.0.2` without leaving its namespace. The browsers and
+SFU signal through request and reply files in the control directory.
 
-The [mediasoup demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js) supplies the webcam ladder and codec options.
-The sender offers 180p, 360p and 720p H.264 encodings. Chromium controls
-the sender rates and mediasoup selects the consumer layer. Each peer
-uses its own UDP-only WebRtcServer. Only the shaped leg receives the
-shaper address in place of the server's ICE candidate. The server never
-receives signaled browser candidates. Its ICE-lite agent learns the
-return path from checks.
+The [mediasoup demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js)
+supplies the ladder and codec options. The sender offers 180p, 360p and 720p
+H.264 encodings. Chromium controls the sender rates and mediasoup selects the
+consumer layer. Opus uses the RFC 7587 two-channel RTP mapping with stereo
+disabled.
 
-The sender counter sums all outbound RTP payloads. For the receiver,
-mediasoup consumer traces count outgoing RTP payload before link loss.
-The receiver records decoded frames as they arrive from
-`MediaStreamTrackProcessor` and passes native I420 payloads to the shared
-Python Y4M writer, which chooses the largest observed geometry and scales only
-smaller layers per plane. It captures decoded mono audio frames at 48 kHz and
-keeps an audio element playing so Chromium continues pulling the track. No
-capture processing feeds back into the rate controller.
+The [shared Chromium I/O module](../chromium/) injects the stamped clip and
+captures decoded tracks. The sender waits for both legs to connect and for
+the receiver to attach its capture. Capture continues for three seconds after
+the last frame, beyond epoch 1's longest queue.
+
+Fake devices reveal the real host candidates before negotiation and unredact
+codec implementation names after recording. Neither track is ever sent. The
+runner's namespace maps the user to root, so Chromium runs without its own
+sandbox and loads only this page.
+
+| `adapter.json` | Source |
+| --- | --- |
+| Codecs, backends, `ice_pair`, `encoded_bytes.up` | `getStats()`. Each pair must mirror the tuple the SFU selected |
+| `encoded_bytes.down` | Payload of the SFU's consumer packets before link loss, without retransmissions |
+| `simulcast` | The sender's parameters, negotiated SDP and stats, plus `sfu_rids` from the SFU's producer |
+| `consumer_layers` | Each layer switch by the SFU, timed in `CLOCK_MONOTONIC` ms. An entry without layers means none was sent |
+| `sender`, `receiver` | Raw RTP streams, codecs, selected candidates and the SFU's tuple |

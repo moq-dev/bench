@@ -28,8 +28,10 @@ hosts, never `openh264`):
 - Populate `adapter.json` directly from `moq play --metrics` runtime manifests
   and browser session stats (verifying QUIC/WebTransport, H.264 + Opus,
   `kodecs-h264`/hardware backend, `moq` git SHA, and layer diagnostics).
-- Verify all 3 rows pass Clean baseline gates and sender/receiver impaired runs
-  with `moq-shaper` anti-bypass verification.
+- Verify all 3 rows pass the uniform steady-state Clean baseline gates,
+  first-class startup metrics, and sender/receiver impaired runs with Linux
+  two-netns `veth` + `tc netem` anti-bypass verification
+  (`impairment.report.json`).
 
 ## Required
 

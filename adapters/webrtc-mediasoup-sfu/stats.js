@@ -1,74 +1,106 @@
-import assert from "node:assert/strict";
+const codecs = { audio: 'audio/opus', video: 'video/h264' };
+const repair = ['rtx', 'red', 'ulpfec', 'flexfec-03'];
 
-function socket({ address, port, protocol }) {
-	assert.equal(protocol, "udp");
-	assert(Number.isInteger(port) && port > 0 && port <= 65535);
-	return address + ":" + port;
+function check(condition, message, value) {
+	if (!condition) throw Error(message + ' ' + JSON.stringify(value));
 }
 
-// Validate both BUNDLE transports and count payload at the input to the shaped link.
-export function observations(legs, mode, listen, counters) {
-	const pairs = {};
-	for (const [name, { local, remote, media, tuple }] of Object.entries(legs)) {
-		assert.equal(local.address, "127.0.0.1");
-		if (local.relatedAddress) assert.equal(local.relatedAddress, "127.0.0.1");
-		assert.equal(tuple.protocol, "udp");
-		assert.equal(tuple.localAddress, "127.0.0.1");
-		const pair = { local: socket(local), remote: socket(remote) };
-		pairs[name] = pair;
-		assert.equal(pair.local, tuple.remoteIp + ":" + tuple.remotePort);
-		if (name === mode) {
-			assert.equal(pair.remote, listen);
-		} else {
-			assert.equal(pair.remote, tuple.localAddress + ":" + tuple.localPort);
-		}
-		assert.equal(media.filter((s) => s.codec === "audio/opus").length, 1);
-		const opus = media.find((s) => s.codec === "audio/opus");
-		assert.equal(opus.clockRate, 48000, JSON.stringify(opus));
-		assert.equal(opus.channels, 2, JSON.stringify(opus));
-		assert(!/(^|;)\s*stereo=1(;|$)/i.test(opus.fmtp), JSON.stringify(opus));
-		assert.equal(media.filter((s) => s.codec === "video/h264").length, name === "sender" ? 3 : 1);
-		for (const stream of media) {
-			assert(["audio/opus", "video/h264"].includes(stream.codec));
-			assert.equal(stream.kind, stream.codec.split("/")[0]);
-			if (stream.kind === "video") {
-				assert.equal(stream.clockRate, 90000);
-				assert.equal(stream.channels, undefined);
-			}
-			// A negotiated RID can remain dormant for the whole impaired run.
-			if (name === "sender" && stream.kind === "video" && stream.frames === 0 && stream.bytes === 0)
-				continue;
-			assert(Number.isSafeInteger(stream.bytes) && stream.bytes > 0, JSON.stringify(stream));
-			if (stream.kind === "video") {
-				assert(Number.isSafeInteger(stream.frames) && stream.frames > 0, JSON.stringify(stream));
-				assert(stream.backend?.trim(), JSON.stringify(stream));
-			}
-		}
-	}
-	const { sender, receiver } = legs;
-	const layers = sender.media.filter((s) => s.kind === "video");
-	assert(layers.every((s) => s.rid));
-	assert.equal(new Set(layers.map((s) => s.rid)).size, 3);
-	const active = layers.filter((s) => s.bytes > 0);
-	assert(active.length > 0 && active.every((s) => s.backend === active[0].backend));
-	assert.equal(counters.length, 2);
-	assert(counters.every((n) => Number.isSafeInteger(n) && n > 0));
-	const decoded = receiver.media.find((s) => s.kind === "video");
-	const audio = receiver.media.find((s) => s.kind === "audio");
+const sections = (sdp, kind) => sdp.split(/^m=/m).filter((section) => section.startsWith(kind));
+const matches = (text, pattern) => [...text.matchAll(pattern)].map(([, found]) => found);
+
+// RIDs one description lists in both its a=simulcast and a=rid lines.
+function rids(sdp, direction) {
+	const [video] = sections(sdp, 'video');
+	const [list = ''] = matches(video, RegExp(`^a=simulcast:${direction} (\\S+)`, 'gm'));
+	const known = matches(video, RegExp(`^a=rid:(\\S+) ${direction}`, 'gm'));
+	// A leading ~ marks a paused stream, which no longer matches its a=rid line.
+	return list.split(';').filter((rid) => known.includes(rid));
+}
+
+// Read the offered ladder from the live sender and its negotiated descriptions.
+function ladder(video, stats, local, remote, encodings) {
+	const accepted = rids(remote, 'recv');
 	return {
-		adapter: "webrtc-mediasoup-sfu",
-		mode,
-		topology: "sfu",
-		transport: "webrtc-" + legs[mode].remote.protocol,
-		video_codec: decoded.codec.split("/")[1],
-		audio_codec: audio.codec.split("/")[1],
-		encoder: active[0].backend,
-		decoder: decoded.backend,
-		ice_pair: pairs[mode],
-		legs,
-		encoded_bytes:
-			mode === "sender"
-				? { up: sender.media.reduce((n, s) => n + s.bytes, 0) }
-				: { down: counters[0] + counters[1] },
+		encodings: encodings.map(({ rid, active, scaleResolutionDownBy }) => ({
+			rid,
+			active,
+			scale_resolution_down_by: scaleResolutionDownBy,
+		})),
+		sdp_rids: rids(local, 'send').filter((rid) => accepted.includes(rid)),
+		sdp_video_codecs: [
+			...new Set(
+				sections(remote, 'video')
+					.flatMap((section) => matches(section, /^a=rtpmap:\d+ ([^/\s]+)/gm))
+					.map((name) => name.toLowerCase())
+					.filter((name) => !repair.includes(name)),
+			),
+		],
+		layers: video.map((row) => ({
+			rid: row.rid,
+			active: row.active,
+			codec: stats.get(row.codecId)?.mimeType.toLowerCase(),
+			encoder: row.encoderImplementation,
+			frames_sent: row.framesSent,
+			bytes_sent: row.bytesSent,
+			frame_width: row.frameWidth,
+			frame_height: row.frameHeight,
+			quality_limitation_reason: row.qualityLimitationReason,
+			quality_limitation_durations: row.qualityLimitationDurations,
+		})),
+	};
+}
+
+// Report one peer's negotiated media and its ICE pair, which must mirror the SFU's tuple.
+// Senders pass their encodings, and up when their uplink is the impaired leg.
+export function observe({ stats, tuple, local, remote, encodings, up }) {
+	const type = encodings ? 'outbound-rtp' : 'inbound-rtp';
+	// mediasoup probes for bandwidth on its own SSRC, which carries no media.
+	const rows = [...stats.values()].filter((row) => row.type === type && row.mid !== 'probator');
+	const audio = rows.filter((row) => row.kind === 'audio');
+	const video = rows.filter((row) => row.kind === 'video');
+	check(audio.length === 1 && video.length === (encodings?.length ?? 1), 'unexpected RTP streams', rows);
+
+	// Offered media counts each payload once, however often it is retransmitted.
+	const payload = (row) => (encodings ? row.bytesSent - row.retransmittedBytesSent : row.bytesReceived);
+	// Bandwidth allocation can keep a negotiated RID dormant for the whole run.
+	const active = rows.filter((row) => !(row.rid && row.framesSent === 0 && row.bytesSent === 0));
+	const formats = {};
+	for (const row of active) {
+		const codec = stats.get(row.codecId);
+		check(codec?.mimeType.toLowerCase() === codecs[row.kind] && payload(row) > 0, 'unexpected RTP', { row, codec });
+		formats[row.kind] = codec;
+	}
+	const opus = formats.audio;
+	check(!/(^|;)\s*stereo=1(;|$)/.test(opus.sdpFmtpLine), 'stereo Opus', opus);
+	const [picture] = active.filter((row) => row.kind === 'video');
+	const backend = picture?.encoderImplementation ?? picture?.decoderImplementation;
+	check(backend, 'missing video backend', rows);
+
+	check(new Set(rows.map((row) => row.transportId)).size === 1, 'unbundled RTP', rows);
+	const pair = stats.get(stats.get(picture.transportId).selectedCandidatePairId);
+	const near = stats.get(pair?.localCandidateId);
+	const far = stats.get(pair?.remoteCandidateId);
+	// A selected pair's state drops to in-progress during every consent check.
+	check(pair?.nominated && near?.address && far?.address, 'invalid ICE pair', { pair, near, far });
+	const ice_pair = { local: near.address + ':' + near.port, remote: far.address + ':' + far.port };
+	check(
+		near.protocol === tuple.protocol && far.protocol === tuple.protocol &&
+			ice_pair.local === tuple.remoteIp + ':' + tuple.remotePort &&
+			ice_pair.remote === tuple.localAddress + ':' + tuple.localPort,
+		'the SFU selected another path',
+		{ ice_pair, tuple },
+	);
+
+	const name = (kind) => formats[kind].mimeType.split('/')[1].toLowerCase();
+	return {
+		transport: 'webrtc-' + near.protocol,
+		video_codec: name('video'),
+		audio_codec: name('audio'),
+		ice_pair,
+		...(encodings
+			? { encoder: backend, simulcast: ladder(video, stats, local, remote, encodings) }
+			: { decoder: backend }),
+		...(up && { encoded_bytes: { up: active.reduce((sum, row) => sum + payload(row), 0) } }),
+		[encodings ? 'sender' : 'receiver']: { rows, formats, pair, near, far, tuple },
 	};
 }

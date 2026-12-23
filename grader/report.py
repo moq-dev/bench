@@ -1,8 +1,14 @@
-"""Schema v1 summaries shared by the grader and timeline."""
+"""Schema v3 summaries shared by the grader and timeline."""
 
 import json
+import math
 
 import numpy as np
+
+SCHEMA_VERSION = 3
+EPOCH = 1
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, SCHEMA_VERSION)
+STARTUP = ("time_to_first_frame_ms", "time_to_720p_ms", "time_to_first_audio_ms")
 
 
 def percentiles(values):
@@ -13,8 +19,18 @@ def percentiles(values):
     return {"p50": float(median), "p95": float(high)}
 
 
-def serialize(video, audio, sync):
-    """Require paired coverage and interruption metrics at the output boundary."""
+def serialize(startup, video, audio, sync):
+    """Require startup, paired coverage and interruption metrics at the output boundary."""
+    if not isinstance(startup, dict) or startup.keys() != {"warmup_s", *STARTUP}:
+        raise ValueError("missing or invalid startup")
+    if type(startup["warmup_s"]) is not int or startup["warmup_s"] < 0:
+        raise ValueError("invalid warmup_s")
+    for key in STARTUP:
+        value = startup[key]
+        if value is not None and (
+            type(value) not in (int, float) or not math.isfinite(value) or value < 0
+        ):
+            raise ValueError(f"invalid {key}")
     for section, required in (
         (video, {"vmaf", "frames_received_pct", "freeze_pct", "max_freeze_ms"}),
         (audio, {"visqol_mos", "audio_coverage_pct", "silence_pct", "underruns"}),
@@ -28,7 +44,14 @@ def serialize(video, audio, sync):
                 raise ValueError(f"invalid percentage for {key}")
     return (
         json.dumps(
-            {"schema_version": 1, "epoch": 1, "video": video, "audio": audio, "av_sync": sync},
+            {
+                "schema_version": SCHEMA_VERSION,
+                "epoch": EPOCH,
+                "startup": startup,
+                "video": video,
+                "audio": audio,
+                "av_sync": sync,
+            },
             indent=2,
             allow_nan=False,
         )

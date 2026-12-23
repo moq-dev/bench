@@ -3,7 +3,7 @@
 ## Goal
 
 Organize `moq-dev/bench` work into ordered milestones so the black-box media
-stamper/grader, dual 1:1 `moq-shaper` orchestrator, MoQ & WebRTC adapters,
+stamper/grader, dual 1:1 Linux `tc netem` orchestrator, MoQ & WebRTC adapters,
 public `bench.moq.dev` index, and Voice AI shootout (`bench.moq.dev/voice`) can
 be built and verified in parallel without weakening benchmark integrity.
 

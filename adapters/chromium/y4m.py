@@ -1,10 +1,7 @@
 """Write processor I420 frames to a single-size epoch-1 capture."""
 
 from collections import Counter
-import argparse
-import json
 import struct
-import sys
 
 from PIL import Image
 
@@ -41,32 +38,3 @@ def finish(stream, sizes, output):
             target = width // divisor, height // divisor
             output.write(plane.resize(target, Image.Resampling.BILINEAR).tobytes())
     return dict(Counter(f"{w}x{h}" for w, h in sizes))
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--output", required=True)
-    args = parser.parse_args()
-    # Each request is a length-delimited native I420 payload. Keeping the
-    # framing here makes the Python writer the single implementation of the
-    # epoch-1 canvas rules used by every Chromium adapter.
-    sizes = []
-    with open(args.output, "wb") as output:
-        import tempfile
-
-        with tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024) as spool:
-            while (length := sys.stdin.buffer.read(4)):
-                if len(length) != 4:
-                    raise ValueError("truncated frame length")
-                size = struct.unpack("<I", length)[0]
-                if size > 4 + 1280 * 720 + 2 * ((1280 + 1) // 2) * ((720 + 1) // 2):
-                    raise ValueError("oversized frame")
-                payload = sys.stdin.buffer.read(size)
-                if len(payload) != size:
-                    raise ValueError("truncated frame")
-                sizes.append(append(spool, payload))
-            print(json.dumps(finish(spool, sizes, output)), flush=True)
-
-
-if __name__ == "__main__":
-    main()

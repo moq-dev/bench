@@ -3,8 +3,6 @@
 import io
 from pathlib import Path
 import struct
-import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -66,18 +64,3 @@ class TestCapture(unittest.TestCase):
             video = Video(path)
             self.assertEqual((video.width, video.height), (240, 136))
             self.assertEqual(video[0].tobytes(), b'Y' * (240 * 136) + b'U' * 8160 + b'V' * 8160)
-
-    def test_shared_writer_does_not_promote_sub_720p(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "shared.y4m"
-            payload = struct.pack("<HH", 320, 180) + bytes(320 * 180 + 2 * 160 * 90)
-            writer = subprocess.run(
-                [sys.executable, str(Path(__file__).with_name("y4m.py")), "--output", str(path)],
-                input=struct.pack("<I", len(payload)) + payload,
-                check=True,
-                capture_output=True,
-            )
-            self.assertIn(b'"320x180": 1', writer.stdout)
-            video = Video(path)
-            self.assertEqual((video.width, video.height), (320, 180))
-            self.assertNotEqual((video.width, video.height), (1280, 720))

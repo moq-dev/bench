@@ -4,17 +4,19 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 from pathlib import Path
 from statistics import median, quantiles
 
-from grader.report import serialize
+from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from .matrix import POLICY, SEEDS, Cell, matrix
 
-TRANSPORT = ("profile.toml", "adapter.json", "shaper.report.json", "host.jsonl")
+TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "host.jsonl")
 
 METRICS = {
+    "startup": STARTUP,
     "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "effective_fps",
-              "ttff_ms", "latency_ms.p50", "latency_ms.p95", "vmaf.mean", "vmaf.p05"),
+              "latency_ms.p50", "latency_ms.p95", "vmaf.mean", "vmaf.p05"),
     "audio": ("audio_coverage_pct", "silence_pct", "underruns", "latency_ms.p50",
               "latency_ms.p95", "visqol_mos"),
     "av_sync": ("lip_sync_ms.p50", "lip_sync_ms.p95", "within_10ms_pct", "within_45ms_pct"),
@@ -22,11 +24,13 @@ METRICS = {
 
 
 def metrics(report):
-    """Extract schema-v1 scores, preserving unavailable measurements."""
+    """Extract current-epoch scores, preserving unavailable measurements."""
     for field in ("schema_version", "epoch"):
-        if type(report.get(field)) is not int or report[field] != 1:
+        if type(report.get(field)) is not int or report[field] != (SCHEMA_VERSION if field == "schema_version" else EPOCH):
             raise ValueError(f"incompatible {field}")
-    serialize(report["video"], report["audio"], report["av_sync"])
+    serialize(report.get("startup"), report["video"], report["audio"], report["av_sync"])
+    if report["startup"]["warmup_s"] != POLICY["warmup_s"]:
+        raise ValueError("incompatible warmup_s")
     result = {}
     for section, paths in METRICS.items():
         for path in paths:
@@ -40,23 +44,27 @@ def metrics(report):
     return result
 
 
-def native_resolution(report, sizes):
-    """Require complete native layer counts alongside the fixed Y4M canvas."""
-    histogram = report["video"]["resolution_histogram"]
+def native_resolution(timestamps, sizes):
+    """Match the adapter's layer counts to every presented frame, including warmup."""
     if not isinstance(sizes, dict) or any(
         not re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", size) or type(count) is not int or count <= 0
         for size, count in sizes.items()
     ):
         raise ValueError("invalid decoded_sizes")
-    if sum(sizes.values()) != sum(histogram.values()):
-        raise ValueError("decoded_sizes does not cover the capture")
+    if sizes != Counter(f"{frame['width']}x{frame['height']}" for frame in timestamps["video"]):
+        raise ValueError("decoded_sizes does not match timestamps.json")
 
 
 def clean(report, values):
     """Gate each baseline seed before starting any impaired run."""
     histogram = report["video"]["resolution_histogram"]
     if set(histogram) != {"1280x720"} or histogram["1280x720"] <= 0:
-        raise ValueError("Clean requires 720p")
+        raise ValueError("Clean requires native 720p in every scored frame")
+    for key in STARTUP:
+        if values[f"startup.{key}"] is None:
+            raise ValueError(f"Clean requires {key}")
+    if values["startup.time_to_720p_ms"] > POLICY["warmup_s"] * 1000:
+        raise ValueError("Clean requires 720p within the warmup")
     for key, floor in POLICY["clean"].items():
         if values[key] is None or values[key] < floor:
             raise ValueError(f"Clean requires {key} >= {floor}")
@@ -102,4 +110,4 @@ def index(root: Path, completed: dict[tuple[Cell, int], dict]):
             report = json.loads((path / "report.json").read_text())
             runs.append(metrics(report))
         cells[str(cell.path)] = {key: summarize([run[key] for run in runs]) for key in runs[0]}
-    return dict(epoch=1, schema_version=1, seeds=SEEDS, policy=POLICY, cells=cells)
+    return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY, cells=cells)

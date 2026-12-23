@@ -1,279 +1,228 @@
-#!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { networkInterfaces } from "node:os";
-import { parseArgs } from "node:util";
-import { createServer } from "node:http";
-import { createReadStream, writeFileSync, readFileSync, globSync } from "node:fs";
-import { once } from "node:events";
-import { createInterface } from "node:readline";
-import { build } from "esbuild";
-import { chromium } from "playwright-core";
-import * as mediasoup from "mediasoup";
-import assert from "node:assert/strict";
-import { observations } from "./stats.js";
+#!/usr/bin/env python3
+"""Run one Chromium peer, and the SFU beside the unimpaired one, on one end of the veth."""
 
-assert(
-	Object.values(networkInterfaces())
-		.flat()
-		.every((i) => i.internal),
-	"run the runner in a loopback-only network namespace (see README)",
-);
-const keys = [
-	"mode",
-	"input-video",
-	"input-audio",
-	"output-video",
-	"output-audio",
-	"timestamps-out",
-	"shaper-addr",
-	"manifest-out",
-];
-const { values: args } = parseArgs({ options: Object.fromEntries(keys.map((k) => [k, { type: "string" }])) });
-assert(
-	keys.every((k) => args[k]) && ["sender", "receiver"].includes(args.mode) && args["shaper-addr"] === "-",
-);
-const bundle = await build({
-	absWorkingDir: import.meta.dirname,
-	entryPoints: ["peer.js"],
-	bundle: true,
-	write: false,
-	platform: "browser",
-});
-const writer = spawn("python3", [new URL("../chromium/y4m.py", import.meta.url).pathname, "--output", args["output-video"]], { stdio: ["pipe", "pipe", "inherit"] });
-const writerClosed = once(writer, "close");
-let writerOutput = "";
-writer.stdout.setEncoding("utf8");
-writer.stdout.on("data", (chunk) => { writerOutput += chunk; });
-async function flush() {
-  writer.stdin.end();
-  const [code] = await writerClosed;
-  assert.equal(code, 0, writerOutput);
-  return JSON.parse(writerOutput);
-}
-async function record(data) {
-  if (data.length < 4) throw Error("short frame");
-  const width = data.readUInt16LE(0), height = data.readUInt16LE(2);
-  const bytes = data.subarray(4);
-  const chroma = Math.ceil(width / 2) * Math.ceil(height / 2);
-  assert(width > 0 && width <= 1280 && height > 0 && height <= 720);
-  assert.equal(bytes.length, width * height + 2 * chroma);
-  const framed = Buffer.allocUnsafe(4 + data.length);
-  framed.writeUInt32LE(data.length);
-  data.copy(framed, 4);
-  if (!writer.stdin.write(framed)) await once(writer.stdin, "drain");
-}
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from queue import Queue
+from threading import Thread
 
-function wavPcm(file) {
-  const wav = readFileSync(file);
-  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
-  assert.equal(wav.toString("ascii", 8, 12), "WAVE");
-  let offset = 12, channels, rate, bits;
-  while (offset + 8 <= wav.length) {
-    const type = wav.toString("ascii", offset, offset + 4);
-    const length = wav.readUInt32LE(offset + 4);
-    const start = offset + 8;
-    assert(start + length <= wav.length, "truncated WAV chunk");
-    if (type === "fmt ") {
-      assert(length >= 16);
-      assert.equal(wav.readUInt16LE(start), 1);
-      channels = wav.readUInt16LE(start + 2);
-      rate = wav.readUInt32LE(start + 4);
-      bits = wav.readUInt16LE(start + 14);
-    } else if (type === "data") {
-      assert.equal(channels, 1); assert.equal(rate, 48000); assert.equal(bits, 16);
-      return wav.subarray(start, start + length);
-    }
-    offset = start + length + (length & 1);
-  }
-  throw Error("WAV has no data chunk");
-}
-const inputPcm = wavPcm(args["input-audio"]);
-const http = createServer(async (req, res) => {
-	const origin = "http://127.0.0.1:" + http.address().port;
-	if (
-		req.headers.host !== new URL(origin).host ||
-		(req.headers["sec-fetch-site"] !== "same-origin" && req.headers["sec-fetch-site"] !== "none")
-	)
-		return res.writeHead(403).end();
-	if (req.url === "/") return res.end("<!doctype html><link rel=icon href=data:,><body></body>");
-	if (req.url === "/worker.mjs") {
-		res.setHeader("Content-Type", "application/javascript");
-		return createReadStream(new URL("../chromium/worker.mjs", import.meta.url)).pipe(res);
-	}
-	if (req.url === "/media.mjs") {
-		res.setHeader("Content-Type", "application/javascript");
-		return createReadStream(new URL("../chromium/media.mjs", import.meta.url)).pipe(res);
-	}
-	if (req.url === "/video") { res.setHeader("Content-Type", "video/yuv4mpeg"); return createReadStream(args["input-video"]).pipe(res); }
-	if (req.url === "/audio.mjs") { res.setHeader("Content-Type", "application/javascript"); return createReadStream(new URL("../chromium/audio.mjs", import.meta.url)).pipe(res); }
-	if (req.url === "/pcm" && req.method === "GET") { res.setHeader("Content-Type", "application/octet-stream"); return res.end(inputPcm); }
-	if (req.method === "POST" && req.headers.origin === origin && ["/frame", "/pcm"].includes(req.url)) {
-		const limit = req.url === "/frame" ? 4 + 1280 * 720 + 2 * Math.ceil(1280 / 2) * Math.ceil(720 / 2) : 64 * 1024 * 1024;
-		if (req.headers["content-length"] && Number(req.headers["content-length"]) > limit) return res.writeHead(413).end();
-		const chunks = []; let total = 0;
-		for await (const chunk of req) { total += chunk.length; if (total > limit) return res.writeHead(413).end(); chunks.push(chunk); }
-		const body = Buffer.concat(chunks);
-		if (req.url === "/frame") await record(body);
-		else writeFileSync(args["output-audio"] + ".pcm", body);
-		return res.end();
-	}
-	res.writeHead(404).end();
-});
-const worker = await mediasoup.createWorker();
-let browser;
-try {
-	http.listen(0, "127.0.0.1");
-	await once(http, "listening");
-	const [executablePath] = globSync(
-		globSync(process.env.PLAYWRIGHT_BROWSERS_PATH + "/chromium-*")[0] + "/chrome-linux-*/chrome",
-	);
-	assert(executablePath, "need Linux dev-shell Chromium");
-	browser = await chromium.launch({
-		executablePath,
-		args: [
-			"--disable-gpu",
-			"--use-fake-device-for-media-stream",
-			"--allow-loopback-in-peer-connection",
-			"--disable-features=WebRtcHideLocalIpsWithMdns",
-			"--autoplay-policy=no-user-gesture-required",
-		],
-	});
-	const router = await worker.createRouter({
-		mediaCodecs: [
-			// RFC 7587 maps Opus as opus/48000/2 even when the negotiated stream is mono.
-			{ kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
-			{
-				kind: "video",
-				mimeType: "video/H264",
-				clockRate: 90000,
-				parameters: {
-					"packetization-mode": 1,
-					"profile-level-id": "42e01f",
-					"level-asymmetry-allowed": 1,
-				},
-			},
-		],
-	});
-	const producers = [],
-		consumers = [],
-		legs = {};
-	for (const mode of ["sender", "receiver"]) {
-		const webRtcServer = await worker.createWebRtcServer({
-			listenInfos: [{ protocol: "udp", ip: "127.0.0.1" }],
-		});
-		const transport = await router.createWebRtcTransport({ webRtcServer });
-		const page = await browser.newPage({ permissions: ["microphone", "camera"] });
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from chromium import y4m  # noqa: E402
 
-		page.on("pageerror", (e) => {
-			throw e;
-		});
-		await page.goto("http://127.0.0.1:" + http.address().port);
-		await page.addScriptTag({ content: bundle.outputFiles[0].text });
-		await page.exposeFunction("connect", (dtlsParameters) => transport.connect({ dtlsParameters }));
-		await page.exposeFunction("publish", async (options) => {
-			const producer = await transport.produce(options);
-			producers.push(producer);
-			return { id: producer.id };
-		});
-		const capabilities = await page.evaluate((opts) => setup(opts), {
-			mode,
-			routerRtpCapabilities: router.rtpCapabilities,
-		});
-		const { id, iceParameters, iceCandidates, dtlsParameters } = transport;
-		assert.equal(iceCandidates.length, 1);
-		legs[mode] = {
-			transport,
-			page,
-			capabilities,
-			options: { id, iceParameters, iceCandidates, dtlsParameters },
-		};
-	}
-	const shaped = legs[args.mode];
-	const [candidate] = shaped.options.iceCandidates;
-	assert.equal(candidate.ip, "127.0.0.1");
-	assert.equal(candidate.protocol, "udp");
-	process.stdout.write(candidate.ip + ":" + candidate.port + "\n");
-	const [listen] = await once(createInterface({ input: process.stdin }), "line");
-	assert.match(listen, /^127\.0\.0\.2:[1-9]\d{0,4}$/);
-	const [ip, port] = listen.split(":");
-	assert(Number(port) <= 65535);
-	shaped.options.iceCandidates = [{ ...candidate, address: ip, ip, port: Number(port) }];
-	const { sender, receiver } = legs;
-	await sender.page.evaluate((opts) => send(opts), sender.options);
-	const subscriptions = [],
-		layers = [];
-	for (const producer of producers) {
-		const consumer = await receiver.transport.consume({
-			producerId: producer.id,
-			rtpCapabilities: receiver.capabilities,
-			paused: true,
-		});
-		const { id, producerId, kind, rtpParameters } = consumer;
-		subscriptions.push({ id, producerId, kind, rtpParameters });
-		const counter = { consumer, bytes: 0 };
-		consumer.on("layerschange", (layer) => layers.push(layer));
-		consumer.on("trace", (event) => {
-			// mediasoup 3.34.1 emits the same trace object twice (Consumer.js).
-			if (event.type === "rtp" && event !== counter.last) {
-				counter.last = event;
-				counter.bytes += event.info.rtpPacket.payloadSize;
-			}
-		});
-		await consumer.enableTraceEvent(["rtp"]);
-		consumers.push(counter);
-	}
-	await receiver.page.evaluate((opts) => receive(opts), { options: receiver.options, subscriptions });
-	await Promise.all(consumers.map(({ consumer }) => consumer.resume()));
-	await Promise.all(Object.values(legs).map(({ page }) => page.evaluate(() => connected())));
-	const origin_ms = await sender.page.evaluate(() => play());
-	// Match str0m: cellular-deep queues 2 s, plus 1 s for transit and playout.
-	await new Promise((resolve) => setTimeout(resolve, 3000));
-	const { origin_ms: captured_origin, video_ms, audio } = await receiver.page.evaluate((origin) => finish(origin), origin_ms);
-	const decoded_sizes = await flush();
-	const samples = readFileSync(args["output-audio"] + ".pcm");
-	const wav = Buffer.alloc(44);
-	wav.write("RIFF");
-	wav.writeUInt32LE(36 + samples.length, 4);
-	wav.write("WAVEfmt ", 8);
-	wav.writeUInt32LE(16, 16);
-	wav.writeUInt16LE(1, 20);
-	wav.writeUInt16LE(1, 22);
-	wav.writeUInt32LE(48000, 24);
-	wav.writeUInt32LE(96000, 28);
-	wav.writeUInt16LE(2, 32);
-	wav.writeUInt16LE(16, 34);
-	wav.write("data", 36);
-	wav.writeUInt32LE(samples.length, 40);
-	writeFileSync(args["output-audio"], Buffer.concat([wav, samples]));
-	writeFileSync(args["timestamps-out"], JSON.stringify({ origin_ms: captured_origin, video_ms, audio }));
-	const evidence = {};
-	for (const [mode, { page, transport }] of Object.entries(legs)) {
-		const [stats] = await transport.getStats();
-		const inspected = await page.evaluate(async () => {
-			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-			try { return await inspect(); } finally { stream.getTracks().forEach((track) => track.stop()); }
-		});
-		evidence[mode] = { ...inspected, tuple: stats.iceSelectedTuple };
-	}
+SCRIPTS = {f"{name}.mjs": HERE.parent / "chromium" / f"{name}.mjs" for name in ("media", "worker", "audio")}
+ESBUILD = HERE / "node_modules/.bin/esbuild"
 
-	const manifest = observations(
-		evidence,
-		args.mode,
-		listen,
-		consumers.map((c) => c.bytes),
-	);
-	manifest.consumer_layers = layers;
-	manifest.decoded_sizes = decoded_sizes;
-	manifest.versions = {
-		chromium: browser.version(),
-		mediasoup: mediasoup.version,
-		client: evidence.sender.version,
-	};
-	writeFileSync(args["manifest-out"], JSON.stringify(manifest, null, 2));
-} finally {
-	if (!writer.stdin.destroyed) writer.stdin.destroy();
-	worker.close();
-	http.close();
-	http.closeAllConnections();
-	await browser?.close();
-}
+
+def publish(path, data):
+    """Rename into place so the other role never reads a partial file."""
+    partial = path.with_suffix(".tmp")
+    partial.write_bytes(data)
+    partial.rename(path)
+
+
+def wait(path):
+    """Block until the other role publishes the file. The runner bounds it."""
+    while not path.exists():
+        time.sleep(0.005)
+    return path.read_bytes()
+
+
+def read_pcm(path):
+    with wave.open(str(path), "rb") as wav:
+        if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 48000):
+            raise ValueError("expected stamped mono 48 kHz PCM16")
+        pcm = wav.readframes(wav.getnframes())
+        if len(pcm) != wav.getnframes() * 2:
+            raise ValueError("short WAV")
+    return pcm
+
+
+def handler(args, bundle, spool, sizes, results):
+    """Serve the page, its media and the control directory on this role's loopback."""
+    prefix = "/" + secrets.token_urlsafe() + "/"
+    pcm = read_pcm(args.input_audio) if args.input_audio else b""
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True
+        url = prefix
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, data=b"", mime="text/plain"):
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def route(self):
+            """Return the endpoint and, for a signaling request, its control file."""
+            name = self.path.removeprefix(prefix) if self.path.startswith(prefix) else None
+            control = re.fullmatch(r"control/([a-z-]+)", name or "")
+            return name, control and args.control_dir / f"{control[1]}.json"
+
+        def do_GET(self):
+            name, control = self.route()
+            if control:
+                self.reply(wait(control), "application/json")
+            elif name == "":
+                self.reply(b'<script type=module src="peer.js"></script>', "text/html")
+            elif name == "peer.js":
+                self.reply(bundle, "text/javascript")
+            elif name in SCRIPTS:
+                self.reply(SCRIPTS[name].read_bytes(), "text/javascript")
+            elif name == "config":
+                self.reply(json.dumps(dict(role=args.role, mode=args.mode)).encode(), "application/json")
+            elif name == "clock":
+                self.reply(str(time.monotonic_ns() / 1e6).encode())
+            elif name == "pcm" and args.input_audio:
+                self.reply(pcm)
+            elif name == "video" and args.input_video:
+                self.send_response(200)
+                self.send_header("Content-Length", str(args.input_video.stat().st_size))
+                self.end_headers()
+                with args.input_video.open("rb") as file:
+                    self.connection.sendfile(file)
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            try:
+                name, control = self.route()
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                if control:
+                    publish(control, data)
+                elif name == "frame" and args.output_video:
+                    sizes.append(y4m.append(spool, data))
+                elif name == "pcm" and args.output_audio:
+                    with wave.open(str(args.output_audio), "wb") as out:
+                        out.setparams((1, 2, 48000, 0, "NONE", ""))
+                        out.writeframes(data)
+                elif name == "done":
+                    results.put(json.loads(data))
+                elif name == "error":
+                    results.put(RuntimeError(data.decode()))
+                else:
+                    return self.send_error(404)
+                self.reply()
+            except Exception as error:
+                results.put(error)
+
+    return Handler
+
+
+def observe(manifest, report):
+    """Add what only the SFU saw to the observations of the peer beside it."""
+    manifest["versions"]["mediasoup"] = report["version"]
+    manifest.setdefault("simulcast", {})["sfu_rids"] = report["rids"]
+    manifest["consumer_layers"] = report["consumer_layers"]
+    if manifest["mode"] == "receiver":
+        manifest["encoded_bytes"] = dict(down=sum(report["offered"].values()))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--role", choices=["impaired", "peer"], required=True)
+    parser.add_argument("--mode", choices=["sender", "receiver"], required=True)
+    for name in ("local-ip", "peer-ip"):
+        parser.add_argument("--" + name, required=True)
+    for name in ("control-dir", "manifest-out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    for name in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
+        parser.add_argument("--" + name, type=Path)
+    args = parser.parse_args()
+    sending = (args.role == "impaired") == (args.mode == "sender")
+    inputs = args.input_video, args.input_audio
+    outputs = args.output_video, args.output_audio, args.timestamps_out
+    if not all(inputs if sending else outputs) or any(outputs if sending else inputs):
+        parser.error("wrong media paths for this role")
+    if not ESBUILD.exists():
+        parser.error(f"install the pinned packages first: npm ci --prefix {HERE}")
+    bundle = subprocess.check_output([ESBUILD, HERE / "peer.js", "--bundle", "--format=esm", "--external:./media.mjs"])
+    (chromium,) = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-*/chrome")
+    version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
+
+    sizes, results = [], Queue()
+    sfu = None
+    if args.role == "peer":
+        sfu = subprocess.Popen(["node", HERE / "sfu.mjs", "--control-dir", args.control_dir, "--local-ip", args.local_ip],
+                               stdout=sys.stderr)
+
+        def supervise():
+            if code := sfu.wait():
+                results.put(RuntimeError(f"SFU exited {code}"))
+
+        Thread(target=supervise, daemon=True).start()
+    # Browser helpers can still write here after exit. The runner deletes its work
+    # directory once the PID namespace has killed them.
+    profile = tempfile.mkdtemp(prefix="chromium-", dir=args.manifest_out.parent)
+    with (
+        tempfile.TemporaryFile(dir=args.manifest_out.parent) as spool,
+        ThreadingHTTPServer(("127.0.0.1", 0), handler(args, bundle, spool, sizes, results)) as server,
+        subprocess.Popen([
+            chromium,
+            "--headless",
+            # The runner's namespace maps this user to root, which Chromium's own sandbox refuses.
+            "--no-sandbox",
+            "--disable-background-networking",
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
+            "--autoplay-policy=no-user-gesture-required",
+            f"--user-data-dir={profile}",
+            f"http://127.0.0.1:{server.server_port}{server.RequestHandlerClass.url}",
+        ], stdout=sys.stderr) as browser,
+    ):
+        Thread(target=server.serve_forever, daemon=True).start()
+        Thread(target=lambda: results.put(RuntimeError(f"Chromium exited {browser.wait()}")), daemon=True).start()
+        try:
+            result = results.get()
+            if isinstance(result, Exception):
+                raise result
+            manifest = dict(adapter="webrtc-mediasoup-sfu", mode=args.mode, topology="sfu", **result["manifest"])
+            manifest["versions"]["chromium"] = version
+            # Reject a path other than this role's own leg before reporting it.
+            # Stock ICE gathers only the veth address, which reaches 127.0.0.1 over loopback.
+            for end, ip in (("local", args.local_ip), ("remote", args.peer_ip if args.role == "impaired" else "127.0.0.1")):
+                if manifest["ice_pair"][end].rpartition(":")[0] != ip:
+                    raise ValueError(f"unexpected ICE route {manifest['ice_pair']}")
+            if not sending:
+                if sizes != [(frame["width"], frame["height"]) for frame in result["timestamps"]["video"]]:
+                    raise ValueError("capture frames do not match timestamps")
+                with args.output_video.open("wb") as output:
+                    manifest["decoded_sizes"] = y4m.finish(spool, sizes, output)
+                args.timestamps_out.write_text(json.dumps(result["timestamps"]))
+            if sending:
+                publish(args.control_dir / "observed.json", b"{}")
+            else:
+                publish(args.control_dir / "received.json", b"{}")
+                # Stay connected until the sender has read its selected pair.
+                wait(args.control_dir / "observed.json")
+            if sfu:
+                publish(args.control_dir / "report.json", b"{}")
+                observe(manifest, json.loads(wait(args.control_dir / "report-reply.json")))
+                if sfu.wait():
+                    raise RuntimeError(f"SFU exited {sfu.returncode}")
+            args.manifest_out.write_text(json.dumps(manifest, indent=2))
+        finally:
+            browser.terminate()
+            browser.wait()
+            server.shutdown()
+            if sfu:
+                sfu.kill()
+
+
+if __name__ == "__main__":
+    main()
