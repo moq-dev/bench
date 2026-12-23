@@ -137,7 +137,7 @@ func execute() (err error) {
 	if flag.NArg() != 0 || *sh != "-" || (*mode != "sender" && *mode != "receiver") || *mp == "" || *tp == "" {
 		return errors.New("invalid runner arguments")
 	}
-	r := &run{rtcpError: make(chan error, 2), times: timestamps{Video: []float64{}, Audio: []block{}}}
+	r := &run{rtcpError: make(chan error, 2), times: timestamps{Video: []picture{}, Audio: []block{}}}
 	defer r.c.close()
 	defer func() { err = errors.Join(err, r.video.close(), r.audio.close()) }()
 	if err = r.video.open(*iv, *ov, videoCodec); err != nil {

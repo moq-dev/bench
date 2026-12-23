@@ -90,6 +90,8 @@ Implementation steps:
       pass `--warmup-s` to adapters: adapters treat the full stamped input as
       an opaque black box and never learn where the scored window starts.
   - Anchor `[[steps]]` transitions to runtime media start + `warmup_s`:
+    - Stop adding `warmup_s` to each step's `at` in `Cell.profile`
+      (`runner/matrix.py`), an offset from shaper start that this replaces.
     - The sending role writes `origin.json` (`{"origin_ms": ...}`) into
       `--control-dir` immediately as frame 0 begins playing (cross-checked
       against `timestamps.json["origin_ms"]` after capture).
@@ -143,10 +145,6 @@ Implementation steps:
 ## Hosts
 
 - linux - unprivileged two-netns `veth` + `tc netem`/`tbf` and `ip -j -s link` verification require Linux network namespaces
-
-## Required
-
-- [Uniform warmup prefix, steady-state grading window, and startup metrics](/quest/m0/netem-warmup/steady-state-grader.md) - provides `POLICY["warmup_s"]`, `timestamps.json` schema, and steady-state step anchoring offsets
 
 ## Related
 
