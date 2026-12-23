@@ -1,42 +1,38 @@
 # Chromium P2P
 
-Run the runner and shaper in the same loopback-only Linux network namespace.
-Chromium otherwise gathers additional host candidates and can select a
-different local interface even for a loopback remote. Cache the verified
-fixture before disconnecting from the network.
+Run from the repository root. Enter the dev shell once first so it is built
+before a capture.
 
 ```sh
-quest gate nix develop --command grader/stamp .tmp/cache-warmup
-quest gate nix develop --command unshare -Un --map-current-user --keep-caps sh -ec '
-  ip link set lo up
-  exec python3 -m runner .tmp/chrome --adapter webrtc-chrome-p2p --scenario low-bw
-'
+quest gate nix develop --command python3 -m runner .tmp/chrome --adapter webrtc-chrome-p2p --scenario low-bw
 ```
 
-The two RTCPeerConnections share a Chromium page and a monotonic clock.
-Only the initiating peer gets a remote candidate. Its host candidate points
-to the shaper, and the target learns a peer-reflexive return path. Chromium
-can redact that peer-reflexive remote IP. The initiating peer must report
-the full shaper address and both peers must report loopback socket binds.
+Each role runs its own headless Chromium on its end of the
+[runner's veth](../../runner/README.md#adapter-contract). The impaired role
+offers in both modes. Peers exchange complete descriptions as files in the
+control directory, and stock ICE selects the two veth addresses. The page
+reaches its script, media and signaling only over its own namespace's
+loopback, which ICE never gathers.
 
-The [shared Chromium I/O module](../chromium/) moves injection and
-capture to separate workers. Both peers must be connected before playback.
-The permission tracks stop before negotiation. Chromium redacts codec
-implementation names without active capture, so the adapter briefly opens
-a local microphone for the final stats read after recording has ended.
-No permission track is sent.
+Codec preferences keep H.264 with RTX and Opus. The bitrate, frame rate,
+dimensions, pacing and SDP are Chromium's own.
 
-Chromium chooses its own bitrate, frame rate and dimensions. In
-`adapter.json`, `decoded_sizes` is the native width and height histogram
-returned by the shared Y4M writer. Compare its total with `frames_decoded` to
-check for capture loss. The `trace` array samples both peers every 500 ms
-during playback and drain. It includes the selected pair's bandwidth
-estimate and RTT, the video encoder target and limitation durations, and
-per-track jitter buffer, drop and loss counters where exposed. WebRTC
-stats use seconds and bits per second. `elapsed_ms` is relative to the
-play request, and `bytesSent` is cumulative video payload.
+The [shared Chromium I/O module](../chromium/) injects the stamped clip and
+captures decoded tracks. The sender waits for both peers to connect and for
+the receiver to attach its capture. It publishes `origin.json` as frame zero
+starts. Capture continues for three seconds after the last frame, beyond
+epoch 1's longest queue.
 
-`adapter.json` also retains the runtime negotiated format and audio/video SSRC
-and MID association. Each trace point includes encoder QP totals, native frame
-size, jitter target and emitted counts, and the audio playout counters exposed
-by Chromium, including concealment and sample acceleration or deceleration.
+Fake devices serve two purposes. Opening one before negotiation reveals the
+real host candidates instead of mDNS names. Chromium also redacts codec
+implementation names without an active device, so the page opens a microphone
+for the final stats read, after recording. Neither track is ever sent. The
+runner's namespace maps the user to root, so Chromium runs without its own
+sandbox and loads only this page.
+
+All observations in `adapter.json` come from `getStats()`, apart from the
+version printed by the browser binary and the `decoded_sizes` histogram of
+captured frames. `sender` and `receiver` hold each role's RTP streams,
+codecs and selected candidates, plus a `trace` every 500 ms with the
+bandwidth estimate, encoder target, resolution limits, jitter buffer and
+concealment counters. `elapsed_ms` starts once signaling completes.

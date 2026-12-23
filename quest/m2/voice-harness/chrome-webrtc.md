@@ -56,4 +56,3 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
-- [Chrome WebRTC P2P adapter](/quest/m0/adapters-webrtc/chrome-p2p.md) - shared headless Chromium WebRTC capture and SDP candidate rewriting patterns
