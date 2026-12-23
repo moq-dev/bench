@@ -1,4 +1,4 @@
-"""Packet-level Voice impairment backends and anti-bypass evidence."""
+"""Packet-level Voice impairment and anti-bypass evidence."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         raise ValueError("missing kernel netem counters")
     impaired = min(raw["tx_bytes"], _counter({"qdisc": qdisc}, "qdisc"))
     if 2 * impaired < encoded_bytes:
-        raise ValueError("impaired veth/shaper byte floor failed")
+        raise ValueError("impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
     if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
         raise ValueError("missing live rebind transition")

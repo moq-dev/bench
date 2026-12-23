@@ -81,13 +81,9 @@ def scenario_policy(name: str) -> dict:
         raise ValueError(f"unknown Voice scenario {name}") from error
 
 
-def latency_budget(adapter: str, scenario: dict, fallback: int | None = None) -> int:
-    """Select the epoch budget, including the explicitly tuned browser row."""
-    value = scenario.get("max_latency_ms")
-    if value is None:
-        value = VOICE_TUNED_LATENCY_MS if adapter.endswith("-tuned") else (
-            VOICE_DEFAULT_LATENCY_MS if fallback is None else fallback
-        )
+def latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_LATENCY_MS) -> int:
+    """Select the scenario's epoch budget, identical for every adapter."""
+    value = scenario.get("max_latency_ms", fallback)
     if type(value) is not int or value <= 0:
         raise ValueError("Voice max_latency_ms must be a positive integer")
     return value
@@ -113,6 +109,10 @@ def validate_profiles() -> None:
         if profile.get("name") != name or profile.get("shared") is not True:
             raise ValueError(f"invalid Voice profile identity: {name}")
         policy = scenario_policy(name)
+        if name.endswith("-tuned"):
+            placement = scenario_policy(name.removesuffix("-tuned"))
+            if policy != {**placement, "max_latency_ms": VOICE_TUNED_LATENCY_MS}:
+                raise ValueError(f"tuned Voice placement differs beyond its latency budget: {name}")
         steps = profile.get(policy["direction"], {}).get("steps", [])
         if steps and policy.get("start_ms") is not None:
             if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["start_ms"]:

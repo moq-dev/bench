@@ -67,8 +67,8 @@ def setup(namespace, near, far):
         mount -t sysfs sysfs /sys
         ip netns add "$1"
         ip link add "$2" type veth peer name "$3" netns "$1"
-        # netem counts queue entries, so an offloaded TCP super-segment would
-        # occupy one slot and share one loss draw. Queue single wire packets.
+        # netem counts queue entries, so an offloaded TCP batch would occupy one
+        # slot and share one loss draw. `split` does the same for UDP.
         ip link set "$2" gso_max_segs 1
         ip -n "$1" link set "$3" gso_max_segs 1
         ip addr add "$4/29" dev "$2"
@@ -144,6 +144,16 @@ def bottleneck(config, bits_per_second, seed):
             *slot(config["batch"]), "seed", seed]
 
 
+def split(link):
+    """Queue single wire packets, so each gets its own place and loss draw.
+
+    A UDP GSO buffer reaches the queue whole whatever the device allows, and tbf
+    splits what exceeds its burst. tbf alone is not enough: it reports a fully
+    lost TCP batch as a local drop, not as wire loss, so `setup` limits those.
+    """
+    link.tc("add", "root", "handle", "1:", "tbf", "rate", LINE_RATE, "burst", FRAME, "limit", LINE_LIMIT * FRAME)
+
+
 def impair(link, config, seed):
     """Install one direction's profile, refusing any field it cannot apply."""
     unknown = config.keys() - {"delay", "jitter", "jitter_model", "loss", "rate", "batch", "steps"}
@@ -157,9 +167,7 @@ def impair(link, config, seed):
         unknown |= step.keys() ^ {"at", "bits_per_second"}
     if unknown or ("jitter" in config) != (config.get("jitter_model") == "gaussian"):
         raise ValueError(f"unsupported impairment: {sorted(unknown) or 'jitter model'}")
-    # A UDP GSO buffer reaches the queue whole whatever the device allows. tbf
-    # splits what exceeds its burst, so each datagram gets its own loss draw.
-    link.tc("add", "root", "handle", "1:", "tbf", "rate", LINE_RATE, "burst", FRAME, "limit", LINE_LIMIT * FRAME)
+    split(link)
     # With any rate, netem never lets a jittered packet overtake the last one. It
     # also releases the sending socket, so a full queue cannot push back on it.
     link.tc("add", "parent", "1:1", "handle", "2:", "netem", *delay({"delay": "0ms", **config}),

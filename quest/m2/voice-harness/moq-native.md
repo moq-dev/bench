@@ -38,10 +38,6 @@ IP-rebind migration, and cold connect sweeps with runtime-observed
 
 - moq-dev/moq: native Rust bounded `lookahead` playout in `rs/moq-mux::sync`, `rs/moq-audio::playout`, and `rs/moq-watch` (planned in `quest/0.22.x/voice-ai-bench/native-lookahead.md` via [moq-dev/moq#12529](https://github.com/moq-dev/moq/pull/12529)). Check: pinned `moq` revision exposes `lookahead` on `moq_watch::Config` (and/or `moq play --lookahead`) and plays an 8 s audio burst delivered in 1.5 s without skipping.
 
-## Required
-
-- [Voice AI anti-tamper orchestrator, impairment profiles, and Linux netem harness](/quest/m2/voice-harness/orchestrator.md) - Voice AI adapter CLI contract, `profiles/voice-epoch-1/`, and anti-bypass runner
-
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue

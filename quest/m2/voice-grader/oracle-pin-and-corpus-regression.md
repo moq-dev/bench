@@ -16,8 +16,12 @@ Because `parakeet-tdt-0.6b-v2-int8` mishears `"Van"` as `"Fan"` on the raw
 hash-verified `caller-turn-02.wav` audio (even after exact pilot cancellation
 and neutral preprocessing), resolving Clean without dropping prompts, weakening
 the 100% entity floor, leaking references, or special-casing prompts requires
-an explicit maintainer decision backed by the blind calibration report from
-[`asr-calibration.md`](/quest/m2/voice-grader/asr-calibration.md).
+an explicit maintainer decision backed by the blind calibration report in
+[moq-dev/bench#45](https://github.com/moq-dev/bench/pull/45). It found that
+`v2-int8`, `v3-int8` and `v2-fp16` all hear `"Fan"` on raw, Clean and Opus
+48/64 kbps audio, and all hear `"Van"` only at Opus 32 kbps. `v3-int8` also
+loses the `"Paul's"` entity in `caller-turn-04` by writing `"Pauls"` at Opus 32
+and 64 kbps.
 
 Decided 2026-12-19 (afk, `/quest-afk`, unsure — recorded for `/quest-back`):
 
@@ -71,14 +75,9 @@ Implementation steps:
 
 ## Waiting
 
-- Maintainer: How should we resolve `caller-turn-02` (`"Van"` transcribed as `"Fan"` by `parakeet-tdt-0.6b-v2-int8` on raw hash-verified audio) once [`asr-calibration.md`](/quest/m2/voice-grader/asr-calibration.md) reports blind measurements for `v2-int8`, `v3-int8`, and `v2-fp16`?
-  - Adopt the verified blind `sherpa-onnx` Parakeet checkpoint (`parakeet-tdt-0.6b-v3-int8` at 465 MiB if accurate on all 4 prompts + neutral Opus + negative controls, else `parakeet-tdt-0.6b-v2-fp16` at 1069 MiB) in `grader/voice/model.py` and bump `SCHEMA_VERSION` (Recommended) - keeps all 4 pinned human prompts, stays in the approved offline Parakeet TDT 0.6B family with zero reference leakage, and versions the oracle SHA-256 in reports
-  - Keep `parakeet-tdt-0.6b-v2-int8` and replace `caller-turn-02` in a re-pinned pre-publication `voice-epoch-1` (or bumped) corpus bundle on `corpus.moq.dev` - fallback if calibration proves `v2-fp16` and `v3-int8` also mishear speaker 237's `"Van"` as `"Fan"`, swapping in another open `LibriTTS test-clean` proper-name + self-correction utterance verified at 0% WER / 100% entities
-  - Evaluate another non-hallucinating offline `sherpa-onnx` checkpoint (such as `canary-180m-flash` or `parakeet-unified`) if neither `v3-int8` nor `v2-fp16` resolves `"Van"` - keeps all 4 exact pinned audio files while broadening the offline oracle search beyond Parakeet TDT 0.6B
-
-## Required
-
-- [Neutral offline ASR calibration harness and blind checkpoint comparison](/quest/m2/voice-grader/asr-calibration.md) - supplies `grader/voice-calibrate` and the blind checkpoint comparison table needed to choose and verify the resolution
+- Maintainer: How should we resolve `caller-turn-02`, now that blind calibration ([moq-dev/bench#45](https://github.com/moq-dev/bench/pull/45)) shows `v2-int8`, `v3-int8` and `v2-fp16` all transcribe its `"Van"` as `"Fan"` on raw, Clean and Opus 48/64 kbps audio?
+  - Keep `parakeet-tdt-0.6b-v2-int8` and replace `caller-turn-02` in a re-pinned pre-publication `voice-epoch-1` (or bumped) corpus bundle on `corpus.moq.dev` (Recommended) - no Parakeet checkpoint resolves the name, and `v2-int8` passes every other prompt and codec rate at the lowest cost; swaps in another open `LibriTTS test-clean` proper-name + self-correction utterance verified at 0% WER / 100% entities
+  - Evaluate another non-hallucinating offline `sherpa-onnx` checkpoint (such as `canary-180m-flash` or `parakeet-unified`) - keeps all 4 exact pinned audio files while broadening the offline oracle search beyond Parakeet TDT 0.6B, with no evidence yet that one hears `"Van"`
 
 ## Related
 
