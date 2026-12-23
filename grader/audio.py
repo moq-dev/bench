@@ -34,8 +34,39 @@ def write_wav(path: Path, samples: np.ndarray):
         file.writeframes(samples.astype("<i2").tobytes())
 
 
+def similarity(reference, chunk):
+    """Correlate two spans, or return zero when the captured one is silent."""
+    norm = np.linalg.norm(chunk)
+    if norm < 32 * np.sqrt(len(chunk)):
+        return 0.0
+    return np.dot(reference, chunk) / (max(np.linalg.norm(reference), 1) * norm)
+
+
+def tail_shifts(reference, padded, tail, bases):
+    """Search within 100 ms of known shifts for each 10 ms step of a partial block."""
+    found = set()
+    for sample in range(tail, len(reference) - STEP + 1, STEP):
+        target = reference[sample : sample + STEP].astype(float)
+        for base in bases:
+            # Shifts index the capture, which starts BLOCK samples into padded.
+            first = max(sample + base, 0)
+            span = padded[first : sample + base + 2 * BLOCK + STEP]
+            if len(span) < STEP:
+                continue
+            energy = np.cumsum(np.r_[0, span**2])
+            norm = np.sqrt(np.maximum(energy[STEP:] - energy[:-STEP], 1))
+            scores = np.correlate(span, target) / (norm * max(np.linalg.norm(target), 1))
+            for _ in range(4):
+                peak = int(scores.argmax())
+                if scores[peak] < 0.5:
+                    break
+                scores[max(0, peak - STEP // 2) : peak + STEP // 2] = 0
+                found.add(first + peak - BLOCK - sample)
+    return found
+
+
 def locate(reference, captured, clock):
-    """Use correlation peaks to map 10 ms intervals in playback order."""
+    """Use correlation peaks to map complete 10 ms intervals in playback order."""
     # Zero padding lets a clipped first or last anchor establish timing.
     padded = np.pad(captured.astype(float), (BLOCK, BLOCK + (-len(captured) % 8)))
     signal = padded.reshape(-1, 8).mean(axis=1)
@@ -45,7 +76,13 @@ def locate(reference, captured, clock):
     energy = np.cumsum(np.r_[0, signal**2])
     norm = np.sqrt(np.maximum(energy[width:] - energy[:-width], 1))
     anchors = {}
-    for start in range(0, len(reference), BLOCK):
+    starts = list(range(0, len(reference) - BLOCK + 1, BLOCK))
+    # A partial final block borrows earlier audio to fill its own anchor.
+    tail = len(reference) // BLOCK * BLOCK
+    end = len(reference) // STEP * STEP
+    if starts and end > tail:
+        starts.append(end - BLOCK)
+    for start in starts:
         target = reference[start : start + BLOCK].astype(float)
         anchor = target.reshape(-1, 8).mean(axis=1)
         corr = np.fft.irfft(spectrum * np.fft.rfft(anchor[::-1], size), size)[
@@ -66,12 +103,18 @@ def locate(reference, captured, clock):
             peaks.append(best - BLOCK - start)
         if peaks:
             anchors[start] = peaks
+    if starts and end > tail:
+        # No later anchor covers a shift inside the partial block, so look for
+        # each step near the shifts of its own anchor and the last whole one.
+        bases = set(anchors.pop(end - BLOCK, ()))
+        bases.update(anchors[max(anchors)] if anchors else ())
+        anchors[tail] = bases | tail_shifts(reference, padded, tail, bases)
 
     # Expand each anchor locally. Opus can move adjacent 10 ms boundaries by a
     # few samples even when the transport clock is constant. A broad local
     # search lets the path choose those boundaries instead of dropping a window.
     shifts = {}
-    for sample in range(0, len(reference), STEP):
+    for sample in range(0, end, STEP):
         block = sample // BLOCK * BLOCK
         values = set()
         for anchor in (block - BLOCK, block, block + BLOCK):
@@ -82,7 +125,7 @@ def locate(reference, captured, clock):
     # Dynamic programming over end positions enforces playback order and the
     # full-window no-overlap invariant while maximizing accepted correlation.
     ends, paths = [0], [(0.0, None)]
-    for sample in range(0, len(reference), STEP):
+    for sample in range(0, end, STEP):
         ref = reference[sample : sample + STEP].astype(float)
         pending = []
         for shift in sorted(shifts[sample]):
@@ -92,10 +135,7 @@ def locate(reference, captured, clock):
             if clock[pos + STEP - 1] - clock[pos] >= 10:
                 continue
             chunk = captured[pos : pos + STEP].astype(float)
-            norm = np.linalg.norm(chunk)
-            if norm < 32 * np.sqrt(STEP):
-                continue
-            score = np.dot(ref, chunk) / (max(np.linalg.norm(ref), 1) * norm)
+            score = similarity(ref, chunk)
             if score < 0.5:
                 continue
             i = bisect_right(ends, pos) - 1
@@ -154,8 +194,8 @@ def measure(reference, captured, clock, temp: Path, warmup_s=0):
 
     The returned latencies cover the whole reference, including warmup.
     """
-    if len(reference) % BLOCK:
-        raise ValueError("reference must span whole 100 ms intervals")
+    if len(reference) < BLOCK or len(reference) % STEP:
+        raise ValueError("reference must span at least 100 ms in whole 10 ms intervals")
     first = warmup_s * RATE // STEP
     aligned_ref, aligned_cap = [], []
     latency = [None] * (len(reference) // STEP)

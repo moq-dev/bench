@@ -107,6 +107,8 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   contiguous playback, RMS of at least 32 and normalized PCM correlation
   of at least 0.5. The highest total correlation in non-overlapping playback
   order resolves repeats. Each match contributes latency and source coverage.
+  Voice references may end in a partial 100 ms block. Its 10 ms intervals also
+  search within 100 ms of the nearest known offsets and pass the same checks.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
   full-band SVR model. Fewer than 45 analysis windows (960 ms) yields null.
   Count quiet playback intervals (RMS below 32 PCM units) independently

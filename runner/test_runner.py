@@ -207,6 +207,12 @@ class Runner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "loopback"):
             self.verify(cell)
 
+    def test_ladder_evidence_is_required(self):
+        cell = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
+        self.manifest.update(adapter=cell.adapter, topology="sfu", versions={"chromium": "1.2.3", "livekit": "1.2.3"})
+        with self.assertRaisesRegex(ValueError, "missing simulcast"):
+            self.verify(cell)
+
     def test_target_handshake(self):
         source = self.root / "source"
         source.mkdir()
