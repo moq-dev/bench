@@ -70,7 +70,7 @@ stdenvNoCC.mkDerivation {
     cp ${moq-libav}/*.wasm* $out/
     cp $src/caller.mjs $out/
     ln -s ${playwright-driver} $out/node_modules/playwright-core
-    printf %s ${moq.rev} > $out/revision
+    printf %s ${moq.rev or "unpinned"} > $out/revision
     bun -e 'process.stdout.write(require("./node_modules/@moq/web-transport/package.json").version)' \
       > $out/web-transport.version
   '';

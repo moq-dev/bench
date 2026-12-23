@@ -17,7 +17,7 @@ from grader.voice.rir import convolve_rir
 from grader.voice.score import _clock
 from runner.test_voice import good_report, idle_sample
 from runner.voice import run
-from runner.voice.matrix import AEC, POLICY, VoiceCell
+from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
 ROWS = ("moq-js-direct", "moq-js-relay")
 SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
@@ -168,8 +168,8 @@ class Live(unittest.TestCase):
 
     def test_cold_connect_pays_the_handshake(self):
         def check(manifest, _, evidence):
-            # QUIC, HTTP/3 and WebTransport cost at least two 400 ms round trips.
-            self.assertGreaterEqual(manifest["connect_ms"], 800)
+            # The QUIC handshake and the WebTransport request each wait a round trip.
+            self.assertGreaterEqual(manifest["connect_ms"], 2 * scenario_policy("cold-connect-200")["rtt_ms"])
             # The caller was already talking. What outlived the budget by then is gone.
             first = next(i for i, value in enumerate(evidence["up"]) if value is not None)
             self.assertGreater(first * 10 + evidence["up"][first], manifest["connect_ms"])

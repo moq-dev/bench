@@ -51,5 +51,6 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - Chromium 156's network service crashes when an address goes away while a page opens
   WebTransport streams. It also happens without MoQ. The redial after the crash is
   part of the `nat-rebind` score.
-- Direct negotiates MoQ in SETUP, one round trip later than Relay, because
-  `@moq/web-transport`'s server cannot select a subprotocol.
+- Direct connects about two round trips later than Relay. At least part of that is
+  [`@moq/web-transport`](https://github.com/moq-dev/web-transport/issues/706), whose
+  server cannot select a subprotocol, so MoQ negotiates in SETUP.
