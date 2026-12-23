@@ -1,0 +1,37 @@
+# LiveKit SFU Voice AI
+
+The `webrtc-livekit-sfu` Voice row: a Chromium caller, a local `livekit-server` and a
+Chromium agent, both on `livekit-client` defaults. Run from the repository root on Linux.
+
+```sh
+nix develop --command bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile
+quest gate nix develop --command python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py
+quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter webrtc-livekit-sfu --profile aec
+```
+
+- **Media:** the SFU binds one UDP port on the agent's veth address, with ICE over TCP
+  off. Only the caller's leg crosses the impaired veth.
+- **Signaling:** a Unix socket in the control directory carries the caller's WebSocket,
+  so it neither crosses nor pads the impaired link.
+- **Options:** the SDK's 48 kbit/s Opus with RED, DTX, FEC and NACK stays on. The page only
+  removes the `stereo=1` that the SDK requests for mono tracks. The manifest reports the
+  features found in both descriptions.
+- **Max latency:** Chromium's `rtcAudioJitterBufferMaxPackets` bounds NetEq at the
+  scenario's budget. The manifest reads it back from every connection.
+- **Turn:** full duplex. The caller speaks once each side has received the other's
+  silent microphone. The agent replies as soon as it hears speech.
+- **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the
+  caller's address history.
+
+## Echo cancellation
+
+`aec` replaces the synthetic microphone with a private PulseAudio server whose speaker
+and microphone are pipes paced by [`device.py`](device.py):
+
+```text
+Chromium speaker -> tap (downlink.wav) -> room response + 80 ms -> + caller speech -> Chromium microphone
+```
+
+One clock drives both ends, so the acoustic delay is exact to the sample. Chromium opens
+the microphone with the SDK's default echo cancellation, gain control and noise
+suppression. The echo level follows the profile's ENR, using the grader's own calibration.

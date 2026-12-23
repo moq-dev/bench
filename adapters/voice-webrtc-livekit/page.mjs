@@ -1,0 +1,137 @@
+// The browser half of one endpoint. LiveKit's client keeps its default options.
+import { recording } from './audio.mjs';
+const { Room, RoomEvent, Track } = LivekitClient;
+const RATE = 48000;
+const STEP = 480;
+// The grader's speech floor in PCM units.
+const SPEECH_RMS = 32;
+
+// Observe the connections LiveKit creates. The namespace reaches no STUN server.
+const peers = [];
+globalThis.RTCPeerConnection = class extends RTCPeerConnection {
+	constructor(config) {
+		super({ ...config, iceServers: [] });
+		peers.push(this);
+	}
+	// The SDK requests stereo on its receive section even for mono tracks.
+	// It signals this same object, so both sides see the mono default.
+	setLocalDescription(description) {
+		if (description?.sdp) description.sdp = description.sdp.replace(/;stereo=1\b/g, '');
+		return super.setLocalDescription(description);
+	}
+};
+
+const blocks = [];
+const audible = Promise.withResolvers();
+const heard = Promise.withResolvers();
+const formats = new Set();
+let room;
+let restarts = 0;
+let speech;
+let spoken;
+
+// A live microphone: silence, except while speech plays. Each 10 ms block is
+// handed over once its last sample has been captured.
+async function microphone(track) {
+	const writer = track.writable.getWriter();
+	const start = performance.now();
+	for (let i = 0; ; i++) {
+		const at = start + i * 10;
+		const wait = at + 10 - performance.now();
+		if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+		const data = new Int16Array(STEP);
+		if (speech) {
+			speech.origin ??= at;
+			data.set(speech.pcm.subarray(speech.sent, (speech.sent += STEP)));
+		}
+		await writer.write(
+			new AudioData({ format: 's16', sampleRate: RATE, numberOfChannels: 1, numberOfFrames: STEP, timestamp: Math.round(at * 1000), data }),
+		);
+		if (!speech) continue;
+		if (speech.sent === STEP) speech.began.resolve({ origin: speech.origin, sent: performance.now() });
+		if (speech.sent >= speech.pcm.length) {
+			speech = undefined;
+			spoken.resolve();
+		}
+	}
+}
+
+async function listen(track) {
+	// Chromium decodes remote audio only while an element plays it.
+	track.attach();
+	const reader = new MediaStreamTrackProcessor({ track: track.mediaStreamTrack, maxBufferSize: 100 }).readable.getReader();
+	for (;;) {
+		const { value: frame, done } = await reader.read();
+		if (done) return;
+		const format = frame.sampleRate + '/' + frame.numberOfChannels;
+		formats.add(format);
+		if (format !== RATE + '/1') throw Error('unexpected decoded format ' + format);
+		const pcm = new Int16Array(frame.numberOfFrames);
+		frame.copyTo(pcm, { planeIndex: 0, format: 's16' });
+		blocks.push({ time: performance.now(), timestamp: frame.timestamp, pcm });
+		frame.close();
+		heard.resolve();
+		if (Math.sqrt(pcm.reduce((sum, v) => sum + v * v, 0) / pcm.length) >= SPEECH_RMS) audible.resolve();
+	}
+}
+
+const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
+
+globalThis.voice = {
+	async join({ url, token, packets, device }) {
+		room = new Room();
+		room.on(RoomEvent.TrackSubscribed, (track) => listen(track).catch(fail));
+		// A resume restarts ICE. Reconnecting means a full rejoin.
+		for (const event of [RoomEvent.SignalReconnecting, RoomEvent.Reconnecting]) room.on(event, () => restarts++);
+		room.on(RoomEvent.Disconnected, (reason) => fail('room disconnected: ' + reason));
+		const subscribed = new Promise((resolve) => room.once(RoomEvent.LocalTrackSubscribed, resolve));
+		const dialed = performance.now();
+		await room.connect(url, token, { rtcConfig: { rtcAudioJitterBufferMaxPackets: packets } });
+		if (device) {
+			await room.localParticipant.setMicrophoneEnabled(true);
+		} else {
+			const track = new MediaStreamTrackGenerator({ kind: 'audio' });
+			microphone(track).catch(fail);
+			await room.localParticipant.publishTrack(track, { source: Track.Source.Microphone });
+		}
+		const connected = performance.now() - dialed;
+		await subscribed;
+		return connected;
+	},
+	heard: () => heard.promise,
+	audible: () => audible.promise,
+	// Resolves once the first block is written.
+	async speak() {
+		const pcm = new Int16Array((await (await fetch('speech')).arrayBuffer()).slice(44));
+		spoken = Promise.withResolvers();
+		speech = { pcm, sent: 0, began: Promise.withResolvers() };
+		return speech.began.promise;
+	},
+	spoken: () => spoken.promise,
+	async route() {
+		const report = await peers.at(-1).getStats();
+		const transport = [...report.values()].find((s) => s.type === 'transport');
+		return report.get(report.get(transport?.selectedCandidatePairId)?.localCandidateId)?.address;
+	},
+	async observe() {
+		const reports = [];
+		for (const peer of peers) {
+			const encodings = peer.getSenders().filter((s) => s.track?.kind === 'audio').map((s) => s.getParameters().encodings[0]);
+			reports.push({
+				stats: [...(await peer.getStats()).values()],
+				packets: peer.getConfiguration().rtcAudioJitterBufferMaxPackets,
+				local: peer.currentLocalDescription?.sdp,
+				remote: peer.currentRemoteDescription?.sdp,
+				encodings,
+			});
+		}
+		const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+		return { reports, restarts, formats: [...formats], settings: publication.track.mediaStreamTrack.getSettings() };
+	},
+	async record(origin) {
+		const { audio, pcm } = recording(blocks, origin);
+		const response = await fetch('capture', { method: 'POST', body: pcm });
+		if (!response.ok) throw Error('capture upload failed');
+		return audio;
+	},
+};

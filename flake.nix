@@ -65,6 +65,11 @@
               unset QUEST_DEV_SHELL
             fi
           '';
+          LIBPULSE = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.libpulseaudio}/lib";
+          packages = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            (pkgs.callPackage ./adapters/voice-webrtc-livekit/server.nix { })
+            pkgs.pulseaudio
+          ];
           nativeBuildInputs = with pkgs; [
             bun
             go
