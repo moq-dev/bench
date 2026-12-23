@@ -43,4 +43,5 @@ The player can miss the opening of a reply that arrives within a round trip of
 its first packet, as [moq-dev/moq#13367](https://github.com/moq-dev/moq/issues/13367) tracks.
 
 The `aec` scenario is rejected because the driver simulates no room, so there is no
-echo for moq's canceller to remove.
+echo for moq's canceller to remove. [#56](https://github.com/moq-dev/bench/issues/56)
+tracks the matrix scheduling it for such rows.
