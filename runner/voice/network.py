@@ -29,10 +29,12 @@ def setup():
         mount -t tmpfs tmpfs /run/netns
         ip netns add agent
         ip link add veth-c type veth peer name veth-a netns agent
-        # netem counts queue entries, so an offloaded TCP super-segment would
-        # occupy one slot and share one loss draw. Queue single wire packets.
-        ip link set veth-c gso_max_segs 1
-        ip -n agent link set veth-a gso_max_segs 1
+        # netem counts queue entries, so an offloaded TCP or QUIC batch would
+        # occupy one slot and share one loss draw. tbf splits any entry above
+        # its burst, one Ethernet frame, at a rate far beyond every profile.
+        frame="root handle 1: tbf rate 10gbit burst 1514 latency 1s"
+        tc qdisc add dev veth-c $frame
+        tc -n agent qdisc add dev veth-a $frame
         ip addr add 10.231.0.1/29 dev veth-c
         ip -n agent addr add 10.231.0.2/29 dev veth-a
         ip link set lo up
@@ -68,7 +70,7 @@ def _duration(value):
 def qdisc(direction, config, rate=None, seed=None):
     interface = CALLER if direction == "up" else AGENT
     command = ["tc"] if direction == "up" else ["tc", "-n", "agent"]
-    command += ["qdisc", "replace", "dev", interface, "root", "netem", "delay", config["delay"]]
+    command += ["qdisc", "replace", "dev", interface, "parent", "1:1", "handle", "10:", "netem", "delay", config["delay"]]
     if config.get("jitter") is not None:
         command += [config["jitter"]]
         model = config.get("jitter_model", "normal")
@@ -112,9 +114,8 @@ def counters(direction):
     interface = CALLER if direction == "up" else AGENT
     namespace = [] if direction == "up" else ["-n", "agent"]
     link, = json.loads(subprocess.check_output(["ip", *namespace, "-j", "-s", "link", "show", "dev", interface]))
-    queue, = json.loads(subprocess.check_output(["tc", *namespace, "-j", "-s", "qdisc", "show", "dev", interface]))
-    if queue["kind"] != "netem":
-        raise ValueError("missing netem queue")
+    queues = json.loads(subprocess.check_output(["tc", *namespace, "-j", "-s", "qdisc", "show", "dev", interface]))
+    queue, = [item for item in queues if item["kind"] == "netem"]
     return {"tx_bytes": link["stats64"]["tx"]["bytes"], "qdisc": queue}
 
 
@@ -322,7 +323,8 @@ def run(executable, adapter, latency, source, work):
                                     "phase": phase,
                                     "at_s": float(step["at"].removesuffix("s")),
                                     "counter": count,
-                                    "timestamp_ms": row["timestamp_ms"],
+                                    # tc applied the change between these two stamps.
+                                    "requested_ms": row["timestamp_ms"],
                                     "rebind": bool(step.get("rebind", False)),
                                     "loss": step.get("loss", 0.0),
                                 }

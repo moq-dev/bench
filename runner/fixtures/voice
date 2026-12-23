@@ -70,8 +70,10 @@ def stream(host, target, tcp, seconds, rebind, events):
     emit(events, "utterance_started")
     sent = received = position = 0
     tick = time.monotonic()
+    heard = tick
     end = None if rebind else tick + seconds
-    while end is None or tick < end:
+    # A stalled host may restore the link late, so finish only on live traffic.
+    while end is None or tick < end or tick - heard > 0.5:
         if end is None:
             try:
                 rotated = connect(ROTATED, target, tcp)
@@ -90,6 +92,7 @@ def stream(host, target, tcp, seconds, rebind, events):
                     raise ValueError("corrupt echo")
                 position = (position + len(data)) % len(PAYLOAD)
                 received += len(data)
+                heard = time.monotonic()
         except OSError:
             # The old source address disappears just before its replacement binds.
             if end is not None:

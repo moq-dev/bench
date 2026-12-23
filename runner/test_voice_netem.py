@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from .test_voice import FIXTURE, Isolated, fixture_grade, good_report
 from .voice import run
-from .voice.matrix import VoiceCell
+from .voice.matrix import VoiceCell, scenario_policy
 
 
 class VoiceNetem(Isolated):
@@ -57,9 +57,9 @@ class VoiceNetem(Isolated):
             report["scenario"] = json.loads((work / "metadata.json").read_text())["scenario"]
             (destination / "report.json").write_text(json.dumps(report))
 
-        for name, profile, key in (("moq-native-direct", "blackout-500-early", "up_bytes"),
-                                   ("ws-opus", "blackout-500-early-tuned", "up_bytes"),
-                                   ("moq-native-direct", "tts-blackout-500", "down_bytes")):
+        for name, profile, key in (("moq-native-direct", "blackout-1500-early", "up_bytes"),
+                                   ("ws-opus", "blackout-1500-early-tuned", "up_bytes"),
+                                   ("moq-native-direct", "tts-blackout-2000", "down_bytes")):
             with self.subTest(name=name, profile=profile):
                 output = self.root / f"{name}-{profile}"
                 cell = VoiceCell(name, profile)
@@ -81,26 +81,41 @@ class VoiceNetem(Isolated):
                     window = [row[key] for row in rows if low <= row["timestamp_ms"] <= high]
                     return window[-1] - window[0]
 
-                start, stop = lost["timestamp_ms"], restored["timestamp_ms"]
-                self.assertGreaterEqual(stop - start, 500)
-                self.assertGreater(sent(0, start), 0)
-                # Packets queued before the blackout still serve their delay.
-                self.assertEqual(sent(start + 100, stop), 0)
+                start, stop = lost["timestamp_ms"], restored["requested_ms"]
+                self.assertGreaterEqual(stop - start, scenario_policy(profile)["blackout_ms"])
+                self.assertGreater(sent(0, lost["requested_ms"]), 0)
+                # Packets already queued still drain: a 500 ms queue plus 30 ms delay.
+                self.assertEqual(sent(start + 530, stop), 0)
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-    def test_tcp_queues_single_wire_packets(self):
+    def test_queue_entries_are_wire_packets(self):
         script = """
-import json, socket, subprocess, sys, threading
+import json, socket, subprocess, sys, threading, time
 from runner.voice import network
+tcp = sys.argv[1] == "tcp"
 network.setup()
-network.qdisc("up", {"delay": "10ms", "rate": {"bits_per_second": 20_000_000, "burst": 1500, "queue": "500ms"}})
-sink = subprocess.Popen([*network.IN_AGENT, sys.executable, "-c",
-    "import socket; s = socket.create_server(('10.231.0.2', 5000)); print(flush=True); c = s.accept()[0]\\nwhile c.recv(65536): pass"],
-    stdout=subprocess.PIPE)
+network.qdisc("up", {"delay": "50ms", "rate": {"bits_per_second": 20_000_000, "burst": 1500, "queue": "500ms"}})
+sink = subprocess.Popen([*network.IN_AGENT, sys.executable, "-c", '''
+import socket, sys
+sock = socket.socket(type=socket.SOCK_STREAM if sys.argv[1] == "tcp" else socket.SOCK_DGRAM)
+sock.bind(("10.231.0.2", 5000))
+if sys.argv[1] == "tcp":
+    sock.listen()
+print(flush=True)
+if sys.argv[1] == "tcp":
+    sock = sock.accept()[0]
+while sock.recv(65536):
+    pass
+''', sys.argv[1]], stdout=subprocess.PIPE)
 sink.stdout.readline()
-with socket.create_connection(("10.231.0.2", 5000)) as sock:
-    sender = threading.Thread(target=sock.sendall, args=(bytes(2_000_000),))
+with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
+    sock.connect(("10.231.0.2", 5000))
+    if tcp:
+        sender = threading.Thread(target=sock.sendall, args=(bytes(1_000_000),))
+    else:
+        sock.setsockopt(socket.IPPROTO_UDP, 103, 1200)  # UDP_SEGMENT, as QUIC stacks batch
+        sender = threading.Thread(target=lambda: [(sock.send(bytes(12_000)), time.sleep(0.01)) for _ in range(30)])
     sender.start()
     largest = 0
     while sender.is_alive():
@@ -108,10 +123,12 @@ with socket.create_connection(("10.231.0.2", 5000)) as sock:
         if queue["qlen"]:
             largest = max(largest, queue["backlog"] / queue["qlen"])
     sender.join()
-sink.wait()
+sink.kill()
 print(largest)
 """
-        output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
-                                          sys.executable, "-c", script], text=True)
-        # One queue entry is at most one Ethernet frame: 1500-byte MTU plus header.
-        self.assertTrue(0 < float(output) <= 1514, output)
+        for protocol in ("tcp", "udp"):
+            with self.subTest(protocol=protocol):
+                output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
+                                                  sys.executable, "-c", script, protocol], text=True)
+                # A 1500-byte MTU plus the Ethernet header.
+                self.assertTrue(0 < float(output) <= 1514, output)
