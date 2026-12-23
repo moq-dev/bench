@@ -15,6 +15,10 @@ including live simulcast RID evidence for `runner/simulcast.py`.
 - Emit `adapter.json` from Chromium `getStats()`, `RTCRtpSender.getParameters().encodings`, negotiated SDP, and LiveKit server stats/version (confirming `webrtc-udp`, H.264 + Opus, runtime `simulcast` RID observations for `runner/simulcast.py`, and selected netns `veth` ICE pair).
 - Verify uniform steady-state Clean baseline gate, startup metrics, and sender/receiver impaired runs (including `low-bw` top-down RID dormancy) pass two-netns `tc netem` anti-bypass checks (`impairment.report.json`).
 
+## Waiting
+
+- moq-dev/bench: [#65](https://github.com/moq-dev/bench/issues/65) stamps Chromium frames when they are presented. The adapter is complete, but about one Clean seed in three misses the ±30 ms lip-sync gate because video is stamped 20-30 ms early. Once #65 is fixed on `main`, merge it, rerun Clean and `low-bw` through `python3 -m runner`, then delete this quest
+
 ## Related
 
 - [moq-dev/bench#5](https://github.com/moq-dev/bench/issues/5) - parent WebRTC adapters issue

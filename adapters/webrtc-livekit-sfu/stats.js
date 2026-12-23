@@ -1,5 +1,6 @@
-// Report one role's end of the call from its live connection.
-globalThis.observe = function observe(mode, sending, connection, report) {
+// Report one role's end of the call from its live connection. The sender also
+// passes its stats from the end of the clip, since idle layers lose their size.
+globalThis.observe = function observe(mode, sending, connection, report, ended) {
   const rows = type => [...report.values()].filter(s => s.type === type)
   const streams = rows(sending ? 'outbound-rtp' : 'inbound-rtp')
   const media = kind => streams.filter(s => s.kind === kind)
@@ -42,7 +43,8 @@ globalThis.observe = function observe(mode, sending, connection, report) {
     ...negotiated(mid, connection.currentLocalDescription.sdp, connection.currentRemoteDescription.sdp),
     layers: layers.map(s => ({
       rid: s.rid, active: s.active, codec: mime(s), encoder: s.encoderImplementation,
-      frames_sent: s.framesSent, bytes_sent: s.bytesSent, frame_width: s.frameWidth, frame_height: s.frameHeight,
+      frames_sent: s.framesSent, bytes_sent: s.bytesSent,
+      frame_width: ended.get(s.id)?.frameWidth, frame_height: ended.get(s.id)?.frameHeight,
       quality_limitation_reason: s.qualityLimitationReason, quality_limitation_durations: s.qualityLimitationDurations
     }))
   }

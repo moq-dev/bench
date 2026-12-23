@@ -21,7 +21,7 @@ function fixture(sending, mode = sending ? 'sender' : 'receiver') {
   for (const id of sending ? ['f', 'q', 'h', 'mic'] : ['camera', 'mic']) {
     const kind = id === 'mic' ? 'audio' : 'video'
     report.set(id, {
-      type: sending ? 'outbound-rtp' : 'inbound-rtp', kind, rid: RIDS.includes(id) ? id : undefined,
+      id, type: sending ? 'outbound-rtp' : 'inbound-rtp', kind, rid: RIDS.includes(id) ? id : undefined,
       active: true, codecId: kind, transportId: 'transport', framesSent: 5, bytesSent: 100, bytesReceived: 30,
       encoderImplementation: 'enc', decoderImplementation: 'dec', remoteId: 'sr-' + id, frameHeight: 180,
       qualityLimitationReason: 'none', qualityLimitationDurations: { none: 1 }
@@ -35,7 +35,8 @@ function fixture(sending, mode = sending ? 'sender' : 'receiver') {
     currentLocalDescription: { sdp: idle + video('send', 'q;h;f') },
     currentRemoteDescription: { sdp: idle + video('recv', 'q;h;f') }
   }
-  return { report, connection, read: () => observe(mode, sending, connection, report) }
+  const ended = new Map([...report].map(([id, stats]) => [id, { ...stats }]))
+  return { report, connection, read: () => observe(mode, sending, connection, report, ended) }
 }
 
 test('only the role that offers media to the impaired leg counts its bytes', () => {
@@ -82,6 +83,12 @@ test('accept a selected pair whose latest check was lost', () => {
   const { report, read } = fixture(true)
   report.get('pair').state = 'in-progress'
   assert.equal(read().ice_pair.remote, '10.231.0.2:7882')
+})
+
+test('keep the size a layer had before it went idle', () => {
+  const { report, read } = fixture(true)
+  for (const rid of RIDS) delete report.get(rid).frameHeight
+  assert.deepEqual(read().simulcast.layers.map(l => l.frame_height), [180, 180, 180])
 })
 
 test('reject incomplete or inconsistent observations', () => {

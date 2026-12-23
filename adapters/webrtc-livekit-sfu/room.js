@@ -28,15 +28,15 @@ async function benchmark({ mode, sending, url, token, offset }) {
     })
   }
   const connect = () => room.connect(url, token, { autoSubscribe: !sending, rtcConfig: { iceServers: [] } })
-  const { manifest, times } = await (sending ? send(room, connect, offset) : receive(room, connect, offset))
+  const { registered, times, ended } = await (sending ? send(room, connect, offset, connections) : receive(room, connect, offset))
 
   if (connections.length !== 1) throw Error('expected one peer connection, got ' + connections.length)
   // Chromium names codec implementations only during active device capture.
   // Open an unpublished fake microphone after playout to read them.
   const device = await navigator.mediaDevices.getUserMedia({ audio: true })
-  const observed = observe(mode, sending, connections[0], await connections[0].getStats())
+  const observed = observe(mode, sending, connections[0], await connections[0].getStats(), ended)
   device.getTracks().forEach(track => track.stop())
-  if (manifest) observed.simulcast = { ...observed.simulcast, ...manifest }
+  if (registered) observed.simulcast = { ...observed.simulcast, ...registered }
   if (sending) await announce('observed', {})
   else await wait('observed')
   closing = true
@@ -44,7 +44,7 @@ async function benchmark({ mode, sending, url, token, offset }) {
   return { manifest: observed, times }
 }
 
-async function send(room, connect, offset) {
+async function send(room, connect, offset, connections) {
   const { VideoPresets, Track } = LivekitClient
   const { source } = await import(location.href + '/media.mjs')
   const input = await source()
@@ -64,9 +64,10 @@ async function send(room, connect, offset) {
   await wait('joined')
   await announce('origin', { origin_ms: await input.play() + offset })
   await input.finished
+  const ended = await connections[0].getStats()
   await announce('ended', {})
   await wait('drained')
-  return { manifest: await registered() }
+  return { registered: await askServer(), ended }
 }
 
 async function receive(room, connect, offset) {
@@ -85,17 +86,16 @@ async function receive(room, connect, offset) {
   if (!output) throw Error('missing LiveKit subscription')
   const { video, audio } = await (await output).stop(origin_ms - offset)
   const shift = entry => ({ ...entry, capture_ms: entry.capture_ms + offset })
-  const manifest = await registered()
+  const registered = await askServer()
   await announce('drained', {})
-  return { manifest, times: { origin_ms, video: video.map(shift), audio: audio.map(shift) } }
+  return { registered, times: { origin_ms, video: video.map(shift), audio: audio.map(shift) } }
 }
 
 // Only the role beside the SFU can ask it for the publisher's simulcast layers.
-async function registered() {
+async function askServer() {
   const tracks = await published()
   if (!tracks) return
   const video = tracks.filter(track => track.type === 'VIDEO')
   if (video.length !== 1) throw Error('expected one published video track, got ' + video.length)
-  console.log('SFU track ' + JSON.stringify(video[0]))
   return { sfu_rids: video[0].layers.map(({ rid }) => rid) }
 }
