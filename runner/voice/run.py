@@ -108,7 +108,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
             row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
             policy = scenario_policy(cell.profile)
             direction = policy["direction"]
-            latency = latency_budget(cell.adapter, policy, max_latency_ms)
+            latency = latency_budget(policy, max_latency_ms)
             for seed in VOICE_SEEDS:
                 work = stage / "captures" / cell.path / str(seed)
                 work.mkdir(parents=True)
