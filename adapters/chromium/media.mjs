@@ -9,21 +9,36 @@ function worker(job, streams) {
 	thread.onerror = (event) => failure(Error(event.message));
 	thread.onmessage = ({ data }) => {
 		if (data === 'ready') {
-			failure = (error) => {
-				started.reject(error);
-				finished.reject(error);
-			};
+			failure = finished.reject;
 			ready.resolve();
-		} else if ('origin' in data) {
-			started.resolve(data.origin);
 		} else if (data.error) {
 			failure(Error(data.error));
+		} else if ('origin' in data) {
+			started.resolve(data.origin);
 		} else {
 			finished.resolve(data);
 		}
 	};
 	thread.postMessage({ job, ...streams }, Object.values(streams));
 	return { thread, ready: ready.promise, started: started.promise, finished: finished.promise };
+}
+
+// Measure the milliseconds to add to this browser's performance clock, workers
+// included, to read the host's CLOCK_MONOTONIC. Both tick together.
+export async function monotonic() {
+	const now = () => performance.timeOrigin + performance.now();
+	let best;
+	for (let i = 0; i < 30; ++i) {
+		const before = now();
+		const response = await fetch('clock', { cache: 'no-store' });
+		if (!response.ok) throw Error('clock: ' + response.status);
+		const host = Number(await response.text());
+		const rtt = now() - before;
+		// The tightest round trip bounds the error best.
+		if (!best || rtt < best.rtt) best = { rtt, offset: host - before - rtt / 2 };
+	}
+	if (!(best.rtt <= 10)) throw Error('cannot place the page on the host clock: ' + best.rtt + ' ms');
+	return best.offset;
 }
 
 // Prepare the stamped clip before negotiating media. Call play once connected.
@@ -34,12 +49,12 @@ export async function source() {
 	await input.ready;
 	return {
 		stream: new MediaStream([video, audio]),
-		// Resolves with the origin as frame zero starts, long before `finished`.
-		play() {
+		// Resolves as frame zero starts. Await finished for the whole clip.
+		async play() {
 			input.thread.postMessage({ command: 'play' });
-			return input.started;
+			const origin = await Promise.race([input.started, input.finished]);
+			return { origin, finished: input.finished };
 		},
-		finished: input.finished,
 	};
 }
 
@@ -62,10 +77,14 @@ export async function capture(stream) {
 	const output = worker('receive', tracks);
 	await output.ready;
 	return {
-		async stop(origin_ms) {
+		// The origin and every returned time are CLOCK_MONOTONIC. The offset
+		// from monotonic() converts them for this browser.
+		async stop(origin_ms, offset) {
 			playout.pause();
-			output.thread.postMessage({ command: 'stop', origin: origin_ms });
-			return { origin_ms, ...(await output.finished) };
+			output.thread.postMessage({ command: 'stop', origin: origin_ms - offset });
+			const { video, audio } = await output.finished;
+			const host = (entry) => ({ ...entry, capture_ms: entry.capture_ms + offset });
+			return { origin_ms, video: video.map(host), audio: audio.map(host) };
 		},
 	};
 }

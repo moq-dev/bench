@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const args = JSON.parse(readFileSync(0))
-const root = '/' + randomUUID()
+const root = '/' + randomUUID() + '/'
 const monotonic = () => Number(process.hrtime.bigint()) / 1e6
 
 function write(path, value) {
@@ -31,9 +31,10 @@ const server = createServer(async (req, res) => {
       res.setHeader('Content-Type', 'text/html')
       return res.end('<!doctype html>')
     }
-    const path = req.url.slice(root.length + 1)
-    if (req.url.startsWith(root + '/')) {
+    if (req.url.startsWith(root)) {
+      const path = req.url.slice(root.length)
       if (req.method === 'GET') {
+        if (path === 'clock') return res.end(String(monotonic()))
         if (['media.mjs', 'worker.mjs', 'audio.mjs'].includes(path)) {
           res.setHeader('Content-Type', 'text/javascript')
           return await pipeline(createReadStream(import.meta.dirname + '/../chromium/' + path), res)
@@ -98,16 +99,6 @@ try {
   for (const path of ['node_modules/livekit-client/dist/livekit-client.umd.js', 'stats.js', 'room.js'])
     await page.addScriptTag({ path: import.meta.dirname + '/' + path })
 
-  // Workers share the page's process and clock. Keep the tightest reading.
-  let clock
-  for (let i = 0; i < 30; i++) {
-    const before = monotonic()
-    const now = await page.evaluate(() => performance.timeOrigin + performance.now())
-    const rtt = monotonic() - before
-    if (!clock || rtt < clock.rtt) clock = { rtt, offset: before + rtt / 2 - now }
-  }
-  if (clock.rtt > 10) throw Error(`cannot place the page on the host clock: ${clock.rtt} ms round trip`)
-
   await page.exposeFunction('announce', announce)
   await page.exposeFunction('wait', wait)
   await page.exposeFunction('published', async () => {
@@ -122,12 +113,10 @@ try {
   })
   const sending = args.input_video !== undefined
   const options = {
-    mode: args.mode, sending, url: args.signal, offset: clock.offset,
-    token: tokens[sending ? 'sender' : 'receiver'],
+    mode: args.mode, sending, url: args.signal, token: tokens[sending ? 'sender' : 'receiver'],
   }
   const { manifest, times } = await Promise.race([failed, page.evaluate(options => benchmark(options), options)])
   manifest.versions = { chromium: browser.version(), ...args.session?.versions }
-  manifest.clock_error_ms = { [args.role]: clock.rtt / 2 }
   write(args.manifest_out, manifest)
   if (!sending) write(args.timestamps_out, times)
   // The SFU must outlive the client on the impaired link.

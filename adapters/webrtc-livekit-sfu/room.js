@@ -2,7 +2,7 @@
 // on cellular-deep have run 5.2 s late.
 const TAIL_MS = 6000
 
-async function benchmark({ mode, sending, url, token, offset }) {
+async function benchmark({ mode, sending, url, token }) {
   const { Room, RoomEvent, setLogLevel } = LivekitClient
   setLogLevel('warn')
   // The SDK keeps its connection private. Hold on to it for getStats() and the SDP.
@@ -27,8 +27,10 @@ async function benchmark({ mode, sending, url, token, offset }) {
       if (!closing) Promise.reject(Error('LiveKit ' + event))
     })
   }
+  const media = await import(location.href + 'media.mjs')
+  const offset = await media.monotonic()
   const connect = () => room.connect(url, token, { autoSubscribe: !sending, rtcConfig: { iceServers: [] } })
-  const { registered, times, ended } = await (sending ? send(room, connect, offset, connections) : receive(room, connect, offset))
+  const { registered, times, ended } = await (sending ? send(media, room, connect, offset, connections) : receive(media, room, connect, offset))
 
   if (connections.length !== 1) throw Error('expected one peer connection, got ' + connections.length)
   // Chromium names codec implementations only during active device capture.
@@ -44,9 +46,8 @@ async function benchmark({ mode, sending, url, token, offset }) {
   return { manifest: observed, times }
 }
 
-async function send(room, connect, offset, connections) {
+async function send({ source }, room, connect, offset, connections) {
   const { VideoPresets, Track } = LivekitClient
-  const { source } = await import(location.href + '/media.mjs')
   const input = await source()
   await connect()
   await Promise.all([
@@ -62,16 +63,16 @@ async function send(room, connect, offset, connections) {
   // LiveKit announces video to subscribers only after receiving publisher RTP,
   // so wait for the receiver to join but not for its subscriptions.
   await wait('joined')
-  await announce('origin', { origin_ms: await input.play() + offset })
-  await input.finished
+  const { origin, finished } = await input.play()
+  await announce('origin', { origin_ms: origin + offset })
+  await finished
   const ended = await connections[0].getStats()
   await announce('ended', {})
   await wait('drained')
   return { registered: await askServer(), ended }
 }
 
-async function receive(room, connect, offset) {
-  const { capture } = await import(location.href + '/media.mjs')
+async function receive({ capture }, room, connect, offset) {
   const tracks = new MediaStream()
   let output
   room.on(LivekitClient.RoomEvent.TrackSubscribed, track => {
@@ -84,11 +85,10 @@ async function receive(room, connect, offset) {
   await wait('ended')
   await new Promise(resolve => setTimeout(resolve, TAIL_MS))
   if (!output) throw Error('missing LiveKit subscription')
-  const { video, audio } = await (await output).stop(origin_ms - offset)
-  const shift = entry => ({ ...entry, capture_ms: entry.capture_ms + offset })
+  const times = await (await output).stop(origin_ms, offset)
   const registered = await askServer()
   await announce('drained', {})
-  return { registered, times: { origin_ms, video: video.map(shift), audio: audio.map(shift) } }
+  return { registered, times }
 }
 
 // Only the role beside the SFU can ask it for the publisher's simulcast layers.
