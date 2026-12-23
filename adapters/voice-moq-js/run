@@ -138,7 +138,8 @@ def agent(args, policy, work):
             endpoint.wait()
     finally:
         if relay:
-            relay.terminate()
+            # Every observation is in, and a graceful stop waits 10 s for the agent's dead session.
+            relay.kill()
             relay.wait()
             drain.join()
     observed = json.loads(result.read_text())
