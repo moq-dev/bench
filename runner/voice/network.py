@@ -29,6 +29,16 @@ def setup():
         mount -t tmpfs tmpfs /run/netns
         ip netns add agent
         ip link add veth-c type veth peer name veth-a netns agent
+        # netem counts queue entries, so an offloaded batch would occupy one
+        # slot and share one loss draw. TCP honors gso_max_segs. UDP_SEGMENT
+        # ignores it, so tbf splits any entry above its burst, one Ethernet
+        # frame, at a rate far beyond every profile. tbf alone is not enough: it
+        # reports a fully lost TCP batch as a local drop, not as wire loss.
+        ip link set veth-c gso_max_segs 1
+        ip -n agent link set veth-a gso_max_segs 1
+        frame="root handle 1: tbf rate 10gbit burst 1514 latency 1s"
+        tc qdisc add dev veth-c $frame
+        tc -n agent qdisc add dev veth-a $frame
         ip addr add 10.231.0.1/29 dev veth-c
         ip -n agent addr add 10.231.0.2/29 dev veth-a
         ip link set lo up
@@ -64,7 +74,7 @@ def _duration(value):
 def qdisc(direction, config, rate=None, seed=None):
     interface = CALLER if direction == "up" else AGENT
     command = ["tc"] if direction == "up" else ["tc", "-n", "agent"]
-    command += ["qdisc", "replace", "dev", interface, "root", "netem", "delay", config["delay"]]
+    command += ["qdisc", "replace", "dev", interface, "parent", "1:1", "handle", "10:", "netem", "delay", config["delay"]]
     if config.get("jitter") is not None:
         command += [config["jitter"]]
         model = config.get("jitter_model", "normal")
@@ -108,9 +118,8 @@ def counters(direction):
     interface = CALLER if direction == "up" else AGENT
     namespace = [] if direction == "up" else ["-n", "agent"]
     link, = json.loads(subprocess.check_output(["ip", *namespace, "-j", "-s", "link", "show", "dev", interface]))
-    queue, = json.loads(subprocess.check_output(["tc", *namespace, "-j", "-s", "qdisc", "show", "dev", interface]))
-    if queue["kind"] != "netem":
-        raise ValueError("missing netem queue")
+    queues = json.loads(subprocess.check_output(["tc", *namespace, "-j", "-s", "qdisc", "show", "dev", interface]))
+    queue, = [item for item in queues if item["kind"] == "netem"]
     return {"tx_bytes": link["stats64"]["tx"]["bytes"], "qdisc": queue}
 
 
@@ -121,7 +130,53 @@ def wire():
             "down_bytes": int((stats / "rx_bytes").read_text())}
 
 
-def _anchor_time(work, anchor_name):
+class WireSeries(threading.Thread):
+    """Record cumulative media-interface counters every 10 ms.
+
+    A dedicated thread on absolute deadlines keeps the cadence while the
+    supervisor forks tc and ip.
+    """
+
+    PERIOD_S = 0.01
+
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.row = wire()
+        self.error = None
+        self._path = path
+        self._done = threading.Event()
+
+    def run(self):
+        try:
+            with self._path.open("x") as stream:
+                print(json.dumps(self.row), file=stream)
+                deadline = time.monotonic()
+                while not self._done.is_set():
+                    # Skip missed ticks instead of bunching late samples.
+                    deadline = max(deadline + self.PERIOD_S, time.monotonic())
+                    self._done.wait(deadline - time.monotonic())
+                    row = wire()
+                    if row["timestamp_ms"] <= self.row["timestamp_ms"] or any(row[key] < self.row[key] for key in row):
+                        raise ValueError("wire counters regressed")
+                    print(json.dumps(row), file=stream)
+                    self.row = row
+        except Exception as error:
+            self.error = error
+
+    def check(self):
+        if self.error is not None:
+            raise self.error
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self._done.set()
+        self.join()
+
+
+def _anchor_time(work, anchor_name, started):
     """Use an endpoint's media event as the impairment clock origin.
 
     Adapters must report an explicit monotonic timestamp for anchored profiles.
@@ -148,8 +203,10 @@ def _anchor_time(work, anchor_name):
             if event.get("event") not in event_names:
                 continue
             stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-            if type(stamp) in (int, float):
-                return float(stamp) / 1000
+            if type(stamp) not in (int, float) or not started <= stamp / 1000 <= time.monotonic():
+                # Another clock would silently move the impairment off its target.
+                raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
+            return stamp / 1000
     return None
 
 
@@ -185,8 +242,7 @@ def run(executable, adapter, latency, source, work):
     policy = scenario_policy(scenario)
     direction = policy["direction"]
     anchor_name = policy.get("anchor")
-    profile_steps = profile[direction].get("steps", [])
-    steps = profile_steps
+    steps = profile[direction].get("steps", [])
     control = work / "control"
     control.mkdir()
     args = [executable, "--adapter", adapter, "--scenario", scenario, "--max-latency-ms", latency,
@@ -221,8 +277,7 @@ def run(executable, adapter, latency, source, work):
             raise ValueError(f"agent failed to bind: {target}")
         # Keep draining after the ready line so verbose adapters cannot block
         # on the supervisor's stdout pipe.
-        drain = threading.Thread(target=agent.stdout.read, daemon=True)
-        drain.start()
+        threading.Thread(target=agent.stdout.read, daemon=True).start()
         with route(target, profile) as endpoint:
             phase = 0
             rebinds = 0
@@ -233,22 +288,16 @@ def run(executable, adapter, latency, source, work):
             started = time.monotonic()
             max_step = max((float(step["at"].removesuffix("s")) for step in steps), default=0.0)
             deadline = started + max(20.0, max_step + 40.0)
-            with (work / "wire_bytes_series.jsonl").open("x") as stream:
-                previous = wire()
-                initial = previous[f"{direction}_bytes"]
-                last_phase_bytes = initial
-                print(json.dumps(previous), file=stream)
+            with WireSeries(work / "wire_bytes_series.jsonl") as series:
+                initial = last_phase_bytes = series.row[f"{direction}_bytes"]
                 with process(command("caller", "10.231.0.1", endpoint)) as caller:
                     while True:
                         if time.monotonic() >= deadline:
                             raise TimeoutError("Voice capture exceeded its profile deadline")
                         check_exit(agent)
                         check_exit(caller)
+                        series.check()
                         row = wire()
-                        if row["timestamp_ms"] <= previous["timestamp_ms"] or any(row[key] < previous[key] for key in row):
-                            raise ValueError("wire counters regressed")
-                        print(json.dumps(row), file=stream)
-                        previous = row
                         if caller.returncode == 0:
                             if phase < len(steps):
                                 break
@@ -258,7 +307,7 @@ def run(executable, adapter, latency, source, work):
                             if time.monotonic() >= drain_deadline:
                                 raise TimeoutError("Voice agent did not drain after caller exit")
                         if anchor is None:
-                            anchor = _anchor_time(work, anchor_name)
+                            anchor = _anchor_time(work, anchor_name, started)
                             if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
                                 anchor = time.monotonic()
                         if phase < len(steps):
@@ -278,7 +327,8 @@ def run(executable, adapter, latency, source, work):
                                     "phase": phase,
                                     "at_s": float(step["at"].removesuffix("s")),
                                     "counter": count,
-                                    "timestamp_ms": row["timestamp_ms"],
+                                    # tc applied the change between these two stamps.
+                                    "requested_ms": time.monotonic_ns() / 1e6,
                                     "rebind": bool(step.get("rebind", False)),
                                     "loss": step.get("loss", 0.0),
                                 }
@@ -295,6 +345,8 @@ def run(executable, adapter, latency, source, work):
                                 phase += 1
                         time.sleep(0.01)
                 check_exit(agent)
+            series.check()
+            row = series.row
             if anchor_name and anchor is None:
                 raise ValueError(f"missing required Voice {anchor_name} event")
             if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
@@ -316,18 +368,14 @@ def run(executable, adapter, latency, source, work):
         if not peers or peers[0] != "10.231.0.1" or "10.231.0.3" not in peers[1:]:
             raise ValueError("agent did not observe caller source-IP migration")
         rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
-    report = {"backend": "linux-netem", "seed": profile["seed"], "profile": scenario,
+    report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
+              "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": endpoint,
               "anchor": anchor_name, "phase_evidence": phase_evidence,
-              "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw}
+              "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,
+              "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
-        if anchor is None:
-            raise ValueError("rebind transition has no utterance anchor")
         report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
-    report.update(verify=True, exit_code=0, target=target, endpoint=endpoint,
-                  phase_evidence=phase_evidence,
-                  veth={key: row[key] for key in ("up_bytes", "down_bytes")})
-    report["rebinds"] = rebinds
     (work / "backend.json").write_text(json.dumps(report))
 
 

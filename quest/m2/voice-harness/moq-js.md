@@ -39,10 +39,6 @@ AEC measurement, emitting runtime-observed `adapter.json`.
 
 - linux - `runner/voice/` routes UDP verification through the orchestrator's two-netns media-only `veth` harness
 
-## Required
-
-- [Voice AI anti-tamper orchestrator, impairment profiles, and Linux netem harness](/quest/m2/voice-harness/orchestrator.md) - Voice AI adapter CLI contract, `profiles/voice-epoch-1/`, and anti-bypass runner
-
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue

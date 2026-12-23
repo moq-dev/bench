@@ -243,8 +243,24 @@ For downlink TTS profiles, the agent must write a monotonic `first_audio` event
 when the first reply audio is observed. The loss phase is applied on the agent
 veth from that event so the TTS transition is anchored to observed audio timing
 instead of process launch.
-# Voice netem host requirement
+Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
+`monotonic_ms` read from the host's `CLOCK_MONOTONIC`, written once the event has
+happened. The runner voids a capture whose stamp falls outside it, so convert
+browser `performance.now()` readings before writing them.
 
-Voice runs use the `tc netem seed` option. The runner checks that both the
-Linux kernel and iproute2 are version 6.7 or newer and fails with a clear error
-before capture when either requirement is unavailable.
+Every adapter runs a scenario at the same `max_latency` budget. Blackout placements
+run at the 750 ms default, and their `-tuned` twins repeat the identical impairment
+at 1500 ms. The `pareto-*` scenarios sweep the full 150 to 3000 ms grid mid-utterance.
+
+Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
+
+```sh
+quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-1/new-run
+```
+
+netem counts queue entries, and segmentation offload would let one entry carry a
+whole TCP or QUIC batch. `gso_max_segs 1` stops TCP batches at the sender, and a
+`tbf` parent on both veth ends splits `UDP_SEGMENT` batches, so no entry exceeds
+one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs also use the
+`tc netem seed` option, so the runner fails before capture unless the Linux
+kernel and iproute2 are both version 6.7 or newer.
