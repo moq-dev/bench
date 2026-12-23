@@ -1,0 +1,45 @@
+# Voice AI over native MoQ
+
+One Rust executable serves both rows of the [Voice runner](../../runner/README.md#voice-ai-epoch-1-harness).
+
+| Row | Path |
+| --- | --- |
+| `moq-native-direct` | The caller dials the agent's own QUIC listener |
+| `moq-native-relay` | The caller dials the flake's `moq-relay`, spawned beside the agent |
+
+Run from the repository root. The namespaces have no network, so the first
+command also fetches crates and warms the build cache.
+
+```sh
+quest gate nix develop --command cargo test --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml
+quest gate nix develop --command python3 -m unittest discover -v -s adapters/voice-moq-native
+quest gate nix develop --command python3 -m runner.voice .tmp/smoke --adapter moq-native-direct --profile nat-rebind
+```
+
+## Session
+
+This is a thin WAV driver around moq's shipped crates, because `moq play` has no
+`--lookahead`. It adds no pacing, rate control or frame dropping. `Cargo.toml`
+and the flake pin the same moq commit, and a test holds them together.
+
+- **Codec.** Both ways send moq's default Opus at 48 kHz mono and 32 kbps.
+- **Latency budget.** The agent hears the uplink through
+  `moq_audio::decode::Consumer` with `delay.max` set to `max_latency_ms`. Speech
+  later than that is skipped. The caller's manifest reports the budget the agent
+  resolved, sent back on a `session.json` track.
+- **Uplink.** Frames leave as the microphone completes them. A call is already
+  connected when speech starts, except in `cold-connect-*`, where the caller
+  is already talking.
+- **Downlink.** Once the caller's turn ends, the agent publishes the reply over
+  1.5 s, as a fast synthesizer would. The caller plays it through
+  `moq_watch::Player` with 30 s of `lookahead`.
+- **Address change.** The caller redials when its interface's address changes and
+  keeps the old connection until the new one is up. Both carry the same
+  broadcasts, so speech resumes where it stopped.
+- **Relay.** The last hop to the agent stays on the agent's veth address and
+  never crosses netem. `peer_history` comes from the relay's session list.
+
+The player can miss the opening of a reply that arrives within a round trip of
+its first packet, as [moq-dev/moq#13367](https://github.com/moq-dev/moq/issues/13367) tracks.
+
+The `aec` scenario is rejected because neither row has a room to cancel.
