@@ -39,3 +39,52 @@ test('a delayed first read cannot hide a lost block or overlap the next segment'
 		{ sample: 480, capture_ms: 135 },
 	]);
 });
+
+test('the receiver logs the native size of every frame', async () => {
+	const messages = [];
+	const uploads = [];
+	const waiting = {};
+	globalThis.self = globalThis;
+	globalThis.postMessage = (value) => {
+		messages.push(value);
+		waiting[value === 'ready' ? 'ready' : 'result']?.();
+	};
+	globalThis.close = () => {};
+	const fetch = globalThis.fetch;
+	globalThis.fetch = async (path, { body }) => {
+		if (path === 'frame') uploads.push([...new Uint16Array(await body.slice(0, 4).arrayBuffer())]);
+		return { ok: true };
+	};
+	try {
+		await import('./worker.mjs');
+		const sizes = [[320, 180], [640, 360], [1280, 720]];
+		const video = new ReadableStream({
+			start(controller) {
+				for (const [width, height] of sizes) {
+					controller.enqueue({
+						visibleRect: { width, height },
+						format: 'I420',
+						allocationSize: () => (width * height * 3) / 2,
+						copyTo: async () => {},
+						close() {},
+					});
+				}
+			},
+		});
+		const ready = new Promise((resolve) => (waiting.ready = resolve));
+		const result = new Promise((resolve) => (waiting.result = resolve));
+		self.onmessage({ data: { job: 'receive', video, audio: new ReadableStream() } });
+		await ready;
+		while (uploads.length < sizes.length) await new Promise(setImmediate);
+		self.onmessage({ data: { command: 'stop', origin: 0 } });
+		await result;
+		const { video: shown, audio, error } = messages.at(-1);
+		assert.equal(error, undefined);
+		assert.deepEqual(audio, []);
+		assert.deepEqual(shown.map(({ width, height }) => [width, height]), sizes);
+		assert.deepEqual(uploads, sizes);
+		assert.ok(shown.every(({ capture_ms }, i) => !i || capture_ms > shown[i - 1].capture_ms));
+	} finally {
+		globalThis.fetch = fetch;
+	}
+});

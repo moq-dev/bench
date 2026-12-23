@@ -1,3 +1,6 @@
+# Unscored lead-in before every scenario, three times the 10 s fixture. Stock Chromium
+# P2P takes 24.25 s to ramp to 720p. Adapters never see this value.
+warmup_s = 30
 min_idle_pct = 5
 max_silence_pct = 2
 
@@ -9,14 +12,14 @@ max_silence_pct = 2
 "audio.audio_coverage_pct" = 98
 "av_sync.within_45ms_pct" = 80
 
-# One full fixture for stationary paths. Dynamic paths include recovery.
+# Scored seconds after the warmup. One full fixture for stationary paths. Dynamic paths include recovery.
 [duration_s]
 clean = 10
 cellular-step = 30
 cellular-bursty = 30
 cellular-deep = 30
-av-bloat = 55
-av-staircase = 85
+av-bloat = 35
+av-staircase = 65
 3g = 10
 lossy-wifi = 10
 low-bw = 10

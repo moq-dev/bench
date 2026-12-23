@@ -3,12 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
-	"strings"
 	"time"
 
-	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
 	"github.com/pion/interceptor/pkg/gcc"
@@ -26,8 +23,6 @@ var audioCodec = webrtc.RTPCodecParameters{
 
 type peer struct {
 	*webrtc.PeerConnection
-	mux       ice.UDPMux
-	addr      netip.AddrPort
 	bwe       cc.BandwidthEstimator
 	connected chan struct{}
 }
@@ -63,21 +58,11 @@ func newPeer(send bool) (*peer, error) {
 	if err := webrtc.RegisterDefaultInterceptors(m, reg); err != nil {
 		return nil, err
 	}
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return nil, err
-	}
-	p.addr = conn.LocalAddr().(*net.UDPAddr).AddrPort()
-	p.mux = ice.NewUDPMuxDefault(ice.UDPMuxParams{UDPConn: conn})
 	var settings webrtc.SettingEngine
-	settings.SetIncludeLoopbackCandidate(true)
-	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	settings.SetICEUDPMux(p.mux)
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(reg), webrtc.WithSettingEngine(settings))
-	p.PeerConnection, err = api.NewPeerConnection(webrtc.Configuration{})
-	if err != nil {
-		p.mux.Close()
+	var err error
+	if p.PeerConnection, err = api.NewPeerConnection(webrtc.Configuration{}); err != nil {
 		return nil, err
 	}
 	p.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
@@ -91,60 +76,61 @@ func newPeer(send bool) (*peer, error) {
 	return p, nil
 }
 
-func (p *peer) close() error { return errors.Join(p.Close(), p.mux.Close()) }
+// describe sets a local description and publishes it with every gathered candidate.
+func (p *peer) describe(c control, name string, sdp webrtc.SessionDescription) error {
+	gathered := webrtc.GatheringCompletePromise(p.PeerConnection)
+	if err := p.SetLocalDescription(sdp); err != nil {
+		return err
+	}
+	<-gathered
+	return c.write(name, p.LocalDescription())
+}
 
-func connect(client, target *peer, shaper netip.AddrPort) error {
-	if client.bwe == nil {
-		for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
-			if _, err := client.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
-				return err
+func (p *peer) accept(c control, name string) error {
+	var sdp webrtc.SessionDescription
+	if err := c.wait(name, &sdp); err != nil {
+		return err
+	}
+	return p.SetRemoteDescription(sdp)
+}
+
+func (p *peer) connect(c control, offer bool) error {
+	if offer {
+		if p.bwe == nil {
+			for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
+				if _, err := p.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	// Signal the original descriptions, never LocalDescription after gathering.
-	// The target learns its peer reflexively from the forwarded STUN check.
-	offer, err := client.CreateOffer(nil)
-	if err != nil {
-		return err
-	}
-	if strings.Contains(offer.SDP, "a=candidate:") {
-		return errors.New("unexpected offer candidate")
-	}
-	if err = client.SetLocalDescription(offer); err != nil {
-		return err
-	}
-	if err = target.SetRemoteDescription(offer); err != nil {
-		return err
-	}
-	answer, err := target.CreateAnswer(nil)
-	if err != nil {
-		return err
-	}
-	if strings.Contains(answer.SDP, "a=candidate:") {
-		return errors.New("unexpected answer candidate")
-	}
-	if err = target.SetLocalDescription(answer); err != nil {
-		return err
-	}
-	if err = client.SetRemoteDescription(answer); err != nil {
-		return err
-	}
-	candidate, err := ice.NewCandidateHost(&ice.CandidateHostConfig{Network: "udp", Address: shaper.Addr().String(), Port: int(shaper.Port()), Component: ice.ComponentRTP})
-	if err != nil {
-		return err
-	}
-	if err = client.AddICECandidate(webrtc.ICECandidateInit{Candidate: "candidate:" + candidate.Marshal()}); err != nil {
-		return err
-	}
-	deadline := time.After(20 * time.Second)
-	for _, p := range []*peer{client, target} {
-		select {
-		case <-p.connected:
-		case <-deadline:
-			return fmt.Errorf("WebRTC startup failed: client %s, target %s", client.ConnectionState(), target.ConnectionState())
+		sdp, err := p.CreateOffer(nil)
+		if err != nil {
+			return err
+		}
+		if err = p.describe(c, "offer.json", sdp); err != nil {
+			return err
+		}
+		if err = p.accept(c, "answer.json"); err != nil {
+			return err
+		}
+	} else {
+		if err := p.accept(c, "offer.json"); err != nil {
+			return err
+		}
+		sdp, err := p.CreateAnswer(nil)
+		if err != nil {
+			return err
+		}
+		if err = p.describe(c, "answer.json", sdp); err != nil {
+			return err
 		}
 	}
-	return nil
+	select {
+	case <-p.connected:
+		return nil
+	case <-time.After(20 * time.Second):
+		return fmt.Errorf("WebRTC startup failed: %s", p.ConnectionState())
+	}
 }
 
 type route struct {
@@ -152,15 +138,16 @@ type route struct {
 	Remote netip.AddrPort `json:"remote"`
 }
 
-func (p *peer) selected(shaper netip.AddrPort) (route, string, error) {
+// selected reports the nominated pair, which must join the two veth addresses.
+func (p *peer) selected(near, far netip.Addr) (route, string, error) {
 	pair, ok := p.SCTP().Transport().ICETransport().GetSelectedCandidatePairStats()
-	if !ok || !pair.Nominated || pair.State != webrtc.StatsICECandidatePairStateSucceeded || p.ConnectionState() != webrtc.PeerConnectionStateConnected {
+	if !ok || !pair.Nominated || pair.State != webrtc.StatsICECandidatePairStateSucceeded {
 		return route{}, "", errors.New("no nominated ICE pair")
 	}
 	stats := p.GetStats()
 	local, lok := stats[pair.LocalCandidateID].(webrtc.ICECandidateStats)
 	remote, rok := stats[pair.RemoteCandidateID].(webrtc.ICECandidateStats)
-	if !lok || !rok || local.Protocol != "udp" || remote.Protocol != "udp" || local.CandidateType != webrtc.ICECandidateTypeHost || remote.CandidateType != webrtc.ICECandidateTypeHost {
+	if !lok || !rok || local.Protocol != "udp" || remote.Protocol != "udp" {
 		return route{}, "", fmt.Errorf("unexpected ICE candidates: %+v %+v", local, remote)
 	}
 	endpoint := func(c webrtc.ICECandidateStats) netip.AddrPort {
@@ -168,7 +155,7 @@ func (p *peer) selected(shaper netip.AddrPort) (route, string, error) {
 		return netip.AddrPortFrom(ip, uint16(c.Port))
 	}
 	selected := route{endpoint(local), endpoint(remote)}
-	if selected.Local != p.addr || selected.Remote != shaper {
+	if selected.Local.Addr() != near || selected.Remote.Addr() != far {
 		return route{}, "", fmt.Errorf("unexpected ICE route %+v", selected)
 	}
 	return selected, "webrtc-" + remote.Protocol, nil
