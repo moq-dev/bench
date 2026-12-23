@@ -18,9 +18,10 @@ let
     cp -r --no-preserve=mode ${moq}/test/interop/clients/js-native workspace/test/interop/clients/
     cd workspace
   '';
-  # Every platform's optional packages, so one hash covers all hosts. It changes with moq's bun.lock.
+  # Every platform's optional packages, so one hash covers all hosts. It changes with moq's bun.lock,
+  # which the name carries so a new lock can't reuse modules already in the store.
   modules = stdenvNoCC.mkDerivation {
-    name = "voice-moq-js-modules";
+    name = "voice-moq-js-modules-${builtins.substring 0 8 (builtins.hashFile "sha256" "${moq}/bun.lock")}";
     dontUnpack = true;
     dontFixup = true;
     nativeBuildInputs = [
@@ -38,7 +39,7 @@ let
     '';
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-9BLsH4O54g2/8BHG3HahLnUxkAPnjKZB/GkBp945WEM=";
+    outputHash = "sha256-TJLvTR6RgK8x9zVzkc5Bat6aYbowPY9oHf4GIumye9g=";
   };
 in
 stdenvNoCC.mkDerivation {
