@@ -1,7 +1,6 @@
 """Verify the pinned Voice corpus and compare speech recognizers blind, without contender adapters."""
 
 import argparse
-import filecmp
 import json
 import os
 import platform
@@ -325,7 +324,7 @@ def degradation_failures(name, baseline, impaired, expected):
 
 def evidence_differences(first, second):
     """Return the evidence files whose bytes differ between two grades."""
-    return [name for name in EVIDENCE if not filecmp.cmp(first / name, second / name, shallow=False)]
+    return [name for name in EVIDENCE if (first / name).read_bytes() != (second / name).read_bytes()]
 
 
 class Capture(NamedTuple):
