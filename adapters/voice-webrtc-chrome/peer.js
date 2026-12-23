@@ -93,15 +93,14 @@ async function run() {
 	};
 	const timing = {};
 	const states = [];
-	let restart = Promise.withResolvers();
+	const restart = Promise.withResolvers();
 	let connected = Promise.withResolvers();
 	pc.onconnectionstatechange = () => {
 		states.push({ monotonic_ms: stamp(now()), state: pc.connectionState });
 		if (pc.connectionState === 'connected') connected.resolve();
-		if (['disconnected', 'failed'].includes(pc.connectionState)) {
-			if (!rebind) fail(Error('connection ' + pc.connectionState));
-			restart.resolve();
-		}
+		if (['disconnected', 'failed'].includes(pc.connectionState)) restart.resolve();
+		// ICE recovers from a disconnect by itself once a blackout ends.
+		if (pc.connectionState === 'failed' && !rebind) fail(Error('connection failed'));
 	};
 	pc.oniceconnectionstatechange = () => {
 		if (pc.iceConnectionState === 'connected') timing.ice ??= now();

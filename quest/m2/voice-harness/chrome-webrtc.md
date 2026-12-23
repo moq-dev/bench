@@ -19,39 +19,24 @@ the Tuned floor, and enables + logs Opus DRED and audio NACK whenever Chromium
 negotiates them in `adapter.json` (rejected: hard-fail if Playwright Chromium
 lacks DRED/NACK).
 
-Implementation steps:
-
-- **Two explicit rows sharing the headless Chromium harness:**
-  - `webrtc-chrome-default`: stock `RTCPeerConnection` Opus defaults with zero
-    custom SDP munging.
-  - `webrtc-chrome-tuned`: explicitly negotiates `audio/red` + Opus
-    `useinbandfec=1` (failing loud if either is absent in negotiated SDP or
-    `getStats()`), requests Opus DRED and `rtcp-fb` audio NACK when supported
-    by the pinned Playwright Chromium build, and records exact runtime booleans
-    (`red`, `inband_fec`, `dred`, `audio_nack`) from live SDP + `getStats()` in
-    `adapter.json`.
-- **Anti-bypass & scenarios:**
-  - Route ICE UDP deterministically through `linux tc netem` at the orchestrator's
-    `--impairment-endpoint` over the dedicated two-netns media-only `veth` by
-    rewriting remote SDP host candidate address and port to
-    `--impairment-endpoint` so `rebind = true` exercises real WebRTC
-    tuple-pinning / ICE behavior honestly.
-  - Exercise Voice AI Clean baseline, uplink burst/blackout sweeps, downlink
-    TTS bursts, mid-utterance IP-rebind, cold connect (`20/80/200 ms` RTT ICE +
-    DTLS setup), and synthetic-RIR double-talk AEC via the live render-tap →
-    RIR + fixed acoustic delay → virtual mic loop (capturing actual rendered
-    far-end audio for `grader/voice/rir.py` ERLE scoring against stock
-    `libwebrtc` AEC3).
-- **Runtime manifest & verification:**
-  - Populate `adapter.json` from live `RTCPeerConnection.getStats()` and
-    negotiated SDP (selected candidate pair, Chromium version, Opus params,
-    RED/FEC/DRED/NACK flags, `aec_mode`, bytes sent/received).
-  - Verify Clean baseline gate + impaired runs pass `linux tc netem` anti-bypass
-    verification.
+The adapter, its live tests and every scenario kind are implemented in
+[`adapters/voice-webrtc-chrome/`](/adapters/voice-webrtc-chrome/README.md).
+Remaining: once both grader issues below are settled, run both rows through the
+unmodified `python3 -m runner.voice`, covering the Clean gate, each impaired
+scenario kind and AEC.
 
 ## Hosts
 
 - linux - `runner/voice/` routes UDP verification through the orchestrator's two-netns media-only `veth` harness
+
+## Waiting
+
+- Maintainer: Clean cannot pass for any Chromium WebRTC row because the grader's coverage check rejects unvoiced speech from Opus `voip` mode, which libwebrtc always uses for mono. The pinned `caller-turn-01` scores 88% against a 98% floor with no network at all ([moq-dev/bench#57](https://github.com/moq-dev/bench/issues/57)). How should the grader treat it?
+  - Pin the uplink to `caller-turn-03` (Recommended) - both rows pass every unmodified floor on all three seeds, but the `end` placements need retuning and `aec` keeps `caller-turn-01`
+  - Change the coverage formula - keeps the asset, but must credit codec noise without crediting loss concealment
+- Maintainer: AEC grading rejects every `caller-turn-01` capture because it drops the echo of audio rendered before the caller speaks ([moq-dev/bench#58](https://github.com/moq-dev/bench/issues/58)). Apply the tested fix with a `SCHEMA_VERSION` bump?
+  - Apply it (Recommended) - live captures from both rows then grade, and the echo matches what the microphone heard
+  - Add word timestamps to the corpus first - also fixes partial overlap, but still scores the first echo as missing
 
 ## Related
 
