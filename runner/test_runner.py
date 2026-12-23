@@ -241,7 +241,8 @@ class Netns(unittest.TestCase):
         executable.symlink_to(FIXTURES / "av")
         self.log = root / "log"
         with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
-              patch.dict(POLICY, warmup_s=0.5), self.log.open("w") as log,
+              # Fixture runs publish no scores, so they do not need an idle host.
+              patch.dict(POLICY, warmup_s=0.5, min_idle_pct=0), self.log.open("w") as log,
               patch.object(transport.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
                            popen(*args, stderr=log, **options)),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
@@ -340,6 +341,7 @@ class Netns(unittest.TestCase):
         self.assertLess(actual["queue"]["wait_s"], 0.1 + 0.02)
         self.assertEqual(actual["jitter"], list(range(300)))
         self.assertEqual(actual["neighbors"], [["PERMANENT"], ["PERMANENT"]])
+        self.assertEqual(actual["unsolicited"], 0)
         first, again, other = actual["losses"]
         self.assertTrue(first)
         self.assertEqual(first, again)

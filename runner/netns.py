@@ -73,6 +73,10 @@ def setup(namespace, near, far):
         ip -n "$1" link set "$3" gso_max_segs 1
         ip addr add "$4/29" dev "$2"
         ip -n "$1" addr add "$5/29" dev "$3"
+        # IPv6 discovery would send at random times, passing for media after a
+        # step and taking draws from the seeded loss.
+        ip link set "$2" addrgenmode none
+        ip -n "$1" link set "$3" addrgenmode none
         ip link set lo up
         ip -n "$1" link set lo up
         ip link set "$2" up

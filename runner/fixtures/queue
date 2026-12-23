@@ -119,6 +119,8 @@ def main():
     result["jitter"] = [index for index, _ in path.receive()]
     result["losses"] = [losses(path, 1), losses(path, 1), losses(path, 2)]
     result["gso"] = losses(path, 1, segments=10)
+    # The peer only listened, so anything it sent came from the kernel.
+    result["unsolicited"] = netns.Link("veth-b", "peer").counters()["link"]["stats64"]["tx"]["bytes"]
     json.dump(result, sys.stdout)
 
 
