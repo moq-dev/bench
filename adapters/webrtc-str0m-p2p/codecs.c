@@ -68,7 +68,7 @@ int encode_video(uint8_t *raw, int64_t pts, int kbps, bool force_idr, uint8_t **
     return size;
 }
 
-int decode_video(const uint8_t *data, int len, uint8_t *raw, int capacity) {
+int decode_video(const uint8_t *data, int len, uint8_t *raw, int capacity, int size[2]) {
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
     int result = -1;
@@ -78,9 +78,12 @@ int decode_video(const uint8_t *data, int len, uint8_t *raw, int capacity) {
     if (!rc) rc = avcodec_receive_frame(decoder, frame);
     // A lost parameter set can leave inter frames undecodable until the next IDR.
     if (rc == AVERROR_INVALIDDATA || rc == AVERROR(EAGAIN)) result = 0;
-    if (!rc && frame->width == 1280 && frame->height == 720 && frame->format == AV_PIX_FMT_YUV420P)
+    if (!rc && frame->width == 1280 && frame->height == 720 && frame->format == AV_PIX_FMT_YUV420P) {
+        size[0] = frame->width;
+        size[1] = frame->height;
         result = av_image_copy_to_buffer(raw, capacity, (const uint8_t *const *)frame->data,
             frame->linesize, frame->format, frame->width, frame->height, 1);
+    }
 done:
     av_packet_free(&packet);
     av_frame_free(&frame);

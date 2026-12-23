@@ -7,14 +7,14 @@ second. Keep the stamped directory unchanged for grading.
 ```sh
 nix develop --command grader/stamp .tmp/source
 # Capture the receiver into .tmp/capture using the contract below.
-nix develop --command grader/grade .tmp/source .tmp/capture .tmp/result
+nix develop --command grader/grade .tmp/source .tmp/capture .tmp/result --warmup 0
 ```
 
 Both directories contain `video.y4m` (8-bit planar 4:2:0) and `audio.wav`
 (mono signed 16-bit PCM at 48 kHz). Record the receiver at presentation,
-including repeats and silence. The Y4M header gives the decoded dimensions
-for the entire stream. A capture spanning layer changes on a fixed canvas
-reports canvas size. This cannot establish which ABR layer was decoded.
+including repeats and silence. The Y4M header gives one canvas for
+the entire stream. Scale smaller layers up to it and log each frame's decoded
+size in `timestamps.json`.
 
 ## Timestamp contract
 
@@ -25,7 +25,11 @@ a 20 ms playout gap. Times are milliseconds on the same clock as the source.
 ```json
 {
   "origin_ms": 20000,
-  "video_ms": [20070, 20103.333, 20136.667],
+  "video": [
+    {"capture_ms": 20070, "width": 640, "height": 360},
+    {"capture_ms": 20103.333, "width": 640, "height": 360},
+    {"capture_ms": 20136.667, "width": 1280, "height": 720}
+  ],
   "audio": [
     {"sample": 0, "capture_ms": 20090},
     {"sample": 960, "capture_ms": 20130}
@@ -35,7 +39,8 @@ a 20 ms playout gap. Times are milliseconds on the same clock as the source.
 
 `origin_ms` is the scheduled presentation time of reference frame and
 sample zero. Latency includes sender scheduling delays. Log each displayed
-frame in file order. Each audio entry gives
+frame in file order with the size its decoder produced, before any scaling.
+No frame can exceed the canvas. Each audio entry gives
 the zero-based WAV sample index and presentation time of the first sample
 in a contiguous buffer. Start at sample zero, advance at 48 kHz and log a
 new entry only at a real discontinuity, avoiding callback clock jitter.
@@ -66,21 +71,33 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 2` and
+scoring and rendering. `report.json` contains `schema_version: 3` and
 `epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
-metrics. Change the schema version and epoch before changing these formulas.
+metrics. Change the schema version before changing these formulas, and the
+epoch too after the first public publication.
+
+`--warmup <seconds>` leaves that much leading reference media unscored. It
+defaults to zero and the runner always passes the epoch's `warmup_s`. Video,
+audio and A/V sync cover only the frame IDs and source samples after it.
+
+- **Startup** covers the whole run, in ms from `origin_ms`: the first valid
+  frame ID, the first advancing ID decoded at 1280×720 and the earliest matched
+  audio. `warmup_s` records the declared warmup.
 
 - **Video** credits a frame only when its ID exceeds all earlier IDs.
   Repeated, reordered and looped frames stay in the timeline. Latency
-  subtracts source time from presentation. TTFF is elapsed time to the
-  first valid ID. Coverage divides advancing IDs by reference frames.
+  subtracts source time from presentation. Coverage divides advancing IDs by reference frames.
   Effective FPS divides advancing IDs by the time between first and last new frames plus one frame interval
   and any missing prefix or tail at the source rate. Ignore capture slack
   after the final source ID. A freeze is the excess over one frame interval
   between advancing IDs or up to this end, including reduced cadence.
   Report total frozen time as a percentage and the longest excess in ms.
-  The resolution histogram counts all captured frames. libvmaf compares
+  After a warmup, the window opens at the warmup's end plus the latency of
+  the last new frame shown before then, or of the first scored frame if lower.
+  A stall that began earlier counts from there, even if its backlog arrives
+  in a burst. With no earlier frame, a missing prefix is also a freeze.
+  The resolution histogram counts the native size of every scored frame. libvmaf compares
   matched pairs in presentation order after bicubic scaling to 720p and
   removing 48 top rows from both images for the barcode and filter bleed.
   Report mean and p05 alongside frame coverage, freeze percentage and maximum.
@@ -96,15 +113,21 @@ metrics. Change the schema version and epoch before changing these formulas.
   full-band SVR model. Fewer than 45 analysis windows (960 ms) yields null.
   Count quiet playback intervals (RMS below 32 PCM units) independently
   between the first and last matches, extending by the missing prefix and
-  tail. Include clock gaps and exclude post-roll. With no matches, use the
-  reference duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
+  tail. Include clock gaps and exclude warmup and post-roll. After a warmup,
+  the window opens like video's, by the last match played before the warmup's
+  end if that is earlier than the first scored match implies. With no scored
+  matches, use the latency of the last warmup match, or else the reference
+  duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
 - **A/V sync** subtracts each advancing ID's video latency from audio latency at
   the nearest 10 ms source interval. Positive means audio is late. Report
   signed p50/p95 and the fractions of paired observations within ±10 and
   ±45 ms, expressed as percentages.
 - **Evidence** includes `timeline.jsonl` with one record per captured
-  presentation and `comparison.mp4` with the sender on the left, receiver
-  on the right, receiver sound and a live timing overlay. The replay holds
+  presentation, including its native size and `warmup` or `steady` phase. An
+  unreadable frame is steady after the first scored ID or the warmup's end.
+  `comparison.mp4` has the sender on the left, receiver
+  on the right, receiver sound and a live timing overlay marked
+  `WARMUP` or `SCORED`. The replay holds
   the last presented picture across gaps.
 
 ## Voice calibration
