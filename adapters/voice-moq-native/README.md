@@ -42,4 +42,5 @@ and the flake pin the same moq commit, and a test holds them together.
 The player can miss the opening of a reply that arrives within a round trip of
 its first packet, as [moq-dev/moq#13367](https://github.com/moq-dev/moq/issues/13367) tracks.
 
-The `aec` scenario is rejected because neither row has a room to cancel.
+The `aec` scenario is rejected because the driver simulates no room, so there is no
+echo for moq's canceller to remove.
