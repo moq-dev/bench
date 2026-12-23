@@ -1,5 +1,5 @@
-// One process per seed. x264 runs on the video encoder thread and every other
-// codec on the RTC thread.
+// One process per seed. Video codecs run on their own thread and Opus on
+// the RTC thread.
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>

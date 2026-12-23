@@ -18,8 +18,8 @@ The sender plays the stamped epoch-1 inputs from one clock. The initial
 and desired rates use the runner's upper calibration point of 4 Mbps for
 video and 64 kbps for mono Opus. The str0m TWCC estimate up to that demand,
 less the audio allocation, drives live x264 ABR and VBV reconfiguration.
-str0m owns the packet queue, pacing and retransmissions. Video encodes on its
-own thread, so a slow frame cannot delay the Opus packets due meanwhile.
+str0m owns the packet queue, pacing and retransmissions. Both roles run
+video codecs on their own thread, so a slow frame cannot delay Opus packets.
 
 On a video gap the receiver requests a keyframe over RTCP unless the new
 frame already is one. The sender serves PLI or FIR with an IDR on the next
