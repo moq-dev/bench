@@ -56,7 +56,8 @@ function pair(report, streams) {
   if (streams.some(s => s.transportId !== transport.id))
     throw Error('invalid bundle ' + streams.map(s => `${s.kind}/${s.rid}=${s.transportId}`))
   const selected = report.get(transport.selectedCandidatePairId)
-  if (selected?.state !== 'succeeded')
+  // A pair drops back to in-progress whenever the link loses its latest check, so trust the transport.
+  if (!selected || !['connected', 'completed'].includes(transport.iceState) || transport.dtlsState !== 'connected')
     throw Error(`selected ICE pair ${selected?.state ?? 'missing'} ice=${transport.iceState} dtls=${transport.dtlsState}`)
   const local = report.get(selected.localCandidateId)
   const remote = report.get(selected.remoteCandidateId)

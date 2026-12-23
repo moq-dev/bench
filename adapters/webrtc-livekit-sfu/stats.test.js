@@ -12,7 +12,7 @@ const idle = 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:3\r\na=rtpmap:96 VP
 
 function fixture(sending, mode = sending ? 'sender' : 'receiver') {
   const report = new Map([
-    ['transport', { id: 'transport', selectedCandidatePairId: 'pair' }],
+    ['transport', { id: 'transport', selectedCandidatePairId: 'pair', iceState: 'connected', dtlsState: 'connected' }],
     ['pair', { state: 'succeeded', localCandidateId: 'local', remoteCandidateId: 'remote' }],
     ['local', { address: '10.231.0.1', port: 2000, protocol: 'udp' }],
     ['remote', { address: '10.231.0.2', port: 7882, protocol: 'udp' }],
@@ -78,12 +78,19 @@ test('report a dormant layer without a codec or encoder', () => {
   assert.deepEqual([layer.rid, layer.frames_sent, layer.codec, layer.encoder], ['f', 0, undefined, undefined])
 })
 
+test('accept a selected pair whose latest check was lost', () => {
+  const { report, read } = fixture(true)
+  report.get('pair').state = 'in-progress'
+  assert.equal(read().ice_pair.remote, '10.231.0.2:7882')
+})
+
 test('reject incomplete or inconsistent observations', () => {
   for (const [sending, change, reason] of [
     [true, r => r.delete('h'), /unexpected streams/],
     [true, r => r.set('other', { mimeType: 'video/VP8' }) && (r.get('h').codecId = 'other'), /unexpected video codecs/],
     [true, r => r.delete('transport'), /missing transport/],
-    [true, r => r.get('pair').state = 'failed', /ICE pair failed/],
+    [true, r => r.get('transport').iceState = 'disconnected', /ice=disconnected/],
+    [true, r => r.get('transport').dtlsState = 'failed', /dtls=failed/],
     [true, r => r.delete('pair'), /ICE pair missing/],
     [false, r => r.get('mic').transportId = 'other', /invalid bundle.*audio.*other/],
     [false, r => r.get('remote').protocol = 'tcp', /mixed ICE protocols/],

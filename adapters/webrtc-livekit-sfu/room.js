@@ -1,5 +1,6 @@
-// Longer than epoch 1's deepest queue (2 s in cellular-deep) plus a second of propagation, repair and playout.
-const TAIL_MS = 3000
+// Epoch 1's deepest queue holds 2 s, but a rate step can stretch it. Presentations
+// on cellular-deep have run 5.2 s late.
+const TAIL_MS = 6000
 
 async function benchmark({ mode, sending, url, token, offset }) {
   const { Room, RoomEvent, setLogLevel } = LivekitClient

@@ -20,9 +20,15 @@ The publisher uses LiveKit's 180p, 360p and 720p H.264 presets with every
 layer enabled. The [shared Chromium workers](../chromium/) inject the stamped
 clip and capture decoded tracks. LiveKit announces video after the first
 publisher RTP, so playback starts once both clients have joined and capture
-attaches when the subscriptions arrive. The receiver negotiates mono Opus by
-removing the SDK's stereo request on renegotiation. It captures for three
-seconds after the clip ends, a second longer than epoch 1's deepest queue.
+attaches when the subscriptions arrive.
+
+The server runs LiveKit's documented `room.sync_streams` option. By default it
+sends audio and video in separate `msid` streams, and Chromium then never runs
+WebRTC's lip sync. The option sets no playout delay.
+
+The receiver negotiates mono Opus by removing the SDK's stereo request on
+renegotiation. It captures for six seconds after the clip ends, since epoch 1's
+deepest queue has delayed presentations by 5.2 seconds.
 
 `adapter.json` combines both roles. The publisher reports its encodings,
 negotiated RIDs and per-layer counters, and the peer asks the server's
