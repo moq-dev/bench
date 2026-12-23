@@ -1,7 +1,6 @@
 """Run one pair of voice endpoints inside an unprivileged Linux user namespace."""
 
 import json
-import platform
 import re
 import select
 import subprocess
@@ -12,66 +11,23 @@ import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 
+from .. import netns
+from ..netns import check_exit, process
 from .matrix import POLICY, scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
-REMOTE = "10.231.0.2"
+LINKS = {"up": netns.Link(CALLER), "down": netns.Link(AGENT, "agent")}
+REMOTE = netns.PEER_IP
 IN_AGENT = ["ip", "netns", "exec", "agent"]
 
 
 def setup():
-    # unshare already created the caller namespace. The private mount keeps the
-    # agent name local to this run, and sysfs must see the new caller netns.
-    subprocess.run(["sh", "-ec", """
-        mount --make-rprivate /
-        mkdir -p /run/netns
-        mount -t tmpfs tmpfs /run/netns
-        ip netns add agent
-        ip link add veth-c type veth peer name veth-a netns agent
-        ip addr add 10.231.0.1/29 dev veth-c
-        ip -n agent addr add 10.231.0.2/29 dev veth-a
-        ip link set lo up
-        ip -n agent link set lo up
-        ip link set veth-c up
-        ip -n agent link set veth-a up
-        mount -t sysfs sysfs /sys
-    """], check=True)
-
-
-def check_netem_seed_support():
-    """Require versions that implement the tc netem seed option."""
-    try:
-        version = subprocess.check_output(["tc", "-V"], text=True, stderr=subprocess.STDOUT)
-    except (FileNotFoundError, subprocess.CalledProcessError) as error:
-        raise RuntimeError("Voice netem requires iproute2 tc >= 6.7") from error
-    iproute = re.search(r"iproute2-(\d+)\.(\d+)", version)
-    kernel = re.match(r"(\d+)\.(\d+)", platform.release())
-    if not iproute or not kernel or (int(iproute[1]), int(iproute[2])) < (6, 7) or (int(kernel[1]), int(kernel[2])) < (6, 7):
-        raise RuntimeError("Voice netem seed requires Linux kernel >= 6.7 and iproute2 >= 6.7")
-
-
-def _duration(value):
-    if not isinstance(value, str):
-        raise ValueError("netem duration must be a string")
-    if value.endswith("ms"):
-        return float(value[:-2]) / 1000
-    if value.endswith("s"):
-        return float(value[:-1])
-    raise ValueError(f"unsupported netem duration: {value}")
+    netns.setup("agent", CALLER, AGENT)
 
 
 def qdisc(direction, config, rate=None, seed=None):
-    interface = CALLER if direction == "up" else AGENT
-    command = ["tc"] if direction == "up" else ["tc", "-n", "agent"]
-    command += ["qdisc", "replace", "dev", interface, "root", "netem", "delay", config["delay"]]
-    if config.get("jitter") is not None:
-        command += [config["jitter"]]
-        model = config.get("jitter_model", "normal")
-        model = {"gaussian": "normal"}.get(model, model)
-        if model not in {"uniform", "normal", "pareto", "paretonormal"}:
-            raise ValueError(f"unsupported netem jitter model: {model}")
-        command += ["distribution", model]
+    command = ["netem", *netns.delay(config)]
     rate_config = config.get("rate", {})
     if rate_config:
         if not isinstance(rate_config, dict) or not isinstance(rate_config.get("queue"), str):
@@ -79,39 +35,29 @@ def qdisc(direction, config, rate=None, seed=None):
         rate = rate or rate_config.get("bits_per_second")
         if not isinstance(rate, int) or rate <= 0:
             raise ValueError("netem rate.bits_per_second must be positive")
-        queue_packets = max(1, round(rate * _duration(rate_config["queue"]) / 8 / 1200))
+        queue_packets = max(1, round(rate * netns.duration(rate_config["queue"]) / 8 / netns.PACKET))
         burst = rate_config.get("burst")
         if type(burst) is not int or burst <= 0:
             raise ValueError("netem rate.burst must be a positive byte count")
         # tc netem has no token-bucket burst option. Its packet limit is the
         # closest supported equivalent, and retaining the burst-sized floor
         # prevents a profile from silently losing that bound.
-        command += ["limit", str(max(queue_packets, (burst + 1199) // 1200))]
+        command += ["limit", max(queue_packets, (burst + 1199) // 1200)]
     if rate:
         command += ["rate", f"{rate}bit"]
-    batch = config.get("batch")
-    if batch:
-        if type(batch) is not dict or type(batch.get("count")) is not int or batch["count"] <= 0:
-            raise ValueError("netem batch.count must be a positive integer")
-        command += ["slot", batch["window"], batch["window"], "packets", str(batch["count"])]
-    loss = config.get("loss", 0)
-    if type(loss) not in (int, float) or not 0 <= loss <= 1:
-        raise ValueError("netem loss must be a probability between zero and one")
-    if loss:
-        command += ["loss", f"{loss * 100:g}%"]
+    if config.get("batch"):
+        command += netns.slot(config["batch"])
     if seed is not None:
-        command += ["seed", str(seed)]
-    subprocess.run(command, check=True)
+        command += ["seed", seed]
+    LINKS[direction].tc("replace", "root", *command)
 
 
 def counters(direction):
-    interface = CALLER if direction == "up" else AGENT
-    namespace = [] if direction == "up" else ["-n", "agent"]
-    link, = json.loads(subprocess.check_output(["ip", *namespace, "-j", "-s", "link", "show", "dev", interface]))
-    queue, = json.loads(subprocess.check_output(["tc", *namespace, "-j", "-s", "qdisc", "show", "dev", interface]))
+    raw = LINKS[direction].counters()
+    queue, = raw["qdiscs"]
     if queue["kind"] != "netem":
         raise ValueError("missing netem queue")
-    return {"tx_bytes": link["stats64"]["tx"]["bytes"], "qdisc": queue}
+    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": queue}
 
 
 def wire():
@@ -154,16 +100,6 @@ def _anchor_time(work, anchor_name):
 
 
 @contextmanager
-def process(command, **kwargs):
-    with subprocess.Popen(command, **kwargs) as child:
-        try:
-            yield child
-        finally:
-            if child.poll() is None:
-                child.kill()
-
-
-@contextmanager
 def route(target, profile):
     """Apply the same two-netns netem path to every Voice transport."""
     for direction in ("up", "down"):
@@ -172,13 +108,8 @@ def route(target, profile):
     yield target
 
 
-def check_exit(child):
-    if child.poll() not in (0, None):
-        raise subprocess.CalledProcessError(child.returncode, child.args)
-
-
 def run(executable, adapter, latency, source, work):
-    check_netem_seed_support()
+    netns.check_support()
     setup()
     profile = tomllib.loads((work / "profile.toml").read_text())
     scenario = profile["name"]

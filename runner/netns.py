@@ -1,0 +1,177 @@
+"""Unprivileged Linux namespace pair joined by one veth, with tc netem impairment."""
+
+import json
+import platform
+import re
+import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+# The private PID namespace reaps every process in the tree with its first one.
+UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
+IMPAIRED_IP = "10.231.0.1"
+PEER_IP = "10.231.0.2"
+ETHERNET = 14
+FRAME = 1500 + ETHERNET
+# Nominal datagram for the one limit netem counts in packets.
+PACKET = 1200
+# Far above every profile, so these stages only segment, order and delay.
+LINE_RATE = "100gbit"
+LINE_LIMIT = 100_000
+
+
+@dataclass(frozen=True)
+class Link:
+    """One veth end. Its egress queue impairs the direction it sends."""
+
+    interface: str
+    namespace: str | None = None
+
+    def _args(self):
+        return ("-n", self.namespace) if self.namespace else ()
+
+    def tc(self, action, *args):
+        """Change this end's queue, failing on anything the kernel rejects."""
+        subprocess.run(["tc", *self._args(), "qdisc", action, "dev", self.interface, *map(str, args)], check=True)
+
+    def counters(self):
+        """Read the raw interface and queue counters, outermost queue first."""
+        link, = json.loads(subprocess.check_output(
+            ["ip", *self._args(), "-j", "-s", "link", "show", "dev", self.interface]))
+        queues = json.loads(subprocess.check_output(
+            ["tc", *self._args(), "-j", "-s", "qdisc", "show", "dev", self.interface]))
+        return dict(link=link, qdiscs=queues)
+
+
+def check_support():
+    """Require versions that implement the tc netem seed option."""
+    try:
+        version = subprocess.check_output(["tc", "-V"], text=True, stderr=subprocess.STDOUT)
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        raise RuntimeError("netem seed requires iproute2 tc >= 6.7") from error
+    iproute = re.search(r"iproute2-(\d+)\.(\d+)", version)
+    kernel = re.match(r"(\d+)\.(\d+)", platform.release())
+    if not iproute or not kernel or (int(iproute[1]), int(iproute[2])) < (6, 7) or (int(kernel[1]), int(kernel[2])) < (6, 7):
+        raise RuntimeError("netem seed requires Linux kernel >= 6.7 and iproute2 >= 6.7")
+
+
+def setup(namespace, near, far):
+    """Join the calling namespace to a new named one. Neither has another route."""
+    # unshare already created the calling namespace. The private mount keeps the
+    # name local to this run, and sysfs must see the new network namespace.
+    subprocess.run(["sh", "-ec", """
+        mount --make-rprivate /
+        mkdir -p /run/netns
+        mount -t tmpfs tmpfs /run/netns
+        ip netns add "$1"
+        ip link add "$2" type veth peer name "$3" netns "$1"
+        # netem counts queue entries, so an offloaded TCP super-segment would
+        # occupy one slot and share one loss draw. Queue single wire packets.
+        ip link set "$2" gso_max_segs 1
+        ip -n "$1" link set "$3" gso_max_segs 1
+        ip addr add "$4/29" dev "$2"
+        ip -n "$1" addr add "$5/29" dev "$3"
+        ip link set lo up
+        ip -n "$1" link set lo up
+        ip link set "$2" up
+        ip -n "$1" link set "$3" up
+        mount -t sysfs sysfs /sys
+    """, "setup", namespace, near, far, IMPAIRED_IP, PEER_IP], check=True)
+
+
+def duration(value):
+    """Parse a profile duration into seconds."""
+    if not isinstance(value, str):
+        raise ValueError("netem duration must be a string")
+    if value.endswith("ms"):
+        return float(value[:-2]) / 1000
+    if value.endswith("s"):
+        return float(value[:-1])
+    raise ValueError(f"unsupported netem duration: {value}")
+
+
+def delay(config):
+    """Translate propagation delay, jitter and loss into netem options."""
+    options = ["delay", config["delay"]]
+    if config.get("jitter") is not None:
+        model = config.get("jitter_model", "normal")
+        model = {"gaussian": "normal"}.get(model, model)
+        if model not in {"uniform", "normal", "pareto", "paretonormal"}:
+            raise ValueError(f"unsupported netem jitter model: {model}")
+        options += [config["jitter"], "distribution", model]
+    loss = config.get("loss", 0)
+    if type(loss) not in (int, float) or not 0 <= loss <= 1:
+        raise ValueError("netem loss must be a probability between zero and one")
+    if loss:
+        options += ["loss", f"{loss * 100:g}%"]
+    return options
+
+
+def slot(batch):
+    """Translate scheduler grants into netem slots."""
+    if type(batch) is not dict or type(batch.get("count")) is not int or batch["count"] <= 0:
+        raise ValueError("netem batch.count must be a positive integer")
+    return ["slot", batch["window"], batch["window"], "packets", str(batch["count"])]
+
+
+def bottleneck(config, bits_per_second):
+    """Bound the queue by bytes, or as packets when grants must follow the rate."""
+    rate = config["rate"]
+    if type(bits_per_second) is not int or bits_per_second <= 0 or type(rate["burst"]) is not int:
+        raise ValueError("rate needs a positive bits_per_second and a burst in bytes")
+    # A datagram waits at most `queue` at the current rate, as in the profile.
+    queue = round(bits_per_second * duration(rate["queue"]) / 8)
+    if rate["burst"] + ETHERNET < FRAME or queue < FRAME:
+        raise ValueError("rate burst and queue must each hold a full packet")
+    if "batch" not in config:
+        return ["tbf", "rate", f"{bits_per_second}bit", "burst", rate["burst"] + ETHERNET, "limit", queue]
+    if rate["burst"] + ETHERNET != FRAME:
+        raise ValueError("netem serializes single packets, so batch cannot take a larger burst")
+    # A token bucket behind the slots would smooth the grants out again.
+    return ["netem", "limit", round(queue / PACKET), "rate", f"{bits_per_second}bit", *slot(config["batch"])]
+
+
+def impair(link, config, seed):
+    """Install one direction's profile, refusing any field it cannot apply."""
+    unknown = config.keys() - {"delay", "jitter", "jitter_model", "loss", "rate", "batch", "steps"}
+    if "rate" in config:
+        unknown |= config["rate"].keys() ^ {"bits_per_second", "burst", "queue"}
+    elif "batch" in config or config.get("steps"):
+        raise ValueError("batch and steps need a rate")
+    if "batch" in config:
+        unknown |= config["batch"].keys() ^ {"count", "window"}
+    for step in config.get("steps", ()):
+        unknown |= step.keys() ^ {"at", "bits_per_second"}
+    if unknown or ("jitter" in config) != (config.get("jitter_model") == "gaussian"):
+        raise ValueError(f"unsupported impairment: {sorted(unknown) or 'jitter model'}")
+    # A UDP GSO buffer reaches the queue whole whatever the device allows. tbf
+    # splits what exceeds its burst, so each datagram gets its own loss draw.
+    link.tc("add", "root", "handle", "1:", "tbf", "rate", LINE_RATE, "burst", FRAME, "limit", LINE_LIMIT * FRAME)
+    # With any rate, netem never lets a jittered packet overtake the last one. It
+    # also releases the sending socket, so a full queue cannot push back on it.
+    link.tc("add", "parent", "1:1", "handle", "2:", "netem", *delay({"delay": "0ms", **config}),
+            "rate", LINE_RATE, "limit", LINE_LIMIT, "seed", seed)
+    if "rate" in config:
+        link.tc("add", "parent", "2:1", "handle", "3:", *bottleneck(config, config["rate"]["bits_per_second"]))
+
+
+def step(link, config, bits_per_second):
+    """Change the bottleneck in place, keeping everything already queued."""
+    link.tc("change", "parent", "2:1", "handle", "3:", *bottleneck(config, bits_per_second))
+
+
+@contextmanager
+def process(command, **kwargs):
+    """Kill the child if the supervisor stops first."""
+    with subprocess.Popen(command, **kwargs) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def check_exit(child):
+    """Raise once a child has failed."""
+    if child.poll() not in (0, None):
+        raise subprocess.CalledProcessError(child.returncode, child.args)

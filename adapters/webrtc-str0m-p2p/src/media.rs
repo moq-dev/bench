@@ -2,13 +2,21 @@ use super::*;
 use std::{
     ffi::{c_char, CStr},
     fs::File,
-    io::{BufRead, BufReader, BufWriter, Read},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
+    path::Path,
 };
 
 const FRAME: usize = 1280 * 720 * 3 / 2;
+const SPEC: hound::WavSpec = hound::WavSpec {
+    channels: 1,
+    sample_rate: 48000,
+    bits_per_sample: 16,
+    sample_format: hound::SampleFormat::Int,
+};
 const HEADER: &str = "YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n";
 extern "C" {
-    fn start_codecs(rate: i32) -> *const c_char;
+    fn start_encoders(rate: i32) -> bool;
+    fn start_decoders() -> *const c_char;
     fn encoder_build() -> i32;
     fn encode_video(raw: *mut u8, pts: i64, rate: i32, force_idr: bool, out: *mut *const u8)
         -> i32;
@@ -21,73 +29,46 @@ extern "C" {
         size: *mut [i32; 2],
     ) -> i32;
     fn decode_audio(data: *const u8, len: i32, out: *mut i16) -> i32;
-    fn close_codecs();
+    fn close_encoders();
+    fn close_decoders();
 }
 
-pub struct Media {
+/// The stamped clip, encoded as it plays.
+pub struct Source {
     input: BufReader<File>,
     pcm: Vec<i16>,
     raw: Vec<u8>,
-    video: BufWriter<File>,
-    audio: hound::WavWriter<BufWriter<File>>,
-    shown: Vec<serde_json::Value>,
-    blocks: Vec<serde_json::Value>,
-    audio_end: f64,
     v: usize,
     a: usize,
-    pub encoder: String,
     pub force_idr: bool,
     pub rate: i32,
     pub bytes: usize,
-    pub received: usize,
-    pub decoder: String,
-    pub codecs: [Option<String>; 2],
 }
-impl Media {
-    pub fn open(args: &Args) -> Result<Self> {
-        let mut input = BufReader::new(File::open(&args.input_video)?);
+impl Source {
+    pub fn open(video: &Path, audio: &Path) -> Result<Self> {
+        let mut input = BufReader::new(File::open(video)?);
         let mut header = String::new();
         input.read_line(&mut header)?;
         ensure!(header == HEADER, "expected epoch 1 Y4M");
-        let mut wav = hound::WavReader::open(&args.input_audio)?;
-        let spec = wav.spec();
-        ensure!(
-            spec.channels == 1
-                && spec.sample_rate == 48000
-                && spec.bits_per_sample == 16
-                && spec.sample_format == hound::SampleFormat::Int
-        );
+        let mut wav = hound::WavReader::open(audio)?;
+        ensure!(wav.spec() == SPEC, "expected 48 kHz mono PCM16");
         let pcm = wav.samples().collect::<Result<Vec<i16>, _>>()?;
         ensure!(!pcm.is_empty() && pcm.len() % 4800 == 0);
         ensure!(
             input.get_ref().metadata()?.len() as usize
                 == HEADER.len() + pcm.len() / 1600 * (FRAME + 6)
         );
-        let mut video = BufWriter::new(File::create(&args.output_video)?);
-        video.write_all(HEADER.as_bytes())?;
-        let audio = hound::WavWriter::create(&args.output_audio, spec)?;
         let rate = INITIAL - 64;
-        let name = unsafe { start_codecs(rate) };
-        ensure!(!name.is_null(), "codec setup failed");
-        let decoder = unsafe { CStr::from_ptr(name) }.to_str()?.to_owned();
+        ensure!(unsafe { start_encoders(rate) }, "encoder setup failed");
         Ok(Self {
             input,
             pcm,
             raw: vec![0; FRAME],
-            video,
-            audio,
-            shown: vec![],
-            blocks: vec![],
-            audio_end: 0.,
             a: 0,
             v: 0,
-            encoder: format!("x264 build {}", unsafe { encoder_build() }),
             force_idr: false,
             rate,
             bytes: 0,
-            received: 0,
-            decoder,
-            codecs: [None, None],
         })
     }
     pub fn next(&self) -> Option<usize> {
@@ -161,21 +142,57 @@ impl Media {
         }
         Ok(())
     }
-    pub fn receive(
-        &mut self,
-        d: str0m::media::MediaData,
-        mids: [Mid; 2],
-        origin: Instant,
-    ) -> Result<()> {
+    /// Close the encoders and name the one that ran.
+    pub fn finish(&self) -> String {
+        unsafe {
+            close_encoders();
+            format!("x264 build {}", encoder_build())
+        }
+    }
+}
+
+/// Everything the receiver presented, on the host's monotonic clock.
+pub struct Sink {
+    raw: Vec<u8>,
+    video: BufWriter<File>,
+    audio: hound::WavWriter<BufWriter<File>>,
+    shown: Vec<serde_json::Value>,
+    blocks: Vec<serde_json::Value>,
+    audio_end: f64,
+    clock: Clock,
+    pub received: usize,
+    pub decoder: String,
+    pub codecs: [Option<String>; 2],
+}
+impl Sink {
+    pub fn create(video: &Path, audio: &Path) -> Result<Self> {
+        let mut video = BufWriter::new(File::create(video)?);
+        video.write_all(HEADER.as_bytes())?;
+        let name = unsafe { start_decoders() };
+        ensure!(!name.is_null(), "decoder setup failed");
+        let decoder = unsafe { CStr::from_ptr(name) }.to_str()?.to_owned();
+        Ok(Self {
+            raw: vec![0; FRAME],
+            video,
+            audio: hound::WavWriter::create(audio, SPEC)?,
+            shown: vec![],
+            blocks: vec![],
+            audio_end: 0.,
+            clock: Clock::now()?,
+            received: 0,
+            decoder,
+            codecs: [None, None],
+        })
+    }
+    pub fn receive(&mut self, d: str0m::media::MediaData, mids: [Option<Mid>; 2]) -> Result<()> {
         let codec = d.params.spec().codec;
         let len = d.data.len().try_into()?;
         self.received += d.data.len();
-        let ms = || origin.elapsed().as_secs_f64() * 1000.;
         match codec {
-            Codec::Opus if d.mid == mids[0] => {
+            Codec::Opus if Some(d.mid) == mids[0] => {
                 let mut pcm = [0i16; 960];
                 ensure!(unsafe { decode_audio(d.data.as_ptr(), len, pcm.as_mut_ptr()) } == 960);
-                let now = ms();
+                let now = self.clock.elapsed();
                 // A single PCM output device serializes queued buffers at 48 kHz.
                 if self.blocks.is_empty() || now > self.audio_end {
                     self.blocks
@@ -188,7 +205,7 @@ impl Media {
                 }
                 self.codecs[0] = Some(format!("{codec:?}").to_lowercase());
             }
-            Codec::H264 if d.mid == mids[1] => {
+            Codec::H264 if Some(d.mid) == mids[1] => {
                 // Loss can remove the SPS/PPS even when RTP identifies the codec.
                 self.codecs[1] = Some(format!("{codec:?}").to_lowercase());
                 let mut size = [0; 2];
@@ -207,7 +224,7 @@ impl Media {
                 ensure!(n == FRAME as i32, "video decode failed");
                 let [width, height] = size;
                 self.shown
-                    .push(json!({"capture_ms":ms(),"width":width,"height":height}));
+                    .push(json!({"capture_ms":self.clock.elapsed(),"width":width,"height":height}));
                 self.video.write_all(b"FRAME\n")?;
                 self.video.write_all(&self.raw)?;
             }
@@ -215,15 +232,12 @@ impl Media {
         };
         Ok(())
     }
-    pub fn finish(mut self, args: &Args) -> Result<()> {
+    /// Close the capture and return its timestamps on the sender's origin.
+    pub fn finish(mut self, origin: &serde_json::Value) -> Result<String> {
         self.video.flush()?;
         self.audio.finalize()?;
-        unsafe { close_codecs() };
-        std::fs::write(
-            &args.timestamps_out,
-            json!({"origin_ms":0,"video":self.shown,"audio":self.blocks}).to_string(),
-        )?;
-        Ok(())
+        unsafe { close_decoders() };
+        Ok(json!({"origin_ms":origin,"video":self.shown,"audio":self.blocks}).to_string())
     }
 }
 
@@ -231,7 +245,8 @@ impl Media {
 fn round_trip_across_live_reconfiguration() {
     // Exercise the native buffer boundary, including live bitrate changes.
     unsafe {
-        assert!(!start_codecs(4000).is_null());
+        assert!(start_encoders(4000));
+        assert!(!start_decoders().is_null());
         let mut decoded = vec![0; FRAME];
         let mut raw = vec![128; FRAME];
         for (pts, rate) in [4000, 700, 4000].into_iter().enumerate() {
@@ -248,13 +263,7 @@ fn round_trip_across_live_reconfiguration() {
             );
             let mut size = [0; 2];
             assert_eq!(
-                decode_video(
-                    packet,
-                    n,
-                    decoded.as_mut_ptr(),
-                    FRAME as i32,
-                    &mut size
-                ),
+                decode_video(packet, n, decoded.as_mut_ptr(), FRAME as i32, &mut size),
                 FRAME as i32
             );
             assert_eq!(size, [1280, 720]);
@@ -267,6 +276,7 @@ fn round_trip_across_live_reconfiguration() {
         let mut pcm = [0; 960];
         assert_eq!(decode_audio(packet.as_ptr(), n, pcm.as_mut_ptr()), 960);
         assert!(pcm.iter().any(|v| *v != 0));
-        close_codecs();
+        close_encoders();
+        close_decoders();
     }
 }

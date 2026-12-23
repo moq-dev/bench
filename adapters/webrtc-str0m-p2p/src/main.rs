@@ -1,16 +1,19 @@
+mod control;
 mod media;
 use anyhow::{bail, ensure, Context, Result};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+use control::{Clock, Control, POLL};
+use media::{Sink, Source};
 use serde_json::json;
 use std::{
-    io::{self, Write},
-    net::SocketAddr,
+    net::IpAddr,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 use str0m::{
     bwe::{Bitrate, BweKind},
+    change::{SdpAnswer, SdpOffer},
     format::Codec,
     media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid},
     net::{Protocol, Receive},
@@ -20,24 +23,44 @@ use tokio::net::UdpSocket;
 
 // Upper calibration point from runner.calibrate, including 64 kb/s Opus.
 const INITIAL: i32 = 4064;
+const KINDS: [MediaKind; 2] = [MediaKind::Audio, MediaKind::Video];
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Role {
+    Impaired,
+    Peer,
+}
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Mode {
+    Sender,
+    Receiver,
+}
 #[derive(Parser)]
 struct Args {
-    #[arg(long,value_parser=["sender","receiver"])]
-    mode: String,
+    /// Which end of the veth this process holds.
     #[arg(long)]
-    input_video: PathBuf,
+    role: Role,
+    /// Whether the impaired role sends or receives.
     #[arg(long)]
-    input_audio: PathBuf,
+    mode: Mode,
     #[arg(long)]
-    output_video: PathBuf,
+    local_ip: IpAddr,
     #[arg(long)]
-    output_audio: PathBuf,
+    peer_ip: IpAddr,
     #[arg(long)]
-    timestamps_out: PathBuf,
+    control_dir: PathBuf,
+    #[arg(long, requires = "input_audio")]
+    input_video: Option<PathBuf>,
+    #[arg(long)]
+    input_audio: Option<PathBuf>,
+    #[arg(long, requires_all = ["output_audio", "timestamps_out"])]
+    output_video: Option<PathBuf>,
+    #[arg(long)]
+    output_audio: Option<PathBuf>,
+    #[arg(long)]
+    timestamps_out: Option<PathBuf>,
     #[arg(long)]
     manifest_out: PathBuf,
-    #[arg(long)]
-    shaper_addr: String,
 }
 fn duration(sample: usize) -> Duration {
     Duration::from_secs_f64(sample as f64 / 48000.)
@@ -46,186 +69,204 @@ fn duration(sample: usize) -> Duration {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    ensure!(args.shaper_addr == "-");
-    let mut media = media::Media::open(&args)?;
-    let target = UdpSocket::bind("127.0.0.1:0").await?;
-    let client = UdpSocket::bind("127.0.0.1:0").await?;
-    let local = client.local_addr()?;
-    println!("{}", target.local_addr()?);
-    io::stdout().flush()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    let shaper: SocketAddr = line.trim().parse()?;
-    ensure!(shaper.ip() == std::net::Ipv4Addr::new(127, 0, 0, 2) && shaper.port() != 0);
-    client.connect(shaper).await?;
-    let sender = usize::from(args.mode == "receiver");
+    let offering = args.role == Role::Impaired;
+    let mut source = match (&args.input_video, &args.input_audio) {
+        (Some(video), Some(audio)) => Some(Source::open(video, audio)?),
+        _ => None,
+    };
+    let mut sink = match (&args.output_video, &args.output_audio) {
+        (Some(video), Some(audio)) => Some(Sink::create(video, audio)?),
+        _ => None,
+    };
+    let sending = offering == (args.mode == Mode::Sender);
+    ensure!(
+        source.is_some() == sending && sink.is_some() != sending,
+        "media paths do not match the role"
+    );
+    let control = Control(args.control_dir);
+    let socket = UdpSocket::bind((args.local_ip, 0)).await?;
+    let local = socket.local_addr()?;
     let start = Instant::now();
     let desired = Bitrate::kbps(INITIAL as u64);
-    let config = RtcConfig::new()
+    let mut rtc = RtcConfig::new()
         .set_crypto_provider(Arc::new(rind_str0m::default_provider()))
         .set_stats_interval(Some(Duration::from_secs(1)))
         .clear_codecs()
         .enable_opus(true, false)
-        .enable_h264(true);
-    let mut peers = [0, 1].map(|i| {
-        config
-            .clone()
-            .enable_bwe((i == sender).then_some(desired))
-            .build(start)
-    });
-    peers[sender].bwe().set_bitrate(Bitrate::ZERO, desired);
-    peers[1]
-        .add_local_candidate(Candidate::host(shaper, "udp")?)
-        .context("target ICE")?;
-    let mut api = peers[0].sdp_api();
-    let dir = if sender == 0 {
-        Direction::SendOnly
+        .enable_h264(true)
+        .enable_bwe(sending.then_some(desired))
+        .build(start);
+    if sending {
+        rtc.bwe().set_bitrate(Bitrate::ZERO, desired);
+    }
+    rtc.add_local_candidate(Candidate::host(local, "udp")?)
+        .context("local ICE candidate")?;
+    // Only the answerer learns its media from events.
+    let mut mids: [Option<Mid>; 2] = [None; 2];
+    if offering {
+        let mut api = rtc.sdp_api();
+        let direction = if sending {
+            Direction::SendOnly
+        } else {
+            Direction::RecvOnly
+        };
+        mids = KINDS.map(|kind| Some(api.add_media(kind, direction, None, None, None)));
+        let (offer, pending) = api.apply().context("offer")?;
+        control.write("offer.sdp", &offer.to_sdp_string())?;
+        let answer = SdpAnswer::from_sdp_string(&control.wait("answer.sdp")?)?;
+        rtc.sdp_api().accept_answer(pending, answer)?;
     } else {
-        Direction::RecvOnly
-    };
-    let mids =
-        [MediaKind::Audio, MediaKind::Video].map(|k| api.add_media(k, dir, None, None, None));
-    let (offer, pending) = api.apply().context("offer")?;
-    // Withhold the client candidate so the target learns only the proxy's socket.
-    peers[0]
-        .add_local_candidate(Candidate::host(local, "udp")?)
-        .context("client ICE")?;
-    let answer = peers[1].sdp_api().accept_offer(offer)?;
-    peers[0].sdp_api().accept_answer(pending, answer)?;
-    let sockets = [client, target];
-    let mut connected = [false; 2];
+        let offer = SdpOffer::from_sdp_string(&control.wait("offer.sdp")?)?;
+        let answer = rtc.sdp_api().accept_offer(offer)?;
+        control.write("answer.sdp", &answer.to_sdp_string())?;
+    }
+    let mut connected = false;
     let mut pair = None;
-    let mut proxy = None;
-    let mut origin = None;
+    let mut origin: Option<Clock> = None;
+    let mut sent = false;
     let mut end = None;
     let mut keyframe_requests = 0;
     let mut estimates = Vec::new();
-    let mut left = [0; 65536];
-    let mut right = [0; 65536];
+    let mut buffer = [0; 65536];
     loop {
         let now = Instant::now();
-        let mut wake = end.unwrap_or(now + Duration::from_secs(30));
-        if let Some(until) = end {
-            if now >= until {
+        let mut wake = now + Duration::from_secs(30);
+        rtc.handle_input(Input::Timeout(now))?;
+        ensure!(
+            connected || now - start < Duration::from_secs(30),
+            "ICE/DTLS startup deadline"
+        );
+        if let Some(source) = &mut source {
+            // Both roles must have finished DTLS, or the receiver drops early media.
+            if origin.is_none() && connected && control.read("receiving")?.is_some() {
+                let clock = Clock::now()?;
+                control.write("origin.json", &json!({ "origin_ms": clock.ms }).to_string())?;
+                origin = Some(clock);
+            }
+            if let Some(origin) = origin {
+                let [Some(audio), Some(video)] = mids else {
+                    bail!("missing negotiated media");
+                };
+                source.send(&mut rtc, [audio, video], origin.at)?;
+                if let Some(next) = source.next() {
+                    wake = origin.at + duration(next);
+                } else {
+                    if !sent {
+                        control.write("sent", "")?;
+                        sent = true;
+                    }
+                    // Keep pacing and answering NACKs until the receiver has drained.
+                    if control.read("received")?.is_some() {
+                        break;
+                    }
+                    wake = now + POLL;
+                }
+            } else {
+                wake = now + POLL;
+            }
+        } else if connected {
+            if end.is_none() && control.read("sent")?.is_some() {
+                // Deepest epoch-1 queue plus moq-shaper's WebRTC retransmit tail.
+                end = Some(now + Duration::from_secs(3));
+            }
+            wake = end.unwrap_or(now + POLL);
+            if now >= wake {
                 break;
             }
         }
-        if origin.is_none() {
-            ensure!(
-                now - start < Duration::from_secs(30),
-                "ICE/DTLS startup deadline"
-            );
-            if connected == [true, true] {
-                origin = Some(now);
-            }
-        }
-        for rtc in &mut peers {
-            rtc.handle_input(Input::Timeout(now))?;
-        }
-        if let Some(t) = origin {
-            media.send(&mut peers[sender], mids, t)?;
-            if let Some(next) = media.next() {
-                wake = wake.min(t + duration(next));
-            } else {
-                // Deepest epoch-1 queue plus the upstream shaper test's retransmit tail.
-                wake = wake.min(*end.get_or_insert(now + Duration::from_secs(3)));
-            }
-        }
-        for (i, rtc) in peers.iter_mut().enumerate() {
-            loop {
-                match rtc.poll_output()? {
-                    Output::Timeout(at) => {
-                        wake = wake.min(at);
-                        break;
-                    }
-                    Output::Transmit(tx) => {
-                        ensure!(tx.proto == Protocol::Udp);
-                        if i == 0 {
-                            ensure!(tx.destination == shaper);
-                            sockets[i].send(&tx.contents).await?;
-                        } else {
-                            ensure!(Some(tx.destination) == proxy);
-                            sockets[i].send_to(&tx.contents, tx.destination).await?;
-                        }
-                    }
-                    Output::Event(Event::Connected) => connected[i] = true,
-                    Output::Event(Event::PeerStats(s)) if i == 0 => {
-                        if let Some(p) = s.selected_candidate_pair {
-                            ensure!(
-                                p.local.addr == local
-                                    && p.remote.addr == shaper
-                                    && p.protocol == Protocol::Udp
-                            );
-                            pair = Some(p);
-                        }
-                    }
-                    Output::Event(Event::MediaData(d)) => {
-                        ensure!(i != sender);
-                        if d.mid == mids[1] && !d.contiguous && !d.is_keyframe() {
-                            rtc.writer(d.mid)
-                                .context("video feedback")?
-                                .request_keyframe(None, KeyframeRequestKind::Pli)?;
-                        }
-                        media.receive(d, mids, origin.context("early media")?)?;
-                    }
-                    Output::Event(Event::KeyframeRequest(request)) => {
-                        ensure!(i == sender && request.mid == mids[1]);
-                        keyframe_requests += 1;
-                        media.force_idr = true;
-                    }
-                    Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc {
-                        estimate, ..
-                    })) if i == sender => {
-                        let kbps = (estimate.as_u64() / 1000).min(INITIAL as u64) as i32;
-                        media.rate = (kbps - 64).max(1);
-                        estimates.push(kbps);
-                    }
-                    Output::Event(_) => {}
+        loop {
+            match rtc.poll_output()? {
+                Output::Timeout(at) => {
+                    wake = wake.min(at);
+                    break;
                 }
+                Output::Transmit(tx) => {
+                    ensure!(tx.proto == Protocol::Udp && tx.destination.ip() == args.peer_ip);
+                    socket.send_to(&tx.contents, tx.destination).await?;
+                }
+                Output::Event(Event::Connected) => {
+                    connected = true;
+                    if !sending {
+                        control.write("receiving", "")?;
+                    }
+                }
+                Output::Event(Event::MediaAdded(m)) => {
+                    let index = KINDS.iter().position(|kind| *kind == m.kind);
+                    mids[index.context("unexpected media kind")?] = Some(m.mid);
+                }
+                Output::Event(Event::PeerStats(s)) => {
+                    if let Some(p) = s.selected_candidate_pair {
+                        ensure!(
+                            p.local.addr == local
+                                && p.remote.addr.ip() == args.peer_ip
+                                && p.protocol == Protocol::Udp,
+                            "unexpected ICE route"
+                        );
+                        pair = Some(p);
+                    }
+                }
+                Output::Event(Event::MediaData(d)) => {
+                    let sink = sink.as_mut().context("media sent to the sender")?;
+                    if Some(d.mid) == mids[1] && !d.contiguous && !d.is_keyframe() {
+                        rtc.writer(d.mid)
+                            .context("video feedback")?
+                            .request_keyframe(None, KeyframeRequestKind::Pli)?;
+                    }
+                    sink.receive(d, mids)?;
+                }
+                Output::Event(Event::KeyframeRequest(request)) => {
+                    ensure!(Some(request.mid) == mids[1]);
+                    keyframe_requests += 1;
+                    source.as_mut().context("request to receiver")?.force_idr = true;
+                }
+                Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. })) => {
+                    let kbps = (estimate.as_u64() / 1000).min(INITIAL as u64) as i32;
+                    source.as_mut().context("estimate on receiver")?.rate = (kbps - 64).max(1);
+                    estimates.push(kbps);
+                }
+                Output::Event(_) => {}
             }
         }
-        let (idx, src, data) = tokio::select! {
-            r = sockets[0].recv_from(&mut left) => {
-                let (n, src) = r?;
-                (0, src, &left[..n])
-            }
-            r = sockets[1].recv_from(&mut right) => {
-                let (n, src) = r?;
-                (1, src, &right[..n])
-            }
+        let (size, from) = tokio::select! {
+            r = socket.recv_from(&mut buffer) => r?,
             _ = tokio::time::sleep_until(wake.into()) => continue,
         };
-        if idx == 1 {
-            ensure!(src.ip().is_loopback() && src != local && src == *proxy.get_or_insert(src));
-        }
-        let rx = Receive::new(Protocol::Udp, src, [local, shaper][idx], data)?;
-        peers[idx].handle_input(Input::Receive(Instant::now(), rx))?;
+        let rx = Receive::new(Protocol::Udp, from, local, &buffer[..size])?;
+        rtc.handle_input(Input::Receive(Instant::now(), rx))?;
     }
     let p = pair.context("missing ICE stats")?;
-    ensure!(!estimates.is_empty(), "missing sender TWCC estimate");
-    ensure!(
-        media.codecs.iter().all(Option::is_some),
-        "missing received media {:?}",
-        media.codecs
-    );
-    let direction = if sender == 0 { "up" } else { "down" };
-    let manifest = json!({
+    let mut manifest = json!({
         "adapter": env!("CARGO_PKG_NAME"),
-        "mode": args.mode,
+        "mode": if args.mode == Mode::Sender { "sender" } else { "receiver" },
         "topology": "p2p",
         "transport": format!("webrtc-{:?}", p.protocol).to_lowercase(),
         "ice_pair": {"local": p.local.addr, "remote": p.remote.addr},
-        "video_codec": media.codecs[1],
-        "audio_codec": media.codecs[0],
-        "encoder": media.encoder,
-        "decoder": format!("libavcodec/{}", media.decoder),
         "versions": {"str0m": env!("STR0M_VERSION")},
-        "encoded_bytes": {(direction): media.bytes},
-        "received_bytes": media.received,
-        "keyframe_requests": keyframe_requests,
-        "twcc_kbps": estimates
     });
-    media.finish(&args)?;
+    if let Some(source) = source {
+        ensure!(!estimates.is_empty(), "missing sender TWCC estimate");
+        let direction = if offering { "up" } else { "down" };
+        manifest["encoder"] = source.finish().into();
+        manifest["encoded_bytes"] = json!({ direction: source.bytes });
+        manifest["keyframe_requests"] = keyframe_requests.into();
+        manifest["twcc_kbps"] = estimates.into();
+    }
+    if let (Some(sink), Some(path)) = (sink, args.timestamps_out) {
+        ensure!(
+            sink.codecs.iter().all(Option::is_some),
+            "missing received media {:?}",
+            sink.codecs
+        );
+        manifest["video_codec"] = json!(sink.codecs[1]);
+        manifest["audio_codec"] = json!(sink.codecs[0]);
+        manifest["decoder"] = format!("libavcodec/{}", sink.decoder).into();
+        manifest["received_bytes"] = sink.received.into();
+        let origin: serde_json::Value = serde_json::from_str(&control.wait("origin.json")?)?;
+        std::fs::write(path, sink.finish(&origin["origin_ms"])?)?;
+    }
     std::fs::write(args.manifest_out, serde_json::to_vec_pretty(&manifest)?)?;
+    if !sending {
+        control.write("received", "")?;
+    }
     Ok(())
 }
