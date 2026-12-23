@@ -34,8 +34,9 @@ def capture(row, latency, source, work):
     program = executable(row.name)
     if not program.is_file() or not os.access(program, os.X_OK):
         raise FileNotFoundError(program)
-    # A private PID namespace reaps the entire endpoint tree on setup failure.
-    command = ["unshare", "-Urmn", "--pid", "--fork", "--kill-child", sys.executable,
+    # A private PID namespace reaps the entire endpoint tree on setup failure. Its own /proc keeps
+    # Chromium's crash handler from hanging 5 s on PIDs it cannot find.
+    command = ["unshare", "-Urmn", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable,
                "-m", "runner.voice.network", program, row.name, str(latency), source, work]
     host_log = work / "host.jsonl"
     before = {f: f.stat().st_ctime_ns for f in source.rglob("*")}

@@ -32,7 +32,6 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 ## Required
 
 - [Verify all Voice AI graders end-to-end against pinned corpus](/quest/m2/voice-grader/README.md) - verified `voice-epoch-1` black-box graders and pinned corpus
-- [Voice AI MoQ JS Direct and Relay adapters](/quest/m2/voice-harness/moq-js.md) - MoQ JS Direct and Relay rows
 - [Voice AI MoQ Native Direct and Relay adapters](/quest/m2/voice-harness/moq-native.md) - MoQ Native Direct and Relay rows
 - [Voice AI Chrome WebRTC P2P Default and Tuned adapters](/quest/m2/voice-harness/chrome-webrtc.md) - Chrome WebRTC Default and Tuned rows
 - [Voice AI LiveKit SFU and Go Pion WebRTC adapters](/quest/m2/voice-harness/livekit-and-pion.md) - LiveKit SFU and Go Pion WebRTC rows

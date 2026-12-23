@@ -1,0 +1,55 @@
+# Voice AI over MoQ JS
+
+One pair of endpoints serves both rows of the [Voice runner](../../runner/README.md#voice-ai-epoch-1-harness).
+
+| Row | Path |
+| --- | --- |
+| `moq-js-direct` | Chromium ↔ the agent's own WebTransport server |
+| `moq-js-relay` | Chromium ↔ `moq-relay` ↔ the agent, with the relay beside the agent |
+
+The caller is Chromium with `@moq/publish` as the microphone and `@moq/watch` as
+the speaker. The agent is a Bun process with `@moq/net`, `@moq/hang` and libopus
+(libav.js). The relay hop is the only difference between the rows. All packages
+are built from the pinned `moq` input into `$BENCH_VOICE_MOQ_JS`, because the
+capture namespaces have no network.
+
+Run from the repository root.
+
+```sh
+quest gate nix develop --command python3 -m unittest discover -v -s adapters/voice-moq-js
+quest gate nix develop --command python3 -m runner.voice .tmp/smoke --adapter moq-js-direct --profile nat-rebind
+```
+
+## Session
+
+Media uses WebTransport only. The client disables the WebSocket fallback, and the
+driver voids the capture if Chromium opens a WebSocket or dials another host.
+
+- **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The agent
+  subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
+  waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
+- **Downlink.** The agent encodes the reply at 5 times real time and dates it in
+  the future. The player's 10 s `lookahead` holds the whole reply, so a blackout
+  after it arrives is inaudible.
+- **Turns.** The agent replies when the caller's track finishes. While a call is
+  down the microphone stays open, so the end of the turn waits for the reconnect.
+- **Cold connect.** The caller speaks as it dials. `@moq/publish` keeps
+  `max_latency_ms` of speech for its first subscriber and drops what is older.
+- **Address change.** The client redials with its stock backoff. A dial that takes over
+  500 ms is hedged with a second one, so `dials` may list a loser.
+- **Agent playout.** Uplink audio is dated on a 48 kHz device that buffers one 20 ms
+  period whenever it starts or runs dry, and never speeds up. `agent.end_receipt_lag_ms`
+  shows how late the end of the turn really arrived.
+- **Echo.** In `aec` the caller interrupts the reply after 800 ms. The live render tap
+  feeds the pinned room response and the 80 ms delay back into the microphone.
+  Nothing cancels it, which `aec_mode: "browser-baseline"` records.
+
+## Known limits
+
+- Grading `aec` needs [#58](https://github.com/moq-dev/bench/issues/58). Until then
+  the grader rejects any capture whose reply starts before the caller speaks.
+- Chromium 156's network service crashes when an address goes away while a page opens
+  WebTransport streams. It also happens without MoQ. The redial after the crash is
+  part of the `nat-rebind` score.
+- Direct negotiates MoQ in SETUP, one round trip later than Relay, because
+  `@moq/web-transport`'s server cannot select a subprotocol.

@@ -46,3 +46,7 @@ run = "python3 -m unittest -v runner.test_voice"
 [tests.voice-netem]
 tier = "pr"
 run = "python3 -m unittest -v runner.test_voice_netem"
+
+[tests.voice-moq-js]
+tier = "pr"
+run = "python3 -m unittest discover -v -s adapters/voice-moq-js"
