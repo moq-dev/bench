@@ -121,20 +121,31 @@ async function converse(options, watch) {
 		const tap = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
 		let started = false;
 		let samples = 0;
-		let anchor;
+		// When the context's time zero is heard, on the page's clock.
+		let zero;
+		let moved;
+		const heard = (time) => zero + time * 1000;
 		tap.port.onmessage = ({ data }) => {
 			const stamp = context.getOutputTimestamp();
-			if (!anchor && !stamp.performanceTime) return;
-			const at = stamp.performanceTime + (data.time - stamp.contextTime) * 1000;
-			// The player suspends its context while nothing plays, which stops the context's clock.
-			if (!anchor || Math.abs(at - anchor.at - (data.time - anchor.time) * 1000) > 50) {
-				anchor = { at, time: data.time };
-				speaker.marks.push({ sample: samples, at });
-				recording.resolve();
+			if (stamp.performanceTime) {
+				const reading = stamp.performanceTime - stamp.contextTime * 1000;
+				if (Math.abs(reading - zero) <= 50) moved = undefined;
+				// The player suspends its context while nothing plays, which stops the context's clock.
+				// A context that just resumed can pair two unrelated times once, so a second stamp must agree.
+				else if (!moved || Math.abs(reading - moved.zero) > 50)
+					moved = { zero: reading, stamp: stamp.performanceTime, time: data.time, sample: samples };
+				else if (stamp.performanceTime !== moved.stamp) {
+					const from = zero === undefined ? { time: data.time, sample: 0 } : moved;
+					zero = moved.zero;
+					speaker.marks.push({ sample: from.sample, at: heard(from.time) });
+					moved = undefined;
+					recording.resolve();
+				}
 			}
+			if (zero === undefined) return;
 			if (!started && data.samples.some((x) => Math.abs(x) > 0.001)) {
 				started = true;
-				const first = anchor.at + (data.time - anchor.time) * 1000;
+				const first = heard(data.time);
 				speaking.resolve(data.time);
 				// The tap runs ahead of the speaker. Report the sample once it is audible.
 				void wait(first - performance.now()).then(() => window.report("first_audio", first));
@@ -144,7 +155,7 @@ async function converse(options, watch) {
 			speaker.blocks.push(Int16Array.from(data.samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
 		};
 		root.connect(tap);
-		return { root, heard: (time) => anchor.at + (time - anchor.time) * 1000 };
+		return { root, heard };
 	});
 
 	const pts = (at) => Publish.MediaClock.now().asMicros() + (at - performance.now()) * 1000;

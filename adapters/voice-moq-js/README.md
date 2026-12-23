@@ -39,7 +39,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   500 ms is hedged with a second one, so `dials` may list a loser.
 - **Agent playout.** Uplink audio is dated on a 48 kHz device that buffers one 20 ms
   period whenever it starts or runs dry, and never speeds up. `agent.end_receipt_lag_ms`
-  shows how late the end of the turn really arrived.
+  shows how late the last packet really arrived.
 - **Echo.** In `aec` the caller interrupts the reply after 800 ms. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.
   Nothing cancels it, which `aec_mode: "browser-baseline"` records.
@@ -51,6 +51,9 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - Chromium 156's network service crashes when an address goes away while a page opens
   WebTransport streams. It also happens without MoQ. The redial after the crash is
   part of the `nat-rebind` score.
+- After an address change, the relay passes the last words on at once but holds the
+  [end of the track](https://github.com/moq-dev/moq/issues/13385) until the old connection
+  idles out. The Relay agent answers about 9 s late, which no `nat-rebind` score shows.
 - Direct connects about two round trips later than Relay. At least part of that is
   [`@moq/web-transport`](https://github.com/moq-dev/web-transport/issues/706), whose
   server cannot select a subprotocol, so MoQ negotiates in SETUP.

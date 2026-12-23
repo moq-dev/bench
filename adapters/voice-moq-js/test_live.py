@@ -63,11 +63,14 @@ def grade(source, work, destination):
         "down": latencies(source, work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json"),
     }
     if metadata["scenario"] == "aec":
-        microphone, near, reply = (read_wav(path).astype(float) for path in (
-            work / "audio.wav", source / f"{POLICY['uplink_asset_id']}.wav", source / f"{POLICY['downlink_asset_id']}.wav"))
-        room = convolve_rir(reply, read_wav(source / "room.wav"), metadata["acoustic_delay_ms"])
-        evidence["echo_ms"] = offset(microphone, room) - offset(microphone, near)
+        microphone, near, speaker = (read_wav(path).astype(float) for path in (
+            work / "audio.wav", source / f"{POLICY['uplink_asset_id']}.wav", work / "downlink.wav"))
+        room = convolve_rir(speaker, read_wav(source / "room.wav"), metadata["acoustic_delay_ms"])
         events = [json.loads((work / f"{role}.events.jsonl").read_text())["monotonic_ms"] for role in ("agent", "caller")]
+        # Use what the speaker played, because the player may stretch the reply onto a new delay.
+        clock, origin = _clock(work / "downlink_timestamps.json", len(speaker))
+        spoken = events[1] - offset(microphone, near)
+        evidence["echo_ms"] = spoken + offset(microphone, room) - origin - clock[0]
         evidence["interrupted_ms"] = events[1] - events[0]
     (destination / "evidence.json").write_text(json.dumps(evidence))
     for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
@@ -181,7 +184,7 @@ class Live(unittest.TestCase):
         def check(manifest, _, evidence):
             self.assertEqual(manifest["aec_mode"], "browser-baseline")
             # The room hears the reply when the caller does, and nothing cancels it.
-            self.assertAlmostEqual(-evidence["echo_ms"], evidence["interrupted_ms"], delta=10)
+            self.assertAlmostEqual(evidence["echo_ms"], 0, delta=10)
             self.assertAlmostEqual(evidence["interrupted_ms"], 800, delta=10)
 
         self.each("aec", check)
