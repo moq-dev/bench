@@ -85,7 +85,7 @@ def received(args, observed, work):
     return {"decoder": observed["decoder"], "video_codec": "h264", "audio_codec": playing["audio"],
             "decoded_sizes": Counter(f"{frame['width']}x{frame['height']}" for frame in observed["video"]),
             "ladder": {"catalog_renditions": offered(observed["renditions"])}, "received": observed["received"],
-            "playout": observed["playout"] | {"gaps": [gap for gap in observed["gaps"] if gap["at_ms"] >= 0]}}
+            "playout": observed["playout"] | {"gaps": observed["gaps"]}}
 
 
 def main():

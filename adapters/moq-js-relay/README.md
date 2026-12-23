@@ -53,4 +53,5 @@ The roles hand over through the control directory.
 - `encoder` and `decoder` name the WebCodecs classes that ran. Chromium does not
   expose the codec library behind them.
 - `playout.gaps` lists runs of samples the player's render worklet owed and did
-  not supply, in milliseconds after the origin. No gate reads it.
+  not supply while the clip played, in milliseconds after the origin. No gate
+  reads it.

@@ -118,8 +118,7 @@ async function run(browser) {
 		await page.exposeFunction("started", (at) => signal("origin.json", { origin_ms: host(at) }));
 		await page.evaluate(() => window.publish());
 		await signaled("recording");
-		await page.evaluate(() => window.play());
-		signal("sent");
+		signal("sent", { duration_ms: await page.evaluate(() => window.play()) });
 		// Whatever is still queued leaves while the receiver drains its playout.
 		await signaled("received");
 		result = await page.evaluate(() => window.published());
@@ -127,11 +126,14 @@ async function run(browser) {
 		await page.evaluate(() => window.watch());
 		signal("recording");
 		const { origin_ms } = await signaled("origin.json");
-		await signaled("sent");
+		const { duration_ms } = await signaled("sent");
 		result = await page.evaluate(() => window.watched());
 		result.video = result.video.map(({ at, ...size }) => ({ capture_ms: host(at), ...size }));
 		result.marks = result.marks.map(({ sample, at }) => ({ sample, capture_ms: host(at) }));
-		result.gaps = result.gaps.map(({ at, ms }) => ({ at_ms: host(at) - origin_ms, ms }));
+		// The player also runs dry once the clip is over, which is no gap.
+		result.gaps = result.gaps
+			.map(({ at, ms }) => ({ at_ms: host(at) - origin_ms, ms }))
+			.filter(({ at_ms }) => at_ms >= 0 && at_ms < duration_ms);
 		result.origin_ms = origin_ms;
 		for (const sink of Object.values(sinks)) sink.end();
 		const [[code]] = await Promise.all([once(convert, "close"), once(sinks["/pcm"], "close")]);

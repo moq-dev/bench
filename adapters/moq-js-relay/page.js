@@ -145,6 +145,7 @@ window.publish = () => {
 		await wait(origin + pcm.length / 48 - performance.now());
 		audio.close();
 		video.close();
+		return pcm.length / 48;
 	};
 	window.published = () => ({
 		...session(),
