@@ -19,9 +19,14 @@ type block struct {
 	Sample int     `json:"sample"`
 	At     float64 `json:"capture_ms"`
 }
+type picture struct {
+	At     float64 `json:"capture_ms"`
+	Width  int     `json:"width"`
+	Height int     `json:"height"`
+}
 type timestamps struct {
 	Origin float64   `json:"origin_ms"`
-	Video  []float64 `json:"video_ms"`
+	Video  []picture `json:"video"`
 	Audio  []block   `json:"audio"`
 }
 
@@ -286,7 +291,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				if _, err = r.video.output.Write(frame); err != nil {
 					return err
 				}
-				r.times.Video = append(r.times.Video, at)
+				r.times.Video = append(r.times.Video, picture{at, int(r.c.decoder.width), int(r.c.decoder.height)})
 			}
 		}
 		if drained && wake == nil {

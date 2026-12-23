@@ -21,9 +21,11 @@ LISTEN = "127.0.0.2:4444"
 def report():
     return dict(
         epoch=EPOCH, schema_version=SCHEMA_VERSION,
+        startup=dict(warmup_s=POLICY["warmup_s"], time_to_first_frame_ms=50, time_to_720p_ms=24253,
+                     time_to_first_audio_ms=60),
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
                    max_freeze_ms=100, effective_fps=29, vmaf=dict(mean=99, p05=95),
-                   latency_ms=dict(p50=50, p95=70), ttff_ms=50),
+                   latency_ms=dict(p50=50, p95=70)),
         audio=dict(audio_coverage_pct=100, silence_pct=0, underruns=0, visqol_mos=4.7,
                    latency_ms=dict(p50=60, p95=80)),
         av_sync=dict(lip_sync_ms=dict(p50=-30, p95=10), within_10ms_pct=50, within_45ms_pct=100),
@@ -71,22 +73,24 @@ class Runner(unittest.TestCase):
             self.verify()
 
     def test_native_resolution(self):
-        good = report()
-        mixed = {"640x360": 1, "1280x720": 299}
-        for sizes in ({}, None):
-            with self.subTest(sizes=sizes), self.assertRaises(ValueError):
-                bundle.native_resolution(good, sizes)
-        bundle.native_resolution(good, {"1280x720": 300})
-        bundle.native_resolution(good, mixed)
-        for sizes in ({"1280x720": 299}, {"640x360": -1, "1280x720": 301}, {"bad": 300}):
-            with self.assertRaises(ValueError):
-                bundle.native_resolution(good, sizes)
+        shown = [dict(capture_ms=i, width=640, height=360) for i in range(2)]
+        shown += [dict(capture_ms=i, width=1280, height=720) for i in range(2, 300)]
+        bundle.native_resolution(dict(video=shown), {"1280x720": 298, "640x360": 2})
+        bundle.native_resolution(dict(video=[]), {})
+        # The third entry has the right total but moves a frame to another layer.
+        for sizes in ({}, None, {"640x360": 1, "1280x720": 299}, {"640x360": 2, "1280x720": 297},
+                      {"640x360": -1, "1280x720": 301}, {"bad": 300}):
+            with self.subTest(sizes=sizes), self.assertRaisesRegex(ValueError, "decoded_sizes"):
+                bundle.native_resolution(dict(video=shown), sizes)
 
     def test_bad_baseline(self):
         good = report()
         bundle.clean(good, bundle.metrics(good))
         for section, key, value in (
-            ("video", "resolution_histogram", {"640x360": 300}), ("video", "effective_fps", 28.99),
+            ("startup", "time_to_first_frame_ms", None), ("startup", "time_to_first_audio_ms", None),
+            ("startup", "time_to_720p_ms", None), ("startup", "time_to_720p_ms", 30000.1),
+            ("startup", "warmup_s", 0), ("video", "resolution_histogram", {}),
+            ("video", "resolution_histogram", {"640x360": 1, "1280x720": 299}), ("video", "effective_fps", 28.99),
             ("video", "frames_received_pct", 97.99), ("video", "vmaf", None),
             ("video", "vmaf", {"mean": 69.99, "p05": 0}), ("audio", "visqol_mos", 2.79),
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
@@ -135,8 +139,11 @@ class Runner(unittest.TestCase):
                 self.assertIn("rate", up["up"])
                 self.assertEqual(up["up"], down["down"])
                 self.assertEqual(up["down"], down["up"])
-                for step in up["up"].get("steps", []):
-                    self.assertLess(int(step["at"].removesuffix("s")), POLICY["duration_s"][name])
+                # Every impairment step lands in the scored window, after a 10 s baseline.
+                steps = [int(step["at"].removesuffix("s")) - POLICY["warmup_s"]
+                         for step in up["up"].get("steps", [])]
+                self.assertEqual(steps[:1], [10] if steps else [])
+                self.assertLess(max(steps, default=0), POLICY["duration_s"][name])
 
     def test_live_shaper(self):
         with socket.socket(type=socket.SOCK_DGRAM) as target, socket.socket(type=socket.SOCK_DGRAM) as client:
@@ -182,6 +189,7 @@ class Runner(unittest.TestCase):
             summary = result["cells"][str(SENDER.path)]
             self.assertEqual(summary["video.frames_received_pct"]["median"], 98)
             self.assertEqual(summary["audio.silence_pct"]["median"], 0)
+            self.assertEqual(summary["startup.time_to_720p_ms"]["median"], 24253)
             (path / "adapter.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 bundle.index(self.root, ready)
@@ -197,6 +205,12 @@ class Runner(unittest.TestCase):
         self.verify(cell)
         self.manifest["hop"]["local"] = "192.0.2.1:1234"
         with self.assertRaisesRegex(ValueError, "loopback"):
+            self.verify(cell)
+
+    def test_ladder_evidence_is_required(self):
+        cell = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
+        self.manifest.update(adapter=cell.adapter, topology="sfu", versions={"chromium": "1.2.3", "livekit": "1.2.3"})
+        with self.assertRaisesRegex(ValueError, "missing simulcast"):
             self.verify(cell)
 
     def test_target_handshake(self):

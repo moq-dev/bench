@@ -8,14 +8,38 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 from . import audio, video
-from .grade import clocks
+from .grade import clocks, grade
 from .report import serialize
 from .stamp import USER_AGENT, fetch, stamp
-from .y4m import Video, decode
+from .y4m import FRAME_MS, Video, decode
+from runner import bundle
+from runner.matrix import POLICY
+
+
+def shown(times, size=(1280, 720)):
+    return [video.Presentation(time, *size) for time in times]
+
+
+def log_video(times, size=(1280, 720)):
+    return [entry._asdict() for entry in shown(times, size)]
+
+
+def upscaled(frame, width, height):
+    """Pack a lower native layer onto the 720p canvas."""
+    result, pos = [], 0
+    for divisor in (1, 2, 2):
+        size = 1280 // divisor, 720 // divisor
+        plane = Image.frombytes("L", size, frame[pos : pos + size[0] * size[1]].tobytes())
+        pos += size[0] * size[1]
+        small = plane.resize((width // divisor, height // divisor), Image.Resampling.BILINEAR)
+        result.append(small.resize(size, Image.Resampling.BILINEAR).tobytes())
+    return b"".join(result)
 
 
 def ffmpeg(*args):
@@ -51,11 +75,134 @@ class Golden(unittest.TestCase):
                 file.write(self.frames[frame])
         return Video(path)
 
-    def picture(self, ids, times, latency):
-        return video.measure(self.frames, self.capture(ids), times, latency, self.temp)
+    def picture(self, ids, times, latency, warmup_s=0):
+        return video.measure(self.frames, self.capture(ids), shown(times), latency, self.temp, warmup_s)
 
-    def sound(self, pcm):
-        return audio.measure(self.speech, pcm, 70 + np.arange(len(pcm)) / 48, self.temp)
+    def sound(self, pcm, warmup_s=0):
+        # ViSQOL appends to an existing score file.
+        with tempfile.TemporaryDirectory(dir=self.temp) as temp:
+            return audio.measure(self.speech, pcm, 70 + np.arange(len(pcm)) / 48, Path(temp), warmup_s)
+
+    def layers(self, sizes):
+        """Grade a lossless capture whose frame i was decoded at sizes[i], with 1 s of warmup."""
+        with (self.temp / "video.y4m").open("wb") as file:
+            file.write(b"YUV4MPEG2 W1280 H720 F30:1 Ip C420jpeg\n")
+            for index, size in enumerate(sizes):
+                frame = self.frames[index]
+                file.write(b"FRAME\n" + (frame.tobytes() if size == (1280, 720) else upscaled(frame, *size)))
+        audio.write_wav(self.temp / "audio.wav", self.speech)
+        entries = [
+            {"capture_ms": 70 + i * FRAME_MS, "width": w, "height": h} for i, (w, h) in enumerate(sizes)
+        ]
+        log = {"origin_ms": 0, "video": entries, "audio": [{"sample": 0, "capture_ms": 70}]}
+        (self.temp / "timestamps.json").write_text(json.dumps(log))
+        output = self.temp / "result"
+        subprocess.run(["grader/grade", self.ref, self.temp, output, "--warmup", "1"], check=True)
+        rows = [json.loads(line) for line in (output / "timeline.jsonl").read_text().splitlines()]
+        return json.loads((output / "report.json").read_text()), rows
+
+    def clean(self, report):
+        with patch.dict(POLICY, warmup_s=1):
+            bundle.clean(report, bundle.metrics(report))
+
+    def test_warmup_ramp_passes_clean(self):
+        sizes = [(320, 180)] * 10 + [(640, 360)] * 10 + [(1280, 720)] * 70
+        report, rows = self.layers(sizes)
+        start = report["startup"]
+        self.assertEqual(start["warmup_s"], 1)
+        self.assertAlmostEqual(start["time_to_first_frame_ms"], 70)
+        self.assertAlmostEqual(start["time_to_720p_ms"], 70 + 20 * FRAME_MS)
+        self.assertAlmostEqual(start["time_to_first_audio_ms"], 70)
+        self.assertNotIn("ttff_ms", report["video"])
+        self.assertEqual(report["video"]["resolution_histogram"], {"1280x720": 60})
+        self.assertAlmostEqual(report["video"]["effective_fps"], 30)
+        self.assertGreater(report["video"]["vmaf"]["p05"], 95)
+        self.assertEqual([row["phase"] for row in rows], ["warmup"] * 30 + ["steady"] * 60)
+        self.assertEqual([(row["width"], row["height"]) for row in rows], sizes)
+        self.clean(report)
+
+    def test_upscaled_layer_fails_clean(self):
+        report, _ = self.layers([(1280, 720)] * 40 + [(640, 360)] + [(1280, 720)] * 49)
+        self.assertEqual(report["video"]["resolution_histogram"], {"1280x720": 59, "640x360": 1})
+        with self.assertRaisesRegex(ValueError, "native 720p"):
+            self.clean(report)
+
+    def test_late_720p_fails_clean(self):
+        # Every scored frame is 720p, but the first was shown after the deadline.
+        report, _ = self.layers([(640, 360)] * 30 + [(1280, 720)] * 60)
+        self.assertEqual(report["video"]["resolution_histogram"], {"1280x720": 60})
+        with self.assertRaisesRegex(ValueError, "within the warmup"):
+            self.clean(report)
+
+    def test_stall_across_warmup(self):
+        for burst in (False, True):
+            with self.subTest(burst=burst):
+                # Stop after frame 19 and resume at frame 50, with or without the backlog.
+                resume = 50 + 50 * FRAME_MS
+                backlog = list(range(20, 50)) if burst else []
+                ids = [*range(20), *backlog, *range(50, 90)]
+                times = [50 + i * FRAME_MS for i in range(20)]
+                times += [resume - 1 + i / 100 for i in range(len(backlog))]
+                times += [50 + i * FRAME_MS for i in range(50, 90)]
+                v, _, _ = self.picture(ids, times, [50] * 300, warmup_s=1)
+                # Only the part after the boundary counts.
+                self.assertAlmostEqual(v["max_freeze_ms"], 20 * FRAME_MS, delta=1.1)
+                self.assertAlmostEqual(v["freeze_pct"], 100 / 3, delta=0.1)
+                self.assertAlmostEqual(v["effective_fps"], 30 if burst else 20)
+                self.assertAlmostEqual(v["frames_received_pct"], 100 if burst else 200 / 3)
+
+    def test_warmup_stall_and_outages(self):
+        ids = [*range(5), *range(25, 90)]
+        v, _, _ = self.picture(ids, [50 + i * FRAME_MS for i in ids], [50] * 300, warmup_s=1)
+        self.assertEqual((v["max_freeze_ms"], v["freeze_pct"], v["frames_received_pct"]), (0, 0, 100))
+        # Nothing before the window: the missing prefix is a freeze from its start.
+        ids = range(60, 90)
+        v, _, _ = self.picture(ids, [i * FRAME_MS for i in ids], [50] * 300, warmup_s=1)
+        self.assertAlmostEqual(v["max_freeze_ms"], 1000)
+        self.assertAlmostEqual(v["freeze_pct"], 50)
+        # Nothing after it, or nothing at all.
+        for ids in (range(20), ()):
+            v, _, _ = self.picture(ids, [50 + i * FRAME_MS for i in ids], [50] * 300, warmup_s=1)
+            self.assertAlmostEqual(v["max_freeze_ms"], 2000)
+            self.assertAlmostEqual(v["freeze_pct"], 100)
+            self.assertEqual((v["effective_fps"], v["resolution_histogram"], v["vmaf"]), (0, {}, None))
+
+    def test_audio_after_warmup(self):
+        pcm = self.speech.copy()
+        pcm[:36000] = 0
+        a, latency = self.sound(pcm, warmup_s=1)
+        self.assertEqual((a["silence_pct"], a["underruns"], a["audio_coverage_pct"]), (0, 0, 100))
+        self.assertEqual(latency[:75], [None] * 75)
+        self.assertAlmostEqual(latency[75], 70)
+        # Silence across the boundary counts only from the boundary.
+        pcm[36000:57600] = 0
+        pcm[96000:105600] = 0
+        a, _ = self.sound(pcm, warmup_s=1)
+        self.assertAlmostEqual(a["silence_pct"], 20)
+        self.assertAlmostEqual(a["audio_coverage_pct"], 80)
+        self.assertEqual(a["underruns"], 2)
+        # A stall from 0.8 s whose backlog plays a second late counts from the boundary.
+        clock = 70 + np.arange(len(self.speech)) / 48
+        clock[38400:] += 1000
+        a, _ = audio.measure(self.speech, self.speech, clock, self.temp, 1)
+        self.assertAlmostEqual(a["silence_pct"], 80 / 3)
+        self.assertEqual((a["underruns"], a["audio_coverage_pct"]), (1, 100))
+        # Losing the whole window leaves only warmup matches to place it.
+        a, _ = self.sound(np.r_[self.speech[:48000], np.zeros(96000, "<i2")], warmup_s=1)
+        self.assertEqual((a["silence_pct"], a["audio_coverage_pct"], a["visqol_mos"]), (100, 0, None))
+
+    def test_bad_warmup_and_native_size(self):
+        self.capture([0])
+        audio.write_wav(self.temp / "audio.wav", self.speech[:0])
+        path = self.temp / "timestamps.json"
+        path.write_text(json.dumps({"origin_ms": 0, "video": log_video([5]), "audio": []}))
+        for warmup in (-1, 3, 1.5):
+            with self.subTest(warmup=warmup), self.assertRaisesRegex(ValueError, "warmup"):
+                grade(self.ref, self.temp, self.temp / "result", warmup)
+        for size, error in (((1920, 1080), "canvas"), ((0, 720), "native"), ((1280.0, 720), "native")):
+            path.write_text(json.dumps({"origin_ms": 0, "video": log_video([5], size), "audio": []}))
+            with self.subTest(size=size), self.assertRaisesRegex(ValueError, error):
+                grade(self.ref, self.temp, self.temp / "result")
 
     def test_lag_and_scaled_h264(self):
         compressed = self.temp / "low.mp4"
@@ -78,20 +225,23 @@ class Golden(unittest.TestCase):
         audio.write_wav(self.temp / "audio.wav", np.pad(self.speech, (24_000, 0)))
         log = {
             "origin_ms": 5000,
-            "video_ms": [5070 + i * 1000 / 30 for i in range(90)],
+            "video": log_video([5070 + i * 1000 / 30 for i in range(90)], (426, 240)),
             "audio": [{"sample": 0, "capture_ms": 5070}],
         }
         (self.temp / "timestamps.json").write_text(json.dumps(log))
         output = self.temp / "result"
         subprocess.run(["grader/grade", self.ref, self.temp, output], check=True)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(report["schema_version"], 3)
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
         self.assertEqual(v["frames_received_pct"], 100)
         self.assertAlmostEqual(v["freeze_pct"], 0)
         self.assertAlmostEqual(v["effective_fps"], 30)
-        self.assertEqual(v["ttff_ms"], 70)
+        self.assertEqual(report["startup"]["warmup_s"], 0)
+        self.assertEqual(report["startup"]["time_to_first_frame_ms"], 70)
+        self.assertIsNone(report["startup"]["time_to_720p_ms"])
+        self.assertAlmostEqual(report["startup"]["time_to_first_audio_ms"], 570)
         self.assertLess(v["vmaf"]["mean"], 80)
         self.assertLess(v["vmaf"]["p05"], v["vmaf"]["mean"])
         self.assertEqual(a["audio_coverage_pct"], 100)
@@ -190,7 +340,6 @@ class Golden(unittest.TestCase):
 
     def test_lost_start_and_tail(self):
         v, _, _ = self.picture(range(3, 75), [40 + i * 1000 / 30 for i in range(3, 75)], [40] * 300)
-        self.assertAlmostEqual(v["ttff_ms"], 140)
         self.assertAlmostEqual(v["latency_ms"]["p50"], 40)
         self.assertAlmostEqual(v["max_freeze_ms"], 500)
         self.assertAlmostEqual(v["freeze_pct"], 100 / 6)
@@ -205,7 +354,7 @@ class Golden(unittest.TestCase):
         audio.write_wav(self.temp / "audio.wav", self.speech[:-24000])
         log = {
             "origin_ms": 0,
-            "video_ms": [500 + i * 1000 / 30 for i in range(75)],
+            "video": log_video([500 + i * 1000 / 30 for i in range(75)]),
             "audio": [{"sample": 0, "capture_ms": 500}],
         }
         (self.temp / "timestamps.json").write_text(json.dumps(log))
@@ -249,7 +398,7 @@ class Golden(unittest.TestCase):
             json.dumps(
                 {
                     "origin_ms": 3000,
-                    "video_ms": [],
+                    "video": [],
                     "audio": [{"sample": 0, "capture_ms": 3050}, {"sample": 96000, "capture_ms": 5150}],
                 }
             )
@@ -278,7 +427,6 @@ class Golden(unittest.TestCase):
         clean, _, _ = self.picture(ids, times, [80] * 300)
         self.assertAlmostEqual(clean["latency_ms"]["p50"], 80)
         self.assertAlmostEqual(clean["latency_ms"]["p95"], 140)
-        self.assertAlmostEqual(clean["ttff_ms"], 80)
         # Damage a whole copy on every frame, preserving the underlying picture.
         path = self.temp / "video.y4m"
         cap = Video(path)
@@ -289,7 +437,7 @@ class Golden(unittest.TestCase):
                     f.write(bytes(425))
         other = self.temp / "masked"
         other.mkdir()
-        damaged, _, _ = video.measure(self.frames, cap, times, [80] * 300, other)
+        damaged, _, _ = video.measure(self.frames, cap, shown(times), [80] * 300, other)
         self.assertEqual(damaged, clean)
 
     def test_strip_damage(self):
@@ -313,6 +461,16 @@ class Golden(unittest.TestCase):
             "max_freeze_ms": 50,
         }
         a = {"visqol_mos": 4, "audio_coverage_pct": 80, "silence_pct": 20, "underruns": 1}
+        start = dict(warmup_s=0, time_to_first_frame_ms=1, time_to_720p_ms=None, time_to_first_audio_ms=2.5)
+        serialize(start, v, a, {})
+        for bad in (
+            None,
+            {k: x for k, x in start.items() if k != "time_to_720p_ms"},
+            {**start, "warmup_s": 1.5},
+            {**start, "time_to_first_audio_ms": -1},
+        ):
+            with self.subTest(startup=bad), self.assertRaises(ValueError):
+                serialize(bad, v, a, {})
         for section, key in (
             (v, "frames_received_pct"),
             (v, "freeze_pct"),
@@ -321,7 +479,7 @@ class Golden(unittest.TestCase):
         ):
             value = section.pop(key)
             with self.assertRaisesRegex(ValueError, key):
-                serialize(v, a, {})
+                serialize(start, v, a, {})
             section[key] = value
 
     def test_bad_cache_and_logs(self):
@@ -335,7 +493,7 @@ class Golden(unittest.TestCase):
         cached.write_bytes(b"broken")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             fetch(cache, asset)
-        source.write_text('{"origin_ms": 10, "video_ms": [15,15], "audio": []}')
+        source.write_text(json.dumps({"origin_ms": 10, "video": log_video([15, 15]), "audio": []}))
         with self.assertRaisesRegex(ValueError, "video"):
             clocks(source, 2, 100)
         with self.assertRaisesRegex(ValueError, "video"):

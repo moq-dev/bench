@@ -80,7 +80,7 @@ async function send({ video, audio }) {
 async function receive({ video, audio }) {
 	const picture = video.getReader();
 	const sound = audio.getReader();
-	const video_ms = [];
+	const shown = [];
 	const blocks = [];
 	// Keep observing delivery while a loopback POST stalls. Bound copied
 	// frames by the same two seconds as the processor and drain on stop.
@@ -89,9 +89,9 @@ async function receive({ video, audio }) {
 			const { value: frame, done } = await picture.read();
 			if (done) return controller.close();
 			const time = now();
+			const { width, height } = frame.visibleRect;
 			let data;
 			try {
-				const { width, height } = frame.visibleRect;
 				data = new Uint8Array(4 + frame.allocationSize());
 				new Uint16Array(data.buffer, 0, 2).set([width, height]);
 				if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
@@ -100,7 +100,8 @@ async function receive({ video, audio }) {
 				frame.close();
 			}
 			// Distinguish frames delivered in one coarsened clock tick.
-			video_ms.push(Math.max(time, (video_ms.at(-1) ?? 0) + 0.001));
+			const capture_ms = Math.max(time, (shown.at(-1)?.capture_ms ?? 0) + 0.001);
+			shown.push({ capture_ms, width, height });
 			controller.enqueue(data);
 		},
 	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
@@ -130,7 +131,7 @@ async function receive({ video, audio }) {
 	const [, , origin] = await Promise.all([pictures, samples(), stop]);
 	const { audio: log, pcm } = recording(blocks, origin);
 	await transfer('pcm', pcm);
-	return { video_ms, audio: log };
+	return { video: shown, audio: log };
 }
 
 function command(name) {

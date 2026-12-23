@@ -10,6 +10,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import simulcast
 from .host import monitor
 from .matrix import MOQ_REV, ROOT, ROWS, Cell
 
@@ -40,6 +41,7 @@ def verify(cell: Cell, seed: int, listen: str, evidence: Path):
             raise ValueError(f"missing pin for {component}")
         if component in ("moq", "moq-relay") and pin != MOQ_REV:
             raise ValueError(f"wrong {component} revision")
+    simulcast.verify(cell, manifest)
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict) or hop.get("remote") != listen:

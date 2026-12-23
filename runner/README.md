@@ -75,7 +75,49 @@ the origin of runtime observations.
 Chromium WebRTC adapters must include the native `decoded_sizes` histogram
 returned by [the track writer](../adapters/chromium/), for example
 `{"640x360": 30, "1280x720": 270}`. Counts must cover every captured frame.
-The uniform Clean gates below apply to the captured canvas.
+They must match the per-frame sizes in `timestamps.json` for each resolution,
+warmup included. The runner applies the same check to any adapter that
+reports the histogram.
+
+### Simulcast and ABR ladders
+
+[`simulcast.py`](simulcast.py) requires SFU rows to report a `simulcast` object
+read from the live sender and SFU. One of its three rungs looks like this:
+
+```json
+{
+  "encodings": [{"rid": "q", "active": true, "scale_resolution_down_by": 4}],
+  "sdp_rids": ["q"],
+  "sdp_video_codecs": ["h264"],
+  "sfu_rids": ["q"],
+  "layers": [{
+    "rid": "q", "active": true, "codec": "video/h264", "encoder": "OpenH264",
+    "frames_sent": 300, "bytes_sent": 187500, "frame_width": 320, "frame_height": 180,
+    "quality_limitation_reason": "bandwidth",
+    "quality_limitation_durations": {"bandwidth": 9.1, "cpu": 0, "none": 0.9, "other": 0}
+  }]
+}
+```
+
+| Field | Live source |
+| --- | --- |
+| `encodings` | `RTCRtpSender.getParameters().encodings`, lowest rung first |
+| `sdp_rids` | Send RIDs in the negotiated `a=simulcast` and `a=rid` lines |
+| `sdp_video_codecs` | Distinct lowercase negotiated video codecs, excluding RTX, RED and FEC |
+| `sfu_rids` | RIDs registered on the SFU's producer or track |
+| `layers` | Video `outbound-rtp` stats per RID, with the codec MIME type in lowercase |
+
+All sources must agree on three active RIDs. Every RID must transmit on Clean
+and in receiver mode, with heights ascending to 720. On an impaired sender
+uplink, top rungs may stay at zero frames and bytes if every rung below the
+lowest dormant one transmits and a transmitting rung spent time limited by
+`bandwidth`. A dormant layer may omit `codec`, `encoder` and frame dimensions.
+
+Relay rows report a `ladder` object from the live catalog and session stats.
+`catalog_renditions` lists three H.264 renditions (`name`, `codec`, `width`,
+`height`) ascending to 1280×720. `active_renditions` lists those that
+transmitted (`name`, `frames_sent`, `bytes_sent`). Clean requires the 720p
+rendition and impaired runs require at least one.
 
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
@@ -91,13 +133,28 @@ near-zero profiles and its audio-quality A/V profiles from
 The runner swaps whole links when the original bottleneck points the other
 way. LiveTok-parity applies the cap and loss on the media path with equal
 propagation delays each way and the shaper's default 1500-byte burst and
-100 ms queue. The bandwidth drop starts at 10 s, like cellular-step, and
+100 ms queue. The bandwidth drop starts at 10 s into the scored window, like cellular-step, and
 recovers at 30 s. Every output includes the exact seeded TOML.
 
-Stationary scenarios play one 10-second clip. Dynamic scenarios include a
-full clip after recovery, with 85 seconds for the upstream A/V staircase.
+Every scenario starts with a 30-second warmup (`warmup_s` in the
+[policy](../profiles/epoch-1/policy.toml)), then scores `duration_s` seconds.
+Congestion control and layer selection ramp up under the same impairment but
+outside the scores, and `startup` metrics report how long that took. The value
+covers stock Chromium P2P, which needs 24.25 s to reach 720p. Adapters receive
+one continuous clip and no hint of the boundary.
+
+Profile steps count from the end of the warmup and always follow a 10-second
+scored baseline. The runner adds the warmup to each `at` in the seeded TOML
+because the shaper counts from its own start. The upstream `av-bloat` and
+`av-staircase` profiles had a 30-second lead-in. It is now the shared warmup
+plus the 10-second baseline.
+
+Stationary scenarios score one 10-second clip. Dynamic scenarios include a
+full clip after recovery, with 65 scored seconds for the upstream A/V staircase.
 The shared stamper loops before assigning IDs and generating the audio pilot.
-Change profiles or policy in a new epoch.
+Epoch 1 has never been published, so these profiles changed in place with a
+schema bump. After the first publication, change profiles or policy only in
+a new epoch.
 
 Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw shaper and
 adapter reports, resource samples, grader report, timeline and comparison
@@ -124,12 +181,12 @@ Take differences between monotonic samples for utilization. Sampling starts
 when the runner sends the bound shaper address to the adapter, repeats
 every second and ends at adapter exit.
 
-The epoch-1 Clean gates apply to every seed. Require a 1280×720 capture,
-at least 29 effective fps and 98% frame coverage. The Y4M canvas alone
-cannot identify an upscaled lower layer. VMAF checks the resulting image
-and adapters should preserve layer diagnostics. Mean VMAF must reach 70 and ViSQOL
-MOS 2.8. These are sanity floors with room for software encoders, startup
-adaptation and VoIP Opus. Require at least 98% audio coverage and at most
+The epoch-1 Clean gates apply to the scored window of every seed. Require
+native 1280×720 decoding in every frame, at least 29 effective fps and 98%
+frame coverage. All startup metrics must exist, with 720p reached within the
+warmup. Mean VMAF must reach 70 and ViSQOL
+MOS 2.8. These are sanity floors with room for software encoders
+and VoIP Opus. Require at least 98% audio coverage and at most
 2% silence so a short surviving fragment cannot pass. Median signed lip
 offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
 allowing initial convergence while checking drift. Two consecutive full
