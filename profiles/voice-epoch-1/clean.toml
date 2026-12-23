@@ -1,0 +1,7 @@
+name = "clean"
+seed = 1
+shared = true
+[up]
+delay = "1ms"
+[down]
+delay = "1ms"

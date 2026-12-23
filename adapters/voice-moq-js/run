@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Run one endpoint of a Voice AI call over MoQ JS, per the runner.voice contract."""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+from pathlib import Path
+from urllib.request import urlopen
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
+
+from evidence import FRAME, RATE, Hops, Peers, bound, echo_gain, playout  # noqa: E402
+from grader.audio import read_wav, write_wav  # noqa: E402
+from grader.stamp import pilot  # noqa: E402
+from runner.voice.matrix import scenario_policy  # noqa: E402
+
+BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
+TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
+# The epoch's equal-bitrate Opus rows all run at 32 kbps.
+BITRATE = 32_000
+# Holds the pinned 8 s replies, which arrive about 5 times faster than they play.
+LOOKAHEAD_MS = 10_000
+
+
+def publish(path, value):
+    """Write JSON whole, so a concurrent reader never sees half of it."""
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value))
+    temporary.replace(path)
+
+
+def await_file(path, process=None, deadline_s=20):
+    deadline = time.monotonic() + deadline_s
+    while not path.exists():
+        if process and process.poll() is not None:
+            raise RuntimeError(f"endpoint exited with {process.returncode}")
+        if time.monotonic() >= deadline:
+            raise TimeoutError(path)
+        time.sleep(0.005)
+    return json.loads(path.read_text())
+
+
+def record_event(path, name, stamp):
+    with path.open("a") as events:
+        print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
+
+
+def asset(args, name):
+    corpus = json.loads((args.input_dir / "corpus.json").read_text())
+    entry, = [item for item in corpus["assets"] if item["id"] == name]
+    return args.input_dir / entry["path"]
+
+
+def encode(path):
+    return base64.b64encode(path.read_bytes()).decode()
+
+
+def certificate(work, ip):
+    """Issue the short-lived P-256 certificate WebTransport requires to pin a hash."""
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                    "-days", "10", "-subj", "/CN=moq-bench", "-addext", f"subjectAltName=IP:{ip}",
+                    "-keyout", work / "key.pem", "-out", work / "cert.pem"], check=True, stderr=subprocess.DEVNULL)
+    der = ssl.PEM_cert_to_DER_cert((work / "cert.pem").read_text())
+    return hashlib.sha256(der).hexdigest()
+
+
+def start_relay(ip):
+    relay = subprocess.Popen(["moq-relay", "--listen", f"{ip}:0", "--auth-public", "", "--listen-tls-generate", ip,
+                              "--web-http-listen", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, env=dict(os.environ, NO_COLOR="1"))
+    ports = {}
+    for line in relay.stdout:
+        print(line, file=sys.stderr, end="")
+        if match := re.search(r'listening addr=([\d.]+:\d+) kind="(http|quic)"', line):
+            ports[match[2]] = match[1]
+        if len(ports) == 2:
+            break
+    else:
+        raise RuntimeError("relay failed to bind")
+    drain = threading.Thread(target=lambda: [print(line, file=sys.stderr, end="") for line in relay.stdout])
+    drain.start()
+    with urlopen(f"http://{ports['http']}/certificate.sha256") as response:
+        pin = response.read().decode().strip()
+    return relay, drain, ports["quic"], pin
+
+
+def agent(args, policy, work):
+    ip = args.bind_ip
+    peers = Peers(ip)
+    result, pcm = work / "result.json", work / "uplink.pcm"
+    config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
+                  reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
+                  overlap=policy["kind"] == "aec")
+    relay = None
+    try:
+        if args.adapter == "moq-js-relay":
+            relay, drain, target, pin = start_relay(ip)
+            config.update(connect=f"https://{target}/", pin=pin)
+        else:
+            pin = certificate(work, ip)
+            config.update(listen=args.impairment_endpoint, cert=str(work / "cert.pem"), key=str(work / "key.pem"))
+        endpoint = subprocess.Popen(["bun", BUNDLE / "agent.js", json.dumps(config)], stdout=subprocess.PIPE, text=True)
+        try:
+            for line in endpoint.stdout:
+                if line == "listening\n":
+                    break
+                print(line, file=sys.stderr, end="")
+            else:
+                raise RuntimeError("agent failed to start")
+            threading.Thread(target=lambda: [print(line, file=sys.stderr, end="") for line in endpoint.stdout],
+                             daemon=True).start()
+            local = bound(ip) if relay is None else target
+            peers.watch(int(local.rpartition(":")[2]))
+            publish(args.control_dir / "server", {"pin": pin})
+            print(json.dumps({"ready": local}), flush=True)
+            # The caller hears the reply first. Its render tap dates the event.
+            while endpoint.poll() is None and not (args.control_dir / "first_audio").exists():
+                time.sleep(0.002)
+            if endpoint.poll() is None:
+                record_event(args.events_out, "first_audio", await_file(args.control_dir / "first_audio"))
+            if endpoint.wait() != 0 and not result.exists():
+                raise subprocess.CalledProcessError(endpoint.returncode, "agent.js")
+        finally:
+            endpoint.kill()
+            endpoint.wait()
+    finally:
+        if relay:
+            # Every observation is in, and a graceful stop waits 10 s for the agent's dead session.
+            relay.kill()
+            relay.wait()
+            drain.join()
+    observed = json.loads(result.read_text())
+    spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
+    write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
+    (args.output_dir / "timestamps.json").write_text(
+        json.dumps({"origin_ms": spoken, "audio": playout(observed["arrivals"])}))
+    versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
+                "web-transport": (BUNDLE / "web-transport.version").read_text()}
+    if relay:
+        versions["moq-relay"] = subprocess.check_output(["moq-relay", "--version"], text=True).split()[-1]
+    transport, = {session["transport"] for session in observed["sessions"]}
+    rendition = observed["rendition"]
+    manifest = {
+        "mode": "agent", "transport": transport, "local": local, "peer_history": peers.finish(),
+        "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
+        "channels": rendition["numberOfChannels"], "bitrate_bps": rendition["bitrate"],
+        "max_latency_ms": observed["max_latency_ms"],
+        "encoded_bytes": {"up": observed["uplink_bytes"], "down": observed["reply"]["bytes"]},
+        "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
+        "moq_versions": sorted({session["version"] for session in observed["sessions"]}),
+        # The playout clock hides how promptly a stalled turn's end arrived.
+        "end_receipt_lag_ms": observed["arrivals"][-1] - spoken - len(observed["arrivals"]) * 1000 * FRAME / RATE,
+        "sessions": len(observed["sessions"]), "subscriptions": observed["subscriptions"], "gaps": observed["gaps"],
+        "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")}, "versions": versions,
+    }
+    return manifest, {"burst_origin_ms": observed["reply"]["origin"],
+                      "first_uplink_ms": observed["arrivals"][0] - spoken}
+
+
+def echo(args):
+    """Describe the live room between the rendered reply and the microphone."""
+    profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
+    room = asset(args, profile["rir_asset_id"])
+    near, reply = (read_wav(asset(args, name)) for name in (args.uplink_asset, args.downlink_asset))
+    gain = echo_gain(near.astype(int) - pilot(len(near)), reply.astype(int) - pilot(len(reply)), read_wav(room),
+                     profile["acoustic_delay_ms"], profile["enr_db"])
+    keys = ("rir_asset_id", "acoustic_delay_ms", "enr_db")
+    return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"]},
+            {key: profile[key] for key in keys} | {"render_tap": True})
+
+
+def caller(args, policy, work):
+    server = await_file(args.control_dir / "server")
+    call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(asset(args, args.uplink_asset)),
+            "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": policy["kind"] == "cold-connect"}
+    metadata = {}
+    if policy["kind"] == "aec":
+        call["echo"], metadata = echo(args)
+    result, pcm = work / "result.json", work / "downlink.pcm"
+    # argv cannot hold the audio.
+    config = work / "caller.json"
+    config.write_text(json.dumps(dict(control=str(args.control_dir), result=str(result), pcm=str(pcm),
+                                      page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint, call=call)))
+    hops = Hops(args.impairment_endpoint)
+    hops.start()
+    with subprocess.Popen(["node", BUNDLE / "caller.mjs", config], stdout=sys.stderr) as browser:
+        try:
+            record_event(args.events_out, "utterance_started",
+                         await_file(args.control_dir / "utterance_started", browser))
+            if browser.wait() != 0:
+                raise subprocess.CalledProcessError(browser.returncode, "caller.mjs")
+        finally:
+            browser.kill()
+    seen = hops.finish()
+    observed = json.loads(result.read_text())
+    transport, = observed["transports"]
+    # A slow dial is hedged with a second one, and either may win.
+    if not any(observed["dials"]):
+        raise ValueError("Chromium never established WebTransport")
+    burst = await_file(args.control_dir / "reply")["monotonic_ms"]
+    speaker = observed["speaker"]
+    captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
+                               "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
+    write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
+    (args.output_dir / "downlink_timestamps.json").write_text(
+        json.dumps({"origin_ms": burst, "audio": [
+            {"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
+            for mark in speaker["marks"]]}))
+    # The agent is the source of truth for the budget it subscribed with.
+    publish(args.control_dir / "done", {})
+    heard = await_file(args.control_dir / "budget")
+    rendition = observed["rendition"]
+    interfaces = {hop["interface"] for hop in seen}
+    if len(interfaces) != 1:
+        raise ValueError(f"media left through {interfaces}")
+    manifest = {
+        "mode": "sender", "transport": transport, "hop": {"local": seen[0]["local"], "remote": observed["remote"]},
+        "hop_history": seen, "media_interface": interfaces.pop(), "aec_mode": "browser-baseline",
+        "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
+        "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
+        "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
+        "encoded_bytes": {"up": observed["up"]["bytes"], "down": observed["playout"]["bytes"]},
+        "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
+        "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
+        "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
+        "clock_error_ms": observed["clock_error_ms"],
+        "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
+    }
+    return manifest, metadata | {"scenario": args.scenario, "scenario_kind": policy["kind"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adapter", choices=TOPOLOGY, required=True)
+    parser.add_argument("--role", choices=("agent", "caller"), required=True)
+    for name in ("scenario", "bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
+        parser.add_argument(f"--{name}", required=True)
+    for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--max-latency-ms", type=int, required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as directory:
+        manifest, metadata = (agent if args.role == "agent" else caller)(
+            args, scenario_policy(args.scenario), Path(directory))
+    manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"]}
+    metadata |= {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
+    args.manifest_out.write_text(json.dumps(manifest))
+    (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
+
+
+if __name__ == "__main__":
+    main()

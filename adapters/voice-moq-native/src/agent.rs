@@ -1,0 +1,254 @@
+//! The agent hears the caller out, then bursts its reply back.
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Context;
+use moq_audio::{Format, decode};
+use moq_net::{origin, track};
+use serde_json::{Value, json};
+
+use crate::media::{self, Capture, Negotiated, Speech, Traffic};
+use crate::relay::Relay;
+use crate::{Adapter, Args};
+
+/// How long the synthesizer takes to produce the whole reply, however long it plays for.
+const SYNTHESIS: Duration = Duration::from_millis(1500);
+
+/// Each distinct address the caller's sessions arrived from, in order.
+#[derive(Clone, Default)]
+struct Peers(Arc<Mutex<Vec<(String, SocketAddr)>>>);
+
+impl Peers {
+    fn saw(&self, session: String, remote: SocketAddr) {
+        let mut peers = self.0.lock().unwrap();
+        if !peers.iter().any(|(seen, _)| *seen == session) {
+            peers.push((session, remote));
+        }
+    }
+
+    fn history(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, remote)| remote.to_string())
+            .collect()
+    }
+}
+
+/// How callers reach the agent: its own listener, or a relay beside it.
+enum Hop {
+    Direct(SocketAddr),
+    Relay(
+        Arc<Relay>,
+        #[expect(dead_code, reason = "connected while held")] moq_tokio::Connection,
+    ),
+}
+
+pub async fn run(args: Args) -> anyhow::Result<()> {
+    let reply = args.wav(&args.downlink_asset)?;
+    let traffic = Arc::new(Traffic::new());
+    let (outgoing, incoming) = (moq_tokio::origin::spawn(), moq_tokio::origin::spawn());
+    let mut speech = Speech::publish(&outgoing, "agent")?;
+    let mut session = speech
+        .route
+        .broadcast()
+        .create_track(media::SESSION, track::Info::default())
+        .context("the session track is taken")?;
+
+    let peers = Peers::default();
+    // The negotiated transport of the caller's leg, as the end that accepted it saw it.
+    let (observed, mut transport) = tokio::sync::watch::channel(None::<String>);
+    let hop = match args.adapter {
+        Adapter::MoqNativeDirect => Hop::Direct(
+            listen(
+                &args,
+                &traffic,
+                &outgoing,
+                &incoming,
+                peers.clone(),
+                observed,
+            )
+            .await?,
+        ),
+        Adapter::MoqNativeRelay => {
+            let relay = Arc::new(Relay::spawn(args.impairment_endpoint).await?);
+            let connection =
+                crate::caller::dial(args.bind_ip, relay.addr, &traffic, &outgoing, &incoming)
+                    .await?;
+            tokio::spawn(watch(
+                relay.clone(),
+                connection.observed_address(),
+                peers.clone(),
+                observed,
+            ));
+            Hop::Relay(relay, connection)
+        }
+    };
+    let local = match &hop {
+        Hop::Direct(addr) => *addr,
+        Hop::Relay(relay, _) => relay.addr,
+    };
+    println!("{}", json!({"ready": local.to_string()}));
+
+    let (broadcast, catalog) = media::follow(&incoming, "caller").await?;
+    let negotiated = Negotiated::read(&catalog)?;
+    let mut options = decode::Options::default();
+    options.output.format = Format::S16;
+    options.delay.max = Some(Duration::from_millis(args.max_latency_ms));
+    let rendition = &catalog.audio.renditions[&negotiated.name];
+    let mut heard =
+        decode::Consumer::new(&broadcast, rendition, negotiated.name.clone(), options).await?;
+    let max_latency_ms = u64::try_from(heard.max_delay().as_millis())?;
+    let settings = serde_json::to_vec(&json!({"max_latency_ms": max_latency_ms}))?;
+    session.write_frame(moq_net::frame::Frame::new(
+        moq_net::Timestamp::unscaled(0),
+        settings,
+    ))?;
+
+    let mut capture = Capture::default();
+    while let Some(read) = heard.read().await? {
+        let decode::Read::Frame(frame) = read else {
+            continue;
+        };
+        let samples: Vec<i16> = frame
+            .data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pcm| i16::from_ne_bytes(*pcm))
+            .collect();
+        capture.push(media::monotonic_ms(), &samples);
+    }
+
+    // The caller's turn is over.
+    let burst_origin_ms = args.emit("first_audio")?;
+    args.signal("reply", &json!({"origin_ms": burst_origin_ms}))?;
+    synthesize(&mut speech, &reply).await?;
+    let origin_ms = args.signaled("utterance").await?["origin_ms"]
+        .as_f64()
+        .context("utterance origin")?;
+    capture.write(
+        &args.output_dir.join("audio.wav"),
+        &args.output_dir.join("timestamps.json"),
+        origin_ms,
+    )?;
+    args.signaled("done").await?;
+
+    let transport = transport.wait_for(Option::is_some).await?.clone();
+    let mut versions = json!({"moq": crate::moq_revision()?});
+    if let Hop::Relay(relay, _) = &hop {
+        versions["moq-relay"] = relay.version.clone().into();
+    }
+    let manifest = json!({
+        "adapter": args.adapter.name(),
+        "mode": "agent",
+        "transport": transport,
+        "local": local.to_string(),
+        "peer_history": peers.history(),
+        "negotiated_codec": negotiated.codec,
+        "sample_rate_hz": negotiated.sample_rate,
+        "channels": negotiated.channels,
+        "bitrate_bps": negotiated.bitrate_bps,
+        "max_latency_ms": max_latency_ms,
+        "encoder_backend": media::encoder_backend()?,
+        "decoder_backend": heard.name(),
+        "encoded_bytes": {"down": traffic.sent()},
+        "received_bytes": heard.stats().bytes,
+        "versions": versions,
+    });
+    args.report(
+        &manifest,
+        &json!({
+            "uplink_asset_id": args.uplink_asset,
+            "downlink_asset_id": args.downlink_asset,
+            "burst_origin_ms": burst_origin_ms,
+        }),
+    )?;
+    // The caller hung up. Draining the relay would wait on its reader at an address that is gone.
+    Ok(())
+}
+
+/// Publish the reply as fast as a synthesizer produces it, well ahead of real time.
+pub async fn synthesize(speech: &mut Speech, reply: &[i16]) -> anyhow::Result<()> {
+    let start = tokio::time::Instant::now();
+    for (index, chunk) in reply.chunks(media::TICK_SAMPLES).enumerate() {
+        let done = (index * media::TICK_SAMPLES) as f64 / reply.len() as f64;
+        tokio::time::sleep_until(start + SYNTHESIS.mul_f64(done)).await;
+        speech.write(chunk)?;
+    }
+    speech.finish()
+}
+
+/// Accept the caller's sessions on the agent's own socket.
+async fn listen(
+    args: &Args,
+    traffic: &Arc<Traffic>,
+    outgoing: &origin::Producer,
+    incoming: &origin::Producer,
+    peers: Peers,
+    observed: tokio::sync::watch::Sender<Option<String>>,
+) -> anyhow::Result<SocketAddr> {
+    let mut config = moq_tokio::listen::Config::default();
+    config.bind = Some(moq_tokio::listen::Bind::Addr(args.impairment_endpoint));
+    config.tls.generate = vec!["localhost".into()];
+    let mut server = config.init(Default::default())?.listen().await?;
+    let local = server.local_addr().context("no QUIC socket")?;
+    let (traffic, outgoing, incoming) = (traffic.clone(), outgoing.clone(), incoming.clone());
+    tokio::spawn(async move {
+        for id in 0.. {
+            let Ok(request) = server.accept().await else {
+                return;
+            };
+            let remote = request.link().remote;
+            observed.send_replace(Some(request.transport().as_str().to_owned()));
+            let request = request
+                .with_publisher(&outgoing)
+                .with_subscriber(incoming.clone())
+                .with_stats(traffic.session());
+            let peers = peers.clone();
+            tokio::spawn(async move {
+                match request.ok().await {
+                    Ok(session) => {
+                        if let Some(remote) = remote {
+                            peers.saw(format!("{id}"), remote);
+                        }
+                        let end = session.closed().await;
+                        eprintln!("session {id} from {remote:?} ended: {end:?}");
+                    }
+                    Err(err) => eprintln!("session {id} from {remote:?} refused: {err}"),
+                }
+            });
+        }
+    });
+    Ok(local)
+}
+
+/// Record the caller's sessions as the relay lists them, leaving out the agent's own.
+async fn watch(
+    relay: Arc<Relay>,
+    own: Option<SocketAddr>,
+    peers: Peers,
+    observed: tokio::sync::watch::Sender<Option<String>>,
+) {
+    let own = own.map(|addr| addr.to_string());
+    while !observed.is_closed() {
+        // The relay stops answering only when it is going away, which its sessions report.
+        for session in relay.sessions().await.unwrap_or_default() {
+            let (Some(id), Some(remote)) = (session["id"].as_str(), session["remote"].as_str())
+            else {
+                continue;
+            };
+            if Some(remote) == own.as_deref() || session["stats"] == Value::Null {
+                continue;
+            }
+            if let Ok(remote) = remote.parse() {
+                peers.saw(id.to_owned(), remote);
+                observed.send_replace(session["transport"].as_str().map(str::to_owned));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}

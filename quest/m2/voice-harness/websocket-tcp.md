@@ -52,10 +52,6 @@ Implementation steps:
 
 - linux - requires orchestrator Linux `netem`/netns packet-level TCP impairment and netns IP rotation
 
-## Required
-
-- [Voice AI anti-tamper orchestrator, impairment profiles, and Linux netem harness](/quest/m2/voice-harness/orchestrator.md) - Voice AI adapter CLI contract, Linux `netem`/netns anti-bypass harness, and `profiles/voice-epoch-1/`
-
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue

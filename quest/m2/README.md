@@ -12,7 +12,7 @@ shootout view staged across `voice-epoch-1` (`0.22.x`), `voice-epoch-2`
 ## Plan
 
 Every quest in `m2` upholds the anti-tamper invariants in `AGENTS.md` (no
-bespoke adapter rate control, verified `moq-shaper` / Linux `netem` anti-bypass
+bespoke adapter rate control, verified uniform Linux `tc netem` anti-bypass
 byte floors, runtime-observed `adapter.json`, Voice AI Clean baseline gates, 3
 fixed deterministic seeds with exclusive host lock, epoch-locked profiles and
 formulas, and coverage-paired raw metrics with playable audio/video evidence).

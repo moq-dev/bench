@@ -1,4 +1,5 @@
-// One process per seed. All codec calls run on the single RTC thread.
+// One process per seed. Video codecs run on their own thread and Opus on
+// the RTC thread.
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -18,9 +19,9 @@ static void bitrate(x264_param_t *p, int kbps) {
     p->rc.i_vbv_buffer_size = kbps;
 }
 
-const char *start_codecs(int kbps) {
+bool start_encoders(int kbps) {
     x264_param_t p;
-    if (x264_param_default_preset(&p, "veryfast", "zerolatency")) return NULL;
+    if (x264_param_default_preset(&p, "veryfast", "zerolatency")) return false;
     p.i_width = 1280;
     p.i_height = 720;
     p.i_fps_num = 30;
@@ -30,15 +31,19 @@ const char *start_codecs(int kbps) {
     p.b_annexb = 1;
     p.rc.i_rc_method = X264_RC_ABR;
     bitrate(&p, kbps);
-    if (x264_param_apply_profile(&p, "baseline")) return NULL;
+    if (x264_param_apply_profile(&p, "baseline")) return false;
     encoder = x264_encoder_open(&p);
+    mic = opus_encoder_create(48000, 1, OPUS_APPLICATION_AUDIO, NULL);
+    return encoder && mic && !opus_encoder_ctl(mic, OPUS_SET_BITRATE(64000));
+}
+
+const char *start_decoders(void) {
     decoder = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
-    if (!encoder || !decoder) return NULL;
+    if (!decoder) return NULL;
     decoder->thread_count = 1;
     if (avcodec_open2(decoder, NULL, NULL)) return NULL;
-    mic = opus_encoder_create(48000, 1, OPUS_APPLICATION_AUDIO, NULL);
     speaker = opus_decoder_create(48000, 1, NULL);
-    if (!mic || !speaker || opus_encoder_ctl(mic, OPUS_SET_BITRATE(64000))) return NULL;
+    if (!speaker) return NULL;
     return decoder->codec->name;
 }
 
@@ -68,7 +73,7 @@ int encode_video(uint8_t *raw, int64_t pts, int kbps, bool force_idr, uint8_t **
     return size;
 }
 
-int decode_video(const uint8_t *data, int len, uint8_t *raw, int capacity) {
+int decode_video(const uint8_t *data, int len, uint8_t *raw, int capacity, int size[2]) {
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
     int result = -1;
@@ -78,9 +83,12 @@ int decode_video(const uint8_t *data, int len, uint8_t *raw, int capacity) {
     if (!rc) rc = avcodec_receive_frame(decoder, frame);
     // A lost parameter set can leave inter frames undecodable until the next IDR.
     if (rc == AVERROR_INVALIDDATA || rc == AVERROR(EAGAIN)) result = 0;
-    if (!rc && frame->width == 1280 && frame->height == 720 && frame->format == AV_PIX_FMT_YUV420P)
+    if (!rc && frame->width == 1280 && frame->height == 720 && frame->format == AV_PIX_FMT_YUV420P) {
+        size[0] = frame->width;
+        size[1] = frame->height;
         result = av_image_copy_to_buffer(raw, capacity, (const uint8_t *const *)frame->data,
             frame->linesize, frame->format, frame->width, frame->height, 1);
+    }
 done:
     av_packet_free(&packet);
     av_frame_free(&frame);
@@ -95,9 +103,12 @@ int decode_audio(const uint8_t *data, int len, int16_t *pcm) {
     return opus_decode(speaker, data, len, pcm, 960, 0);
 }
 
-void close_codecs(void) {
+void close_encoders(void) {
     x264_encoder_close(encoder);
-    avcodec_free_context(&decoder);
     opus_encoder_destroy(mic);
+}
+
+void close_decoders(void) {
+    avcodec_free_context(&decoder);
     opus_decoder_destroy(speaker);
 }

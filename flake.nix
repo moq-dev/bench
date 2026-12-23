@@ -47,10 +47,10 @@
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
-          BENCH_MOQ_JS_SOURCE = moq.outPath;
-          BENCH_MOQ_JS_REV = moq.rev or "unversioned";
-          BENCH_MOQ_JS_LIBAV = moq.packages.${system}.moq-libav;
-          BENCH_MOQ_JS_RELAY = "${moq.packages.${system}.moq-relay}/bin/moq-relay";
+          BENCH_VOICE_MOQ_JS = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
+            inherit moq;
+            inherit (moq.packages.${system}) moq-libav;
+          };
           GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
           shellHook = ''
             # Keep the shared mbx Cargo cache in front of the toolchain Cargo.
@@ -75,6 +75,9 @@
             nodejs_24
             just
             git
+            openssl
+            iproute2
+            util-linux
             (python3.withPackages (ps: [
               ps.numpy
               ps.pillow
@@ -94,7 +97,6 @@
             ffmpeg-full.dev
             moq.packages.${system}.moq
             moq.packages.${system}.moq-relay
-            moq.packages.${system}.moq-shaper
           ];
         };
 
