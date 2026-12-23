@@ -107,6 +107,23 @@ metrics. Change the schema version and epoch before changing these formulas.
   on the right, receiver sound and a live timing overlay. The replay holds
   the last presented picture across gaps.
 
+## Voice calibration
+
+`grader/voice-calibrate` checks the Voice graders without any contender adapter.
+Both modes print Markdown tables, write a JSON report under `.tmp/voice-calibrate/`
+(override with `--output`) and exit nonzero on failure.
+
+```sh
+nix develop --command grader/voice-calibrate --verify
+nix develop --command grader/voice-calibrate --compare-checkpoints
+```
+
+- `--verify` grades the whole pinned corpus with the active recognizer: Clean twice,
+  Opus at 32, 48 and 64 kbps, pilot cancellation, and impairments that must lower
+  the scores. `caller-turn-02` currently fails because the recognizer hears "Fan" for "Van".
+- `--compare-checkpoints` runs each pinned recognizer in processes that receive only
+  numbered audio clips, then scores the transcripts. It downloads about 2 GB once.
+
 The PR suite (`nix develop --command just check`) generates its own media
 offline and exercises the production scorers. Nix also checks ViSQOL against
 Google's 48 kHz guitar/AAC conformance vector.
