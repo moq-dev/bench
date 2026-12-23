@@ -16,13 +16,14 @@ from .voice.impairment import verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, voice_matrix
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
+from grader.voice.report import SCHEMA_VERSION
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "voice"
 
 
 def good_report():
     paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
-    return dict(suite="voice", schema_version=4, epoch=1, scenario="clean",
+    return dict(suite="voice", schema_version=SCHEMA_VERSION, epoch=1, scenario="clean",
                 text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256,
                 uplink=dict(paired, wer=0, entity_accuracy_pct=100),
                 downlink=dict(paired, visqol_mos=4))
