@@ -77,6 +77,46 @@ returned by [the track writer](../adapters/chromium/), for example
 `{"640x360": 30, "1280x720": 270}`. Counts must cover every captured frame.
 The uniform Clean gates below apply to the captured canvas.
 
+### Simulcast and ABR ladders
+
+[`simulcast.py`](simulcast.py) requires SFU rows to report a `simulcast` object
+read from the live sender and SFU. One of its three rungs looks like this:
+
+```json
+{
+  "encodings": [{"rid": "q", "active": true, "scale_resolution_down_by": 4}],
+  "sdp_rids": ["q"],
+  "sdp_video_codecs": ["h264"],
+  "sfu_rids": ["q"],
+  "layers": [{
+    "rid": "q", "active": true, "codec": "video/h264", "encoder": "OpenH264",
+    "frames_sent": 300, "bytes_sent": 187500, "frame_width": 320, "frame_height": 180,
+    "quality_limitation_reason": "bandwidth",
+    "quality_limitation_durations": {"bandwidth": 9.1, "cpu": 0, "none": 0.9, "other": 0}
+  }]
+}
+```
+
+| Field | Live source |
+| --- | --- |
+| `encodings` | `RTCRtpSender.getParameters().encodings`, lowest rung first |
+| `sdp_rids` | Send RIDs in the negotiated `a=simulcast` and `a=rid` lines |
+| `sdp_video_codecs` | Distinct lowercase negotiated video codecs, excluding RTX, RED and FEC |
+| `sfu_rids` | RIDs registered on the SFU's producer or track |
+| `layers` | Video `outbound-rtp` stats per RID, with the codec MIME type in lowercase |
+
+All sources must agree on three active RIDs. Every RID must transmit on Clean
+and in receiver mode, with heights ascending to 720. On an impaired sender
+uplink, top rungs may stay at zero frames and bytes if every rung below the
+lowest dormant one transmits and a transmitting rung spent time limited by
+`bandwidth`. A dormant layer may omit `codec`, `encoder` and frame dimensions.
+
+Relay rows report a `ladder` object from the live catalog and session stats.
+`catalog_renditions` lists three H.264 renditions (`name`, `codec`, `width`,
+`height`) ascending to 1280×720. `active_renditions` lists those that
+transmitted (`name`, `frames_sent`, `bytes_sent`). Clean requires the 720p
+rendition and impaired runs require at least one.
+
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
 transmitted layers. Reject missing counters. The shaper must exit successfully
