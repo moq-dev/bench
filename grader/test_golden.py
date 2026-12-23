@@ -181,6 +181,12 @@ class Golden(unittest.TestCase):
         self.assertAlmostEqual(a["silence_pct"], 20)
         self.assertAlmostEqual(a["audio_coverage_pct"], 80)
         self.assertEqual(a["underruns"], 2)
+        # A stall from 0.8 s whose backlog plays a second late counts from the boundary.
+        clock = 70 + np.arange(len(self.speech)) / 48
+        clock[38400:] += 1000
+        a, _ = audio.measure(self.speech, self.speech, clock, self.temp, 1)
+        self.assertAlmostEqual(a["silence_pct"], 80 / 3)
+        self.assertEqual((a["underruns"], a["audio_coverage_pct"]), (1, 100))
         # Losing the whole window leaves only warmup matches to place it.
         a, _ = self.sound(np.r_[self.speech[:48000], np.zeros(96000, "<i2")], warmup_s=1)
         self.assertEqual((a["silence_pct"], a["audio_coverage_pct"], a["visqol_mos"]), (100, 0, None))

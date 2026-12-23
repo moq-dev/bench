@@ -111,7 +111,9 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   full-band SVR model. Fewer than 45 analysis windows (960 ms) yields null.
   Count quiet playback intervals (RMS below 32 PCM units) independently
   between the first and last matches, extending by the missing prefix and
-  tail. Include clock gaps and exclude warmup and post-roll. With no scored
+  tail. Include clock gaps and exclude warmup and post-roll. After a warmup,
+  the window opens like video's, by the last match played before the warmup's
+  end if that is earlier than the first scored match implies. With no scored
   matches, use the latency of the last warmup match, or else the reference
   duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
 - **A/V sync** subtracts each advancing ID's video latency from audio latency at

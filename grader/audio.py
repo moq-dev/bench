@@ -127,7 +127,13 @@ def window(latency, clock, first=0):
         known = [value for value in latency[:first] if value is not None][-1:]
     if not known:
         known = [clock[0] if len(clock) else 0]
-    return first * 10 + known[0], len(latency) * 10 + known[-1]
+    # A stall across the boundary cannot push the window back and hide its silence.
+    before = [
+        value
+        for index, value in enumerate(latency[:first])
+        if value is not None and index * 10 + value <= first * 10
+    ]
+    return first * 10 + min([known[0], *before[-1:]]), len(latency) * 10 + known[-1]
 
 
 def interruptions(captured, clock, latency, first=0):
