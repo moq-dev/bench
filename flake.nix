@@ -47,6 +47,8 @@
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
+          # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libpulseaudio ];
           GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
           shellHook = ''
             # Keep the shared mbx Cargo cache in front of the toolchain Cargo.
@@ -89,6 +91,7 @@
             pkg-config
             x264
             libopus
+            pulseaudio
             ffmpeg-full.dev
             moq.packages.${system}.moq
             moq.packages.${system}.moq-relay
