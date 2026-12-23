@@ -5,12 +5,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
 from .audio import read_wav, write_wav
 from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
+from .voice import calibrate, model
 from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
@@ -368,7 +369,7 @@ class VoiceGolden(unittest.TestCase):
                 score_uplink(reference, reference, {"transcript": "hello"}, timestamps=path, hypothesis="hello")
 
 
-class VoiceCorpus(unittest.TestCase):
+class CorpusFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -396,6 +397,8 @@ class VoiceCorpus(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+
+class VoiceCorpus(CorpusFixture):
     def test_schema_and_deterministic_pilot(self):
         validate_voice_manifest(self.manifest)
         first, second = self.root / "first", self.root / "second"
@@ -646,6 +649,146 @@ class VoiceCorpus(unittest.TestCase):
         report, _ = self.run_grade(self.mic)
         self.assertIsNone(report["downlink"]["barge_in_stop_ms"])
         self.assertIsNone(report["downlink"]["barge_in_post_stop_leak_ms"])
+
+
+class VoiceCalibration(CorpusFixture):
+    """Check the calibration runner on synthetic media with a fake recognizer."""
+
+    SECRET = "zebra quartz"
+
+    def setUp(self):
+        super().setUp()
+        by_digest = {digest: self.files[name] for name, _, digest in VOICE_ASSETS}
+        for asset in self.manifest["assets"]:
+            if asset["role"] in ("caller_prompt", "downlink_reply"):
+                asset.update(transcript=self.SECRET, entities=self.SECRET.split())
+                write_wav(self.files[asset["id"]], np.random.default_rng(5).normal(0, 2500, 160 * 48))
+        self.enter(patch.object(calibrate, "fetch", lambda _, asset: by_digest[asset[1]]))
+        self.enter(patch.object(calibrate, "stamp_voice_from_cache", lambda _, output: stamp_voice(self.manifest, self.files, output)))
+
+    def enter(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def compare(self, hear, codec=lambda samples, _: samples):
+        """Run the comparison in-process; hear(run) is what the run-th recognizer transcribes."""
+        self.sherpa, self.commands, runs = MagicMock(), [], []
+
+        def build(**_):
+            runs.append(None)
+            recognizer = MagicMock()
+            recognizer.create_stream.return_value.result.text = hear(len(runs))
+            return recognizer
+
+        self.sherpa.OfflineRecognizer.from_transducer.side_effect = build
+
+        def spawn(command):
+            self.commands.append(command)
+            directory, precision, clips, output = command
+            self.visible = {path.name: np.load(path) for path in clips.iterdir()}
+            calibrate.recognize(directory, precision, clips, output)
+
+        work = self.root / "work"
+        work.mkdir()
+        self.enter(patch.dict("sys.modules", sherpa_onnx=self.sherpa))
+        self.enter(patch.object(calibrate, "unpack", lambda item, _: Path("/models") / item.name))
+        self.enter(patch.object(calibrate, "_spawn", spawn))
+        self.enter(patch.object(calibrate, "RECOGNIZER_JOBS", 1))
+        self.enter(patch.object(calibrate, "opus", codec))
+        return calibrate.compare_checkpoints(self.root, work)
+
+    def test_recognizer_never_sees_references(self):
+        report = self.compare(lambda _: "something else")
+        self.assertEqual(report["failures"], [])
+        clips = 4 * 5 + len(calibrate.CORRUPTIONS)
+        self.assertEqual(sorted(self.visible), [f"{i:03}.npy" for i in range(clips)])
+        self.assertTrue(all(clip.dtype == np.float32 for clip in self.visible.values()))
+        # Clean clips are the stamped callers with the pilot cancelled exactly.
+        for i in range(4):
+            np.testing.assert_array_equal(self.visible[f"{i + 4:03}.npy"], self.visible[f"{i:03}.npy"])
+        seen = repr((self.commands, self.sherpa.mock_calls)).casefold()
+        for leak in ("hotword", "caller", *self.SECRET.split()):
+            self.assertNotIn(leak, seen)
+
+        # The calibrated recognizer is configured exactly like production scoring.
+        settings = self.sherpa.OfflineRecognizer.from_transducer.call_args_list[0].kwargs
+        self.sherpa.reset_mock()
+        with patch.object(model, "model_dir", return_value=Path("/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")):
+            model.transcribe(np.zeros(10))
+        self.assertEqual(settings, self.sherpa.OfflineRecognizer.from_transducer.call_args.kwargs)
+
+    def test_comparison_report_schema(self):
+        report = self.compare(lambda _: "Zebra quartz, said Fan.", codec=calibrate.opus)
+        self.assertEqual(set(report), {"audio_s", "concurrent_recognizers", "checkpoints", "failures"})
+        self.assertEqual(set(report["checkpoints"]), {"v2-int8", "v3-int8", "v2-fp16"})
+        for item in report["checkpoints"].values():
+            self.assertTrue(item["deterministic"])
+            self.assertEqual({(row["condition"], row["caller"]) for row in item["results"]},
+                             {(condition, caller) for condition in ("raw", "clean", "opus-32", "opus-48", "opus-64") for caller in calibrate.CALLERS})
+            self.assertEqual({row["name_heard"] for row in item["results"] if row["caller"] == "caller-turn-02"}, {"Fan"})
+            self.assertEqual({row["wer"] for row in item["results"]}, {1.0})
+            self.assertGreater(item["peak_rss_mib"], 0)
+        self.assertIn("| v3-int8 | opus-48 | 100.00% / 100.00% |", calibrate.comparison_table(report))
+
+    def test_comparison_reports_unstable_and_gullible_recognizers(self):
+        report = self.compare(lambda run: f"van nineteen thirty {run}")
+        self.assertEqual(len(report["failures"]), 3 * (1 + len(calibrate.CORRUPTIONS)))
+        self.assertIn("v2-int8: repeat run changed a transcript", report["failures"])
+        self.assertIn("v2-fp16: accepted name: Van -> Percy", report["failures"])
+
+    def test_corruption_replaces_only_its_span(self):
+        samples = np.arange(480, dtype=np.int16)
+        swap = calibrate.corrupt(samples, calibrate.Corruption("", (2, 4), (6, 9), ""))
+        np.testing.assert_array_equal(swap, np.r_[samples[:96], samples[288:432], samples[192:]])
+        blank = calibrate.corrupt(samples, calibrate.Corruption("", (2, 4), None, ""))
+        np.testing.assert_array_equal(blank, np.r_[samples[:96], np.zeros(96), samples[192:]])
+
+    def test_neutral_codec_commands(self):
+        encode, decode = calibrate.opus_commands("in.wav", "x.opus", "out.wav", 48)
+        self.assertEqual(encode, "ffmpeg -v error -i in.wav -c:a libopus -b:a 48k x.opus".split())
+        self.assertEqual(decode, "ffmpeg -v error -i x.opus out.wav".split())
+
+    def test_pilot_checks_catch_residue_and_fabricated_tails(self):
+        stamp_voice(self.manifest, self.files, self.root / "ref")
+        names = calibrate.CALLERS + calibrate.REPLIES
+        raw = {name: read_wav(self.files[name]) for name in names}
+        stamped = {name: read_wav(self.root / f"ref/{name}.wav") for name in names}
+        assets = {asset["id"]: asset for asset in self.manifest["assets"]}
+        rows, failures = calibrate.pilot_checks(raw, stamped, assets)
+        self.assertEqual(failures, [])
+        self.assertEqual({(row["tail_ms"], row["zeroed_tail_coverage_pct"], row["truncated_tail_coverage_pct"]) for row in rows}, {(60, 62.5, 62.5)})
+        residue = dict(raw, **{"caller-turn-01": np.r_[raw["caller-turn-01"][:-1], 9999]})
+        rows, failures = calibrate.pilot_checks(residue, stamped, assets)
+        self.assertEqual((rows[0]["mismatched_samples"], rows[0]["mismatched_tail_samples"], len(failures)), (1, 1, 1))
+        # A scorer that credits audio it never received must be caught.
+        with patch.object(calibrate, "score_uplink", lambda reference, _, asset, **options: score_uplink(reference, reference, asset, **options)):
+            self.assertEqual(len(calibrate.pilot_checks(raw, stamped, assets)[1]), 2 * len(names))
+
+    def test_verification_detects_failures(self):
+        section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+        good = dict(uplink=dict(section, wer=0, entity_accuracy_pct=100, intelligible_turn_pct=100), downlink=dict(section, visqol_mos=4.7))
+        self.assertEqual(calibrate.floor_failures(good), [])
+        for side, key, bad in (("uplink", "wer", 0.21), ("uplink", "entity_accuracy_pct", 99), ("uplink", "intelligible_turn_pct", 0),
+                               ("downlink", "visqol_mos", None), ("downlink", "visqol_mos", 2.7), ("uplink", "speech_coverage_pct", 97),
+                               ("downlink", "audio_coverage_pct", 97), ("downlink", "silence_pct", 0.1), ("uplink", "underruns", 1)):
+            with self.subTest(side=side, key=key, bad=bad):
+                self.assertEqual(len(calibrate.floor_failures({**good, side: {**good[side], key: bad}})), 1)
+
+        expected = {"uplink.wer": "up", "uplink.speech_coverage_pct": "down"}
+        worse = dict(uplink=dict(good["uplink"], wer=0.5, speech_coverage_pct=60))
+        self.assertEqual(calibrate.degradation_failures("loss", good, worse, expected), [])
+        hidden = dict(uplink=dict(worse["uplink"], speech_coverage_pct=100))
+        self.assertEqual(calibrate.degradation_failures("loss", good, hidden, expected),
+                         ["loss: uplink.speech_coverage_pct went 100 -> 100, expected down"])
+
+        first, second = self.root / "a", self.root / "b"
+        for directory in (first, second):
+            directory.mkdir()
+            for name in calibrate.EVIDENCE:
+                (directory / name).write_text("same")
+        self.assertEqual(calibrate.evidence_differences(first, second), [])
+        (second / "comparison.mp4").write_text("diff")
+        self.assertEqual(calibrate.evidence_differences(first, second), ["comparison.mp4"])
 
 
 if __name__ == "__main__":
