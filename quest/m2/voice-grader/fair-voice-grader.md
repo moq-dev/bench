@@ -86,10 +86,19 @@ Implementation steps:
     - Replace the rigid `±24`-sample shift expansion and strictly
       non-overlapping 480-sample DP constraint in `locate()` with monotonic
       WSOLA-tolerant tracking (strictly advancing capture positions without
-      allowing duplicate/PLC matches to reuse the same capture span).
-  - Audit `runner/voice/bundle.py:clean()` against `AGENTS.md` Rule 4 so stock
-    Opus DTX/VAD during silent pauses is not falsely penalized while keeping
-    `speech_coverage_pct >= 98` and `silence_pct <= 2` strict.
+      allowing duplicate/PLC matches to reuse the same capture span). Update
+      `_cancel_matches` (`grader/voice/score.py`) so each captured sample has
+      the pilot subtracted at most once when adjacent WSOLA matches overlap
+      (never double-subtracting the `±400` pilot), and update `audio.measure()`
+      (`grader/audio.py`) to join only the non-overlapping slice of each match
+      so ViSQOL never scores repeated fragments.
+  - Have Voice count silence only where the unstamped reference is active for
+    both uplink and downlink (updating `audio.interruptions` in
+    `grader/audio.py`, `grader/voice/score.py`, `calibrate.floor_failures` in
+    `grader/voice/calibrate.py`, and `runner/voice/bundle.py:clean()` against
+    `AGENTS.md` Rule 4) so stock Opus DTX/VAD during silent pauses is not
+    falsely penalized while keeping `speech_coverage_pct >= 98` and
+    `silence_pct <= 2` strict.
   - Keep `m0` A/V conferencing `grader.test_golden` scores untouched (if shared
     `grader/audio.py` logic changes `m0`, isolate Voice-only helpers so `m0`
     stays bit-identical).
