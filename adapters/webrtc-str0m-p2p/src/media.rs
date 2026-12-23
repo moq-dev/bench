@@ -3,7 +3,10 @@ use std::{
     ffi::{c_char, CStr},
     fs::File,
     io::{BufRead, BufReader, BufWriter, Read, Write},
+    os::{fd::RawFd, unix::net::UnixStream},
     path::Path,
+    sync::mpsc::{channel, Receiver, Sender, TryRecvError},
+    thread::{self, JoinHandle},
 };
 
 const FRAME: usize = 1280 * 720 * 3 / 2;
@@ -33,13 +36,23 @@ extern "C" {
     fn close_decoders();
 }
 
-/// The stamped clip, encoded as it plays.
+/// Encoder settings for the next frame, read when it is due.
+struct Job {
+    rate: i32,
+    force_idr: bool,
+}
+
+/// The stamped clip, encoded as it plays. Video encodes on its own thread, so a
+/// slow frame never holds up the Opus packets due meanwhile.
 pub struct Source {
-    input: BufReader<File>,
     pcm: Vec<i16>,
-    raw: Vec<u8>,
     v: usize,
     a: usize,
+    written: usize,
+    jobs: Sender<Job>,
+    frames: Receiver<Result<Vec<u8>>>,
+    ready: UnixStream,
+    encoder: JoinHandle<()>,
     pub force_idr: bool,
     pub rate: i32,
     pub bytes: usize,
@@ -60,12 +73,29 @@ impl Source {
         );
         let rate = INITIAL - 64;
         ensure!(unsafe { start_encoders(rate) }, "encoder setup failed");
+        let (jobs, due) = channel::<Job>();
+        let (encoded, frames) = channel();
+        let (ready, mut wake) = UnixStream::pair()?;
+        ready.set_nonblocking(true)?;
+        let encoder = thread::spawn(move || {
+            let mut raw = vec![0; FRAME];
+            for (pts, job) in due.iter().enumerate() {
+                let frame = encode(&mut input, &mut raw, pts, job);
+                // The RTC thread hung up, which it does only on its own error.
+                if encoded.send(frame).is_err() || wake.write_all(&[0]).is_err() {
+                    break;
+                }
+            }
+        });
         Ok(Self {
-            input,
             pcm,
-            raw: vec![0; FRAME],
             a: 0,
             v: 0,
+            written: 0,
+            jobs,
+            frames,
+            ready,
+            encoder,
             force_idr: false,
             rate,
             bytes: 0,
@@ -80,13 +110,21 @@ impl Source {
         .flatten()
         .min()
     }
+    /// Whether every frame has been encoded and handed to str0m.
+    pub fn done(&self) -> bool {
+        self.next().is_none() && self.written == self.v
+    }
+    /// Readable once an encoded frame is waiting for `send`.
+    pub fn ready(&self) -> RawFd {
+        self.ready.as_raw_fd()
+    }
     pub fn send(&mut self, rtc: &mut Rtc, mids: [Mid; 2], origin: Instant) -> Result<()> {
         while let Some(sample) = self.next() {
             let at = origin + duration(sample);
             if at > Instant::now() {
                 break;
             }
-            let (idx, codec, time, data) = if sample == self.a {
+            if sample == self.a {
                 let mut data = vec![0; 4000];
                 // The input has whole 960-sample blocks, and libopus receives the output capacity.
                 let len = unsafe {
@@ -99,56 +137,81 @@ impl Source {
                 ensure!(len > 0);
                 data.truncate(len as usize);
                 self.a += 960;
-                (
-                    0,
-                    Codec::Opus,
-                    MediaTime::new(sample as u64, Frequency::FORTY_EIGHT_KHZ),
-                    data,
-                )
+                let time = MediaTime::new(sample as u64, Frequency::FORTY_EIGHT_KHZ);
+                self.write(rtc, mids[0], Codec::Opus, at, time, data)?;
             } else {
-                let mut marker = [0; 6];
-                self.input.read_exact(&mut marker)?;
-                ensure!(&marker == b"FRAME\n");
-                self.input.read_exact(&mut self.raw)?;
-                let mut ptr = std::ptr::null();
-                let size = unsafe {
-                    encode_video(
-                        self.raw.as_mut_ptr(),
-                        self.v as i64,
-                        self.rate,
-                        std::mem::take(&mut self.force_idr),
-                        &mut ptr,
-                    )
-                };
-                ensure!(size > 0, "x264 failed");
-                // x264 owns the contiguous access unit until the next encode.
-                let data = unsafe { std::slice::from_raw_parts(ptr, size as usize) }.to_vec();
                 self.v += 1;
-                (
-                    1,
-                    Codec::H264,
-                    MediaTime::new((self.v - 1) as u64 * 3000, Frequency::NINETY_KHZ),
-                    data,
-                )
-            };
-            let writer = rtc.writer(mids[idx]).context("missing writer")?;
-            let pt = writer
-                .payload_params()
-                .find(|p| p.spec().codec == codec)
-                .context("missing codec")?
-                .pt();
-            self.bytes += data.len();
-            writer.write(pt, at, time, data)?;
+                let force_idr = std::mem::take(&mut self.force_idr);
+                let job = Job {
+                    rate: self.rate,
+                    force_idr,
+                };
+                self.jobs.send(job).context("video encoder stopped")?;
+            }
         }
+        // Clear the wakeups first, so a frame finishing now still leaves one behind.
+        while matches!(self.ready.read(&mut [0; 64]), Ok(n) if n > 0) {}
+        loop {
+            let data = match self.frames.try_recv() {
+                Ok(frame) => frame?,
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => bail!("video encoder stopped"),
+            };
+            let at = origin + duration(self.written * 1600);
+            let time = MediaTime::new(self.written as u64 * 3000, Frequency::NINETY_KHZ);
+            self.written += 1;
+            self.write(rtc, mids[1], Codec::H264, at, time, data)?;
+        }
+    }
+    fn write(
+        &mut self,
+        rtc: &mut Rtc,
+        mid: Mid,
+        codec: Codec,
+        at: Instant,
+        time: MediaTime,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        let writer = rtc.writer(mid).context("missing writer")?;
+        let pt = writer
+            .payload_params()
+            .find(|p| p.spec().codec == codec)
+            .context("missing codec")?
+            .pt();
+        self.bytes += data.len();
+        writer.write(pt, at, time, data)?;
         Ok(())
     }
     /// Close the encoders and name the one that ran.
-    pub fn finish(&self) -> String {
+    pub fn finish(self) -> Result<String> {
+        drop(self.jobs);
+        ensure!(self.encoder.join().is_ok(), "video encoder panicked");
         unsafe {
             close_encoders();
-            format!("x264 build {}", encoder_build())
+            Ok(format!("x264 build {}", encoder_build()))
         }
     }
+}
+
+/// Encode the next frame of the clip into one Annex B access unit.
+fn encode(input: &mut impl Read, raw: &mut [u8], pts: usize, job: Job) -> Result<Vec<u8>> {
+    let mut marker = [0; 6];
+    input.read_exact(&mut marker)?;
+    ensure!(&marker == b"FRAME\n");
+    input.read_exact(raw)?;
+    let mut ptr = std::ptr::null();
+    let size = unsafe {
+        encode_video(
+            raw.as_mut_ptr(),
+            pts as i64,
+            job.rate,
+            job.force_idr,
+            &mut ptr,
+        )
+    };
+    ensure!(size > 0, "x264 failed");
+    // x264 owns the contiguous access unit until the next encode.
+    Ok(unsafe { std::slice::from_raw_parts(ptr, size as usize) }.to_vec())
 }
 
 /// Everything the receiver presented, on the host's monotonic clock.

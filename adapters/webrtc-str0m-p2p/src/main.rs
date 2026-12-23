@@ -7,7 +7,7 @@ use media::{Sink, Source};
 use serde_json::json;
 use std::{
     net::{IpAddr, UdpSocket},
-    os::fd::AsRawFd,
+    os::fd::{AsRawFd, RawFd},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -66,23 +66,24 @@ fn duration(sample: usize) -> Duration {
     Duration::from_secs_f64(sample as f64 / 48000.)
 }
 
-/// Wait for a datagram until `wake`. str0m paces each packet by its own deadline,
+/// Wait for a datagram or an encoded frame until `wake`, and report a datagram. str0m paces each packet by its own deadline,
 /// so millisecond timers (tokio, epoll) would queue video behind the pacer.
-fn readable(socket: &UdpSocket, wake: Instant) -> Result<bool> {
+fn readable(socket: &UdpSocket, frame: Option<RawFd>, wake: Instant) -> Result<bool> {
     let left = wake.saturating_duration_since(Instant::now());
     let timeout = libc::timespec {
         tv_sec: left.as_secs() as _,
         tv_nsec: left.subsec_nanos() as _,
     };
-    let mut fd = libc::pollfd {
-        fd: socket.as_raw_fd(),
+    // The kernel skips a negative descriptor.
+    let mut fds = [socket.as_raw_fd(), frame.unwrap_or(-1)].map(|fd| libc::pollfd {
+        fd,
         events: libc::POLLIN,
         revents: 0,
-    };
-    // SAFETY: one valid pollfd and timespec, and no signal mask.
-    match unsafe { libc::ppoll(&mut fd, 1, &timeout, std::ptr::null()) } {
+    });
+    // SAFETY: two valid pollfds, a valid timespec, and no signal mask.
+    match unsafe { libc::ppoll(fds.as_mut_ptr(), 2, &timeout, std::ptr::null()) } {
         -1 => Err(std::io::Error::last_os_error().into()),
-        ready => Ok(ready > 0),
+        _ => Ok(fds[0].revents != 0),
     }
 }
 
@@ -169,6 +170,8 @@ fn main() -> Result<()> {
                 source.send(&mut rtc, [audio, video], origin.at)?;
                 if let Some(next) = source.next() {
                     wake = origin.at + duration(next);
+                } else if !source.done() {
+                    wake = now + POLL;
                 } else {
                     if !sent {
                         control.write("sent", "")?;
@@ -246,7 +249,7 @@ fn main() -> Result<()> {
                 Output::Event(_) => {}
             }
         }
-        if !readable(&socket, wake)? {
+        if !readable(&socket, source.as_ref().map(Source::ready), wake)? {
             continue;
         }
         let (size, from) = socket.recv_from(&mut buffer)?;
@@ -265,8 +268,8 @@ fn main() -> Result<()> {
     if let Some(source) = source {
         ensure!(!estimates.is_empty(), "missing sender TWCC estimate");
         let direction = if offering { "up" } else { "down" };
-        manifest["encoder"] = source.finish().into();
         manifest["encoded_bytes"] = json!({ direction: source.bytes });
+        manifest["encoder"] = source.finish()?.into();
         manifest["keyframe_requests"] = keyframe_requests.into();
         manifest["twcc_kbps"] = estimates.into();
     }
