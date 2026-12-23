@@ -20,10 +20,6 @@ side-by-side MP4s. Any real MoQ performance/adaptation/sync gap uncovered is
 filed as an issue on `moq-dev/moq` (never hidden by tweaking profiles or
 adapters).
 
-## Required
-
-- [Verify upgraded m0 harness (netem, warmup, simulcast) end-to-end](/quest/m0/netem-warmup/README.md) - upgraded Linux two-netns `tc netem`, uniform warmup/steady-state grading, and ladder verification harness
-
 ## Closes
 
 - [moq-dev/bench#4](https://github.com/moq-dev/bench/issues/4)

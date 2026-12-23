@@ -1,4 +1,5 @@
-// One process per seed. All codec calls run on the single RTC thread.
+// One process per seed. Video codecs run on their own thread and Opus on
+// the RTC thread.
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>

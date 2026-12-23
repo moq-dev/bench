@@ -3,7 +3,10 @@ use std::{
     ffi::{c_char, CStr},
     fs::File,
     io::{BufRead, BufReader, BufWriter, Read, Write},
+    os::{fd::RawFd, unix::net::UnixStream},
     path::Path,
+    sync::mpsc::{channel, Receiver, Sender, TryRecvError},
+    thread::{self, JoinHandle},
 };
 
 const FRAME: usize = 1280 * 720 * 3 / 2;
@@ -33,13 +36,23 @@ extern "C" {
     fn close_decoders();
 }
 
-/// The stamped clip, encoded as it plays.
+/// Encoder settings for the next frame, read when it is due.
+struct Job {
+    rate: i32,
+    force_idr: bool,
+}
+
+/// The stamped clip, encoded as it plays. Video encodes on its own thread, so a
+/// slow frame never holds up the Opus packets due meanwhile.
 pub struct Source {
-    input: BufReader<File>,
     pcm: Vec<i16>,
-    raw: Vec<u8>,
     v: usize,
     a: usize,
+    written: usize,
+    jobs: Sender<Job>,
+    frames: Receiver<Result<Vec<u8>>>,
+    ready: UnixStream,
+    encoder: JoinHandle<()>,
     pub force_idr: bool,
     pub rate: i32,
     pub bytes: usize,
@@ -60,12 +73,29 @@ impl Source {
         );
         let rate = INITIAL - 64;
         ensure!(unsafe { start_encoders(rate) }, "encoder setup failed");
+        let (jobs, due) = channel::<Job>();
+        let (encoded, frames) = channel();
+        let (ready, mut wake) = UnixStream::pair()?;
+        ready.set_nonblocking(true)?;
+        let encoder = thread::spawn(move || {
+            let mut raw = vec![0; FRAME];
+            for (pts, job) in due.iter().enumerate() {
+                let frame = encode(&mut input, &mut raw, pts, job);
+                // The RTC thread hung up, which it does only on its own error.
+                if encoded.send(frame).is_err() || wake.write_all(&[0]).is_err() {
+                    break;
+                }
+            }
+        });
         Ok(Self {
-            input,
             pcm,
-            raw: vec![0; FRAME],
             a: 0,
             v: 0,
+            written: 0,
+            jobs,
+            frames,
+            ready,
+            encoder,
             force_idr: false,
             rate,
             bytes: 0,
@@ -80,13 +110,21 @@ impl Source {
         .flatten()
         .min()
     }
+    /// Whether every frame has been encoded and handed to str0m.
+    pub fn done(&self) -> bool {
+        self.next().is_none() && self.written == self.v
+    }
+    /// Readable once an encoded frame is waiting for `send`.
+    pub fn ready(&self) -> RawFd {
+        self.ready.as_raw_fd()
+    }
     pub fn send(&mut self, rtc: &mut Rtc, mids: [Mid; 2], origin: Instant) -> Result<()> {
         while let Some(sample) = self.next() {
             let at = origin + duration(sample);
             if at > Instant::now() {
                 break;
             }
-            let (idx, codec, time, data) = if sample == self.a {
+            if sample == self.a {
                 let mut data = vec![0; 4000];
                 // The input has whole 960-sample blocks, and libopus receives the output capacity.
                 let len = unsafe {
@@ -99,64 +137,89 @@ impl Source {
                 ensure!(len > 0);
                 data.truncate(len as usize);
                 self.a += 960;
-                (
-                    0,
-                    Codec::Opus,
-                    MediaTime::new(sample as u64, Frequency::FORTY_EIGHT_KHZ),
-                    data,
-                )
+                let time = MediaTime::new(sample as u64, Frequency::FORTY_EIGHT_KHZ);
+                self.write(rtc, mids[0], Codec::Opus, at, time, data)?;
             } else {
-                let mut marker = [0; 6];
-                self.input.read_exact(&mut marker)?;
-                ensure!(&marker == b"FRAME\n");
-                self.input.read_exact(&mut self.raw)?;
-                let mut ptr = std::ptr::null();
-                let size = unsafe {
-                    encode_video(
-                        self.raw.as_mut_ptr(),
-                        self.v as i64,
-                        self.rate,
-                        std::mem::take(&mut self.force_idr),
-                        &mut ptr,
-                    )
-                };
-                ensure!(size > 0, "x264 failed");
-                // x264 owns the contiguous access unit until the next encode.
-                let data = unsafe { std::slice::from_raw_parts(ptr, size as usize) }.to_vec();
                 self.v += 1;
-                (
-                    1,
-                    Codec::H264,
-                    MediaTime::new((self.v - 1) as u64 * 3000, Frequency::NINETY_KHZ),
-                    data,
-                )
-            };
-            let writer = rtc.writer(mids[idx]).context("missing writer")?;
-            let pt = writer
-                .payload_params()
-                .find(|p| p.spec().codec == codec)
-                .context("missing codec")?
-                .pt();
-            self.bytes += data.len();
-            writer.write(pt, at, time, data)?;
+                let force_idr = std::mem::take(&mut self.force_idr);
+                let job = Job {
+                    rate: self.rate,
+                    force_idr,
+                };
+                self.jobs.send(job).context("video encoder stopped")?;
+            }
         }
+        // Clear the wakeups first, so a frame finishing now still leaves one behind.
+        while matches!(self.ready.read(&mut [0; 64]), Ok(n) if n > 0) {}
+        loop {
+            let data = match self.frames.try_recv() {
+                Ok(frame) => frame?,
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => bail!("video encoder stopped"),
+            };
+            let at = origin + duration(self.written * 1600);
+            let time = MediaTime::new(self.written as u64 * 3000, Frequency::NINETY_KHZ);
+            self.written += 1;
+            self.write(rtc, mids[1], Codec::H264, at, time, data)?;
+        }
+    }
+    fn write(
+        &mut self,
+        rtc: &mut Rtc,
+        mid: Mid,
+        codec: Codec,
+        at: Instant,
+        time: MediaTime,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        let writer = rtc.writer(mid).context("missing writer")?;
+        let pt = writer
+            .payload_params()
+            .find(|p| p.spec().codec == codec)
+            .context("missing codec")?
+            .pt();
+        self.bytes += data.len();
+        writer.write(pt, at, time, data)?;
         Ok(())
     }
     /// Close the encoders and name the one that ran.
-    pub fn finish(&self) -> String {
+    pub fn finish(self) -> Result<String> {
+        drop(self.jobs);
+        ensure!(self.encoder.join().is_ok(), "video encoder panicked");
         unsafe {
             close_encoders();
-            format!("x264 build {}", encoder_build())
+            Ok(format!("x264 build {}", encoder_build()))
         }
     }
 }
 
-/// Everything the receiver presented, on the host's monotonic clock.
+/// Encode the next frame of the clip into one Annex B access unit.
+fn encode(input: &mut impl Read, raw: &mut [u8], pts: usize, job: Job) -> Result<Vec<u8>> {
+    let mut marker = [0; 6];
+    input.read_exact(&mut marker)?;
+    ensure!(&marker == b"FRAME\n");
+    input.read_exact(raw)?;
+    let mut ptr = std::ptr::null();
+    let size = unsafe {
+        encode_video(
+            raw.as_mut_ptr(),
+            pts as i64,
+            job.rate,
+            job.force_idr,
+            &mut ptr,
+        )
+    };
+    ensure!(size > 0, "x264 failed");
+    // x264 owns the contiguous access unit until the next encode.
+    Ok(unsafe { std::slice::from_raw_parts(ptr, size as usize) }.to_vec())
+}
+
+/// Everything the receiver presented, on the host's monotonic clock. Video decodes
+/// on its own thread, so it never holds up the arrival of Opus packets.
 pub struct Sink {
-    raw: Vec<u8>,
-    video: BufWriter<File>,
+    units: Sender<Vec<u8>>,
+    video: JoinHandle<Result<Vec<serde_json::Value>>>,
     audio: hound::WavWriter<BufWriter<File>>,
-    shown: Vec<serde_json::Value>,
     blocks: Vec<serde_json::Value>,
     audio_end: f64,
     clock: Clock,
@@ -171,14 +234,28 @@ impl Sink {
         let name = unsafe { start_decoders() };
         ensure!(!name.is_null(), "decoder setup failed");
         let decoder = unsafe { CStr::from_ptr(name) }.to_str()?.to_owned();
+        let clock = Clock::now()?;
+        let (units, arrived) = channel::<Vec<u8>>();
+        let video = thread::spawn(move || {
+            let mut raw = vec![0; FRAME];
+            let mut shown = vec![];
+            for unit in arrived {
+                if let Some([width, height]) = decode(&unit, &mut raw)? {
+                    shown.push(json!({"capture_ms":clock.elapsed(),"width":width,"height":height}));
+                    video.write_all(b"FRAME\n")?;
+                    video.write_all(&raw)?;
+                }
+            }
+            video.flush()?;
+            Ok(shown)
+        });
         Ok(Self {
-            raw: vec![0; FRAME],
+            units,
             video,
             audio: hound::WavWriter::create(audio, SPEC)?,
-            shown: vec![],
             blocks: vec![],
             audio_end: 0.,
-            clock: Clock::now()?,
+            clock,
             received: 0,
             decoder,
             codecs: [None, None],
@@ -186,12 +263,15 @@ impl Sink {
     }
     pub fn receive(&mut self, d: str0m::media::MediaData, mids: [Option<Mid>; 2]) -> Result<()> {
         let codec = d.params.spec().codec;
-        let len = d.data.len().try_into()?;
         self.received += d.data.len();
         match codec {
             Codec::Opus if Some(d.mid) == mids[0] => {
                 let mut pcm = [0i16; 960];
-                ensure!(unsafe { decode_audio(d.data.as_ptr(), len, pcm.as_mut_ptr()) } == 960);
+                ensure!(
+                    unsafe {
+                        decode_audio(d.data.as_ptr(), d.data.len().try_into()?, pcm.as_mut_ptr())
+                    } == 960
+                );
                 let now = self.clock.elapsed();
                 // A single PCM output device serializes queued buffers at 48 kHz.
                 if self.blocks.is_empty() || now > self.audio_end {
@@ -208,37 +288,41 @@ impl Sink {
             Codec::H264 if Some(d.mid) == mids[1] => {
                 // Loss can remove the SPS/PPS even when RTP identifies the codec.
                 self.codecs[1] = Some(format!("{codec:?}").to_lowercase());
-                let mut size = [0; 2];
-                let n = unsafe {
-                    decode_video(
-                        d.data.as_ptr(),
-                        len,
-                        self.raw.as_mut_ptr(),
-                        FRAME as i32,
-                        &mut size,
-                    )
-                };
-                if n == 0 {
-                    return Ok(());
-                }
-                ensure!(n == FRAME as i32, "video decode failed");
-                let [width, height] = size;
-                self.shown
-                    .push(json!({"capture_ms":self.clock.elapsed(),"width":width,"height":height}));
-                self.video.write_all(b"FRAME\n")?;
-                self.video.write_all(&self.raw)?;
+                // A failed decode ends the thread. `finish` reports why.
+                self.units.send(d.data.to_vec()).ok();
             }
             _ => bail!("unexpected received media"),
         };
         Ok(())
     }
     /// Close the capture and return its timestamps on the sender's origin.
-    pub fn finish(mut self, origin: &serde_json::Value) -> Result<String> {
-        self.video.flush()?;
+    pub fn finish(self, origin: &serde_json::Value) -> Result<String> {
+        drop(self.units);
+        let shown = match self.video.join() {
+            Ok(shown) => shown?,
+            Err(_) => bail!("video decoder panicked"),
+        };
         self.audio.finalize()?;
         unsafe { close_decoders() };
-        Ok(json!({"origin_ms":origin,"video":self.shown,"audio":self.blocks}).to_string())
+        Ok(json!({"origin_ms":origin,"video":shown,"audio":self.blocks}).to_string())
     }
+}
+
+/// Decode one access unit into `raw` and return its size, if it shows a picture.
+fn decode(unit: &[u8], raw: &mut [u8]) -> Result<Option<[i32; 2]>> {
+    let len = unit.len().try_into()?;
+    let mut size = [0; 2];
+    let n = unsafe {
+        decode_video(
+            unit.as_ptr(),
+            len,
+            raw.as_mut_ptr(),
+            FRAME as i32,
+            &mut size,
+        )
+    };
+    ensure!(n == 0 || n == FRAME as i32, "video decode failed");
+    Ok((n != 0).then_some(size))
 }
 
 #[test]
