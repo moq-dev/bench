@@ -18,14 +18,14 @@ Open-source, reproducible end-to-end A/V media transport benchmark suite and pub
 
 ## Scenario Suites (1:1, reported separately)
 
-1. **Bufferbloat & dynamic-rate** (queuing until tail-drop via `moq-shaper`): `clean`, `cellular-step`, `cellular-bursty`, `cellular-deep`, `av-bloat`, `av-staircase` (sender & receiver impaired).
+1. **Bufferbloat & dynamic-rate** (queuing until tail-drop via Linux `tc netem`): `clean`, `cellular-step`, `cellular-bursty`, `cellular-deep`, `av-bloat`, `av-staircase` (sender & receiver impaired).
 2. **LiveTok-parity lossy & capped** (apples-to-apples comparison): `3g` (1.5 Mbps, 75 ms, 0.5% loss), `lossy-wifi` (8 Mbps, 60 ms, 5% loss), `low-bw` (700 kbps, 40 ms), `bw-drop` (4 Mbps → 700 kbps for 20 s → 4 Mbps), each on sender & receiver.
 
 ## Black-Box Measurement & Anti-Tamper Guarantees
 
 - **Uniform black-box media boundary**: the harness stamps a 720p30 talking-head clip (`corpus.moq.dev`) with optical frame-ID barcodes and 48 kHz speech audio with sync markers, and grades captured output Y4M + WAV. Adapters never score themselves or inject custom rate controllers.
 - **Perceptual & raw metrics (paired with coverage)**: frame-matched VMAF + `frames_received_pct`, freeze % / max freeze, effective FPS, ViSQOL v3 full-band audio MOS + `audio_coverage_pct` + `silence_pct`, glass-to-glass audio/video latency (p50/p95), lip-sync offset (ms + ITU-R BT.1359 pass %), TTFF, and playable side-by-side MP4s.
-- **Anti-tamper verification**: `moq-shaper --report` + `verify` + media byte-floor anti-bypass check, runtime-observed `adapter.json` (actual transport/codecs/versions), Clean baseline sanity gate, 3 deterministic seeds per cell with exclusive host lock, epoch-locked profiles/formulas, and all-or-nothing publication.
+- **Anti-tamper verification**: isolated network namespaces joined by one `tc netem`-impaired `veth`, raw kernel counters + media byte-floor anti-bypass check (`impairment.report.json`), runtime-observed `adapter.json` (actual transport/codecs/versions), Clean baseline sanity gate, 3 deterministic seeds per cell with exclusive host lock, epoch-locked profiles/formulas, and all-or-nothing publication.
 
 ## Development
 

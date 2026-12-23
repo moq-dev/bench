@@ -97,7 +97,6 @@
             ffmpeg-full.dev
             moq.packages.${system}.moq
             moq.packages.${system}.moq-relay
-            moq.packages.${system}.moq-shaper
           ];
         };
 

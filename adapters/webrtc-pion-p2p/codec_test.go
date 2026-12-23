@@ -2,13 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 )
 
 func TestLiveBitrateAndDecode(t *testing.T) {
 	var c codecs
 	defer c.close()
-	if err := c.open(2500); err != nil {
+	if err := errors.Join(c.openEncoders(2500), c.openDecoders()); err != nil {
 		t.Fatal(err)
 	}
 	frame := bytes.Repeat([]byte{128}, frameBytes)

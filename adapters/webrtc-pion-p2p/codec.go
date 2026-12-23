@@ -122,13 +122,20 @@ type codecs struct {
 	keyframe atomic.Bool
 }
 
-func (c *codecs) open(kbps int) error {
+func (c *codecs) openEncoders(kbps int) error {
 	c.encoder = C.open_video(width, height, fps, C.int(kbps))
-	c.decoder = C.open_decoder(width * height)
 	c.opusEnc = C.opus_encoder_create(rate, 1, C.OPUS_APPLICATION_AUDIO, nil)
+	if c.encoder == nil || c.opusEnc == nil || C.opus_rate(c.opusEnc, opusRate) != 0 {
+		return errors.New("cannot open H.264 and Opus encoders")
+	}
+	return nil
+}
+
+func (c *codecs) openDecoders() error {
+	c.decoder = C.open_decoder(width * height)
 	c.opusDec = C.opus_decoder_create(rate, 1, nil)
-	if c.encoder == nil || c.decoder == nil || c.opusEnc == nil || c.opusDec == nil || C.opus_rate(c.opusEnc, opusRate) != 0 {
-		return errors.New("cannot open H.264 and Opus codecs")
+	if c.decoder == nil || c.opusDec == nil {
+		return errors.New("cannot open H.264 and Opus decoders")
 	}
 	return nil
 }
@@ -148,10 +155,14 @@ func (c *codecs) close() {
 	}
 }
 
-func (c *codecs) backends() (string, string) {
-	opus := C.GoString(C.opus_get_version_string())
-	return fmt.Sprintf("x264 build %d (%d kbps), %s", C.X264_BUILD, c.currentKbps(), opus),
-		fmt.Sprintf("libavcodec %d %s, %s", C.avcodec_version(), C.GoString(c.decoder.codec.name), opus)
+func opusVersion() string { return C.GoString(C.opus_get_version_string()) }
+
+func (c *codecs) encoderName() string {
+	return fmt.Sprintf("x264 build %d (%d kbps), %s", C.X264_BUILD, c.currentKbps(), opusVersion())
+}
+
+func (c *codecs) decoderName() string {
+	return fmt.Sprintf("libavcodec %d %s, %s", C.avcodec_version(), C.GoString(c.decoder.codec.name), opusVersion())
 }
 
 func ptr(b []byte) *C.uint8_t { return (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(b))) }

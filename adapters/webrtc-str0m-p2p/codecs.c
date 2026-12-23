@@ -18,9 +18,9 @@ static void bitrate(x264_param_t *p, int kbps) {
     p->rc.i_vbv_buffer_size = kbps;
 }
 
-const char *start_codecs(int kbps) {
+bool start_encoders(int kbps) {
     x264_param_t p;
-    if (x264_param_default_preset(&p, "veryfast", "zerolatency")) return NULL;
+    if (x264_param_default_preset(&p, "veryfast", "zerolatency")) return false;
     p.i_width = 1280;
     p.i_height = 720;
     p.i_fps_num = 30;
@@ -30,15 +30,19 @@ const char *start_codecs(int kbps) {
     p.b_annexb = 1;
     p.rc.i_rc_method = X264_RC_ABR;
     bitrate(&p, kbps);
-    if (x264_param_apply_profile(&p, "baseline")) return NULL;
+    if (x264_param_apply_profile(&p, "baseline")) return false;
     encoder = x264_encoder_open(&p);
+    mic = opus_encoder_create(48000, 1, OPUS_APPLICATION_AUDIO, NULL);
+    return encoder && mic && !opus_encoder_ctl(mic, OPUS_SET_BITRATE(64000));
+}
+
+const char *start_decoders(void) {
     decoder = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
-    if (!encoder || !decoder) return NULL;
+    if (!decoder) return NULL;
     decoder->thread_count = 1;
     if (avcodec_open2(decoder, NULL, NULL)) return NULL;
-    mic = opus_encoder_create(48000, 1, OPUS_APPLICATION_AUDIO, NULL);
     speaker = opus_decoder_create(48000, 1, NULL);
-    if (!mic || !speaker || opus_encoder_ctl(mic, OPUS_SET_BITRATE(64000))) return NULL;
+    if (!speaker) return NULL;
     return decoder->codec->name;
 }
 
@@ -98,9 +102,12 @@ int decode_audio(const uint8_t *data, int len, int16_t *pcm) {
     return opus_decode(speaker, data, len, pcm, 960, 0);
 }
 
-void close_codecs(void) {
+void close_encoders(void) {
     x264_encoder_close(encoder);
-    avcodec_free_context(&decoder);
     opus_encoder_destroy(mic);
+}
+
+void close_decoders(void) {
+    avcodec_free_context(&decoder);
     opus_decoder_destroy(speaker);
 }
