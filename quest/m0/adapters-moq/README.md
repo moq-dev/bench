@@ -12,7 +12,7 @@ across both Bufferbloat and LiveTok-parity profiles, filing upstream
 
 ## Plan
 
-Once the upgraded `m0` harness and both child MoQ adapter quests land, run a
+Once the upgraded `m0` harness and all child MoQ adapter quests land, run a
 smoke sweep across all 4 MoQ rows through `runner/`, confirming two-netns
 `tc netem` anti-bypass checks (`impairment.report.json`), layer attribution
 (impairment vs transport vs encoder vs playout), startup metrics, and valid

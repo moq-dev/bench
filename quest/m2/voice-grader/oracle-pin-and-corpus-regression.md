@@ -1,27 +1,23 @@
-# [S] Adopt calibrated ASR oracle pin and enable live full-corpus regression
+# [S] Replace caller-turn-02 with calibrated prompt and enable live full-corpus regression
 
 ## Goal
 
-Apply the maintainer-approved calibration resolution for the `caller-turn-02`
-`"Van"` → `"Fan"` recognition error (recording exact oracle provenance and
-bumping `SCHEMA_VERSION` so historical scores never mix) and wire
-`grader/voice-calibrate --verify` as a repeatable live full-corpus regression
-target across all four pinned human prompts, both downlink replies, neutral
-Opus round-trips, repeat determinism, tail pilot cancellation, and negative
-impairment controls.
+Replace the acoustically borderline `caller-turn-02` prompt (`"Van"` → `"Fan"`
+across all three Parakeet checkpoints) on `corpus.moq.dev` using a
+pre-registered deterministic selection filter, record `corpus_manifest_sha256`
+provenance alongside a `SCHEMA_VERSION` bump so historical scores never mix,
+and wire `grader/voice-calibrate --verify` as a repeatable live full-corpus
+regression target across all four pinned human prompts, both downlink replies,
+neutral 24 kHz PCM16 and Opus 32/48/64 kbps (AUDIO and VOIP) round-trips,
+repeat determinism, tail pilot cancellation, and negative impairment controls.
 
 ## Plan
 
-Because `parakeet-tdt-0.6b-v2-int8` mishears `"Van"` as `"Fan"` on the raw
-hash-verified `caller-turn-02.wav` audio (even after exact pilot cancellation
-and neutral preprocessing), resolving Clean without dropping prompts, weakening
-the 100% entity floor, leaking references, or special-casing prompts requires
-an explicit maintainer decision backed by the blind calibration report in
-[moq-dev/bench#45](https://github.com/moq-dev/bench/pull/45). It found that
-`v2-int8`, `v3-int8` and `v2-fp16` all hear `"Fan"` on raw, Clean and Opus
-48/64 kbps audio, and all hear `"Van"` only at Opus 32 kbps. `v3-int8` also
-loses the `"Paul's"` entity in `caller-turn-04` by writing `"Pauls"` at Opus 32
-and 64 kbps.
+Blind calibration in [moq-dev/bench#45](https://github.com/moq-dev/bench/pull/45)
+proved that `v2-int8`, `v3-int8`, and `v2-fp16` all hear `"Fan"` on raw, Clean,
+and Opus 48/64 kbps audio for speaker 237's `caller-turn-02.wav` (flipping to
+`"Van"` only at Opus 32 kbps), while `v3-int8` also regresses `"Paul's"` →
+`"Pauls"` on `caller-turn-04`.
 
 Decided 2026-12-19 (afk, `/quest-afk`, unsure — recorded for `/quest-back`):
 
@@ -29,33 +25,52 @@ Decided 2026-12-19 (afk, `/quest-afk`, unsure — recorded for `/quest-back`):
   --verify`) into `quest.toml` under `tier = "nightly"` scoped to
   `paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]` plus a
   one-command `just voice-verify` (`quest test --only voice-corpus-live`)
-  recipe so unrelated `m0`/adapter pushes do not force a 460–1069 MiB cold
-  model download in `.githooks/pre-push` (`just ci`), while voice-grader PRs
-  and verification runs execute the live regression deterministically via
-  `just voice-verify` (note: no automated nightly workflow exists in this repo
-  yet, so `nightly` currently functions as an opt-in tier invoked by
-  `just voice-verify` until a scheduled runner is added; alternatives: put
-  `voice-corpus-live` in `tier = "gate"` so every `just ci` runs it from
-  `~/.cache/moq-bench`; keep it manual-only outside `quest.toml`).
+  recipe so unrelated `m0`/adapter pushes do not force a cold model download in
+  `.githooks/pre-push` (`just ci`).
+
+Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
+
+- ✅ Keep `parakeet-tdt-0.6b-v2-int8` as the single pinned offline transducer
+  oracle and replace `caller-turn-02` at new immutable R2 URLs on
+  `corpus.moq.dev` (retaining all original R2 objects untouched so historical
+  checkouts never fail SHA-256 checks) using a **pre-registered deterministic
+  catalog-order filter**: single real `LibriTTS test-clean` speaker, proper
+  name(s) plus self-correction/discourse turn, comparable duration and entity
+  density to the original `caller-turn-02`, selecting the first candidate in
+  sorted catalog order that passes blind 0% WER / 100% entity accuracy across
+  raw, Clean, 24 kHz PCM16, and Opus 32/48/64 kbps (AUDIO + VOIP) on **both**
+  `parakeet-tdt-0.6b-v2-int8` and `parakeet-tdt-0.6b-v2-fp16` (rejected:
+  searching non-Parakeet checkpoints like `canary-180m-flash` that break
+  frame-synchronous transducer timestamps and leave speaker 237's `/v/`-`/f/`
+  boundary as a codec lottery; relaxing Clean floors or special-casing `"Van"`).
+- ✅ Record `corpus_manifest_sha256` alongside `text_normalizer_version` and
+  `asr_model_sha256` in `report.json` and `transcript.json`, and increment
+  Voice `SCHEMA_VERSION` by 1 from `main` (updating
+  `profiles/voice-epoch-1/policy.toml` and keeping all prior versions in
+  `SUPPORTED_SCHEMA_VERSIONS`, `EPOCH = 1`) so pre- and post-replacement scores
+  can never mix. Batch `word_timestamps_ms` into the re-pinned manifest if
+  available from forced alignment / transducer timestamps to advance
+  [moq-dev/bench#48](https://github.com/moq-dev/bench/issues/48).
 
 Implementation steps:
 
-- **Apply the maintainer-selected resolution from `## Waiting`:**
-  - If updating the ASR oracle pin in `grader/voice/model.py`: pin the
-    approved `sherpa-onnx` archive by exact URL + SHA-256 (same deterministic
-    single-thread greedy decoding, zero hotwords or reference leakage), update
-    `asr_model_sha256` provenance in `report.json` / `transcript.json`, and
-    increment `SCHEMA_VERSION` by 1 from `main` (preserving all prior versions
-    in `SUPPORTED_SCHEMA_VERSIONS`, `EPOCH = 1`) per Anti-Tamper Rule 6 so
-    scores across oracle pins never mix.
-  - If replacing `caller-turn-02` on `corpus.moq.dev` instead: keep existing
-    corpus manifest and WAV URLs immutable (retain the old R2 objects so
-    earlier checkouts with empty caches never fail their pinned SHA-256
-    checks), publish the verified replacement `LibriTTS test-clean`
-    proper-name + self-correction prompt and updated manifest at new URLs
-    (even for a pre-publication `voice-epoch-1` revision, or a bumped corpus
-    version per the maintainer's pick), update both the URLs and SHA-256
-    pins in `grader/stamp.py`, and verify all 11 assets live.
+- **Pre-registered deterministic candidate selection & blind verification:**
+  - Document the exact deterministic `LibriTTS test-clean` filter criteria
+    before running ASR and take the first candidate in sorted catalog order
+    that passes blind 0% WER / 100% entities across raw, Clean, 24 kHz PCM16,
+    and Opus 32/48/64 kbps (AUDIO and VOIP) on both `v2-int8` and `v2-fp16`.
+  - Update `CORRUPTIONS` in `grader/voice/calibrate.py` to target the
+    replacement `caller-turn-02` proper name's exact sample spans (retiring the
+    `"Van"`/`"Fan"`-specific helper) and confirm the active `v2-int8` oracle
+    rejects every corruption control with 0% accuracy on the damaged entity.
+- **Immutable R2 publication & provenance (`grader/stamp.py`, `grader/voice/score.py`, `grader/voice/report.py`, `profiles/voice-epoch-1/policy.toml`):**
+  - Upload the replacement `caller-turn-02` WAV and updated manifest at new
+    immutable R2 URLs on `corpus.moq.dev` (leaving original URLs intact), and
+    update `VOICE_MANIFEST` and `VOICE_ASSETS` URLs and SHA-256 pins in
+    `grader/stamp.py`.
+  - Add `corpus_manifest_sha256` to `report.json` and `transcript.json`, and
+    increment Voice `SCHEMA_VERSION` by 1 from `main` (updating
+    `SUPPORTED_SCHEMA_VERSIONS` and `profiles/voice-epoch-1/policy.toml`).
 - **Enable repeatable live full-corpus regression (`quest.toml`, `justfile`):**
   - Add `[tests.voice-corpus-live]` in `quest.toml` (`tier = "nightly"`,
     `paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]`)
@@ -64,22 +79,18 @@ Implementation steps:
     `quest test --only voice-corpus-live`.
 - **Verification:**
   - Run `just check`, `just ci`, and `just voice-verify` locally through
-    `quest gate`, confirming all 4 pinned callers and both replies pass Clean
-    floors (0% formatting-induced WER, 100% high-stakes entity accuracy
-    across all entities of the active pinned prompts — including `"Van"` if
-    the current `caller-turn-02` is kept, or the replacement prompt's
-    entities if replaced — 100% intelligible turns, ViSQOL v3, `>=98%`
-    speech/audio
-    coverage, exact tail pilot cancellation, byte-identical repeat runs,
-    neutral Opus 32/48/64 kbps headroom, and all negative impairment controls).
+    `quest gate`, confirming all 4 pinned callers and both replies pass all
+    Clean floors (0% WER, 100% high-stakes entities, 100% intelligible turns,
+    ViSQOL v3, `>=98%` speech coverage, exact tail pilot cancellation,
+    byte-identical repeat runs, neutral 24 kHz PCM16 + Opus 32/48/64 kbps
+    AUDIO/VOIP headroom, and all negative impairment/PLC controls).
 
-## Waiting
+## Required
 
-- Maintainer: How should we resolve `caller-turn-02`, now that blind calibration ([moq-dev/bench#45](https://github.com/moq-dev/bench/pull/45)) shows `v2-int8`, `v3-int8` and `v2-fp16` all transcribe its `"Van"` as `"Fan"` on raw, Clean and Opus 48/64 kbps audio?
-  - Keep `parakeet-tdt-0.6b-v2-int8` and replace `caller-turn-02` in a re-pinned pre-publication `voice-epoch-1` (or bumped) corpus bundle on `corpus.moq.dev` (Recommended) - no Parakeet checkpoint resolves the name, and `v2-int8` passes every other prompt and codec rate at the lowest cost; swaps in another open `LibriTTS test-clean` proper-name + self-correction utterance verified at 0% WER / 100% entities
-  - Evaluate another non-hallucinating offline `sherpa-onnx` checkpoint (such as `canary-180m-flash` or `parakeet-unified`) - keeps all 4 exact pinned audio files while broadening the offline oracle search beyond Parakeet TDT 0.6B, with no evidence yet that one hears `"Van"`
+- [Fix Voice AI grader fairness for Opus VOIP, WSOLA, AEC pre-speech echo, and 24 kHz downlink ViSQOL](/quest/m2/voice-grader/fair-voice-grader.md) - finalizes the Voice grader formulas and `calibrate.py` Opus VOIP / 24 kHz PCM16 / WSOLA / PLC controls used to select and verify the replacement `caller-turn-02`
 
 ## Related
 
 - [moq-dev/bench#8](https://github.com/moq-dev/bench/issues/8) - parent Voice AI corpus and grader issue
+- [moq-dev/bench#48](https://github.com/moq-dev/bench/issues/48) - `rebind_wer` benefits from `word_timestamps_ms` in the re-pinned manifest
 - [Verify all Voice AI graders end-to-end against pinned corpus](/quest/m2/voice-grader/README.md) - waits on this epic child before rerunning full corpus verification
