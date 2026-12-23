@@ -339,6 +339,7 @@ class Netns(unittest.TestCase):
         self.assertGreater(actual["queue"]["count"], 1)
         self.assertLess(actual["queue"]["wait_s"], 0.1 + 0.02)
         self.assertEqual(actual["jitter"], list(range(300)))
+        self.assertEqual(actual["neighbors"], [["PERMANENT"], ["PERMANENT"]])
         first, again, other = actual["losses"]
         self.assertTrue(first)
         self.assertEqual(first, again)

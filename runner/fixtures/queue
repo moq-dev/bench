@@ -5,6 +5,7 @@ import ctypes
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import tomllib
@@ -37,9 +38,6 @@ class Path:
         self.far = listen()
         self.near = socket.socket(type=socket.SOCK_DGRAM)
         self.near.connect((netns.PEER_IP, 5000))
-        # Resolve the neighbor before anything is delayed or dropped.
-        self.near.send(b"arp")
-        self.far.recv(10)
 
     def impair(self, config, seed=1):
         if LINK.counters()["qdiscs"][0]["kind"] != "noqueue":
@@ -107,6 +105,10 @@ def main():
     path = Path()
     result = dict(profiles=profiles(path), tbf=rate_step(path, {}),
                   batch=rate_step(path, {"batch": {"count": 5, "window": "20ms"}}))
+    # Permanent neighbors keep ARP, and its timeouts, out of the impaired queues.
+    ends = ([], "10.231.0.2"), (["-n", "peer"], "10.231.0.1")
+    result["neighbors"] = [json.loads(subprocess.check_output(["ip", *args, "-j", "neigh", "show", to]))[0]["state"]
+                           for args, to in ends]
     # A full Ethernet frame must fit the bucket, and only `queue` worth may wait.
     path.impair({"rate": {"bits_per_second": 700_000, "burst": 1500, "queue": "100ms"}})
     path.send(60, size=1472)

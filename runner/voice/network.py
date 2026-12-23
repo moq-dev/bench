@@ -133,7 +133,7 @@ def run(executable, adapter, latency, source, work):
     bind = REMOTE
     agent_command = [*IN_AGENT, *command("agent", bind, f"{bind}:0")]
     with process(agent_command, stdout=subprocess.PIPE, bufsize=0) as agent:
-        # Use the same 20 s startup window as runner.transport.read_target.
+        # Use MoQ audio-quality's 20 s bind allowance.
         deadline = time.monotonic() + 20
         line = bytearray()
         while len(line) <= len('{"ready": "10.231.0.2:65535"}'):

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
 IMPAIRED_IP = "10.231.0.1"
 PEER_IP = "10.231.0.2"
+REBOUND_IP = "10.231.0.3"
 ETHERNET = 14
 FRAME = 1500 + ETHERNET
 # Nominal datagram for the one limit netem counts in packets.
@@ -63,6 +64,7 @@ def setup(namespace, near, far):
         mount --make-rprivate /
         mkdir -p /run/netns
         mount -t tmpfs tmpfs /run/netns
+        mount -t sysfs sysfs /sys
         ip netns add "$1"
         ip link add "$2" type veth peer name "$3" netns "$1"
         # netem counts queue entries, so an offloaded TCP super-segment would
@@ -75,8 +77,15 @@ def setup(namespace, near, far):
         ip -n "$1" link set lo up
         ip link set "$2" up
         ip -n "$1" link set "$3" up
-        mount -t sysfs sysfs /sys
-    """, "setup", namespace, near, far, IMPAIRED_IP, PEER_IP], check=True)
+        # Impaired ARP could expire a neighbor and black out the clean direction,
+        # and would take draws from the seeded loss. Voice rebinds to "$6".
+        near=$(cat /sys/class/net/"$2"/address)
+        far=$(ip netns exec "$1" cat /sys/class/net/"$3"/address)
+        ip neigh add "$5" lladdr "$far" dev "$2" nud permanent
+        for address in "$4" "$6"; do
+            ip -n "$1" neigh add "$address" lladdr "$near" dev "$3" nud permanent
+        done
+    """, "setup", namespace, near, far, IMPAIRED_IP, PEER_IP, REBOUND_IP], check=True)
 
 
 def duration(value):

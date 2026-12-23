@@ -6,7 +6,8 @@ use control::{Clock, Control, POLL};
 use media::{Sink, Source};
 use serde_json::json;
 use std::{
-    net::IpAddr,
+    net::{IpAddr, UdpSocket},
+    os::fd::AsRawFd,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -19,7 +20,6 @@ use str0m::{
     net::{Protocol, Receive},
     Candidate, Event, Input, Output, Rtc, RtcConfig,
 };
-use tokio::net::UdpSocket;
 
 // Upper calibration point from runner.calibrate, including 64 kb/s Opus.
 const INITIAL: i32 = 4064;
@@ -66,8 +66,27 @@ fn duration(sample: usize) -> Duration {
     Duration::from_secs_f64(sample as f64 / 48000.)
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+/// Wait for a datagram until `wake`. str0m paces each packet by its own deadline,
+/// so millisecond timers (tokio, epoll) would queue video behind the pacer.
+fn readable(socket: &UdpSocket, wake: Instant) -> Result<bool> {
+    let left = wake.saturating_duration_since(Instant::now());
+    let timeout = libc::timespec {
+        tv_sec: left.as_secs() as _,
+        tv_nsec: left.subsec_nanos() as _,
+    };
+    let mut fd = libc::pollfd {
+        fd: socket.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd and timespec, and no signal mask.
+    match unsafe { libc::ppoll(&mut fd, 1, &timeout, std::ptr::null()) } {
+        -1 => Err(std::io::Error::last_os_error().into()),
+        ready => Ok(ready > 0),
+    }
+}
+
+fn main() -> Result<()> {
     let args = Args::parse();
     let offering = args.role == Role::Impaired;
     let mut source = match (&args.input_video, &args.input_audio) {
@@ -84,7 +103,7 @@ async fn main() -> Result<()> {
         "media paths do not match the role"
     );
     let control = Control(args.control_dir);
-    let socket = UdpSocket::bind((args.local_ip, 0)).await?;
+    let socket = UdpSocket::bind((args.local_ip, 0))?;
     let local = socket.local_addr()?;
     let start = Instant::now();
     let desired = Bitrate::kbps(INITIAL as u64);
@@ -182,7 +201,7 @@ async fn main() -> Result<()> {
                 }
                 Output::Transmit(tx) => {
                     ensure!(tx.proto == Protocol::Udp && tx.destination.ip() == args.peer_ip);
-                    socket.send_to(&tx.contents, tx.destination).await?;
+                    socket.send_to(&tx.contents, tx.destination)?;
                 }
                 Output::Event(Event::Connected) => {
                     connected = true;
@@ -227,10 +246,10 @@ async fn main() -> Result<()> {
                 Output::Event(_) => {}
             }
         }
-        let (size, from) = tokio::select! {
-            r = socket.recv_from(&mut buffer) => r?,
-            _ = tokio::time::sleep_until(wake.into()) => continue,
-        };
+        if !readable(&socket, wake)? {
+            continue;
+        }
+        let (size, from) = socket.recv_from(&mut buffer)?;
         let rx = Receive::new(Protocol::Udp, from, local, &buffer[..size])?;
         rtc.handle_input(Input::Receive(Instant::now(), rx))?;
     }
