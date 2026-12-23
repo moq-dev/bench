@@ -21,7 +21,9 @@ let
   # Every platform's optional packages, so one hash covers all hosts. It changes with moq's bun.lock,
   # which the name carries so a new lock can't reuse modules already in the store.
   modules = stdenvNoCC.mkDerivation {
-    name = "voice-moq-js-modules-${builtins.substring 0 8 (builtins.hashFile "sha256" "${moq}/bun.lock")}";
+    name = "voice-moq-js-modules-${
+      builtins.substring 0 8 (builtins.hashFile "sha256" "${moq}/bun.lock")
+    }";
     dontUnpack = true;
     dontFixup = true;
     nativeBuildInputs = [
@@ -44,6 +46,8 @@ let
 in
 stdenvNoCC.mkDerivation {
   name = "voice-moq-js";
+  # The A/V adapter bundles its page from the same workspace.
+  passthru = { inherit workspace modules; };
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [

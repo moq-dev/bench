@@ -1,7 +1,7 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
 
 [repo]
-shell = ["grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/caller.mjs"]
+shell = ["grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/caller.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js", "adapters/moq-js-relay/driver.mjs"]
 
 [tests.quest-check]
 tier = "pr"
@@ -25,7 +25,7 @@ run = "python3 -m unittest -v grader.test_voice"
 
 [tests.moq-js-relay]
 tier = "pr"
-run = "python3 -m unittest discover -s adapters/moq-js-relay"
+run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.webrtc-pion-p2p]
 tier = "pr"

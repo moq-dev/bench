@@ -43,13 +43,16 @@
           withWebkit = false;
           withChromiumHeadlessShell = false;
         }}";
+        inherit (moq.packages.${system}) moq-libav moq-relay;
+        voice-moq-js = pkgs.callPackage ./adapters/voice-moq-js/package.nix { inherit moq moq-libav; };
       in
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
-          BENCH_VOICE_MOQ_JS = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
-            inherit moq;
-            inherit (moq.packages.${system}) moq-libav;
+          BENCH_VOICE_MOQ_JS = voice-moq-js;
+          BENCH_MOQ_JS_RELAY = pkgs.callPackage ./adapters/moq-js-relay/package.nix {
+            inherit moq moq-libav moq-relay;
+            inherit (voice-moq-js) workspace modules;
           };
           GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
           shellHook = ''

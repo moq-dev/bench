@@ -23,6 +23,8 @@ hosts, never `openh264`):
 - Wire each adapter purely through the shipped `moq`, `moq-relay`, and Chromium
   `@moq/publish`/`@moq/watch` surfaces (zero custom bench-only MoQ code or rate
   controllers).
+- Reuse the Chromium `@moq/publish` and `@moq/watch` page and driver in
+  `adapters/moq-js-relay/` for MoQ JS Direct's browser role.
 - Clearly label MoQ JS Direct as asymmetric browser↔server direct in
   `adapter.json` (`topology: "direct-browser-server"`).
 - Populate `adapter.json` directly from `moq play --metrics` runtime manifests
@@ -32,10 +34,6 @@ hosts, never `openh264`):
   first-class startup metrics, and sender/receiver impaired runs with Linux
   two-netns `veth` + `tc netem` anti-bypass verification
   (`impairment.report.json`).
-
-## Required
-
-- [MoQ JS Relay adapter (@moq/publish -> moq-relay -> @moq/watch)](/quest/m0/adapters-moq/js-relay.md) - shared Chromium `@moq/publish` and `@moq/watch` capture harnesses reused by MoQ JS Direct
 
 ## Waiting
 
