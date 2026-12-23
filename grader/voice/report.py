@@ -5,8 +5,8 @@ import math
 
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
-SCHEMA_VERSION = 4
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
+SCHEMA_VERSION = 5
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
 EPOCH = 1
 SUITE = "voice"
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")

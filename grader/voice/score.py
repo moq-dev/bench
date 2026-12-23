@@ -126,10 +126,9 @@ def _alignment(reference, capture, clock):
     reference = np.asarray(reference, dtype=np.int16)
     capture = np.asarray(capture, dtype=np.int16)
     matches = audio.locate(reference, capture, clock) if len(capture) else {}
-    latency = [None] * math.ceil(len(reference) / audio.STEP)
+    latency = [None] * (len(reference) // audio.STEP)
     for sample, position in matches.items():
-        if sample // audio.STEP < len(latency):
-            latency[sample // audio.STEP] = float(clock[position] - sample / 48)
+        latency[sample // audio.STEP] = float(clock[position] - sample / 48)
     return matches, latency
 
 
@@ -252,8 +251,15 @@ def _cancel_matches(capture, reference, matches, corpus, *, fit_gain=False):
     clean = np.array(capture, dtype=np.float64)
     seed, amplitude = _pilot_config(corpus)
     pilot = _pilot(len(reference), seed, amplitude)
+    whole = len(reference) // audio.STEP * audio.STEP
     for sample, position in matches.items():
-        length = min(audio.STEP, len(reference) - sample, len(clean) - position)
+        length = audio.STEP
+        if sample + length == whole < len(reference):
+            # The leftover under 10 ms earns no tick. Cancel it only where the
+            # capture demonstrably continues the final matched step.
+            stub = clean[position + length : position + length + len(reference) - whole]
+            if len(stub) and audio.similarity(reference[whole : whole + len(stub)].astype(float), stub) >= 0.5:
+                length += len(stub)
         chunk = clean[position : position + length]
         pattern = pilot[sample : sample + length]
         # AEC and gain control can attenuate the injected pilot even in pauses.
@@ -376,15 +382,15 @@ def _turn_intelligibility(corpus, text):
 
 def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
-    reference = np.asarray(reference, dtype=np.int16)
-    reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
-    if not len(reference):
+    stamped = np.asarray(reference, dtype=np.int16)
+    if len(stamped) < audio.BLOCK:
         raise ValueError("uplink reference is shorter than one 100 ms block")
+    reference = stamped[: len(stamped) // audio.STEP * audio.STEP]
     capture = np.asarray(capture, dtype=np.int16)
     clock, origin_ms = _clock(timestamps, len(capture))
     matches, latency = _alignment(reference, capture, clock)
     active = _activity(reference, corpus)
-    clean = _cancel_matches(capture, reference, matches, corpus, fit_gain=(metadata or {}).get("scenario") == "aec")
+    clean = _cancel_matches(capture, stamped, matches, corpus, fit_gain=(metadata or {}).get("scenario") == "aec")
     expected, entities, _ = _entities(corpus)
     result = _hypothesis(clean, hypothesis, cache)
     text = result.get("text", "")
@@ -430,8 +436,8 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
 def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0, leak_ticks=None):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
     corpus = corpus or {}
-    reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
-    if not len(reference):
+    reference = reference[: len(reference) // audio.STEP * audio.STEP]
+    if len(reference) < audio.BLOCK:
         raise ValueError("downlink reference is shorter than one 100 ms block")
     if not len(capture):
         raise ValueError("empty downlink capture")

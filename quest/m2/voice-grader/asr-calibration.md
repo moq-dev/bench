@@ -100,10 +100,6 @@ Implementation steps:
     without guesswork. Do not modify `grader/voice/model.py`, `grader/stamp.py`,
     or `quest.toml` in this quest.
 
-## Required
-
-- [Align and pilot-cancel incomplete final 100 ms blocks without fabricating coverage](/quest/m2/voice-grader/tail-pilot-cancellation.md) - calibration and Clean verification must run on fully pilot-cancelled prompts including 60/70/80 ms tails
-
 ## Related
 
 - [moq-dev/bench#8](https://github.com/moq-dev/bench/issues/8) - parent Voice AI corpus and grader issue
