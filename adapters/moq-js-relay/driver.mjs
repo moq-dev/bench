@@ -130,10 +130,11 @@ async function run(browser) {
 		result = await page.evaluate(() => window.watched());
 		result.video = result.video.map(({ at, ...size }) => ({ capture_ms: host(at), ...size }));
 		result.marks = result.marks.map(({ sample, at }) => ({ sample, capture_ms: host(at) }));
-		// The player also runs dry once the clip is over, which is no gap.
+		// The player also runs dry once it has played the whole clip, which is no gap.
+		const end_ms = duration_ms + result.playout.delay_ms;
 		result.gaps = result.gaps
 			.map(({ at, ms }) => ({ at_ms: host(at) - origin_ms, ms }))
-			.filter(({ at_ms }) => at_ms >= 0 && at_ms < duration_ms);
+			.filter(({ at_ms }) => at_ms >= 0 && at_ms < end_ms);
 		result.origin_ms = origin_ms;
 		for (const sink of Object.values(sinks)) sink.end();
 		const [[code]] = await Promise.all([once(convert, "close"), once(sinks["/pcm"], "close")]);
@@ -147,12 +148,7 @@ async function run(browser) {
 
 const browser = await chromium.launch({
 	channel: "chromium",
-	args: [
-		// The publisher's allocator needs QUIC send estimates, as in MoQ's own browser benchmark.
-		"--enable-blink-features=WebTransportStats",
-		"--disable-gpu",
-		"--autoplay-policy=no-user-gesture-required",
-	],
+	args: ["--disable-gpu", "--autoplay-policy=no-user-gesture-required"],
 });
 try {
 	await Promise.race([run(browser), failure.promise]);

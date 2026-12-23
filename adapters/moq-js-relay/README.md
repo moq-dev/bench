@@ -31,9 +31,9 @@ The roles hand over through the control directory.
 
 - **Publish.** Three on-demand H.264 renditions cap the pixel count at full, a
   quarter and a sixteenth. MoQ chooses each bitrate and what to send. Opus
-  targets 64 kbps. Chromium's `WebTransportStats` feature, which MoQ's own
-  browser benchmark also enables, gives the allocator its QUIC send estimate. A
-  session without estimates fails.
+  targets 64 kbps. Chromium runs with its shipping features, which do not
+  include `WebTransport.getStats()`. MoQ then has no send estimate to follow, so
+  `estimates` is empty.
 - **Watch.** The player keeps its automatic delay and rendition choice. Every
   paint is copied from its canvas onto a 720p surface and logged with the size
   the decoder produced.

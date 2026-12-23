@@ -56,8 +56,6 @@ def browse(args, host, server, work):
 
 def sent(args, observed):
     """Describe the publisher's encoders."""
-    if not observed["estimates"]:
-        raise ValueError("no WebTransport send estimates")
     manifest = {"encoder": observed["encoder"], "estimates": observed["estimates"], "layers": observed["layers"],
                 "audio_layer": observed["audio"], "ladder": {"active_renditions": active(observed["layers"])}}
     total = upstream(observed["layers"], observed["audio"])
