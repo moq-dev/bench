@@ -58,12 +58,16 @@ class Cell:
         return Path(self.adapter, self.group, self.scenario, self.mode)
 
     def profile(self, seed: int) -> str:
-        """Mirror the complete link, including feedback, batch and every step."""
+        """Mirror the complete link and shift every step past the warmup."""
         path = ROOT / "profiles" / "epoch-1" / self.group / f"{self.scenario}.toml"
         data = tomllib.loads(path.read_text())
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
         data["seed"] = seed
+        # Profiles time steps from the scored window. The shaper counts from its own start.
+        for direction in ("up", "down"):
+            for step in data.get(direction, {}).get("steps", ()):
+                step["at"] = f"{POLICY['warmup_s'] + int(step['at'].removesuffix('s'))}s"
         return tomli_w.dumps(data)
 
 

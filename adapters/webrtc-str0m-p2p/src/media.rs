@@ -13,7 +13,13 @@ extern "C" {
     fn encode_video(raw: *mut u8, pts: i64, rate: i32, force_idr: bool, out: *mut *const u8)
         -> i32;
     fn encode_audio(pcm: *const i16, out: *mut u8, len: i32) -> i32;
-    fn decode_video(data: *const u8, len: i32, out: *mut u8, capacity: i32) -> i32;
+    fn decode_video(
+        data: *const u8,
+        len: i32,
+        out: *mut u8,
+        capacity: i32,
+        size: *mut [i32; 2],
+    ) -> i32;
     fn decode_audio(data: *const u8, len: i32, out: *mut i16) -> i32;
     fn close_codecs();
 }
@@ -24,7 +30,7 @@ pub struct Media {
     raw: Vec<u8>,
     video: BufWriter<File>,
     audio: hound::WavWriter<BufWriter<File>>,
-    video_ms: Vec<f64>,
+    shown: Vec<serde_json::Value>,
     blocks: Vec<serde_json::Value>,
     audio_end: f64,
     v: usize,
@@ -70,7 +76,7 @@ impl Media {
             raw: vec![0; FRAME],
             video,
             audio,
-            video_ms: vec![],
+            shown: vec![],
             blocks: vec![],
             audio_end: 0.,
             a: 0,
@@ -185,14 +191,23 @@ impl Media {
             Codec::H264 if d.mid == mids[1] => {
                 // Loss can remove the SPS/PPS even when RTP identifies the codec.
                 self.codecs[1] = Some(format!("{codec:?}").to_lowercase());
+                let mut size = [0; 2];
                 let n = unsafe {
-                    decode_video(d.data.as_ptr(), len, self.raw.as_mut_ptr(), FRAME as i32)
+                    decode_video(
+                        d.data.as_ptr(),
+                        len,
+                        self.raw.as_mut_ptr(),
+                        FRAME as i32,
+                        &mut size,
+                    )
                 };
                 if n == 0 {
                     return Ok(());
                 }
                 ensure!(n == FRAME as i32, "video decode failed");
-                self.video_ms.push(ms());
+                let [width, height] = size;
+                self.shown
+                    .push(json!({"capture_ms":ms(),"width":width,"height":height}));
                 self.video.write_all(b"FRAME\n")?;
                 self.video.write_all(&self.raw)?;
             }
@@ -206,7 +221,7 @@ impl Media {
         unsafe { close_codecs() };
         std::fs::write(
             &args.timestamps_out,
-            json!({"origin_ms":0,"video_ms":self.video_ms,"audio":self.blocks}).to_string(),
+            json!({"origin_ms":0,"video":self.shown,"audio":self.blocks}).to_string(),
         )?;
         Ok(())
     }
@@ -231,10 +246,18 @@ fn round_trip_across_live_reconfiguration() {
                     .any(|w| w[..3] == [0, 0, 1] && w[3] & 31 == 5),
                 pts != 1
             );
+            let mut size = [0; 2];
             assert_eq!(
-                decode_video(packet, n, decoded.as_mut_ptr(), FRAME as i32),
+                decode_video(
+                    packet,
+                    n,
+                    decoded.as_mut_ptr(),
+                    FRAME as i32,
+                    &mut size
+                ),
                 FRAME as i32
             );
+            assert_eq!(size, [1280, 720]);
             assert_eq!(decoded[0], luma);
         }
         let tone = std::array::from_fn::<_, 960, _>(|i| ((i as f32 * 0.1).sin() * 10000.) as i16);

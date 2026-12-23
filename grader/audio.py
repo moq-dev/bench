@@ -119,19 +119,22 @@ def locate(reference, captured, clock):
     return matches
 
 
-def window(latency, clock):
-    """Project only the missing prefix and tail beyond the observed matches."""
-    known = [value for value in latency if value is not None]
+def window(latency, clock, first=0):
+    """Project the playout of intervals from first on, covering a missing prefix and tail."""
+    known = [value for value in latency[first:] if value is not None]
+    if not known:
+        # Without a scored match, the last warmup match is the best estimate.
+        known = [value for value in latency[:first] if value is not None][-1:]
     if not known:
         known = [clock[0] if len(clock) else 0]
-    return known[0], len(latency) * 10 + known[-1]
+    return first * 10 + known[0], len(latency) * 10 + known[-1]
 
 
-def interruptions(captured, clock, latency):
+def interruptions(captured, clock, latency, first=0):
     """Count quiet or missing playout intervals independently of correlation."""
-    start, end = window(latency, clock)
+    start, end = window(latency, clock, first)
     ticks = np.rint((clock - start) * 48).astype(np.int64) // STEP
-    # Ignore startup padding, retain gaps, and charge for a missing tail.
+    # Ignore playout before the window, retain gaps, and charge for a missing tail.
     length = round((end - start) / 10)
     bins, indices = np.unique(ticks, return_index=True)
     energy = np.add.reduceat(captured.astype(float) ** 2, indices)
@@ -140,18 +143,23 @@ def interruptions(captured, clock, latency):
     return 100 * (length - len(active)) / length, int(gaps.sum())
 
 
-def measure(reference, captured, clock, temp: Path):
-    """Score only aligned audio, retaining missing time in the denominator."""
+def measure(reference, captured, clock, temp: Path, warmup_s=0):
+    """Score aligned audio after warmup, retaining missing time in the denominator.
+
+    The returned latencies cover the whole reference, including warmup.
+    """
     if len(reference) % BLOCK:
         raise ValueError("reference must span whole 100 ms intervals")
+    first = warmup_s * RATE // STEP
     aligned_ref, aligned_cap = [], []
     latency = [None] * (len(reference) // STEP)
     for sample, pos in sorted(locate(reference, captured, clock).items()):
         latency[sample // STEP] = float(clock[pos] - sample / 48)
-        aligned_ref.append(reference[sample : sample + STEP])
-        aligned_cap.append(captured[pos : pos + STEP])
+        if sample // STEP >= first:
+            aligned_ref.append(reference[sample : sample + STEP])
+            aligned_cap.append(captured[pos : pos + STEP])
 
-    received = [value for value in latency if value is not None]
+    received = [value for value in latency[first:] if value is not None]
     mos = None
     # ImagePatchCreator needs 45 windows of 80 ms at 20 ms intervals.
     if len(received) * 10 >= 80 + 44 * 20:
@@ -177,8 +185,8 @@ def measure(reference, captured, clock, temp: Path):
             if not 1 <= mos <= 5:
                 raise ValueError("invalid ViSQOL MOS")
 
-    silence, underruns = interruptions(captured, clock, latency)
-    coverage = 100 * len(received) / len(latency)
+    silence, underruns = interruptions(captured, clock, latency, first)
+    coverage = 100 * len(received) / (len(latency) - first)
     return {
         "latency_ms": percentiles(received),
         "visqol_mos": mos,

@@ -22,8 +22,8 @@ control origin. The workers resolve the following endpoints relative to
    Both workers use `performance.timeOrigin + performance.now()` on the same
    host. Keep capture active through the playout tail.
 4. Await `output.stop(origin)` on the capture handle. Save its result as
-   [timestamps.json](../../grader/README.md#timestamp-contract). Video times
-   are observed when the processor delivers each frame, before copying or
+   [timestamps.json](../../grader/README.md#timestamp-contract). Each video
+   entry has the frame's native size. Its time is observed when the processor delivers each frame, before copying or
    uploading. Audio uses the first post-origin block and the 48 kHz sample
    clock, with new anchors for missing processor blocks.
 
@@ -35,8 +35,8 @@ native I420 chroma planes with rounded-up half width and height. Pass the seekab
 The writer uses the largest received geometry for the single Y4M header
 and bilinear scaling per I420 plane for smaller frames. Total loss produces
 only a 720p header and empty counts. Below the grader’s 192×120 minimum
-the writer uses at least 320×180. The runner checks native count coverage
-and applies the same epoch-1 Clean gates to the canvas as for every adapter.
+the writer uses at least 320×180. The runner matches these counts to
+the sizes in `timestamps.json`. Clean requires native 1280×720 after the warmup.
 
 Video uploads drain in order behind a two-second queue. Tied clock readings
 are ordered one microsecond apart. Audio gaps use processor timestamp deltas

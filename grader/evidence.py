@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import write_wav
-from .video import playout_end
+from .video import playout_end, playout_start
 from .y4m import FPS, FRAME_MS, Video
 
 
@@ -19,11 +19,12 @@ def timecode(index):
     return f"{minutes // 60:02}:{minutes % 60:02}:{seconds:02},{milliseconds:03}"
 
 
-def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path):
+def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup_s=0):
     """Replay the sender and receiver side by side with live timing measurements."""
     temp = path.parent.parent
     source = Video(reference / "video.y4m")
     video_end = playout_end(len(source), rows)
+    scored = playout_start(rows, warmup_s) if warmup_s else 0
     end = max(len(source), math.ceil(max(audio_end, video_end) / FRAME_MS - 1e-9))
     audio = np.zeros(end * 48000 // FPS, dtype="<i2")
     indices = np.rint(clock * 48).astype(int)
@@ -54,10 +55,11 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path):
                 lip = "n/a" if sync is None else f"{sync - delay:+.0f} ms"
                 freeze = max(0, now - changed - FRAME_MS)
                 info = f"latency {row['latency_ms'] + delay:.0f} ms   freeze {freeze:.0f} ms   A-V {lip}"
+            phase = "SCORED" if now >= scored - 1e-6 else "WARMUP"
             print(
                 tick + 1,
                 f"{timecode(tick)} --> {timecode(tick + 1)}",
-                f"Left: reference    Right: received   {info}",
+                f"Left: reference    Right: received   {phase}   {info}",
                 "",
                 sep="\n",
                 file=hud,
