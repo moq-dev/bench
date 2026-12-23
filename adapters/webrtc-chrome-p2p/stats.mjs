@@ -4,13 +4,14 @@ export const codecs = { audio: 'audio/opus', video: 'video/H264' };
 export async function observe(pc, sending) {
 	const stats = await pc.getStats();
 	const type = sending ? 'outbound-rtp' : 'inbound-rtp';
-	const counter = sending ? 'bytesSent' : 'bytesReceived';
+	// Offered media counts each payload once, however often it is retransmitted.
+	const payload = (row) => (sending ? row.bytesSent - row.retransmittedBytesSent : row.bytesReceived);
 	const streams = {};
 	const formats = {};
 	for (const row of stats.values()) {
 		if (row.type !== type) continue;
 		const codec = stats.get(row.codecId);
-		if (codec?.mimeType !== codecs[row.kind] || streams[row.kind] || !(row[counter] > 0))
+		if (codec?.mimeType !== codecs[row.kind] || streams[row.kind] || !(payload(row) > 0))
 			throw Error('unexpected RTP ' + JSON.stringify({ row, codec }));
 		streams[row.kind] = row;
 		formats[row.kind] = codec;
@@ -31,7 +32,7 @@ export async function observe(pc, sending) {
 		audio_codec: name('audio'),
 		ice_pair: { local: local.address + ':' + local.port, remote: remote.address + ':' + remote.port },
 		backend,
-		bytes: video[counter] + audio[counter],
+		bytes: payload(video) + payload(audio),
 		raw: { streams, formats, pair, local, remote },
 	};
 }

@@ -6,7 +6,7 @@ function peer(sending) {
 	const rtp = {
 		type: sending ? 'outbound-rtp' : 'inbound-rtp',
 		transportId: 'transport',
-		...(sending ? { bytesSent: 100 } : { bytesReceived: 80 }),
+		...(sending ? { bytesSent: 110, retransmittedBytesSent: 10 } : { bytesReceived: 80 }),
 	};
 	const backend = sending ? { encoderImplementation: 'encoder' } : { decoderImplementation: 'decoder' };
 	const rows = new Map(
@@ -51,6 +51,7 @@ for (const [row, change] of [
 	['pair', { state: 'failed' }],
 	['audio', { transportId: 'other' }],
 	['audio', { bytesSent: undefined }],
+	['video', { retransmittedBytesSent: undefined }],
 	['opus', { mimeType: 'audio/PCMU' }],
 	['h264', { mimeType: 'video/VP8' }],
 	['video', { encoderImplementation: undefined }],
@@ -69,7 +70,7 @@ test('trace the estimate and each stream', async () => {
 	assert.deepEqual(JSON.parse(JSON.stringify(await sample(pc, 2000))), {
 		elapsed_ms: 2000,
 		availableOutgoingBitrate: 2300000,
-		audio: { bytesSent: 100 },
-		video: { targetBitrate: 600000, bytesSent: 100, frameHeight: 180, qualityLimitationReason: 'bandwidth' },
+		audio: { bytesSent: 110 },
+		video: { targetBitrate: 600000, bytesSent: 110, frameHeight: 180, qualityLimitationReason: 'bandwidth' },
 	});
 });

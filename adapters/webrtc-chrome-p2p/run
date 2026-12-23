@@ -142,8 +142,10 @@ def main():
     version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
 
     sizes, results = [], Queue()
+    # Browser helpers can still write here after exit. The runner deletes its work
+    # directory once the PID namespace has killed them.
+    profile = tempfile.mkdtemp(prefix="chromium-", dir=args.manifest_out.parent)
     with (
-        tempfile.TemporaryDirectory() as profile,
         tempfile.TemporaryFile(dir=args.manifest_out.parent) as spool,
         ThreadingHTTPServer(("127.0.0.1", 0), handler(args, spool, sizes, results)) as server,
         subprocess.Popen([
