@@ -6,7 +6,7 @@ Implement the `voice-epoch-1` **LiveKit SFU** (headless Chromium ↔ local
 LiveKit Go SFU ↔ local agent) and **Go Pion WebRTC** (native Go Pion server
 stack matching OpenAI's server stack) Voice AI adapters
 (`adapters/voice-webrtc-livekit/` and `adapters/voice-webrtc-pion/`)
-transporting Opus over single-port UDP mux through `moq-shaper` with
+transporting Opus over single-port UDP mux through `linux tc netem` with
 runtime-observed `adapter.json`.
 
 ## Plan
@@ -14,7 +14,7 @@ runtime-observed `adapter.json`.
 - **LiveKit SFU (`adapters/voice-webrtc-livekit/`):**
   - Drive headless Chromium caller (`livekit-client`) ↔ pinned local
     `livekit-server` SFU (single-port `rtc.udp_port` bound to the `veth`
-    address and routed through `moq-shaper` at `--impairment-endpoint` over the
+    address and routed through `linux tc netem` at `--impairment-endpoint` over the
     dedicated two-netns media-only `veth`) ↔ controlled local agent endpoint
     (no Pipecat, no LiveKit Cloud).
   - Exercise Voice AI Clean baseline, uplink bursts, downlink TTS burst,
@@ -23,28 +23,24 @@ runtime-observed `adapter.json`.
     (capturing actual rendered far-end audio for `grader/voice/rir.py` ERLE
     scoring).
   - Populate `adapter.json` from live Chromium `getStats()` + pinned
-    `livekit-server` version (selected candidate pair hitting `moq-shaper`,
+    `livekit-server` version (selected candidate pair hitting `linux tc netem`,
     negotiated Opus, bytes sent/received).
 - **Go Pion WebRTC (`adapters/voice-webrtc-pion/`):**
   - Drive native Go Pion WebRTC (`pion/webrtc` + `ice.NewUDPMuxDefault` on a
     single fixed UDP port bound to the `veth` address and routed through
-    `moq-shaper` at `--impairment-endpoint` over the dedicated two-netns
+    `linux tc netem` at `--impairment-endpoint` over the dedicated two-netns
     media-only `veth`) transporting Opus with Pion's stock congestion control /
     NACK / RTCP interceptors (zero bespoke bench-only hacks).
   - Exercise Voice AI Clean baseline, uplink bursts, downlink TTS burst,
     mid-utterance UDP IP-rebind, and cold connect.
   - Populate `adapter.json` from live Pion ICE/track state and pinned `go.mod`
     version.
-- Verify both rows pass Voice AI Clean baseline gates and `moq-shaper`
+- Verify both rows pass Voice AI Clean baseline gates and `linux tc netem`
   anti-bypass verification.
 
 ## Hosts
 
 - linux - `runner/voice/` routes UDP verification through the orchestrator's two-netns media-only `veth` harness
-
-## Required
-
-- [Voice AI anti-tamper orchestrator, impairment profiles, and Linux netem harness](/quest/m2/voice-harness/orchestrator.md) - Voice AI adapter CLI contract, `profiles/voice-epoch-1/`, and anti-bypass runner
 
 ## Related
 

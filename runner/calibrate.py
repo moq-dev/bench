@@ -35,7 +35,9 @@ def main():
                     score, _ = audio.measure(speech, pcm, np.arange(len(pcm)) / 48, work)
                 else:
                     capture = Video(work / name)
-                    score, _, _ = video.measure(source, capture, np.arange(len(capture)) * 1000 / 30,
+                    frames = [video.Presentation(i * 1000 / 30, capture.width, capture.height)
+                              for i in range(len(capture))]
+                    score, _, _ = video.measure(source, capture, frames,
                                                 [None] * (len(speech) // audio.STEP), work)
                 print(codec, rate, score)
 

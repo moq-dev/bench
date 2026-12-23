@@ -5,7 +5,7 @@
 Verify the complete staged Voice AI harness (`voice-epoch-1`, `voice-epoch-2`,
 and `voice-epoch-3`) and every contender row end-to-end once all child harness
 quests land, confirming immutable epoch separation, anti-bypass enforcement
-across both `moq-shaper` and Linux `netem`/netns, Clean baseline gates, and
+across the uniform Linux `tc netem`/netns backend, Clean baseline gates, and
 upstream issue tracking for any genuine transport gaps.
 
 ## Plan
@@ -19,7 +19,7 @@ gaps are filed as issues rather than masked.
 
 ## Hosts
 
-- linux - final verification exercises both `moq-shaper` UDP and Linux `netem`/netns TCP contenders
+- linux - final verification exercises the uniform Linux `tc netem`/netns backend for UDP and TCP contenders
 
 ## Closes
 

@@ -1,5 +1,4 @@
 import { recording } from './audio.mjs';
-import { copyI420 } from './media.mjs';
 const now = () => performance.timeOrigin + performance.now();
 const header = 'YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n';
 const decoder = new TextDecoder();
@@ -38,6 +37,7 @@ async function send({ video, audio }) {
 	const sound = audio.getWriter();
 	await command('play');
 	const origin = now();
+	postMessage({ origin });
 	async function pace(ms) {
 		const delay = origin + ms - now();
 		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -75,13 +75,13 @@ async function send({ video, audio }) {
 		}
 	}
 	await Promise.all([pictures(), samples()]);
-	return origin;
+	return {};
 }
 
 async function receive({ video, audio }) {
 	const picture = video.getReader();
 	const sound = audio.getReader();
-	const video_ms = [];
+	const shown = [];
 	const blocks = [];
 	// Keep observing delivery while a loopback POST stalls. Bound copied
 	// frames by the same two seconds as the processor and drain on stop.
@@ -90,14 +90,19 @@ async function receive({ video, audio }) {
 			const { value: frame, done } = await picture.read();
 			if (done) return controller.close();
 			const time = now();
+			const { width, height } = frame.visibleRect;
 			let data;
 			try {
-				data = await copyI420(frame);
+				data = new Uint8Array(4 + frame.allocationSize());
+				new Uint16Array(data.buffer, 0, 2).set([width, height]);
+				if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
+				await frame.copyTo(data.subarray(4));
 			} finally {
 				frame.close();
 			}
 			// Distinguish frames delivered in one coarsened clock tick.
-			video_ms.push(Math.max(time, (video_ms.at(-1) ?? 0) + 0.001));
+			const capture_ms = Math.max(time, (shown.at(-1)?.capture_ms ?? 0) + 0.001);
+			shown.push({ capture_ms, width, height });
 			controller.enqueue(data);
 		},
 	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
@@ -125,10 +130,9 @@ async function receive({ video, audio }) {
 		return origin;
 	});
 	const [, , origin] = await Promise.all([pictures, samples(), stop]);
-	if (video_ms.some((time) => time < origin)) throw Error('video frame arrived before playout origin');
 	const { audio: log, pcm } = recording(blocks, origin);
 	await transfer('pcm', pcm);
-	return { video_ms, audio: log };
+	return { video: shown, audio: log };
 }
 
 function command(name) {

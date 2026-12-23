@@ -19,9 +19,14 @@ type block struct {
 	Sample int     `json:"sample"`
 	At     float64 `json:"capture_ms"`
 }
+type picture struct {
+	At     float64 `json:"capture_ms"`
+	Width  int     `json:"width"`
+	Height int     `json:"height"`
+}
 type timestamps struct {
 	Origin float64   `json:"origin_ms"`
-	Video  []float64 `json:"video_ms"`
+	Video  []picture `json:"video"`
 	Audio  []block   `json:"audio"`
 }
 
@@ -77,7 +82,7 @@ type audioBuffer struct {
 
 func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
 	ticks := p.Timestamp - r.audio.start
-	if ticks%samples != 0 || int(ticks/samples) >= r.audio.count {
+	if ticks%samples != 0 || ticks >= 1<<31 {
 		return errors.New("Opus timestamp outside source buffers")
 	}
 	source := time.Duration(ticks) * time.Second / rate
@@ -90,7 +95,7 @@ func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
 	}
 	now := clock()
 	if now.After(a.end) {
-		r.times.Audio = append(r.times.Audio, block{n * samples, r.ms(now)})
+		r.times.Audio = append(r.times.Audio, block{n * samples, r.clock.ms(now)})
 		a.end = now
 	}
 	a.timeline = append(a.timeline, audioBuffer{source, a.end})
@@ -205,8 +210,6 @@ func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wa
 	return
 }
 
-func (r *run) ms(t time.Time) float64 { return float64(t.Sub(r.origin)) / float64(time.Millisecond) }
-
 func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 	var sink speaker
 	var video pictures
@@ -214,21 +217,19 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 	var ssrc uint32
 	var lastPLI time.Time
 	var wake, tail <-chan time.Time
-	finished := 0
+	finished := false
 	drained := false
 	for {
 		// Allow the deepest epoch queue and propagation after the last packet.
-		if finished == 2 && tail == nil && !drained {
+		if finished && tail == nil && !drained {
 			tail = time.After(2*time.Second + reorder)
 		}
 		select {
-		case err := <-r.rtcpError:
-			return err
 		case err := <-sent:
 			if err != nil {
 				return err
 			}
-			finished++
+			finished = true
 			continue
 		case p := <-incoming:
 			if p.err != nil {
@@ -249,8 +250,8 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				}
 				ssrc = p.data.SSRC
 				p.data.Timestamp -= r.video.start
-				if p.data.Timestamp >= uint32(r.video.count*(90000/fps)) {
-					return errors.New("H.264 timestamp outside clip")
+				if p.data.Timestamp >= 1<<31 {
+					return errors.New("H.264 timestamp before clip")
 				}
 				video.push(p.data, time.Now())
 			}
@@ -273,20 +274,20 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				return err
 			}
 			if (!decoded || lost) && time.Since(lastPLI) >= reorder {
-				if err = r.receiver.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}}); err != nil {
+				if err = r.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}}); err != nil {
 					return err
 				}
 				lastPLI = time.Now()
 			}
 			if decoded {
-				at := r.ms(time.Now())
+				at := r.clock.ms(time.Now())
 				if _, err = r.video.output.WriteString(marker); err != nil {
 					return err
 				}
 				if _, err = r.video.output.Write(frame); err != nil {
 					return err
 				}
-				r.times.Video = append(r.times.Video, at)
+				r.times.Video = append(r.times.Video, picture{at, int(r.c.decoder.width), int(r.c.decoder.height)})
 			}
 		}
 		if drained && wake == nil {
