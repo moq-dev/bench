@@ -166,7 +166,7 @@ async fn main() -> Result<()> {
             }
         } else if connected {
             if end.is_none() && control.read("sent")?.is_some() {
-                // Deepest epoch-1 queue plus moq-shaper's WebRTC retransmit tail.
+                // Deepest epoch-1 queue plus a second for retransmissions.
                 end = Some(now + Duration::from_secs(3));
             }
             wake = end.unwrap_or(now + POLL);

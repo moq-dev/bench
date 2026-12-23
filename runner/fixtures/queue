@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Measure real netem queues inside new namespaces. Prints JSON for the test suite."""
+
+import ctypes
+import json
+import os
+import socket
+import sys
+import time
+import tomllib
+
+from runner import netns
+from runner.matrix import Cell, matrix
+
+LINK = netns.Link("veth-a")
+UDP_SEGMENT = 103
+
+
+def listen():
+    """Bind a receiver in the peer namespace, then return to this one."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    with open("/proc/thread-self/ns/net") as here, open("/run/netns/peer") as there:
+        if libc.setns(there.fileno(), os.CLONE_NEWNET):
+            raise OSError(ctypes.get_errno(), "setns")
+        sock = socket.socket(type=socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 23)
+        sock.bind((netns.PEER_IP, 5000))
+        if libc.setns(here.fileno(), os.CLONE_NEWNET):
+            raise OSError(ctypes.get_errno(), "setns")
+    return sock
+
+
+class Path:
+    """A numbered datagram stream over the impaired link."""
+
+    def __init__(self):
+        self.far = listen()
+        self.near = socket.socket(type=socket.SOCK_DGRAM)
+        self.near.connect((netns.PEER_IP, 5000))
+        # Resolve the neighbor before anything is delayed or dropped.
+        self.near.send(b"arp")
+        self.far.recv(10)
+
+    def impair(self, config, seed=1):
+        if LINK.counters()["qdiscs"][0]["kind"] != "noqueue":
+            LINK.tc("del", "root")
+        netns.impair(LINK, config, seed)
+
+    def send(self, count, size=1000, gap=0):
+        for index in range(count):
+            self.near.send(index.to_bytes(4) + bytes(size - 4))
+            if gap:
+                time.sleep(gap)
+
+    def receive(self, quiet=0.3):
+        """Return each arrival as (number, seconds), until the link goes quiet."""
+        self.far.settimeout(quiet)
+        got = []
+        while True:
+            try:
+                got.append((int.from_bytes(self.far.recv(2000)[:4]), time.monotonic()))
+            except TimeoutError:
+                return got
+
+
+def profiles(path):
+    """Install every epoch profile and read back what the kernel holds."""
+    result = {}
+    for cell in matrix():
+        if cell.adapter != "webrtc-chrome-p2p" or cell.scenario == "clean":
+            continue
+        profile = tomllib.loads(cell.profile(3))
+        path.impair(profile[cell.direction], 3)
+        result[f"{cell.scenario}/{cell.mode}"] = [LINK.counters()["qdiscs"]]
+        for step in profile[cell.direction].get("steps", ()):
+            netns.step(LINK, profile[cell.direction], step["bits_per_second"], 3)
+            result[f"{cell.scenario}/{cell.mode}"].append(LINK.counters()["qdiscs"])
+    return result
+
+
+def rate_step(path, batch):
+    """Drop the rate while the bottleneck still holds most of a burst."""
+    config = {"delay": "20ms", "rate": {"bits_per_second": 2_000_000, "burst": 1500, "queue": "500ms"}, **batch}
+    path.impair(config)
+    path.send(80)
+    time.sleep(0.05)
+    netns.step(LINK, config, 1_000_000, 1)
+    changed = time.monotonic()
+    held = LINK.counters()["qdiscs"][-1]["qlen"]
+    got = path.receive()
+    return dict(held=held, order=[index for index, _ in got], last_s=got[-1][1] - changed)
+
+
+def losses(path, seed, segments=1):
+    """Return the lost numbers, sending GSO buffers when segments exceed one."""
+    path.impair({"loss": 0.2}, seed)
+    path.near.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, 1000 if segments > 1 else 0)
+    for start in range(0, 400, segments):
+        path.near.send(b"".join(index.to_bytes(4) + bytes(996) for index in range(start, start + segments)))
+    path.near.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, 0)
+    return sorted(set(range(400)) - {index for index, _ in path.receive()})
+
+
+def main():
+    netns.check_support()
+    netns.setup("peer", LINK.interface, "veth-b")
+    path = Path()
+    result = dict(profiles=profiles(path), tbf=rate_step(path, {}),
+                  batch=rate_step(path, {"batch": {"count": 5, "window": "20ms"}}))
+    # A full Ethernet frame must fit the bucket, and only `queue` worth may wait.
+    path.impair({"rate": {"bits_per_second": 700_000, "burst": 1500, "queue": "100ms"}})
+    path.send(60, size=1472)
+    got = path.receive()
+    result["queue"] = dict(count=len(got), wait_s=got[-1][1] - got[0][1])
+    path.impair({"delay": "20ms", "jitter": "5ms", "jitter_model": "gaussian"})
+    path.send(300, gap=0.0005)
+    result["jitter"] = [index for index, _ in path.receive()]
+    result["losses"] = [losses(path, 1), losses(path, 1), losses(path, 2)]
+    result["gso"] = losses(path, 1, segments=10)
+    json.dump(result, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

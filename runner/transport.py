@@ -93,6 +93,9 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         count = report.get(direction, {}).get("bytes")
         if type(count) is not int or count <= 0:
             raise ValueError(f"missing impaired traffic on {direction}")
+        # The kernel's own account of the seed it draws loss and jitter from.
+        if report["snapshots"][-1][direction]["qdiscs"][1]["options"].get("seed") != seed:
+            raise ValueError(f"netem is not seeded with {seed} on {direction}")
     if timestamps.get("origin_ms") != report.get("origin_ms"):
         raise ValueError("timestamps.json and origin.json disagree on origin_ms")
     schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
@@ -215,7 +218,7 @@ def supervise(executable: str, mode: str, warmup_s: float, source: Path, work: P
                     raise TimeoutError("one adapter role outlived the other")
             if origin is not None and pending and now() >= origin + warmup_s * 1000 + pending[0][0]:
                 at, direction, rate = pending.pop(0)
-                netns.step(LINKS[direction], profile[direction], rate)
+                netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
                 steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
                                   scheduled_ms=origin + warmup_s * 1000 + at, applied_ms=now()))
                 snapshots.append(snapshot())

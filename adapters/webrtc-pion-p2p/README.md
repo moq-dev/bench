@@ -1,8 +1,8 @@
 # Pion WebRTC P2P
 
 Run from the repository root. Warm the Go module and build caches before a
-first capture so dependency downloads and compilation finish outside the
-runner's 20-second readiness window.
+first capture. The namespaces have no route for dependency downloads, and
+compilation counts against the runner's startup window.
 
 ```sh
 quest gate nix develop --command go test -C adapters/webrtc-pion-p2p ./...
@@ -10,12 +10,14 @@ quest gate nix develop --command python3 -m unittest discover -s adapters/webrtc
 quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-pion-p2p --scenario low-bw
 ```
 
-The short test uses generated media and the real shaper. Both captures
+The short test uses generated media and the real impaired link. Both captures
 require the shared benchmark lock. The runner diagnostic covers Clean and
 both directions of low-bw across all three seeds.
 
-Each peer owns one loopback UDP mux. Only the initiator gets a remote
-candidate. The target learns the shaper's other socket through ICE.
+One process runs per role. The impaired role offers, both exchange complete
+descriptions through the control directory, and stock ICE selects the `veth`
+addresses. The sender also publishes its randomized starting RTP timestamps
+there, as RTSP does in RTP-Info.
 The sender uses Pion GCC and its default pacer. The initial 2.5 Mbit/s
 video and 64 kbit/s Opus settings come from the [runner calibration](../../runner/README.md#calibration-and-host-evidence).
 The same x264 encoder consumes the live GCC estimate minus the audio budget
@@ -38,8 +40,7 @@ hold Opus behind a keyframe, and the audio device plays queued PCM at
 Clean. Here early pictures wait for their audio buffer's playback time.
 That keeps lip sync but also carries audio backlog into video latency.
 
-Pion's randomized starting RTP timestamps give the tracks a common source
-origin even if a first packet is lost. Each queued PCM buffer keeps its
+Those starting timestamps give the tracks a common source origin even if a first packet is lost. Each queued PCM buffer keeps its
 own playback time so later losses cannot shift earlier pictures. Late
 pictures display immediately after decoding. The display holds its last
 picture across gaps.

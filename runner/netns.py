@@ -92,6 +92,9 @@ def duration(value):
 
 def delay(config):
     """Translate propagation delay, jitter and loss into netem options."""
+    # tc would read a bare number as microseconds.
+    for name in ("delay", "jitter"):
+        duration(config.get(name) or "0s")
     options = ["delay", config["delay"]]
     if config.get("jitter") is not None:
         model = config.get("jitter_model", "normal")
@@ -114,7 +117,7 @@ def slot(batch):
     return ["slot", batch["window"], batch["window"], "packets", str(batch["count"])]
 
 
-def bottleneck(config, bits_per_second):
+def bottleneck(config, bits_per_second, seed):
     """Bound the queue by bytes, or as packets when grants must follow the rate."""
     rate = config["rate"]
     if type(bits_per_second) is not int or bits_per_second <= 0 or type(rate["burst"]) is not int:
@@ -128,7 +131,8 @@ def bottleneck(config, bits_per_second):
     if rate["burst"] + ETHERNET != FRAME:
         raise ValueError("netem serializes single packets, so batch cannot take a larger burst")
     # A token bucket behind the slots would smooth the grants out again.
-    return ["netem", "limit", round(queue / PACKET), "rate", f"{bits_per_second}bit", *slot(config["batch"])]
+    return ["netem", "limit", round(queue / PACKET), "rate", f"{bits_per_second}bit",
+            *slot(config["batch"]), "seed", seed]
 
 
 def impair(link, config, seed):
@@ -152,12 +156,13 @@ def impair(link, config, seed):
     link.tc("add", "parent", "1:1", "handle", "2:", "netem", *delay({"delay": "0ms", **config}),
             "rate", LINE_RATE, "limit", LINE_LIMIT, "seed", seed)
     if "rate" in config:
-        link.tc("add", "parent", "2:1", "handle", "3:", *bottleneck(config, config["rate"]["bits_per_second"]))
+        link.tc("add", "parent", "2:1", "handle", "3:",
+                *bottleneck(config, config["rate"]["bits_per_second"], seed))
 
 
-def step(link, config, bits_per_second):
+def step(link, config, bits_per_second, seed):
     """Change the bottleneck in place, keeping everything already queued."""
-    link.tc("change", "parent", "2:1", "handle", "3:", *bottleneck(config, bits_per_second))
+    link.tc("change", "parent", "2:1", "handle", "3:", *bottleneck(config, bits_per_second, seed))
 
 
 @contextmanager
