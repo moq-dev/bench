@@ -26,7 +26,8 @@ The roles hand over through the control directory.
 | `recording` | The receiver's audio graph runs, so the source clock can start |
 | `origin.json` | Frame 0 started playing |
 | `sent` | The source clip ended. Queued media still drains |
-| `received` | The receiver finished its playout tail, so both roles can stop |
+| `received` | The receiver finished its playout tail, so both browsers can stop |
+| `written` | The receiver wrote its media, so both roles can exit together |
 
 ## Media
 

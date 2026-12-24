@@ -157,6 +157,12 @@ def main():
         "connection": {args.role: {key: observed[key] for key in ("dials", "sessions")}},
         "versions": versions | {"moq": (PAGE / "revision").read_text(), "chromium": observed["chromium"]}}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
+    # The runner limits how long one role may outlive the other, and rescaling a long capture is slow.
+    written = args.control_dir / "written"
+    if not sending:
+        written.touch()
+    while not written.exists():
+        time.sleep(0.01)
 
 
 if __name__ == "__main__":

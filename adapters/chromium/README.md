@@ -11,7 +11,7 @@ control origin. The workers resolve the following endpoints relative to
 | GET clock | The host's `CLOCK_MONOTONIC` in milliseconds, as decimal text. Resolved relative to the page |
 | GET pcm | Samples from the matching WAV, signed little-endian 16-bit mono at 48 kHz |
 | POST frame | Little-endian uint16 width and height, followed by tightly packed I420 in Y, U, V order |
-| POST pcm | Captured samples in the same PCM format, ready for a WAV header |
+| POST pcm | Captured samples, signed little-endian 16-bit mono at the attached track's rate |
 
 1. Await `source()` before negotiating. Publish its `stream`. The sender
    worker has validated the Y4M header and read frame zero.
