@@ -359,6 +359,11 @@ Every adapter runs a scenario at the same `max_latency` budget. Blackout placeme
 run at the 750 ms default, and their `-tuned` twins repeat the identical impairment
 at 1500 ms. The `pareto-*` scenarios sweep the full 150 to 3000 ms grid mid-utterance.
 
+A manifest's `max_latency_ms` is the limit the live receiver applied. Shipping Chromium has no
+such limit, so `webrtc-livekit-sfu` and `webrtc-chrome-default` report `null` and each endpoint
+lists its measured jitter buffer waits in `buffer_wait_ms`. Their `-tuned` twins and `pareto-*`
+sweep are expected to stay flat.
+
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 
 ```sh
@@ -397,7 +402,8 @@ adds the speaker's delay:
   nothing and the echo keeps its timing. That device's delay is its own, so every `aec`
   report has a null `ttfa_ms` and downlink `latency_ms`.
 - `first_audio`, `tts_handoff_ms` and `burst_origin_ms` mark the synthesizer's hand-off,
-  before any playout. No device delay applies.
+  before any playout, so no device delay applies. `origin_ms` in
+  `downlink_timestamps.json` must be the first hand-off too.
 
 `presentation.json` records both planes, the caller's own hand-off times with the delay
 applied, or what the browser reported.

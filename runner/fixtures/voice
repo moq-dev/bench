@@ -173,7 +173,6 @@ def main():
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}
     else:
-        record(args.output_dir, "downlink.wav", "downlink_timestamps.json", now())
         sock, sent, received = stream(args.bind_ip, target, tcp, last + 1, rebind, args.events_out)
         with sock:
             hop = {"local": address(sock.getsockname()), "remote": address(sock.getpeername())}
@@ -183,6 +182,8 @@ def main():
                 while data := sock.recv(65535):
                     received += len(data)
         done.touch()
+        first = json.loads((args.output_dir / "agent.events.jsonl").read_text().splitlines()[0])
+        record(args.output_dir, "downlink.wav", "downlink_timestamps.json", first["monotonic_ms"])
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}

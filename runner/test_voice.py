@@ -155,6 +155,33 @@ class VoiceRunner(Isolated):
                         verify_adapter(wrong, VoiceAdapter(name, *run.VOICE_ADAPTERS[name]),
                                        mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
+    def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
+        path = self.root / "adapter.json"
+        endpoint = {"max_latency_ms": None, "buffer_wait_ms": [30, 80.5]}
+        manifest = {
+            **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
+            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
+            "encoded_bytes": {"up": 100, "down": 100}, "encoder_backend": "fixture", "decoder_backend": "fixture",
+            "sdp_features": dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True),
+            "aec_mode": "none", "versions": {"fixture": "1.0.0"}, "media_interface": "veth-c",
+            "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
+        }
+
+        def verify(name, **update):
+            row = VoiceAdapter(name, *run.VOICE_ADAPTERS[name])
+            path.write_text(json.dumps({**manifest, "adapter": name, "topology": row.topology, **update}))
+            return verify_adapter(path, row, mode="sender", max_latency_ms=750)
+        for name in ("webrtc-livekit-sfu", "webrtc-chrome-default"):
+            self.assertIsNone(verify(name).max_latency_ms)
+            for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
+                        dict(buffer_wait_ms=[float("nan")])):
+                with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
+                    verify(name, **bad)
+        self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
+        for bad in (None, 749):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify("webrtc-pion-p2p", max_latency_ms=bad)
+
     def test_far_lead_is_locked(self):
         self.assertEqual(matrix.AEC["far_lead_ms"], 1000)
         for bad in (800, None, "1000"):
@@ -182,7 +209,7 @@ class VoiceRunner(Isolated):
             with patch.dict(run.AEC, far_lead_ms=900), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
 
-    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0):
+    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""
         folder = tempfile.TemporaryDirectory(dir=self.root)
         self.addCleanup(folder.cleanup)
@@ -193,7 +220,8 @@ class VoiceRunner(Isolated):
             raw[stamps] = dict(origin_ms=origin, audio=[dict(sample=960 * i, capture_ms=origin + at) for i, at in enumerate(times)])
             (work / stamps).write_text(json.dumps(raw[stamps]))
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
-        manifest = dict(agent=dict(presentation=agent) if agent else {}, **(dict(presentation=observed) if observed else {}))
+        (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
+        manifest = dict(agent=dict(tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
         row = VoiceAdapter(name, *matrix.VOICE_ADAPTERS[name])
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
@@ -242,6 +270,13 @@ class VoiceRunner(Isolated):
         self.assertEqual((evidence, heard), (dict(plane="room", source="room", observed=ROOM), [-40, 7]))
         with self.assertRaisesRegex(ValueError, "30 ms of audio output"):
             self.present("webrtc-chrome-default", ROOM)
+
+    def test_the_reply_counts_from_its_first_hand_off(self):
+        self.present("ws-opus", handoff=5000.5, burst=5000)
+        # A live track's own origin is a 10 ms block before its first hand-off.
+        for bad in (dict(handoff=5010), dict(handoff=4990), dict(burst=4990)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "first hand-off"):
+                self.present("webrtc-chrome-default", SPEAKER, **bad)
 
     def test_a_delay_never_hides_a_bad_clock(self):
         for bad in (dict(down=(7, 8)), dict(down=(40, 7)), dict(up=(7, 8))):
