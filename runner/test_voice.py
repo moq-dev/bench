@@ -57,10 +57,10 @@ def fixture_grade(source, work, destination):
         (destination / name).write_bytes(b"test-only")
 
 
-def idle_sample():
+def idle_sample(waits):
     # Keep the real process evidence, but not the load other work puts on this host.
-    current = host.sample()
-    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9}
+    current = host.sample(waits)
+    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9, "max_wait": dict(wait_ms=0)}
 
 
 class Isolated(unittest.TestCase):
@@ -446,7 +446,7 @@ class VoiceRunner(Isolated):
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):
                 verify(**bad)
-        # Early, never scheduled, and as late as the host monitor's grain.
+        # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
             phase = {**report["phase_evidence"][0], "scheduled_ms": scheduled}
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
@@ -520,17 +520,20 @@ class VoiceRunner(Isolated):
             (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
 
     def test_contended_capture_is_void(self):
-        process = MagicMock()
-        process.poll.return_value = None
-        samples = [dict(time_ns=i * 10**9, idle_s=0, cpu_s=i) for i in range(3)]
-        with (patch.object(run, "executable", return_value=FIXTURE),
-              patch.object(run.subprocess, "Popen") as spawn,
-              patch.object(run, "sample", side_effect=samples),
-              patch.object(run.os, "killpg") as cleanup):
-            spawn.return_value.__enter__.return_value = process
-            with self.assertRaisesRegex(ValueError, "contended host"):
-                run.capture(VoiceAdapter("ws-opus", *matrix.VOICE_ADAPTERS["ws-opus"]), 750, self.root, self.root)
-            cleanup.assert_called_once()
+        idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0))
+        for reason, samples in (("saturation", [{**idle, "time_ns": i * 10**9, "cpu_s": i} for i in range(3)]),
+                                ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
+            process = MagicMock(returncode=None, pid=os.getpid())
+            process.wait.side_effect = subprocess.TimeoutExpired("adapter", 1)
+            with (self.subTest(reason=reason), tempfile.TemporaryDirectory(dir=self.root) as work,
+                  patch.object(run, "executable", return_value=FIXTURE),
+                  patch.object(run.subprocess, "Popen") as spawn,
+                  patch.object(run, "sample", side_effect=samples),
+                  patch.object(run.os, "killpg") as cleanup):
+                spawn.return_value.__enter__.return_value = process
+                with self.assertRaisesRegex(host.ContendedHost, reason):
+                    run.capture(VoiceAdapter("ws-opus", *matrix.VOICE_ADAPTERS["ws-opus"]), 750, Path(work), Path(work))
+                cleanup.assert_called_once()
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
