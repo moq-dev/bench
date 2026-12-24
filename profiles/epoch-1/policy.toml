@@ -25,6 +25,7 @@ audio_tolerance_ms = 1
 clean = 10
 cellular-step = 30
 cellular-deep = 30
+av-bloat = 35
 3g = 10
 lossy-wifi = 10
 low-bw = 10

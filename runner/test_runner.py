@@ -162,8 +162,8 @@ class Runner(unittest.TestCase):
 
     def test_matrix(self):
         cells = list(matrix())
-        # Clean once per row and once more for JS Direct. Six limited networks, in both modes where they differ.
-        self.assertEqual(len(set(cells)), 10 + 6 * (4 + 2 * 5))
+        # Clean once per row and once more for JS Direct. Seven limited networks, in both modes where they differ.
+        self.assertEqual(len(set(cells)), 10 + 7 * (4 + 2 * 5))
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
         self.assertEqual(len(ROWS), 9)

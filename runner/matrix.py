@@ -13,7 +13,7 @@ POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
 GROUPS = {
-    "bufferbloat": ("clean", "cellular-step", "cellular-deep"),
+    "bufferbloat": ("clean", "cellular-step", "cellular-deep", "av-bloat"),
     "livetok-parity": ("3g", "lossy-wifi", "low-bw", "bw-drop"),
 }
 
@@ -46,9 +46,14 @@ class Row:
         The bottleneck always follows the media, so the mode matters only where it moves
         the impaired leg across a server, or swaps two ends that run different programs.
         """
-        if self.topology in ("direct", "p2p") or scenario == "clean" and self.topology != "direct-browser-server":
-            return ("sender",)
-        return ("sender", "receiver")
+        match self.topology:
+            case "direct" | "p2p":
+                return ("sender",)
+            case "relay" | "sfu":
+                return ("sender",) if scenario == "clean" else ("sender", "receiver")
+            case "direct-browser-server":
+                return ("sender", "receiver")
+        raise ValueError(f"unknown topology: {self.topology}")
 
 
 ROWS = {

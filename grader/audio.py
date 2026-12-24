@@ -126,7 +126,7 @@ def locate(reference, captured, clock):
     # full-window no-overlap invariant while maximizing accepted correlation.
     # Integer PCM keeps these sums exact, so batching them cannot move a score.
     samples = captured.astype(float)
-    energy = np.cumsum(np.r_[0, samples**2])
+    energy = np.cumsum(np.r_[0, captured.astype(np.int64) ** 2])
     ends, paths = [0], [(0.0, None)]
     for sample in range(0, end, STEP):
         ref = reference[sample : sample + STEP].astype(float)
@@ -137,8 +137,10 @@ def locate(reference, captured, clock):
         loud = norm >= 32 * np.sqrt(STEP)
         pos, norm = pos[loud], norm[loud]
         chunks = samples[pos[:, None] + np.arange(STEP)]
+        # einsum stays on one core, where BLAS would wake every core for each tiny product.
+        dots = np.einsum("ij,j->i", chunks, ref)
         pending = []
-        for start, score in zip(pos.tolist(), chunks @ ref / (max(np.linalg.norm(ref), 1) * norm)):
+        for start, score in zip(pos.tolist(), dots / (max(np.linalg.norm(ref), 1) * norm)):
             if score < 0.5:
                 continue
             i = bisect_right(ends, start) - 1

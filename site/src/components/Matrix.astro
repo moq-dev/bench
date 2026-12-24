@@ -4,7 +4,7 @@
 import { type CellRef, type Mode, type Run, ref } from "@/lib/data";
 import { LIGHT, scale } from "@/lib/heat";
 import { beside, format, GAPS, readout } from "@/lib/readout";
-import { copies, MODES, media, ONCE, rows, VIEWS } from "@/lib/views";
+import { copies, limited, MODES, media, ONCE, rows, VIEWS } from "@/lib/views";
 import Bitrates from "./Bitrates.astro";
 import Capacity from "./Capacity.astro";
 
@@ -50,7 +50,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		<table class="matrix">
 			<colgroup>
 				<col class="who" />
-				{scenarios.flatMap((name) => modes.map(() => <col class:list={{ once: !run.cells[`${rows(run)[1].adapters[0].id}/${suite}/${name}/receiver`] }} />))}
+				{scenarios.flatMap((name) => modes.map(() => <col class:list={{ once: !limited(media(run.scenarios[`${suite}/${name}`])) }} />))}
 			</colgroup>
 			<thead>
 				<tr>
@@ -220,7 +220,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		font-size: 0.9rem;
 	}
 
-	/* A scenario that every stack runs once needs less room. */
+	/* A scenario that most stacks run once needs less room. */
 	.matrix .once {
 		width: 4.9rem;
 	}

@@ -16,7 +16,7 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   Chrome 160 is the stable release (planned for 2027-01-05), because the MoQ JS
   rows need its default `WebTransport.getStats()` send-rate estimates.
 - ✅ No retries: one disturbed capture ends a run, so the host that measures must
-  stay quiet for all 282 (rejected: recording a disturbed capture again).
+  stay quiet for all 324 (rejected: recording a disturbed capture again).
 - ✅ "wtf trim it down, use nixos, and set nice levels if you have to": the A/V
   matrix keeps only tests that no other repeats, and runs are measured on `nixos`
   with priority over other work there (rejected: cloud VMs created for each run).
@@ -35,7 +35,7 @@ Steps:
 - Land the answers to [#110](https://github.com/moq-dev/bench/issues/110) (audio
   playout) and [#117](https://github.com/moq-dev/bench/issues/117) (bitrate limits)
   before measuring, because this publication locks epoch 1.
-- Run the full matrix, 94 cells × 3 seeds = 282 captures and about 4 hours
+- Run the full matrix, 108 cells × 3 seeds = 324 captures and about 5 hours
   before grading, by dispatching `.github/workflows/bench.yml` with `run` and `av`. It
   publishes only a complete run. This first publication locks epoch 1.
 - If a capture is voided for contention, the run ends and can't resume. Fix the

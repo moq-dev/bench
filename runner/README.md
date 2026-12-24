@@ -230,7 +230,7 @@ and applied step times. The runner requires:
 ## Profiles and publication
 
 [Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
-near-zero profiles from
+near-zero profiles and its `av-bloat` profile from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
 way. LiveTok-parity applies the cap and loss on the media path with equal
@@ -246,11 +246,15 @@ covers stock Chromium P2P, which needs 24.25 s to reach 720p. Adapters receive
 one continuous clip and no hint of the boundary.
 
 Profile steps count from the end of the warmup and always follow a 10-second
-scored baseline.
+scored baseline. The upstream `av-bloat` had a 30-second lead-in, which is now the
+shared warmup plus that baseline.
 
 Stationary scenarios score one 10-second clip. Dynamic scenarios include a
 full clip after recovery.
 The shared stamper loops before assigning IDs and generating the audio pilot.
+No kept scenario repeats another. MoQ's `cellular-bursty` and `av-staircase` are
+left out: the first releases packets in bursts, which only Voice still tests, and
+the second drops twice in a row over the range `av-bloat` crosses at once.
 Epoch 1 has never been published, so these profiles changed in place with a
 schema bump. After the first publication, change profiles or policy only in
 a new epoch.
