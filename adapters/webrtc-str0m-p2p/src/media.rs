@@ -5,7 +5,10 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Read, Write},
     os::{fd::RawFd, unix::net::UnixStream},
     path::Path,
-    sync::mpsc::{channel, Receiver, Sender, TryRecvError},
+    sync::{
+        mpsc::{channel, Receiver, Sender, TryRecvError},
+        Condvar, Mutex,
+    },
     thread::{self, JoinHandle},
 };
 
@@ -214,15 +217,50 @@ fn encode(input: &mut impl Read, raw: &mut [u8], pts: usize, job: Job) -> Result
     Ok(unsafe { std::slice::from_raw_parts(ptr, size as usize) }.to_vec())
 }
 
+/// One access unit and when its picture was taken, in source time.
+struct Unit {
+    source_ms: f64,
+    data: Vec<u8>,
+}
+
+/// When source time zero plays, for the video thread to follow. None when no audio plays.
+#[derive(Default)]
+struct AudioClock {
+    origin: Mutex<Option<f64>>,
+    moved: Condvar,
+}
+impl AudioClock {
+    fn set(&self, origin: Option<f64>) {
+        *self.origin.lock().unwrap() = origin;
+        self.moved.notify_one();
+    }
+    /// Wait until audio of this source time plays, or no longer than there is audio.
+    fn wait(&self, source_ms: f64, clock: &Clock) {
+        let mut origin = self.origin.lock().unwrap();
+        while let Some(at) = *origin {
+            let left = at + source_ms - clock.elapsed();
+            if left <= 0. {
+                break;
+            }
+            origin = self
+                .moved
+                .wait_timeout(origin, Duration::from_secs_f64(left / 1000.))
+                .unwrap()
+                .0;
+        }
+    }
+}
+
 /// Everything the receiver handed to its display and speaker, on the host's monotonic
 /// clock. The runner adds their delay. Video decodes on its own thread, so it never
-/// holds up the arrival of Opus packets.
+/// holds up the arrival of Opus packets, and shows each picture with its audio.
 pub struct Sink {
-    units: Sender<Vec<u8>>,
+    units: Sender<Unit>,
     video: JoinHandle<Result<Vec<serde_json::Value>>>,
     audio: hound::WavWriter<BufWriter<File>>,
     blocks: Vec<serde_json::Value>,
-    audio_end: f64,
+    playout: Playout,
+    audio_clock: Arc<AudioClock>,
     clock: Clock,
     pub received: usize,
     pub decoder: String,
@@ -236,12 +274,15 @@ impl Sink {
         ensure!(!name.is_null(), "decoder setup failed");
         let decoder = unsafe { CStr::from_ptr(name) }.to_str()?.to_owned();
         let clock = Clock::now()?;
-        let (units, arrived) = channel::<Vec<u8>>();
+        let audio_clock = Arc::new(AudioClock::default());
+        let follow = audio_clock.clone();
+        let (units, arrived) = channel::<Unit>();
         let video = thread::spawn(move || {
             let mut raw = vec![0; FRAME];
             let mut shown = vec![];
             for unit in arrived {
-                if let Some([width, height]) = decode(&unit, &mut raw)? {
+                if let Some([width, height]) = decode(&unit.data, &mut raw)? {
+                    follow.wait(unit.source_ms, &clock);
                     shown.push(json!({"capture_ms":clock.elapsed(),"width":width,"height":height}));
                     video.write_all(b"FRAME\n")?;
                     video.write_all(&raw)?;
@@ -255,7 +296,8 @@ impl Sink {
             video,
             audio: hound::WavWriter::create(audio, SPEC)?,
             blocks: vec![],
-            audio_end: 0.,
+            playout: Playout::default(),
+            audio_clock,
             clock,
             received: 0,
             decoder,
@@ -267,37 +309,66 @@ impl Sink {
         self.received += d.data.len();
         match codec {
             Codec::Opus if Some(d.mid) == mids[0] => {
-                let mut pcm = [0i16; 960];
-                ensure!(
-                    unsafe {
-                        decode_audio(d.data.as_ptr(), d.data.len().try_into()?, pcm.as_mut_ptr())
-                    } == 960
-                );
+                let ticks = d.time.rebase(Frequency::FORTY_EIGHT_KHZ).numer();
+                ensure!(ticks % 960 == 0, "Opus timestamp outside source buffers");
                 let now = self.clock.elapsed();
-                // A single PCM output device serializes queued buffers at 48 kHz.
-                if self.blocks.is_empty() || now > self.audio_end {
-                    self.blocks
-                        .push(json!({"sample":self.audio.duration(),"capture_ms":now}));
-                    self.audio_end = now;
+                self.play(now)?;
+                // The decoder still needs what is not heard.
+                for data in self.playout.push(ticks as i64 / 960, d.data.to_vec(), now) {
+                    decode_opus(&data)?;
                 }
-                self.audio_end += 20.;
-                for s in pcm {
-                    self.audio.write_sample(s)?;
-                }
+                self.audio_clock.set(self.playout.origin());
                 self.codecs[0] = Some(format!("{codec:?}").to_lowercase());
             }
             Codec::H264 if Some(d.mid) == mids[1] => {
                 // Loss can remove the SPS/PPS even when RTP identifies the codec.
                 self.codecs[1] = Some(format!("{codec:?}").to_lowercase());
+                let source_ms = d.time.as_seconds() * 1000.;
+                let data = d.data.to_vec();
                 // A failed decode ends the thread. `finish` reports why.
-                self.units.send(d.data.to_vec()).ok();
+                self.units.send(Unit { source_ms, data }).ok();
             }
             _ => bail!("unexpected received media"),
         };
         Ok(())
     }
+    /// Play the audio due by now, and return when more is due.
+    pub fn tick(&mut self) -> Result<Option<Instant>> {
+        self.play(self.clock.elapsed())?;
+        Ok(self
+            .playout
+            .next()
+            .map(|at| self.clock.at + Duration::from_secs_f64((at - self.clock.ms) / 1000.)))
+    }
+    fn play(&mut self, now: f64) -> Result<()> {
+        while let Some(heard) = self.playout.pop(now) {
+            if heard.fresh {
+                self.blocks
+                    .push(json!({"sample":self.audio.duration(),"capture_ms":heard.at}));
+            }
+            for sample in decode_opus(&heard.data)? {
+                self.audio.write_sample(sample)?;
+            }
+        }
+        self.audio_clock.set(self.playout.origin());
+        Ok(())
+    }
+    pub fn playout(&self) -> serde_json::Value {
+        json!({
+            "owner": "adapter",
+            "rule": "livekit/media-sdk mixer.go@f4ff9a4 on the RTP timeline",
+            "start_ms": START_FRAMES as f64 * FRAME_MS,
+            "max_ms": MOST_FRAMES as f64 * FRAME_MS,
+            "dropped_packets": self.playout.dropped,
+            "late_packets": self.playout.late,
+            "refills": self.playout.refills,
+        })
+    }
     /// Close the capture and return its timestamps on the sender's origin.
-    pub fn finish(self, origin: &serde_json::Value) -> Result<String> {
+    pub fn finish(mut self, origin: &serde_json::Value) -> Result<String> {
+        while let Some(at) = self.playout.next() {
+            self.play(at)?;
+        }
         drop(self.units);
         let shown = match self.video.join() {
             Ok(shown) => shown?,
@@ -307,6 +378,14 @@ impl Sink {
         unsafe { close_decoders() };
         Ok(json!({"origin_ms":origin,"video":shown,"audio":self.blocks}).to_string())
     }
+}
+
+fn decode_opus(data: &[u8]) -> Result<[i16; 960]> {
+    let mut pcm = [0; 960];
+    // SAFETY: `data` is valid for its length, and `pcm` has room for the 20 ms frame.
+    let decoded = unsafe { decode_audio(data.as_ptr(), data.len().try_into()?, pcm.as_mut_ptr()) };
+    ensure!(decoded == 960, "Opus decode failed");
+    Ok(pcm)
 }
 
 /// Decode one access unit into `raw` and return its size, if it shows a picture.
@@ -380,13 +459,17 @@ fn stamps_are_the_hand_off() {
     let played = clock.elapsed();
     let video = media(Codec::H264, mids[1], unit);
     sink.receive(video, mids.map(Some)).unwrap();
+    while let Some(due) = sink.tick().unwrap() {
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+    }
     let log: serde_json::Value = serde_json::from_str(&sink.finish(&json!(0)).unwrap()).unwrap();
     let shown = clock.elapsed();
     unsafe { close_encoders() };
     std::fs::remove_dir_all(dir).unwrap();
     let at = |track: &str| log[track][0]["capture_ms"].as_f64().unwrap();
-    assert!((before..=played).contains(&at("audio")));
-    assert!((played..=shown).contains(&at("video")));
+    // Both are due 60 ms after the packet arrived.
+    assert!((before + 60.0..=played + 60.0).contains(&at("audio")));
+    assert!((at("audio")..=shown).contains(&at("video")));
 }
 
 #[test]

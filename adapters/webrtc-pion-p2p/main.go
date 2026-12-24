@@ -24,6 +24,7 @@ type run struct {
 	times     timestamps
 	feedback  atomic.Uint64
 	rtcpError chan error
+	playout   playout
 }
 
 // rtpStart carries each track's randomized first timestamp, like RTSP's RTP-Info.
@@ -248,6 +249,15 @@ func execute() (err error) {
 		manifest["video_codec"], manifest["audio_codec"] = r.video.negotiated, r.audio.negotiated
 		manifest["decoder"] = r.c.decoderName()
 		manifest["received_payload_bytes"] = r.video.received + r.audio.received
+		manifest["playout"] = map[string]any{
+			"owner":           "adapter",
+			"rule":            "livekit/media-sdk mixer.go@f4ff9a4 on the RTP timeline",
+			"start_ms":        (startFrames * audioPeriod).Milliseconds(),
+			"max_ms":          (mostFrames * audioPeriod).Milliseconds(),
+			"dropped_packets": r.playout.dropped,
+			"late_packets":    r.playout.late,
+			"refills":         r.playout.refills,
+		}
 	}
 	if err = writeJSON(*mp, manifest); err != nil {
 		return err

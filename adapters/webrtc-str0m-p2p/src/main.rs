@@ -1,11 +1,13 @@
 mod budget;
 mod control;
 mod media;
+mod playout;
 use anyhow::{bail, ensure, Context, Result};
 use budget::Sent;
 use clap::{Parser, ValueEnum};
 use control::{Clock, Control, POLL};
 use media::{Sink, Source};
+use playout::{Playout, FRAME_MS, MOST_FRAMES, START_FRAMES};
 use serde_json::json;
 use std::{
     net::{IpAddr, UdpSocket},
@@ -117,8 +119,8 @@ fn main() -> Result<()> {
         .enable_opus(true, false)
         .enable_h264(true)
         // Nothing resends Opus, so holding later packets behind a lost one only delays them.
-        // Zero would also play late packets out of order.
-        .set_reordering_size_audio(1)
+        // The playout puts packets in order.
+        .set_reordering_size_audio(0)
         .enable_bwe(sending.then_some(desired))
         .build(start);
     if sending {
@@ -259,6 +261,9 @@ fn main() -> Result<()> {
                 Output::Event(_) => {}
             }
         }
+        if let Some(due) = sink.as_mut().map(Sink::tick).transpose()?.flatten() {
+            wake = wake.min(due);
+        }
         if !readable(&socket, source.as_ref().map(Source::ready), wake)? {
             continue;
         }
@@ -293,6 +298,7 @@ fn main() -> Result<()> {
         manifest["audio_codec"] = json!(sink.codecs[0]);
         manifest["decoder"] = format!("libavcodec/{}", sink.decoder).into();
         manifest["received_bytes"] = sink.received.into();
+        manifest["playout"] = sink.playout();
         let origin: serde_json::Value = serde_json::from_str(&control.wait("origin.json")?)?;
         std::fs::write(path, sink.finish(&origin["origin_ms"])?)?;
     }

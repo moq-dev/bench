@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -67,63 +66,53 @@ func (s *stream) observe(p packet) error {
 
 const audioPeriod = time.Second * samples / rate
 
-// Serialize decoded PCM at 48 kHz. A late packet starts another block if
-// the device ran dry. A burst waits for the already queued samples to play.
+// speaker plays decoded audio when it is due and logs each run of it.
 type speaker struct {
-	timeline []audioBuffer
-	end      time.Time
-	pcm      [samples * 2]byte
+	playout
+	samples int
+	pcm     [samples * 2]byte
 }
 
-type audioBuffer struct {
-	source time.Duration
-	at     time.Time
-}
-
-func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
+func (a *speaker) receive(r *run, p *rtp.Packet, now time.Time) error {
 	ticks := p.Timestamp - r.audio.start
 	if ticks%samples != 0 || ticks >= 1<<31 {
 		return errors.New("Opus timestamp outside source buffers")
 	}
-	source := time.Duration(ticks) * time.Second / rate
-	n := len(a.timeline)
-	if n > 0 && source <= a.timeline[n-1].source {
-		return nil
-	}
-	if err := r.c.decodeAudio(p.Payload, a.pcm[:]); err != nil {
+	if err := a.play(r, now); err != nil {
 		return err
 	}
-	now := clock()
-	if now.After(a.end) {
-		r.times.Audio = append(r.times.Audio, block{n * samples, r.clock.ms(now)})
-		a.end = now
+	// The decoder still needs what is not heard.
+	for _, data := range a.push(int64(ticks/samples), p.Payload, now) {
+		if err := r.c.decodeAudio(data, a.pcm[:]); err != nil {
+			return err
+		}
 	}
-	a.timeline = append(a.timeline, audioBuffer{source, a.end})
-	a.end = a.end.Add(audioPeriod)
-	_, err := r.audio.output.Write(a.pcm[:])
-	return err
+	return nil
 }
 
-// Use the buffer covering the picture's source time. Projecting backwards
-// from the newest audio would move queued pictures whenever a packet is lost.
+func (a *speaker) play(r *run, now time.Time) error {
+	for h := a.pop(now); h != nil; h = a.pop(now) {
+		if err := r.c.decodeAudio(h.data, a.pcm[:]); err != nil {
+			return err
+		}
+		if h.fresh {
+			r.times.Audio = append(r.times.Audio, block{a.samples, r.clock.ms(h.at)})
+		}
+		if _, err := r.audio.output.Write(a.pcm[:]); err != nil {
+			return err
+		}
+		a.samples += samples
+	}
+	return nil
+}
+
+// A picture shows when the audio of its source time plays.
 func (a *speaker) videoAt(ticks uint32) time.Time {
-	source := time.Duration(ticks) * time.Second / 90000
-	i := sort.Search(len(a.timeline), func(i int) bool { return a.timeline[i].source > source })
-	if i == 0 {
-		return time.Time{}
-	}
-	b := a.timeline[i-1]
-	at := b.at.Add(source - b.source)
-	// A picture in a missing audio span cannot precede the previous buffer
-	// or hold back video past the next audible buffer.
-	if i < len(a.timeline) && at.After(a.timeline[i].at) {
-		return a.timeline[i].at
-	}
-	return at
+	return a.due(time.Duration(ticks) * time.Second / 90000)
 }
 
 func (a *speaker) finish(out *os.File) error {
-	_, err := out.WriteAt(wavHeader(len(a.timeline)*samples*2), 0)
+	_, err := out.WriteAt(wavHeader(a.samples*2), 0)
 	return err
 }
 
@@ -250,6 +239,10 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 	var rtt time.Duration
 	var measured time.Time
 	for {
+		var speak <-chan time.Time
+		if next := sink.next(); !next.IsZero() {
+			speak = time.After(time.Until(next))
+		}
 		// ICE measures the round trip only every few seconds.
 		if time.Since(measured) >= time.Second {
 			rtt, measured = r.roundTrip(), time.Now()
@@ -275,7 +268,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				if err := r.audio.observe(p); err != nil {
 					return err
 				}
-				if err := sink.play(r, p.data, time.Now); err != nil {
+				if err := sink.receive(r, p.data, time.Now()); err != nil {
 					return err
 				}
 			} else {
@@ -290,9 +283,13 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				video.push(p.data, time.Now())
 			}
 		case <-wake:
+		case <-speak:
 		case <-tail:
 			drained = true
 			tail = nil
+		}
+		if err := sink.play(r, time.Now()); err != nil {
+			return err
 		}
 		for {
 			data, lost, wait, err := video.pop(time.Now(), &sink, patience(rtt))
@@ -319,11 +316,11 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				}
 			}
 		}
-		if drained && wake == nil {
+		if drained && wake == nil && sink.next().IsZero() {
 			if r.video.received == 0 || r.audio.received == 0 {
 				return errors.New("missing negotiated RTP track")
 			}
-			time.Sleep(time.Until(sink.end))
+			r.playout = sink.playout
 			return sink.finish(r.audio.output)
 		}
 	}
