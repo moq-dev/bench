@@ -22,7 +22,7 @@ adapters).
 
 ## Waiting
 
-- moq-dev/moq: [#13684](https://github.com/moq-dev/moq/issues/13684) fixed and in this repository's `moq` pin. Until then `moq-js-direct` fails Clean `receiver` lip sync on some seeds (-34, -30 and -28 ms against ±30). Then record all three seeds again.
+- moq-dev/moq: [#13684](https://github.com/moq-dev/moq/issues/13684) fixed and in this repository's `moq` pin. Until then `moq-js-direct` fails Clean `receiver` lip sync on some seeds (one in three, twice over: -18 to -34 ms against ±30). Then record all three seeds again.
 
 ## Closes
 
