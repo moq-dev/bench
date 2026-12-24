@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accept, build, data, folder, raw } from "./fixture";
+import { accept, acceptVoice, build, data, folder, raw, rawVoice, texts, voice, whole } from "./fixture";
 
 test("reads a run it knows", () => {
 	expect(accept(raw()).base).toBe("/runs/1/x/");
@@ -12,8 +12,17 @@ test("refuses formats, epochs, schemas and kinds it does not know", () => {
 	expect(() => accept({ ...raw(), kind: "draft" })).toThrow("unknown kind");
 });
 
+test("never mixes up the suites, whose schemas share numbers", () => {
+	expect(acceptVoice(rawVoice()).base).toBe("/runs/voice-epoch-1/x/");
+	expect(() => accept(rawVoice())).toThrow("unknown format 1 for voice");
+	expect(() => acceptVoice(raw())).toThrow("unknown format 1 for av");
+	expect(() => acceptVoice({ ...rawVoice(), schema_version: 5 })).toThrow("schema version 5");
+	expect(() => accept({ ...raw(), schema_version: 9 })).toThrow("schema version 9");
+});
+
 test("refuses a published run with a gap", () => {
 	expect(() => accept({ ...raw(), kind: "published" })).toThrow("in a published run");
+	expect(() => acceptVoice({ ...rawVoice(), kind: "published" })).toThrow("in a published run");
 });
 
 test("refuses a cell without a metric, a reason, or a score's required pair", () => {
@@ -32,33 +41,70 @@ test("refuses a cell without a metric, a reason, or a score's required pair", ()
 	expect(() => accept(alone)).toThrow("needs the missing metric video.freeze_pct");
 });
 
+test("refuses a Voice cell without what its own test scores", () => {
+	const name = Object.keys(voice.cells).find((each) => each.includes("/aec/")) ?? "";
+	const echo = rawVoice();
+	const cell = echo.cells[name];
+	if (cell?.status !== "ok") throw new Error("no measured echo cell");
+	// Echo cells have no reply delay, and that is fine.
+	expect(cell.summary["downlink.ttfa_ms"]).toBeUndefined();
+	delete cell.summary["aec.double_talk_wer"];
+	expect(() => acceptVoice(echo)).toThrow(`${name} has no aec.double_talk_wer`);
+});
+
 test("the build stops on an unknown schema version", async () => {
-	const { code, text } = await build({ BENCH_DATA: folder({ ...raw(), schema_version: 6 }) });
+	const { code, text } = await build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: 6 } }) });
 	expect(code).not.toBe(0);
 	expect(text).toContain("unknown epoch 1, schema version 6");
+	const voice = await build({ BENCH_DATA: folder({ voice: { ...rawVoice(), schema_version: 10 } }) });
+	expect(voice.code).not.toBe(0);
+	expect(voice.text).toContain("unknown epoch 1, schema version 10");
 }, 30_000);
 
 test("a public build stops on data that was not published", async () => {
 	const { code, text } = await build({ BENCH_DATA: data, BENCH_PUBLIC: "1" });
 	expect(code).not.toBe(0);
 	expect(text).toContain("a public build cannot show synthetic data");
+	// One suite's good run is no cover for the other's.
+	const mixed = await build({ BENCH_DATA: folder({ av: whole(raw()), voice: rawVoice() }), BENCH_PUBLIC: "1" });
+	expect(mixed.code).not.toBe(0);
+	expect(mixed.text).toContain("a public build cannot show synthetic data");
 }, 30_000);
 
-test("a public build shows a complete published run without a warning", async () => {
-	const whole = raw();
-	const measured = Object.values(whole.cells).find((cell) => cell.status === "ok");
-	if (!measured) throw new Error("no measured cell");
-	for (const [name, cell] of Object.entries(whole.cells)) if (cell.status !== "ok") whole.cells[name] = measured;
-	const { code, text, home } = await build({ BENCH_DATA: folder({ ...whole, kind: "published" }), BENCH_PUBLIC: "1" });
-	expect([code, code ? text : ""]).toEqual([0, ""]);
+const calls = (page: string) => page.startsWith("/voice/");
+
+test("a public build with only video calls has no trace of Voice", async () => {
+	const { code, text, home, pages, broken } = await build({
+		BENCH_DATA: folder({ av: whole(raw()) }),
+		BENCH_PUBLIC: "1",
+	});
+	expect([code, text, broken]).toEqual([0, "", []]);
 	expect(home).not.toContain("noindex");
 	expect(home).not.toContain('class="warning');
+	expect(home).not.toContain("Voice AI");
+	expect(pages.filter(calls)).toEqual([]);
+}, 30_000);
+
+test("a public build with only Voice calls is about nothing else", async () => {
+	const { code, text, home, pages, broken } = await build({
+		BENCH_DATA: folder({ voice: whole(rawVoice()) }),
+		BENCH_PUBLIC: "1",
+	});
+	expect([code, text, broken]).toEqual([0, "", []]);
+	expect(home).not.toContain("noindex");
+	expect(home).not.toContain('class="warning');
+	expect(home).not.toContain("Video calls");
+	// The same page answers at both addresses, and search engines keep the one that lasts.
+	expect(home).toContain('rel="canonical" href="https://bench.moq.dev/voice/"');
+	expect(texts(home, "h1")).toEqual(["When a call drops out, words come late or never"]);
+	expect(pages.filter((page) => !calls(page))).toEqual(["/404.html", "/"]);
+	expect(pages).toContain("/voice/");
 }, 30_000);
 
 test("before the first run, a public build only says that there is none", async () => {
 	const { code, text, pages, home } = await build({ BENCH_DATA: folder(), BENCH_PUBLIC: "1" });
-	expect([code, code ? text : ""]).toEqual([0, ""]);
-	expect(pages).toEqual(["404.html", "index.html"]);
+	expect([code, text]).toEqual([0, ""]);
+	expect(pages).toEqual(["/404.html", "/"]);
 	expect(home).toContain("No results are published yet");
 	expect(home).toContain("noindex");
 	expect([...home.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, href]) => href).sort()).toEqual([

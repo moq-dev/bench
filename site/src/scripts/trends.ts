@@ -3,9 +3,9 @@
 import type { Metric, Mode } from "@/lib/data";
 import { absent, between, format, GAPS } from "@/lib/readout";
 import { type History, lanes, type Mark, type Point, segments, strokes } from "@/lib/trend";
+import { drawing, node } from "./svg";
 
-const SVG = "http://www.w3.org/2000/svg";
-const WIDTH = 380;
+const WIDTH = 330;
 const LEFT = 54;
 // Room for the title above the highest grid line and its label.
 const HEAD = 28;
@@ -17,19 +17,11 @@ const panels = root?.querySelector<HTMLElement>(".panels");
 const note = root?.querySelector<HTMLElement>(".note");
 const twin = root?.querySelector<HTMLElement>(".twin");
 if (!root || !form || !panels || !note || !twin) throw new Error("the trends markup changed");
-const config: { metrics: Record<string, Metric>; adapters: { id: string; label: string }[] } = JSON.parse(
+const config: { base: string; metrics: Record<string, Metric>; adapters: { id: string; label: string }[] } = JSON.parse(
 	root.querySelector("script")?.textContent ?? "",
 );
 const cache = new Map<string, Promise<History>>();
 let turn = 0;
-
-function node(parent: Element, name: string, attributes: Record<string, string | number>, text?: string) {
-	const made = document.createElementNS(SVG, name);
-	for (const [key, value] of Object.entries(attributes)) made.setAttribute(key, String(value));
-	if (text !== undefined) made.textContent = text;
-	parent.append(made);
-	return made;
-}
 
 /** Say one value with its spread. */
 function say(key: string, mark: Mark | undefined): string {
@@ -63,7 +55,7 @@ function domain(all: Point[][], key: string): [number, number] {
 }
 
 function draw(points: Point[], keys: string[], domains: [number, number][]): SVGSVGElement {
-	const svg = document.createElementNS(SVG, "svg");
+	const svg = drawing();
 	const times = points.map((point) => Date.parse(point.at));
 	const [first, last] = [Math.min(...times), Math.max(...times)];
 	const x = (point: Point) =>
@@ -155,7 +147,6 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 		);
 	});
 	svg.setAttribute("viewBox", `0 0 ${WIDTH} ${bottom + (split.length > 1 ? 36 : 20)}`);
-	svg.setAttribute("aria-hidden", "true");
 	return svg;
 }
 
@@ -199,21 +190,19 @@ function table(rows: { label: string; points: Point[] }[], keys: string[]): HTML
 	return made;
 }
 
-const pick = (name: string) => {
-	const found = form.elements.namedItem(name);
-	if (!(found instanceof HTMLSelectElement)) throw new Error(`no ${name} picker`);
-	return found;
-};
+// Voice has one direction, so it has no picker for that.
+const pickers = [...form.querySelectorAll("select")];
+const pick = (name: string) => pickers.find((found) => found.name === name)?.value;
 
 async function update() {
 	if (!panels || !note || !twin) return;
 	const mine = ++turn;
-	const [metric, network, mode] = ["metric", "network", "mode"].map((name) => pick(name).value);
+	const [metric = "", network = "", mode = "sender"] = ["metric", "network", "mode"].map(pick);
 	note.textContent = config.metrics[metric].about;
 	try {
 		let found = cache.get(network);
 		if (!found) {
-			found = fetch(`/trends/${network}.json`).then((response) => {
+			found = fetch(`${config.base}${network}.json`).then((response) => {
 				if (!response.ok) throw new Error(`HTTP ${response.status}`);
 				return response.json();
 			});
@@ -241,7 +230,10 @@ async function update() {
 			}),
 		);
 		twin.replaceChildren(table(rows, keys));
-		if (rows.length < config.adapters.length)
+		// A metric that this network is not scored on is in no run at all.
+		if (!rows.some(({ points }) => points.some((point) => point.gap || metric in point.values)))
+			note.textContent += " This network is not scored on it.";
+		else if (rows.length < config.adapters.length)
 			note.textContent += rows.length ? " Stacks with no such row are left out." : " Nothing runs this way.";
 	} catch (error) {
 		cache.delete(network);
@@ -251,13 +243,13 @@ async function update() {
 }
 
 const asked = new URLSearchParams(location.search);
-for (const name of ["metric", "network", "mode"]) {
-	const value = asked.get(name);
-	if (value && [...pick(name).options].some((option) => option.value === value)) pick(name).value = value;
+for (const picker of pickers) {
+	const value = asked.get(picker.name);
+	if (value && [...picker.options].some((option) => option.value === value)) picker.value = value;
 }
 form.addEventListener("submit", (event) => event.preventDefault());
 form.addEventListener("change", () => {
-	const chosen = new URLSearchParams(["metric", "network", "mode"].map((name) => [name, pick(name).value]));
+	const chosen = new URLSearchParams(pickers.map(({ name, value }) => [name, value]));
 	window.history.replaceState(null, "", `?${chosen}`);
 	update();
 });

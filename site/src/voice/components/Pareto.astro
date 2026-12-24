@@ -1,0 +1,288 @@
+---
+// What waiting longer buys: each stack's own path from its shortest budget to its longest, over everyone else's.
+// Every panel shares one scale, and the best corner is always the bottom left.
+import type { Cell } from "@/lib/data";
+import { beside, format, GAPS, readout } from "@/lib/readout";
+import { rows } from "@/lib/views";
+import { cell, page, tick, tidy, time, type VoiceRun } from "@/voice/lib/run";
+import Picker from "./Picker.astro";
+
+interface Props {
+	run: VoiceRun;
+	id: string;
+	scenarios: string[];
+	/** The dropout to start with, in milliseconds. */
+	start: number;
+}
+
+const { run, id, scenarios, start } = Astro.props;
+const LATE = "uplink.end_of_turn_ms";
+const HEARD = "uplink.speech_coverage_pct";
+const SCORES = ["uplink.wer", "uplink.entity_accuracy_pct"];
+const [WIDTH, HEIGHT, LEFT, RIGHT, TOP, BOTTOM] = [320, 214, 46, 12, 12, 34];
+const drops = [...new Set(scenarios.map((name) => run.scenarios[name].blackout_ms ?? 0))].sort((a, b) => a - b);
+const stacks = rows(run).flatMap((group) => group.adapters);
+const spreads = (key: string) =>
+	scenarios.flatMap((name) =>
+		stacks.flatMap(({ id: adapter }) => {
+			const found = run.cells[cell(adapter, name)];
+			const spread = found?.status === "ok" && found.summary[key];
+			return spread ? [spread] : [];
+		}),
+	);
+/** Say how much of the speech arrived over a stack's budgets, or why nobody knows. */
+function sum(heard: number[], first?: Cell<unknown>): string {
+	if (!heard.length) return first?.status === "ok" ? "Nothing arrived" : GAPS[first?.status ?? "missing"];
+	const [low, high] = [Math.min(...heard), Math.max(...heard)].map((value) => format(value, run.metrics[HEARD]));
+	return `Heard ${low === high ? low : `${low} to ${high}`} of the speech`;
+}
+const latest = tidy(Math.max(0, ...spreads(LATE).map((spread) => spread.max)));
+/** How far a score falls short of perfect, which is what the height shows. */
+const short = (key: string, value: number) => (run.metrics[key].better === "higher" ? (run.metrics[key].scale?.[1] ?? 0) - value : value);
+
+const panels = drops.flatMap((gone) =>
+	SCORES.map((key) => {
+		const metric = run.metrics[key];
+		const worst = tidy(Math.max(...spreads(key).flatMap((spread) => [short(key, spread.min), short(key, spread.max)]), metric.unit === "ratio" ? 0.1 : 10));
+		const x = (value: number) => LEFT + (value / latest) * (WIDTH - LEFT - RIGHT);
+		const y = (value: number) => HEIGHT - BOTTOM - (short(key, value) / worst) * (HEIGHT - TOP - BOTTOM);
+		const names = scenarios.filter((name) => run.scenarios[name].blackout_ms === gone).sort((a, b) => run.scenarios[a].budget_ms - run.scenarios[b].budget_ms);
+		const paths = stacks.map((adapter) => {
+			const cells = names.map((name) => ({ name, budget: run.scenarios[name].budget_ms, found: run.cells[cell(adapter.id, name)] }));
+			const points = cells.flatMap(({ name, budget, found }) => {
+				if (found?.status !== "ok") return [];
+				const [late, score, heard] = [readout(run, found, LATE), readout(run, found, key), readout(run, found, HEARD)];
+				if (!late.spread || !score.spread) return [];
+				return [{ name, budget, late, score, heard, x: x(late.spread.median), y: y(score.spread.median) }];
+			});
+			// Budgets that end up in the same place share a dot and a label.
+			const dots: { x: number; y: number; points: typeof points }[] = [];
+			for (const point of points) {
+				const near = dots.find((dot) => Math.hypot(dot.x - point.x, dot.y - point.y) < 13);
+				if (near) near.points.push(point);
+				else dots.push({ x: point.x, y: point.y, points: [point] });
+			}
+			return { adapter, cells, points, dots, heard: sum(points.flatMap(({ heard }) => (heard.spread ? [heard.spread.median] : [])), cells[0].found) };
+		});
+		return { gone, key, metric, worst, x, y, names, paths };
+	}),
+);
+const pickers = [
+	{ label: "Dropout", options: drops.map(time) },
+	{ label: "Score", options: SCORES.map((key) => run.metrics[key].label) },
+];
+const choices = Object.fromEntries(panels.map(({ gone, key }) => [`${gone} ${key}`, [time(gone), run.metrics[key].label]]));
+const every = [...new Set(scenarios.map((name) => run.scenarios[name].budget_ms))].sort((a, b) => a - b);
+/** Name some budgets, joining neighbors. */
+function label(budgets: number[], all: number): string {
+	if (budgets.length === all && all > 1) return "any budget";
+	const spans: number[][] = [];
+	for (const budget of budgets) {
+		const last = spans.at(-1);
+		if (last && every.indexOf(budget) === every.indexOf(last.at(-1) as number) + 1) last.push(budget);
+		else spans.push([budget]);
+	}
+	return spans.map((span) => (span.length > 1 ? `${time(span[0])} to ${time(span.at(-1) as number)}` : time(span[0]))).join(", ");
+}
+interface Dot {
+	x: number;
+	y: number;
+}
+/** Put each label where it covers no other label and no dot. */
+function place(dots: Dot[], texts: string[]) {
+	const taken = dots.map((dot) => ({ left: dot.x - 6, right: dot.x + 6, top: dot.y - 6, bottom: dot.y + 6 }));
+	return dots.map((dot, i) => {
+		const width = 6.6 * texts[i].length;
+		const spots = [-9, 17, -22, 30].flatMap((dy) => [
+			{ left: dot.x + 8, right: dot.x + 8 + width, bottom: dot.y + dy + 2 },
+			{ left: dot.x - 8 - width, right: dot.x - 8, bottom: dot.y + dy + 2 },
+		]).map((spot) => ({ ...spot, top: spot.bottom - 12 }));
+		const free = spots.find(
+			(spot) =>
+				spot.left > LEFT + 2 && spot.right < WIDTH - 2 && spot.top > 0 && spot.bottom < HEIGHT - BOTTOM + 1 &&
+				taken.every((other) => spot.right < other.left || spot.left > other.right || spot.bottom < other.top || spot.top > other.bottom),
+		) ?? spots[0];
+		taken.push(free);
+		return { x: free.left, y: free.bottom - 2 };
+	});
+}
+const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${points.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join("L")}` : "");
+---
+
+<div class="pareto" id={id}>
+	<Picker id={id} pickers={pickers} choices={choices} start={`${start} ${SCORES[0]}`} />
+	{panels.map(({ key, metric, worst, x, y, paths, names }, panel) => {
+		const base = HEIGHT - BOTTOM;
+		const best = metric.better === "higher" ? (metric.scale?.[1] ?? 0) : 0;
+		const ticks = [0, 0.5, 1].map((part) => ({ at: base - part * (base - TOP), text: tick(best + (metric.better === "higher" ? -1 : 1) * part * worst, metric) }));
+		return (
+			<div class={`panel ${id}-${panel}`}>
+				<svg width="0" height="0" aria-hidden="true" class="defs">
+					<symbol id={`${id}-all-${panel}`} viewBox={`0 0 ${WIDTH} ${HEIGHT}`}>
+						{paths.map(({ dots }) => <Fragment>{dots.map((dot) => <circle cx={dot.x.toFixed(1)} cy={dot.y.toFixed(1)} r="3" fill="currentColor" />)}<path d={line(dots)} fill="none" stroke="currentColor" /></Fragment>)}
+					</symbol>
+				</svg>
+				<ul>
+					{paths.map(({ adapter, points, dots, heard }) => {
+						const names = dots.map((dot) => label(dot.points.map((point) => point.budget), points.length));
+						const spots = place(dots, names);
+						return (
+						<li>
+							<h3>{adapter.label}</h3>
+							<p>{heard}</p>
+							<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${adapter.label}: ${points.map((point) => `${time(point.budget)} budget, ${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`).join("; ") || "no result"}`}>
+								{ticks.map((tick) => <Fragment><path class="grid" d={`M${LEFT} ${tick.at}H${WIDTH - RIGHT}`} /><text x={LEFT - 6} y={tick.at + 4} text-anchor="end">{tick.text}</text></Fragment>)}
+								{[0, 0.5, 1].map((part) => <text x={x(part * latest)} y={HEIGHT - 18} text-anchor={part === 0 ? "start" : part === 1 ? "end" : "middle"}>{part ? tick(part * latest, run.metrics[LATE]) : "0"}</text>)}
+								<text x={WIDTH - RIGHT} y={HEIGHT - 3} text-anchor="end">turn ends late</text>
+								<path class="axis" d={`M${LEFT} ${TOP}V${base}H${WIDTH - RIGHT}`} />
+								<use href={`#${id}-all-${panel}`} width={WIDTH} height={HEIGHT} class="all" />
+								<path class="path" d={line(dots)} />
+								{dots.map((dot, i) => {
+									const [first] = dot.points;
+									const spans = [first.late.spread, first.score.spread];
+									return (
+										<g data-tip={`${adapter.label}, ${label(dot.points.map((point) => point.budget), points.length + 1)} budget`} data-lines={dot.points.flatMap((point) => [`${dot.points.length > 1 ? `${time(point.budget)}: ` : ""}${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`]).join("|")}>
+											{spans[0] && <path class="range" d={`M${x(spans[0].min)} ${dot.y}H${x(spans[0].max)}`} />}
+											{spans[1] && <path class="range" d={`M${dot.x} ${y(spans[1].min)}V${y(spans[1].max)}`} />}
+											<circle class="hit" cx={dot.x} cy={dot.y} r="14" />
+											<circle class="dot" cx={dot.x} cy={dot.y} r="5" />
+											<text class="name" x={spots[i].x} y={spots[i].y}>{names[i]}</text>
+										</g>
+									);
+								})}
+							</svg>
+						</li>
+						);
+					})}
+				</ul>
+				<details>
+					<summary>As a table</summary>
+					<div class="sheet" role="region" tabindex="0" aria-label={`${metric.label} by budget`}>
+						<table class="numbers">
+							<thead><tr><th scope="col">Stack</th>{names.map((name) => <th scope="col"><a href={page(name)}>{time(run.scenarios[name].budget_ms)}</a></th>)}</tr></thead>
+							<tbody>
+								{paths.map(({ adapter, cells }) => (
+									<tr>
+										<th scope="row">{adapter.label}</th>
+										{cells.map(({ name, found }) => (
+											<td>
+												<a href={page(name, adapter.id)}>
+													{found?.status === "ok" ? (
+														<Fragment>
+															<b>{beside(readout(run, found, LATE))}</b>
+															<small>{beside(readout(run, found, key))}</small>
+															<small>{beside(readout(run, found, HEARD))}</small>
+														</Fragment>
+													) : <b>{GAPS[found?.status ?? "missing"]}</b>}
+												</a>
+											</td>
+										))}
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
+				</details>
+			</div>
+		);
+	})}
+</div>
+
+<style is:global>
+	.pareto,
+	.pareto .panel {
+		display: grid;
+		gap: 1rem;
+		min-width: 0;
+	}
+
+	.pareto .defs {
+		position: absolute;
+	}
+
+	.pareto ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+		gap: 1rem;
+	}
+
+	.pareto li {
+		padding: 0.8rem 0.9rem 0.6rem;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+		min-width: 0;
+	}
+
+	.pareto li p {
+		color: var(--soft);
+		font-size: 0.9rem;
+		margin-bottom: 0.4rem;
+	}
+
+	.pareto li svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		overflow: visible;
+	}
+
+	.pareto text {
+		fill: var(--soft);
+		font-size: 11.5px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.pareto .name {
+		fill: var(--ink);
+		font-weight: 600;
+		stroke: var(--surface);
+		stroke-width: 3px;
+		paint-order: stroke;
+	}
+
+	.pareto .grid {
+		stroke: var(--rule);
+	}
+
+	.pareto .axis {
+		fill: none;
+		stroke: var(--axis);
+	}
+
+	.pareto .all {
+		color: var(--axis);
+		opacity: 0.6;
+	}
+
+	.pareto .path {
+		fill: none;
+		stroke: var(--pen);
+		stroke-width: 2;
+		stroke-linejoin: round;
+	}
+
+	.pareto .range {
+		stroke: var(--pen);
+		stroke-width: 5;
+		stroke-linecap: round;
+		opacity: 0.25;
+	}
+
+	.pareto .dot {
+		fill: var(--pen);
+		stroke: var(--surface);
+		stroke-width: 2;
+	}
+
+	.pareto .hit {
+		fill: transparent;
+	}
+
+	.pareto td a {
+		text-decoration: none;
+	}
+</style>

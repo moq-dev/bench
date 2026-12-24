@@ -1,0 +1,31 @@
+---
+// The numbers one test is about, for every stack.
+import Numbers from "@/components/Numbers.astro";
+import { cell, page, shown, tables, type VoiceRun } from "@/voice/lib/run";
+
+interface Props {
+	run: VoiceRun;
+	group: string;
+	name: string;
+}
+
+const { run, group, name } = Astro.props;
+const { label } = run.scenarios[name];
+/** Echo depends on what removes it, so say what ran. */
+const canceller = (adapter: string) => {
+	const found = run.cells[cell(adapter, name)];
+	if (found?.status !== "ok") return;
+	const seen = Object.values(found.seeds)[0].canceller;
+	return seen === "none" ? "no canceller" : seen;
+};
+---
+
+<Numbers
+	run={run}
+	tables={tables(shown(run, group))}
+	about={label}
+	at={(adapter) => ({ path: cell(adapter, name), href: page(name, adapter) })}
+	aside={group === "echo" ? canceller : undefined}
+	scale={Object.keys(run.adapters).flatMap((adapter) => run.groups[group].scenarios.map((each) => cell(adapter, each)))}
+/>
+<p class="more"><a href={page(name)}>Every number for {run.groups[group].scenarios.length > 1 ? `the ${label}` : "this test"}</a></p>

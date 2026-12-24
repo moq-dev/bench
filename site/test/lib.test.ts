@@ -124,7 +124,7 @@ test("a line breaks where nothing was measured", () => {
 test("history keeps gaps and orders runs oldest first", () => {
 	const [name, cell] = Object.entries(run.cells).find(([, found]) => found.status === "void") ?? [];
 	const [adapter, suite, scenario, mode] = (name ?? "").split("/");
-	const points = history(runs, suite, scenario)[mode as "sender"][adapter];
+	const points = history(runs, `${suite}/${scenario}`)[mode as "sender"][adapter];
 	expect(points.map((found) => found.run_id)).toEqual(runs.map((found) => found.run_id).reverse());
 	expect(points.at(-1)).toMatchObject({ gap: cell?.status, values: {} });
 });

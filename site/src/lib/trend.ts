@@ -1,6 +1,6 @@
 // A row's history across runs, and where its line must break.
 
-import type { Metric, Mode, Run } from "./data";
+import type { AnyRun, Metric, Mode } from "./data";
 import { pairs } from "./readout";
 
 /** Median, lowest and highest seed, or null when some seed measured nothing. */
@@ -20,13 +20,14 @@ export interface Point {
 /** One network's history, oldest first: direction, then transport. */
 export type History = Record<Mode, Record<string, Point[]>>;
 
-/** Collect one network's cells from every run. */
-export function history(runs: Run[], suite: string, scenario: string): History {
+/** Collect one network's cells from every run. A cell's path is its stack, then the network, then its direction. */
+export function history(runs: AnyRun[], network: string): History {
 	const found: History = { sender: {}, receiver: {} };
 	for (const run of [...runs].reverse()) {
 		for (const [path, cell] of Object.entries(run.cells)) {
-			const [adapter, inside, name, mode] = path.split("/") as [string, string, string, Mode];
-			if (inside !== suite || name !== scenario) continue;
+			const parts = path.split("/");
+			const [adapter, mode] = [parts[0], parts.at(-1) as Mode];
+			if (parts.slice(1, -1).join("/") !== network) continue;
 			const values: Record<string, Mark> = {};
 			if (cell.status === "ok") {
 				for (const [key, spread] of Object.entries(cell.summary)) {

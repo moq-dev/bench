@@ -1,0 +1,92 @@
+---
+// The Voice results: one section per question, each with what is not equal under it.
+import Page from "@/layouts/Page.astro";
+import { latest } from "@/lib/data";
+import { format, GAPS } from "@/lib/readout";
+import { cell, notes, shown } from "@/voice/lib/run";
+import Notes from "./Notes.astro";
+import Pareto from "./Pareto.astro";
+import Table from "./Table.astro";
+import Tradeoff from "./Tradeoff.astro";
+
+const run = latest("voice");
+const count = Object.keys(run.adapters).length;
+const numbers = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+const { words } = run.caller;
+/** The hardest test of a group, which starts out selected. */
+const hardest: Record<string, string> = { dropout: "blackout-1500-mid" };
+const start = (group: string, names: string[]) => (names.includes(hardest[group]) ? hardest[group] : names.at(-1));
+---
+
+<Page run={run} tab="results" canonical="/voice/" title="Voice AI · bench.moq.dev" description={`${numbers[count] ?? count} ways to carry a call with an AI agent, on the same bad lines. What each one delays, and what it loses.`}>
+	<div class="intro">
+	<div class="lede">
+		<h1>When a call drops out, words come late or never</h1>
+		<p>
+			{numbers[count] ?? count} stacks carry one caller to an AI agent, and its reply back, over the same bad lines. Waiting for lost speech makes the agent answer late. Not waiting loses words. The charts show both.
+		</p>
+	</div>
+
+	<figure class="script">
+		<figcaption>Every caller says</figcaption>
+		<blockquote>{run.caller.text}</blockquote>
+		<p>Read out, that is {words.length} words, so one wrong word is {format(1 / words.length, { unit: "ratio", better: "lower" })}.</p>
+	</figure>
+	</div>
+
+	{Object.entries(run.groups).map(([id, group]) => (
+		<section aria-labelledby={id}>
+			<h2 id={id}>{group.label}</h2>
+			<p>{group.about}</p>
+			{!group.scenarios.some((name) => Object.keys(run.adapters).some((adapter) => run.cells[cell(adapter, name)]?.status === "ok")) ? (
+				<p class="gap none"><b>{GAPS.missing}</b></p>
+			) : ["dropout", "connect", "rebind", "cellular", "control"].includes(id) ? (
+				<Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} start={start(id, group.scenarios)} also={["uplink.speech_coverage_pct", ...(id === "rebind" ? ["uplink.rebind_words_lost"] : [])]} />
+			) : id === "budget" ? (
+				<Pareto run={run} id="t-budget" scenarios={group.scenarios} start={1500} />
+			) : id === "reply" ? (
+				<Tradeoff run={run} id="t-reply" scenarios={group.scenarios} start={start(id, group.scenarios)} late="downlink.latency_ms.p95" lost="downlink.audio_coverage_pct" rest="Reply lost" also={["downlink.underruns"]} more={false}>
+					{group.scenarios.map((name, i) => <div class={`panel t-reply-${i}`}><Table run={run} group={id} name={name} /></div>)}
+				</Tradeoff>
+			) : (
+				group.scenarios.map((name) => <Table run={run} group={id} name={name} />)
+			)}
+			<Notes run={run} notes={notes(run, id, shown(run, id))} />
+		</section>
+	))}
+</Page>
+
+<style>
+	.intro {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+		gap: 1.5rem clamp(2rem, 5vw, 5rem);
+		align-items: end;
+	}
+
+	.script {
+		margin: 0;
+		padding: 1.2rem 1.4rem;
+		display: grid;
+		gap: 0.5rem;
+		color: var(--soft);
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+
+	blockquote {
+		margin: 0;
+		color: var(--ink);
+		font-size: clamp(1.15rem, 1rem + 0.7vw, 1.45rem);
+		line-height: 1.35;
+		font-weight: 560;
+		text-wrap: balance;
+	}
+
+	.none {
+		max-width: none;
+		padding: 0.6rem 0.9rem;
+		border-radius: 6px;
+	}
+</style>

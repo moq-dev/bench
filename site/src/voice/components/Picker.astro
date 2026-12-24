@@ -1,0 +1,123 @@
+---
+// Rows of choices that decide which panel shows. Every panel is in the page, so it needs no script.
+import type { Picker } from "@/voice/lib/run";
+
+interface Props {
+	/** Unique in the page. */
+	id: string;
+	pickers: Picker[];
+	/** What to choose for each panel, in the order of `pickers`. */
+	choices: Record<string, string[]>;
+	/** The panel to start with. */
+	start: string;
+}
+
+const { id, pickers, choices, start } = Astro.props;
+const value = (picker: number, option: string) => pickers[picker].options.indexOf(option);
+const css = Object.entries(choices)
+	.map(([, picked], panel) => {
+		const chosen = pickers.map((_, i) => `:has([name=${id}-${i}][value="${value(i, picked[i])}"]:checked)`).join("");
+		return `#${id}${chosen} .${id}-${panel}{display:grid}`;
+	})
+	.join("");
+---
+
+{pickers.length > 0 && (
+	<div class="pickers">
+		{pickers.map((picker, i) => (
+			<fieldset>
+				<legend>{picker.label}</legend>
+				<div>
+					{picker.options.map((option, at) => (
+						<label><input type="radio" name={`${id}-${i}`} value={at} checked={choices[start][i] === option} autocomplete="off" /><span>{option}</span></label>
+					))}
+				</div>
+			</fieldset>
+		))}
+	</div>
+)}
+<style is:inline set:html={pickers.length ? `#${id} .panel{display:none}${css}` : ""} />
+
+<style is:global>
+	.pickers {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.7rem 1.6rem;
+	}
+
+	.pickers fieldset {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		min-width: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.3rem 0.6rem;
+	}
+
+	.pickers legend {
+		float: left;
+		padding: 0;
+		color: var(--soft);
+		font-size: 0.92rem;
+	}
+
+	.pickers fieldset > div {
+		display: flex;
+		flex-wrap: wrap;
+	}
+
+	.pickers label {
+		position: relative;
+		cursor: pointer;
+	}
+
+	.pickers input {
+		position: absolute;
+		inset: 0;
+		margin: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+
+	.pickers label span {
+		display: block;
+		padding: 0.4rem 0.8rem;
+		border: 1px solid var(--axis);
+		margin-left: -1px;
+		background: var(--surface);
+		font-size: 0.95rem;
+		line-height: 1.3;
+	}
+
+	.pickers label:first-child span {
+		border-radius: 5px 0 0 5px;
+		margin-left: 0;
+	}
+
+	.pickers label:last-child span {
+		border-radius: 0 5px 5px 0;
+	}
+
+	.pickers label:only-child span {
+		border-radius: 5px;
+	}
+
+	.pickers label:hover span {
+		background: var(--paper);
+	}
+
+	.pickers input:checked + span {
+		background: var(--ink);
+		border-color: var(--ink);
+		color: var(--paper);
+	}
+
+	.pickers input:focus-visible + span {
+		outline: 2.5px solid var(--pen);
+		outline-offset: 2px;
+		position: relative;
+		z-index: 1;
+	}
+</style>

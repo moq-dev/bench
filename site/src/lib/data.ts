@@ -3,9 +3,12 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { VoiceRun } from "@/voice/lib/run";
 
-/** Schema versions this site can read, by epoch. Add one only after checking what changed. */
-export const KNOWN: Record<number, readonly number[]> = { 1: [5] };
+export type Suite = "av" | "voice";
+/** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
+export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [5] }, voice: { 1: [9] } };
+const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 
 export type Mode = "sender" | "receiver";
@@ -66,11 +69,12 @@ export interface Seed {
 		| null;
 }
 
-export type Cell =
-	| { status: "ok"; seeds: Record<string, Seed>; summary: Record<string, Spread | null> }
-	| { status: "missing" | "void" | "failed"; reason: string };
+export type Measured<S> = { status: "ok"; seeds: Record<string, S>; summary: Record<string, Spread | null> };
+export type Cell<S = Seed> = Measured<S> | { status: "missing" | "void" | "failed"; reason: string };
 
-export interface Run {
+/** What every run has, whatever it measured. */
+export interface AnyRun<S extends { metrics: Seed["metrics"] } = Pick<Seed, "metrics">> {
+	suite: Suite;
 	kind: Kind;
 	run_id: string;
 	started_at: string;
@@ -78,23 +82,32 @@ export interface Run {
 	epoch: number;
 	schema_version: number;
 	seeds: number[];
-	warmup_s: number;
 	host: { cpu: string; arch: string; cores: number; kernel: string };
 	metrics: Record<string, Metric>;
-	suites: Record<string, { label: string; about: string; scenarios: string[] }>;
-	scenarios: Record<string, Scenario>;
 	adapters: Record<string, Adapter>;
-	cells: Record<string, Cell>;
+	cells: Record<string, Cell<S>>;
 	/** Where the evidence lives, with a trailing slash. */
 	base: string;
 }
 
+/** A run of live video calls. */
+export interface Run extends AnyRun<Seed> {
+	warmup_s: number;
+	suites: Record<string, { label: string; about: string; scenarios: string[] }>;
+	scenarios: Record<string, Scenario>;
+}
+
+interface Runs {
+	av: Run;
+	voice: VoiceRun;
+}
+
 /** Accept a run only if this site knows how to read every field of its schema. */
-export function parse(value: unknown, path: string): Run {
-	const run = value as Run & { format: number; suite: string };
-	if (run.format !== FORMAT || run.suite !== "av")
+export function parse<S extends Suite>(value: unknown, path: string, suite: S): Runs[S] {
+	const run = value as Runs[Suite] & { format: number };
+	if (run.format !== FORMAT || run.suite !== suite)
 		throw new Error(`${path}: unknown format ${run.format} for ${run.suite}`);
-	if (!KNOWN[run.epoch]?.includes(run.schema_version)) {
+	if (!KNOWN[suite][run.epoch]?.includes(run.schema_version)) {
 		throw new Error(`${path}: unknown epoch ${run.epoch}, schema version ${run.schema_version}`);
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
@@ -103,9 +116,12 @@ export function parse(value: unknown, path: string): Run {
 			if (!run.metrics[other]) throw new Error(`${path}: ${key} needs the missing metric ${other}`);
 		}
 	}
+	// A Voice scenario is scored only on what it tests, and a video call on everything.
+	const scored = (name: string) =>
+		"groups" in run ? run.scenarios[name.split("/")[1]].metrics : Object.keys(run.metrics);
 	for (const [name, cell] of Object.entries(run.cells)) {
 		if (cell.status === "ok") {
-			for (const key of Object.keys(run.metrics)) {
+			for (const key of scored(name).flatMap((key) => [key, ...(run.metrics[key].with ?? [])])) {
 				if (cell.summary[key] === undefined) throw new Error(`${path}: ${name} has no ${key}`);
 			}
 		} else if (!["missing", "void", "failed"].includes(cell.status) || !cell.reason) {
@@ -114,38 +130,39 @@ export function parse(value: unknown, path: string): Run {
 			throw new Error(`${path}: ${name} is ${cell.status} in a published run`);
 		}
 	}
-	return { ...run, base: path.replace(/[^/]*$/, "") };
+	return { ...run, base: path.replace(/[^/]*$/, "") } as unknown as Runs[S];
 }
 
-/** Read every run in a folder laid out like the bucket, newest first. */
-export function load(root: string): Run[] {
+/** Read every run of a suite in a folder laid out like the bucket, newest first. */
+export function load<S extends Suite>(root: string, suite: S): Runs[S][] {
 	const read = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8"));
-	const latest = read("latest.json");
-	if (latest.format !== FORMAT || latest.suite !== "av")
-		throw new Error(`latest.json: unknown format ${latest.format}`);
-	return (latest.runs as { run: string }[]).map((entry) => parse(read(entry.run), `/${entry.run}`));
+	const latest = read(LATEST[suite]);
+	if (latest.format !== FORMAT || latest.suite !== suite)
+		throw new Error(`${LATEST[suite]}: unknown format ${latest.format} for ${latest.suite}`);
+	return (latest.runs as { run: string }[]).map((entry) => parse(read(entry.run), `/${entry.run}`, suite));
 }
 
-let cached: Run[] | undefined;
+const cached: { [S in Suite]?: Runs[S][] } = {};
 
-/** The runs this build shows, or none before the first. A public build accepts only published ones. */
-export function runs(): Run[] {
-	if (cached) return cached;
+/** The runs of a suite that this build shows, or none before its first. A public build accepts only published ones. */
+export function runs<S extends Suite = "av">(suite = "av" as S): Runs[S][] {
+	const held = cached[suite];
+	if (held) return held;
 	const root = process.env.BENCH_DATA;
 	if (!root) throw new Error("set BENCH_DATA to a folder from `python3 -m publish pull`, `preview` or `synthetic`");
-	const found = load(root);
+	const found = load(root, suite);
 	const kinds = [...new Set(found.map((run) => run.kind))];
 	if (process.env.BENCH_PUBLIC === "1" && kinds.some((kind) => kind !== "published")) {
 		throw new Error(`a public build cannot show ${kinds.join(" and ")} data`);
 	}
 	if (kinds.length > 1) throw new Error(`cannot mix ${kinds.join(" and ")} runs`);
-	cached = found;
+	(cached as Record<Suite, unknown>)[suite] = found;
 	return found;
 }
 
-/** The newest run. */
-export function latest(): Run {
-	return runs()[0];
+/** The newest run of a suite. */
+export function latest<S extends Suite = "av">(suite = "av" as S): Runs[S] {
+	return runs(suite)[0];
 }
 
 export interface CellRef {
