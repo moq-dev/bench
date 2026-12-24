@@ -86,7 +86,8 @@ class Thread:
 
     def __init__(self, pid, tid):
         self.pid, self.tid = pid, tid
-        self.ran = self.waited = self.read_ns = 0
+        self.ran = self.waited = 0
+        self.read_ns = time.monotonic_ns() - round(1e9 * WINDOW_S)  # It may be as old as the last walk.
         self.asleep_ns, self.made_up_ns, self.last = None, None, b""
         self.waits, self.files = deque(), []
         try:
@@ -147,7 +148,7 @@ class Waits:
         self.root, self.min_idle_pct = root, min_idle_pct
         self.cpus, self.nice = os.sched_getaffinity(0), os.getpriority(os.PRIO_PROCESS, 0)
         Path("/proc/self/schedstat").read_text()  # Fail here on a kernel without it.
-        self.live, self.threads, self.close, self.longest = [], {}, {}, {}
+        self.live, self.threads, self.watched, self.longest = [], {}, {}, {}
         self.wait_ns, self.tree_ns, self.worst = {}, 0, dict(wait_ms=0)
         # Host and capture CPU over time, to look back over a wait of several seconds.
         self.history = deque([(*self._clock(), 0)], maxlen=64)
@@ -196,7 +197,7 @@ class Waits:
             self.forget(tid)
 
     def forget(self, tid):
-        self.close.pop(tid, None)
+        self.watched.pop(tid, None)
         self.threads.pop(tid).close()
 
     def scan(self, threads=None):
@@ -212,17 +213,17 @@ class Waits:
                 self.note(thread, wait_ns)
             if thread.made_up_ns is not None:
                 if thread.read_ns - thread.made_up_ns < 1e9 * CLOSE_FOR_S:
-                    self.close[tid] = thread
+                    self.watched[tid] = thread
                 else:
                     thread.made_up_ns = None
-                    self.close.pop(tid, None)
+                    self.watched.pop(tid, None)
 
     def sleep(self, due):
         """Sleep until the next full scan. Meanwhile, watch the threads with made-up waits."""
         while (left := due - time.monotonic()) > 0:
-            time.sleep(min(left, CLOSE_SCAN_S) if self.close else left)
-            if left > CLOSE_SCAN_S:
-                self.scan(self.close)
+            time.sleep(min(left, CLOSE_SCAN_S) if self.watched else left)
+            if self.watched and left > CLOSE_SCAN_S:
+                self.scan(self.watched)
 
     def note(self, thread, wait_ns):
         """Add a wait that has just ended."""

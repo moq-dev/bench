@@ -408,7 +408,7 @@ while os.read(0, 1):
                 self.assertLessEqual(counted, possible)
                 if booked > 1e6 * host.MAX_WAIT_MS + possible:
                     made_up += 1
-                    self.assertIn(child.pid, waits.close)
+                    self.assertIn(child.pid, waits.watched)
                 if made_up == 3:
                     return
         self.skipTest("this kernel books no sleep as a wait")
@@ -514,12 +514,12 @@ while os.read(0, 1):
         self.assertLess(sorted(gaps)[len(gaps) * 9 // 10], 0.0101)
         # A thread whose waits the kernel made up is read more often in between.
         waits = host.Waits(os.getpid(), 5)
-        waits.close, now, scans[:] = {1: None}, 0, []
+        waits.watched, now, scans[:] = {1: None}, 0, []
         with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend)),
               patch.object(waits, "scan", lambda threads: scans.append((now, threads)))):
             waits.sleep(0.0099)
         self.assertEqual([round(at, 4) for at, _ in scans], [0.0025, 0.005, 0.0075])
-        self.assertTrue(all(threads is waits.close for _, threads in scans))
+        self.assertTrue(all(threads is waits.watched for _, threads in scans))
         # Each full row spans the second that the idle rule needs.
         self.assertTrue(all(1 <= after - before < 1.05 for before, after in zip(rows, rows[1:-1])))
 
