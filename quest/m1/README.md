@@ -4,7 +4,7 @@
 
 Deploy the public interactive Media Transports Benchmark index at
 `bench.moq.dev` directly from `moq-dev/bench`, backed by R2 immutable artifacts
-and a monthly + on-demand `azure-x64` scheduled run, and link it from `moq.dev`.
+and a monthly + on-demand run, and link it from `moq.dev`.
 
 ## Plan
 

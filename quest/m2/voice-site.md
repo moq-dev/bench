@@ -5,7 +5,7 @@
 Extend the static site with a dedicated `/voice` shootout view backed by an
 independent `voice-latest.json` index, immutable R2 bundles
 (`runs/voice-epoch-<epoch>/<run-id>/...`) and an independent monthly +
-`workflow_dispatch` `azure-x64` workflow. Build it against real bundles from
+`workflow_dispatch` workflow. Build it against real bundles from
 local runs, so that launching is one validated run. No benchmark number goes
 public here.
 
@@ -26,7 +26,7 @@ Decided 2026-12-18 (maintainer, `/quest-import` on
   tabs and automatically lights up `voice-epoch-2` (`epoch: 2`) barge-in and
   `voice-epoch-3` (`epoch: 3`) Sonora AEC3 panels once published.
 - ✅ Independent Voice AI index & workflow: publish `voice-latest.json` via an
-  independent monthly/`workflow_dispatch` `azure-x64` workflow (all-or-nothing
+  independent monthly/`workflow_dispatch` workflow (all-or-nothing
   per suite so Voice AI runs never block `m1` A/V conferencing updates;
   rejected: coupling Voice AI publication into `m1`'s `latest.json` gate).
 - ✅ Raw paired metrics (`wer`, `entity_accuracy_pct`, `intelligible_turn_pct`,
@@ -65,22 +65,22 @@ Implementation steps:
     conversation clips** (`conversation.wav` / `comparison.mp4`).
   - Historical trend view strictly partitioned by `epoch` / `schema_version`
     (never mixing `voice-epoch-1`, `voice-epoch-2`, and `voice-epoch-3`).
-- **Independent R2 publishing & monthly `azure-x64` workflow
+- **Independent R2 publishing & monthly workflow
   (`.github/workflows/bench-voice.yml` or independent job):**
-  - Monthly cron + `workflow_dispatch` running on self-hosted `azure-x64`
-    (never GitHub-hosted runners or pull requests; PR/branch workflows stay
-    read-only with write secrets scoped to protected-branch environments).
+  - Monthly cron + `workflow_dispatch`, never pull requests. Measure on the
+    runner that `bench.yml` measures on, and publish from GitHub-hosted runners
+    (PR/branch workflows stay read-only with write secrets scoped to
+    protected-branch environments).
   - Runs the active Voice AI epoch matrix under the exclusive host benchmark
     lock, uploads immutable `runs/voice-epoch-<epoch>/<run-id>/...` bundles to
     R2, and updates `voice-latest.json` ONLY when every required
     `(adapter, scenario, seed)` cell passed Clean gates and anti-bypass
     verification (all-or-nothing per suite, independent of `m1`'s `latest.json`
     so Voice AI never blocks conferencing updates).
+  - Keep measuring apart from the write tokens the way `bench.yml` does: a
+    sealed run, a fresh machine for each later job, and only the secrets each
+    job needs ([publish/README.md](/publish/README.md), The workflow).
   - Leave the cron off until launch.
-
-## Required
-
-- [Add the bench.moq.dev run workflow](/quest/m1/site.md) - settles how measuring stays apart from the write tokens, which the Voice workflow reuses
 
 ## Related
 
