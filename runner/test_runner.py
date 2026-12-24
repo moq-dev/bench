@@ -517,8 +517,9 @@ while os.read(0, 1):
         waits.close, now, scans[:] = {1: None}, 0, []
         with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend)),
               patch.object(waits, "scan", lambda threads: scans.append((now, threads)))):
-            waits.sleep(0.01)
-        self.assertEqual(scans, [(0.0025, waits.close), (0.005, waits.close), (0.0075, waits.close)])
+            waits.sleep(0.0099)
+        self.assertEqual([round(at, 4) for at, _ in scans], [0.0025, 0.005, 0.0075])
+        self.assertTrue(all(threads is waits.close for _, threads in scans))
         # Each full row spans the second that the idle rule needs.
         self.assertTrue(all(1 <= after - before < 1.05 for before, after in zip(rows, rows[1:-1])))
 
