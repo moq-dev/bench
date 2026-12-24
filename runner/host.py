@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import resource
 import subprocess
 import time
 from collections import deque
@@ -17,6 +18,12 @@ LOCK = Path("/tmp/moq-bench.lock")
 MAX_WAIT_MS = 20
 # Short enough that harmless waits do not add up to the limit.
 WINDOW_S = 0.1
+# How closely a thread seen asleep bounds the wait that follows. Half the limit, so that one
+# wait the kernel made up stays under it.
+SCAN_S = MAX_WAIT_MS / 2000
+# Every scan needs three open files per thread, and Chromium has 440 threads. Set here so that
+# each capture starts with the same limit.
+resource.setrlimit(resource.RLIMIT_NOFILE, (resource.getrlimit(resource.RLIMIT_NOFILE)[1],) * 2)
 
 
 class ContendedHost(ValueError):
@@ -51,6 +58,60 @@ def outside(wait_ns, tree_ns, busy_ns, elapsed_ns, cores, restricted, min_idle_p
     return restricted or wait_ns <= busy_ns - tree_ns
 
 
+class Thread:
+    """One thread's scheduler readings, through files held open to keep each scan cheap."""
+
+    def __init__(self, pid, tid):
+        self.pid, self.tid = pid, tid
+        self.ran = self.waited = self.read_ns = 0
+        self.asleep_ns = None
+        self.waits, self.files = deque(), []
+        try:
+            for name in ("stat", "schedstat", "children"):
+                self.files.append(os.open(f"/proc/{pid}/task/{tid}/{name}", os.O_RDONLY | os.O_CLOEXEC))
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        for file in self.files:
+            os.close(file)
+
+    def read(self):
+        """Return (time, whether asleep, time, CPU ns, wait ns), in the order the kernel was asked."""
+        stat, schedstat, _ = self.files
+        asked = time.monotonic_ns()
+        # The name may hold anything, so find the state after its last parenthesis.
+        state = os.pread(stat, 1024, 0).rpartition(b")")[2].split(maxsplit=1)[0]
+        ran, waited, _ = map(int, os.pread(schedstat, 96, 0).split())
+        return asked, state != b"R", time.monotonic_ns(), ran, waited
+
+    def children(self):
+        found = b""
+        while part := os.pread(self.files[2], 1 << 16, len(found)):
+            found += part
+        return map(int, found.split())
+
+    def update(self, asked, asleep, now, ran, waited):
+        """Take one reading. Return the CPU ns and the real wait ns since the last."""
+        if ran < self.ran or waited < self.waited:  # Another thread took over this ID to exec.
+            self.ran, self.waited, self.asleep_ns = 0, 0, None
+        ran_ns, wait_ns = ran - self.ran, waited - self.waited
+        # Linux 6.12 and later can start a wait while the thread still sleeps, and book all of that
+        # sleep. No sleeping thread waits for a core, so only what followed the sleep can be real.
+        # Core busy time would not do: Hyper-V does not tell its guests when it takes a core away.
+        if self.asleep_ns is not None:
+            wait_ns = min(wait_ns, now - self.asleep_ns)
+        if wait_ns:
+            self.waits.append((self.read_ns, now, wait_ns))
+        while self.waits and self.waits[0][1] <= now - 1e9 * WINDOW_S:
+            self.waits.popleft()
+        self.ran, self.waited, self.read_ns = ran, waited, now
+        if asleep:
+            self.asleep_ns = asked
+        return ran_ns, wait_ns
+
+
 class Waits:
     """How long each thread of a process tree was ready to run without getting a core."""
 
@@ -58,10 +119,21 @@ class Waits:
         self.root, self.min_idle_pct = root, min_idle_pct
         self.cpus, self.nice = os.sched_getaffinity(0), os.getpriority(os.PRIO_PROCESS, 0)
         Path("/proc/self/schedstat").read_text()  # Fail here on a kernel without it.
+        self.live, self.threads, self.longest = [], {}, {}
         self.wait_ns, self.tree_ns, self.worst = {}, 0, dict(wait_ms=0)
-        self.threads = {tid: (ran, waited) for _, tid, ran, waited in self._read()}
-        # Host and capture CPU at each scan, to look back over a wait of several seconds.
+        # Host and capture CPU over time, to look back over a wait of several seconds.
         self.history = deque([(*self._clock(), 0)], maxlen=64)
+
+    def __enter__(self):
+        self.scan()  # What came before the monitor is not the capture's.
+        self.wait_ns, self.tree_ns, self.longest = {}, 0, {}
+        for thread in self.threads.values():
+            thread.waits.clear()
+        return self
+
+    def __exit__(self, *_):
+        for thread in self.threads.values():
+            thread.close()
 
     @staticmethod
     def _clock():
@@ -71,51 +143,57 @@ class Waits:
         return time.monotonic_ns(), 1e9 * busy - time.process_time_ns()
 
     def _read(self):
-        """Yield (pid, tid, CPU ns, wait ns) from the kernel for every live thread."""
-        self.live, pending = [], [self.root]
+        """Yield each live thread with a new reading."""
+        self.live, pending, seen = [], [self.root], set()
         while pending:
             pid = pending.pop()
             self.live.append(pid)
             try:
-                tasks = os.listdir(f"/proc/{pid}/task")
-            except FileNotFoundError:
+                tids = os.listdir(f"/proc/{pid}/task")
+            except (FileNotFoundError, ProcessLookupError):
                 continue
-            for tid in tasks:
+            for tid in map(int, tids):
                 try:
-                    with open(f"/proc/{pid}/task/{tid}/schedstat") as file:
-                        ran, waited, _ = map(int, file.read().split())
-                    with open(f"/proc/{pid}/task/{tid}/children") as file:
-                        pending += map(int, file.read().split())
+                    thread = self.threads.get(tid)
+                    if thread is None:
+                        thread = self.threads[tid] = Thread(pid, tid)
+                    reading = thread.read()
+                    pending += thread.children()
                 except (FileNotFoundError, ProcessLookupError):
                     continue
-                yield pid, int(tid), ran, waited
+                seen.add(tid)
+                yield thread, reading
+        # An open file never moves on to a new thread with a reused ID.
+        for tid in self.threads.keys() - seen:
+            self.threads.pop(tid).close()
 
     def scan(self):
-        """Close one window. The kernel books a wait once it ends, so none is split."""
-        waits = []
-        for pid, tid, ran, waited in self._read():
-            # A thread missed by one scan keeps its last reading. A reused ID starts over.
-            before = self.threads.get(tid, (0, 0))
-            if ran < before[0] or waited < before[1]:
-                before = (0, 0)
-            self.threads[tid] = (ran, waited)
-            self.tree_ns += ran - before[0]
-            waits.append((waited - before[1], pid, tid))
-            self.wait_ns[pid] = self.wait_ns.get(pid, 0) + waited - before[1]
-        opened = self.history[-1][0]
+        """Read every thread, and keep its longest 100 ms of waiting since the last judgement."""
+        for thread, reading in self._read():
+            ran_ns, wait_ns = thread.update(*reading)
+            self.tree_ns += ran_ns
+            self.wait_ns[thread.pid] = self.wait_ns.get(thread.pid, 0) + wait_ns
+            total = sum(ns for *_, ns in thread.waits)
+            if total > self.longest.get(thread.tid, (0,))[0]:
+                before, _, first = thread.waits[0]
+                # The first wait ended after the reading before it, and began at most that long earlier.
+                self.longest[thread.tid] = total, before - first, thread.pid
+
+    def judge(self):
+        """Keep the longest wait that the capture did not cause itself."""
         now = (*self._clock(), self.tree_ns)
         cores = os.cpu_count()
-        for wait_ns, pid, tid in sorted(waits, reverse=True):
+        for tid, (wait_ns, began, pid) in sorted(self.longest.items(), key=lambda item: -item[1][0]):
             if wait_ns <= 1e6 * self.worst["wait_ms"]:
                 break
-            # A wait that ended in this window may have begun that long before it.
-            start = next((past for past in reversed(self.history) if past[0] <= opened - wait_ns), self.history[0])
+            start = next((past for past in reversed(self.history) if past[0] <= began), self.history[0])
             elapsed_ns, busy_ns, tree_ns = (after - before for after, before in zip(now, start))
             if (outside(wait_ns, tree_ns, busy_ns, elapsed_ns, cores, len(self.cpus) < cores, self.min_idle_pct)
                     and not own_choice(pid, tid, self.cpus, self.nice)):
                 self.worst = dict(wait_ms=wait_ns / 1e6, pid=pid, tid=tid, span_ms=elapsed_ns / 1e6,
                                   tree_cpu_ms=tree_ns / 1e6, host_cpu_ms=busy_ns / 1e6)
                 break
+        self.longest = {}
         self.history.append(now)
 
     def take(self):
@@ -145,10 +223,9 @@ def sample(waits: Waits):
 
 def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=sample):
     """Log the capture's process tree once a second through exit. Void it if the host starved it."""
-    waits = Waits(capture.pid, min_idle_pct)
     previous = None
     saturated = False
-    with path.open("x") as log:
+    with Waits(capture.pid, min_idle_pct) as waits, path.open("x") as log:
         while True:
             current = sample(waits)
             print(json.dumps(current), file=log, flush=True)
@@ -171,11 +248,11 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
                     raise subprocess.CalledProcessError(capture.returncode, capture.args)
                 return
             previous = current
-            for _ in range(round(1 / WINDOW_S)):
-                try:
-                    capture.wait(timeout=WINDOW_S)
-                except subprocess.TimeoutExpired:
-                    pass
+            for step in range(1, round(1 / SCAN_S) + 1):
+                time.sleep(SCAN_S)
+                capture.poll()
                 waits.scan()
+                if step % round(WINDOW_S / SCAN_S) == 0 or capture.returncode is not None:
+                    waits.judge()
                 if capture.returncode is not None:
                     break
