@@ -47,7 +47,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   `presentation.audio_output_ms` is the delay that includes, from the player's own context.
 - **Agent hand-off.** Uplink audio is dated when the agent can hand it to its recognizer: on
   arrival, or once everything before it has played at 48 kHz. `agent.end_receipt_lag_ms`
-  shows how late the last packet really arrived.
+  shows how much longer the last packet took than the promptest one.
 - **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.
   Nothing cancels it, so these rows score as the uncancelled baseline, which `aec_mode: "browser-baseline"` records.

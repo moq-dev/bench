@@ -420,6 +420,8 @@ application. The one exception is the MoQ JS reply, in `audio` mode:
 `voip` filters out speech below about 100 Hz and `audio` keeps it, so a capture shows which one ran.
 On this corpus at 32 kbps the mode alone is worth 0.04 ViSQOL MOS on a clean reply and
 0.05 across the `tts-blackout-*` losses, in favor of `audio`. It moves neither WER nor entity accuracy.
+The two MoQ speech settings also stop sending when a talker is silent. The grader's pilot fills this
+corpus's pauses, so the recorded MoQ calls still sent every packet.
 Read a gap that small between `moq-js-*` and another row's reply as the mode, not the transport.
 
 ### Voice timing
