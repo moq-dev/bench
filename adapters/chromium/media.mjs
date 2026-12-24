@@ -60,14 +60,17 @@ export async function source() {
 
 // Name a decoded frame alike in a VideoFrame and in Chromium's presentation
 // callbacks. WebRTC rebases media time per consumer, so only RTP time matches.
-// Other tracks keep the exact timestamp their producer wrote.
-export const frameId = (rtpTimestamp, timestamp) => rtpTimestamp ?? Math.round(timestamp);
+// Other tracks keep their producer's timestamp, in the callbacks' 100 µs steps.
+export const frameId = (rtpTimestamp, timestamp) => rtpTimestamp ?? timestamp / 100;
+
+// Find when a frame was shown. Callbacks round media time to either step beside it.
+const lookup = (shown, id) => shown.get(Math.floor(id)) ?? shown.get(Math.ceil(id));
 
 // Give every decoded frame one presentation time, in order. Callbacks coalesce,
 // so a frame without its own takes the last observed delay after delivery, no
 // later than the next observed frame that replaced it.
 export function presented(frames, shown) {
-	const times = frames.map(({ id }) => shown.get(id));
+	const times = frames.map(({ id }) => lookup(shown, id));
 	const known = times.findIndex((time) => time !== undefined);
 	if (frames.length && known < 0) throw Error('Chromium presented no captured frame');
 	let delay = times[known] - frames[known]?.time;
@@ -102,6 +105,19 @@ async function refreshInterval() {
 	return interval;
 }
 
+// Which refresh Chromium composites a frame for, and its own report of the display after that.
+//
+// WebRTC picks a frame at a refresh and reports its time. A page hands frames over between
+// refreshes, and expectedDisplayTime then wanders by whole refreshes within one run. The next
+// refresh takes the frame, so use that, and report how far from it the callback saw it composited.
+export function composited(refresh, { rtpTimestamp, presentationTime, expectedDisplayTime }, refresh_ms) {
+	if (rtpTimestamp !== undefined) return { at: expectedDisplayTime, feedback: expectedDisplayTime - presentationTime };
+	// Both times are rounded to 0.1 ms, so one handed over at a refresh can read just after it.
+	const late = Math.floor((refresh - presentationTime + 0.15) / refresh_ms) * refresh_ms;
+	// A callback can also run just ahead, in the refresh still open at the hand-over. That is not late.
+	return { at: refresh - late, feedback: Math.max(0, late) };
+}
+
 // Chromium picks each frame for the refresh after its compositor frame. A real
 // display reports that scanout delay in expectedDisplayTime. Headless output
 // reports none, so return the refresh to add back.
@@ -127,13 +143,16 @@ export async function capture() {
 	// Chromium can slow the whole display while only video plays, so keep timing it.
 	const refreshes = [];
 	let presented_frames = 0;
-	screen.requestVideoFrameCallback(function observe(_, frame) {
+	let pageFed = false;
+	screen.requestVideoFrameCallback(function observe(refresh, frame) {
 		if (feedback.length % 30 === 0)
 			requestAnimationFrame((first) => requestAnimationFrame((second) => refreshes.push(second - first)));
-		const id = frameId(frame.rtpTimestamp, frame.mediaTime * 1e6);
-		if (!shown.has(id)) shown.set(id, performance.timeOrigin + frame.expectedDisplayTime);
+		const { at, feedback: reported } = composited(refresh, frame, refresh_ms);
+		const id = Math.round(frameId(frame.rtpTimestamp, frame.mediaTime * 1e6));
+		if (!shown.has(id)) shown.set(id, performance.timeOrigin + at);
 		presented_frames = frame.presentedFrames;
-		feedback.push(frame.expectedDisplayTime - frame.presentationTime);
+		pageFed = frame.rtpTimestamp === undefined;
+		feedback.push(reported);
 		screen.requestVideoFrameCallback(observe);
 	});
 	// The processor taps audio as Chromium fills the output device's buffers.
@@ -143,8 +162,10 @@ export async function capture() {
 	const attached = new Set();
 	return {
 		// Everything before this call is lost, so attach the moment a track
-		// arrives. Nothing here waits, or the track would play on unread.
-		attach(track) {
+		// arrives. Nothing here waits, or the track would play on unread. WebRTC
+		// audio is always 48 kHz. Any other rate must be named, and the PCM and
+		// its sample counts keep it.
+		attach(track, sampleRate = 48000) {
 			const { kind } = track;
 			if (attached.has(kind)) throw Error('duplicate ' + kind);
 			attached.add(kind);
@@ -152,7 +173,7 @@ export async function capture() {
 			// uploads. Allow up to epoch 1's longest queue (cellular-deep, 2 s).
 			const maxBufferSize = 2 * (kind === 'video' ? 30 : 100);
 			const stream = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
-			output.thread.postMessage({ command: 'attach', kind, stream }, [stream]);
+			output.thread.postMessage({ command: 'attach', kind, stream, sampleRate }, [stream]);
 			const element = kind === 'video' ? screen : playout;
 			element.srcObject = new MediaStream([track]);
 			if (kind === 'audio') void playout.play();
@@ -169,7 +190,7 @@ export async function capture() {
 			const { video, audio } = await output.finished;
 			// Without any video there is no display feedback to report.
 			const display_feedback_ms = median(feedback) ?? null;
-			const scanout_ms = feedback.length ? scanout(display_feedback_ms, refresh_ms) : 0;
+			const scanout_ms = !feedback.length ? 0 : pageFed ? refresh_ms : scanout(display_feedback_ms, refresh_ms);
 			const shift = (delay) => (entry) => ({ ...entry, capture_ms: entry.capture_ms + delay + offset });
 			return {
 				timestamps: {
@@ -182,7 +203,7 @@ export async function capture() {
 					playing_refresh_ms: median(refreshes) ?? null,
 					decoded_frames: video.length,
 					presented_frames,
-					estimated_frames: video.filter(({ id }) => !shown.has(id)).length,
+					estimated_frames: video.filter(({ id }) => lookup(shown, id) === undefined).length,
 				},
 			};
 		},

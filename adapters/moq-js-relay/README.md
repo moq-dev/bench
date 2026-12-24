@@ -1,0 +1,63 @@
+# MoQ JS Relay
+
+Chromium with `@moq/publish` → `moq-relay` → Chromium with `@moq/watch`, over
+WebTransport. Run from the repository root on an idle benchmark host.
+
+```sh
+quest gate nix develop --command python3 -m runner .tmp/js-relay --adapter moq-js-relay --scenario low-bw
+```
+
+The dev shell bundles the page from the pinned `moq` input into
+`$BENCH_MOQ_JS_RELAY`, because the capture namespaces have no network. The relay
+is the native rows' `moq-relay`, from the same pin.
+
+One process and one browser run per [role](../../runner/README.md#adapter-contract).
+
+| Role | Processes |
+| --- | --- |
+| `impaired` | Chromium, dialing the relay at `10.231.0.2` across the `veth` |
+| `peer` | `moq-relay`, and Chromium dialing it at `127.0.0.1` |
+
+The roles hand over through the control directory.
+
+| File | Meaning |
+| --- | --- |
+| `relay.json` | The relay's port and certificate hash, which both browsers pin |
+| `recording` | The receiver's audio graph runs, so the source clock can start |
+| `origin.json` | Frame 0 started playing |
+| `sent` | The source clip ended. Queued media still drains |
+| `received` | The receiver finished its playout tail, so both browsers can stop |
+| `written` | The receiver wrote its media, so both roles can exit together |
+
+## Media
+
+Both ends use the shared [track source and capture](../chromium/).
+
+- **Publish.** `@moq/publish` captures the source's two tracks as it would a camera
+  and microphone. Three on-demand H.264 renditions follow the SFU rows' halving
+  ladder. MoQ chooses each bitrate and what to send, from Chromium's own
+  `WebTransport.getStats()` estimate. Opus targets 64 kbps.
+- **Watch.** The player keeps its automatic delay and rendition choice. Each
+  picture goes to the capture the moment the player paints it, at the size the
+  decoder produced. The file is always 720p, with smaller pictures scaled up to
+  it, as the native relay row does. Its speaker samples go too, silence included,
+  at the rate of Chromium's fake speaker. `run` resamples them to 48 kHz.
+
+## Evidence
+
+Fields match [the native rows](../moq-native/) where both report the same thing.
+
+- `hop` pairs the URL Chromium dialed with its socket in `/proc/net/udp`. A
+  WebSocket or a dial to any other host voids the run. `connection` counts dials
+  and sessions per role.
+- `ladder.catalog_renditions` is the catalog the subscriber received.
+  `ladder.active_renditions` is what the publisher's encoders produced.
+- `publisher_reports` samples the send estimate, and each encoder's target and
+  output, once a second on the capture's clock. `estimates` lists its send rates.
+  The run fails without any.
+- `encoded_bytes.up` sums the encoder counters. `encoded_bytes.down` is the
+  relay's egress payload counter, which includes the catalog and media framing.
+  That only raises the anti-bypass floor.
+- `encoder` and `decoder` name the WebCodecs classes that ran. Chromium does not
+  expose the codec library behind them.
+- `player` holds the player's own counters, such as audio underruns and stalls.
