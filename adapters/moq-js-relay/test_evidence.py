@@ -1,0 +1,47 @@
+"""Fail closed on ambiguous relay metrics, silent encoders and a missing send estimate."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from evidence import active, egress, encoded, estimates, offered  # noqa: E402
+
+
+def report(audio=10, rate=None, **video):
+    renditions = {f"video/{name}": {"frames": size and 3, "bytes": size} for name, size in video.items()}
+    return {"transport": {"rate": rate}, "renditions": renditions | {"audio": {"frames": audio and 1, "bytes": audio}}}
+
+
+class Evidence(unittest.TestCase):
+    def test_relay_direction(self):
+        sent = 'moq_relay_bytes_total{tier="",role="publisher"} 121\n'
+        other = ('moq_relay_bytes_total{tier="",role="subscriber"} 400\n'
+                 'moq_relay_wire_tx_bytes_total{tier=""} 490\n')
+        self.assertEqual(egress(other + sent), 121)
+        for invalid in (other, sent * 2, sent.replace("121", "0")):
+            with self.assertRaises(ValueError):
+                egress(invalid)
+
+    def test_encoder_bytes(self):
+        # An unselected rung is still advertised but never encodes.
+        final = report(low=0, high=120)
+        self.assertEqual(encoded(final), 130)
+        self.assertEqual(active(final), [{"name": "video/high", "frames_sent": 3, "bytes_sent": 120}])
+        for silent in (report(low=0, high=0), report(audio=0, high=120)):
+            with self.assertRaises(ValueError):
+                encoded(silent)
+
+    def test_send_estimates(self):
+        self.assertEqual(estimates([report(high=1), report(high=1, rate=700000)]), [700000])
+        with self.assertRaisesRegex(ValueError, "estimatedSendRate"):
+            estimates([report(high=1)])
+
+    def test_ladder_order(self):
+        rungs = [{"width": 320 * scale, "height": 180 * scale} for scale in (4, 1, 2)]
+        self.assertEqual([rung["height"] for rung in offered(rungs)], [180, 360, 720])
+
+
+if __name__ == "__main__":
+    unittest.main()

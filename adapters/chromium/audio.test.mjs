@@ -167,3 +167,9 @@ test('the receiver logs the native size of every frame', async () => {
 		globalThis.fetch = fetch;
 	}
 });
+
+test('samples count at the rate the track runs at', () => {
+	// 441 samples last 10 ms at 44.1 kHz. One of them is lost.
+	const blocks = Array.from({ length: 100 }, (_, i) => ({ time: 1000 + i * 10, timestamp: i * 10000, pcm: new Int16Array(441) }));
+	near(recording(blocks.filter((_, i) => i !== 50), 1005, 44100).audio, [[0, 1000 + 221 / 44.1], [50 * 441 - 221, 1510]]);
+});

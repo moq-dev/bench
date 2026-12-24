@@ -1,0 +1,82 @@
+// Serves the bucket's JSON and media beside the static site, with byte ranges for video.
+// Static assets answer first, so only their misses and the paths in `run_worker_first` get here.
+
+interface Env {
+	ASSETS: Fetcher;
+	RUNS: R2Bucket;
+}
+
+/** Only what the publisher writes: the pointers, and files of a run. */
+const KEY = /^(?:(?:[a-z]+-)?latest\.json|runs\/[\w.-]+\/[\w./-]+\.(?:json|jsonl|toml|mp4|wav))$/;
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+		const key = url.pathname.slice(1);
+		if (!KEY.test(key)) {
+			const page = await env.ASSETS.fetch(new Request(new URL("/404", url)));
+			return new Response(page.body, { status: 404, headers: page.headers });
+		}
+		// Anyone's page or agent may read the results.
+		const headers = new Headers({ "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" });
+		if (request.method !== "GET" && request.method !== "HEAD") {
+			headers.set("Allow", "GET, HEAD");
+			return new Response("Method not allowed\n", { status: 405, headers });
+		}
+
+		if (request.method === "HEAD") {
+			const found = await env.RUNS.head(key);
+			if (!found) return missing(key, headers);
+			describe(found, headers);
+			headers.set("Content-Length", String(found.size));
+			return new Response(null, { headers });
+		}
+
+		const range = parse(request.headers.get("Range"));
+		let found: R2Object | R2ObjectBody | null;
+		try {
+			found = await env.RUNS.get(key, { range, onlyIf: request.headers });
+		} catch (error) {
+			// R2 throws on a range outside the object.
+			const held = range && (await env.RUNS.head(key));
+			if (!held) throw error;
+			headers.set("Content-Range", `bytes */${held.size}`);
+			return new Response(null, { status: 416, headers });
+		}
+		if (!found) return missing(key, headers);
+		describe(found, headers);
+		// A failed precondition returns the object without a body.
+		if (!("body" in found)) return new Response(null, { status: 304, headers });
+		if (!range) {
+			headers.set("Content-Length", String(found.size));
+			return new Response(found.body, { headers });
+		}
+		const first = "suffix" in range ? Math.max(0, found.size - range.suffix) : range.offset;
+		const length = Math.min("suffix" in range ? range.suffix : (range.length ?? found.size), found.size - first);
+		headers.set("Content-Range", `bytes ${first}-${first + length - 1}/${found.size}`);
+		headers.set("Content-Length", String(length));
+		return new Response(found.body, { status: 206, headers });
+	},
+};
+
+/** Copy the type and caching the publisher set, and offer ranges. */
+function describe(found: R2Object, headers: Headers) {
+	found.writeHttpMetadata(headers);
+	headers.set("ETag", found.httpEtag);
+	headers.set("Accept-Ranges", "bytes");
+}
+
+/** Read a single byte range. Anything else gets the whole object, as HTTP allows. */
+function parse(header: string | null): { offset: number; length?: number } | { suffix: number } | undefined {
+	const [, first, last] = /^bytes=(\d*)-(\d*)$/.exec(header ?? "") ?? [];
+	if (first) {
+		const offset = Number(first);
+		if (!last) return { offset };
+		return Number(last) >= offset ? { offset, length: Number(last) - offset + 1 } : undefined;
+	}
+	return Number(last) > 0 ? { suffix: Number(last) } : undefined;
+}
+
+function missing(key: string, headers: Headers): Response {
+	return Response.json({ error: `${key} does not exist` }, { status: 404, headers });
+}

@@ -1,0 +1,137 @@
+---
+import Page from "@/layouts/Page.astro";
+import { latest } from "@/lib/data";
+import { ENDPOINTS, EVIDENCE, FIELDS, RULES } from "@/lib/files";
+import { GAPS } from "@/lib/readout";
+import { TABLES } from "@/lib/views";
+
+const run = latest();
+const better = { lower: "Lower", higher: "Higher", zero: "Closest to zero" };
+/** Turn `code` into markup. */
+const parts = (text: string) => text.split("`");
+---
+
+<Page run={run} tab="data" title="Method & data · bench.moq.dev" description="How the benchmark runs, what each metric means, and the JSON behind every number.">
+	<div class="lede">
+		<h1>How it works, and where the numbers are</h1>
+		<p>Every stack sends the same clip over the same link, then the same grader compares what came out with what went in.</p>
+	</div>
+
+	<section aria-labelledby="method">
+		<h2 id="method">Method</h2>
+		<ul class="rules">
+			<li><h3>Real stacks</h3><p>Each one sends H.264 and Opus with its own congestion control and adaptation. Nothing is tuned for this test.</p></li>
+			<li><h3>Real packets</h3><p>Linux <code>tc netem</code> shapes a link between two network namespaces. A run is void unless the kernel saw the media cross it.</p></li>
+			<li><h3>Three seeds</h3><p>Each cell runs {run.seeds.length} times with fixed random seeds. Tables show the median and the spread.</p></li>
+			<li><h3>Warmed up</h3><p>The first {run.warmup_s} seconds are not scored. Cold start has its own metrics.</p></li>
+			<li><h3>Black box</h3><p>Only the shared harness stamps the input and grades the output. No stack reports its own score.</p></li>
+			<li><h3>All or nothing</h3><p>A run is published only when every cell passes. A cell that did not reads <b>{GAPS.missing}</b>, <b>{GAPS.void}</b> or <b>{GAPS.failed}</b>.</p></li>
+		</ul>
+	</section>
+
+	<section aria-labelledby="metrics">
+		<h2 id="metrics">Metrics</h2>
+		<p>Some scores cover only what arrived. They always appear with the metrics that say how much did not.</p>
+		<div class="sheet" role="region" tabindex="0" aria-label="Metrics">
+			<table class="numbers">
+				<thead><tr><th scope="col">Metric</th><th scope="col">Meaning</th><th scope="col">Best</th><th scope="col">Always shown with</th><th scope="col">JSON key</th></tr></thead>
+				{TABLES.map((table) => (
+					<tbody>
+						<tr class="group"><th scope="rowgroup" colspan="5">{table.label}</th></tr>
+						{table.keys.map((key) => {
+							const metric = run.metrics[key];
+							return (
+								<tr>
+									<th scope="row">{metric.label}</th>
+									<td>{metric.about}</td>
+									<td>{better[metric.better]}</td>
+									<td>{(metric.with ?? []).map((other) => run.metrics[other].label).join(", ")}</td>
+									<td><code>{key}</code></td>
+								</tr>
+							);
+						})}
+					</tbody>
+				))}
+			</table>
+		</div>
+	</section>
+
+	<section aria-labelledby="json">
+		<h2 id="json">JSON</h2>
+		<p>No key needed, and any site may fetch it. <a href="/llms.txt">llms.txt</a> has the short version for agents.</p>
+		<pre tabindex="0"><code>{`run=$(curl -s https://bench.moq.dev/latest.json | jq -r '.runs[0].run')
+curl -s "https://bench.moq.dev/$run" | jq '.cells
+  | map_values(.summary["video.freeze_pct"].median)'`}</code></pre>
+		<dl>{ENDPOINTS.map(({ path, about }) => <div><dt><code>{path}</code></dt><dd>{parts(about).map((part, i) => (i % 2 ? <code>{part}</code> : part))}</dd></div>)}</dl>
+		<h3>Inside run.json</h3>
+		<dl>{Object.entries(FIELDS).map(([field, about]) => <div><dt><code>{field}</code></dt><dd>{parts(about).map((part, i) => (i % 2 ? <code>{part}</code> : part))}</dd></div>)}</dl>
+		<h3>Evidence for each seed</h3>
+		<dl>{Object.entries(EVIDENCE).map(([file, about]) => <div><dt><code>{file}</code></dt><dd>{about}</dd></div>)}</dl>
+		<h3>Using the numbers</h3>
+		<ul>{RULES.map((rule) => <li>{parts(rule).map((part, i) => (i % 2 ? <code>{part}</code> : part))}</li>)}</ul>
+	</section>
+</Page>
+
+<style>
+	.rules {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+		gap: 1.5rem 2.5rem;
+	}
+
+	.rules h3 {
+		margin-bottom: 0.3rem;
+	}
+
+	td {
+		min-width: 9rem;
+	}
+
+	pre {
+		margin: 0;
+		padding: 1rem;
+		overflow-x: auto;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+
+	dl {
+		margin: 0;
+	}
+
+	dl div {
+		display: grid;
+		grid-template-columns: minmax(0, 25rem) minmax(0, 1fr);
+		gap: 0.2rem 2rem;
+		padding: 0.6rem 0;
+		border-top: 1px solid var(--rule);
+	}
+
+	dt {
+		overflow-wrap: anywhere;
+	}
+
+	dd {
+		margin: 0;
+		color: var(--soft);
+	}
+
+	h3:not(.rules h3) {
+		margin-top: 1rem;
+	}
+
+	section > ul:not(.rules) {
+		margin: 0;
+		padding-left: 1.2rem;
+	}
+
+	@media (max-width: 48rem) {
+		dl div {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>
