@@ -84,7 +84,9 @@ def rate_step(path, batch):
     time.sleep(0.05)
     netns.step(LINK, config, 1_000_000, 1)
     changed = time.monotonic()
-    held = LINK.counters()["qdiscs"][-1]["qlen"]
+    # The queue empties in about 0.3 s, so read it without starting a process, which can take as long.
+    queues, = LINK.batch()
+    held = queues[-1]["qlen"]
     got = path.receive()
     return dict(held=held, order=[index for index, _ in got], last_s=got[-1][1] - changed)
 
