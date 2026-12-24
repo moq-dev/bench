@@ -1,7 +1,7 @@
 # A/V runner
 
 Run from the repository root on a dedicated Linux benchmark host. The full
-command requires all nine executables listed in [the registry](matrix.py).
+command requires all eleven executables listed in [the registry](matrix.py).
 They ship in the adapter quests. The host must allow unprivileged user
 namespaces. The runner checks that its kernel and iproute2 are both 6.7 or
 newer, the first with a seeded `tc netem`.
