@@ -88,6 +88,9 @@
               unset QUEST_DEV_SHELL
             fi
           '';
+          packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux (
+            pkgs.callPackage ./adapters/webrtc-livekit-sfu/server.nix { }
+          );
           nativeBuildInputs = with pkgs; [
             bun
             go
