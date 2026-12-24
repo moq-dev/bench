@@ -136,8 +136,9 @@ def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: floa
     if any(at < index * TTS_CHUNK_MS / speed - 0.001 for index, at in enumerate(elapsed)):
         raise ValueError("synthesis outran the shared schedule")
     late = [at - index * TTS_CHUNK_MS / slowest for index, at in enumerate(elapsed)]
-    if statistics.median(late) > TTS_TOLERANCE_MS or max(late) > TTS_STALL_MS:
-        raise ValueError("synthesis fell behind the shared schedule")
+    median, worst = statistics.median(late), max(late)
+    if median > TTS_TOLERANCE_MS or worst > TTS_STALL_MS:
+        raise ValueError(f"synthesis fell behind the shared schedule: {median:.0f} ms at the median chunk, {worst:.0f} ms at worst")
 
 
 def merge_roles(work: Path, target: str) -> None:
