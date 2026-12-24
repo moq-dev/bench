@@ -190,10 +190,11 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 	};
 	globalThis.document = { createElement: () => playout, body: { append() {} } };
 	let refreshes = 0;
+	let calls = 0;
 	// Most callbacks are late and skip a refresh.
 	globalThis.requestAnimationFrame = (callback) => {
 		assert.ok(!present, 'measured the refresh during playback');
-		refreshes += refreshes % 5 ? 2 : 1;
+		refreshes += calls++ % 5 === 1 ? 1 : 2;
 		setImmediate(callback, refreshes * 16);
 	};
 	const uploads = [];
@@ -202,6 +203,8 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 	const output = await capture({ getTracks: () => [{ kind: 'video' }, { kind: 'audio' }] });
 	while (!uploads.includes('frame')) await new Promise(setImmediate);
 	const frame = { rtpTimestamp, mediaTime };
+	// A frame displayed before capture attached matches nothing.
+	present(60, { rtpTimestamp: rtpTimestamp && rtpTimestamp - 1, mediaTime: mediaTime - 0.033, expectedDisplayTime: 58, presentationTime: 58 - feedback });
 	present(95, { ...frame, expectedDisplayTime: 92, presentationTime: 92 - feedback });
 	// A repeated callback for the same frame keeps its first display.
 	present(110, { ...frame, expectedDisplayTime: 108, presentationTime: 108 - feedback });
