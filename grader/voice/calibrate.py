@@ -1,6 +1,7 @@
 """Verify the pinned Voice corpus and compare speech recognizers blind, without contender adapters."""
 
 import argparse
+import ctypes
 import json
 import os
 import platform
@@ -11,24 +12,26 @@ import tarfile
 import tempfile
 import time
 import tomllib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
 
 from .. import audio
-from ..stamp import VOICE_ASSETS, fetch, stamp_voice_from_cache
+from ..stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice_from_cache
+from .align import PERIOD, REPEATS, SPLICE_STEPS
 from .model import ASR_MODEL_SHA256
-from .normalize import normalize
 from .report import validate
 from .rir import synthesize_echo
-from .score import _entity_accuracy, _reference_text, _resample, _turn_intelligibility, _unstamp, score_uplink, word_error_rate
+from .score import _activity, _active_steps, _alignment, _entity_accuracy, _reference_text, _resample, _turn_intelligibility, _unstamp, score_uplink, word_error_rate
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION = 1
 MS = audio.RATE // 1000
 OPUS_KBPS = (32, 48, 64)
+VOIP_KBPS = (24, 32, 48, 64)
+FRAME = 20 * MS
 EVIDENCE = ("report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4")
 CALLERS = tuple(f"caller-turn-{i:02}" for i in range(1, 5))
 REPLIES = tuple(f"downlink-reply-{i:02}" for i in range(1, 3))
@@ -36,6 +39,9 @@ PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))
 # Each grade or recognizer holds about 1-3 GB, so bound them by memory, not cores.
 GRADE_JOBS = 6
 RECOGNIZER_JOBS = 3
+
+
+POLICY = tomllib.loads((ROOT / "profiles/voice-epoch-1/policy.toml").read_text())
 
 
 class Checkpoint(NamedTuple):
@@ -72,8 +78,8 @@ class Corruption(NamedTuple):
 
 # Spans index the SHA-256-pinned recordings.
 CORRUPTIONS = {
-    "name: Van -> Percy": Corruption("caller-turn-02", (2720, 3120), (1740, 2340), "van"),
-    "name: Van -> silence": Corruption("caller-turn-02", (2720, 3120), None, "van"),
+    "name: Gilchrist -> servant": Corruption("caller-turn-02", (1160, 1650), (5560, 6050), "gilchrist"),
+    "name: Gilchrist -> silence": Corruption("caller-turn-02", (1160, 1650), None, "gilchrist"),
     "number: nineteen -> twenty three": Corruption("caller-turn-04", (3500, 4060), (5270, 6000), "nineteen"),
     "number: thirty six -> silence": Corruption("caller-turn-03", (400, 2700), None, "thirty"),
 }
@@ -84,22 +90,100 @@ def raw_corpus(cache):
     return {name: audio.read_wav(fetch(cache, (url, digest))) for name, url, digest in VOICE_ASSETS if name in CALLERS + REPLIES}
 
 
-def opus_commands(source, encoded, decoded, kbps):
+def opus_commands(source, encoded, decoded, kbps, application="audio"):
     """Return the neutral encode and decode commands, matching runner/calibrate.py."""
     return (
-        ["ffmpeg", "-v", "error", "-i", str(source), "-c:a", "libopus", "-b:a", f"{kbps}k", str(encoded)],
+        ["ffmpeg", "-v", "error", "-i", str(source), "-c:a", "libopus", "-application", application, "-b:a", f"{kbps}k", str(encoded)],
         ["ffmpeg", "-v", "error", "-i", str(encoded), str(decoded)],
     )
 
 
-def opus(samples, kbps):
-    """Round-trip samples through FFmpeg's libopus."""
+def pcm24_commands(source, encoded, decoded):
+    """Return the neutral conversions to and from 24 kHz mono PCM16."""
+    return tuple(["ffmpeg", "-v", "error", "-i", str(before), "-af", f"aresample={rate}:resampler=soxr", "-c:a", "pcm_s16le", str(after)]
+                 for before, rate, after in ((source, 24_000, encoded), (encoded, audio.RATE, decoded)))
+
+
+def _transcode(samples, commands, suffix, *options):
     with tempfile.TemporaryDirectory() as directory:
-        source, encoded, decoded = (Path(directory) / name for name in ("in.wav", "stream.opus", "out.wav"))
+        source, encoded, decoded = (Path(directory) / name for name in ("in.wav", f"stream.{suffix}", "out.wav"))
         audio.write_wav(source, samples)
-        for command in opus_commands(source, encoded, decoded, kbps):
+        for command in commands(source, encoded, decoded, *options):
             subprocess.run(command, check=True)
         return audio.read_wav(decoded)
+
+
+def opus(samples, kbps, application="audio"):
+    """Round-trip samples through FFmpeg's libopus."""
+    return _transcode(samples, opus_commands, "opus", kbps, application)
+
+
+def pcm24(samples):
+    """Round-trip samples through 24 kHz mono PCM16."""
+    return _transcode(samples, pcm24_commands, "wav")
+
+
+def concealed_opus(samples, lost, kbps=32):
+    """Decode 20 ms VOIP packets with libopus, concealing the lost ones with opus_decode(NULL)."""
+    directory = subprocess.check_output(["pkg-config", "--variable=libdir", "opus"], text=True).strip()
+    lib = ctypes.CDLL(f"{directory}/libopus.{'dylib' if sys.platform == 'darwin' else 'so'}")
+    lib.opus_encoder_create.restype = lib.opus_decoder_create.restype = ctypes.c_void_p
+    lib.opus_strerror.restype = ctypes.c_char_p
+
+    def check(code):
+        if code < 0:
+            raise ValueError(lib.opus_strerror(code).decode())
+        return code
+
+    # opus_defines.h: OPUS_APPLICATION_VOIP, OPUS_SET_BITRATE, OPUS_GET_LOOKAHEAD.
+    voip, set_bitrate, get_lookahead = 2048, 4002, 4027
+    error, delay = ctypes.c_int(), ctypes.c_int()
+    encoder = ctypes.c_void_p(lib.opus_encoder_create(audio.RATE, 1, voip, ctypes.byref(error)))
+    check(error.value)
+    decoder = ctypes.c_void_p(lib.opus_decoder_create(audio.RATE, 1, ctypes.byref(error)))
+    check(error.value)
+    try:
+        check(lib.opus_encoder_ctl(encoder, set_bitrate, ctypes.c_int(kbps * 1000)))
+        check(lib.opus_encoder_ctl(encoder, get_lookahead, ctypes.byref(delay)))
+        padded = np.pad(samples, (0, delay.value + -(len(samples) + delay.value) % FRAME)).astype(np.int16)
+        packet, decoded = ctypes.create_string_buffer(4000), np.zeros_like(padded)
+        for index, start in enumerate(range(0, len(padded), FRAME)):
+            source, target = (array[start:].ctypes.data_as(ctypes.c_void_p) for array in (padded, decoded))
+            size = check(lib.opus_encode(encoder, source, FRAME, packet, len(packet)))
+            data = (None, 0) if index in lost else (packet, size)
+            if check(lib.opus_decode(decoder, *data, target, FRAME, 0)) != FRAME:
+                raise ValueError("libopus decoded a short frame")
+    finally:
+        lib.opus_encoder_destroy(encoder)
+        lib.opus_decoder_destroy(decoder)
+    return decoded[delay.value : delay.value + len(samples)]
+
+
+def time_stretch(samples, rate):
+    """Speed playout up (rate > 0) or down by whole pitch periods, within NetEq's limits."""
+    samples = samples.astype(float)
+    shortest, longest = PERIOD
+    chunks, position, owed, ready = [], 0, 0.0, 0
+    while position + 2 * longest <= len(samples):
+        owed += abs(rate) * audio.STEP
+        if owed > 0 and position >= ready:
+            score, lag = max((audio.similarity(samples[position : position + lag], samples[position + lag : position + 2 * lag]), lag)
+                             for lag in range(shortest, longest + 1, 4))
+            if score > REPEATS:
+                first, second = samples[position : position + lag], samples[position + lag : position + 2 * lag]
+                fade = np.linspace(0, 1, lag)
+                if rate > 0:
+                    chunks.append(first * (1 - fade) + second * fade)
+                    position += 2 * lag
+                else:
+                    chunks += [first, second * (1 - fade) + first * fade]
+                    position += lag
+                owed -= lag
+                ready = position + SPLICE_STEPS * audio.STEP
+                continue
+        chunks.append(samples[position : position + audio.STEP])
+        position += audio.STEP
+    return np.rint(np.concatenate((*chunks, samples[position:]))).astype(np.int16)
 
 
 def corrupt(samples, corruption):
@@ -164,11 +248,6 @@ def _spawn(command):
     subprocess.run([sys.executable, "-m", "grader.voice.calibrate", "--recognize", *map(str, command)], cwd=ROOT, env=env, check=True)
 
 
-def name_heard(text):
-    """Classify how the disputed caller-turn-02 name was transcribed."""
-    return "/".join(name for name in ("van", "fan") if name in normalize(text)).title() or "neither"
-
-
 def comparison_clips(raw, stamped, assets):
     """Return (condition, caller, 48 kHz samples) for every blind recognition."""
     clips = [("raw", caller, raw[caller]) for caller in CALLERS]
@@ -199,8 +278,6 @@ def score_checkpoint(checkpoint, clips, passes, assets):
             controls.append(row)
         else:
             row["intelligible"] = _turn_intelligibility(asset, text) == 100
-            if caller == "caller-turn-02":
-                row["name_heard"] = name_heard(text)
             results.append(row)
     return dict(
         url=checkpoint.url, sha256=checkpoint.sha256, active_pin=checkpoint.sha256 == ASR_MODEL_SHA256,
@@ -252,14 +329,13 @@ def comparison_table(report):
             by_condition.setdefault(row["condition"], []).append(row)
         for condition, rows in by_condition.items():
             cells = [f"{100 * row['wer']:.2f}% / {row['entity_accuracy_pct']:.2f}%" for row in rows]
-            heard = next(row["name_heard"] for row in rows if "name_heard" in row)
-            main.append([name, condition, *cells, heard, "yes" if all(row["repeat_identical"] for row in rows) else "NO"])
+            main.append([name, condition, *cells, "yes" if all(row["repeat_identical"] for row in rows) else "NO"])
         controls += [[name, row["condition"], f"{100 * row['wer']:.2f}%", f"{row['entity_accuracy_pct']:.2f}%",
                       "rejected" if row["rejected"] else "ACCEPTED", row["hypothesis"]] for row in item["controls"]]
         cost.append([name + (" (active)" if item["active_pin"] else ""), "yes" if item["all_intelligible"] else "no",
                      *(" / ".join(f"{value:.1f}" for value in item[key]) for key in ("load_s", "decode_s")), f"{item['peak_rss_mib']:.0f}"])
     return "\n\n".join((
-        _table(["checkpoint", "audio", *(f"{caller[-2:]} WER / entities" for caller in CALLERS), "02 name", "repeat identical"], main),
+        _table(["checkpoint", "audio", *(f"{caller[-2:]} WER / entities" for caller in CALLERS), "repeat identical"], main),
         _table(["checkpoint", "wrong audio", "WER", "entities", "verdict", "heard"], controls),
         _table(["checkpoint", "all prompts intelligible", "load s (2 runs)", "decode s (2 runs)", "peak RSS MiB"], cost),
         f"Each run decodes {report['audio_s']:.0f} s of audio on one thread, {report['concurrent_recognizers']} recognizers at a time.",
@@ -289,9 +365,105 @@ def pilot_checks(raw, stamped, assets):
     return rows, failures
 
 
+LOSSES_MS = (20, 40, 100, 500)
+STRETCHES = (-0.1, -0.05, 0.05, 0.1)
+
+
+def lost_packets(count, length_ms):
+    """Choose evenly spread runs of lost 20 ms packets, at most a quarter of the clip."""
+    run = length_ms * MS // FRAME
+    return [index + offset for index in range(7, count - run, max(4 * run, 10)) for offset in range(run)]
+
+
+def damaged(samples, length_ms):
+    """Return each way to fake lost packets, with a mask of the 10 ms steps it replaced whole."""
+    packets = lost_packets(len(samples) // FRAME, length_ms)
+    rng = np.random.default_rng(length_ms)
+    repeated, noise, zeroed = (samples.copy() for _ in range(3))
+    replaced = np.zeros(len(samples), dtype=bool)
+    for index in packets:
+        span = slice(index * FRAME, (index + 1) * FRAME)
+        replaced[span] = True
+        # Packets are lost in order, so a long loss repeats the last one that arrived.
+        repeated[span] = repeated[span.start - FRAME : span.start]
+        level = np.sqrt(np.mean(samples[span].astype(float) ** 2))
+        noise[span] = np.clip(rng.normal(0, level, FRAME), -32768, 32767)
+        zeroed[span] = 0
+
+    def whole(mask):
+        return mask[: len(mask) // audio.STEP * audio.STEP].reshape(-1, audio.STEP).all(axis=1)
+
+    # libopus delays its output, so packet edges fall inside steps. Removing that delay moves them earlier.
+    delay = 312
+    result = {"opus PLC": (concealed_opus(samples, set(packets)), whole(np.r_[replaced[delay:], np.zeros(delay, dtype=bool)]))}
+    result |= {name: (capture, whole(replaced)) for name, capture in (("repeat", repeated), ("comfort noise", noise), ("zeroed", zeroed))}
+    result["spliced out"] = samples[~replaced], whole(replaced)
+    return result
+
+
+def alignment_row(job):
+    """Track one clip through every clean time stretch and every faked loss."""
+    name, reference, asset = job
+    speech = _active_steps(_activity(reference, asset))
+
+    def track(capture):
+        matches, latency = _alignment(reference, capture, np.arange(len(capture)) / MS, asset)
+        return matches, np.array([value is not None for value in latency])
+
+    voip = opus(reference, 32, "voip")
+    stretched, quality = {}, {}
+    for condition, source in (("raw", reference), ("voip-32", voip)):
+        for rate in STRETCHES:
+            capture = time_stretch(source, rate)
+            matches, found = track(capture)
+            stretched[f"{condition} {rate:+.0%}"] = 100 * found[speech].mean()
+            with tempfile.TemporaryDirectory() as temp:
+                quality[f"{condition} {rate:+.0%}"] = audio.visqol(reference, capture, matches, Path(temp), speech=True)
+    losses = []
+    for length_ms in LOSSES_MS:
+        for kind, (capture, replaced) in damaged(reference, length_ms).items():
+            found, fake = track(capture)[1], speech & replaced
+            row = dict(kind=kind, length_ms=length_ms, coverage_pct=100 * found[speech].mean(), replaced=int(fake.sum()),
+                       credited=int(found[fake].sum()), limit=0)
+            if kind in ("opus PLC", "repeat"):
+                # Concealment extends real voicing, so any waveform matcher credits some of it.
+                row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in audio.locate(reference, capture, np.arange(len(capture)) / MS))
+            losses.append(row)
+    return dict(asset=name, stretched=stretched, quality=quality, losses=losses)
+
+
+def alignment_checks(stamped, assets):
+    """Require time-stretched speech to pass Clean, and faked speech to earn no more than m0's matcher gives it."""
+    with ProcessPoolExecutor(GRADE_JOBS) as pool:
+        rows = list(pool.map(alignment_row, ((name, stamped[name], assets[name]) for name in CALLERS + REPLIES)))
+    floor = POLICY["min_speech_coverage_pct"]
+    failures = [f"{row['asset']}: {name} covers only {value:.1f}%" for row in rows for name, value in row["stretched"].items() if value < floor]
+    # Clean grades quality on replies only.
+    failures += [f"{row['asset']}: {name} ViSQOL {value}" for row in rows if row["asset"] in REPLIES
+                 for name, value in row["quality"].items() if value is None or value < POLICY["min_visqol_mos"]]
+    failures += [f"{row['asset']}: {item['length_ms']} ms {item['kind']} passes the Clean floor" for row in rows for item in row["losses"] if item["coverage_pct"] >= floor]
+    return rows, failures + credit_failures(rows)
+
+
+def credited(rows, key="credited"):
+    """Return the corpus-wide percentage of faked speech steps credited, by kind and loss length."""
+    totals = {}
+    for item in (item for row in rows for item in row["losses"]):
+        total = totals.setdefault((item["kind"], item["length_ms"]), [0, 0])
+        total[0] += item[key]
+        total[1] += item["replaced"]
+    return {name: 100 * found / max(count, 1) for name, (found, count) in totals.items()}
+
+
+def credit_failures(rows):
+    """Return each kind of faked speech credited above its limit."""
+    limits = credited(rows, "limit")
+    return [f"{length_ms} ms {kind}: {value:.1f}% credited, above {limits[kind, length_ms]:.1f}%"
+            for (kind, length_ms), value in credited(rows).items() if value > limits[kind, length_ms]]
+
+
 def floor_failures(report):
     """Return each original Clean baseline floor the report misses."""
-    policy = tomllib.loads((ROOT / "profiles/voice-epoch-1/policy.toml").read_text())
     up, down = report["uplink"], report["downlink"]
     failures = []
 
@@ -299,13 +471,12 @@ def floor_failures(report):
         if value is None or not ok(value):
             failures.append(f"{label} {value}")
 
-    require("WER", up["wer"], lambda value: value <= policy["max_wer"])
+    require("WER", up["wer"], lambda value: value <= POLICY["max_wer"])
     require("entity accuracy", up["entity_accuracy_pct"], lambda value: value == 100)
     require("intelligible turns", up["intelligible_turn_pct"], lambda value: value == 100)
-    require("ViSQOL", down["visqol_mos"], lambda value: value >= policy["min_visqol_mos"])
+    require("ViSQOL", down["visqol_mos"], lambda value: value >= POLICY["min_visqol_mos"])
     for label, section in (("uplink", up), ("downlink", down)):
-        require(f"{label} speech coverage", section["speech_coverage_pct"], lambda value: value >= policy["min_speech_coverage_pct"])
-        require(f"{label} audio coverage", section["audio_coverage_pct"], lambda value: value >= policy["min_audio_coverage_pct"])
+        require(f"{label} speech coverage", section["speech_coverage_pct"], lambda value: value >= POLICY["min_speech_coverage_pct"])
         require(f"{label} silence", section["silence_pct"], lambda value: value == 0)
         require(f"{label} underruns", section["underruns"], lambda value: value == 0)
     return failures
@@ -335,9 +506,10 @@ class Capture(NamedTuple):
     mic: np.ndarray
     speaker: np.ndarray
     metadata: dict = {}
+    lead_ms: int = 0
 
 
-def captures(stamped, rir, corpus):
+def captures(stamped, rooms, corpus):
     """Return every live grade the verification needs, by name."""
     result = {}
     for caller, reply in PAIRS:
@@ -345,6 +517,9 @@ def captures(stamped, rir, corpus):
             result[f"{repeat}/{caller}"] = Capture(caller, reply, stamped[caller], stamped[reply])
         for kbps in OPUS_KBPS:
             result[f"opus-{kbps}/{caller}"] = Capture(caller, reply, opus(stamped[caller], kbps), opus(stamped[reply], kbps))
+        for kbps in VOIP_KBPS:
+            result[f"voip-{kbps}/{caller}"] = Capture(caller, reply, *(opus(stamped[name], kbps, "voip") for name in (caller, reply)))
+        result[f"pcm24/{caller}"] = Capture(caller, reply, pcm24(stamped[caller]), pcm24(stamped[reply]))
 
     def silence(samples, *spans):
         samples = samples.copy()
@@ -363,12 +538,18 @@ def captures(stamped, rir, corpus):
         result[f"barge-in/{name}"] = Capture(caller, reply, mic, silence(speaker, (stop, None)), dict(scenario="barge-in", barge_in_onset_ms=1000))
     # Caller 01 overlaps this reply throughout, so it needs no word timestamps.
     caller = "caller-turn-01"
-    near = np.pad(_unstamp(stamped[caller], corpus), (0, len(speaker) - len(stamped[caller])))
-    mic = np.pad(stamped[caller], (0, len(near) - len(stamped[caller])))
-    echo = synthesize_echo(_unstamp(speaker, corpus), rir, 0, near, 0)
-    aec = dict(scenario="aec", rir_asset_id="rir-large-room", render_tap=True)
-    result["aec/base"] = Capture(caller, reply, mic, speaker, aec)
-    result["aec/echo"] = Capture(caller, reply, np.clip(mic + echo, -32768, 32767).astype(np.int16), speaker, aec)
+    scenario = POLICY["scenarios"]["aec"]
+    for name, lead_ms, metadata in (
+        ("aec", 0, dict(rir_asset_id="rir-large-room")),
+        # The epoch's own room, and a reply already playing when the caller interrupts.
+        ("aec-lead", scenario["far_lead_ms"], {key: scenario[key] for key in ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")}),
+    ):
+        lead = lead_ms * MS
+        near, mic = (np.pad(samples, (lead, len(speaker) - lead - len(samples))) for samples in (_unstamp(stamped[caller], corpus), stamped[caller]))
+        echo = synthesize_echo(_unstamp(speaker, corpus), rooms[metadata["rir_asset_id"]], metadata.get("acoustic_delay_ms", 0), near, 0)
+        metadata |= dict(scenario="aec", render_tap=True)
+        result[f"{name}/base"] = Capture(caller, reply, mic[lead:], speaker, metadata, lead_ms)
+        result[f"{name}/echo"] = Capture(caller, reply, np.clip(mic + echo, -32768, 32767).astype(np.int16)[lead:], speaker, metadata, lead_ms)
     return result
 
 
@@ -384,8 +565,9 @@ IMPAIRMENTS = {
         "downlink.ttfa_ms": "up", "downlink.speech_coverage_pct": "down", "downlink.audio_coverage_pct": "down",
         "downlink.silence_pct": "up", "downlink.underruns": "up"}),
     "late barge-in stop": ("barge-in/base", "barge-in/late", {"downlink.barge_in_stop_ms": "up"}),
-    "uncancelled echo": ("aec/base", "aec/echo", {
-        "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up", "aec.double_talk_wer": "up", "aec.entity_accuracy_pct": "down"}),
+    **{name: (f"{capture}/base", f"{capture}/echo", {
+        "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up", "aec.double_talk_wer": "up", "aec.entity_accuracy_pct": "down"})
+       for name, capture in (("uncancelled echo", "aec"), ("uncancelled echo of an earlier reply", "aec-lead"))},
 }
 
 
@@ -397,7 +579,7 @@ def _grade(reference, work, name, capture, cache):
     audio.write_wav(source / "audio.wav", capture.mic)
     audio.write_wav(source / "downlink.wav", capture.speaker)
     (source / "metadata.json").write_text(json.dumps(dict(uplink_asset_id=capture.caller, downlink_asset_id=capture.reply, **capture.metadata)))
-    (source / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)])))
+    (source / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=-capture.lead_ms)])))
     result = root / "result"
     subprocess.run([ROOT / "grader/voice/grade", reference, source, result, "--cache", cache], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", result / "comparison.mp4", "-map", "0:v", "-map", "0:a", "-f", "null", "-"], check=True)
@@ -417,13 +599,15 @@ def verify(cache, work):
     if len(active) != 1:
         raise ValueError("the active recognizer pin is not a calibrated checkpoint")
     unpack(active[0], cache)
-    jobs = captures(stamped, audio.read_wav(reference / "rir-large-room.wav"), corpus)
+    alignment, missed = alignment_checks(stamped, assets)
+    failures += missed
+    jobs = captures(stamped, {name: audio.read_wav(reference / f"{name}.wav") for name in ("rir-small-room", "rir-large-room")}, corpus)
     with ThreadPoolExecutor(GRADE_JOBS) as pool:
         reports = dict(zip(jobs, pool.map(lambda name: _grade(reference, work / "grades", name, jobs[name], cache), jobs)))
     clean = {}
     for name, report in reports.items():
         condition, _, caller = name.partition("/")
-        if condition == "clean" or condition.startswith("opus-"):
+        if condition == "clean" or condition.startswith(("opus-", "voip-", "pcm24")):
             missed = floor_failures(report)
             clean[name] = dict(uplink=report["uplink"], downlink=report["downlink"], failures=missed)
             failures += [f"{name}: {item}" for item in missed]
@@ -431,13 +615,17 @@ def verify(cache, work):
             changed = evidence_differences(work / "grades" / name / "result", work / "grades/again" / caller / "result")
             clean[name]["repeat_identical"] = not changed
             failures += [f"{name}: repeat changed {item}" for item in changed]
+    for caller in CALLERS:
+        lossless, lossy = (reports[f"{condition}/{caller}"]["downlink"]["visqol_mos"] for condition in ("pcm24", "opus-32"))
+        if lossless <= lossy:
+            failures.append(f"{caller}: lossless 24 kHz PCM scores {lossless:.2f} ViSQOL, not above 32 kbps Opus at {lossy:.2f}")
     controls = {}
     for name, (before, after, expected) in IMPAIRMENTS.items():
         missed = degradation_failures(name, reports[before], reports[after], expected)
         failures += missed
         controls[name] = dict(passed=not missed, metrics={
             metric: [report[metric.split(".")[0]][metric.split(".")[1]] for report in (reports[before], reports[after])] for metric in expected})
-    return dict(asr_model_sha256=ASR_MODEL_SHA256, pilot=pilot, clean=clean, controls=controls, failures=failures)
+    return dict(asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1], pilot=pilot, alignment=alignment, clean=clean, controls=controls, failures=failures)
 
 
 def _number(value):
@@ -454,12 +642,18 @@ def verify_table(report):
                       _number(down["visqol_mos"]), {True: "yes", False: "NO", None: ""}[item.get("repeat_identical")], "FAIL" if item["failures"] else "pass"])
     pilot = [[row["asset"], f"{row['tail_ms']:g}", row["mismatched_samples"], row["mismatched_tail_samples"],
               *(_number(row.get(f"{damage}_tail_coverage_pct")) for damage in ("truncated", "zeroed"))] for row in report["pilot"]]
+    stretched = [[row["asset"], *(f"{value:.1f} / {_number(row['quality'][name])}" for name, value in row["stretched"].items())]
+                 for row in report["alignment"]]
+    limits = credited(report["alignment"], "limit")
+    fakes = [[kind, length_ms, f"{value:.1f}%", f"{limits[kind, length_ms]:.1f}%"] for (kind, length_ms), value in credited(report["alignment"]).items()]
     controls = [[name, "; ".join(f"{metric} {_number(before)} -> {_number(after)}" for metric, (before, after) in item["metrics"].items()),
                  "pass" if item["passed"] else "FAIL"] for name, item in report["controls"].items()]
     return "\n\n".join((
         _table(["capture", "WER", "entities", "intelligible", "speech % up / down", "audio % up / down", "silence % up / down",
                 "underruns up / down", "ViSQOL", "repeat identical", "floors"], clean),
         _table(["asset", "tail ms", "wrong samples", "wrong tail samples", "coverage, tail truncated", "coverage, tail zeroed"], pilot),
+        _table(["speech coverage % / ViSQOL by time stretch", *report["alignment"][0]["stretched"]], stretched),
+        _table(["faked speech", "loss ms", "credited", "limit"], fakes),
         _table(["impairment", "baseline -> impaired", "verdict"], controls),
     ))
 

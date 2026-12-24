@@ -19,6 +19,13 @@
     # shares build scripts, proc-macros, and the crates built on them across repositories.
     nixpkgs.follows = "quest/nixpkgs";
     flake-utils.follows = "moq/flake-utils";
+    # Playwright 1.66.1 with Chromium 161, whose WebTransport.getStats() needs no flag, from
+    # https://github.com/NixOS/nixpkgs/pull/604659. Delete this input and its overlay once the
+    # pinned nixpkgs has playwright-driver 1.66.1 or newer.
+    nixpkgs-playwright = {
+      url = "github:NixOS/nixpkgs/b3b4dd148aaef7e5ce69bcd0e38550c4d5ce8f85";
+      flake = false;
+    };
 
     quest = {
       url = "github:kixel-ai/quest";
@@ -30,6 +37,7 @@
   outputs =
     {
       nixpkgs,
+      nixpkgs-playwright,
       flake-utils,
       moq,
       ...
@@ -37,21 +45,49 @@
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
       system:
       let
-        pkgs = import nixpkgs { inherit system; };
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [
+            (final: _: {
+              playwright-driver =
+                (final.callPackage "${nixpkgs-playwright}/pkgs/development/web/playwright/driver.nix" { })
+                .playwright-core;
+            })
+          ];
+        };
         PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers.override {
           withFirefox = false;
           withWebkit = false;
           withChromiumHeadlessShell = false;
         }}";
-        inherit (moq.packages.${system}) moq-libav moq-relay;
-        voice-moq-js = pkgs.callPackage ./adapters/voice-moq-js/package.nix { inherit moq moq-libav; };
+        # Upstream's own opt-in feature. Its default build has no software H.264 encoder for GPU-less hosts.
+        moq-cli = moq.packages.${system}.moq.override {
+          features = [
+            "default"
+            "jemalloc"
+            "kodecs-h264-encode"
+          ];
+        };
+        voice-moq-js = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
+          inherit moq;
+          inherit (moq.packages.${system}) moq-libav;
+        };
+        moq-native = pkgs.runCommand "moq-native" { } ''
+          mkdir -p $out/bin
+          ln -s ${moq-cli}/bin/moq ${moq.packages.${system}.moq-relay}/bin/moq-relay $out/bin/
+          printf %s ${moq.rev or "unpinned"} > $out/revision
+        '';
       in
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
+          BENCH_MOQ_NATIVE = moq-native;
+          # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
+          BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
           BENCH_VOICE_MOQ_JS = voice-moq-js;
           BENCH_MOQ_JS_RELAY = pkgs.callPackage ./adapters/moq-js-relay/package.nix {
-            inherit moq moq-libav moq-relay;
+            inherit moq;
+            inherit (moq.packages.${system}) moq-libav;
             inherit (voice-moq-js) workspace modules;
           };
           GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
@@ -72,6 +108,9 @@
               unset QUEST_DEV_SHELL
             fi
           '';
+          packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux (
+            pkgs.callPackage ./adapters/webrtc-livekit-sfu/server.nix { }
+          );
           nativeBuildInputs = with pkgs; [
             bun
             go
@@ -97,9 +136,9 @@
             pkg-config
             x264
             libopus
+            pulseaudio
             ffmpeg-full.dev
-            moq.packages.${system}.moq
-            moq.packages.${system}.moq-relay
+            moq-native
           ];
         };
 

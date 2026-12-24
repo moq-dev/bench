@@ -1,16 +1,20 @@
 epoch = 1
-schema_version = 5
+schema_version = 8
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
-min_audio_coverage_pct = 98
-min_visqol_mos = 2.8
+# ViSQOL speech mode. Rejects 16 kbps Opus and telephone band, as 2.8 did in audio mode.
+min_visqol_mos = 4.4
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2
 pareto_max_latency_ms = [150, 350, 750, 1500, 3000]
 default_max_latency_ms = 750
 tuned_max_latency_ms = 1500
+# Every agent's synthesizer hands over 20 ms chunks this many times faster than they play.
+# Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
+# https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md
+tts_speed = 6
 uplink_asset_id = "caller-turn-01"
 downlink_asset_id = "downlink-reply-01"
 
@@ -243,13 +247,13 @@ anchor = "first-audio"
 kind = "downlink-blackout"
 direction = "down"
 blackout_ms = 500
-after_ttfa_ms = 1500
+after_ttfa_ms = 500
 [scenarios.tts-blackout-2000]
 anchor = "first-audio"
 kind = "downlink-blackout"
 direction = "down"
 blackout_ms = 2000
-after_ttfa_ms = 1500
+after_ttfa_ms = 500
 [scenarios.nat-rebind]
 anchor = "utterance"
 kind = "nat-rebind"
@@ -272,4 +276,5 @@ kind = "aec"
 direction = "up"
 rir_asset_id = "rir-small-room"
 acoustic_delay_ms = 80
+far_lead_ms = 1000
 enr_db = 0

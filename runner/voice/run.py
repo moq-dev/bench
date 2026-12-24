@@ -9,13 +9,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from grader.stamp import stamp_voice_from_cache
+from grader.audio import RATE, read_wav
+from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
 from grader.voice.score import grade
-from ..host import exclusive, sample
+from ..host import exclusive, monitor, sample
 from .bundle import clean, fingerprint, index
-from .contract import VoiceAdapter, merge_roles, verify_adapter
+from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import AEC, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
+from .matrix import AEC, AEC_KEYS, POLICY, ROOT, TTS_SPEED, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
 
 
 def executable(name):
@@ -42,31 +43,7 @@ def capture(row, latency, source, work):
     before = {f: f.stat().st_ctime_ns for f in source.rglob("*")}
     with subprocess.Popen(command, start_new_session=True) as process:
         try:
-            with host_log.open("x") as stream:
-                previous = None
-                saturated = False
-                while True:
-                    current = sample()
-                    if previous is not None and current["time_ns"] <= previous[0]:
-                        raise ValueError("host monitor clock regressed")
-                    stream.write(json.dumps(current) + "\n")
-                    stream.flush()
-                    if previous is not None and current["time_ns"] - previous[0] >= 1_000_000_000:
-                        idle = current["idle_s"] - previous[1]
-                        busy = current["cpu_s"] - previous[2]
-                        low = 100 * idle < POLICY["min_idle_pct"] * (idle + busy)
-                        if low and saturated:
-                            raise ValueError("contended host: sustained CPU saturation")
-                        saturated = low
-                    if process.poll() is not None:
-                        break
-                    previous = (current["time_ns"], current["idle_s"], current["cpu_s"])
-                    try:
-                        process.wait(timeout=1)
-                    except subprocess.TimeoutExpired:
-                        pass
-            if process.returncode != 0:
-                raise subprocess.CalledProcessError(process.returncode, command)
+            monitor(process, host_log, POLICY["min_idle_pct"], sample)
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -95,15 +72,18 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         raise ValueError("full Voice publication uses the epoch default max latency")
     if profile is not None:
         scenario_policy(profile)
-    cells = [cell for cell in voice_matrix() if (adapter is None or cell.adapter == adapter)
-             and (profile is None or cell.profile in ("clean", profile))]
+    cells = [cell for cell in voice_matrix() if adapter is None or cell.adapter == adapter]
+    if profile is not None:
+        rows = {cell.adapter for cell in cells if cell.profile == profile}
+        cells = [cell for cell in cells if cell.adapter in rows and cell.profile in ("clean", profile)]
     if not cells:
-        raise ValueError("empty Voice matrix")
+        raise ValueError(f"no Voice cell for adapter={adapter} profile={profile}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
         stage = Path(directory)
         source, bundle = stage / "voice-input", stage / "bundle"
         stamp_voice_from_cache(Path.home() / ".cache/moq-bench", source)
+        reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
         completed = {}
         for cell in cells:
             row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
@@ -124,6 +104,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     raise ValueError("unexpected Voice impairment backend")
                 merge_roles(work, report["target"])
                 _validate_role_assets(work)
+                verify_synthesis(work, transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
                 metadata_path = work / "metadata.json"
                 metadata = json.loads(metadata_path.read_text())
                 for key in ("uplink_asset_id", "downlink_asset_id"):
@@ -131,7 +112,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     if metadata.get(key) != expected_asset:
                         raise ValueError(f"Voice metadata {key} does not match the epoch policy")
                 if policy["kind"] == "aec":
-                    expected_aec = {key: AEC[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
+                    expected_aec = {key: AEC[key] for key in AEC_KEYS}
                     if any(metadata.get(key) != value for key, value in expected_aec.items()):
                         raise ValueError("AEC metadata does not match the epoch policy")
                     metadata.update(expected_aec)
@@ -152,7 +133,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     expected_remote=report["endpoint"], expected_interface="veth-c")
                 verified = verify_impairment(
                     backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-                    profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind")
+                    profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind",
+                    require_live_reply=policy["kind"] == "downlink-blackout")
                 write_impairment_report(work / "impairment.report.json", verified)
                 metadata = json.loads(metadata_path.read_text())
                 if metadata.get("scenario") != cell.profile or metadata.get("scenario_kind") != policy["kind"] or not metadata.get("uplink_asset_id"):

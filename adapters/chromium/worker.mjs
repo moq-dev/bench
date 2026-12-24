@@ -1,10 +1,12 @@
 import { recording } from './audio.mjs';
+import { frameId } from './media.mjs';
 const now = () => performance.timeOrigin + performance.now();
 const header = 'YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n';
 const decoder = new TextDecoder();
 
 async function transfer(path, body) {
-	const response = await fetch(path, body ? { method: 'POST', body } : {});
+	// Caching the clip on disk as it plays delays the media sent beside it.
+	const response = await fetch(path, body ? { method: 'POST', body } : { cache: 'no-store' });
 	if (!response.ok) throw Error(path + ': ' + response.status);
 	return response;
 }
@@ -37,6 +39,7 @@ async function send({ video, audio }) {
 	const sound = audio.getWriter();
 	await command('play');
 	const origin = now();
+	postMessage({ origin });
 	async function pace(ms) {
 		const delay = origin + ms - now();
 		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -74,21 +77,25 @@ async function send({ video, audio }) {
 		}
 	}
 	await Promise.all([pictures(), samples()]);
-	return origin;
+	return {};
 }
 
-async function receive({ video, audio }) {
-	const picture = video.getReader();
-	const sound = audio.getReader();
-	const shown = [];
+async function receive() {
+	// Tracks can start long before their streams arrive, so read each at once.
+	const streams = { video: Promise.withResolvers(), audio: Promise.withResolvers() };
+	const picture = streams.video.promise.then((stream) => stream.getReader());
+	const sound = streams.audio.promise.then((stream) => stream.getReader());
+	const decoded = [];
 	const blocks = [];
+	let rate;
 	// Keep observing delivery while a loopback POST stalls. Bound copied
 	// frames by the same two seconds as the processor and drain on stop.
 	const pictures = new ReadableStream({
 		async pull(controller) {
-			const { value: frame, done } = await picture.read();
+			const { value: frame, done } = await (await picture).read();
 			if (done) return controller.close();
 			const time = now();
+			const id = frameId(frame.metadata().rtpTimestamp, frame.timestamp);
 			const { width, height } = frame.visibleRect;
 			let data;
 			try {
@@ -99,9 +106,7 @@ async function receive({ video, audio }) {
 			} finally {
 				frame.close();
 			}
-			// Distinguish frames delivered in one coarsened clock tick.
-			const capture_ms = Math.max(time, (shown.at(-1)?.capture_ms ?? 0) + 0.001);
-			shown.push({ capture_ms, width, height });
+			decoded.push({ time, id, width, height });
 			controller.enqueue(data);
 		},
 	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
@@ -110,11 +115,12 @@ async function receive({ video, audio }) {
 		write: (data) => transfer('frame', new Blob([data])),
 	}));
 	async function samples() {
+		const reader = await sound;
 		for (;;) {
-			const { value: frame, done } = await sound.read();
+			const { value: frame, done } = await reader.read();
 			if (done) return;
 			try {
-				if (frame.sampleRate !== 48000 || frame.numberOfChannels !== 1)
+				if (frame.sampleRate !== rate || frame.numberOfChannels !== 1)
 					throw Error('unexpected audio ' + frame.sampleRate + '/' + frame.numberOfChannels);
 				const pcm = new Int16Array(frame.numberOfFrames);
 				frame.copyTo(pcm, { planeIndex: 0, format: 's16' });
@@ -124,19 +130,24 @@ async function receive({ video, audio }) {
 			}
 		}
 	}
-	const stop = command('stop').then(async (origin) => {
-		await Promise.all([picture.cancel(), sound.cancel()]);
+	const stop = command('stop', ({ kind, stream, sampleRate }) => {
+		if (kind === 'audio') rate = sampleRate;
+		streams[kind].resolve(stream);
+	}).then(async (origin) => {
+		await Promise.all([picture, sound].map(async (reader) => (await reader).cancel()));
 		return origin;
 	});
 	const [, , origin] = await Promise.all([pictures, samples(), stop]);
-	const { audio: log, pcm } = recording(blocks, origin);
+	const { audio: log, pcm } = recording(blocks, origin, rate);
 	await transfer('pcm', pcm);
-	return { video: shown, audio: log };
+	return { video: decoded, audio: log };
 }
 
-function command(name) {
+// Wait for one command, handing over any streams attached before it.
+function command(name, attach) {
 	return new Promise((resolve) => {
 		self.onmessage = ({ data }) => {
+			if (attach && data.command === 'attach') return attach(data);
 			if (name !== data.command) throw Error('expected ' + name);
 			resolve(data.origin);
 		};
@@ -145,7 +156,7 @@ function command(name) {
 }
 
 self.onmessage = ({ data }) => {
-	const result = data.job === 'send' ? send(data) : receive(data);
+	const result = data.job === 'send' ? send(data) : receive();
 	result
 		.catch((error) => ({ error: error.stack ?? String(error) }))
 		.then((value) => {

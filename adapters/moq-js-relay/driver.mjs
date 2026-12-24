@@ -1,13 +1,16 @@
 // Drive one role's Chromium and watch every transport it opens.
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { createReadStream, createWriteStream, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { once } from "node:events";
-import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
+import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 
-const config = JSON.parse(process.argv[2]);
-const monotonic = () => Number(process.hrtime.bigint()) / 1e6;
+const { chromium } = createRequire(`${process.env.BENCH_MOQ_JS_RELAY}/`)("playwright-core");
+const config = JSON.parse(readFileSync(0, "utf8"));
+const root = `/${randomUUID()}/`;
 const failure = Promise.withResolvers();
 failure.promise.catch(() => {});
 
@@ -20,45 +23,44 @@ function signal(name, value = {}) {
 // The runner owns every deadline, and stops this process when the other role fails.
 async function signaled(name) {
 	const path = join(config.control_dir, name);
-	while (!existsSync(path)) await new Promise((resolve) => setTimeout(resolve, 10));
+	while (!existsSync(path)) await sleep(5);
 	return JSON.parse(readFileSync(path, "utf8"));
 }
 
-const files = { "/page.js": join(import.meta.dirname, "page.js") };
-const sinks = {};
-let convert;
-if (config.input_video) {
-	files["/video"] = config.input_video;
-	files["/audio"] = config.input_audio;
-} else {
-	const size = ["-pix_fmt", "rgba", "-s", "1280x720", "-r", "30"];
-	const y4m = ["-pix_fmt", "yuv420p", "-f", "yuv4mpegpipe", config.output_video];
-	convert = spawn("ffmpeg", ["-loglevel", "error", "-f", "rawvideo", ...size, "-i", "-", ...y4m], {
-		stdio: ["pipe", "ignore", "inherit"],
-	});
-	sinks["/paint"] = convert.stdin;
-	sinks["/pcm"] = createWriteStream(config.pcm);
-	for (const sink of Object.values(sinks)) sink.on("error", failure.reject);
-}
+const shared = (name) => join(import.meta.dirname, "../chromium", name);
+const scripts = {
+	"page.js": join(process.env.BENCH_MOQ_JS_RELAY, "page.js"),
+	...Object.fromEntries(["media.mjs", "worker.mjs", "audio.mjs"].map((name) => [name, shared(name)])),
+};
+const inputs = { video: config.input_video, pcm: config.input_pcm };
 const server = createServer(async (req, res) => {
-	if (req.headers.host !== new URL(url).host || (req.method === "POST" && req.headers.origin !== url))
-		return res.writeHead(403).end();
-	if (req.url === "/") return res.end("<!doctype html><body></body>");
-	if (req.url === "/page.js") res.setHeader("Content-Type", "text/javascript");
-	if (Object.hasOwn(files, req.url)) return createReadStream(files[req.url]).pipe(res);
-	if (req.method !== "POST" || !Object.hasOwn(sinks, req.url)) return res.writeHead(404).end();
-	const sink = sinks[req.url];
 	try {
-		for await (const chunk of req) if (!sink.write(chunk)) await once(sink, "drain");
-		res.end();
+		const path = req.url.startsWith(root) ? req.url.slice(root.length) : undefined;
+		if (req.method === "GET") {
+			if (path === "") return res.setHeader("Content-Type", "text/html").end("<!doctype html><body></body>");
+			if (path === "clock") return res.end(String(Number(process.hrtime.bigint()) / 1e6));
+			if (Object.hasOwn(scripts, path)) {
+				res.setHeader("Content-Type", "text/javascript");
+				return await pipeline(createReadStream(scripts[path]), res);
+			}
+			if (inputs[path]) return await pipeline(createReadStream(inputs[path]), res);
+		} else if (path === "pcm" && config.output_pcm) {
+			await pipeline(req, createWriteStream(config.output_pcm));
+			return res.end();
+		} else if (path === "frame" && config.output_pcm) {
+			// The worker awaits each acknowledgement. Frame stdout for the Python writer.
+			const length = Buffer.alloc(4);
+			length.writeUInt32LE(Number(req.headers["content-length"]));
+			process.stdout.write(length);
+			for await (const chunk of req) if (!process.stdout.write(chunk)) await once(process.stdout, "drain");
+			return res.end();
+		}
+		res.writeHead(404).end();
 	} catch (error) {
 		failure.reject(error);
 		res.destroy();
 	}
 });
-server.listen(0, "127.0.0.1");
-await once(server, "listening");
-const url = `http://127.0.0.1:${server.address().port}`;
 
 // The local end of Chromium's QUIC socket, as the kernel lists it in this network namespace.
 function local(endpoint) {
@@ -77,9 +79,11 @@ function local(endpoint) {
 }
 
 async function run(browser) {
-	const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+	// Room for the player's canvas and the video that the shared capture plays, one above the other.
+	const context = await browser.newContext({ viewport: { width: 1280, height: 1440 } });
 	// The impaired role dials a private address, which Chromium otherwise asks its user about.
-	await context.grantPermissions(["local-network-access"]);
+	// Without the microphone's permission it also rounds the speaker delay to 8 ms.
+	await context.grantPermissions(["local-network-access", "microphone"]);
 	const page = await context.newPage();
 	page.on("pageerror", failure.reject);
 	page.on("crash", () => failure.reject(Error("page crashed")));
@@ -98,27 +102,17 @@ async function run(browser) {
 	});
 	cdp.on("Network.webTransportConnectionEstablished", ({ transportId }) => dials.set(transportId, true));
 	cdp.on("Network.webSocketCreated", ({ url }) => failure.reject(Error(`WebSocket fallback to ${url}`)));
-	await page.goto(url);
-	await page.addScriptTag({ url: "/page.js", type: "module" });
-
-	// Chromium's performance clock and CLOCK_MONOTONIC tick together. Keep the tightest reading.
-	let clock;
-	for (let i = 0; i < 30; i++) {
-		const before = monotonic();
-		const now = await page.evaluate(() => performance.now());
-		const rtt = monotonic() - before;
-		if (!clock || rtt < clock.rtt) clock = { rtt, offset: before + rtt / 2 - now };
-	}
-	if (clock.rtt > 10) throw Error(`cannot place the page on the host clock: ${clock.rtt} ms round trip`);
-	const host = (ms) => ms + clock.offset;
-
+	await page.goto(`http://127.0.0.1:${server.address().port}${root}`);
+	await page.addScriptTag({ url: "page.js", type: "module" });
 	await page.evaluate((options) => window.connect(options), { endpoint: config.endpoint, pin: config.pin });
+
 	let result;
 	if (config.input_video) {
-		await page.exposeFunction("started", (at) => signal("origin.json", { origin_ms: host(at) }));
+		await page.exposeFunction("started", (origin_ms) => signal("origin.json", { origin_ms }));
 		await page.evaluate(() => window.publish());
 		await signaled("recording");
-		signal("sent", { duration_ms: await page.evaluate(() => window.play()) });
+		await page.evaluate(() => window.play());
+		signal("sent");
 		// Whatever is still queued leaves while the receiver drains its playout.
 		await signaled("received");
 		result = await page.evaluate(() => window.published());
@@ -126,34 +120,23 @@ async function run(browser) {
 		await page.evaluate(() => window.watch());
 		signal("recording");
 		const { origin_ms } = await signaled("origin.json");
-		const { duration_ms } = await signaled("sent");
-		result = await page.evaluate(() => window.watched());
-		result.video = result.video.map(({ at, ...size }) => ({ capture_ms: host(at), ...size }));
-		result.marks = result.marks.map(({ sample, at }) => ({ sample, capture_ms: host(at) }));
-		// The player also runs dry once it has played the whole clip, which is no gap.
-		const end_ms = duration_ms + result.playout.delay_ms;
-		result.gaps = result.gaps
-			.map(({ at, ms }) => ({ at_ms: host(at) - origin_ms, ms }))
-			.filter(({ at_ms }) => at_ms >= 0 && at_ms < end_ms);
-		result.origin_ms = origin_ms;
-		for (const sink of Object.values(sinks)) sink.end();
-		const [[code]] = await Promise.all([once(convert, "close"), once(sinks["/pcm"], "close")]);
-		if (code !== 0) throw Error("video conversion failed");
+		await signaled("sent");
+		result = await page.evaluate((origin_ms) => window.watched(origin_ms), origin_ms);
 		signal("received");
 	}
 	const hop = { local: local(config.endpoint), remote };
-	const report = { ...result, hop, dials: [...dials.values()], chromium: browser.version(), clock_error_ms: clock.rtt / 2 };
-	writeFileSync(config.result, JSON.stringify(report));
+	writeFileSync(config.result, JSON.stringify({ ...result, hop, dials: [...dials.values()], chromium: browser.version() }));
 }
 
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
 const browser = await chromium.launch({
 	channel: "chromium",
-	args: ["--disable-gpu", "--autoplay-policy=no-user-gesture-required"],
+	args: ["--disable-gpu", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
 });
 try {
 	await Promise.race([run(browser), failure.promise]);
 } finally {
-	convert?.stdin.destroy();
-	server.close();
 	await browser.close();
+	server.close();
 }

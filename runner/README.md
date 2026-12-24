@@ -30,7 +30,7 @@ roles crosses the impaired link. All file paths are absolute.
 | `--local-ip`, `--peer-ip` | `10.231.0.1` and `10.231.0.2` for `impaired`, swapped for `peer` |
 | `--control-dir` | Empty directory shared by both roles for signaling files, Unix sockets and `origin.json` |
 | `--input-video`, `--input-audio` | Sending role only. Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
-| `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md) |
+| `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md), timed as [below](#presentation) |
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
@@ -65,7 +65,11 @@ path.
   "encoder": "VideoToolbox", "decoder": "VideoToolbox",
   "ice_pair": {"local": "10.231.0.1:43127", "remote": "10.231.0.2:48430"},
   "versions": {"chromium": "145.0.7632.6"},
-  "encoded_bytes": {"up": 1593224}
+  "encoded_bytes": {"up": 1593224},
+  "receiver": {"presentation": {
+    "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "display_feedback_ms": -0.2, "scanout_ms": 16.6, "audio_output_ms": 30,
+    "decoded_frames": 1200, "presented_frames": 1180, "estimated_frames": 20
+  }}
 }
 ```
 
@@ -86,6 +90,34 @@ returned by [the track writer](../adapters/chromium/), for example
 They must match the per-frame sizes in `timestamps.json` for each resolution,
 warmup included. The runner applies the same check to any adapter that
 reports the histogram.
+
+### Presentation
+
+Every graded time is when media reaches the user's screen and speaker. `presentation`
+in [the registry](matrix.py) says who adds the last delay, per mode where the receiving
+end differs. A row cannot omit it.
+
+| Value | `timestamps.json` from the adapter | The runner |
+| --- | --- | --- |
+| `runner` | When the player hands each picture and each buffer to its output. Never add a display or speaker delay | Adds the reference device's delay |
+| `browser` | Chromium's own schedule for reaching the user, with the delays in `receiver.presentation` | Changes nothing, and refuses a browser on any other device |
+
+The reference device is `[presentation]` in the [policy](../profiles/epoch-1/policy.toml),
+what headless Chromium and its fake speaker report. [`presentation.py`](presentation.py)
+applies it:
+
+- **Display.** A picture waits for the next 60 Hz refresh, then takes one refresh to scan
+  out. Pictures that share a refresh stay in order, a microsecond apart, as in the
+  [Chromium capture](../adapters/chromium/). 30 fps meets the refresh at the same point for
+  a whole run, so seeds 1, 2 and 3 start it 0, 1/3 and 2/3 of a refresh after the origin.
+- **Speaker.** Every buffer sounds 30 ms after its hand-off.
+
+The runner validates the adapter's own times first. `presentation.json` records them for
+native rows with the delays applied, or the delays the browser reported. Epoch 1 changes
+the device only with a schema bump, and never for one row.
+
+A browser player that cannot use the [shared capture](../adapters/chromium/) must still time
+both tracks at the user and report the same `receiver.presentation` fields.
 
 ### Simulcast and ABR ladders
 
@@ -151,6 +183,8 @@ a profile field it cannot apply.
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
+Both runners keep one `tc` open per link end, so no queue change waits for a new
+process to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
@@ -194,8 +228,8 @@ Epoch 1 has never been published, so these profiles changed in place with a
 schema bump. After the first publication, change profiles or policy only in
 a new epoch.
 
-Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw impairment and
-adapter reports, resource samples, grader report, timeline and comparison
+Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw impairment,
+adapter and presentation reports, resource samples, grader report, timeline and comparison
 MP4. The final index pairs quality, coverage and interruption metrics. Each
 summary spans seeds 1, 2 and 3 with median, inclusive IQR, minimum and
 maximum. A missing measurement in any seed yields a null summary. The runner
@@ -214,10 +248,31 @@ zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
 The runner logs cumulative host CPU and idle seconds, used memory and
-per-process CPU seconds and RSS for its process tree to `host.jsonl`.
-Take differences between monotonic samples for utilization. Sampling starts
-as the runner creates the namespaces, repeats every second and ends once both
-roles exit.
+per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
+to `host.jsonl`. Take differences between monotonic samples for utilization.
+Sampling starts as the runner creates the namespaces, repeats every second and
+ends once both roles exit. A/V and Voice share this monitor,
+[`host.py`](host.py).
+
+Two rules void a capture on a contended host, from launch to exit:
+
+- **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
+  wait and steal count as busy.
+- **Wait.** Any adapter thread spent more than 20 ms of a 100 ms window ready
+  to run without getting a core, per the kernel's `schedstat`. That is one Opus
+  packet, the media period every row shares. `max_wait` in each sample holds
+  the longest wait since the last one that counts against the host.
+
+An adapter that starves itself keeps its result. The wait rule ignores:
+
+- a thread that narrowed its own CPU affinity or lowered its own priority.
+- a wait during which the adapter used over 95% of the host by itself.
+- a wait longer than everything else on the host ran meanwhile, unless the
+  runner itself was denied some cores.
+
+One case stays ambiguous. When an adapter's own threads queue behind each other
+while other work also runs, the wait counts as contention. Rerun on a quiet
+host, where the last rule keeps the result.
 
 The epoch-1 Clean gates apply to the scored window of every seed. Require
 native 1280×720 decoding in every frame, at least 29 effective fps and 98%
@@ -227,16 +282,15 @@ MOS 2.8. These are sanity floors with room for software encoders
 and VoIP Opus. Require at least 98% audio coverage and at most
 2% silence so a short surviving fragment cannot pass. Median signed lip
 offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
-allowing initial convergence while checking drift. Two consecutive full
-one-second intervals below 5% host idle invalidate a capture. I/O wait and
-steal count as busy. Offline stamping and grading are outside that window.
+allowing initial convergence while checking drift. Offline stamping and
+grading are outside the monitored window.
 
 ## Voice AI epoch-1 harness
 
 Voice adapters use the audio-only contract exposed by `python3 -m runner.voice`.
 The runner passes `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
 `--impairment-endpoint`, `--manifest-out`, `--events-out`, `--uplink-asset`,
-and `--downlink-asset` to each adapter. The asset flags carry the epoch policy's
+`--downlink-asset`, and `--tts-speed` to each adapter. The asset flags carry the epoch policy's
 pinned IDs and each role's metadata must echo them.
 `ws-opus` negotiates Opus at 48 kHz mono. The explicit `ws-pcm16` row negotiates
 raw 24 kHz mono PCM16 binary frames. JSON manifests must contain live negotiated
@@ -263,8 +317,12 @@ and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. The epoch policy
 pins `uplink_asset_id = "caller-turn-01"` and `downlink_asset_id =
-"downlink-reply-01"`, and both role metadata files must report those IDs. Shared
-metadata fields must agree. The runner merges the observations before grading.
+"downlink-reply-01"`, and both role metadata files must report those IDs. Every Opus row
+encodes mono speech at 32 kbit/s. The caller finishes its turn, recovering from any address
+rotation, before the agent replies. In `aec`, the
+caller interrupts the reply `far_lead_ms` after it starts playing and echoes the
+profile's `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms` and `enr_db` in its
+metadata. Shared metadata fields must agree. The runner merges the observations before grading.
 
 Voice cells emit `impairment.report.json`. Every transport uses the unprivileged
 two-network-namespace Linux `veth` and `tc netem` harness, with the same
@@ -277,10 +335,49 @@ passes, raw impairment and adapter reports, transcript and timeline JSONL, and
 playable conversation evidence. Any missing cell or changed evidence aborts the
 atomic publication.
 
-For downlink TTS profiles, the agent must write a monotonic `first_audio` event
-when the first reply audio is observed. The loss phase is applied on the agent
-veth from that event so the TTS transition is anchored to observed audio timing
-instead of process launch.
+Every agent speaks its reply on one synthesis schedule, `tts_speed` in the epoch
+policy. 20 ms chunk `i` exists `i * 20 / tts_speed` ms after the first one. At
+`tts_speed = 6`, the speed Kyutai reports for its streaming
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md)
+on a laptop CPU, the 8.09 s reply takes 1.35 s. The schedule models only the
+synthesizer. Past the hand-off, each transport sends by its own rules.
+
+The agent stamps every chunk as it enters the adapter's send path, before any
+transport backpressure, and reports the stamps as `tts_handoff_ms`. It writes a
+monotonic `first_audio` event at the first one, on every row. The runner voids a
+capture that hands over any chunk before it exists, misses a chunk, falls more
+than 100 ms behind at the median chunk, or stalls for more than 500 ms.
+
+`tts-blackout-*` drops everything the agent sends from 500 ms after `first_audio`.
+By then 37% of the reply exists. The rows do not all face the same test:
+
+- **WebSocket and MoQ Opus** send each chunk as it is synthesized, so their player can
+  hold about 2.5 s of speech when the loss begins. Later speech waits for the link
+  to return, and has to arrive before that runs out.
+- **`ws-pcm16`** synthesizes 2.3 Mbit/s into a 1 Mbit/s downlink, so its player holds
+  under 0.8 s. That is the cost of sending uncompressed audio.
+- **WebRTC** feeds a live track, which takes audio only as fast as it plays. Its
+  hand-offs may therefore follow real time, and its player holds no more than its
+  jitter buffer. It loses what plays during the blackout. That is a real limit of
+  the transport, so the scenario does not hide it.
+
+A kernel counter in front of the agent's netem queue proves the loss hit the
+reply, because it also counts what netem drops. The runner voids the cell unless
+packets were dropped and the agent still sent at least half of the reply's encoded
+bytes after the loss began, not counting packet headers. `impairment.report.json`
+records this as `unsent_share`, beside the raw counters in `raw.blackout`.
+
+`aec` runs only on the browser rows, `AEC_ROWS` in
+[the matrix](voice/matrix.py), because only they play into the simulated room. The
+Chrome and LiveKit rows cancel its echo with libwebrtc's AEC3. MoQ JS cancels
+nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-baseline"`).
+A run that asks for `aec` on another row is refused, and a full run without `aec`
+on a listed row cannot publish.
+
+Each step records when it was due and when it applied, and the runner voids a cell with a step
+a second or more late, as on the A/V side. A blackout's end is due from its start, so this also
+bounds how long one lasts.
+
 Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 `monotonic_ms` read from the host's `CLOCK_MONOTONIC`, written once the event has
 happened. The runner voids a capture whose stamp falls outside it, so convert
@@ -289,6 +386,11 @@ browser `performance.now()` readings before writing them.
 Every adapter runs a scenario at the same `max_latency` budget. Blackout placements
 run at the 750 ms default, and their `-tuned` twins repeat the identical impairment
 at 1500 ms. The `pareto-*` scenarios sweep the full 150 to 3000 ms grid mid-utterance.
+
+A manifest's `max_latency_ms` is the limit the live receiver applied. Shipping Chromium has no
+such limit, so `webrtc-livekit-sfu` and `webrtc-chrome-default` report `null` and each endpoint
+lists its measured jitter buffer waits in `buffer_wait_ms`. Their `-tuned` twins and `pareto-*`
+sweep are expected to stay flat.
 
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 

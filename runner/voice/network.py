@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import check_exit, process
-from .matrix import POLICY, scenario_policy
+from .matrix import POLICY, TTS_SPEED, scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -26,9 +26,29 @@ def setup():
     netns.setup("agent", CALLER, AGENT)
     for link in LINKS.values():
         netns.split(link)
+    # Counts each wire packet before netem, so a blackout cannot hide what it drops.
+    LINKS["down"].batch(("qdisc", "add", "dev", AGENT, "clsact"),
+                        ("filter", "add", "dev", AGENT, "egress", "matchall", "action", "pass"))
 
 
-def qdisc(direction, config, rate=None, seed=None):
+# What the agent has offered to its impaired queue, dropped packets included, and the queue itself.
+OFFERED = (("filter", "show", "dev", AGENT, "egress"), ("qdisc", "show", "dev", AGENT))
+
+
+def offered(filters, queues):
+    """Read the counters around a downlink blackout's edge."""
+    action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
+    return {"offered": {key: action["stats"][key] for key in ("bytes", "packets")}, "drops": netem(queues)["drops"]}
+
+
+def netem(queues):
+    """Pick the impaired queue out of an interface's."""
+    queue, = [item for item in queues if item["kind"] == "netem"]
+    return queue
+
+
+def qdisc(direction, config, rate=None, seed=None, before=(), after=()):
+    """Install or change one direction's queue, with queries right before or after it."""
     command = ["netem", *netns.delay(config)]
     rate_config = config.get("rate", {})
     if rate_config:
@@ -51,13 +71,20 @@ def qdisc(direction, config, rate=None, seed=None):
         command += netns.slot(config["batch"])
     if seed is not None:
         command += ["seed", seed]
-    LINKS[direction].tc("replace", "parent", "1:1", "handle", "10:", *command)
+    link = LINKS[direction]
+    change = ("qdisc", "replace", "dev", link.interface, "parent", "1:1", "handle", "10:", *command)
+    return link.batch(*before, change, *after)
 
 
 def counters(direction):
     raw = LINKS[direction].counters()
-    queue, = [item for item in raw["qdiscs"] if item["kind"] == "netem"]
-    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": queue}
+    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": netem(raw["qdiscs"])}
+
+
+def delivered():
+    """Count what the link has handed to the caller."""
+    stats = Path("/sys/class/net") / CALLER / "statistics"
+    return {key: int((stats / f"rx_{key}").read_text()) for key in ("bytes", "packets")}
 
 
 def rotate():
@@ -181,7 +208,8 @@ def run(executable, adapter, latency, source, work):
     control.mkdir()
     args = [executable, "--adapter", adapter, "--scenario", scenario, "--max-latency-ms", latency,
             "--input-dir", source, "--output-dir", work, "--control-dir", control,
-            "--uplink-asset", POLICY["uplink_asset_id"], "--downlink-asset", POLICY["downlink_asset_id"]]
+            "--uplink-asset", POLICY["uplink_asset_id"], "--downlink-asset", POLICY["downlink_asset_id"],
+            "--tts-speed", str(TTS_SPEED)]
 
     def command(role, ip, endpoint):
         return [*args, "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
@@ -261,18 +289,28 @@ def run(executable, adapter, latency, source, work):
                                     "phase": phase,
                                     "at_s": float(step["at"].removesuffix("s")),
                                     "counter": count,
+                                    "scheduled_ms": (anchor + step_at) * 1000,
                                     # tc applied the change between these two stamps.
                                     "requested_ms": time.monotonic_ns() / 1e6,
                                     "rebind": bool(step.get("rebind", False)),
                                     "loss": step.get("loss", 0.0),
                                 }
                                 config = {**profile[direction], **step}
-                                qdisc(direction, config, step.get("bits_per_second"), profile["seed"])
+                                change = direction, config, step.get("bits_per_second"), profile["seed"]
+                                if policy["kind"] != "downlink-blackout":
+                                    qdisc(*change)
+                                # Count outside the blackout's edges, so it never claims a packet it missed.
+                                elif step["loss"]:
+                                    transition.update(offered(*qdisc(*change, after=OFFERED)[:2]))
+                                else:
+                                    transition["delivered"] = delivered()
+                                    transition.update(offered(*qdisc(*change, before=OFFERED)[:2]))
+                                transition["timestamp_ms"] = wire()["timestamp_ms"]
                                 if step.get("rebind"):
                                     rotate()
+                                    transition["rebound_ms"] = wire()["timestamp_ms"]
                                     rebind_mode = "veth-address-rotation"
                                     rebinds += 1
-                                transition["timestamp_ms"] = wire()["timestamp_ms"]
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
@@ -306,9 +344,19 @@ def run(executable, adapter, latency, source, work):
               "anchor": anchor_name, "phase_evidence": phase_evidence,
               "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,
               "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}
+    if policy["kind"] == "downlink-blackout":
+        lost, restored = phase_evidence
+        rows = [json.loads(line) for line in (work / "wire_bytes_series.jsonl").read_text().splitlines()]
+        # The link delays every reply byte, so what arrived by the anchor came before the reply.
+        start = max((item["down_bytes"] for item in rows if item["timestamp_ms"] <= anchor * 1000), default=0)
+        report["blackout"] = {
+            "reply_start_delivered": {"bytes": start}, "loss_start_offered": lost["offered"],
+            "loss_end_offered": restored["offered"], "loss_end_delivered": restored["delivered"],
+            "end_delivered": delivered(), "drops": restored["drops"] - lost["drops"],
+        }
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
-        report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
+        report["rebind_ms"] = rebind["rebound_ms"] - anchor * 1000
     (work / "backend.json").write_text(json.dumps(report))
 
 

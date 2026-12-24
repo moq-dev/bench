@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import time
+import wave
 from pathlib import Path
 
 PACKET = bytes(1000)
@@ -67,8 +68,9 @@ def main():
     publish(control / args.role, sock.getsockname())
     sock.connect(tuple(wait(control / ("peer" if args.role == "impaired" else "impaired"))))
     local, remote = ("%s:%d" % pair for pair in (sock.getsockname(), sock.getpeername()))
-    manifest = {"adapter": "webrtc-chrome-p2p", "mode": args.mode, "transport": "webrtc-udp", "topology": "p2p",
-                "versions": {"chromium": "145.0.0.1"},
+    adapter = bend.get("adapter", "webrtc-chrome-p2p")
+    manifest = {"adapter": adapter, "mode": args.mode, "transport": "webrtc-udp", "topology": "p2p",
+                "versions": {adapter.split("-")[1].replace("chrome", "chromium"): "145.0.0.1"},
                 "ice_pair": {"local": local, "remote": bend.get("remote", remote)}}
     direction = "up" if args.mode == "sender" else "down"
     if sending:
@@ -85,11 +87,21 @@ def main():
         while (data := sock.recv(2000)) != b"end":
             sock.send(data[:10])
         time.sleep(bend.get("linger", 0))
-        for path in (args.output_video, args.output_audio):
-            path.write_bytes(b"")
+        shown = bend.get("shown", [5, 40])
+        args.output_video.write_bytes(b"YUV4MPEG2 W192 H120 F30:1\n" + (b"FRAME\n" + bytes(192 * 120 * 3 // 2)) * len(shown))
+        with wave.open(str(args.output_audio), "wb") as wav:
+            wav.setparams((1, 2, 48000, 0, "NONE", ""))
+            wav.writeframes(bytes(1920))
         origin = wait(control / "origin.json")["origin_ms"]
-        args.timestamps_out.write_text(json.dumps({"origin_ms": origin + bend.get("skew", 0)}))
+        args.timestamps_out.write_text(json.dumps({
+            "origin_ms": origin + bend.get("skew", 0),
+            "video": [{"capture_ms": origin + at, "width": 192, "height": 120} for at in shown],
+            "audio": [{"sample": 0, "capture_ms": origin + 7}]}))
         manifest.update(decoder="fixture", video_codec="h264", audio_codec="opus")
+        if "chromium" in manifest["versions"]:
+            manifest["receiver"] = {"presentation": {
+                "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "scanout_ms": 16.6, "display_feedback_ms": -0.2, "audio_output_ms": 30,
+                "decoded_frames": len(shown)}}
     args.manifest_out.write_text(json.dumps(manifest))
 
 

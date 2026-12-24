@@ -214,8 +214,9 @@ fn encode(input: &mut impl Read, raw: &mut [u8], pts: usize, job: Job) -> Result
     Ok(unsafe { std::slice::from_raw_parts(ptr, size as usize) }.to_vec())
 }
 
-/// Everything the receiver presented, on the host's monotonic clock. Video decodes
-/// on its own thread, so it never holds up the arrival of Opus packets.
+/// Everything the receiver handed to its display and speaker, on the host's monotonic
+/// clock. The runner adds their delay. Video decodes on its own thread, so it never
+/// holds up the arrival of Opus packets.
 pub struct Sink {
     units: Sender<Vec<u8>>,
     video: JoinHandle<Result<Vec<serde_json::Value>>>,
@@ -325,8 +326,72 @@ fn decode(unit: &[u8], raw: &mut [u8]) -> Result<Option<[i32; 2]>> {
     Ok((n != 0).then_some(size))
 }
 
+/// The codecs are process globals, so one test holds them at a time.
+#[cfg(test)]
+static CODECS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The runner delays every native row, so a stamp must be the hand-off itself.
+#[test]
+fn stamps_are_the_hand_off() {
+    let _codecs = CODECS.lock().unwrap();
+    assert!(unsafe { start_encoders(4000) });
+    let dir = std::env::temp_dir().join(format!("str0m-hand-off-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let mut sink = Sink::create(&dir.join("video.y4m"), &dir.join("audio.wav")).unwrap();
+    let rtc = RtcConfig::new()
+        .set_crypto_provider(Arc::new(rind_str0m::default_provider()))
+        .clear_codecs()
+        .enable_opus(true, false)
+        .enable_h264(true)
+        .build(Instant::now());
+    let mids = [Mid::from("a"), Mid::from("v")];
+    let media = |codec, mid, data: &[u8]| {
+        let params = *rtc
+            .codec_config()
+            .find(|p| p.spec().codec == codec)
+            .unwrap();
+        str0m::media::MediaData {
+            mid,
+            pt: params.pt(),
+            rid: None,
+            params,
+            time: MediaTime::ZERO,
+            network_time: Instant::now(),
+            seq_range: 0.into()..=0.into(),
+            contiguous: true,
+            data: data.into(),
+            ext_vals: Default::default(),
+            codec_extra: str0m::format::CodecExtra::None,
+            last_sender_info: None,
+            audio_start_of_talk_spurt: false,
+        }
+    };
+    let mut packet = vec![0; 4000];
+    let len = unsafe { encode_audio([0; 960].as_ptr(), packet.as_mut_ptr(), 4000) };
+    let mut raw = vec![128; FRAME];
+    let mut unit = std::ptr::null();
+    let size = unsafe { encode_video(raw.as_mut_ptr(), 0, 4000, true, &mut unit) };
+    let unit = unsafe { std::slice::from_raw_parts(unit, size as usize) };
+
+    let clock = sink.clock;
+    let before = clock.elapsed();
+    let audio = media(Codec::Opus, mids[0], &packet[..len as usize]);
+    sink.receive(audio, mids.map(Some)).unwrap();
+    let played = clock.elapsed();
+    let video = media(Codec::H264, mids[1], unit);
+    sink.receive(video, mids.map(Some)).unwrap();
+    let log: serde_json::Value = serde_json::from_str(&sink.finish(&json!(0)).unwrap()).unwrap();
+    let shown = clock.elapsed();
+    unsafe { close_encoders() };
+    std::fs::remove_dir_all(dir).unwrap();
+    let at = |track: &str| log[track][0]["capture_ms"].as_f64().unwrap();
+    assert!((before..=played).contains(&at("audio")));
+    assert!((played..=shown).contains(&at("video")));
+}
+
 #[test]
 fn round_trip_across_live_reconfiguration() {
+    let _codecs = CODECS.lock().unwrap();
     // Exercise the native buffer boundary, including live bitrate changes.
     unsafe {
         assert!(start_encoders(4000));

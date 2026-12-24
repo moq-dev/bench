@@ -15,20 +15,20 @@ import numpy as np
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.rir import convolve_rir
 from grader.voice.score import _clock
-from runner.test_voice import good_report, idle_sample
+from runner.test_voice import blame_host, good_report, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
 ROWS = ("moq-js-direct", "moq-js-relay")
-SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
+SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
 
 
 def stamp(_, source):
     """Write band-limited noise, which Opus keeps and no two spans share."""
     source.mkdir()
     assets = []
-    # The utterance must outlast the 5 s address rotation, and the reply the 2 s blackout.
-    for seed, (name, seconds) in enumerate(((POLICY["uplink_asset_id"], 6.5), (POLICY["downlink_asset_id"], 4))):
+    # The utterance must outlast the 5 s address rotation, and the reply the loss as long as the pinned one does.
+    for seed, (name, seconds) in enumerate(((POLICY["uplink_asset_id"], 6.5), (POLICY["downlink_asset_id"], 8))):
         noise = np.random.default_rng(seed).normal(0, 3000, int(seconds * RATE))
         write_wav(source / f"{name}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000))
         assets.append({"id": name, "path": f"{name}.wav"})
@@ -66,12 +66,17 @@ def grade(source, work, destination):
         microphone, near, speaker = (read_wav(path).astype(float) for path in (
             work / "audio.wav", source / f"{POLICY['uplink_asset_id']}.wav", work / "downlink.wav"))
         room = convolve_rir(speaker, read_wav(source / "room.wav"), metadata["acoustic_delay_ms"])
-        events = [json.loads((work / f"{role}.events.jsonl").read_text())["monotonic_ms"] for role in ("agent", "caller")]
+        events = {event["event"]: event["monotonic_ms"] for event in map(json.loads, (work / "caller.events.jsonl").read_text().splitlines())}
+        spoke_at = events["utterance_started"]
         # Use what the speaker played, because the player may stretch the reply onto a new delay.
         clock, origin = _clock(work / "downlink_timestamps.json", len(speaker))
-        spoken = events[1] - offset(microphone, near)
+        spoken = spoke_at - offset(microphone, near)
         evidence["echo_ms"] = spoken + offset(microphone, room) - origin - clock[0]
-        evidence["interrupted_ms"] = events[1] - events[0]
+        evidence["interrupted_ms"] = spoke_at - events["first_playout"]
+        # Every recorded reflection has to reach the microphone before it closes.
+        heard, spoke = (_clock(work / f"{name}timestamps.json", len(played))[0][-1] for name, played in (("", microphone), ("downlink_", speaker)))
+        room_ms = metadata["acoustic_delay_ms"] + len(read_wav(source / "room.wav")) / 48
+        evidence["mic_margin_ms"] = spoke_at + heard - (origin + spoke + room_ms)
     (destination / "evidence.json").write_text(json.dumps(evidence))
     for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
         (destination / name).write_bytes(b"test-only")
@@ -94,7 +99,8 @@ class Live(unittest.TestCase):
 
         def run_cell(cell):
             thread.cell = cell
-            run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
+            with blame_host():
+                run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
 
         # Unscored runs may share the host with each other and with real benchmarks.
         for name, value in (("stamp_voice_from_cache", stamp), ("grade", grade), ("sample", idle_sample),
@@ -102,29 +108,32 @@ class Live(unittest.TestCase):
             patcher = patch.object(run, name, value)
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        with ThreadPoolExecutor(len(cells)) as pool:
+        # Every call plays in real time in its own Chromium. All 16 at once starve each other's audio.
+        with ThreadPoolExecutor(4) as pool:
             list(pool.map(run_cell, cells))
 
+    def folder(self, row, scenario):
+        return self.root / row / scenario / VoiceCell(row, scenario).path / "1"
+
     def read(self, row, scenario):
-        folder = self.root / row / scenario / VoiceCell(row, scenario).path / "1"
-        return [json.loads((folder / name).read_text()) for name in ("adapter.json", "impairment.report.json", "evidence.json")]
+        return [json.loads((self.folder(row, scenario) / name).read_text()) for name in ("adapter.json", "impairment.report.json", "evidence.json")]
 
     def each(self, scenario, check):
         for row in ROWS:
-            with self.subTest(row=row):
+            with self.subTest(row=row), blame_host([self.folder(row, scenario)]):
                 check(*self.read(row, scenario))
 
     def test_clean(self):
         def check(manifest, report, evidence):
             for way in ("up", "down"):
                 # The policy's own Clean floor.
-                self.assertGreaterEqual(coverage(evidence[way]), POLICY["min_audio_coverage_pct"])
+                self.assertGreaterEqual(coverage(evidence[way]), POLICY["min_speech_coverage_pct"])
                 # QUIC framing only adds to the payload that crossed netem.
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             self.assertEqual(manifest["dials"], [True])
             self.assertEqual(len(manifest["agent"]["peer_history"]), 1)
-            # The whole reply arrived long before it finished playing.
-            self.assertLess(manifest["agent"]["reply"]["delivered_ms"], 1500)
+            # The 8 s reply arrived long before it finished playing.
+            self.assertLess(manifest["agent"]["reply"]["delivered_ms"], 4000)
 
         self.each("clean", check)
         self.assertNotIn("agent.moq-relay", self.read("moq-js-direct", "clean")[0]["versions"])
@@ -132,8 +141,9 @@ class Live(unittest.TestCase):
 
     def test_max_latency_trades_loss_for_delay(self):
         for row in ROWS:
-            with self.subTest(row=row):
-                (tight, _, lost), (loose, _, late) = (self.read(row, f"pareto-1500-{budget}") for budget in (150, 3000))
+            scenarios = [f"pareto-1500-{budget}" for budget in (150, 3000)]
+            with self.subTest(row=row), blame_host([self.folder(row, scenario) for scenario in scenarios]):
+                (tight, _, lost), (loose, _, late) = (self.read(row, scenario) for scenario in scenarios)
                 self.assertEqual([tight["agent"]["max_latency_ms"], loose["agent"]["max_latency_ms"]], [150, 3000])
                 # A blackout longer than the budget costs the speech that outlived it.
                 self.assertLess(coverage(lost["up"]), 90)
@@ -142,14 +152,23 @@ class Live(unittest.TestCase):
                 self.assertEqual(loose["agent"]["gaps"], [])
                 self.assertGreater(late["up"][-10], lost["up"][-10] + 500)
 
-    def test_lookahead_hides_a_downlink_blackout(self):
+    def test_lookahead_outlasts_a_short_downlink_blackout(self):
         def check(manifest, report, evidence):
-            lost, restored = report["raw"]["phase_evidence"]
-            self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], 1900)
+            self.assertGreaterEqual(report["unsent_share"], 0.5)
             self.assertGreaterEqual(coverage(evidence["down"]), 98)
             heard = [value for value in evidence["down"] if value is not None]
             self.assertLess(max(heard) - min(heard), 50)
             self.assertEqual(manifest["playout"]["underruns"], 0)
+
+        self.each("tts-blackout-500", check)
+
+    def test_a_long_downlink_blackout_loses_no_speech(self):
+        def check(manifest, report, evidence):
+            lost, restored = report["raw"]["phase_evidence"]
+            self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], 1900)
+            self.assertGreaterEqual(report["unsent_share"], 0.5)
+            # Only about 0.5 s of the lookahead is left for recovery, so the player may run dry.
+            self.assertGreaterEqual(coverage(evidence["down"]), 98)
 
         self.each("tts-blackout-2000", check)
 
@@ -185,7 +204,8 @@ class Live(unittest.TestCase):
             self.assertEqual(manifest["aec_mode"], "browser-baseline")
             # The room hears the reply when the caller does, and nothing cancels it.
             self.assertAlmostEqual(evidence["echo_ms"], 0, delta=10)
-            self.assertAlmostEqual(evidence["interrupted_ms"], 800, delta=10)
+            self.assertAlmostEqual(evidence["interrupted_ms"], AEC["far_lead_ms"], delta=10)
+            self.assertGreaterEqual(evidence["mic_margin_ms"], 0)
 
         self.each("aec", check)
 

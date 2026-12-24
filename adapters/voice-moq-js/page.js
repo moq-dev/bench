@@ -1,6 +1,7 @@
 // The caller's browser: @moq/publish for the microphone and @moq/watch for the speaker.
 import * as Publish from "@moq/publish";
 import * as Watch from "@moq/watch";
+import { SpeakerClock } from "./speaker.mjs";
 
 const { Duration } = Publish.Clock;
 /** The speech corpus and Opus both run at 48 kHz. */
@@ -112,7 +113,7 @@ async function converse(options, watch) {
 	watch(encoder.out.error);
 	watch(player.audio.out.error);
 
-	const speaker = { blocks: [], marks: [], missing: 0 };
+	const speaker = { blocks: [], clock: new SpeakerClock(), missing: 0, closed: false };
 	const recording = Promise.withResolvers();
 	const speaking = Promise.withResolvers();
 	const tapped = until(player.audio.out.root, Boolean).then(async (root) => {
@@ -121,35 +122,22 @@ async function converse(options, watch) {
 		const tap = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
 		let started = false;
 		let samples = 0;
-		// When the context's time zero is heard, on the page's clock.
-		let zero;
-		let moved;
-		const heard = (time) => zero + time * 1000;
+		const { clock } = speaker;
+		const heard = (time) => clock.heard(time);
 		tap.port.onmessage = ({ data }) => {
-			const stamp = context.getOutputTimestamp();
-			if (stamp.performanceTime) {
-				const reading = stamp.performanceTime - stamp.contextTime * 1000;
-				if (Math.abs(reading - zero) <= 50) moved = undefined;
-				// The player suspends its context while nothing plays, which stops the context's clock.
-				// A context that just resumed can pair two unrelated times once, so a second stamp must agree.
-				else if (!moved || Math.abs(reading - moved.zero) > 50)
-					moved = { zero: reading, stamp: stamp.performanceTime, time: data.time, sample: samples };
-				else if (stamp.performanceTime !== moved.stamp) {
-					const from = zero === undefined ? { time: data.time, sample: 0 } : moved;
-					zero = moved.zero;
-					speaker.marks.push({ sample: from.sample, at: heard(from.time) });
-					moved = undefined;
-					recording.resolve();
-				}
-			}
-			if (zero === undefined) return;
+			// A mark past the last recorded sample would date nothing.
+			if (speaker.closed) return;
+			clock.read(context.getOutputTimestamp(), data.time, samples);
+			if (!clock.running) return;
+			recording.resolve();
 			if (!started && data.samples.some((x) => Math.abs(x) > 0.001)) {
 				started = true;
 				const first = heard(data.time);
 				speaking.resolve(data.time);
 				// The tap runs ahead of the speaker. Report the sample once it is audible.
-				void wait(first - performance.now()).then(() => window.report("first_audio", first));
+				void wait(first - performance.now()).then(() => window.report("first_playout", first));
 			}
+			speaker.end = data.time + data.samples.length / context.sampleRate;
 			if (started) speaker.missing += data.missing;
 			samples += data.samples.length;
 			speaker.blocks.push(Int16Array.from(data.samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
@@ -211,8 +199,8 @@ async function converse(options, watch) {
 		const mic = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
 		root.connect(mono).connect(room).connect(gain).connect(air).connect(mic);
 		talker.connect(mic);
-		// The caller talks over the reply, starting late enough for the echo to cover every word.
-		const start = Math.ceil(((await speaking.promise) + 0.8) * rate) / rate;
+		// The caller talks over the reply after the epoch's locked lead.
+		const start = Math.ceil(((await speaking.promise) + options.echo.lead_ms / 1000) * rate) / rate;
 		talker.start(start);
 		origin = heard(start);
 		const base = pts(origin);
@@ -231,9 +219,13 @@ async function converse(options, watch) {
 		};
 		await wait(origin - performance.now());
 		window.report("utterance_started", origin);
-		// Keep the microphone open for the far end's last reflection.
+		// The player keeps playing comfort noise. Keep the microphone open for the last reflection of
+		// whatever the speaker recording holds, plus the frame being filled. The sound card plays the
+		// recording's end well after the tap sees it.
 		hangup = async () => {
-			await wait(options.echo.delay_ms + impulse.duration * 1000);
+			await wait(100);
+			speaker.closed = true;
+			await wait(heard(speaker.end) + options.echo.delay_ms + impulse.duration * 1000 + 40 - performance.now());
 			mic.port.onmessage = null;
 			await hush();
 		};
@@ -281,8 +273,9 @@ async function converse(options, watch) {
 			late: stats.late,
 			accelerated_ms: stats.accelerated.asMillis(),
 			trimmed_ms: stats.trimmed.asMillis(),
+			speaker_withdrawn_ms: speaker.clock.withdrawn_ms,
 		},
-		speaker: { marks: speaker.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
+		speaker: { marks: speaker.clock.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
 		encoder_backend: encoding.name,
 		decoder_backend: decoding.name,
 	};

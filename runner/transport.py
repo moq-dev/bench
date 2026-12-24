@@ -12,7 +12,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import netns, simulcast
+from . import netns, presentation, simulcast
 from .host import monitor
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
 
@@ -23,8 +23,6 @@ PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 STARTUP_MS = 40_000
 # The other role must finish draining within the bind allowance too.
 DRAIN_MS = 20_000
-# host.monitor cannot vouch for the CPU at a finer grain than its 1 s samples.
-STEP_LATE_MS = 1000
 
 
 def endpoint(address, ip):
@@ -101,7 +99,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
     if [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]] != schedule:
         raise ValueError("missing impairment steps")
-    if any(not 0 <= step["applied_ms"] - step["scheduled_ms"] < STEP_LATE_MS for step in report["steps"]):
+    if any(not 0 <= step["applied_ms"] - step["scheduled_ms"] < netns.STEP_LATE_MS for step in report["steps"]):
         raise ValueError("impairment step applied off schedule")
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]
@@ -125,7 +123,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
                    source, work, control]
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as supervisor:
             try:
-                monitor(supervisor, evidence / "host.jsonl")
+                monitor(supervisor, evidence / "host.jsonl", POLICY["min_idle_pct"])
             finally:
                 # Also reap both roles if startup or capture failed.
                 try:
@@ -139,7 +137,8 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
     manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
     report = json.loads((work / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()))
-    for name, value in (("adapter.json", manifest), ("impairment.report.json", report)):
+    shown = presentation.present(cell, seed, manifest, work)
+    for name, value in (("adapter.json", manifest), ("impairment.report.json", report), ("presentation.json", shown)):
         (evidence / name).write_text(json.dumps(value, indent=2) + "\n")
     return manifest["versions"]
 

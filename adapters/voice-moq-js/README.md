@@ -28,9 +28,14 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The agent
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
-- **Downlink.** The agent encodes the reply at 5 times real time and dates it in
-  the future. The player's 10 s `lookahead` holds the whole reply, so a blackout
-  after it arrives is inaudible.
+- **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
+  schedule hands it over, and dates it in the future. `synthesizer.ts` keeps that schedule in its
+  own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
+  whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
+- **Speaker clock.** `speaker.mjs` dates the recording from `getOutputTimestamp()`. If Chromium's
+  audio thread stalls, the clock reads late until it catches up. Those jumps are withdrawn, and
+  `playout.speaker_withdrawn_ms` adds them up. The speaker was silent for that long, but the recording
+  isn't, so the runner voids the capture if it is above zero.
 - **Turns.** The agent replies when the caller's track finishes. While a call is
   down the microphone stays open, so the end of the turn waits for the reconnect.
 - **Cold connect.** The caller speaks as it dials. `@moq/publish` keeps
@@ -40,15 +45,13 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Agent playout.** Uplink audio is dated on a 48 kHz device that buffers one 20 ms
   period whenever it starts or runs dry, and never speeds up. `agent.end_receipt_lag_ms`
   shows how late the last packet really arrived.
-- **Echo.** In `aec` the caller interrupts the reply after 800 ms. The live render tap
+- **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.
-  Nothing cancels it, which `aec_mode: "browser-baseline"` records.
+  Nothing cancels it, so these rows score as the uncancelled baseline, which `aec_mode: "browser-baseline"` records.
 
 ## Known limits
 
-- Grading `aec` needs [#58](https://github.com/moq-dev/bench/issues/58). Until then
-  the grader rejects any capture whose reply starts before the caller speaks.
-- Chromium 156's network service crashes when an address goes away while a page opens
+- Chromium 161's network service still crashes when an address goes away while a page opens
   WebTransport streams. It also happens without MoQ. The redial after the crash is
   part of the `nat-rebind` score.
 - After an address change, the relay passes the last words on at once but holds the

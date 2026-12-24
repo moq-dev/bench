@@ -278,7 +278,7 @@ async fn play(player: moq_watch::Player) -> anyhow::Result<Played> {
 mod tests {
     use super::*;
 
-    /// Burst an 8 s tone in 1.5 s, and return how many 20 ms ticks of it sound and the skips.
+    /// Burst an 8 s tone 6 times faster than it plays, and return how many 20 ms ticks of it sound and the skips.
     async fn burst(lookahead: Duration) -> (usize, u64) {
         let origin = moq_tokio::origin::spawn();
         let mut speech = Speech::publish(&origin, "agent").unwrap();
@@ -286,7 +286,9 @@ mod tests {
         let tone: Vec<i16> = (0..8 * media::RATE)
             .map(|sample| ((f64::from(sample) * 0.05).sin() * 8000.0) as i16)
             .collect();
-        crate::agent::synthesize(&mut speech, &tone).await.unwrap();
+        crate::agent::synthesize(&mut speech, &tone, 6.0)
+            .await
+            .unwrap();
         let played = played.await.unwrap().unwrap();
         let loud = |tick: &&[i16]| tick.iter().any(|sample| sample.abs() > 4000);
         let sounded = played

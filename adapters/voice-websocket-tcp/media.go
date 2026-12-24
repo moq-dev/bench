@@ -1,0 +1,113 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// now reads the CLOCK_MONOTONIC milliseconds shared with the runner and the peer.
+func now() float64 {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		panic(err)
+	}
+	return float64(ts.Nano()) / 1e6
+}
+
+func sleepUntil(at float64) {
+	time.Sleep(time.Duration((at - now()) * float64(time.Millisecond)))
+}
+
+// The harness stamps canonical 48 kHz mono PCM16 WAV.
+func wavHeader(size int) []byte {
+	h := []byte("RIFF....WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\xbb\x00\x00\x00\x77\x01\x00\x02\x00\x10\x00data....")
+	binary.LittleEndian.PutUint32(h[4:], uint32(36+size))
+	binary.LittleEndian.PutUint32(h[40:], uint32(size))
+	return h
+}
+
+func readWAV(path string) ([]int16, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	size := len(b) - 44
+	if size <= 0 || size%2 != 0 || !bytes.Equal(b[:44], wavHeader(size)) {
+		return nil, fmt.Errorf("%s: expected canonical 48 kHz mono PCM16 WAV", path)
+	}
+	pcm := make([]int16, size/2)
+	_, err = binary.Decode(b[44:], binary.LittleEndian, pcm)
+	return pcm, err
+}
+
+// utterance encodes a WAV into 20 ms messages. The zero padding completes the
+// last frame and flushes the codec's algorithmic delay.
+// It calls wait before encoding each one, until the audio exists.
+func utterance(c codec, pcm []int16, wait func(), emit func(index int, data []byte) error) error {
+	count := (len(pcm) + c.describe().Delay + samples - 1) / samples
+	padded := make([]int16, count*samples)
+	copy(padded, pcm)
+	for i := range count {
+		wait()
+		data, err := c.encode(padded[i*samples : (i+1)*samples])
+		if err != nil {
+			return err
+		}
+		if err := emit(i, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type block struct {
+	Sample int     `json:"sample"`
+	At     float64 `json:"capture_ms"`
+}
+
+// speaker is a 48 kHz output device. Frames play in arrival order and a burst waits
+// for the samples already queued. A stream that starts or ran dry plays one 20 ms
+// period after its next frame arrives, so sub-period scheduling jitter is inaudible.
+type speaker struct {
+	pcm    []int16
+	blocks []block
+	end    float64
+}
+
+func (s *speaker) play(pcm []int16, at float64) {
+	if at > s.end {
+		s.end = at + frameMS
+		s.blocks = append(s.blocks, block{len(s.pcm), s.end})
+	}
+	s.pcm = append(s.pcm, pcm...)
+	s.end += float64(len(pcm)) * 1000 / rate
+}
+
+func (s *speaker) write(wav, timestamps string, origin float64) error {
+	if len(s.pcm) == 0 {
+		return errors.New("no audio received")
+	}
+	b, err := binary.Append(wavHeader(2*len(s.pcm)), binary.LittleEndian, s.pcm)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(wav, b, 0o644); err != nil {
+		return err
+	}
+	return writeJSON(timestamps, map[string]any{"origin_ms": origin, "audio": s.blocks})
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o644)
+}

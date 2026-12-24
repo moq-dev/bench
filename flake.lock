@@ -31,11 +31,11 @@
         "swole": "swole"
       },
       "locked": {
-        "lastModified": 1798044069,
-        "narHash": "sha256-wI9PkPP3YIJCc7BRZ1Gy9qfF8I8A9nfowWeuDVmP0O8=",
+        "lastModified": 1798066361,
+        "narHash": "sha256-JUec6iu7uLydceamyuOBhKZHT8n7v0aJLzEb1+vcfCU=",
         "owner": "moq-dev",
         "repo": "moq",
-        "rev": "45b8a1c7aae72e09cf28e291cfe85616cc836a26",
+        "rev": "813cb4ca85355acf32abde8b81502b746869fc1c",
         "type": "github"
       },
       "original": {
@@ -89,6 +89,23 @@
         "owner": "NixOS",
         "ref": "nixpkgs-unstable",
         "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs-playwright": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797687482,
+        "narHash": "sha256-WhYV11iMZf9CqgPVv8I+JXCISz+BujR2JuABxu51fcY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "b3b4dd148aaef7e5ce69bcd0e38550c4d5ce8f85",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "b3b4dd148aaef7e5ce69bcd0e38550c4d5ce8f85",
         "type": "github"
       }
     },
@@ -215,6 +232,7 @@
           "quest",
           "nixpkgs"
         ],
+        "nixpkgs-playwright": "nixpkgs-playwright",
         "quest": "quest_3"
       }
     },

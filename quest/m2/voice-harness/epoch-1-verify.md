@@ -12,8 +12,8 @@ waiting on `0.23` barge-in or `0.24` Wasm AEC.
 
 ## Plan
 
-Once all `0.22.x` contender adapters and `quest/m2/voice-grader/` land, run an
-end-to-end verification sweep across every `voice-epoch-1` row and scenario
+Once all `0.22.x` contender adapters land, run an end-to-end verification
+sweep across every `voice-epoch-1` row and scenario
 (Clean, uplink bursts + bounded `max_latency` Pareto points, downlink TTS
 burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
@@ -21,6 +21,12 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
   bundle with paired raw metrics, unified `impairment.report.json`,
   `adapter.json`, `voice-timeline.jsonl`, `transcript.json`, and playable
   `conversation.wav` / `comparison.mp4` evidence.
+- Check that every Opus row is compared fairly: `webrtc-pion-p2p` and the
+  Chrome and LiveKit WebRTC rows encode in libopus `voip` mode, while the native
+  MoQ rows and `ws-opus` use `audio` mode at the same 32 kbps. Check which mode
+  the MoQ JS rows use in each direction (WebCodecs up, libav.js down). Measure
+  what the mode alone is worth, then settle with `quest advise` whether to align
+  or disclose it.
 - File upstream issues on `moq-dev/moq` for any genuine MoQ adaptation,
   connection-migration, or `lookahead` gaps uncovered (never hiding gaps by
   tweaking profiles or adapters).
@@ -29,14 +35,11 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
 
-## Required
+## Waiting
 
-- [Verify all Voice AI graders end-to-end against pinned corpus](/quest/m2/voice-grader/README.md) - verified `voice-epoch-1` black-box graders and pinned corpus
-- [Voice AI Chrome WebRTC P2P Default and Tuned adapters](/quest/m2/voice-harness/chrome-webrtc.md) - Chrome WebRTC Default and Tuned rows
-- [Voice AI LiveKit SFU and Go Pion WebRTC adapters](/quest/m2/voice-harness/livekit-and-pion.md) - LiveKit SFU and Go Pion WebRTC rows
-- [Voice AI WebSocket TCP (ws-opus and ws-pcm16) adapters over Linux netem](/quest/m2/voice-harness/websocket-tcp.md) - WebSocket TCP `ws-opus` and `ws-pcm16` rows
+- moq-dev/bench: one speaker plane for every Voice row ([moq-dev/bench#81](https://github.com/moq-dev/bench/pull/81)) must land first, or this run would go stale. Check: that PR is merged.
 
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
-- [Publish Voice AI shootout view (bench.moq.dev/voice), R2 bundles, and monthly schedule](/quest/m2/voice-site-and-schedule.md) - unblocked once `voice-epoch-1` verification passes
+- [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - unblocked once `voice-epoch-1` verification passes
