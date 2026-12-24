@@ -278,7 +278,7 @@ test('a page-fed frame takes the next refresh, whatever Chromium expects', () =>
 	assert.deepEqual(at(160, 159.9), { at: 160, feedback: 0 });
 	assert.deepEqual(at(160, 160.1), { at: 160, feedback: 0 });
 	// The callback of a frame handed over just after a refresh can still name that refresh.
-	assert.deepEqual(at(160, 163), { at: 176, feedback: -16 });
+	assert.deepEqual(at(160, 163), { at: 176, feedback: 0 });
 	// One handed over well after a refresh never snaps back to it.
 	assert.deepEqual(at(176, 160.25), { at: 176, feedback: 0 });
 	// A callback that coalesced two refreshes late.

@@ -114,7 +114,8 @@ export function composited(refresh, { rtpTimestamp, presentationTime, expectedDi
 	if (rtpTimestamp !== undefined) return { at: expectedDisplayTime, feedback: expectedDisplayTime - presentationTime };
 	// Both times are rounded to 0.1 ms, so one handed over at a refresh can read just after it.
 	const late = Math.floor((refresh - presentationTime + 0.15) / refresh_ms) * refresh_ms;
-	return { at: refresh - late, feedback: late };
+	// A callback can also run just ahead, in the refresh still open at the hand-over. That is not late.
+	return { at: refresh - late, feedback: Math.max(0, late) };
 }
 
 // Chromium picks each frame for the refresh after its compositor frame. A real

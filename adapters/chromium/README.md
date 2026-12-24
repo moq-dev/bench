@@ -59,7 +59,8 @@ processor delivers them earlier.
   after `presentationTime`, when the page handed the frame over, and adds the same
   scanout. In a screencast of Chromium's own output, that is when a canvas painted at
   the same moment appears. `display_feedback_ms` is then how much later than that
-  refresh Chromium composited the frame.
+  refresh Chromium composited the frame. A callback that runs just ahead of that refresh
+  counts as zero, because the screencast shows its frame no sooner or later.
 - **Audio** follows the track's sample clock, [placed](audio.mjs) by when the
   processor typically delivers a block. One block cannot place it, because a
   device that just opened pulls its first ones at once and any read can be late.
