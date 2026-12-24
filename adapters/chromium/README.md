@@ -45,9 +45,9 @@ processor delivers them earlier.
   observed frame.
 - **Scanout.** Chromium picks each frame for the refresh after its compositor
   frame. A real display reports that delay in `expectedDisplayTime`. Headless
-  output reports none (`display_feedback_ms` near zero), so capture adds
-  one refresh interval as `scanout_ms`. It measures that interval before
-  playing, because Chromium slows its compositor to the video's frame rate.
+  output reports none (`display_feedback_ms` near zero), so capture adds one
+  refresh interval as `scanout_ms`. It measures `refresh_ms` before playing,
+  because Chromium slows its compositor to the video's frame rate.
 - **Audio** adds `AudioContext.outputLatency` on the default device
   (`audio_output_ms`). WebRTC's lip sync already plays audio early by the same
   delay. Chromium rounds it to 8 ms without microphone permission and 1 ms with it.
@@ -66,6 +66,7 @@ only a 720p header and empty counts. Below the grader’s 192×120 minimum
 the writer uses at least 320×180. The runner matches these counts to
 the sizes in `timestamps.json`. Clean requires native 1280×720 after the warmup.
 
-Video uploads drain in order behind a two-second queue. Frames
-replaced within one refresh are ordered one microsecond apart. Audio gaps use processor timestamp deltas
-from the first retained block, independent of later callback jitter.
+Video uploads drain in order behind a two-second queue. Frames replaced within
+one refresh are ordered one microsecond apart. Audio gaps use processor
+timestamp deltas from the first retained block, independent of later callback
+jitter.
