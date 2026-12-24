@@ -60,8 +60,11 @@ test('the receiver logs the native size of every frame', async () => {
 		const sizes = [[320, 180], [640, 360], [1280, 720]];
 		const video = new ReadableStream({
 			start(controller) {
-				for (const [width, height] of sizes) {
+				for (const [i, [width, height]] of sizes.entries()) {
 					controller.enqueue({
+						timestamp: i * 33333,
+						// Only WebRTC frames carry an RTP timestamp.
+						metadata: () => (i ? { rtpTimestamp: 9000 + i } : {}),
 						visibleRect: { width, height },
 						format: 'I420',
 						allocationSize: () => (width * height * 3) / 2,
@@ -83,7 +86,7 @@ test('the receiver logs the native size of every frame', async () => {
 		assert.deepEqual(audio, []);
 		assert.deepEqual(shown.map(({ width, height }) => [width, height]), sizes);
 		assert.deepEqual(uploads, sizes);
-		assert.ok(shown.every(({ capture_ms }, i) => !i || capture_ms > shown[i - 1].capture_ms));
+		assert.deepEqual(shown.map(({ id }) => id), [0, 9001, 9002]);
 	} finally {
 		globalThis.fetch = fetch;
 	}

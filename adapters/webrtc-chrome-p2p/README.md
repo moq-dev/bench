@@ -31,8 +31,10 @@ runner's namespace maps the user to root, so Chromium runs without its own
 sandbox and loads only this page.
 
 All observations in `adapter.json` come from `getStats()`, apart from the
-version printed by the browser binary and the `decoded_sizes` histogram of
+version printed by the browser binary, the presentation delays and the `decoded_sizes` histogram of
 captured frames. `sender` and `receiver` hold each role's RTP streams,
 codecs and selected candidates, plus a `trace` every 500 ms with the
 bandwidth estimate, encoder target, resolution limits, jitter buffer and
 concealment counters. `elapsed_ms` starts once signaling completes.
+`receiver.presentation` holds the [delays](../chromium/README.md) that place
+both tracks at the user.
