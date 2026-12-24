@@ -45,4 +45,4 @@ runtime-observed `adapter.json`.
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
-- [LiveKit SFU WebRTC adapter](/quest/m0/adapters-webrtc/livekit-sfu.md) - shared local `livekit-server` Nix pin and single-port UDP mux wiring
+- [LiveKit SFU WebRTC adapter](/adapters/webrtc-livekit-sfu/README.md) - shared local `livekit-server` Nix pin and single-port UDP mux wiring
