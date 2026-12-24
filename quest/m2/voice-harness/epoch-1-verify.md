@@ -21,6 +21,10 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
   bundle with paired raw metrics, unified `impairment.report.json`,
   `adapter.json`, `voice-timeline.jsonl`, `transcript.json`, and playable
   `conversation.wav` / `comparison.mp4` evidence.
+- Check that every Opus row is compared fairly: `webrtc-pion-p2p` and the
+  Chromium rows encode in libopus `voip` mode, while the native MoQ rows and
+  `ws-opus` use `audio` mode at the same 32 kbps. Measure what the mode alone is
+  worth, then settle with `quest advise` whether to align or disclose it.
 - File upstream issues on `moq-dev/moq` for any genuine MoQ adaptation,
   connection-migration, or `lookahead` gaps uncovered (never hiding gaps by
   tweaking profiles or adapters).
