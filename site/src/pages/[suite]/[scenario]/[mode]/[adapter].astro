@@ -29,7 +29,7 @@ const base = `${run.base}${at.path}/`;
 const others = rows(run).flatMap((group) => group.adapters).filter((row) => run.cells[`${row.id}/${suite}/${name}/${at.mode}`]);
 const modes = (Object.keys(MODES) as Mode[]).filter((mode) => run.cells[`${at.adapter}/${suite}/${name}/${mode}`]);
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(2)} MB`;
-/** The average over the call, as the bitrate metric takes it. */
+/** The average over the whole call, since a stack's own counts cannot leave the warmup out. */
 const rate = (bytes: number) => format((8 * bytes) / (run.warmup_s + scenario.duration_s), run.metrics["link.bitrate_bps"]);
 const raw = [
 	{ file: "adapter.json", about: "What the stack negotiated" },
@@ -104,8 +104,8 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 								["Decoder", seen.decoder],
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Screen capture", CAPTURE[seen.presentation]],
-								["Media by the stack's own count", mb(seen.encoded_bytes)],
-								["Crossed the impaired link", mb(seen.impaired_bytes)],
+								["Media by its own count, whole call", mb(seen.encoded_bytes)],
+								["Crossed the impaired link, whole call", mb(seen.impaired_bytes)],
 								["Pictures shown", Object.entries(seen.resolutions).map(([size, frames]) => `${frames} at ${size.replace("x", "\u00d7")}`).join(", ") || "none"],
 							]}
 							versions={adapter.versions}
@@ -115,7 +115,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 						>
 							{layers.length > 0 && (
 								<table class="layers">
-									<caption>{at.mode === "sender" ? "Each size the client sent" : "Each size the other end sent to the server"}, averaged over the call by its own count</caption>
+									<caption>{at.mode === "sender" ? "Each size the client sent" : "Each size the other end sent to the server"}, averaged over the whole call by its own count</caption>
 									<tbody>
 										{layers.map((layer, i) => (
 											<tr>

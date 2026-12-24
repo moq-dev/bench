@@ -84,13 +84,15 @@ def main():
         origin = time.monotonic_ns() / 1e6
         publish(control / "origin.json", {"origin_ms": bend.get("origin_ms", origin)})
         sent = 0
-        while time.monotonic_ns() / 1e6 < origin + 1000 * bend.get("seconds", 0.2):
+        while time.monotonic_ns() / 1e6 < origin + 1000 * bend.get("seconds", 0.25):
             sent += sock.send(PACKET)
             sock.recv(100)
             time.sleep(0.01)
         sock.send(b"end")
         # Outlive the step to this rate, however late the supervisor applies it.
         while bend.get("until_bps") and not reached(bend["until_bps"]):
+            time.sleep(0.002)
+        while time.monotonic_ns() / 1e6 < origin + 1000 * bend.get("idle_until", 0):
             time.sleep(0.002)
         manifest.update(encoder="fixture", encoded_bytes={direction: int(sent * bend.get("inflate", 1))})
     else:

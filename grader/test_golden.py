@@ -238,7 +238,7 @@ class Golden(unittest.TestCase):
         output = self.temp / "result"
         subprocess.run(["grader/grade", self.ref, self.temp, output], check=True)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 6)
+        self.assertEqual(report["schema_version"], 7)
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
         self.assertEqual(v["frames_received_pct"], 100)

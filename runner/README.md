@@ -3,8 +3,9 @@
 Run from the repository root on a dedicated Linux benchmark host. The full
 command requires all eleven executables listed in [the registry](matrix.py).
 They ship in the adapter quests. The host must allow unprivileged user
-namespaces. The runner checks that its kernel and iproute2 are both 6.7 or
-newer, the first with a seeded `tc netem`.
+namespaces. The runner checks for iproute2 6.7 or newer, the first
+with a seeded `tc netem`, and for Linux 6.13 or newer, the first whose `tbf`
+counts a batched UDP send in its backlog.
 
 ```sh
 quest gate nix develop --command python3 -m runner runs/1/new-run
@@ -217,13 +218,26 @@ process to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
-and applied step times. The runner requires:
+and applied step times.
+
+`scored` holds the same `tc` counters read twice more, as the warmup ends and
+as the clip ends. What entered the link in between is the growth of the
+outermost queue's `bytes` plus `backlog`, in `verdict.scored_bytes`. So what
+waits in the link's queue as the warmup ends is not charged to the score, what
+waits there as the clip ends is, and how long a stack takes to exit changes
+nothing. What a stack holds back in its own buffers counts once it sends it, at
+both ends alike. Dividing by `scored_ms`, the time between the two readings,
+keeps a few ms of lateness out of the rate. A reading takes the `tc` that is
+already open, under 1 ms and no new process, and changes nothing on the link.
+
+The runner requires:
 
 - traffic both ways, with at least half the encoded bytes sent in the media
   direction. Reverse traffic cannot make up the difference.
 - the cell's profile name, and its seed as the kernel reports it.
 - every step in order, less than one second late, with media flowing before
   and after it.
+- both `scored` readings, less than one second late too, with media in between.
 - media endpoints on `10.231.0.1` and `10.231.0.2`, and one `origin_ms`
   across both roles.
 
@@ -434,8 +448,8 @@ netem counts queue entries, and segmentation offload would let one entry carry a
 whole TCP or QUIC batch. `gso_max_segs 1` stops TCP batches at the sender, and a
 `tbf` parent on both veth ends splits `UDP_SEGMENT` batches, so no entry exceeds
 one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs also use the
-`tc netem seed` option, so the runner fails before capture unless the Linux
-kernel and iproute2 are both version 6.7 or newer.
+`tc netem seed` option, so the runner fails before capture on an iproute2
+older than 6.7. It shares the A/V runner's kernel floor of 6.13.
 
 ### Opus mode
 

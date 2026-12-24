@@ -53,8 +53,8 @@ const FIELDS = {
 const RULES = [
 	"Never quote VMAF or ViSQOL without the metrics in its `with` list. They score only what arrived.",
 	"Never quote VMAF without `link.bitrate_bps`. Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
-	"`link.bitrate_bps` averages the whole call. The unscored `warmup_s` is in it, so it understates a stack that ramps up slowly. Never rank stacks by VMAF per bit.",
-	"`encoded_bytes` and `layers` are each stack's own counts and do not all count the same things. Never compare stacks by them.",
+	"Never rank stacks by VMAF per bit. VMAF levels off as the bitrate rises, so that favors whoever sends least.",
+	"`encoded_bytes` and `layers` are each stack's own counts over the whole call, and do not all count the same things. Never compare stacks by them.",
 	"Never compare runs whose `epoch` or `schema_version` differ.",
 	"Report the spread across seeds, not just the median.",
 	"Null means nothing was measured. It is not zero.",
