@@ -44,6 +44,15 @@ class Ladder(unittest.TestCase):
         self.assertEqual(observed["active_renditions"], [dict(name="video/low", frames_sent=3, bytes_sent=9)])
 
 
+class Estimates(unittest.TestCase):
+    def test_reads_the_listeners_own_rates(self):
+        log = ("TRACE moq::inbound: inbound send estimate session=0 rate=None\n"
+               "TRACE moq::inbound: inbound send estimate session=0 rate=Some(Rate(700000))\n")
+        self.assertEqual(adapter.estimates(log), [700000])
+        with self.assertRaisesRegex(ValueError, "no send estimate"):
+            adapter.estimates(log.splitlines()[0])
+
+
 class Decoded(unittest.TestCase):
     def frames(self, *sizes):
         return [dict(index=index, width=width, height=height) for index, (width, height) in enumerate(sizes)]

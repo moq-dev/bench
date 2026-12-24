@@ -186,8 +186,8 @@ class Runner(unittest.TestCase):
 
     def test_matrix(self):
         cells = list(matrix())
-        self.assertEqual(len(set(cells)), 9 * 19 + 1)
-        self.assertEqual(len(ROWS), 9)
+        self.assertEqual(len(set(cells)), 11 * 19 + 1)
+        self.assertEqual(len(ROWS), 11)
         self.assertEqual(len(set(SEEDS)), 3)
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
@@ -288,7 +288,7 @@ class Runner(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=9, browser=9))
+        self.assertEqual(sources, dict(runner=13, browser=9))
 
     def test_reference_display(self):
         cell = Cell("webrtc-str0m-p2p", SENDER.group, SENDER.scenario, SENDER.mode)

@@ -106,25 +106,30 @@ async function run(browser) {
 	await page.addScriptTag({ url: "page.js", type: "module" });
 	await page.evaluate((options) => window.connect(options), { endpoint: config.endpoint, pin: config.pin });
 
-	let result;
+	let result, hop;
+	// Read before the other end may hang up.
+	const observe = () => {
+		hop = { local: local(config.endpoint), remote };
+	};
 	if (config.input_video) {
 		await page.exposeFunction("started", (origin_ms) => signal("origin.json", { origin_ms }));
-		await page.evaluate(() => window.publish());
+		await page.evaluate((ladder) => window.publish(ladder), config.ladder);
 		await signaled("recording");
 		await page.evaluate(() => window.play());
 		signal("sent");
 		// Whatever is still queued leaves while the receiver drains its playout.
 		await signaled("received");
 		result = await page.evaluate(() => window.published());
+		observe();
 	} else {
 		await page.evaluate(() => window.watch());
 		signal("recording");
 		const { origin_ms } = await signaled("origin.json");
 		await signaled("sent");
 		result = await page.evaluate((origin_ms) => window.watched(origin_ms), origin_ms);
+		observe();
 		signal("received");
 	}
-	const hop = { local: local(config.endpoint), remote };
 	writeFileSync(config.result, JSON.stringify({ ...result, hop, dials: [...dials.values()], chromium: browser.version() }));
 }
 

@@ -11,8 +11,10 @@ Open-source, reproducible end-to-end A/V media transport benchmark suite and pub
 | MoQ JS Direct | Chromium `@moq/publish` ↔ Rust `moq` server (asymmetric direct, zero relay hop) | Single adaptive encoder (outbound + inbound `--listen` allocator) |
 | MoQ JS Relay | Chromium `@moq/publish` → `moq-relay` → Chromium `@moq/watch` | Idiomatic ABR ladder |
 | Chrome WebRTC P2P | Chromium ↔ Chromium (`libwebrtc`) | Built-in GCC |
-| Pion WebRTC P2P | Go Pion ↔ Go Pion | Built-in Pion GCC interceptor |
-| `str0m` WebRTC P2P | Rust `str0m` ↔ Rust `str0m` | Built-in `str0m` BWE/GCC |
+| Pion WebRTC P2P | Go Pion ↔ Go Pion | Built-in Pion GCC interceptor, no playout buffer |
+| Pion + LiveKit audio | Go Pion ↔ Go Pion | The same, playing audio through LiveKit's `media-sdk` |
+| `str0m` WebRTC P2P | Rust `str0m` ↔ Rust `str0m` | Built-in `str0m` BWE/GCC, no playout buffer |
+| `str0m` + NetEq | Rust `str0m` ↔ Rust `str0m` | The same, playing audio through the `neteq` crate |
 | LiveKit SFU | Chromium ↔ LiveKit SFU ↔ Chromium | Idiomatic simulcast ladder |
 | mediasoup SFU | Chromium ↔ mediasoup SFU ↔ Chromium | Idiomatic simulcast ladder |
 

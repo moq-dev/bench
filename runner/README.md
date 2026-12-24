@@ -1,7 +1,7 @@
 # A/V runner
 
 Run from the repository root on a dedicated Linux benchmark host. The full
-command requires all nine executables listed in [the registry](matrix.py).
+command requires all eleven executables listed in [the registry](matrix.py).
 They ship in the adapter quests. The host must allow unprivileged user
 namespaces. The runner checks for iproute2 6.7 or newer, the first
 with a seeded `tc netem`, and for Linux 6.13 or newer, the first whose `tbf`
@@ -181,6 +181,7 @@ Opus. Below that, the stack's congestion control decides.
 | Pion, str0m | 4 Mbps | 4 Mbps | | 64 kbps | The shared demand |
 | MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | 99 kbps | `moq`, which codes the mono clip as stereo |
 | MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
+| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, 99 kbps from the server | The sending end: `@moq/publish` or `moq` |
 
 On a fast link, part of a row's picture and audio quality is therefore the
 bitrate its stack ships, not its transport. Read them beside the kernel's byte

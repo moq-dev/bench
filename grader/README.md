@@ -129,6 +129,8 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   contiguous playback, RMS of at least 32 and normalized PCM correlation
   of at least 0.5. The highest total correlation in non-overlapping playback
   order resolves repeats. Each match contributes latency and source coverage.
+  A player that makes up missing speech closely enough gets credit for it, in every row
+  ([measured for NetEq](../adapters/webrtc-str0m-p2p/README.md#made-up-audio)).
   Voice references may end in a partial 100 ms block. Its 10 ms intervals also
   search within 100 ms of the nearest known offsets and pass the same checks.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its

@@ -1,5 +1,6 @@
 """Exercise the runner boundary offline with a short, fragmented 720p stream."""
 
+import itertools
 import json
 import subprocess
 import tempfile
@@ -14,7 +15,7 @@ from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
 from runner.host import exclusive
-from runner.matrix import POLICY, Cell
+from runner.matrix import POLICY, ROWS, Cell
 from runner.transport import capture
 
 
@@ -29,13 +30,13 @@ class Pion(unittest.TestCase):
                             "testsrc2=size=1280x720:rate=30:duration=1", raw], check=True)
             source = root / "source"
             stamp(Video(raw), 10000 * np.sin(np.arange(48000) * 0.1), source)
-            for mode in ("sender", "receiver"):
-                with self.subTest(mode=mode):
-                    work = root / mode
+            for adapter, mode in itertools.product(("webrtc-pion-p2p", "webrtc-pion-mediasdk-p2p"), ("sender", "receiver")):
+                with self.subTest(adapter=adapter, mode=mode):
+                    work = root / f"{adapter}-{mode}"
                     work.mkdir()
-                    cell = Cell("webrtc-pion-p2p", "bufferbloat", "clean", mode)
+                    cell = Cell(adapter, "bufferbloat", "clean", mode)
                     pins = capture(cell, 1, source, work)
-                    self.assertIn("pion", pins)
+                    self.assertEqual(pins.keys(), set(ROWS[adapter].components))
                     video = Video(work / "video.y4m")
                     audio = read_wav(work / "audio.wav")
                     shown, clock = clocks(work / "timestamps.json", len(video), len(audio))
