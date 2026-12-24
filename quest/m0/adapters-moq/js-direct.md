@@ -29,7 +29,7 @@ every browser row instead of waiting for Chrome 159, which shipped with
 Implementation steps:
 
 - Reuse the shared Chromium `@moq/publish`/`@moq/watch` capture harness from
-  `js-relay.md` and the shipped `moq` CLI conventions from `native.md` (zero
+  `js-relay.md` and the shipped `moq` CLI conventions from `adapters/moq-native` (zero
   custom bench-only MoQ code or rate controllers).
 - Implement the runner's two-role Linux two-netns `veth` + `tc netem` contract
   (`--role impaired|peer`, `--local-ip`, `--peer-ip`, `--control-dir`,
