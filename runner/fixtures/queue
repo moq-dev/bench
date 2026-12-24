@@ -65,7 +65,7 @@ def profiles(path):
     """Install every epoch profile and read back what the kernel holds."""
     result = {}
     for cell in matrix():
-        if cell.adapter != "webrtc-chrome-p2p" or cell.scenario == "clean":
+        if cell.adapter != "webrtc-livekit-sfu" or cell.scenario == "clean":
             continue
         profile = tomllib.loads(cell.profile(3))
         path.impair(profile[cell.direction], 3)
@@ -88,7 +88,7 @@ def rate_step(path, batch):
     queues, = LINK.batch()
     held = queues[-1]["qlen"]
     got = path.receive()
-    return dict(held=held, order=[index for index, _ in got], last_s=got[-1][1] - changed)
+    return dict(held=held, options=queues[-1]["options"], order=[index for index, _ in got], last_s=got[-1][1] - changed)
 
 
 def losses(path, seed, segments=1):

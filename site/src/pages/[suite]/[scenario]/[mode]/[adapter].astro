@@ -10,7 +10,7 @@ import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
 import { format } from "@/lib/readout";
-import { copies, facts, MODES, media, rows, TABLES } from "@/lib/views";
+import { copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest().cells).map((path) => {
@@ -45,7 +45,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 			<a href={suite === Object.keys(run.suites)[0] ? "/" : `/${suite}/`}>{run.suites[at.suite].label}</a><a href={`/${suite}/${name}/`}>{scenario.label}</a>
 		</p>
 		<h1>{adapter.label}</h1>
-		<p>{scenario.about}{modes.length > 1 && ` ${MODES[at.mode].about}`}</p>
+		<p>{scenario.about}{modes.length > 1 ? ` ${MODES[at.mode].about}` : limited(media(scenario)) && ` This stack runs once. ${ONCE}`}</p>
 		<ul class="facts">{facts(media(scenario)).map((fact) => <li>{fact}</li>)}</ul>
 	</div>
 

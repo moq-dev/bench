@@ -40,7 +40,7 @@ const ENDPOINTS = [
 
 const FIELDS = {
 	'cells["<adapter>/<suite>/<scenario>/<mode>"]':
-		"`mode` is `sender` when the impaired client sends, `receiver` when it receives.",
+		"`mode` is `sender` when the impaired client sends, `receiver` when it receives. A direct stack with the same program at both ends has only `sender`, because swapping its ends would repeat the test.",
 	"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
 	'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
 	'cells[…].seeds["<seed>"]': "`metrics`, plus the observed encoder, decoder, route, byte counts and layers.",
@@ -53,6 +53,7 @@ const FIELDS = {
 const RULES = [
 	"Never quote VMAF or ViSQOL without the metrics in its `with` list. They score only what arrived.",
 	"Never quote VMAF without `link.bitrate_bps`. Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
+	"Never rank stacks by VMAF per bit. VMAF levels off as the bitrate rises, so that favors whoever sends least.",
 	"`encoded_bytes` and `layers` are each stack's own counts over the whole call, and do not all count the same things. Never compare stacks by them.",
 	"Never compare runs whose `epoch` or `schema_version` differ.",
 	"Report the spread across seeds, not just the median.",

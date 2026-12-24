@@ -6,10 +6,8 @@
   "scenarios": {
     "bufferbloat/clean": {"label": "Clean", "about": "No impairment. The control for every other scenario."},
     "bufferbloat/cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns."},
-    "bufferbloat/cellular-bursty": {"label": "Cellular bursty", "about": "Capacity halves, and packets leave in scheduler grants."},
     "bufferbloat/cellular-deep": {"label": "Cellular deep", "about": "A slow link with a two second queue."},
     "bufferbloat/av-bloat": {"label": "A/V bloat", "about": "Capacity collapses behind a one second queue."},
-    "bufferbloat/av-staircase": {"label": "A/V staircase", "about": "Capacity walks down in stairs and back up."},
     "livetok-parity/3g": {"label": "3G", "about": "A slow, laggy link with light loss."},
     "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, one packet in twenty lost."},
     "livetok-parity/low-bw": {"label": "Low bandwidth", "about": "A tight cap and a short queue."},
