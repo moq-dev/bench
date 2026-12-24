@@ -81,7 +81,7 @@ window.publish = async () => {
 		new Publish.Audio.Encoder("audio", {
 			...options,
 			capture: new Publish.Audio.Capture({ source: sound }),
-			config: { codec: { mime: "opus", bitrate: 64000 } },
+			config: { codec: "opus" },
 		}),
 	);
 	for (const layer of layers) failed(layer.out.error);
