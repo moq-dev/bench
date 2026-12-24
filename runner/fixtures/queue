@@ -101,6 +101,18 @@ def losses(path, seed, segments=1):
     return sorted(set(range(400)) - {index for index, _ in path.receive()})
 
 
+def accounting(path):
+    """Read the outermost bytes and backlog while one batched send is queued, and once it left."""
+    path.impair({"delay": "20ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "500ms"}})
+    path.near.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, 1000)
+    path.near.send(bytes(40_000))
+    path.near.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, 0)
+    (held, *_), = LINK.batch()
+    path.receive()
+    (left, *_), = LINK.batch()
+    return [[queue["bytes"], queue["backlog"]] for queue in (held, left)]
+
+
 def main():
     netns.check_support()
     netns.setup("peer", LINK.interface, "veth-b")
@@ -121,6 +133,7 @@ def main():
     result["jitter"] = [index for index, _ in path.receive()]
     result["losses"] = [losses(path, 1), losses(path, 1), losses(path, 2)]
     result["gso"] = losses(path, 1, segments=10)
+    result["accounting"] = accounting(path)
     # The peer only listened, so anything it sent came from the kernel.
     result["unsolicited"] = netns.Link("veth-b", "peer").counters()["link"]["stats64"]["tx"]["bytes"]
     json.dump(result, sys.stdout)

@@ -549,6 +549,11 @@ class Netns(unittest.TestCase):
         self.assertEqual(first, again)
         self.assertNotEqual(first, other)
         self.assertEqual(actual["gso"], first)
+        # Bytes that left plus bytes still queued are what entered, however the sender batched them.
+        held, left = actual["accounting"]
+        self.assertGreater(held[1], 30 * 1042)
+        self.assertEqual(left, [40 * 1042, 0])
+        self.assertEqual(sum(held), sum(left))
 
 
 if __name__ == "__main__":

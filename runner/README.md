@@ -3,8 +3,9 @@
 Run from the repository root on a dedicated Linux benchmark host. The full
 command requires all nine executables listed in [the registry](matrix.py).
 They ship in the adapter quests. The host must allow unprivileged user
-namespaces. The runner checks that its kernel and iproute2 are both 6.7 or
-newer, the first with a seeded `tc netem`.
+namespaces. The runner checks for iproute2 6.7 or newer, the first
+with a seeded `tc netem`, and for Linux 6.13 or newer, the first whose `tbf`
+counts a batched UDP send in its backlog.
 
 ```sh
 quest gate nix develop --command python3 -m runner runs/1/new-run
@@ -438,8 +439,8 @@ netem counts queue entries, and segmentation offload would let one entry carry a
 whole TCP or QUIC batch. `gso_max_segs 1` stops TCP batches at the sender, and a
 `tbf` parent on both veth ends splits `UDP_SEGMENT` batches, so no entry exceeds
 one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs also use the
-`tc netem seed` option, so the runner fails before capture unless the Linux
-kernel and iproute2 are both version 6.7 or newer.
+`tc netem seed` option, so the runner fails before capture on an iproute2
+older than 6.7. It shares the A/V runner's kernel floor of 6.13.
 
 ### Opus mode
 
