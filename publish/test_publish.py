@@ -378,9 +378,9 @@ class Video(Cases, unittest.TestCase):
 class Voice(Cases, unittest.TestCase):
     suite, made_up = voice, synthetic_voice
     modules = ((voice_bundle, "voice_matrix"), (voice, "matrix"), (synthetic_voice, "matrix"))
-    # One of each transport on Clean, then on one of them a dropout each way, a new address and echo.
+    # One of each transport on Clean, then on one of them a dropout each way, a cold connect, a new address and echo.
     cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "webrtc-chrome-default")
-             or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "nat-rebind", "tts-blackout-500")]
+             or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
     def test_catalog_covers_the_matrix(self):
@@ -437,6 +437,17 @@ class Voice(Cases, unittest.TestCase):
             "unlabelled score": ("no label for uplink.new", edit(cell / "report.json", lambda value: value["uplink"].update(new=1))),
             "edited index": ("does not match", lambda root: self.rewrite(root / "index.json", lambda value: value["cells"][str(self.impaired.path)]["uplink.wer"].update(median=0))),
         }
+
+    def test_setup_ends_with_the_first_sound_to_arrive(self):
+        rows = lambda *late: [dict(sample_10ms=at, latency_ms=value) for at, value in enumerate(late)]
+        # Queued speech arrives in a burst, and dropped speech never does. Both got through 640 ms in.
+        self.assertEqual(voice.first_heard(rows(640, 630, 625)), 640)
+        self.assertEqual(voice.first_heard(rows(None, None, 620, 610.5)), 640)
+        self.assertEqual(voice.first_heard(rows(None, 640, 620)), 640)
+        self.assertIsNone(voice.first_heard(rows(None, None)))
+        cold = next(cell for cell in self.cells if cell.profile == "cold-connect-200")
+        metrics = voice.capture(self.good, cold, 1)[1]["metrics"]
+        self.assertAlmostEqual(metrics["uplink.first_heard_ms"], 680)
 
     def test_errors_match_a_known_alignment(self):
         said = "it went into service august fifteenth".split()

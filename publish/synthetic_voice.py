@@ -108,8 +108,10 @@ def backend(cell: VoiceCell, seed: int) -> dict:
 
 @cache
 def gap(profile: str) -> tuple[float, float]:
-    """When the caller's line is down, in seconds. Never, for a scenario that drops nothing of theirs."""
+    """When the caller can't get through, in seconds. Never, for a scenario that drops nothing of theirs."""
     policy = scenario_policy(profile)
+    if policy["kind"] == "cold-connect":
+        return 0, 3 * policy["rtt_ms"] / 1000
     if policy["direction"] != "up" or "blackout_ms" not in policy:
         return SECONDS, SECONDS
     return policy["start_ms"] / 1000, (policy["start_ms"] + policy["blackout_ms"]) / 1000
@@ -120,9 +122,10 @@ def timeline(profile: str) -> bytes:
     """Make up one story per scenario: the first half of a dropout is lost, and the rest comes late and catches up."""
     start, end = gap(profile)
     rows = []
-    for tick in range(100 * SECONDS):
+    # An echo timeline goes on while the reply does.
+    for tick in range(100 * (SECONDS + (scenario_policy(profile)["kind"] == "aec"))):
         at = tick / 100
-        lost = start <= at < (start + end) / 2
+        lost = start <= at < (start + end) / 2 or at >= SECONDS
         behind = max(0, end - at if at < end else 0, (end - start) / 2 - max(0, at - end) / 4) if at >= start else 0
         rows.append(json.dumps(dict(schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, sample_10ms=tick,
                                     latency_ms=None if lost else 80 + 1000 * behind, matched=not lost)))

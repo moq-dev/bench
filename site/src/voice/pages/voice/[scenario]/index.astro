@@ -49,7 +49,7 @@ const PRICE = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pc
 					<h2 id="heard">What each agent heard</h2>
 					<div class="bar"><Channels /><SeedPicker seeds={run.seeds} /></div>
 				</div>
-				<p>Hatched words never made it, and boxed ones were heard instead. Underlined words carry the facts.</p>
+				<p>Hatched words never made it, and boxed ones were heard instead. Underlined words carry the facts. A clip can leave out the waits, so go by the numbers for how late it was.</p>
 				<ul class="heard">
 					{stacks.map(({ adapter, found }) => (
 						<li>

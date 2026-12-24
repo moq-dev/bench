@@ -212,7 +212,8 @@ const ticks = (...delays: (number | null)[]) =>
 		.join("\n");
 
 test("the delay chart keeps what was lost apart from what was late", () => {
-	const found = parse(ticks(80, 90, null, null, 1500, null));
+	// The seventh row is past the sentence, as when an echo test's reply runs on.
+	const found = parse(ticks(80, 90, null, null, 1500, null, null), 0.06);
 	expect(found.map(({ delay }) => delay)).toEqual([80, 90, null, null, 1500, null]);
 	const near = (list: { from: number; to: number }[]) => list.map(({ from, to }) => [from.toFixed(2), to.toFixed(2)]);
 	expect(near(spans(found, true))).toEqual([
@@ -227,12 +228,13 @@ test("the delay chart keeps what was lost apart from what was late", () => {
 		{ at: 0, arrived: 2 / 3, low: 80, high: 90 },
 		{ at: 0.03, arrived: 1 / 3, low: 1500, high: 1500 },
 	]);
-	expect(parts(parse(ticks(null)), 0.03)).toEqual([{ at: 0, arrived: 0, low: null, high: null }]);
+	expect(parts(parse(ticks(null), 0.01), 0.03)).toEqual([{ at: 0, arrived: 0, low: null, high: null }]);
 });
 
 test("the delay chart refuses rows it does not know", () => {
-	expect(() => parse(ticks(80).replace("sample_10ms", "sample_20ms"))).toThrow("unknown shape");
-	expect(() => parse(`${ticks(80)}\n${ticks(80)}`)).toThrow("row 1 has an unknown shape");
-	expect(() => parse(ticks(80).replace("80", '"80"'))).toThrow("unknown shape");
+	expect(() => parse(ticks(80).replace("sample_10ms", "sample_20ms"), 0.01)).toThrow("unknown shape");
+	expect(() => parse(`${ticks(80)}\n${ticks(80)}`, 0.02)).toThrow("row 1 has an unknown shape");
+	expect(() => parse(ticks(80).replace("80", '"80"'), 0.01)).toThrow("unknown shape");
+	expect(() => parse(ticks(80), 0.02)).toThrow("stops after 1 of 2 rows");
 	expect(between(850, 1230, run.metrics[LATE])).toBe("850\u00a0ms to 1.23\u00a0s");
 });

@@ -8,9 +8,9 @@ export interface Tick {
 	delay: number | null;
 }
 
-/** Parse the file, refusing rows that do not have the fields this chart draws. */
-export function parse(text: string): Tick[] {
-	return text
+/** Parse the caller's sentence, refusing rows without the fields this chart draws. A test of echo logs on past its end. */
+export function parse(text: string, seconds: number): Tick[] {
+	const rows = text
 		.trim()
 		.split("\n")
 		.filter(Boolean)
@@ -20,6 +20,9 @@ export function parse(text: string): Tick[] {
 				throw new Error(`timeline row ${i} has an unknown shape`);
 			return { at: i * TICK_S, delay: row.latency_ms };
 		});
+	const length = Math.round(seconds / TICK_S);
+	if (rows.length < length) throw new Error(`the timeline stops after ${rows.length} of ${length} rows`);
+	return rows.slice(0, length);
 }
 
 /** Join neighbors that did or did not arrive. */

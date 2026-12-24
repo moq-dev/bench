@@ -4,6 +4,8 @@ import { drawing, fill, ms, nice, node, say } from "@/scripts/svg";
 import { parse, parts, spans, type Tick } from "@/voice/lib/delay";
 
 interface Config {
+	/** How long the caller's sentence lasts. */
+	seconds: number;
 	/** What the test does to the caller's line, and when. */
 	bands: { from: number; to: number | null; label: string }[];
 }
@@ -85,8 +87,11 @@ export function delay(root: HTMLElement) {
 	let view: ReturnType<typeof draw> | undefined;
 	let index = 0;
 	let wanted = "";
+	// Only the caller's side of a clip keeps the chart's time. The other side can leave out waits.
 	const player = () =>
-		[...document.querySelectorAll<HTMLAudioElement>("audio")].find((audio) => audio.offsetParent !== null);
+		document.querySelector("input[name=side][value=heard]:checked")
+			? undefined
+			: [...document.querySelectorAll("audio")].find((audio) => audio.offsetParent !== null);
 
 	function point(to: number, tipped: boolean) {
 		if (!view || !ticks.length || !chart || !tip) return;
@@ -128,7 +133,7 @@ export function delay(root: HTMLElement) {
 				cache.get(seed) ??
 				fetch(link.href).then(async (response) => {
 					if (!response.ok) throw new Error(`HTTP ${response.status}`);
-					return parse(await response.text());
+					return parse(await response.text(), config.seconds);
 				});
 			cache.set(seed, found);
 			const loaded = await found;

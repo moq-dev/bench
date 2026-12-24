@@ -32,9 +32,17 @@ def keys(kind: str) -> list[str]:
             if kind in metric.get("kinds", [kind]) and kind not in metric.get("not", [])]
 
 
-def scores(report: dict, kind: str) -> dict:
+def first_heard(rows: list[dict]) -> float | None:
+    """Return when any of the caller's sound first reached the agent, in ms after the caller started to talk.
+
+    A cold caller talks and dials at once, so this is the setup time, measured the same way for every stack.
+    """
+    return min((10 * row["sample_10ms"] + row["latency_ms"] for row in rows if row["latency_ms"] is not None), default=None)
+
+
+def scores(report: dict, kind: str, rows: list[dict]) -> dict:
     """Read every metric of this kind of scenario, and refuse a score that no label explains."""
-    found = {}
+    found = {"uplink.first_heard_ms": first_heard(rows)} if kind == "cold-connect" else {}
     for section in ("uplink", "downlink", "aec"):
         for name, value in report.get(section, {}).items():
             nested = value if isinstance(value, dict) else {None: value}
@@ -120,7 +128,8 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         validate(report)
         if report["schema_version"] != SCHEMA_VERSION or report["scenario"] != cell.profile:
             raise ValueError("report.json has another schema_version or scenario")
-        values = scores(report, kind)
+        rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
+        values = scores(report, kind, rows)
         if kind == "clean":
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])
@@ -128,7 +137,6 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         if (transcript["text_normalizer_version"] != TEXT_NORMALIZER_VERSION or transcript["hypothesis"] != report["uplink"]["hypothesis"]
                 or abs(len(wrong) / len(caller["words"]) - values["uplink.wer"]) > 1e-9):
             raise ValueError("report.json's word error rate does not match transcript.json")
-        lines = (path / "voice-timeline.jsonl").read_text().count("\n")
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError(f"{cell.path}/{seed}: {error}") from error
     raw = manifest.raw
@@ -138,7 +146,7 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         encoder=raw["encoder_backend"], decoder=raw["decoder_backend"], budget_ms=manifest.max_latency_ms,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
-        caller=caller, seconds=None if kind in ("aec", "barge-in") else lines / 100,
+        caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
         reply_seconds=len(raw["agent"]["tts_handoff_ms"]) * TTS_CHUNK_MS / 1000, synthetic="synthetic" in raw)
 
 

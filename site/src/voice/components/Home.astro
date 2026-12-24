@@ -15,6 +15,8 @@ const numbers = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", 
 const { words } = run.caller;
 /** The hardest test of a group, which starts out selected. */
 const hardest: Record<string, string> = { dropout: "blackout-1500-mid" };
+/** What only this group measures. */
+const beside: Record<string, string[]> = { connect: ["uplink.first_heard_ms"], rebind: ["uplink.rebind_words_lost"] };
 const start = (group: string, names: string[]) => (names.includes(hardest[group]) ? hardest[group] : names.at(-1));
 ---
 
@@ -41,7 +43,7 @@ const start = (group: string, names: string[]) => (names.includes(hardest[group]
 			{!group.scenarios.some((name) => Object.keys(run.adapters).some((adapter) => run.cells[cell(adapter, name)]?.status === "ok")) ? (
 				<p class="gap none"><b>{GAPS.missing}</b></p>
 			) : ["dropout", "connect", "rebind", "cellular", "control"].includes(id) ? (
-				<Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} start={start(id, group.scenarios)} also={["uplink.speech_coverage_pct", ...(id === "rebind" ? ["uplink.rebind_words_lost"] : [])]} />
+				<Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} start={start(id, group.scenarios)} also={["uplink.speech_coverage_pct", ...(beside[id] ?? [])]} />
 			) : id === "budget" ? (
 				<Pareto run={run} id="t-budget" scenarios={group.scenarios} start={1500} />
 			) : id === "reply" ? (

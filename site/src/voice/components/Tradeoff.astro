@@ -370,8 +370,15 @@ const panels = scenarios.map((name) => ({
 			top: 0.3rem;
 		}
 
-		.trade td.lost span + span {
-			display: none;
+		/* Two figures need a line of their own. */
+		.trade.wide tr[data-tip] .who {
+			padding-bottom: 1.2rem;
+		}
+
+		.trade.wide td.lost small {
+			right: auto;
+			left: 0.7rem;
+			top: 1.7rem;
 		}
 
 		.trade td.gap {
