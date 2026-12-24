@@ -92,7 +92,7 @@ class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 12)):
+        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 14)):
             cells = list(suite.matrix())
             with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)

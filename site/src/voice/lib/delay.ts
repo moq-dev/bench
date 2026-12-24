@@ -1,14 +1,23 @@
-// Reads one seed's voice-timeline.jsonl. Times are in seconds from the start of the caller's sentence.
+// Reads one seed's voice-timeline.jsonl or reply-timeline.jsonl. Times are in seconds from the start of the turn.
 
 const TICK_S = 0.01;
+/** How much of the reply each hand-off in adapter.json carries. */
+const CHUNK_S = 0.02;
 
-/** 10 ms of the caller's sentence, and how late it arrived in milliseconds, or null if it never did. */
+/** A stretch of a turn that the test did something to. Without an end, it lasts as long as the turn. */
+export interface Band {
+	from: number;
+	to: number | null;
+	label: string;
+}
+
+/** 10 ms of a turn, and how late it arrived in milliseconds, or null if it never did. */
 export interface Tick {
 	at: number;
 	delay: number | null;
 }
 
-/** Parse the caller's sentence, refusing rows without the fields this chart draws. A test of echo logs on past its end. */
+/** Parse a turn, refusing rows without the fields this chart draws. A test of echo logs on past its end. */
 export function parse(text: string, seconds: number | null): Tick[] {
 	const rows = text
 		.trim()
@@ -26,6 +35,23 @@ export function parse(text: string, seconds: number | null): Tick[] {
 	return rows.slice(0, length);
 }
 
+/**
+ * Move bands from the clock to the reply's own time, using when the agent handed over each chunk.
+ * Most agents make the reply faster than it plays, so half a second of outage can hit seconds of speech.
+ */
+export function made(bands: Band[], handoffs: number[], ticks: Tick[]): Band[] {
+	if (handoffs.length !== Math.ceil((ticks.length * TICK_S) / CHUNK_S - 1e-9))
+		throw new Error(`${handoffs.length} hand-offs do not match ${ticks.length} timeline rows`);
+	const chunk = (at: number) => {
+		const found = handoffs.findIndex((handoff) => handoff - handoffs[0] >= 1000 * at);
+		return found < 0 ? null : found * CHUNK_S;
+	};
+	return bands.flatMap(({ from, to, label }) => {
+		const start = chunk(from);
+		return start === null ? [] : [{ from: start, to: to === null ? null : chunk(to), label }];
+	});
+}
+
 /** Join neighbors that did or did not arrive. */
 export function spans(ticks: Tick[], lost: boolean): { from: number; to: number }[] {
 	const found: { from: number; to: number }[] = [];
@@ -38,7 +64,7 @@ export function spans(ticks: Tick[], lost: boolean): { from: number; to: number 
 	return found;
 }
 
-/** Sum up each stretch of the sentence for a table. */
+/** Sum up each stretch of the turn for a table. */
 export function parts(ticks: Tick[], every = 0.5) {
 	const found: { at: number; arrived: number; low: number | null; high: number | null }[] = [];
 	const size = Math.round(every / TICK_S);

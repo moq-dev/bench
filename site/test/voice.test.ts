@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
-import { parse, parts, spans } from "@/voice/lib/delay";
+import { type Band, made, parse, parts, spans } from "@/voice/lib/delay";
 import { canceller, groupOf, notes, page, shown, TABLES } from "@/voice/lib/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
@@ -165,6 +165,26 @@ test("a page's transcript is the one the grader scored", () => {
 	}
 });
 
+test("both turns can be heard, and the chart follows the one the test drops", () => {
+	const seen = new Set<string>();
+	for (const { href, adapter, scenario } of measured) {
+		const { direction } = run.scenarios[scenario];
+		seen.add(direction);
+		const clips = direction === "down" ? ["reply.wav", "conversation.wav"] : ["conversation.wav", "reply.wav"];
+		const log = direction === "down" ? "reply-timeline.jsonl" : "voice-timeline.jsonl";
+		const source = at(href);
+		const players = [...source.matchAll(/<audio [^>]*>/g)].map(([tag]) => tag);
+		const file = (tag: string) => tag.match(/src="[^"]*\/([^"/]+)"/)?.[1];
+		expect([href, players.map(file)]).toEqual([href, clips.flatMap((clip) => run.seeds.map(() => clip))]);
+		expect(players.filter((tag) => tag.includes("data-chart")).map(file)).toEqual(run.seeds.map(() => clips[0]));
+		const charted = [...source.matchAll(/<a [^>]*data-timeline="\d+"[^>]*>([^<]*)</g)].map(([, name]) => name);
+		expect([href, charted]).toEqual([href, run.seeds.map(() => log)]);
+		for (const seed of run.seeds)
+			expect(at(page(scenario))).toContain(`${adapter}/${scenario}/sender/${seed}/${clips[0]}"`);
+	}
+	expect([...seen].sort()).toEqual(["down", "up"]);
+});
+
 test("what is not equal is said beside the numbers it touches", () => {
 	const all = at("/voice/data/");
 	const plain = (text: string) => text.replace(/[^\w ]/g, "");
@@ -234,6 +254,19 @@ test("the delay chart keeps what was lost apart from what was late", () => {
 		{ at: 0.03, arrived: 1 / 3, low: 1500, high: 1500 },
 	]);
 	expect(parts(parse(ticks(null), 0.01), 0.03)).toEqual([{ at: 0, arrived: 0, low: null, high: null }]);
+});
+
+test("a reply's outage marks the speech made during it, not the same seconds of the clip", () => {
+	const reply = parse(ticks(...Array(799).fill(80)), 7.99); // 400 chunks of 20 ms, the last one half full.
+	const made20 = (speed: number) => Array.from({ length: 400 }, (_, i) => 7000 + (20 * i) / speed);
+	const down = [{ from: 0.5, to: 1, label: "down" }];
+	const near = (bands: Band[]) => bands.map(({ from, to }) => [from.toFixed(2), to?.toFixed(2)]);
+	expect(near(made(down, made20(1), reply))).toEqual([["0.50", "1.00"]]);
+	expect(near(made(down, made20(5), reply))).toEqual([["2.50", "5.00"]]);
+	// The agent finished before the line came back, or before it dropped.
+	expect(near(made(down, made20(10), reply))).toEqual([["5.00", undefined]]);
+	expect(made(down, made20(20), reply)).toEqual([]);
+	expect(() => made(down, made20(1).slice(1), reply)).toThrow("399 hand-offs do not match 799 timeline rows");
 });
 
 test("the delay chart refuses rows it does not know", () => {

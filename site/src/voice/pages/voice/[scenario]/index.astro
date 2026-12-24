@@ -23,10 +23,14 @@ const stacks = rows(run).flatMap((each) => each.adapters).flatMap((adapter) => {
 	const found = run.cells[cell(adapter.id, name)];
 	return found ? [{ adapter, found }] : [];
 });
-const PRICE = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
+const down = scenario.direction === "down";
+const clip = down ? "reply.wav" : "conversation.wav";
+const PRICE = down
+	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
+	: ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 ---
 
-<Page run={run} tab="results" title={`${scenario.label} · Voice AI · bench.moq.dev`} description={`${scenario.about} What each agent heard, and how late.`}>
+<Page run={run} tab="results" title={`${scenario.label} · Voice AI · bench.moq.dev`} description={`${scenario.about} What each ${down ? "caller" : "agent"} heard, and how late.`}>
 	<div class="lede">
 		<p class="crumbs"><a href={`/voice/#${group}`}>{run.groups[group].label}</a></p>
 		<h1>{scenario.label}</h1>
@@ -37,38 +41,36 @@ const PRICE = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pc
 		</ul>
 	</div>
 
-	{scenario.direction === "up" && (
-		<Fragment>
-			<section aria-labelledby="price">
-				<h2 id="price">Late, or lost</h2>
-				<Tradeoff run={run} id="t" scenarios={[name]} more={false} />
-			</section>
-
-			<section aria-labelledby="heard">
-				<div class="bar">
-					<h2 id="heard">What each agent heard</h2>
-					<div class="bar"><Channels /><SeedPicker seeds={run.seeds} /></div>
-				</div>
-				<p>Hatched words never made it, and boxed ones were heard instead. Underlined words carry the facts. A clip can leave out the waits, so go by the numbers for how late it was.</p>
-				<ul class="heard">
-					{stacks.map(({ adapter, found }) => (
-						<li>
-							<h3><a href={page(name, adapter.id)}>{adapter.label}</a></h3>
-							{found.status === "ok" ? (
-								run.seeds.map((seed, i) => (
-									<div class={`s take s-${seed}`}>
-										<p>{PRICE.map((key) => readout(run, found, key)).map((value) => beside(value, value.seeds[i])).join(", ")}</p>
-										<Words run={run} errors={found.seeds[seed].errors} />
-										<button type="button" aria-pressed="false" data-clip={`${run.base}${cell(adapter.id, name)}/${seed}/conversation.wav`} aria-label={`Play ${adapter.label}, seed ${seed}`}>Play</button>
-									</div>
-								))
-							) : <p class="gap"><b>{GAPS[found.status]}</b> <span>{found.reason}</span></p>}
-						</li>
-					))}
-				</ul>
-			</section>
-		</Fragment>
+	{!down && (
+		<section aria-labelledby="price">
+			<h2 id="price">Late, or lost</h2>
+			<Tradeoff run={run} id="t" scenarios={[name]} more={false} />
+		</section>
 	)}
+
+	<section aria-labelledby="heard">
+		<div class="bar">
+			<h2 id="heard">{down ? "What each caller heard" : "What each agent heard"}</h2>
+			<div class="bar"><Channels /><SeedPicker seeds={run.seeds} /></div>
+		</div>
+		{down ? <p>Late speech plays late.</p> : <p>Hatched words never made it, and boxed ones were heard instead. Underlined words carry the facts. Late speech plays late.</p>}
+		<ul class="heard">
+			{stacks.map(({ adapter, found }) => (
+				<li>
+					<h3><a href={page(name, adapter.id)}>{adapter.label}</a></h3>
+					{found.status === "ok" ? (
+						run.seeds.map((seed, i) => (
+							<div class={`s take s-${seed}`}>
+								<p>{PRICE.map((key) => readout(run, found, key)).map((value) => beside(value, value.seeds[i])).join(", ")}</p>
+								{!down && <Words run={run} errors={found.seeds[seed].errors} />}
+								<button type="button" aria-pressed="false" data-clip={`${run.base}${cell(adapter.id, name)}/${seed}/${clip}`} aria-label={`Play ${adapter.label}, seed ${seed}`}>Play</button>
+							</div>
+						))
+					) : <p class="gap"><b>{GAPS[found.status]}</b> <span>{found.reason}</span></p>}
+				</li>
+			))}
+		</ul>
+	</section>
 
 	<section aria-labelledby="numbers">
 		<h2 id="numbers">Every number</h2>
