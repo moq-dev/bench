@@ -22,9 +22,10 @@ type arrival struct {
 	at time.Time
 }
 
-// speaker is a 48 kHz device fed by a queue that never holds more than the
-// scenario's latency budget. An empty queue plays the next packet on arrival,
-// so the capture clock records the gap instead of hiding it.
+// speaker logs when each frame is handed to a 48 kHz output, from a queue that
+// never holds more than the scenario's latency budget. An empty queue hands the
+// next packet over on arrival, so the capture clock records the gap instead of
+// hiding it. The runner adds the output device's delay.
 type speaker struct {
 	limit   time.Duration
 	queue   []arrival
@@ -54,7 +55,7 @@ func (s *speaker) push(p *rtp.Packet, now time.Time) {
 	}
 }
 
-// pop returns the next due packet and the instant its first sample plays.
+// pop returns the next due packet and the instant its first sample is handed over.
 func (s *speaker) pop(now time.Time) (*rtp.Packet, time.Time) {
 	if len(s.queue) == 0 || now.Before(s.end) {
 		return nil, time.Time{}

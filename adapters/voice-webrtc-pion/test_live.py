@@ -15,6 +15,8 @@ class Pion(Live):
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["sdp_features"], {"red": False, "inband_fec": False, "dred": False, "audio_nack": False})
         self.assertEqual(manifest["ice_restarts"], 0)
+        # The runner adds the caller's speaker.
+        self.assertNotIn("presentation", manifest)
         self.assert_cold(cells["cold-connect-200"], 200)
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["ice_restarts"], 1)

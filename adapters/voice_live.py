@@ -53,7 +53,7 @@ def keep_capture(source, work, destination):
     for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
         (destination / name).write_bytes(b"test-only")
     # The runner moves its own evidence in after grading.
-    for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl", "wire_bytes_series.jsonl", "impairment.report.json"):
+    for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
         (destination / name).unlink()
 
 

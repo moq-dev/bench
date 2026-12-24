@@ -120,6 +120,8 @@ async function openPage(speech, capture, env = NO_SOUND_CARD) {
 		],
 	});
 	const page = await browser.newPage();
+	// With this permission Chromium reports outputLatency to 3 ms instead of 8. Only a caller has a speaker.
+	if (config.role === 'caller') await page.context().grantPermissions(['microphone']);
 	page.on('console', (message) => console.error(message.text().replace(/access_token=[^&\s]+/g, 'redacted')));
 	const failed = new Promise((_, reject) => page.on('pageerror', reject));
 	failed.catch(() => {});
@@ -206,10 +208,9 @@ async function agent() {
 	const replied = (async () => {
 		await joined;
 		await listening.promise;
-		const { origin, sent } = await page.call('speak');
+		const { sent } = await page.call('speak');
 		emit('first_audio', page.toHost(sent));
-		const handoffs = (await page.call('spoken')).map(page.toHost);
-		return { began: page.toHost(origin), handoffs };
+		return (await page.call('spoken')).map(page.toHost);
 	})();
 	const finished = Promise.withResolvers();
 	const routes = {
@@ -218,13 +219,13 @@ async function agent() {
 		'/route': () => peerHistory(server.logs).at(-1).split(':')[0],
 		'/reply': () => listening.resolve(),
 		'/drain': async () => {
-			const { began } = await replied;
+			const [began] = await replied;
 			await sleep(QUEUE_TAIL_MS + config.max_latency_ms);
 			return began;
 		},
 		'/finish': async (origin) => {
 			const audio = (await page.call('record', page.toPage(origin))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
-			const { handoffs } = await replied;
+			const handoffs = await replied;
 			// Reply latency counts from the first synthesized chunk.
 			config.metadata.burst_origin_ms = handoffs[0];
 			await report(page, 'timestamps', { origin_ms: origin, audio }, {
@@ -292,7 +293,7 @@ async function caller() {
 	const env = device ? { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.BENCH_PULSE_LIB } : undefined;
 	const page = await openPage(config.uplink, config.output_dir + '/downlink.wav', env);
 	const url = `ws://${HOST}:${signal.address().port}`;
-	const options = { url, token: await post('/token'), device: Boolean(device) };
+	const options = { url, token: await post('/token'), device: Boolean(device), speaker: !device };
 	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
 	let connect_ms;
@@ -331,7 +332,12 @@ async function caller() {
 		audio = (await page.call('record', page.toPage(began))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
 	}
 	// The agent takes the SFU down once it finishes, so observe the session first.
-	await report(page, 'downlink_timestamps', { origin_ms: began, audio }, { connect_ms, versions: { chromium: page.version } });
+	await report(page, 'downlink_timestamps', { origin_ms: began, audio }, {
+		connect_ms,
+		// The room's tap hears its own device, so nothing was added.
+		...(device && { presentation: { device: 'room' } }),
+		versions: { chromium: page.version },
+	});
 	await Promise.race([page.failed, post('/finish', origin)]);
 	await page.close();
 	signal.close();
