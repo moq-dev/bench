@@ -163,7 +163,7 @@ nix develop --command grader/voice-calibrate --compare-checkpoints
 - `--verify` grades the whole pinned corpus with the active recognizer: Clean twice,
   Opus `audio` at 32, 48 and 64 kbps, Opus `voip` at 24, 32 and 48 kbps, 24 kHz PCM16,
   pilot cancellation, and impairments that must lower the scores. It also requires
-  jitter-buffer time stretch to keep its coverage, and Opus concealment, repeats, noise,
+  jitter-buffer time stretch to keep its coverage and reply quality, and Opus concealment, repeats, noise,
   silence and splices to fail Clean. `caller-turn-02` currently fails because the
   recognizer hears "Fan" for "Van".
 - `--compare-checkpoints` runs each pinned recognizer in processes that receive only

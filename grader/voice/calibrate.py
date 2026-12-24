@@ -415,24 +415,30 @@ def alignment_row(job):
     name, reference, asset = job
     speech = _active_steps(_activity(reference, asset))
 
-    def heard(capture):
-        latency = _alignment(reference, capture, np.arange(len(capture)) / MS, asset)[1]
-        return np.array([value is not None for value in latency])
+    def track(capture):
+        matches, latency = _alignment(reference, capture, np.arange(len(capture)) / MS, asset)
+        return matches, np.array([value is not None for value in latency])
 
     voip = opus(reference, 32, "voip")
-    stretched = {f"{condition} {rate:+.0%}": 100 * heard(time_stretch(source, rate))[speech].mean()
-                 for condition, source in (("raw", reference), ("voip-32", voip)) for rate in STRETCHES}
+    stretched, quality = {}, {}
+    for condition, source in (("raw", reference), ("voip-32", voip)):
+        for rate in STRETCHES:
+            capture = time_stretch(source, rate)
+            matches, found = track(capture)
+            stretched[f"{condition} {rate:+.0%}"] = 100 * found[speech].mean()
+            with tempfile.TemporaryDirectory() as temp:
+                quality[f"{condition} {rate:+.0%}"] = audio.visqol(reference, capture, matches, Path(temp), speech=True)
     losses = []
     for length_ms in LOSSES_MS:
         for kind, (capture, replaced) in damaged(reference, length_ms).items():
-            found, fake = heard(capture), speech & replaced
+            found, fake = track(capture)[1], speech & replaced
             row = dict(kind=kind, length_ms=length_ms, coverage_pct=100 * found[speech].mean(), replaced=int(fake.sum()),
                        credited=int(found[fake].sum()), limit=0)
             if kind in ("opus PLC", "repeat"):
                 # Concealment extends real voicing, so any waveform matcher credits some of it.
                 row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in audio.locate(reference, capture, np.arange(len(capture)) / MS))
             losses.append(row)
-    return dict(asset=name, stretched=stretched, losses=losses)
+    return dict(asset=name, stretched=stretched, quality=quality, losses=losses)
 
 
 def alignment_checks(stamped, assets):
@@ -441,6 +447,9 @@ def alignment_checks(stamped, assets):
         rows = list(pool.map(alignment_row, ((name, stamped[name], assets[name]) for name in CALLERS + REPLIES)))
     floor = POLICY["min_speech_coverage_pct"]
     failures = [f"{row['asset']}: {name} covers only {value:.1f}%" for row in rows for name, value in row["stretched"].items() if value < floor]
+    # Clean grades quality on replies only.
+    failures += [f"{row['asset']}: {name} ViSQOL {value}" for row in rows if row["asset"] in REPLIES
+                 for name, value in row["quality"].items() if value is None or value < POLICY["min_visqol_mos"]]
     failures += [f"{row['asset']}: {item['length_ms']} ms {item['kind']} passes the Clean floor" for row in rows for item in row["losses"] if item["coverage_pct"] >= floor]
     return rows, failures + credit_failures(rows)
 
@@ -642,7 +651,8 @@ def verify_table(report):
                       _number(down["visqol_mos"]), {True: "yes", False: "NO", None: ""}[item.get("repeat_identical")], "FAIL" if item["failures"] else "pass"])
     pilot = [[row["asset"], f"{row['tail_ms']:g}", row["mismatched_samples"], row["mismatched_tail_samples"],
               *(_number(row.get(f"{damage}_tail_coverage_pct")) for damage in ("truncated", "zeroed"))] for row in report["pilot"]]
-    stretched = [[row["asset"], *(f"{value:.1f}" for value in row["stretched"].values())] for row in report["alignment"]]
+    stretched = [[row["asset"], *(f"{value:.1f} / {_number(row['quality'][name])}" for name, value in row["stretched"].items())]
+                 for row in report["alignment"]]
     limits = credited(report["alignment"], "limit")
     fakes = [[kind, length_ms, f"{value:.1f}%", f"{limits[kind, length_ms]:.1f}%"] for (kind, length_ms), value in credited(report["alignment"]).items()]
     controls = [[name, "; ".join(f"{metric} {_number(before)} -> {_number(after)}" for metric, (before, after) in item["metrics"].items()),
@@ -651,7 +661,7 @@ def verify_table(report):
         _table(["capture", "WER", "entities", "intelligible", "speech % up / down", "audio % up / down", "silence % up / down",
                 "underruns up / down", "ViSQOL", "repeat identical", "floors"], clean),
         _table(["asset", "tail ms", "wrong samples", "wrong tail samples", "coverage, tail truncated", "coverage, tail zeroed"], pilot),
-        _table(["speech coverage % by time stretch", *report["alignment"][0]["stretched"]], stretched),
+        _table(["speech coverage % / ViSQOL by time stretch", *report["alignment"][0]["stretched"]], stretched),
         _table(["faked speech", "loss ms", "credited", "limit"], fakes),
         _table(["impairment", "baseline -> impaired", "verdict"], controls),
     ))

@@ -191,13 +191,20 @@ def interruptions(captured, clock, latency, first=0):
 
 def visqol(reference, captured, matches, temp: Path, speech=False):
     """Return the MOS of matched audio joined without repeats, or None if it is too short."""
-    aligned_ref, aligned_cap = [], []
-    played = 0
+    spans = []
     for sample, pos in sorted(matches.items()):
-        repeated = max(played - pos, 0)
-        aligned_ref.append(reference[sample + repeated : sample + STEP])
-        aligned_cap.append(captured[pos + repeated : pos + STEP])
-        played = pos + STEP
+        repeated = max(spans[-1][3] - pos, 0) if spans else 0
+        if repeated and spans[-1][1] == sample:
+            spans[-1][1::2] = sample + STEP, pos + STEP
+        else:
+            spans.append([sample + repeated, sample + STEP, pos + repeated, pos + STEP])
+    aligned_ref, aligned_cap = [], []
+    for first, last, start, end in spans:
+        # A jitter buffer removes one whole pitch period, so cut the reference once too. Several
+        # partial cuts would each land mid-period and click.
+        half = (end - start) // 2
+        aligned_ref += reference[first : first + half], reference[last - (end - start - half) : last]
+        aligned_cap.append(captured[start:end])
     # ImagePatchCreator needs 45 windows of 80 ms at 20 ms intervals.
     if sum(map(len, aligned_ref)) < (80 + 44 * 20) * RATE // 1000:
         return None

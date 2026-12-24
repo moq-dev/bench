@@ -471,7 +471,9 @@ class VoiceTracking(unittest.TestCase):
             with patch("grader.audio.subprocess.run"):
                 self.assertEqual(visqol(reference, capture, matches, root), 4)
             np.testing.assert_array_equal(read_wav(root / "deg.wav"), capture[:-180])
-            np.testing.assert_array_equal(read_wav(root / "ref.wav"), np.delete(reference, slice(48_000, 48_180)))
+            # The reference loses the shared 180 samples in one cut, so a removed pitch period leaves no click.
+            half = 48_000 - STEP + (2 * STEP - 180) // 2
+            np.testing.assert_array_equal(read_wav(root / "ref.wav"), np.delete(reference, slice(half, half + 180)))
 
     def test_silence_counts_only_against_speech(self):
         steps = np.repeat([True, False, True], 50)
