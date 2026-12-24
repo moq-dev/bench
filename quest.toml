@@ -39,6 +39,10 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/webrtc-pion-p2p ./..."
 
+[tests.moq-native]
+tier = "pr"
+run = "python3 -m unittest discover -v -s adapters/moq-native"
+
 [tests.str0m]
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]

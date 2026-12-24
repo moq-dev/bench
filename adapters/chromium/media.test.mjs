@@ -15,7 +15,7 @@ beforeEach(() => {
 	const stubs = {
 		self: globalThis,
 		close() {},
-		fetch: async (path) => replies(path),
+		fetch: async (path, options) => replies(path, options),
 		setTimeout(callback, ms) {
 			const at = clock + ms;
 			setImmediate(() => {
@@ -70,10 +70,12 @@ function clip(seconds) {
 			controller.byobRequest?.respond(0);
 		},
 	});
-	return (path) =>
-		path === 'pcm'
+	return (path, { cache }) => {
+		assert.equal(cache, 'no-store', 'the source clip would be written to disk as it plays');
+		return path === 'pcm'
 			? { ok: true, arrayBuffer: async () => new ArrayBuffer(2 * 48000 * seconds) }
 			: { ok: true, body };
+	};
 }
 
 function generators(write) {
@@ -164,7 +166,7 @@ test('coalesced frames keep one ordered time each, between their neighbors', () 
 // Play one frame and one audio block through capture's real worker. Both tracks
 // already play before capture starts.
 // They are attached at 70 ms.
-async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, only }) {
+async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, playing = 16, only }) {
 	const close = () => {};
 	const frames = {
 		video: {
@@ -211,7 +213,7 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 	let calls = 0;
 	// Most callbacks are late and skip a refresh.
 	globalThis.requestAnimationFrame = (callback) => {
-		assert.ok(!screen.srcObject, 'measured the refresh during playback');
+		if (screen.srcObject) return callback((refreshes += playing));
 		refreshes += calls++ % 5 === 1 ? 1 : 2;
 		// Measuring takes real time, which a playing track doesn't wait for.
 		clock = refreshes * 16;
@@ -253,7 +255,7 @@ for (const [name, frame] of Object.entries({
 		assert.ok(Math.abs(video[0].capture_ms - 20108) < 0.01);
 		assert.ok(Math.abs(audio[0].capture_ms - 20100) < 0.01);
 		assert.deepEqual(presentation, {
-			audio_output_ms: 30, refresh_ms: 16, display_feedback_ms: 0, scanout_ms: 16,
+			audio_output_ms: 30, refresh_ms: 16, playing_refresh_ms: 16, display_feedback_ms: 0, scanout_ms: 16,
 			decoded_frames: 1, presented_frames: 1, estimated_frames: 0,
 		});
 	});
@@ -264,6 +266,11 @@ test('a display that reports its scanout is not delayed twice', async () => {
 	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20092) < 0.01);
 	assert.equal(presentation.scanout_ms, 0);
 	assert.deepEqual([scanout(-0.3, 16.7), scanout(16.3, 16.7)], [16.7, 0]);
+});
+
+test('a display that slows down once video plays is reported', async () => {
+	const { presentation } = await record({ timestamp: 0, mediaTime: 0, playing: 33 });
+	assert.deepEqual([presentation.refresh_ms, presentation.playing_refresh_ms], [16, 33]);
 });
 
 test('frames without a callback are kept and counted as estimates', async () => {

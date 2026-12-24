@@ -1,7 +1,9 @@
 """Negative contracts plus live captures across real network namespaces."""
 
 import json
+import math
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,7 +24,7 @@ SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # What headless Chromium reports for two frames.
-BROWSER = dict(refresh_ms=16.6, scanout_ms=16.6, display_feedback_ms=-0.2, audio_output_ms=30, decoded_frames=2)
+BROWSER = dict(refresh_ms=16.6, playing_refresh_ms=16.7, scanout_ms=16.6, display_feedback_ms=-0.2, audio_output_ms=30, decoded_frames=2)
 PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
 
 
@@ -150,14 +152,13 @@ class Runner(unittest.TestCase):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
             with self.assertRaises(BlockingIOError), host.exclusive():
                 self.fail("two concurrent runs")
-        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i) for i in range(3)]
-        adapter = Mock(returncode=None)
+        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
+        adapter = Mock(returncode=None, pid=os.getpid())
         adapter.wait.side_effect = subprocess.TimeoutExpired("adapter", 1)
-        with patch.object(host, "sample", side_effect=samples), self.assertRaisesRegex(ValueError, "contended"):
-            host.monitor(adapter, self.root / "host.jsonl")
+        with self.assertRaisesRegex(host.ContendedHost, "saturation"):
+            host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
         adapter.wait.side_effect = lambda **kwargs: setattr(adapter, "returncode", 0)
-        with patch.object(host, "sample", side_effect=samples[:2]):
-            host.monitor(adapter, self.root / "spike.jsonl")
+        host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
 
     def test_matrix(self):
         cells = list(matrix())
@@ -284,8 +285,8 @@ class Runner(unittest.TestCase):
     def test_browser_on_another_device(self):
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": 16.4, "scanout_ms": 0})
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": -3})
-        self.present(SENDER, observed={**BROWSER, "display_feedback_ms": None, "scanout_ms": 0, "decoded_frames": 0}, video=())
-        for bad in (dict(refresh_ms=8.3), dict(refresh_ms=None), dict(audio_output_ms=10), dict(audio_output_ms=32),
+        self.present(SENDER, observed={**BROWSER, "playing_refresh_ms": None, "display_feedback_ms": None, "scanout_ms": 0, "decoded_frames": 0}, video=())
+        for bad in (dict(refresh_ms=8.3), dict(playing_refresh_ms=33.3), dict(playing_refresh_ms=None), dict(refresh_ms=None), dict(audio_output_ms=10), dict(audio_output_ms=32),
                     dict(decoded_frames=3), dict(scanout_ms=0), dict(display_feedback_ms=16.4), dict(scanout_ms=16),
                     dict(display_feedback_ms=None, scanout_ms=0)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -296,6 +297,84 @@ class Runner(unittest.TestCase):
         self.manifest.update(adapter=cell.adapter, topology="sfu", versions={"chromium": "1.2.3", "livekit": "1.2.3"})
         with self.assertRaisesRegex(ValueError, "missing simulcast"):
             self.verify(cell)
+
+
+@unittest.skipUnless(sys.platform == "linux", "requires Linux schedstat")
+class RunQueue(unittest.TestCase):
+    """Starve only the code under test, on one core."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.log = Path(temp.name) / "host.jsonl"
+        self.cpus = os.sched_getaffinity(0)
+        self.addCleanup(os.sched_setaffinity, 0, self.cpus)
+
+    def monitor(self, *prefix):
+        """Monitor two processes that each want a full core, from once both have started."""
+        script = ("import os, time; pid = os.fork(); print(flush=True); end = time.monotonic() + 1.5\n"
+                  "while time.monotonic() < end: pass\n"
+                  "if pid: os.wait()")
+        with subprocess.Popen([*prefix, sys.executable, "-c", script], stdout=subprocess.PIPE,
+                              start_new_session=True) as capture:
+            try:
+                for _ in range(2):
+                    capture.stdout.readline()
+                host.monitor(capture, self.log, 0)
+            finally:
+                try:
+                    os.killpg(capture.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def rows(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_starved_from_outside(self):
+        os.sched_setaffinity(0, {min(self.cpus)})
+        if os.cpu_count() == 1:
+            self.skipTest("requires a second core to lose")
+        with self.assertRaisesRegex(host.ContendedHost, "waited"):
+            self.monitor()
+        # The published row carries the reason.
+        self.assertGreater(self.rows()[-1]["max_wait"]["wait_ms"], host.MAX_WAIT_MS)
+
+    def test_starved_by_itself(self):
+        if len(self.cpus) == 1:
+            self.skipTest("requires a second core to give up")
+        self.monitor("taskset", "-c", str(min(self.cpus)))
+        rows = self.rows()
+        self.assertTrue(all(row["max_wait"]["wait_ms"] == 0 for row in rows))
+        # It waited far past the limit all the same.
+        self.assertGreater(max(proc["wait_s"] for row in rows for proc in row["processes"]), 10 * host.MAX_WAIT_MS / 1000)
+
+    def scan(self, *windows, busy_ms=(6400,) * 4):
+        """Feed one thread's cumulative (CPU, wait) in ms through 100 ms windows of a 64-core host."""
+        clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
+        reading = iter([[]] + [[(1, 1, *(ms * 10**6 for ms in window))] if window else [] for window in windows])
+        # Pid 1 stands for a live thread nobody restricted.
+        with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
+              patch.object(host.Waits, "_read", lambda _: next(reading)),
+              patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
+            waits, peaks = host.Waits(1, 5), []
+            for _ in windows:
+                waits.scan()
+                peaks.append(waits.take()["wait_ms"])
+        return peaks
+
+    def test_attribution(self):
+        # A quiet capture's waits stay as they are, and each window counts alone.
+        self.assertEqual(self.scan((10, 3), (20, 17), (30, 42)), [3, 14, 25])
+        # A scan can miss a thread. A smaller reading is a new thread with a reused ID.
+        self.assertEqual(self.scan((10, 50), None, (20, 51), (1, 2)), [50, 0, 1, 2])
+        # Others ran for 10 ms in all, so they cannot explain a 30 ms wait.
+        self.assertEqual(self.scan((40, 0), (80, 30), busy_ms=(45, 45)), [0, 0])
+        # Others filled the host in the window where the wait began, then stopped.
+        self.assertEqual(self.scan((10, 0), (20, 50), busy_ms=(6400, 10)), [0, 50])
+        # The capture filled the host by itself.
+        self.assertEqual(self.scan((6100, 30)), [0])
+        with patch.object(os, "getpriority", side_effect=[0, 10]):
+            self.assertEqual(self.scan((10, 30)), [0])
 
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
@@ -316,7 +395,8 @@ class Netns(unittest.TestCase):
         self.log = root / "log"
         with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
               # Fixture runs publish no scores, so they do not need an idle host.
-              patch.dict(POLICY, warmup_s=0.5, min_idle_pct=0), self.log.open("w") as log,
+              patch.dict(POLICY, warmup_s=0.5, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
+              self.log.open("w") as log,
               patch.object(transport.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
                            popen(*args, stderr=log, **options)),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
