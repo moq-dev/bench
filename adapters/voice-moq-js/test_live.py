@@ -106,7 +106,8 @@ class Live(unittest.TestCase):
             patcher = patch.object(run, name, value)
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        with ThreadPoolExecutor(len(cells)) as pool:
+        # Every call plays in real time in its own Chromium. All 14 at once starve each other's audio.
+        with ThreadPoolExecutor(4) as pool:
             list(pool.map(run_cell, cells))
 
     def read(self, row, scenario):
