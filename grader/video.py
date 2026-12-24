@@ -46,7 +46,7 @@ def vmaf(reference: Video, captured: Video, pairs, temp: Path):
         )
     crop = f"crop=1280:{720 - CROP}:0:{CROP}"
     graph = (
-        f"[0:v]scale=1280:720:flags=bicubic,{crop}[cap];[1:v]{crop}[ref];"
+        f"[0:v]{crop}[cap];[1:v]{crop}[ref];"
         "[cap][ref]libvmaf=log_fmt=json:log_path=vmaf.json:n_threads=4"
     )
     subprocess.run([*command, "-lavfi", graph, "-f", "null", "-"], cwd=temp, check=True)

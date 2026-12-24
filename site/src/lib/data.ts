@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Schema versions this site can read, by epoch. Add one only after checking what changed. */
-export const KNOWN: Record<number, readonly number[]> = { 1: [4] };
+export const KNOWN: Record<number, readonly number[]> = { 1: [5] };
 const FORMAT = 1;
 
 export type Mode = "sender" | "receiver";
