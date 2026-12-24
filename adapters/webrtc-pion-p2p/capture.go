@@ -326,8 +326,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 			if err != nil {
 				return err
 			}
-			// A keyframe takes a round trip, so asking sooner asks for a second one.
-			if (!decoded || lost) && time.Since(lastPLI) >= max(rtt, nackInterval) {
+			if (!decoded || lost) && time.Since(lastPLI) >= 250*time.Millisecond {
 				if err = r.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}}); err != nil {
 					return err
 				}
