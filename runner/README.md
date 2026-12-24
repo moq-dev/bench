@@ -33,12 +33,11 @@ grader. The scores and the comparison video don't depend on the batch.
   one starts, and never share a batch with one. A failed capture still ends the run at
   once. A failed grade ends it after the rest of its batch was captured. Either
   way nothing is published.
-- **Between batches.** The next capture waits until every grader process is gone,
-  its files are written back and deleted, and the host spends one second no busier than
-  just before the grading. After 30 seconds the [host checks](#calibration-and-host-evidence)
-  of the next capture decide alone.
+- **Between captures.** Every grader process is gone and every file is written back
+  before a capture starts, so it competes with nothing from the one before it.
 - **Interrupts.** The kernel kills every grader with the runner. A run stopped by
-  anything but Ctrl-C leaves its staging directory beside the output.
+  anything but Ctrl-C leaves its staging directory, named `tmp*`, beside the output.
+  The workflow removes it before the next run. After a manual run, remove it yourself.
 
 On 8 cores, grading takes about 1 hour of a full A/V run instead of 2.7, and
 15 minutes of a full Voice run instead of 1.4 hours.

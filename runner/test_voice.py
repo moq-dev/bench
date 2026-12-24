@@ -60,9 +60,8 @@ def fixture_grade(source, work, destination):
 
 
 def graded_by(grade):
-    """Grade in this process instead, with nothing to settle afterwards."""
-    return patch.multiple(batch, settle=lambda *_: None,
-                          grade=lambda grader, captures: [grade(*capture) for capture in captures])
+    """Grade in this process instead."""
+    return patch.object(batch, "grade", lambda grader, captures: [grade(*capture) for capture in captures])
 
 
 # The longest wait of the call each thread is recording.

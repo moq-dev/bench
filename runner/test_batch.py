@@ -92,15 +92,16 @@ class Batch(unittest.TestCase):
 
         jobs = list(product((Cell("clean"), Cell("low-bw")), (1, 2, 3)))
         with (patch.object(batch, "size", return_value=2), patch.object(batch, "grade", grade),
-              patch.object(batch, "settle", lambda *_: events.append(("settle",)))):
+              patch.object(batch.subprocess, "run", lambda command, check: events.append(command[0]))):
             completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, "grader",
                                       ("--option",), accept)
         self.assertEqual(completed, {(cell, seed): (cell.path, seed) for cell, seed in jobs})
         expected = []
         for path in ("clean", "low-bw"):
             for seeds in ((1, 2), (3,)):
-                expected += [("record", path, seed) for seed in seeds] + [("grade", len(seeds))]
-                expected += [("accept", path, seed) for seed in seeds] + [("settle",)]
+                for seed in seeds:
+                    expected += ["sync", ("record", path, seed)]
+                expected += [("grade", len(seeds))] + [("accept", path, seed) for seed in seeds]
         self.assertEqual(events, expected)
 
     def test_a_batch_fits_the_host(self):
@@ -117,14 +118,6 @@ class Batch(unittest.TestCase):
         for short in ((8, disk - 1, memory), (8, disk, memory - 1)):
             with self.assertRaisesRegex(ValueError, "no room"):
                 size(*short)
-
-    def test_the_host_settles_before_the_next_capture(self):
-        with patch.object(batch.psutil, "cpu_percent", side_effect=[90, 12.1, 12, 0]) as busy:
-            batch.settle(self.root, 12)
-        self.assertEqual(busy.call_count, 3)
-        # Other work that stays is for the monitor to judge.
-        with patch.object(batch.psutil, "cpu_percent", return_value=50), patch.object(batch, "SETTLE_S", 0):
-            batch.settle(self.root, 12)
 
 
 if __name__ == "__main__":

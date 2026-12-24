@@ -17,8 +17,6 @@ DISK_BYTES, MEMORY_BYTES = 7 * 10**9, 2 * 10**9
 # The kernel kills all that a grader started when the runner dies, however it dies. Without a
 # failure, `unshare` exits only after the last of those processes.
 ALONE = ("setpriv", "--pdeathsig", "KILL", "unshare", "-Ur", "--pid", "--fork", "--kill-child", "--mount-proc")
-# Then the monitor alone judges whether the host is too busy for the next capture.
-SETTLE_S = 30
 
 
 def measure(stage: Path, jobs, clean, record, grader, options, accept):
@@ -31,13 +29,13 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept):
                 for number, (cell, seed) in enumerate(batch):
                     work = Path(tmp, str(number))
                     work.mkdir()
+                    # No capture competes with writes that the stamper, a grader or another capture left behind.
+                    subprocess.run(["sync", "-f", stage], check=True)
                     source = record(cell, seed, work)
                     captures.append((source, work, stage / "bundle" / cell.path / str(seed)))
-                busy = psutil.cpu_percent(interval=1)
                 grade(grader, captures, *options)
                 for (cell, seed), (_, work, destination) in zip(batch, captures):
                     completed[cell, seed] = accept(cell, work, destination)
-            settle(stage, busy)
     return completed
 
 
@@ -75,11 +73,3 @@ def grade(grader, captures, *options):
                 process.poll()
             time.sleep(0.01)
         raise
-
-
-def settle(stage: Path, busy: float):
-    """Write back what the graders left, then wait for a second as idle as the one before them."""
-    subprocess.run(["sync", "-f", stage], check=True)
-    deadline = time.monotonic() + SETTLE_S
-    while psutil.cpu_percent(interval=1) > busy and time.monotonic() < deadline:
-        pass

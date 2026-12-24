@@ -49,18 +49,19 @@ def run(output: Path, adapter=None, scenario=None):
     with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
         stage = Path(directory)
         bundle = stage / "bundle"
-        versions = {}
+        versions, sources = {}, {}
+        for seconds in {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells}:
+            source = stage / f"source-{seconds}"
+            subprocess.run([ROOT / "grader/stamp", source, "--duration", str(seconds)], check=True)
+            if len(Video(source / "video.y4m")) != seconds * FPS:
+                raise ValueError("incomplete stamped input")
+            for file in source.iterdir():
+                file.chmod(0o444)
+            sources[seconds] = source
 
         def record(cell, seed, work):
             """Capture one run and return the input it played."""
-            seconds = POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]
-            source = stage / f"source-{seconds}"
-            if not source.exists():
-                subprocess.run([ROOT / "grader/stamp", source, "--duration", str(seconds)], check=True)
-                if len(Video(source / "video.y4m")) != seconds * FPS:
-                    raise ValueError("incomplete stamped input")
-                for file in source.iterdir():
-                    file.chmod(0o444)
+            source = sources[POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]]
             print(cell.path / str(seed), flush=True)
             pins = capture(cell, seed, source, work)
             if versions.setdefault(cell.adapter, pins) != pins:
