@@ -89,14 +89,14 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 5` and
+scoring and rendering. `report.json` contains `schema_version: 6` and
 `epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
 metrics. Change the schema version before changing these formulas, and the
 epoch too after the first public publication. Version 4 moved the native rows to
 the user's screen and speaker, so their latency and lip sync do not compare with
 version 3. Version 5 fixed the [picture size](#picture-size), so VMAF does not compare with version 4 for a
-capture that never reached 720p.
+capture that never reached 720p. Version 6 dropped tests from the A/V matrix and changed no formula.
 
 `--warmup <seconds>` leaves that much leading reference media unscored. It
 defaults to zero and the runner always passes the epoch's `warmup_s`. Video,

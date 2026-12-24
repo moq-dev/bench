@@ -40,7 +40,7 @@ const ENDPOINTS = [
 
 const FIELDS = {
 	'cells["<adapter>/<suite>/<scenario>/<mode>"]':
-		"`mode` is `sender` when the impaired client sends, `receiver` when it receives.",
+		"`mode` is `sender` when the impaired client sends, `receiver` when it receives. A direct stack with the same program at both ends has only `sender`, because swapping its ends would repeat the test.",
 	"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
 	'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
 	'cells[…].seeds["<seed>"]': "`metrics`, plus the observed encoder, decoder, route, byte counts and layers.",

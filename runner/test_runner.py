@@ -162,7 +162,10 @@ class Runner(unittest.TestCase):
 
     def test_matrix(self):
         cells = list(matrix())
-        self.assertEqual(len(set(cells)), 9 * 19 + 1)
+        # Clean once per row and once more for JS Direct. Six limited networks, in both modes where they differ.
+        self.assertEqual(len(set(cells)), 10 + 6 * (4 + 2 * 5))
+        both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
+        self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
         self.assertEqual(len(ROWS), 9)
         self.assertEqual(len(set(SEEDS)), 3)
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
@@ -242,7 +245,7 @@ class Runner(unittest.TestCase):
 
     def test_every_row_shares_the_plane(self):
         cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
-        self.assertEqual(len(cells), 2 * len(ROWS))
+        self.assertEqual(len(cells), 4 + 2 * 5)
         sources = Counter()
         for cell in cells:
             with self.subTest(adapter=cell.adapter, mode=cell.mode):
@@ -264,7 +267,7 @@ class Runner(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=9, browser=9))
+        self.assertEqual(sources, dict(runner=6, browser=8))
 
     def test_reference_display(self):
         cell = Cell("webrtc-str0m-p2p", SENDER.group, SENDER.scenario, SENDER.mode)
@@ -480,7 +483,7 @@ class Netns(unittest.TestCase):
                                          env={**os.environ, "PYTHONPATH": str(FIXTURES.parents[1])})
         actual = json.loads(output)
         for cell in matrix():
-            if cell.adapter != SENDER.adapter or cell.scenario == "clean":
+            if cell.adapter != "webrtc-livekit-sfu" or cell.scenario == "clean":
                 continue
             with self.subTest(cell=cell):
                 config = tomllib.loads(cell.profile(3))[cell.direction]
@@ -493,19 +496,17 @@ class Netns(unittest.TestCase):
                     self.assertEqual(options.get("delay", {}).get("jitter", 0), netns.duration(config.get("jitter", "0s")))
                     self.assertAlmostEqual(options.get("loss-random", {}).get("loss", 0), config.get("loss", 0), 6)
                     held = bottleneck["options"]
-                    if "batch" in config:
-                        self.assertEqual(held["rate"]["rate"] * 8, rate["bits_per_second"])
-                        self.assertEqual((held["slot"]["packets"], held["slot"]["min-delay"], held["slot"]["max-delay"]),
-                                         (5, 0.02, 0.02))
-                    else:
-                        self.assertEqual(held["rate"] * 8, rate["bits_per_second"])
-                        # tc reports the queue without the one frame in the bucket.
-                        frame = netns.FRAME * 8 / rate["bits_per_second"]
-                        self.assertAlmostEqual(held["lat"] / 1e6 + frame, netns.duration(config["rate"]["queue"]), 3)
+                    self.assertEqual(held["rate"] * 8, rate["bits_per_second"])
+                    # tc reports the queue without the one frame in the bucket.
+                    frame = netns.FRAME * 8 / rate["bits_per_second"]
+                    self.assertAlmostEqual(held["lat"] / 1e6 + frame, netns.duration(config["rate"]["queue"]), 3)
         for name in ("tbf", "batch"):
             with self.subTest(step=name):
                 self.assertGreater(actual[name]["held"], 40)
                 self.assertEqual(actual[name]["order"], list(range(80)))
+        grants = actual["batch"]["options"]
+        self.assertEqual(grants["rate"]["rate"] * 8, 1_000_000)
+        self.assertEqual((grants["slot"]["packets"], grants["slot"]["min-delay"], grants["slot"]["max-delay"]), (5, 0.02, 0.02))
         # The token bucket drains its backlog of 1042-byte frames at the new 1 Mbit/s.
         self.assertAlmostEqual(actual["tbf"]["last_s"], actual["tbf"]["held"] * 1042 * 8 / 1e6, delta=0.05)
         # Full 1514-byte frames pass, and the backlog behind the first waits at most 100 ms.

@@ -3,7 +3,7 @@ import Capacity from "@/components/Capacity.astro";
 import Numbers from "@/components/Numbers.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
-import { facts, MODES, media, TABLES } from "@/lib/views";
+import { facts, limited, MODES, media, ONCE, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.entries(latest().suites).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
@@ -14,6 +14,7 @@ const { suite, scenario: name } = Astro.params;
 const scenario = run.scenarios[`${suite}/${name}`];
 const link = media(scenario);
 const paths = Object.keys(run.cells).filter((path) => path.includes(`/${suite}/${name}/`));
+const once = Object.keys(run.adapters).some((id) => !paths.includes(`${id}/${suite}/${name}/receiver`));
 const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) => path.endsWith(`/${mode}`)));
 ---
 
@@ -31,7 +32,7 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 	{modes.map((mode) => (
 		<section aria-labelledby={mode}>
 			<h2 id={mode}>{MODES[mode].label}</h2>
-			<p>{link.bits_per_second || link.delay_ms ? MODES[mode].about : "Nothing is impaired, so each stack runs once, except where its two ends differ."} Each dot is one seed.</p>
+			<p>{limited(link) ? MODES[mode].about : "Nothing is impaired, so each stack runs once, except where its two ends differ."} Each dot is one seed.{limited(link) && once && mode === "receiver" && ` Most direct stacks run only above. ${ONCE}`}</p>
 			<Numbers
 				run={run}
 				tables={TABLES}

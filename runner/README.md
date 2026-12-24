@@ -47,8 +47,13 @@ roles crosses the impaired link. All file paths are absolute.
 
 Both roles start at once, so build steps in `run` need a lock. Neither learns
 the warmup, scenario or profile. Disable fallback paths and reject
-renegotiations that leave this contract. Clean uses sender mode except that
-MoQ JS Direct also runs receiver mode to test its reversed media pipeline.
+renegotiations that leave this contract.
+
+The bottleneck always follows the media, so the mode picks which side of a relay
+or SFU it is on. A direct row has no such side: with the same program at both
+ends, receiver mode only swaps which end connects. `Row.modes` therefore gives
+those rows sender mode alone. MoQ JS Direct runs both everywhere because its ends
+differ, and the relays and SFUs run Clean once.
 
 Each role reports what it observed in session metrics or selected ICE stats.
 The runner merges both into `adapter.json`, rejecting any disagreement, and
@@ -222,7 +227,7 @@ and applied step times. The runner requires:
 ## Profiles and publication
 
 [Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
-near-zero profiles and its audio-quality A/V profiles from
+near-zero profiles from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
 way. LiveTok-parity applies the cap and loss on the media path with equal
@@ -238,12 +243,10 @@ covers stock Chromium P2P, which needs 24.25 s to reach 720p. Adapters receive
 one continuous clip and no hint of the boundary.
 
 Profile steps count from the end of the warmup and always follow a 10-second
-scored baseline. The upstream `av-bloat` and
-`av-staircase` profiles had a 30-second lead-in. It is now the shared warmup
-plus the 10-second baseline.
+scored baseline.
 
 Stationary scenarios score one 10-second clip. Dynamic scenarios include a
-full clip after recovery, with 65 scored seconds for the upstream A/V staircase.
+full clip after recovery.
 The shared stamper loops before assigning IDs and generating the audio pilot.
 Epoch 1 has never been published, so these profiles changed in place with a
 schema bump. After the first publication, change profiles or policy only in

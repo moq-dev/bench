@@ -124,22 +124,25 @@ def locate(reference, captured, clock):
 
     # Dynamic programming over end positions enforces playback order and the
     # full-window no-overlap invariant while maximizing accepted correlation.
+    # Integer PCM keeps these sums exact, so batching them cannot move a score.
+    samples = captured.astype(float)
+    energy = np.cumsum(np.r_[0, samples**2])
     ends, paths = [0], [(0.0, None)]
     for sample in range(0, end, STEP):
         ref = reference[sample : sample + STEP].astype(float)
+        pos = sample + np.array(sorted(shifts[sample]), dtype=np.int64)
+        pos = pos[(pos >= 0) & (pos + STEP <= len(captured))]
+        pos = pos[clock[pos + STEP - 1] - clock[pos] < 10]
+        norm = np.sqrt(energy[pos + STEP] - energy[pos])
+        loud = norm >= 32 * np.sqrt(STEP)
+        pos, norm = pos[loud], norm[loud]
+        chunks = samples[pos[:, None] + np.arange(STEP)]
         pending = []
-        for shift in sorted(shifts[sample]):
-            pos = sample + shift
-            if pos < 0 or pos + STEP > len(captured):
-                continue
-            if clock[pos + STEP - 1] - clock[pos] >= 10:
-                continue
-            chunk = captured[pos : pos + STEP].astype(float)
-            score = similarity(ref, chunk)
+        for start, score in zip(pos.tolist(), chunks @ ref / (max(np.linalg.norm(ref), 1) * norm)):
             if score < 0.5:
                 continue
-            i = bisect_right(ends, pos) - 1
-            pending.append((pos + STEP, paths[i][0] + score, (sample, pos, paths[i][1])))
+            i = bisect_right(ends, start) - 1
+            pending.append((start + STEP, paths[i][0] + score, (sample, start, paths[i][1])))
         for end, total, path in pending:
             i = bisect_right(ends, end)
             if paths[i - 1][0] >= total:
@@ -240,18 +243,20 @@ def visqol(reference, captured, matches, temp: Path, speech=False):
     return mos
 
 
-def measure(reference, captured, clock, temp: Path, warmup_s=0):
-    """Score aligned audio after warmup, retaining missing time in the denominator.
-
-    The returned latencies cover the whole reference, including warmup.
-    """
+def align(reference, captured, clock):
+    """Match the whole reference, warmup included, and time each 10 ms interval."""
     if len(reference) < BLOCK or len(reference) % STEP:
         raise ValueError("reference must span at least 100 ms in whole 10 ms intervals")
-    first = warmup_s * RATE // STEP
     latency = [None] * (len(reference) // STEP)
     matches = locate(reference, captured, clock)
     for sample, pos in matches.items():
         latency[sample // STEP] = float(clock[pos] - sample / 48)
+    return matches, latency
+
+
+def score(reference, captured, clock, matches, latency, temp: Path, warmup_s=0):
+    """Score aligned audio after warmup, retaining missing time in the denominator."""
+    first = warmup_s * RATE // STEP
     received = [value for value in latency[first:] if value is not None]
     scored = {sample: pos for sample, pos in matches.items() if sample // STEP >= first}
     mos = visqol(reference, captured, scored, temp)
@@ -263,4 +268,10 @@ def measure(reference, captured, clock, temp: Path, warmup_s=0):
         "audio_coverage_pct": coverage,
         "silence_pct": silence,
         "underruns": underruns,
-    }, latency
+    }
+
+
+def measure(reference, captured, clock, temp: Path, warmup_s=0):
+    """Align and score audio, returning the metrics and every interval's latency."""
+    matches, latency = align(reference, captured, clock)
+    return score(reference, captured, clock, matches, latency, temp, warmup_s), latency

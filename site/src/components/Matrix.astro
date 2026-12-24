@@ -4,7 +4,7 @@
 import { type CellRef, type Mode, type Run, ref } from "@/lib/data";
 import { LIGHT, scale } from "@/lib/heat";
 import { beside, format, GAPS, readout } from "@/lib/readout";
-import { MODES, media, rows, VIEWS } from "@/lib/views";
+import { MODES, media, ONCE, rows, VIEWS } from "@/lib/views";
 import Capacity from "./Capacity.astro";
 
 interface Props {
@@ -49,7 +49,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		<table class="matrix">
 			<colgroup>
 				<col class="who" />
-				{scenarios.flatMap((name) => modes.map(() => <col class:list={{ once: !run.cells[`${rows(run)[0].adapters[0].id}/${suite}/${name}/receiver`] }} />))}
+				{scenarios.flatMap((name) => modes.map(() => <col class:list={{ once: !run.cells[`${rows(run)[1].adapters[0].id}/${suite}/${name}/receiver`] }} />))}
 			</colgroup>
 			<thead>
 				<tr>
@@ -107,6 +107,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 			))}
 		</table>
 	</div>
+	<p class="once">Most direct stacks run once per network. {ONCE}</p>
 </div>
 
 <style is:global>
@@ -208,11 +209,16 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 	.matrix {
 		table-layout: fixed;
 		width: 100%;
-		min-width: 71rem;
+		min-width: 51rem;
 		height: 1px;
 	}
 
-	/* A scenario most stacks run once needs less room. */
+	.glance p.once {
+		color: var(--soft);
+		font-size: 0.9rem;
+	}
+
+	/* A scenario that every stack runs once needs less room. */
 	.matrix .once {
 		width: 4.9rem;
 	}
@@ -324,7 +330,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		}
 
 		.matrix {
-			min-width: 64rem;
+			min-width: 47rem;
 		}
 
 		.matrix .who {

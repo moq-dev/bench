@@ -16,7 +16,10 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   Chrome 160 is the stable release (planned for 2027-01-05), because the MoQ JS
   rows need its default `WebTransport.getStats()` send-rate estimates.
 - ✅ No retries: one disturbed capture ends a run, so the host that measures must
-  stay quiet for all 516 (rejected: recording a disturbed capture again).
+  stay quiet for all 282 (rejected: recording a disturbed capture again).
+- ✅ "wtf trim it down, use nixos, and set nice levels if you have to": the A/V
+  matrix keeps only tests that no other repeats, and runs are measured on `nixos`
+  with priority over other work there (rejected: cloud VMs created for each run).
 - ✅ Publish from GitHub-hosted runners and measure on our own machine, which
   never holds a token (rejected: a wiped runner of our own for publishing).
 - ✅ The first run doesn't wait for open MoQ fixes. It publishes whatever `moq`
@@ -32,8 +35,8 @@ Steps:
 - Land the answers to [#110](https://github.com/moq-dev/bench/issues/110) (audio
   playout) and [#117](https://github.com/moq-dev/bench/issues/117) (bitrate limits)
   before measuring, because this publication locks epoch 1.
-- Run the full `(9 adapters × dual 1:1 scenarios × 3 seeds)` matrix, 516
-  captures, by dispatching `.github/workflows/bench.yml` with `run` and `av`. It
+- Run the full matrix, 94 cells × 3 seeds = 282 captures and about 4 hours
+  before grading, by dispatching `.github/workflows/bench.yml` with `run` and `av`. It
   publishes only a complete run. This first publication locks epoch 1.
 - If a capture is voided for contention, the run ends and can't resume. Fix the
   host, never the check, and start again.
@@ -52,11 +55,10 @@ Steps:
 ## Waiting
 
 - Maintainer (action): approve the runner that measures. It doesn't exist yet:
-  its host is `nixos` if the check in
-  [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) finds it quiet
-  enough, and a cloud VM created for each run if not. Verify that the runner is
-  online, admits only `bench.yml` on `main`, and has the label that `measure`
-  names in `bench.yml`.
+  register it on `nixos`, with the priority over other work there that
+  [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) settles. Verify
+  that the runner is online, admits only `bench.yml` on `main`, and has the label
+  that `measure` names in `bench.yml`.
 
 ## Scheduled
 
