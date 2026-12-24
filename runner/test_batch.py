@@ -90,7 +90,7 @@ class Batch(unittest.TestCase):
             events.append(("accept", cell.path, seed))
             return cell.path, seed
 
-        jobs = list(product((Cell("clean"), Cell("low-bw")), (1, 2, 3)))
+        jobs = list(product((Cell("low-bw"), Cell("clean")), (1, 2, 3)))
         with (patch.object(batch, "size", return_value=2), patch.object(batch, "grade", grade),
               patch.object(batch.subprocess, "run", lambda command, check: events.append(command[0]))):
             completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, "grader",

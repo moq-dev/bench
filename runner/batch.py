@@ -21,8 +21,11 @@ ALONE = ("setpriv", "--pdeathsig", "KILL", "unshare", "-Ur", "--pid", "--fork", 
 
 def measure(stage: Path, jobs, clean, record, grader, options, accept):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
+    def impaired(job):
+        return not clean(job[0])
+
     completed = {}
-    for _, group in groupby(jobs, key=lambda job: clean(job[0])):
+    for _, group in groupby(sorted(jobs, key=impaired), key=impaired):
         while batch := list(islice(group, size(stage))):
             with tempfile.TemporaryDirectory(dir=stage) as tmp:
                 captures = []

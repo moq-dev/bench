@@ -12,6 +12,7 @@ from pathlib import Path
 
 from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
+from grader.voice.model import model_dir
 from ..batch import measure
 from ..host import exclusive, monitor, sample
 from .bundle import clean, fingerprint, index
@@ -173,4 +174,5 @@ def main():
     parser.add_argument("--profile", choices=voice_profiles())
     parser.add_argument("--max-latency-ms", type=int, default=VOICE_DEFAULT_LATENCY_MS)
     args = parser.parse_args()
+    model_dir()  # Unpack once, before parallel graders share it.
     run_voice(args.output.resolve(), adapter=args.adapter, profile=args.profile, max_latency_ms=args.max_latency_ms)
