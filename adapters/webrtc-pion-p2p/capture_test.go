@@ -82,6 +82,7 @@ func TestPictureHandOff(t *testing.T) {
 }
 
 func TestMarkerAndNACK(t *testing.T) {
+	const limit = 250 * time.Millisecond
 	var v pictures
 	var sink speaker
 	now := time.Unix(0, 0)
@@ -90,20 +91,47 @@ func TestMarkerAndNACK(t *testing.T) {
 	}
 	push(65535, false, 0x7c, 0x85, 1)
 	push(1, true, 0x7c, 0x45, 3)
-	if data, lost, wait, err := v.pop(now, &sink); err != nil || lost || data != nil || wait == nil {
+	if data, lost, wait, err := v.pop(now, &sink, limit); err != nil || lost || data != nil || wait == nil {
 		t.Fatal("did not wait for missing fragment")
 	}
 	push(0, false, 0x7c, 0x05, 2)
 	push(0, false, 0x7c, 0x05, 2)
-	data, lost, wait, err := v.pop(now, &sink)
+	data, lost, wait, err := v.pop(now, &sink, limit)
 	if err != nil || lost || wait != nil || !bytes.Equal(data, []byte{0, 0, 0, 1, 0x65, 1, 2, 3}) {
 		t.Fatalf("expected immediate complete IDR, got %x %v", data, err)
 	}
 	push(3, true, 0x61, 4)
-	if _, lost, _, _ := v.pop(now.Add(reorder), &sink); !lost {
+	if _, lost, _, _ := v.pop(now.Add(limit), &sink, limit); !lost {
 		t.Fatal("expired gap did not request repair")
 	}
-	if data, _, _, _ := v.pop(now.Add(reorder), &sink); !bytes.Equal(data, []byte{0, 0, 0, 1, 0x61, 4}) {
+	if data, _, _, _ := v.pop(now.Add(limit), &sink, limit); !bytes.Equal(data, []byte{0, 0, 0, 1, 0x61, 4}) {
 		t.Fatal("did not resume after loss")
+	}
+}
+
+// Packets 5 and 6 are lost and only 6 is repaired. The wait for 5 still runs from packet 7.
+func TestPartialRepairDoesNotResetDeadline(t *testing.T) {
+	const limit = 420 * time.Millisecond
+	for _, first := range []uint16{4, 5} { // The gap follows a queued packet, or opens the queue.
+		start := time.Unix(0, 0)
+		at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+		v := pictures{next: first, started: true}
+		var sink speaker
+		push := func(seq uint16, marker bool, ms int) {
+			v.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: seq, Timestamp: 3000, Marker: marker}, Payload: []byte{0x61, byte(seq)}}, at(ms))
+		}
+		if first == 4 {
+			push(4, false, 0)
+		}
+		push(7, true, 0)
+		push(6, false, 170)
+		for _, ms := range []int{170, 419} {
+			if _, lost, wait, err := v.pop(at(ms), &sink, limit); err != nil || lost || wait == nil {
+				t.Fatalf("from %d: gave up at %d ms: %v", first, ms, err)
+			}
+		}
+		if _, lost, wait, err := v.pop(at(420), &sink, limit); err != nil || !lost || wait != nil {
+			t.Fatalf("from %d: still waiting at 420 ms: %v", first, err)
+		}
 	}
 }

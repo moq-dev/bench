@@ -19,14 +19,19 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   stay quiet for all 516 (rejected: recording a disturbed capture again).
 - ✅ Publish from GitHub-hosted runners and measure on our own machine, which
   never holds a token (rejected: a wiped runner of our own for publishing).
+- ✅ The first run doesn't wait for open MoQ fixes. It publishes whatever `moq`
+  version is pinned once the rest is ready, so results are never held back until
+  MoQ looks better (rejected: waiting for
+  [moq-dev/moq#13628](https://github.com/moq-dev/moq/issues/13628), or for every
+  MoQ issue this benchmark filed).
 
 Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
   Chromium exposes the estimates with no feature flag. If it slipped, wait.
-- Dispatch `bench.yml` with `deploy` before measuring, if nobody has. It tries the
-  three publishing jobs, and `bench.moq.dev` must then say that no results are
-  published yet.
+- Land the answers to [#110](https://github.com/moq-dev/bench/issues/110) (audio
+  playout) and [#117](https://github.com/moq-dev/bench/issues/117) (bitrate limits)
+  before measuring, because this publication locks epoch 1.
 - Run the full `(9 adapters × dual 1:1 scenarios × 3 seeds)` matrix, 516
   captures, by dispatching `.github/workflows/bench.yml` with `run` and `av`. It
   publishes only a complete run. This first publication locks epoch 1.
