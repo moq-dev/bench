@@ -13,9 +13,6 @@ use crate::media::{self, Capture, Negotiated, Speech, Traffic};
 use crate::relay::Relay;
 use crate::{Adapter, Args};
 
-/// How long the synthesizer takes to produce the whole reply, however long it plays for.
-const SYNTHESIS: Duration = Duration::from_millis(1500);
-
 /// Each distinct address the caller's sessions arrived from, in order.
 #[derive(Clone, Default)]
 struct Peers(Arc<Mutex<Vec<(String, SocketAddr)>>>);
@@ -126,7 +123,8 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     // The caller's turn is over.
     let burst_origin_ms = args.emit("first_audio")?;
     args.signal("reply", &json!({"origin_ms": burst_origin_ms}))?;
-    synthesize(&mut speech, &reply).await?;
+    let mut tts_handoff_ms = vec![burst_origin_ms];
+    tts_handoff_ms.extend(synthesize(&mut speech, &reply, args.tts_speed).await?);
     let origin_ms = args.signaled("utterance").await?["origin_ms"]
         .as_f64()
         .context("utterance origin")?;
@@ -156,6 +154,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "encoder_backend": media::encoder_backend()?,
         "decoder_backend": heard.name(),
         "encoded_bytes": {"down": traffic.sent()},
+        "tts_handoff_ms": tts_handoff_ms,
         "received_bytes": heard.stats().bytes,
         "versions": versions,
     });
@@ -171,15 +170,25 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Publish the reply as fast as a synthesizer produces it, well ahead of real time.
-pub async fn synthesize(speech: &mut Speech, reply: &[i16]) -> anyhow::Result<()> {
+/// Publish the reply as the synthesizer hands it over, `speed` times faster than it plays.
+///
+/// The first chunk is ready at once. Returns when each later one was handed over.
+pub async fn synthesize(
+    speech: &mut Speech,
+    reply: &[i16],
+    speed: f64,
+) -> anyhow::Result<Vec<f64>> {
     let start = tokio::time::Instant::now();
+    let mut handoffs = Vec::new();
     for (index, chunk) in reply.chunks(media::TICK_SAMPLES).enumerate() {
-        let done = (index * media::TICK_SAMPLES) as f64 / reply.len() as f64;
-        tokio::time::sleep_until(start + SYNTHESIS.mul_f64(done)).await;
+        if index > 0 {
+            tokio::time::sleep_until(start + media::TICK.mul_f64(index as f64 / speed)).await;
+            handoffs.push(media::monotonic_ms());
+        }
         speech.write(chunk)?;
     }
-    speech.finish()
+    speech.finish()?;
+    Ok(handoffs)
 }
 
 /// Accept the caller's sessions on the agent's own socket.

@@ -16,6 +16,7 @@ AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_TUNED_LATENCY_MS = POLICY["tuned_max_latency_ms"]
+TTS_SPEED = POLICY["tts_speed"]
 VOICE_ADAPTERS = {
     "ws-opus": ("websocket", "opus", "direct"),
     "ws-pcm16": ("websocket", "pcm16", "direct"),
@@ -28,6 +29,9 @@ VOICE_ADAPTERS = {
     "webrtc-livekit-sfu": ("webrtc-udp", "opus", "sfu"),
     "webrtc-pion-p2p": ("webrtc-udp", "opus", "p2p"),
 }
+# Browser rows play into the simulated room. MoQ JS cancels nothing yet, so it is the
+# uncancelled baseline. The other rows have neither a room nor a canceller.
+AEC_ROWS = frozenset({"webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "moq-js-direct", "moq-js-relay"})
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,10 @@ def validate_profiles() -> None:
         raise ValueError("Voice AEC RIR is not a pinned corpus asset")
     if any(type(AEC[key]) is not int or AEC[key] < 0 for key in ("acoustic_delay_ms", "far_lead_ms")) or type(AEC["enr_db"]) not in (int, float):
         raise ValueError("invalid locked Voice AEC parameters")
+    if type(POLICY.get("tts_speed")) not in (int, float) or not POLICY["tts_speed"] > 1:
+        raise ValueError("Voice tts_speed must outrun real time")
+    if not AEC_ROWS <= VOICE_ADAPTERS.keys():
+        raise ValueError("Voice AEC rows are not in the matrix")
     if set(voice_profiles()) != set(POLICY["scenarios"]):
         raise ValueError("Voice policy and profile matrix disagree")
     for name in voice_profiles():
@@ -147,4 +155,6 @@ def voice_matrix():
     """Yield the complete adapter/profile matrix in deterministic order."""
     for profile in voice_profiles():
         for adapter in VOICE_ADAPTERS:
+            if scenario_policy(profile)["kind"] == "aec" and adapter not in AEC_ROWS:
+                continue
             yield VoiceCell(adapter, profile)

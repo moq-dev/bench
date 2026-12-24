@@ -169,8 +169,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (7, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (8, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -187,7 +187,8 @@ class VoiceGolden(unittest.TestCase):
             validate(dict(report, schema_version=version, **provenance))
         with self.assertRaisesRegex(ValueError, "corpus_manifest_sha256"):
             validate(dict(report, schema_version=7, **provenance))
-        validate(dict(report, schema_version=7, corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance))
+        for version in (7, 8):
+            validate(dict(report, schema_version=version, corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance))
         for version in (0, -1, True, 2, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
                 validate(dict(report, schema_version=4, text_normalizer_version=version, asr_model_sha256=ASR_MODEL_SHA256))
