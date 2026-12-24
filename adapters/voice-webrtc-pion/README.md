@@ -12,7 +12,7 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
 
 - **Media:** the agent serves every session from one `ice.NewUDPMuxDefault` socket on
   the impairment endpoint. The caller gathers ordinary host candidates on its veth.
-- **Signaling:** the offer and answer cross a Unix socket in the control directory,, as
+- **Signaling:** the offer and answer cross a Unix socket in the control directory, as
   one HTTP POST and its response. `connect_ms` starts at the offer and ends once DTLS connects.
 - **Stack:** `RegisterDefaultInterceptors` only. Pion enables NACK for video alone and
   has no bandwidth estimator by default, so lost Opus stays lost and the encoder targets
