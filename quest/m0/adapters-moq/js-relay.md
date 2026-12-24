@@ -21,7 +21,7 @@ catalog ladder observations).
 
 ## Waiting
 
-- Chrome: stable Chrome 159 ships `WebTransport.getStats()` send-rate estimates in `nixpkgs` `playwright-driver` (same upstream browser dependency as `moq-dev/moq`'s parked `browser-send-estimate.md`, so `@moq/publish` adapts on sender-impaired uplinks without experimental Chromium flags). Check: stock Chromium in `nix develop` reports non-empty send-rate `estimates` in `adapter.json` without `--enable-features=WebTransportStats`.
+- moq-dev/bench: stock Chromium 161 for every browser row, finished on the local branch `chore/chromium-161` and waiting for [moq-dev/bench#83](https://github.com/moq-dev/bench/pull/83). Check: the dev shell's Chromium reports version 161. It has `WebTransport.getStats()` send-rate estimates on by default, which Chrome ships from 160, so `@moq/publish` adapts on sender-impaired uplinks with no feature flag.
 
 ## Related
 
