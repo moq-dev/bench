@@ -151,6 +151,33 @@ class VoiceRunner(Isolated):
                         verify_adapter(wrong, VoiceAdapter(name, *run.VOICE_ADAPTERS[name]),
                                        mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
+    def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
+        path = self.root / "adapter.json"
+        endpoint = {"max_latency_ms": None, "buffer_wait_ms": [30, 80.5]}
+        manifest = {
+            **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
+            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
+            "encoded_bytes": {"up": 100, "down": 100}, "encoder_backend": "fixture", "decoder_backend": "fixture",
+            "sdp_features": dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True),
+            "aec_mode": "none", "versions": {"fixture": "1.0.0"}, "media_interface": "veth-c",
+            "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
+        }
+
+        def verify(name, **update):
+            row = VoiceAdapter(name, *run.VOICE_ADAPTERS[name])
+            path.write_text(json.dumps({**manifest, "adapter": name, "topology": row.topology, **update}))
+            return verify_adapter(path, row, mode="sender", max_latency_ms=750)
+        for name in ("webrtc-livekit-sfu", "webrtc-chrome-default"):
+            self.assertIsNone(verify(name).max_latency_ms)
+            for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
+                        dict(buffer_wait_ms=[float("nan")])):
+                with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
+                    verify(name, **bad)
+        self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
+        for bad in (None, 749):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify("webrtc-pion-p2p", max_latency_ms=bad)
+
     def test_far_lead_is_locked(self):
         self.assertEqual(matrix.AEC["far_lead_ms"], 1000)
         for bad in (800, None, "1000"):

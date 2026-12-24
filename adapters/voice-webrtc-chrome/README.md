@@ -1,0 +1,76 @@
+# Chromium P2P voice
+
+Two headless Chromium peers hold one Opus call across the
+[Voice AI harness](../../runner/README.md#voice-ai-epoch-1-harness). Each role
+runs in its own network namespace, so the media veth is the only route. The
+browser is the one Playwright pins in the dev shell.
+
+```sh
+quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
+  --adapter webrtc-chrome-tuned --profile nat-rebind
+```
+
+| | `webrtc-chrome-default` | `webrtc-chrome-tuned` |
+| --- | --- | --- |
+| SDP | Untouched | `audio/red` first, `useinbandfec=1`, audio NACK added |
+| Jitter buffer | Chromium's own target | `jitterBufferTarget` at the scenario's `max_latency` |
+| Playout start | Immediate | After buffering that budget once |
+| AEC microphone | `audio: true` (AEC3, noise suppression, gain control) | AEC3 only |
+
+## Call
+
+1. The agent offers, announces its ICE socket and waits. Descriptions travel
+   through `--control-dir`, so signaling adds no round trips.
+2. The caller points the agent's host candidate at `--impairment-endpoint`.
+   Any candidate outside the veth, or a second UDP one, voids the run.
+3. Both sides wait up to 8 s for a full second of playout at the jitter
+   buffer's target (`settle_ms`). On
+   `cold-connect-*` the caller speaks as it dials instead, and Chromium drops what
+   it says before the call connects.
+4. The caller speaks, then the agent replies. In `aec` the agent talks first
+   and the caller interrupts the policy's `far_lead_ms` after the reply is first
+   heard.
+
+On `nat-rebind` the caller restarts ICE as soon as Chromium reports the path
+gone. A restart binds a new agent port, so `local` and `hop` describe the first
+path and `hop_history` lists each one. `renegotiated` stays false only while
+the media features are unchanged.
+
+## Echo room
+
+Chromium's canceller processes capture devices, never synthetic tracks. The
+`aec` caller therefore uses a private PulseAudio daemon with one stereo null
+device. Chromium plays into the left channel and records the right.
+[`room.py`](room.py) taps the live render, applies the pinned room response at
+the locked delay and level, adds the caller's speech and plays the sum back.
+Both channels share a sample clock. After the call, the recorded microphone
+must match what the room sent (`room.loop_error`). `downlink.wav` is the render
+tap, not the decoded track.
+
+## Observations
+
+- **`red`**: `getStats()` names the codec inside RED, never RED itself. The flag
+  needs both descriptions to prefer RED and the receiver to discard redundant
+  copies of at least half its packets. Stock calls discard none.
+- **`inband_fec`**: needs both descriptions and both live codecs to carry
+  `useinbandfec=1`.
+- **`dred`**: true when both descriptions carry a DRED parameter. The pinned
+  Chromium has no DRED support, so it reads false.
+- **`max_latency_ms`**: shipping Chromium has no playout cap, so late audio plays
+  late and is scored that way. Tuned reports the target its jitter buffer aimed
+  for over the call, from `getStats()`, and any other target voids the run.
+  Default takes no budget, so it reports `null` and its Pareto sweep stays flat.
+- **`buffer_wait_ms`**: the mean jitter buffer wait over every 100 ms. Tuned can
+  exceed its target here: after a long blackout, retransmitted speech queues
+  behind it and drains at about 40 ms/s.
+- **`tts_handoff_ms`**: when each 20 ms chunk of the reply entered the agent's
+  track, in real time. The first one is `first_audio`.
+- **`connect_ms`**: ICE, DTLS and first playout, counted from when the caller
+  reads the offer.
+- **`trace`**: both directions' RTP, loss, NACK, FEC and jitter buffer counters
+  every 100 ms.
+- **`audio_output_ms`**: `AudioContext.outputLatency`, added to every capture
+  timestamp because the track is tapped before the output device plays it. The
+  echo room taps the device itself, so its render needs none.
+- **Clocks**: each page maps itself to `CLOCK_MONOTONIC` over loopback and
+  reports the round trip as `clock_rtt_ms`.
