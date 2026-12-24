@@ -53,7 +53,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 
 ## Known limits
 
-- Chromium 156's network service crashes when an address goes away while a page opens
+- Chromium 161's network service still crashes when an address goes away while a page opens
   WebTransport streams. It also happens without MoQ. The redial after the crash is
   part of the `nat-rebind` score.
 - After an address change, the relay passes the last words on at once but holds the
