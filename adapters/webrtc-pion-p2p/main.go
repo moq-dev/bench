@@ -72,7 +72,7 @@ func (r *run) add(s *stream, id string) error {
 
 func (r *run) kbps() int {
 	// x264's reconfiguration API uses whole kbit/s.
-	return max(1, (r.bwe.GetTargetBitrate()-opusRate)/1000)
+	return max(1, min(videoRate, r.bwe.mediaBitrate()-opusRate)/1000)
 }
 
 func (r *run) send(offer bool) error {

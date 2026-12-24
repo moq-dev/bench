@@ -20,9 +20,11 @@ const (
 	fps        = 30
 	rate       = 48000
 	samples    = 960
-	opusRate   = 64000
-	y4m        = "YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n"
-	marker     = "FRAME\n"
+	// Pion has no encoder, so these are the runner's shared demand.
+	videoRate = 4000000
+	opusRate  = 64000
+	y4m       = "YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n"
+	marker    = "FRAME\n"
 )
 
 // The harness stamps canonical mono PCM16 WAV and fixed-size 720p30 frames.

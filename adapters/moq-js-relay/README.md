@@ -37,8 +37,8 @@ Both ends use the shared [track source and capture](../chromium/).
 
 - **Publish.** `@moq/publish` captures the source's two tracks as it would a camera
   and microphone. Three on-demand H.264 renditions follow the SFU rows' halving
-  ladder. MoQ chooses each bitrate and what to send, from Chromium's own
-  `WebTransport.getStats()` estimate. Opus targets 64 kbps.
+  ladder. MoQ chooses every bitrate, Opus's included, and what to send, from
+  Chromium's own `WebTransport.getStats()` estimate.
 - **Watch.** The player keeps its automatic delay and rendition choice. Each
   picture goes to the capture the moment the player paints it, at the size the
   decoder produced. Its speaker samples go too, silence included,
