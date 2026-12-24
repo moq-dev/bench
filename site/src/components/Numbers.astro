@@ -11,8 +11,8 @@ interface Props {
 	about: string;
 	/** Where a stack's cell is, in `run.cells` and on this site. */
 	at: (adapter: string) => { path: string; href: string };
-	/** A few words under a stack's name. */
-	aside?: (adapter: string) => string | undefined;
+	/** A few words under a stack's name in one of the tables. */
+	aside?: (adapter: string, table: string) => string | undefined;
 	/** The keys of every cell that shares the scale. */
 	scale: string[];
 }
@@ -65,7 +65,7 @@ function domain(key: string): [number, number] | null {
 							const cell = run.cells[path];
 							return (
 								<tr>
-									<th scope="row"><a href={href}>{adapter.label}</a>{aside?.(adapter.id) && <small>{aside(adapter.id)}</small>}</th>
+									<th scope="row"><a href={href}>{adapter.label}</a>{aside?.(adapter.id, table.label) && <small>{aside(adapter.id, table.label)}</small>}</th>
 									{cell.status === "ok" ? (
 										table.keys.map((key, i) => {
 											const found = readout(run, cell, key);

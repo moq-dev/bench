@@ -4,7 +4,7 @@ import { contrast, DARK, ink, LIGHT, scale } from "@/lib/heat";
 import { beside, between, format, readout, type Value } from "@/lib/readout";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
 import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
-import { rows, TABLES, VIEWS } from "@/lib/views";
+import { copies, rows, TABLES, VIEWS } from "@/lib/views";
 import { run, runs } from "./fixture";
 
 const percent = { unit: "%", better: "higher" } as Metric;
@@ -19,21 +19,28 @@ test("formats without hiding a shortfall or a trace", () => {
 	expect(format(12.4, { unit: "ms", better: "zero" })).toBe("+12\u00a0ms");
 	expect(between(850, 1230, { unit: "ms", better: "lower" })).toBe("850\u00a0ms to 1.23\u00a0s");
 	expect(between(1050, 1230, { unit: "ms", better: "lower" })).toBe("1.05 to 1.23\u00a0s");
+	const bits: Metric = { ...percent, unit: "bps", better: "none" };
+	expect([0, 64_400, 999_400, 2_345_000, 12_340_000].map((value) => format(value, bits))).toEqual([
+		"0\u00a0kbps",
+		"64\u00a0kbps",
+		"999\u00a0kbps",
+		"2.3\u00a0Mbps",
+		"12.3\u00a0Mbps",
+	]);
+	expect(between(850_000, 1_230_000, bits)).toBe("850\u00a0kbps to 1.2\u00a0Mbps");
+	expect(between(1_120_000, 1_230_000, bits)).toBe("1.1 to 1.2\u00a0Mbps");
 	expect(format(2, { unit: "", better: "lower" })).toBe("2");
 	const gaps = { ...({} as Value), short: "gaps" };
 	expect(["0", "1", "2"].map((count) => beside(gaps, count))).toEqual(["0 gaps", "1 gap", "2 gaps"]);
 });
 
-test("VMAF and ViSQOL always come with what they do not cover", () => {
+test("VMAF and ViSQOL always come with what they do not cover, and VMAF with what it cost", () => {
+	const pairs = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"];
 	for (const [name, cell] of Object.entries(run.cells)) {
 		if (cell.status !== "ok") continue;
 		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
-			expect([name, ...readout(run, cell, key).paired.map((value) => value.key)]).toEqual([
-				name,
-				"video.frames_received_pct",
-				"video.freeze_pct",
-			]);
-			expect(lanes(run.metrics, key)).toEqual([key, "video.frames_received_pct", "video.freeze_pct"]);
+			expect([name, ...readout(run, cell, key).paired.map((value) => value.key)]).toEqual([name, ...pairs]);
+			expect(lanes(run.metrics, key)).toEqual([key, ...pairs]);
 		}
 		expect(readout(run, cell, "audio.visqol_mos").paired.map((value) => value.key)).toEqual([
 			"audio.audio_coverage_pct",
@@ -70,8 +77,34 @@ test("a seed that measured nothing never becomes a number", () => {
 test("every metric is in a table and every view colors a real metric", () => {
 	expect(TABLES.flatMap((table) => table.keys).sort()).toEqual(Object.keys(run.metrics).sort());
 	for (const view of VIEWS) for (const key of [view.key, ...view.also]) expect(run.metrics[key]).toBeDefined();
+	for (const view of VIEWS) expect([view.id, run.metrics[view.key].better]).not.toEqual([view.id, "none"]);
 	for (const view of VIEWS)
 		for (const key of view.also) expect(run.metrics[key].with ?? []).not.toContain("video.freeze_pct");
+});
+
+test("a client that sends several sizes says how many, and which one was watched", () => {
+	const cell = structuredClone(Object.values(run.cells).find((found) => found.status === "ok"));
+	if (cell?.status !== "ok") throw new Error("the synthetic run measured nothing");
+	const seeds = Object.values(cell.seeds);
+	const layer = { name: "f", width: 1280, height: 720, bytes_sent: 1 };
+	for (const seed of seeds) {
+		seed.layers = [1, 1, 1].map((frames_sent) => ({ ...layer, frames_sent }));
+		seed.resolutions = { "1280x720": 400, "640x360": 100 };
+	}
+	expect(copies(cell, "sender")).toEqual(["3 sizes sent", "720p watched"]);
+	// The server sends its viewer one size, and a direct call has no other.
+	expect(copies(cell, "receiver")).toEqual([]);
+	// A slow link keeps the top size at home, and the frames of all seeds decide what was watched.
+	seeds[0].layers = [1, 1, 0].map((frames_sent) => ({ ...layer, frames_sent }));
+	seeds[0].resolutions = { "640x360": 1500 };
+	expect(copies(cell, "sender")).toEqual(["2 to 3 sizes sent", "360p watched"]);
+	for (const seed of seeds) {
+		seed.layers = [{ ...layer, frames_sent: 9 }];
+		seed.resolutions = {};
+	}
+	expect(copies(cell, "sender")).toEqual(["1 size sent"]);
+	for (const seed of seeds) seed.layers = null;
+	expect(copies(cell, "sender")).toEqual([]);
 });
 
 test("rows are alphabetical within each path shape, whoever made them", () => {

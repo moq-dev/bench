@@ -18,7 +18,7 @@ const run = latest();
 	<section aria-labelledby="method">
 		<h2 id="method">Method</h2>
 		<ul class="rules">
-			<li><h3>Real stacks</h3><p>Each one sends H.264 and Opus with its own congestion control and adaptation. Nothing is tuned for this test.</p></li>
+			<li><h3>Real stacks</h3><p>Each one sends H.264 and Opus with its own congestion control, adaptation and shipped bitrates. <a href="https://github.com/moq-dev/bench/blob/main/runner/README.md#bitrate-demand">Where a library ships none</a>, all such rows get the same one.</p></li>
 			<li><h3>Real packets</h3><p>Linux <code>tc netem</code> shapes a link between two network namespaces. A run is void unless the kernel saw the media cross it.</p></li>
 			<li><h3>Three seeds</h3><p>Each cell runs {run.seeds.length} times with fixed random seeds. Tables show the median and the spread.</p></li>
 			<li><h3>Warmed up</h3><p>The first {run.warmup_s} seconds are not scored. Cold start has its own metrics.</p></li>

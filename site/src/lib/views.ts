@@ -1,6 +1,6 @@
 // The questions a reader can ask of the matrix, and how a run's rows are named and ordered.
 
-import type { Adapter, AnyRun, Link, Scenario } from "./data";
+import type { Adapter, AnyRun, Cell, Link, Mode, Scenario } from "./data";
 
 export interface View {
 	id: string;
@@ -40,6 +40,7 @@ export const TABLES = [
 			"video.effective_fps",
 			"video.vmaf.mean",
 			"video.vmaf.p05",
+			"link.bitrate_bps",
 			"video.latency_ms.p50",
 			"video.latency_ms.p95",
 		],
@@ -97,6 +98,26 @@ export function rate(bits: number): string {
 /** The direction that carries the media, which is the same link either way round. */
 export function media(scenario: Scenario): Link {
 	return scenario.links.sender.up;
+}
+
+/**
+ * Say what the bitrate of a client that sends to a server paid for: how many sizes it sent at once, and the one that
+ * was mostly on the viewer's screen while scored. Nowhere else does more than one size cross the measured link.
+ */
+export function copies(cell: Cell, mode: Mode): string[] {
+	if (cell.status !== "ok" || mode !== "sender") return [];
+	const seeds = Object.values(cell.seeds);
+	const sent = seeds.flatMap(({ layers }) => (layers ? [layers.filter((layer) => layer.frames_sent > 0).length] : []));
+	if (!sent.length) return [];
+	const [low, high] = [Math.min(...sent), Math.max(...sent)];
+	const shown = new Map<string, number>();
+	for (const { resolutions } of seeds)
+		for (const [size, frames] of Object.entries(resolutions)) shown.set(size, (shown.get(size) ?? 0) + frames);
+	const [most] = [...shown].sort(([, a], [, b]) => b - a);
+	return [
+		`${low === high ? low : `${low} to ${high}`} ${high === 1 ? "size" : "sizes"} sent`,
+		...(most ? [`${most[0].split("x")[1]}p watched`] : []),
+	];
 }
 
 /** Say what a link does in a few short facts. */
