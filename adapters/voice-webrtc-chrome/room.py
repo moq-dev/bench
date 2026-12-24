@@ -21,8 +21,8 @@ from grader.stamp import pilot
 from grader.voice.rir import VAD_RMS, convolve_rir, synthesize_echo
 
 BLOCK = RATE // 100
-# Playback queue, which has to stay inside the acoustic delay.
-LEAD_MS = 40
+# Playback queue. The acoustic delay bounds it, and what it holds is the slack for a late wakeup.
+LEAD_MS = 60
 # Mixing may round a sample. Anything more means the loop slipped.
 TOLERANCE = 2
 MARKER = 8000
