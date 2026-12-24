@@ -74,19 +74,14 @@ async function send({ source }, room, connect, offset, connections) {
 }
 
 async function receive({ capture }, room, connect, offset) {
-  const tracks = new MediaStream()
-  let output
-  room.on(LivekitClient.RoomEvent.TrackSubscribed, track => {
-    tracks.addTrack(track.mediaStreamTrack)
-    if (tracks.getTracks().length === 2) output = capture(tracks)
-  })
+  const output = await capture()
+  room.on(LivekitClient.RoomEvent.TrackSubscribed, track => output.attach(track.mediaStreamTrack))
   await connect()
   await announce('joined', {})
   const { origin_ms } = await wait('origin')
   await wait('ended')
   await new Promise(resolve => setTimeout(resolve, TAIL_MS))
-  if (!output) throw Error('missing LiveKit subscription')
-  const captured = await (await output).stop(origin_ms, offset)
+  const captured = await output.stop(origin_ms, offset)
   const registered = await askServer()
   await announce('drained', {})
   return { registered, ...captured }

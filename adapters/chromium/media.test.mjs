@@ -161,8 +161,10 @@ test('coalesced frames keep one ordered time each, between their neighbors', () 
 	assert.throws(() => presented(frames, new Map()), /presented no captured frame/);
 });
 
-// Play one frame and one audio block through capture's real worker.
-async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0 }) {
+// Play one frame and one audio block through capture's real worker. Both tracks
+// already play before capture starts.
+// They are attached at 70 ms.
+async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, only }) {
 	const close = () => {};
 	const frames = {
 		video: {
@@ -193,23 +195,41 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 	let present;
 	const screen = { requestVideoFrameCallback: (callback) => (present = callback) };
 	globalThis.document = { createElement: () => screen, body: { append() {} } };
+	const played = [];
+	globalThis.MediaStream = class {
+		constructor(tracks) {
+			this.tracks = tracks;
+		}
+	};
+	globalThis.Audio = class {
+		async play() {
+			played.push(this.srcObject.tracks);
+		}
+		pause() {}
+	};
 	let refreshes = 0;
 	let calls = 0;
 	// Most callbacks are late and skip a refresh.
 	globalThis.requestAnimationFrame = (callback) => {
-		assert.ok(!present, 'measured the refresh during playback');
+		assert.ok(!screen.srcObject, 'measured the refresh during playback');
 		refreshes += calls++ % 5 === 1 ? 1 : 2;
+		// Measuring takes real time, which a playing track doesn't wait for.
+		clock = refreshes * 16;
 		setImmediate(callback, refreshes * 16);
 	};
 	const uploads = [];
 	replies = (path) => uploads.push(path) && { ok: true };
-	clock = 70;
 	const tracks = [{ kind: 'video' }, { kind: 'audio' }];
-	const output = await capture({
-		getTracks: () => tracks,
-		getVideoTracks: () => tracks.slice(0, 1),
-		getAudioTracks: () => tracks.slice(1),
-	});
+	const output = await capture();
+	clock = 70;
+	if (only) {
+		output.attach(tracks.find(({ kind }) => kind === only));
+		return output.stop(0, 0);
+	}
+	for (const track of tracks) output.attach(track);
+	// A track that waits for anything here would play on unread and unheard.
+	assert.deepEqual([screen.srcObject.tracks, ...played], [[tracks[0]], [tracks[1]]]);
+	assert.throws(() => output.attach({ kind: 'audio' }), /duplicate audio/);
 	while (uploads.filter((path) => path === 'frame').length <= coalesced) await new Promise(setImmediate);
 	const frame = { rtpTimestamp, mediaTime, presentedFrames: 1 };
 	// A frame displayed before capture attached matches nothing.
@@ -255,4 +275,8 @@ test('frames without a callback are kept and counted as estimates', async () => 
 
 test('an unreported output latency fails the capture', async () => {
 	await assert.rejects(record({ timestamp: 0, mediaTime: 0, latency: 0 }), /output latency/);
+});
+
+test('a capture without both tracks fails', async () => {
+	await assert.rejects(record({ timestamp: 0, mediaTime: 0, only: 'video' }), /expected audio and video/);
 });

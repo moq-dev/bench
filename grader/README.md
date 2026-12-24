@@ -22,6 +22,11 @@ Add `timestamps.json` to the capture directory. This example describes
 three displayed frames and two 960-sample audio buffers separated by
 a 20 ms playout gap. Times are milliseconds on the same clock as the source.
 
+Every time is on one plane: when the media reaches the user's screen and
+speaker, display and speaker delay included. The grader cannot tell a hand-off
+to the compositor or audio device from that, so the
+[runner](../runner/README.md#presentation) puts every row on this plane.
+
 ```json
 {
   "origin_ms": 20000,
@@ -71,11 +76,13 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 3` and
+scoring and rendering. `report.json` contains `schema_version: 4` and
 `epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
 metrics. Change the schema version before changing these formulas, and the
-epoch too after the first public publication.
+epoch too after the first public publication. Version 4 moved the native rows to
+the user's screen and speaker, so their latency and lip sync do not compare with
+version 3.
 
 `--warmup <seconds>` leaves that much leading reference media unscored. It
 defaults to zero and the runner always passes the epoch's `warmup_s`. Video,
@@ -155,6 +162,8 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 8 changed no formula. It marks the shared synthesis schedule and the earlier `tts-blackout-*`
+loss described in the [runner](../runner/README.md#voice-ai-epoch-1-harness).
 
 - `word_timestamps_ms` holds one onset per normalized word, from the pinned recognizer's
   token times on the original recordings.

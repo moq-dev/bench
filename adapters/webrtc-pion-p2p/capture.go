@@ -210,6 +210,20 @@ func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wa
 	return
 }
 
+// Log when a decoded picture leaves for the display. The runner adds the
+// display and speaker delay to every native row.
+func (r *run) show(frame []byte, clock func() time.Time) error {
+	at := r.clock.ms(clock())
+	if _, err := r.video.output.WriteString(marker); err != nil {
+		return err
+	}
+	if _, err := r.video.output.Write(frame); err != nil {
+		return err
+	}
+	r.times.Video = append(r.times.Video, picture{at, int(r.c.decoder.width), int(r.c.decoder.height)})
+	return nil
+}
+
 func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 	var sink speaker
 	var video pictures
@@ -280,14 +294,9 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				lastPLI = time.Now()
 			}
 			if decoded {
-				at := r.clock.ms(time.Now())
-				if _, err = r.video.output.WriteString(marker); err != nil {
+				if err = r.show(frame, time.Now); err != nil {
 					return err
 				}
-				if _, err = r.video.output.Write(frame); err != nil {
-					return err
-				}
-				r.times.Video = append(r.times.Video, picture{at, int(r.c.decoder.width), int(r.c.decoder.height)})
 			}
 		}
 		if drained && wake == nil {

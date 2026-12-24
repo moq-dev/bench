@@ -19,8 +19,8 @@ sees the impairment. A reconnect on either side voids the run.
 The publisher uses LiveKit's 180p, 360p and 720p H.264 presets with every
 layer enabled. The [shared Chromium workers](../chromium/) inject the stamped
 clip and capture decoded tracks. LiveKit announces video after the first
-publisher RTP, so playback starts once both clients have joined and capture
-attaches when the subscriptions arrive.
+publisher RTP, so playback starts once both clients have joined. Capture is
+ready before the subscriber joins, and attaches to each track as it is announced.
 
 The server runs LiveKit's documented `room.sync_streams` option. By default it
 sends audio and video in separate `msid` streams, and Chromium then never runs

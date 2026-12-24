@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+# Shipping Chromium exposes no latency cap, so these rows report the buffer wait they measured.
+_UNCAPPED = {"webrtc-livekit-sfu", "webrtc-chrome-default"}
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
 
@@ -31,7 +35,7 @@ class VoiceManifest:
     codec: str
     sample_rate_hz: int
     channels: int
-    max_latency_ms: int
+    max_latency_ms: int | None
     encoded_bytes: dict[str, int]
     versions: dict[str, str]
     hop: dict[str, str]
@@ -68,7 +72,14 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     if type(channels) is not int or channels != 1:
         raise ValueError("Voice AI requires mono audio")
     observed_latency = data.get("max_latency_ms")
-    if type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
+    if expected.name in _UNCAPPED:
+        if "max_latency_ms" not in data or observed_latency is not None:
+            raise ValueError("an uncapped row must report max_latency_ms as null")
+        for role in (data, data.get("agent", {})):
+            waits = role.get("buffer_wait_ms")
+            if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
+                raise ValueError("an uncapped row must report the buffer wait of both endpoints")
+    elif type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
         raise ValueError("max_latency_ms was not observed from the live adapter")
     encoded = data.get("encoded_bytes")
     if not isinstance(encoded, dict) or any(type(encoded.get(direction)) is not int or encoded[direction] <= 0 for direction in ("up", "down")):
@@ -105,6 +116,39 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
         raise ValueError("runtime media interface does not match the dedicated media leg")
     return VoiceManifest(expected.name, mode, expected.transport, expected.codec, sample_rate, channels,
                          observed_latency, {k: int(v) for k, v in encoded.items()}, versions, hop, data)
+
+
+# The synthesizer hands speech over in the 20 ms frames every row sends.
+TTS_CHUNK_MS = 20
+# The grader allows the same runtimes this much to keep the locked AEC lead. A wrong speed
+# drifts past it, while a busy host's stall that the synthesizer catches up on does not.
+TTS_TOLERANCE_MS = 100
+# No chunk may stall for as long as the shortest downlink blackout.
+TTS_STALL_MS = 500
+
+
+def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float) -> None:
+    """Require the agent's observed chunk hand-offs to follow the shared synthesis schedule."""
+    handoffs = json.loads((work / "agent.json").read_text()).get("tts_handoff_ms")
+    if not isinstance(handoffs, list) or any(type(at) not in (int, float) or not math.isfinite(at) for at in handoffs):
+        raise ValueError("agent did not observe its synthesis hand-offs")
+    if len(handoffs) != math.ceil(reply_ms / TTS_CHUNK_MS):
+        raise ValueError("agent did not synthesize the whole reply")
+    events = [json.loads(line) for line in (work / "agent.events.jsonl").read_text().splitlines()]
+    first = [event["monotonic_ms"] for event in events if event.get("event") == "first_audio"]
+    if len(first) != 1 or abs(first[0] - handoffs[0]) > 1:
+        raise ValueError("first_audio is not the first synthesized chunk's hand-off")
+    # A WebRTC track takes audio only as it plays, so its chunks may wait for real time.
+    slowest = 1 if transport == "webrtc-udp" else speed
+    elapsed = [at - handoffs[0] for at in handoffs]
+    # Differences of large monotonic floats round.
+    if any(at < index * TTS_CHUNK_MS / speed - 0.001 for index, at in enumerate(elapsed)):
+        raise ValueError("synthesis outran the shared schedule")
+    late = [at - index * TTS_CHUNK_MS / slowest for index, at in enumerate(elapsed)]
+    median, worst = statistics.median(late), max(late)
+    if median > TTS_TOLERANCE_MS or worst > TTS_STALL_MS:
+        raise ValueError(f"synthesis fell behind the shared schedule: {median:.0f} ms at the median chunk, {worst:.0f} ms at worst")
+
 
 def merge_roles(work: Path, target: str) -> None:
     """Combine observations at the senders, rejecting conflicting session data."""

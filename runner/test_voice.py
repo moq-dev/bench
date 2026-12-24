@@ -10,12 +10,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+
 from . import host
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
-from .voice.contract import VoiceAdapter, merge_roles, verify_adapter
-from .voice.impairment import verify_impairment
+from .voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
+from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
+from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
@@ -30,6 +33,12 @@ def good_report():
                 text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
                 uplink=dict(paired, wer=0, entity_accuracy_pct=100),
                 downlink=dict(paired, visqol_mos=4.6))
+
+
+def stamp_reply(cache, source):
+    """Stand in for the corpus with only the reply, whose length sets the synthesis schedule."""
+    source.mkdir()
+    write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", np.zeros(RATE, "i2"))
 
 
 def fixture_grade(source, work, destination):
@@ -101,7 +110,7 @@ class VoiceRunner(Isolated):
             index(self.root, {})
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "grade", fixture_grade)
     def test_run_voice_media_paths(self):
@@ -142,6 +151,33 @@ class VoiceRunner(Isolated):
                         verify_adapter(wrong, VoiceAdapter(name, *run.VOICE_ADAPTERS[name]),
                                        mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
+    def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
+        path = self.root / "adapter.json"
+        endpoint = {"max_latency_ms": None, "buffer_wait_ms": [30, 80.5]}
+        manifest = {
+            **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
+            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
+            "encoded_bytes": {"up": 100, "down": 100}, "encoder_backend": "fixture", "decoder_backend": "fixture",
+            "sdp_features": dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True),
+            "aec_mode": "none", "versions": {"fixture": "1.0.0"}, "media_interface": "veth-c",
+            "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
+        }
+
+        def verify(name, **update):
+            row = VoiceAdapter(name, *run.VOICE_ADAPTERS[name])
+            path.write_text(json.dumps({**manifest, "adapter": name, "topology": row.topology, **update}))
+            return verify_adapter(path, row, mode="sender", max_latency_ms=750)
+        for name in ("webrtc-livekit-sfu", "webrtc-chrome-default"):
+            self.assertIsNone(verify(name).max_latency_ms)
+            for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
+                        dict(buffer_wait_ms=[float("nan")])):
+                with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
+                    verify(name, **bad)
+        self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
+        for bad in (None, 749):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify("webrtc-pion-p2p", max_latency_ms=bad)
+
     def test_far_lead_is_locked(self):
         self.assertEqual(matrix.AEC["far_lead_ms"], 1000)
         for bad in (800, None, "1000"):
@@ -153,7 +189,7 @@ class VoiceRunner(Isolated):
                 matrix.validate_profiles()
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
     def test_aec_runs_require_the_locked_lead(self):
@@ -164,10 +200,85 @@ class VoiceRunner(Isolated):
             fixture_grade(source, work, destination)
 
         with patch.object(run, "grade", record):
-            run.run_voice(self.root / "locked", adapter="ws-opus", profile="aec")
+            run.run_voice(self.root / "locked", adapter="moq-js-direct", profile="aec")
             self.assertEqual(graded[-1]["far_lead_ms"], 1000)
             with patch.dict(run.AEC, far_lead_ms=900), self.assertRaisesRegex(ValueError, "AEC metadata"):
-                run.run_voice(self.root / "unlocked", adapter="ws-opus", profile="aec")
+                run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
+
+    def test_only_browser_rows_run_aec(self):
+        rows = {"webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "moq-js-direct", "moq-js-relay"}
+        cells = set(voice_matrix())
+        self.assertEqual({cell.adapter for cell in cells if cell.profile == "aec"}, rows)
+        # Every other pair of row and profile stays.
+        self.assertEqual(len(cells), len(matrix.VOICE_ADAPTERS) * (len(matrix.voice_profiles()) - 1) + len(rows))
+        for name in matrix.VOICE_ADAPTERS.keys() - rows:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "no Voice cell"):
+                run.run_voice(self.root / name, adapter=name, profile="aec")
+        # A listed row that skips it leaves the matrix incomplete.
+        completed = {(cell, seed): {} for cell in cells for seed in VOICE_SEEDS}
+        for seed in VOICE_SEEDS:
+            del completed[VoiceCell("moq-js-direct", "aec"), seed]
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            index(self.root, completed)
+
+    def test_synthesis_follows_the_shared_schedule(self):
+        def verify(handoffs, transport="quic", first=1000.0, reply_ms=8090):
+            (self.root / "agent.json").write_text(json.dumps({"tts_handoff_ms": handoffs}))
+            (self.root / "agent.events.jsonl").write_text(json.dumps({"event": "first_audio", "monotonic_ms": first}) + "\n")
+            verify_synthesis(self.root, transport=transport, reply_ms=reply_ms, speed=matrix.TTS_SPEED)
+
+        def paced(speed, late=0.0):
+            return [1000 + i * 20 / speed + (late if i else 0) for i in range(405)]
+
+        verify(paced(6))
+        verify(paced(6, late=99))
+        # A busy host's stall that the synthesizer catches up on.
+        verify([at + (110 if 40 <= i < 60 else 0) for i, at in enumerate(paced(6))])
+        # A WebRTC track plays the same schedule out in real time.
+        verify(paced(6), "webrtc-udp")
+        verify(paced(1, late=99), "webrtc-udp")
+        for handoffs, transport, reason in (
+                (paced(1000), "quic", "outran"), (paced(1000), "webrtc-udp", "outran"), (paced(7), "quic", "outran"),
+                (paced(5), "quic", "fell behind"), (paced(1), "websocket", "fell behind"), (paced(6, late=101), "quic", "fell behind"),
+                (paced(0.9), "webrtc-udp", "fell behind"), (paced(6)[:-1], "quic", "whole reply"),
+                # Blocked on a full send buffer through the second half.
+                ([at + (501 if i > 300 else 0) for i, at in enumerate(paced(6))], "websocket", "fell behind"),
+                (None, "quic", "did not observe"), ([*paced(6)[:-1], None], "quic", "did not observe")):
+            with self.subTest(reason=reason, transport=transport), self.assertRaisesRegex(ValueError, reason):
+                verify(handoffs, transport)
+        # The caller hearing the reply is not the agent starting it.
+        with self.assertRaisesRegex(ValueError, "first_audio"):
+            verify(paced(6), first=1150.0)
+
+    def test_blackout_must_hit_the_reply(self):
+        def share(during, after, drops=10, queued=(0, 0), encoded=33_000):
+            """Each side is its bytes and packets, after a link that carried 30 KB in 200 packets."""
+            def at(*sides):
+                return {"bytes": 30_000 + sum(side[0] for side in sides), "packets": 200 + sum(side[1] for side in sides)}
+
+            return unsent_share({
+                "loss_start_offered": at(), "loss_end_offered": at(during), "drops": drops,
+                "loss_end_delivered": at((-queued[0], -queued[1])), "end_delivered": at(after)}, encoded)
+
+        # Captured on ws-opus, moq-native-direct and ws-pcm16 at a third of the reply.
+        self.assertGreater(share((8052, 32), (26420, 40), encoded=30_936), 0.5)
+        self.assertGreater(share((26815, 173), (27249, 60)), 0.5)
+        self.assertGreater(share((57532, 38), (306195, 210), encoded=388_800), 0.5)
+        # Lost for good and never sent again.
+        self.assertGreater(share((34616, 194), (300, 4)), 0.5)
+        for bad in (
+                # Captured before the shared schedule, when the reply had already crossed.
+                dict(during=(1089, 9), after=(558, 5)), dict(during=(0, 0), after=(314, 3), drops=0),
+                dict(during=(26815, 173), after=(27249, 60), drops=0),
+                # The last 30% in a packet per frame, sent twice.
+                dict(during=(18_000, 120), after=(18_000, 120)),
+                # What was still queued as the loss began had escaped it.
+                dict(during=(2000, 9), after=(3000, 9), queued=(30_000, 20))):
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "idle link|unsent when"):
+                share(**bad)
+        for missing in (None, {}, {"drops": 3}):
+            with self.assertRaisesRegex(ValueError, "missing kernel counters"):
+                unsent_share(missing, 33_000)
 
     def test_anchor_must_share_the_capture_clock(self):
         started = time.monotonic()
@@ -293,7 +404,7 @@ class VoiceRunner(Isolated):
             cleanup.assert_called_once()
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     def test_failed_bind_cleans_stage(self):
         with patch.object(run, "executable", return_value=Path(sys.executable)):
             with self.assertRaises(subprocess.CalledProcessError):

@@ -205,7 +205,7 @@ func runCaller(ctx context.Context, o options) error {
 	encoded := make(chan error, 1)
 	go func() {
 		defer close(mic)
-		encoded <- utterance(codec, pcm, func(i int, data []byte) error {
+		encoded <- utterance(codec, pcm, func() {}, func(i int, data []byte) error {
 			// A frame exists once its last sample has been spoken.
 			sleepUntil(origin + float64((i+1)*frameMS))
 			mic <- data
