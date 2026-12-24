@@ -236,7 +236,7 @@ steal count as busy. Offline stamping and grading are outside that window.
 Voice adapters use the audio-only contract exposed by `python3 -m runner.voice`.
 The runner passes `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
 `--impairment-endpoint`, `--manifest-out`, `--events-out`, `--uplink-asset`,
-and `--downlink-asset` to each adapter. The asset flags carry the epoch policy's
+`--downlink-asset`, and `--tts-speed` to each adapter. The asset flags carry the epoch policy's
 pinned IDs and each role's metadata must echo them.
 `ws-opus` negotiates Opus at 48 kHz mono. The explicit `ws-pcm16` row negotiates
 raw 24 kHz mono PCM16 binary frames. JSON manifests must contain live negotiated
@@ -279,10 +279,43 @@ passes, raw impairment and adapter reports, transcript and timeline JSONL, and
 playable conversation evidence. Any missing cell or changed evidence aborts the
 atomic publication.
 
-For downlink TTS profiles, the agent must write a monotonic `first_audio` event
-when the first reply audio is observed. The loss phase is applied on the agent
-veth from that event so the TTS transition is anchored to observed audio timing
-instead of process launch.
+Every agent speaks its reply on one synthesis schedule, `tts_speed` in the epoch
+policy. 20 ms chunk `i` exists `i * 20 / tts_speed` ms after the first one. At
+`tts_speed = 6`, the speed Kyutai reports for its streaming
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md)
+on a laptop CPU, the 8.09 s reply takes 1.35 s. The schedule models only the
+synthesizer. Past the hand-off, each transport sends by its own rules.
+
+The agent stamps every chunk as it enters the adapter's send path, before any
+transport backpressure, and reports the stamps as `tts_handoff_ms`. It writes a
+monotonic `first_audio` event at the first one, on every row. The runner voids a
+capture that hands over any chunk before it exists, misses a chunk, falls more
+than 100 ms behind at the median chunk, or stalls for more than 500 ms.
+
+`tts-blackout-*` drops everything the agent sends from 500 ms after `first_audio`.
+By then 37% of the reply exists. The rows do not all face the same test:
+
+- **WebSocket and MoQ** send each chunk as it is synthesized, so their player can
+  hold about 2.5 s of speech when the loss begins. The rest of the reply is lost,
+  and has to be recovered before that runs out.
+- **WebRTC** feeds a live track, which takes audio only as fast as it plays. Its
+  hand-offs may therefore follow real time, and its player holds no more than its
+  jitter buffer. It loses what plays during the blackout. That is a real limit of
+  the transport, so the scenario does not hide it.
+
+A kernel counter in front of the agent's netem queue proves the loss hit the
+reply, because it also counts what netem drops. The runner voids the cell unless
+packets were dropped and the agent still sent at least half of the reply's encoded
+bytes after the loss began, not counting packet headers. `impairment.report.json`
+records this as `unsent_share`, beside the raw counters in `raw.blackout`.
+
+`aec` runs only on the browser rows, `AEC_ROWS` in
+[the matrix](voice/matrix.py), because only they play into the simulated room. The
+Chrome and LiveKit rows cancel its echo with libwebrtc's AEC3. MoQ JS cancels
+nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-baseline"`).
+A run that asks for `aec` on another row is refused, and a full run without `aec`
+on a listed row cannot publish.
+
 Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 `monotonic_ms` read from the host's `CLOCK_MONOTONIC`, written once the event has
 happened. The runner voids a capture whose stamp falls outside it, so convert

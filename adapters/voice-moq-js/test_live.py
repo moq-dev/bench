@@ -20,7 +20,7 @@ from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
 ROWS = ("moq-js-direct", "moq-js-relay")
-SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
+SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
 
 
 def stamp(_, source):
@@ -107,7 +107,7 @@ class Live(unittest.TestCase):
             patcher = patch.object(run, name, value)
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        # Every call plays in real time in its own Chromium. All 14 at once starve each other's audio.
+        # Every call plays in real time in its own Chromium. All 16 at once starve each other's audio.
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(run_cell, cells))
 
@@ -148,14 +148,23 @@ class Live(unittest.TestCase):
                 self.assertEqual(loose["agent"]["gaps"], [])
                 self.assertGreater(late["up"][-10], lost["up"][-10] + 500)
 
-    def test_lookahead_hides_a_downlink_blackout(self):
+    def test_lookahead_outlasts_a_short_downlink_blackout(self):
         def check(manifest, report, evidence):
-            lost, restored = report["raw"]["phase_evidence"]
-            self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], 1900)
+            self.assertGreaterEqual(report["unsent_share"], 0.5)
             self.assertGreaterEqual(coverage(evidence["down"]), 98)
             heard = [value for value in evidence["down"] if value is not None]
             self.assertLess(max(heard) - min(heard), 50)
             self.assertEqual(manifest["playout"]["underruns"], 0)
+
+        self.each("tts-blackout-500", check)
+
+    def test_a_long_downlink_blackout_loses_no_speech(self):
+        def check(manifest, report, evidence):
+            lost, restored = report["raw"]["phase_evidence"]
+            self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], 1900)
+            self.assertGreaterEqual(report["unsent_share"], 0.5)
+            # Only about 0.5 s of the lookahead is left for recovery, so the player may run dry.
+            self.assertGreaterEqual(coverage(evidence["down"]), 98)
 
         self.each("tts-blackout-2000", check)
 

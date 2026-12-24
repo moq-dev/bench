@@ -45,4 +45,5 @@ travels through `--control-dir`. Turns are framed by small JSON text messages.
 control, and the TCP, TLS and upgrade time of every connection. The first
 packet of a connection also waits for ARP, which adds a round trip to `tcp_ms`.
 
-The `aec` scenario is rejected because neither row has an echo canceller.
+The `aec` scenario is rejected because neither row has an echo canceller, and the matrix never
+schedules it here.

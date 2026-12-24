@@ -155,6 +155,8 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 8 changed no formula. It marks the shared synthesis schedule and the earlier `tts-blackout-*`
+loss described in the [runner](../runner/README.md#voice-ai-epoch-1-harness).
 
 - `word_timestamps_ms` holds one onset per normalized word, from the pinned recognizer's
   token times on the original recordings.

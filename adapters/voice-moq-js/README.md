@@ -42,7 +42,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   shows how late the last packet really arrived.
 - **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.
-  Nothing cancels it, which `aec_mode: "browser-baseline"` records.
+  Nothing cancels it, so these rows score as the uncancelled baseline, which `aec_mode: "browser-baseline"` records.
 
 ## Known limits
 
