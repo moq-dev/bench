@@ -171,7 +171,7 @@ function wavHeader(length) {
 }
 
 async function report(page, name, clock, extra) {
-	const { sent_bytes, received_bytes, ...seen } = observations(await page.call('observe'), config.max_latency_ms);
+	const { sent_bytes, received_bytes, ...seen } = observations(await page.call('observe'));
 	const backend = `chromium ${page.version} libwebrtc ${seen.negotiated_codec}`;
 	const mode = config.role === 'agent' ? 'agent' : 'sender';
 	writeFileSync(

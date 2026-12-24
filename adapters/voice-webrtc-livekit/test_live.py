@@ -20,6 +20,7 @@ class LiveKit(Live):
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
+        self.assertIsNone(manifest["max_latency_ms"])
         self.assertEqual(manifest["bitrate_bps"], 32_000)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
         self.assert_cold(cells["cold-connect-200"], 200)

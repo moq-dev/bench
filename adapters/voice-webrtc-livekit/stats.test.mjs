@@ -17,21 +17,21 @@ function sample() {
 	const report = { stats, local: sdp, remote: sdp, encodings: [{ maxBitrate: 32000 }] };
 	return { reports: [report], waits: [30, 80], restarts: 0, formats: ['48000/1'], settings: {}, find: (id) => stats.find((s) => s.id === id) };
 }
-const BUDGET = 150;
 
 test('RED resolves to the Opus it carries', () => {
-	const seen = observations(sample(), BUDGET);
+	const seen = observations(sample());
 	assert.equal(seen.negotiated_codec, 'opus');
 	assert.deepEqual(seen.hop, { local: '10.231.0.1:4000', remote: '10.231.0.2:5000' });
 	assert.deepEqual(seen.sdp_features, { red: true, inband_fec: true, dred: false, audio_nack: true });
 	assert.equal(seen.aec_mode, 'none');
+	assert.deepEqual([seen.max_latency_ms, seen.buffer_wait_ms], [null, [30, 80]]);
 	assert.deepEqual([seen.sent_bytes, seen.received_bytes, seen.channels], [900, 700, 1]);
 });
 
 test('bytes from a connection replaced by a full reconnect still count', () => {
 	const live = sample();
 	live.reports.unshift({ ...live.reports[0], stats: [{ type: 'outbound-rtp', bytesSent: 100 }] });
-	assert.equal(observations(live, BUDGET).sent_bytes, 1000);
+	assert.equal(observations(live).sent_bytes, 1000);
 });
 
 test('reject anything the runner must void', () => {
@@ -50,13 +50,8 @@ test('reject anything the runner must void', () => {
 	for (const [reason, change] of Object.entries(changes)) {
 		const live = sample();
 		change(live);
-		assert.throws(() => observations(live, BUDGET), new RegExp(reason));
+		assert.throws(() => observations(live), new RegExp(reason));
 	}
-});
-
-test('the budget is reported only while every buffer wait stayed within it', () => {
-	assert.equal(observations(sample(), BUDGET).max_latency_ms, BUDGET);
-	assert.equal(observations({ ...sample(), waits: [30, 150.4, 20] }, BUDGET).max_latency_ms, 151);
 });
 
 test('buffer wait averages only the audio played between two snapshots', () => {

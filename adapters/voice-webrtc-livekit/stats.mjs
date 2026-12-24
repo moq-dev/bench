@@ -26,15 +26,7 @@ export function bufferWait(last, next) {
 	if (emitted > 0) return (1000 * (next.jitterBufferDelay - last.jitterBufferDelay)) / emitted;
 }
 
-// Stock Chromium has no latency bound to read back. A call that waited past the budget reports
-// its longest wait instead, which the runner rejects.
-export function maxLatency(waits, budget) {
-	if (!waits.length) throw Error('jitter buffer wait was not observed');
-	const longest = Math.max(...waits);
-	return longest <= budget ? budget : Math.ceil(longest);
-}
-
-export function observations({ reports, waits, restarts, formats, settings }, budget) {
+export function observations({ reports, waits, restarts, formats, settings }) {
 	const { stats, local, remote, encodings } = reports.at(-1);
 	const byId = new Map(stats.map((s) => [s.id, s]));
 	const [sent, ...extraSent] = find(stats, 'outbound-rtp');
@@ -55,6 +47,7 @@ export function observations({ reports, waits, restarts, formats, settings }, bu
 	const [format, ...others] = formats;
 	if (!format || others.length) throw Error('unstable capture format ' + formats);
 	const [hz, channels] = format.split('/').map(Number);
+	if (!waits.length) throw Error('jitter buffer wait was not observed');
 	return {
 		transport: 'webrtc-' + there.protocol,
 		negotiated_codec: name,
@@ -67,7 +60,8 @@ export function observations({ reports, waits, restarts, formats, settings }, bu
 		hop: { local: here.address + ':' + here.port, remote: there.address + ':' + there.port },
 		sent_bytes: reports.reduce((sum, r) => sum + find(r.stats, 'outbound-rtp').reduce((n, s) => n + s.bytesSent, 0), 0),
 		received_bytes: reports.reduce((sum, r) => sum + find(r.stats, 'inbound-rtp').reduce((n, s) => n + s.bytesReceived, 0), 0),
-		max_latency_ms: maxLatency(waits, budget),
+		// Stock Chromium has no latency cap to read back, only the wait it chose.
+		max_latency_ms: null,
 		buffer_wait_ms: waits,
 		reconnects: restarts,
 		peer_connections: reports.length,
