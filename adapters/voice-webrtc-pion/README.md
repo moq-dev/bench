@@ -20,10 +20,12 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
 - **Turn:** the agent replies once the caller's turn ends and any rotated address has
   recovered. The caller's microphone sends silence after its turn until both directions drain.
 - **Reply:** the track takes each 20 ms chunk in real time, as it plays, so the synthesizer
-  never runs ahead. `tts_handoff_ms` stamps each chunk as it enters the track.
+  never runs ahead. `tts_handoff_ms` stamps each chunk as it enters the track, and the
+  first stamp is the reply's origin.
 - **Cold connect:** the caller speaks as it dials. Pion sends nothing before DTLS
   connects, so those words are lost.
-- **Playout:** a 48 kHz device plays packets in order, on arrival when its queue is empty.
+- **Playout:** both ends hand packets to a 48 kHz output in order, on arrival when the queue is
+  empty, and log when. The runner adds the caller's speaker.
   The queue drops its oldest packet beyond `max_latency`.
 - **Rebind:** Pion reports a disconnect after its stock 5 s timeout. The caller then
   restarts ICE and gathers its new address. Speech in between is lost.

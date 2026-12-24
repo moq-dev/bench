@@ -59,6 +59,10 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/chromium/media.test.mjs"
 
+[tests.chromium-webtransport]
+tier = "pr"
+run = "node --test adapters/chromium/webtransport.test.mjs"
+
 [tests.webrtc-mediasoup-sfu]
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]

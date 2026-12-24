@@ -676,6 +676,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
                 barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks,
             )
+            if scenario == "aec":
+                # The reply plays on whichever device feeds the room, not the shared speaker, so
+                # its timing compares with no other row.
+                downlink.update(latency_ms=None, ttfa_ms=None)
             report["downlink"] = downlink
 
         phases = []

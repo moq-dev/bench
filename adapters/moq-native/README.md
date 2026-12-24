@@ -40,9 +40,6 @@ short.
 Timestamps are `moq play`'s own hand-off times. The runner adds the
 [display and speaker delay](../../runner/README.md#presentation).
 
-## Known gap
-
-`moq play --output-video` exits when ABR changes rendition, which fails the
-relay row's run. It passes only where playback stays on one rung, as in Clean
-and `low-bw`:
-[moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456).
+`moq play` writes one file size, the ladder's 1280x720, and scales smaller
+renditions up to it. Its metrics log the size each picture was decoded at, which
+is what the row reports, so a scaled picture never counts as native 720p.

@@ -17,7 +17,7 @@ Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
 
 - ✅ Split `js-direct.md` from `native.md` so pure-Rust MoQ Native Direct +
   Relay proceed immediately while `moq-js-direct` keeps its dependencies on
-  `js-relay.md` and stable Chrome 159 `WebTransport.getStats()` send-rate
+  `js-relay.md` and Chrome 160 `WebTransport.getStats()` send-rate
   estimates (preserving shipping-Chrome parity with WebRTC).
 
 Decided 2026-12-24 (maintainer, `/quest-yolo`): ✅ use stock Chromium 161 for
@@ -29,7 +29,7 @@ every browser row instead of waiting for Chrome 159, which shipped with
 Implementation steps:
 
 - Reuse the shared Chromium `@moq/publish`/`@moq/watch` capture harness from
-  `js-relay.md` and the shipped `moq` CLI conventions from `native.md` (zero
+  `js-relay.md` and the shipped `moq` CLI conventions from `adapters/moq-native` (zero
   custom bench-only MoQ code or rate controllers).
 - Implement the runner's two-role Linux two-netns `veth` + `tc netem` contract
   (`--role impaired|peer`, `--local-ip`, `--peer-ip`, `--control-dir`,
@@ -50,7 +50,6 @@ Implementation steps:
 ## Required
 
 - [MoQ JS Relay adapter (@moq/publish -> moq-relay -> @moq/watch)](/quest/m0/adapters-moq/js-relay.md) - shared Chromium `@moq/publish` and `@moq/watch` capture harnesses
-- [MoQ Native Direct and MoQ Native Relay adapters](/quest/m0/adapters-moq/native.md) - shared headless `moq` CLI A/V I/O conventions
 
 ## Related
 
