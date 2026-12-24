@@ -3,9 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pion/rtcp"
@@ -66,54 +67,100 @@ func (s *stream) observe(p packet) error {
 
 const audioPeriod = time.Second * samples / rate
 
-// speaker plays decoded audio when it is due and logs each run of it.
+// Serialize decoded PCM at 48 kHz. A late packet starts another block if
+// the device ran dry. A burst waits for the already queued samples to play.
 type speaker struct {
-	playout
-	samples int
-	pcm     [samples * 2]byte
+	mu       sync.Mutex
+	timeline []audioBuffer
+	newest   time.Duration // one past the source time of the last decoded packet
+	frames   int
+	end      time.Time
+	pcm      [samples * 2]byte
+
+	// Only the media-sdk row sets these. Its mixer plays on its own goroutine.
+	mixed  *mixed
+	played chan struct{}
+	closed bool
+	err    error
 }
 
-func (a *speaker) receive(r *run, p *rtp.Packet, now time.Time) error {
+type audioBuffer struct {
+	source time.Duration
+	at     time.Time
+}
+
+func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
 	ticks := p.Timestamp - r.audio.start
 	if ticks%samples != 0 || ticks >= 1<<31 {
 		return errors.New("Opus timestamp outside source buffers")
 	}
-	if err := a.play(r, now); err != nil {
+	source := time.Duration(ticks) * time.Second / rate
+	if source < a.newest {
+		return nil
+	}
+	if err := r.c.decodeAudio(p.Payload, a.pcm[:]); err != nil {
 		return err
 	}
-	// The decoder still needs what is not heard.
-	for _, data := range a.push(int64(ticks/samples), p.Payload, now) {
-		if err := r.c.decodeAudio(data, a.pcm[:]); err != nil {
+	a.newest = source + 1
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !r.mixer {
+		return a.hand(r, source, true, a.pcm[:], clock())
+	}
+	if a.mixed == nil {
+		if err := a.startMixer(r); err != nil {
 			return err
 		}
 	}
-	return nil
+	return errors.Join(a.err, a.mixed.feed(source, a.pcm[:]))
 }
 
-func (a *speaker) play(r *run, now time.Time) error {
-	for h := a.pop(now); h != nil; h = a.pop(now) {
-		if err := r.c.decodeAudio(h.data, a.pcm[:]); err != nil {
-			return err
-		}
-		if h.fresh {
-			r.times.Audio = append(r.times.Audio, block{a.samples, r.clock.ms(h.at)})
-		}
-		if _, err := r.audio.output.Write(a.pcm[:]); err != nil {
-			return err
-		}
-		a.samples += samples
+// Log one frame as it leaves for the speaker. Silence that a mixer adds has no source time.
+func (a *speaker) hand(r *run, source time.Duration, audible bool, pcm []byte, now time.Time) error {
+	if now.After(a.end) {
+		r.times.Audio = append(r.times.Audio, block{a.frames * samples, r.clock.ms(now)})
+		a.end = now
 	}
-	return nil
-}
-
-// A picture shows when the audio of its source time plays.
-func (a *speaker) videoAt(ticks uint32) time.Time {
-	return a.due(time.Duration(ticks) * time.Second / 90000)
-}
-
-func (a *speaker) finish(out *os.File) error {
-	_, err := out.WriteAt(wavHeader(a.samples*2), 0)
+	if audible {
+		a.timeline = append(a.timeline, audioBuffer{source, a.end})
+	}
+	a.frames++
+	a.end = a.end.Add(audioPeriod)
+	_, err := r.audio.output.Write(pcm)
 	return err
+}
+
+// Use the buffer covering the picture's source time. Projecting backwards
+// from the newest audio would move queued pictures whenever a packet is lost.
+func (a *speaker) videoAt(ticks uint32) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	source := time.Duration(ticks) * time.Second / 90000
+	i := sort.Search(len(a.timeline), func(i int) bool { return a.timeline[i].source > source })
+	if i == 0 {
+		return time.Time{}
+	}
+	b := a.timeline[i-1]
+	at := b.at.Add(source - b.source)
+	// A picture in a missing audio span cannot precede the previous buffer
+	// or hold back video past the next audible buffer.
+	if i < len(a.timeline) && at.After(a.timeline[i].at) {
+		return a.timeline[i].at
+	}
+	return at
+}
+
+func (a *speaker) finish(r *run) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	time.Sleep(time.Until(a.end))
+	a.closed = true
+	if a.mixed != nil {
+		a.mixed.mixer.Stop()
+		r.playout = a.mixed.manifest()
+	}
+	_, err := r.audio.output.WriteAt(wavHeader(a.frames*samples*2), 0)
+	return errors.Join(a.err, err)
 }
 
 // Pion asks for a missing packet every 100 ms, by default.
@@ -228,7 +275,7 @@ func (r *run) show(frame []byte, clock func() time.Time) error {
 }
 
 func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
-	var sink speaker
+	sink := speaker{played: make(chan struct{}, 1)}
 	var video pictures
 	frame := make([]byte, frameBytes)
 	var ssrc uint32
@@ -239,10 +286,6 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 	var rtt time.Duration
 	var measured time.Time
 	for {
-		var speak <-chan time.Time
-		if next := sink.next(); !next.IsZero() {
-			speak = time.After(time.Until(next))
-		}
 		// ICE measures the round trip only every few seconds.
 		if time.Since(measured) >= time.Second {
 			rtt, measured = r.roundTrip(), time.Now()
@@ -268,7 +311,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				if err := r.audio.observe(p); err != nil {
 					return err
 				}
-				if err := sink.receive(r, p.data, time.Now()); err != nil {
+				if err := sink.play(r, p.data, time.Now); err != nil {
 					return err
 				}
 			} else {
@@ -283,13 +326,10 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				video.push(p.data, time.Now())
 			}
 		case <-wake:
-		case <-speak:
+		case <-sink.played:
 		case <-tail:
 			drained = true
 			tail = nil
-		}
-		if err := sink.play(r, time.Now()); err != nil {
-			return err
 		}
 		for {
 			data, lost, wait, err := video.pop(time.Now(), &sink, patience(rtt))
@@ -316,12 +356,11 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				}
 			}
 		}
-		if drained && wake == nil && sink.next().IsZero() {
+		if drained && wake == nil {
 			if r.video.received == 0 || r.audio.received == 0 {
 				return errors.New("missing negotiated RTP track")
 			}
-			r.playout = sink.playout
-			return sink.finish(r.audio.output)
+			return sink.finish(r)
 		}
 	}
 }

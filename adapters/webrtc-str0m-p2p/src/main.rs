@@ -1,13 +1,12 @@
 mod budget;
 mod control;
 mod media;
-mod playout;
+mod player;
 use anyhow::{bail, ensure, Context, Result};
 use budget::Sent;
 use clap::{Parser, ValueEnum};
 use control::{Clock, Control, POLL};
 use media::{Sink, Source};
-use playout::{Playout, FRAME_MS, MOST_FRAMES, START_FRAMES};
 use serde_json::json;
 use std::{
     net::{IpAddr, UdpSocket},
@@ -39,8 +38,18 @@ enum Mode {
     Sender,
     Receiver,
 }
+/// The rows this program runs. They differ only in what plays the audio.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Row {
+    #[value(name = "webrtc-str0m-p2p")]
+    Bare,
+    #[value(name = "webrtc-str0m-neteq-p2p")]
+    NetEq,
+}
 #[derive(Parser)]
 struct Args {
+    #[arg(long, value_enum, default_value = "webrtc-str0m-p2p")]
+    adapter: Row,
     /// Which end of the veth this process holds.
     #[arg(long)]
     role: Role,
@@ -99,7 +108,7 @@ fn main() -> Result<()> {
         _ => None,
     };
     let mut sink = match (&args.output_video, &args.output_audio) {
-        (Some(video), Some(audio)) => Some(Sink::create(video, audio)?),
+        (Some(video), Some(audio)) => Some(Sink::create(video, audio, args.adapter == Row::NetEq)?),
         _ => None,
     };
     let sending = offering == (args.mode == Mode::Sender);
@@ -119,8 +128,8 @@ fn main() -> Result<()> {
         .enable_opus(true, false)
         .enable_h264(true)
         // Nothing resends Opus, so holding later packets behind a lost one only delays them.
-        // The playout puts packets in order.
-        .set_reordering_size_audio(0)
+        // Zero would also play late packets out of order, but NetEq puts them back in order.
+        .set_reordering_size_audio(if args.adapter == Row::NetEq { 0 } else { 1 })
         .enable_bwe(sending.then_some(desired))
         .build(start);
     if sending {
@@ -261,9 +270,6 @@ fn main() -> Result<()> {
                 Output::Event(_) => {}
             }
         }
-        if let Some(due) = sink.as_mut().map(Sink::tick).transpose()?.flatten() {
-            wake = wake.min(due);
-        }
         if !readable(&socket, source.as_ref().map(Source::ready), wake)? {
             continue;
         }
@@ -273,7 +279,7 @@ fn main() -> Result<()> {
     }
     let p = pair.context("missing ICE stats")?;
     let mut manifest = json!({
-        "adapter": env!("CARGO_PKG_NAME"),
+        "adapter": args.adapter.to_possible_value().unwrap().get_name(),
         "mode": if args.mode == Mode::Sender { "sender" } else { "receiver" },
         "topology": "p2p",
         "transport": format!("webrtc-{:?}", p.protocol).to_lowercase(),
@@ -298,9 +304,14 @@ fn main() -> Result<()> {
         manifest["audio_codec"] = json!(sink.codecs[0]);
         manifest["decoder"] = format!("libavcodec/{}", sink.decoder).into();
         manifest["received_bytes"] = sink.received.into();
-        manifest["playout"] = sink.playout();
         let origin: serde_json::Value = serde_json::from_str(&control.wait("origin.json")?)?;
-        std::fs::write(path, sink.finish(&origin["origin_ms"])?)?;
+        let (timestamps, playout) = sink.finish(&origin["origin_ms"])?;
+        std::fs::write(path, timestamps)?;
+        if let Some(playout) = playout {
+            manifest["playout"] = playout;
+            manifest["versions"]["neteq"] = env!("NETEQ_VERSION").into();
+            manifest["versions"]["ropus"] = env!("ROPUS_VERSION").into();
+        }
     }
     std::fs::write(args.manifest_out, serde_json::to_vec_pretty(&manifest)?)?;
     if !sending {

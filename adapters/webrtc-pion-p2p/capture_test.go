@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -33,27 +32,32 @@ func TestOpusPlayout(t *testing.T) {
 	var sink speaker
 	first := ^uint32(0) - samples
 	r.audio.start = first
-	at := func(ms int) time.Time { return r.clock.at.Add(time.Duration(ms) * time.Millisecond) }
-	// Lose slot 2. A stall then releases slots 4 to 11 together, and three are dropped.
-	for _, p := range []struct{ slot, ms int }{{0, 0}, {1, 20}, {3, 60}, {4, 580}, {5, 580}, {6, 580}, {7, 580}, {8, 580}, {9, 580}, {10, 580}, {11, 580}} {
+	// Lose slots 0 and 2 and replay a duplicate and stale packet. A long queue then
+	// releases slots 4, 5 and 7 together. All three must be audible, in order.
+	for _, p := range []struct{ slot, ms int }{{1, 20}, {3, 60}, {3, 61}, {2, 62}, {4, 580}, {5, 581}, {7, 582}} {
 		packet := &rtp.Packet{Header: rtp.Header{Timestamp: first + uint32(p.slot*samples)}, Payload: data}
-		if err := sink.receive(&r, packet, at(p.ms)); err != nil {
+		if err := sink.play(&r, packet, func() time.Time { return r.clock.at.Add(time.Duration(p.ms) * time.Millisecond) }); err != nil {
 			t.Fatal(err)
 		}
+		if r.clock.ms(sink.videoAt(1800)) != 20 {
+			t.Fatal("initial loss shifted video")
+		}
 	}
-	// The 160 ms picture follows slot 8, the second one played after the stall.
-	if got := r.clock.ms(sink.videoAt(14400)); got != 660 {
-		t.Fatalf("picture due at %v ms", got)
+	// Source 120 ms was lost while 80 and 100 ms were still queued. The
+	// 100 ms picture belongs at 600 ms even after the 140 ms packet arrives.
+	if r.clock.ms(sink.videoAt(9000)) != 600 || r.clock.ms(sink.videoAt(12600)) != 620 {
+		t.Fatalf("later loss moved queued audio: %v, %v", r.clock.ms(sink.videoAt(9000)), r.clock.ms(sink.videoAt(12600)))
 	}
-	if err := errors.Join(sink.play(&r, at(1000)), sink.finish(out)); err != nil {
+	if err := sink.finish(&r); err != nil {
 		t.Fatal(err)
 	}
 	wav, err := os.ReadFile(out.Name())
-	if err != nil || len(wav) != 44+8*samples*2 || !bytes.Equal(wav[:44], wavHeader(8*samples*2)) {
+	if err != nil || len(wav) != 44+5*samples*2 || !bytes.Equal(wav[:44], wavHeader(5*samples*2)) {
 		t.Fatalf("incorrect capture length: %d %v", len(wav), err)
 	}
-	if want := []block{{0, 60}, {2 * samples, 120}, {3 * samples, 640}}; !slices.Equal(r.times.Audio, want) {
-		t.Fatalf("unexpected playout %v", r.times.Audio)
+	b := r.times.Audio
+	if len(b) != 3 || b[0] != (block{0, 20}) || b[1] != (block{samples, 60}) || b[2] != (block{2 * samples, 580}) || r.clock.ms(sink.end) != 640 {
+		t.Fatalf("unexpected playout %v, end %v", b, sink.end)
 	}
 }
 

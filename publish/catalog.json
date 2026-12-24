@@ -21,8 +21,8 @@
     "moq-js-direct": {"label": "MoQ JS Direct", "stack": "Chromium and a Rust moq server"},
     "moq-js-relay": {"label": "MoQ JS Relay", "stack": "Chromium, moq-relay, Chromium"},
     "webrtc-chrome-p2p": {"label": "Chrome WebRTC P2P", "stack": "Chromium to Chromium"},
-    "webrtc-pion-p2p": {"label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion. Pion ships no player, so the adapter plays audio from a fixed 60 to 100 ms buffer"},
-    "webrtc-str0m-p2p": {"label": "str0m WebRTC P2P", "stack": "Rust str0m to Rust str0m. str0m ships no player, so the adapter plays audio from a fixed 60 to 100 ms buffer"},
+    "webrtc-pion-p2p": {"label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion"},
+    "webrtc-str0m-p2p": {"label": "str0m WebRTC P2P", "stack": "Rust str0m to Rust str0m"},
     "webrtc-livekit-sfu": {"label": "LiveKit SFU", "stack": "Chromium, LiveKit, Chromium"},
     "webrtc-mediasoup-sfu": {"label": "mediasoup SFU", "stack": "Chromium, mediasoup, Chromium"}
   },

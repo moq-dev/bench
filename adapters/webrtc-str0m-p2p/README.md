@@ -30,17 +30,17 @@ video codecs on their own thread, so a slow frame cannot delay Opus packets.
 
 On a video gap the receiver requests a keyframe over RTCP unless the new
 frame already is one. The sender serves PLI or FIR with an IDR on the next
-input frame.
-
-str0m ships no player, so the adapter supplies the same small playout buffer as the
-[Pion row](../webrtc-pion-p2p/), with the same rule and test cases. Pictures follow it too.
-Both tracks are logged at hand-off. The [runner](../../runner/README.md#presentation) adds the
+input frame. The receiver hands each decoded frame to the display immediately. PCM buffers
+play in order at 48 kHz, starting a new timestamp block when the queue runs dry.
+A deep queue can leave a backlog even after the link recovers
+([#110](https://github.com/moq-dev/bench/issues/110)).
+Both are logged at hand-off. The [runner](../../runner/README.md#presentation) adds the
 display and speaker delay.
 
 Both native WebRTC rows wait only while a repair can still come. For video that is
 str0m's own rule: up to five requests a round trip apart, then three round trips.
-Nothing resends Opus, so the adapter sets str0m's audio reordering size to 0, where
-the default holds 15 packets behind a lost one, and the playout buffer orders them.
+Nothing resends Opus, so the adapter sets str0m's audio reordering size to 1, where
+the default holds 15 packets behind a lost one.
 
 The capture includes three seconds of drain time for the two-second deep
 queue and one second of retransmissions.
