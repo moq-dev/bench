@@ -9,16 +9,17 @@ schedule, and file the `moq.dev` link and maintainer promotion issue.
 
 Decided 2026-12-24 (maintainer, `/quest-yolo`):
 
-- ✅ The agent may launch as soon as the results are ready, without another
-  approval.
-- ✅ Every browser row runs stock Chromium 161, and nothing is published until
+- ✅ "you can launch whenever": once the results are ready and complete, launch
+  without asking again.
+- ✅ "Use 161, publish later": every browser row runs stock Chromium 161, even
+  while Chrome's stable release is older, and nothing is published until
   Chrome 160 is the stable release (planned for 2027-01-05), because the MoQ JS
   rows need its default `WebTransport.getStats()` send-rate estimates.
 
 Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
-  Chromium exposes the estimates with no feature flag.
+  Chromium exposes the estimates with no feature flag. If it slipped, wait.
 - Run the full `(9 adapters × dual 1:1 scenarios × 3 seeds)` matrix through the
   workflow. Publish only a complete run. This first publication locks epoch 1.
 - Verify the run on `bench.moq.dev` with working side-by-side video playback,

@@ -10,13 +10,15 @@ link and promote it. It may launch before the A/V views.
 
 Decided 2026-12-24 (maintainer, `/quest-yolo`):
 
-- ✅ The agent may launch as soon as the results are ready, without another
-  approval.
-- ✅ Every browser row runs stock Chromium 161, and nothing is published until
+- ✅ "you can launch whenever": once the results are ready and complete, launch
+  without asking again.
+- ✅ "Use 161, publish later": every browser row runs stock Chromium 161, even
+  while Chrome's stable release is older, and nothing is published until
   Chrome 160 is the stable release (planned for 2027-01-05).
 
 Steps:
 
+- Confirm that Chrome 160 or later is stable on Linux. If it slipped, wait.
 - Run the full `voice-epoch-1` matrix through the Voice workflow. Publish only a
   complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
