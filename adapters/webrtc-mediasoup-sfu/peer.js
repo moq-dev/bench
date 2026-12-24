@@ -81,7 +81,7 @@ async function receive(device, options, offset) {
 	// Include delayed playout beyond the longest epoch-1 queue.
 	await new Promise((resolve) => setTimeout(resolve, 3000));
 	const { origin_ms } = await read('origin');
-	return { transport, timestamps: await output.stop(origin_ms, offset) };
+	return { transport, ...(await output.stop(origin_ms, offset)) };
 }
 
 async function run() {
@@ -92,7 +92,7 @@ async function run() {
 	const { rtpCapabilities, transports } = await read('router');
 	const device = new Device();
 	await device.load({ routerRtpCapabilities: rtpCapabilities });
-	const { transport, video, timestamps } = await (sending ? send : receive)(device, transports[role], offset);
+	const { transport, video, timestamps, presentation } = await (sending ? send : receive)(device, transports[role], offset);
 
 	// This Chromium build redacts codec implementations without an active
 	// device. Read them after capture, without sending the permission track.
@@ -107,6 +107,7 @@ async function run() {
 		up: sending && role === 'impaired',
 	});
 	for (const track of unlock.getTracks()) track.stop();
+	if (presentation) manifest.receiver.presentation = presentation;
 	manifest.versions = { 'mediasoup-client': version };
 	await request('done', { method: 'POST', body: JSON.stringify({ manifest, timestamps }) });
 }
