@@ -46,10 +46,13 @@ site from the runs already published. Measuring runs third-party packages, so it
 | `build` | The site's npm packages, on a wiped runner | None |
 | `deploy` | `wrangler`, on a wiped runner | The Cloudflare token |
 
-- A wiped runner takes one job, then its home, work and Nix store are deleted. It shares none of them with `measure`.
+- A wiped runner takes one job, then its home, work and Nix store are deleted. It shares none of them, and no cache, with
+  `measure`.
 - `measure` seals the run with a public key, because anyone can download the artifacts of a public repository. `upload`
   opens it only if its SHA-256 is the one `measure` published as a job output, then checks every seed again.
-- None of this makes a compromised contender's numbers true. It keeps that contender away from the tokens.
+- This keeps a compromised contender away from the tokens, unless it can break out of its container through the kernel,
+  which the wiped runners share while they are on the host that measures. It can't make a compromised contender's numbers
+  true.
 
 ## One-time setup
 
@@ -71,8 +74,11 @@ The workflow needs these. All names are exact. Cloudflare items go in the accoun
    gh variable set BUNDLE_RECIPIENT -R moq-dev/bench --body "$(nix shell nixpkgs#age --command age-keygen -y bundle.key)"
    rm bundle.key
    ```
-7. Runners in the `moq-dev` organization, both limited to `bench.yml` on `main`: `public-async` on the machine that
-   measures, and `deploy`, which is wiped after each job. To measure elsewhere, change the label of `measure`.
+7. Runners in the `moq-dev` organization, both limited to `bench.yml` on `main`:
+   - `public-async`, on the machine that measures. To measure elsewhere, change the label of `measure`.
+   - `deploy`, which takes one job, then deletes its home, work and Nix store. It shares none of them, and no cache, with
+     `measure`, and holds no credential for a private Nix cache. A container on the host that measures is enough, but
+     shares its kernel. Measuring on its own machine removes that.
 
 ## By hand
 
@@ -80,6 +86,7 @@ The workflow needs these. All names are exact. Cloudflare items go in the accoun
 `CLOUDFLARE_API_TOKEN`. The machine that measured keeps its runs in `~/bench-runs` for a month:
 
 ```bash
+mkdir -p .tmp
 nix develop --command python3 -m publish check ~/bench-runs/<run-id> > .tmp/host.json
 nix develop --command python3 -m publish upload ~/bench-runs/<run-id> .tmp/host.json
 nix develop --command python3 -m publish pull .tmp/live

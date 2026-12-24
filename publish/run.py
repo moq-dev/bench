@@ -136,7 +136,8 @@ def handed_over(text: str) -> dict:
     host = json.loads(text)
     if (type(host) is not dict or {key: type(value) for key, value in host.items()} != HOST
             or not all(str(value).isprintable() and len(str(value)) <= 100 for value in host.values())):
-        raise ValueError(f"expected {', '.join(HOST)} of the host that measured, got {text[:200]!r}")
+        # Never quote it. It could be a link to a file of this machine, and the workflow's log is public.
+        raise ValueError(f"expected {', '.join(HOST)} of the host that measured")
     return host
 
 
