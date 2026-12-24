@@ -41,3 +41,4 @@ sandbox and loads only this page.
 | `simulcast` | The sender's parameters, negotiated SDP and stats, plus `sfu_rids` from the SFU's producer |
 | `consumer_layers` | Each layer switch by the SFU, timed in `CLOCK_MONOTONIC` ms. An entry without layers means none was sent |
 | `sender`, `receiver` | Raw RTP streams, codecs, selected candidates and the SFU's tuple |
+| `receiver.presentation` | The [delays](../chromium/README.md) that place both tracks at the user |
