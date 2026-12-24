@@ -176,6 +176,8 @@ def main():
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}
+        if transport == "webtransport":
+            manifest["playout"] = {"speaker_withdrawn_ms": 0}
         metadata.update(scenario=args.scenario, scenario_kind=POLICY["scenarios"][args.scenario]["kind"])
         if args.scenario == "aec":
             metadata.update({key: profile[key] for key in ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")})

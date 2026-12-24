@@ -183,6 +183,8 @@ a profile field it cannot apply.
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
+Both runners keep one `tc` open per link end, so no queue change waits for a new
+process to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
@@ -295,7 +297,9 @@ and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. The epoch policy
 pins `uplink_asset_id = "caller-turn-01"` and `downlink_asset_id =
-"downlink-reply-01"`, and both role metadata files must report those IDs. In `aec`, the
+"downlink-reply-01"`, and both role metadata files must report those IDs. Every Opus row
+encodes mono speech at 32 kbit/s. The caller finishes its turn, recovering from any address
+rotation, before the agent replies. In `aec`, the
 caller interrupts the reply `far_lead_ms` after it starts playing and echoes the
 profile's `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms` and `enr_db` in its
 metadata. Shared metadata fields must agree. The runner merges the observations before grading.
@@ -349,6 +353,10 @@ Chrome and LiveKit rows cancel its echo with libwebrtc's AEC3. MoQ JS cancels
 nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-baseline"`).
 A run that asks for `aec` on another row is refused, and a full run without `aec`
 on a listed row cannot publish.
+
+Each step records when it was due and when it applied, and the runner voids a cell with a step
+a second or more late, as on the A/V side. A blackout's end is due from its start, so this also
+bounds how long one lasts.
 
 Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 `monotonic_ms` read from the host's `CLOCK_MONOTONIC`, written once the event has
