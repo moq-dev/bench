@@ -1,25 +1,59 @@
-// Processor delivery can start with silence before the sender is connected.
-// Keep the first post-origin block, then follow the 48 kHz sample clock.
-// A whole missing block in the processor timeline starts a new segment.
+const median = (values) => values.toSorted((a, b) => a - b)[(values.length - 1) >> 1];
+
+// Turn processor blocks into contiguous PCM and the time each buffer played.
+//
+// No single block is trusted. Opening a device pulls several at once to fill
+// it, and any read or device callback can run late.
 export function recording(blocks, origin) {
-	const kept = blocks.filter((b) => b.time >= origin);
-	const pcm = new Int16Array(kept.reduce((n, b) => n + b.pcm.length, 0));
-	const audio = [];
-	let sample = 0;
-	let anchor;
-	for (const block of kept) {
-		// Round to whole processor blocks so a little negative jitter at
-		// the end of a gap doesn't hide a lost block.
-		const elapsed = anchor && ((block.timestamp - anchor.timestamp) / 1000) * 48;
-		if (!anchor || Math.round((elapsed - (sample - anchor.sample)) / block.pcm.length) > 0) {
-			anchor = { timestamp: block.timestamp, sample };
-			// Re-anchor on the processor clock. Callback delays can otherwise
-			// make successive segments overlap.
-			const capture_ms = kept[0].time + (block.timestamp - kept[0].timestamp) / 1000;
-			audio.push({ sample, capture_ms });
-		}
-		pcm.set(block.pcm, sample);
-		sample += block.pcm.length;
+	const pcm = new Int16Array(blocks.reduce((n, b) => n + b.pcm.length, 0));
+	// Chromium stamps blocks queued before the stream reached its worker on
+	// another clock, so a backward timestamp starts a new timeline. The promptest
+	// read places each one.
+	const offsets = [];
+	for (const [i, { time, timestamp }] of blocks.entries()) {
+		if (!i || timestamp < blocks[i - 1].timestamp) offsets.push(Infinity);
+		offsets[offsets.length - 1] = Math.min(offsets.at(-1), time - timestamp / 1000);
 	}
-	return { audio, pcm };
+	// Express each block as the time sample zero would have had. That only moves
+	// for good when a block is lost. A late block returns to it, so walk back from
+	// the end and let the earliest later block bound every one before it.
+	const zeros = [];
+	let sample = pcm.length;
+	let bound = Infinity;
+	for (let i = blocks.length - 1; i >= 0; --i) {
+		const block = blocks[i];
+		if (blocks[i + 1]?.timestamp < block.timestamp) offsets.pop();
+		sample -= block.pcm.length;
+		pcm.set(block.pcm, sample);
+		bound = Math.min(bound, offsets.at(-1) + block.timestamp / 1000 - sample / 48);
+		zeros[i] = bound;
+	}
+	// These bounds never fall. Round their rise since the run began to whole
+	// blocks, so jitter doesn't look like a lost one.
+	const runs = [];
+	for (const [i, { time, pcm }] of blocks.entries()) {
+		if (!i || Math.round(((zeros[i] - runs.at(-1).zeros[0]) * 48) / pcm.length) > 0)
+			runs.push({ sample, zeros: [], reads: [] });
+		const run = runs.at(-1);
+		run.zeros.push(zeros[i]);
+		run.reads.push(time - sample / 48);
+		run.end = sample += pcm.length;
+	}
+	// Late blocks can lead into a loss, so a run's middle block places it. The
+	// earliest block bounds that clock but the typical one keeps it.
+	for (const run of runs) run.start = median(run.zeros);
+	const typical = median(runs.flatMap(({ reads, start }) => reads.map((read) => read - start)));
+	// Delivery can start with silence before the sender connects. Cut everything
+	// from before the origin, wherever its reads landed.
+	const audio = [];
+	let cut;
+	for (const run of runs) {
+		const played = run.start + typical;
+		// Allow for float error on a block that plays exactly at the origin.
+		const first = Math.max(run.sample, Math.ceil((origin - played) * 48 - 1e-6));
+		if (first >= run.end) continue;
+		cut ??= first;
+		audio.push({ sample: first - cut, capture_ms: played + first / 48 });
+	}
+	return { audio, pcm: pcm.slice(cut ?? pcm.length) };
 }
