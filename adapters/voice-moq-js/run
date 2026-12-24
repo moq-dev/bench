@@ -25,7 +25,7 @@ sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from evidence import FRAME, RATE, Hops, Peers, bound, echo_gain, playout  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from grader.stamp import pilot  # noqa: E402
-from runner.voice.matrix import scenario_policy  # noqa: E402
+from runner.voice.matrix import AEC_KEYS, scenario_policy  # noqa: E402
 
 BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
 TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
@@ -177,9 +177,9 @@ def echo(args):
     near, reply = (read_wav(asset(args, name)) for name in (args.uplink_asset, args.downlink_asset))
     gain = echo_gain(near.astype(int) - pilot(len(near)), reply.astype(int) - pilot(len(reply)), read_wav(room),
                      profile["acoustic_delay_ms"], profile["enr_db"])
-    keys = ("rir_asset_id", "acoustic_delay_ms", "enr_db")
-    return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"]},
-            {key: profile[key] for key in keys} | {"render_tap": True})
+    return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"],
+             "lead_ms": profile["far_lead_ms"]},
+            {key: profile[key] for key in AEC_KEYS} | {"render_tap": True})
 
 
 def caller(args, policy, work):

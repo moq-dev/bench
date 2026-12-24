@@ -10,7 +10,8 @@
   makeWrapper,
 }:
 
-# Build Google's audio path without Bazel fetching TensorFlow for the speech model.
+# Build without Bazel fetching TensorFlow, which only the optional lattice speech model needs.
+# Speech mode uses Google's own exponential fit instead.
 stdenv.mkDerivation {
   pname = "visqol";
   version = "3.3.3";
@@ -52,6 +53,11 @@ stdenv.mkDerivation {
       --reference_file guitar48_stereo.wav --degraded_file guitar48_stereo_64kbps_aac.wav --results_csv scores.csv
     # Upstream conformance.h and conformance_test.cc, 48 kHz audio mode.
     awk -F, 'NR==2 { d = $3 - 4.349722308064298; ok = d*d < 1e-8 } END { exit !ok }' scores.csv
+    # Google's 16 kHz speech mode with the exponential fit.
+    cd ../clean_speech
+    ../../visqol --nouse_lattice_model --use_speech_mode --similarity_to_quality_model ../../model/libsvm_nu_svr_model.txt \
+      --reference_file CA01_01.wav --degraded_file transcoded_CA01_01.wav --results_csv scores.csv
+    awk -F, 'NR==2 { d = $3 - 3.374505555111911; ok = d*d < 1e-8 } END { exit !ok }' scores.csv
     cd ../..
   '';
   installPhase = ''
