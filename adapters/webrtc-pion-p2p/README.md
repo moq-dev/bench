@@ -21,7 +21,10 @@ there, as RTSP does in RTP-Info.
 The sender uses Pion GCC and its default pacer. The initial 2.5 Mbit/s
 video and 64 kbit/s Opus settings come from the [runner calibration](../../runner/README.md#calibration-and-host-evidence).
 The same x264 encoder consumes the live GCC estimate minus the audio budget
-for every frame. The manifest includes the final encoder setting, GCC
+for every frame. It runs one thread, because x264 otherwise cuts each frame into a
+slice per host core and the packet count grows with the machine. Pion's GCC
+remembers only its last 250 packets, so that made it lose track of a full queue
+([#105](https://github.com/moq-dev/bench/issues/105)). The manifest includes the final encoder setting, GCC
 statistics, TWCC report count and received RTP payload bytes.
 
 Lost video is resent over RTX, as with Pion's default codecs. Without it, SRTP

@@ -108,6 +108,9 @@
               unset QUEST_DEV_SHELL
             fi
           '';
+          MEDIASOUP_WORKER_BIN = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${
+            pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/worker.nix { }
+          }/bin/mediasoup-worker";
           packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux (
             pkgs.callPackage ./adapters/webrtc-livekit-sfu/server.nix { }
           );
