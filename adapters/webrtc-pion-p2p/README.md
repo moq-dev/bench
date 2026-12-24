@@ -31,6 +31,12 @@ writer for the RTX stream ([pion/interceptor#406](https://github.com/pion/interc
 so `estimator` adds the stream through the public `AddStream`. Estimation and
 pacing stay Pion's own.
 
+Pion also never learns that RTX filled a gap
+([pion/interceptor#320](https://github.com/pion/interceptor/issues/320)), and by
+default repeats each request until the packet leaves its history, up to 14 times
+at 5% loss. The adapter sets Pion's `GeneratorMaxNacksPerPacket` option to 3. Pion
+asks every 100 ms, so a fourth request could not beat the 250 ms deadline below.
+
 The receiver plays Opus on arrival. It serializes bursts at 48 kHz and
 logs a new timestamp block when the audio device runs dry. Missing audio
 leaves a gap. A deep queue can leave a backlog even after the link recovers.

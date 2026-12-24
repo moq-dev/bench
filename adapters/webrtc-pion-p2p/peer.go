@@ -9,6 +9,7 @@ import (
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
 	"github.com/pion/interceptor/pkg/gcc"
+	"github.com/pion/interceptor/pkg/nack"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -80,7 +81,11 @@ func newPeer(send bool) (*peer, error) {
 			return nil, err
 		}
 	}
-	if err := webrtc.RegisterDefaultInterceptors(m, reg); err != nil {
+	// Pion never learns that RTX filled a gap, so by default it asks until the packet leaves
+	// its history: https://github.com/pion/interceptor/issues/320. It asks every 100 ms, so a
+	// fourth request could not beat the reorder deadline.
+	limit := webrtc.WithNackGeneratorOptions(nack.GeneratorMaxNacksPerPacket(3))
+	if err := webrtc.RegisterDefaultInterceptorsWithOptions(m, reg, limit); err != nil {
 		return nil, err
 	}
 	var settings webrtc.SettingEngine
