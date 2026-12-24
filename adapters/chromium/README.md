@@ -51,12 +51,13 @@ processor delivers them earlier.
   because Chromium slows its compositor to the video's frame rate.
 - **Audio** follows the 48 kHz sample clock, [placed](audio.mjs) by when the
   processor typically delivers a block. One block cannot place it, because a
-  device that just opened pulls its first ones at once and any read can be late. A gap is a lasting step in processor timestamps against
-  that clock. Those timestamps also jump back when the worker takes over a stream
-  that already queued blocks, so each side of a jump is timed by its own reads.
-  To this clock, capture adds `AudioContext.outputLatency` on the default device
-  (`audio_output_ms`). WebRTC's lip sync already plays audio early by the same
-  delay. Chromium rounds it to 8 ms without microphone permission and 1 ms with it.
+  device that just opened pulls its first ones at once and any read can be late.
+  A gap is a lasting step in processor timestamps against that clock. Those
+  timestamps jump back when the worker takes over a stream that already queued
+  blocks, so each side of a jump is timed by its own reads. Capture then adds
+  `AudioContext.outputLatency` on the default device (`audio_output_ms`).
+  WebRTC's lip sync already plays audio early by the same delay. Chromium rounds
+  it to 8 ms without microphone permission and 1 ms with it.
 
 The runner requires these delays to match its
 [reference device](../../runner/README.md#presentation), a 60 Hz display and a 30 ms
