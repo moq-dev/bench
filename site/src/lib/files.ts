@@ -24,10 +24,6 @@ export const ENDPOINTS = [
 	},
 	{ path: "/runs/<epoch>/<run_id>/files.json", about: "SHA-256 and size of every file in the run." },
 	{ path: "/runs/<epoch>/<run_id>/<cell>/<seed>/<file>", about: "Raw evidence for one seed of one cell." },
-	{
-		path: "/trends/<suite>/<scenario>.json",
-		about: "One network's history as [median, lowest, highest], by direction and stack.",
-	},
 ];
 
 export const FIELDS = {

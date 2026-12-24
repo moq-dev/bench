@@ -27,6 +27,9 @@ Steps:
   cannot resume, while the async runners yield their CPU to every other job on
   `azure-x64`. If whole runs keep voiding, fix that in the runner or the host
   before launch, never by loosening the check.
+- Watch the first `upload` job, since conditional writes and the bucket lock
+  have only met a stub. If R2 answers with an unexpected code, handle it in
+  `publish/store.py`. Re-running `upload` alone is safe and keeps the run.
 - Verify the run on `bench.moq.dev` with working side-by-side video playback,
   then turn on the monthly cron, which `bench.yml` marks, and allow `schedule`
   in `site/test/workflow.test.ts`.
