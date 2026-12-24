@@ -20,7 +20,7 @@ type mixed struct {
 	pending []mixedFrame // fed, and not yet known to be heard or dropped
 	first   uint64       // the index of pending[0] among all frames fed
 	heard   uint64
-	hand    func(source time.Duration, audible bool, pcm []byte) error
+	hand    func(source time.Duration, audible bool, pcm []byte)
 	speaker *speaker
 }
 
@@ -31,8 +31,8 @@ type mixedFrame struct {
 
 func (a *speaker) startMixer(r *run) error {
 	m := &mixed{speaker: a}
-	m.hand = func(source time.Duration, audible bool, pcm []byte) error {
-		return a.hand(r, source, audible, pcm, time.Now())
+	m.hand = func(source time.Duration, audible bool, pcm []byte) {
+		a.hand(r, source, audible, pcm, time.Now())
 	}
 	var err error
 	if m.mixer, err = mixer.NewMixer(m, audioPeriod, 1, mixer.WithStats(&m.stats)); err != nil {
@@ -80,7 +80,8 @@ func (m *mixed) play(pcm media.PCM16Sample) error {
 	}
 	heard := m.stats.MixedFrames.Load()
 	if heard == m.heard {
-		return m.hand(0, false, data)
+		m.hand(0, false, data)
+		return nil
 	}
 	m.heard = heard
 	// The mixer plays in order and drops only its oldest frames, so its counters name this one.
@@ -91,7 +92,8 @@ func (m *mixed) play(pcm media.PCM16Sample) error {
 			source := m.pending[i].source
 			m.pending = m.pending[i+1:]
 			m.first += uint64(i) + 1
-			return m.hand(source, true, data)
+			m.hand(source, true, data)
+			return nil
 		}
 	}
 	return errors.New("the mixer played audio it was not given")

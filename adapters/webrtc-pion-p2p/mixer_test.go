@@ -27,10 +27,8 @@ func TestMixerPlayout(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer out.Close()
-		r.audio.output = out
-		if _, err = out.Write(wavHeader(0)); err != nil {
-			t.Fatal(err)
-		}
+		r.audio.output = newRecorder(out)
+		r.audio.output.write(wavHeader(0))
 		sink := speaker{played: make(chan struct{}, 1)}
 		decoded := map[time.Duration][]byte{}
 		start := time.Now()
@@ -104,9 +102,8 @@ func TestMixerPlayout(t *testing.T) {
 // The mixer picks frame 0, then a burst pushes out five more before its output is logged.
 func TestMixerNamesFrameAfterBurst(t *testing.T) {
 	var played time.Duration = -1
-	m := &mixed{hand: func(source time.Duration, _ bool, _ []byte) error {
+	m := &mixed{hand: func(source time.Duration, _ bool, _ []byte) {
 		played = source
-		return nil
 	}}
 	for i := range 11 {
 		pcm := make(media.PCM16Sample, samples)

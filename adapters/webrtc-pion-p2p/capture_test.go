@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,10 +23,8 @@ func TestOpusPlayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	r.audio.output = out
-	if _, err = out.Write(wavHeader(0)); err != nil {
-		t.Fatal(err)
-	}
+	r.audio.output = newRecorder(out)
+	r.audio.output.write(wavHeader(0))
 	data, err := r.c.encodeAudio(make([]byte, samples*2), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -68,16 +68,60 @@ func TestPictureHandOff(t *testing.T) {
 	if err := r.c.openDecoders(); err != nil {
 		t.Fatal(err)
 	}
-	var err error
-	if r.video.output, err = os.CreateTemp(t.TempDir(), "video.y4m"); err != nil {
+	out, err := os.CreateTemp(t.TempDir(), "video.y4m")
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.video.output.Close()
-	if err = r.show([]byte{1, 2}, func() time.Time { return r.clock.at.Add(70 * time.Millisecond) }); err != nil {
-		t.Fatal(err)
-	}
+	r.video.output = newRecorder(out)
+	defer r.video.output.close()
+	r.show([]byte{1, 2}, func() time.Time { return r.clock.at.Add(70 * time.Millisecond) })
 	if len(r.times.Video) != 1 || r.times.Video[0].At != 70 {
 		t.Fatalf("expected the hand-off time, got %v", r.times.Video)
+	}
+}
+
+// Nothing reads the pipe until every picture has been shown, so a write that waited would hang.
+func TestStuckDiskDoesNotHoldUpReceiver(t *testing.T) {
+	disk, file, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disk.Close()
+	r := run{clock: clock{at: time.Now()}}
+	defer r.c.close()
+	if err = r.c.openDecoders(); err != nil {
+		t.Fatal(err)
+	}
+	r.video.output = newRecorder(file)
+	var want []byte
+	frame := make([]byte, frameBytes)
+	for i := range 3 {
+		for j := range frame {
+			frame[j] = byte(i)
+		}
+		r.show(frame, time.Now)
+		want = append(append(want, marker...), frame...)
+	}
+	got := make([]byte, len(want))
+	if _, err = io.ReadFull(disk, got); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("wrong recording: %v", err)
+	}
+	if err = r.video.output.close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A picture that could not be written fails the run.
+func TestFailedWriteIsReported(t *testing.T) {
+	disk, file, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk.Close()
+	w := newRecorder(file)
+	w.write([]byte{1})
+	if err = w.close(); !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("expected a broken pipe, got %v", err)
 	}
 }
 
