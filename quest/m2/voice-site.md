@@ -80,7 +80,7 @@ Implementation steps:
 
 ## Required
 
-- [Build the bench.moq.dev site, R2 upload pipeline and run workflow](/quest/m1/site.md) - shared Astro site shell, R2 deployment pipeline, and `azure-x64` runner setup
+- [Add the bench.moq.dev run workflow](/quest/m1/site.md) - settles how measuring stays apart from the write tokens, which the Voice workflow reuses
 
 ## Related
 

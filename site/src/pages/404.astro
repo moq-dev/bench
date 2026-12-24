@@ -1,0 +1,11 @@
+---
+import Page from "@/layouts/Page.astro";
+import { latest } from "@/lib/data";
+---
+
+<Page run={latest()} title="Not found · bench.moq.dev" description="No such page.">
+	<div class="lede">
+		<h1>Nothing here</h1>
+		<p>That page does not exist. <a href="/">See the results</a>, or <a href="/data/">read how the data is laid out</a>.</p>
+	</div>
+</Page>

@@ -115,6 +115,7 @@
             iproute2
             util-linux
             (python3.withPackages (ps: [
+              ps.boto3
               ps.numpy
               ps.pillow
               ps.psutil

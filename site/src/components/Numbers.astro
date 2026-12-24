@@ -1,0 +1,92 @@
+---
+// Every stack on one link, as numbers and as a dot per seed on a scale the whole column shares.
+import { type Mode, type Run, ref } from "@/lib/data";
+import { format, GAPS, readout } from "@/lib/readout";
+import { MODES, rows, TABLES } from "@/lib/views";
+
+interface Props {
+	run: Run;
+	suite: string;
+	scenario: string;
+	mode: Mode;
+}
+
+const { run, suite, scenario, mode } = Astro.props;
+const path = (adapter: string, side: Mode = mode) => `${adapter}/${suite}/${scenario}/${side}`;
+const groups = rows(run)
+	.map((group) => ({ ...group, adapters: group.adapters.filter((adapter) => run.cells[path(adapter.id)]) }))
+	.filter((group) => group.adapters.length);
+
+/** Both modes share a scale, so the two halves of the page compare too. Without a value there is none. */
+function domain(key: string): [number, number] | null {
+	const metric = run.metrics[key];
+	const seen = Object.keys(run.adapters)
+		.flatMap((adapter) => (Object.keys(MODES) as Mode[]).map((side) => run.cells[path(adapter, side)]))
+		.flatMap((cell) => (cell?.status === "ok" ? Object.values(cell.seeds).map((seed) => seed.metrics[key]) : []))
+		.filter((value) => value !== null);
+	if (!seen.length) return null;
+	if (metric.better === "zero") {
+		const reach = Math.max(1, ...seen.map(Math.abs));
+		return [-reach, reach];
+	}
+	const [low, high] = [Math.min(...seen), Math.max(...seen)];
+	const ends: [number, number] =
+		metric.better === "higher" ? [low, Math.max(high, metric.scale?.[1] ?? high)] : [0, high || 1];
+	return ends[0] < ends[1] ? ends : [ends[1] - 1, ends[1]];
+}
+---
+
+{TABLES.map((table) => {
+	const domains = table.keys.map(domain);
+	return (
+		<div class="sheet" role="region" tabindex="0" aria-label={`${table.label}, ${MODES[mode].label.toLowerCase()}`}>
+			<table class="numbers">
+				<thead>
+					<tr>
+						<th scope="col">{table.label}</th>
+						{table.keys.map((key, i) => (
+							<th scope="col" title={run.metrics[key].about}>
+								{run.metrics[key].label}
+								{domains[i] && <small aria-hidden="true">{domains[i].map((end) => <span>{format(end, run.metrics[key])}</span>)}</small>}
+							</th>
+						))}
+					</tr>
+				</thead>
+				{groups.map((group) => (
+					<tbody>
+						<tr class="group"><th scope="rowgroup" colspan={1 + table.keys.length}>{group.label}</th></tr>
+						{group.adapters.map((adapter) => {
+							const at = ref(path(adapter.id));
+							const cell = run.cells[at.path];
+							return (
+								<tr>
+									<th scope="row"><a href={at.href}>{adapter.label}</a></th>
+									{cell.status === "ok" ? (
+										table.keys.map((key, i) => {
+											const found = readout(run, cell, key);
+											const [low, high] = domains[i] ?? [0, 1];
+											return (
+												<td>
+													<b>{found.text}</b>
+													<span class:list={["strip", { zero: run.metrics[key].better === "zero" }]} aria-hidden="true">
+														{Object.values(cell.seeds).map((seed) => seed.metrics[key]).filter((value) => value !== null).map((value) => (
+															<i style={`left:${((100 * (value - low)) / (high - low)).toFixed(1)}%`} />
+														))}
+													</span>
+													<small>{found.range || found.seeds.join(", ")}</small>
+													{found.paired.map((other) => <small>{other.text} {other.short}</small>)}
+												</td>
+											);
+										})
+									) : (
+										<td class="gap" colspan={table.keys.length}><b>{GAPS[cell.status]}</b> <span>{cell.reason}</span></td>
+									)}
+								</tr>
+							);
+						})}
+					</tbody>
+				))}
+			</table>
+		</div>
+	);
+})}

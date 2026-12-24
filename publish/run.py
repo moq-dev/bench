@@ -1,0 +1,160 @@
+"""Re-verify a bundle from its own evidence and describe it in one JSON file.
+
+The runner writes index.json only after a full matrix passed. Nothing here trusts that alone:
+every seed is checked again with the runner's own functions before a byte is uploaded.
+"""
+
+import json
+import os
+import platform
+import re
+import tomllib
+from datetime import UTC, datetime
+from pathlib import Path
+
+from grader.report import EPOCH, SCHEMA_VERSION
+from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
+from runner.matrix import GROUPS, POLICY, ROWS, SEEDS, Cell, matrix
+from runner.netns import duration
+from runner.transport import verify
+
+FORMAT = 1
+CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
+KEYS = [f"{section}.{path}" for section, paths in METRICS.items() for path in paths]
+# Why a cell has no numbers. A published run has none of these.
+GAPS = ("missing", "void", "failed")
+RUN_ID = re.compile(r"(\d{4}-\d\d-\d\dT\d{4}Z)-([0-9a-f]{7})")
+
+
+def started_at(run_id: str) -> str:
+    """Read the start time out of a run ID such as 2027-01-05T0312Z-adc5a46."""
+    match = RUN_ID.fullmatch(run_id)
+    if not match:
+        raise ValueError(f"expected a run ID like 2027-01-05T0312Z-adc5a46, got {run_id!r}")
+    return datetime.strptime(match[1], "%Y-%m-%dT%H%MZ").replace(tzinfo=UTC).isoformat().replace("+00:00", "Z")
+
+
+def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
+    """Check one seed's evidence again. Return its file hashes and what to say about it."""
+    path = root / cell.path / str(seed)
+    try:
+        hashes = fingerprint(path)
+        extra = {file.name for file in path.iterdir()} - hashes.keys()
+        if extra:
+            raise ValueError(f"unexpected files: {sorted(extra)}")
+        manifest, impairment, presentation, report = (
+            json.loads((path / name).read_text())
+            for name in ("adapter.json", "impairment.report.json", "presentation.json", "report.json"))
+        if (path / "profile.toml").read_text() != cell.profile(seed):
+            raise ValueError("profile.toml is not this cell's profile")
+        verdict = impairment.pop("verdict", None)
+        # The runner compared origin_ms with timestamps.json, which is too large to publish.
+        if verdict != verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms"))):
+            raise ValueError("impairment.report.json does not support its verdict")
+        if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
+            raise ValueError("presentation.json names the wrong plane or source")
+        values = metrics(report)
+        if cell.scenario == "clean":
+            clean(report, values)
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        raise ValueError(f"{cell.path}/{seed}: {error}") from error
+    return hashes, dict(
+        metrics=values, resolutions=report["video"]["resolution_histogram"],
+        encoder=manifest["encoder"], decoder=manifest["decoder"],
+        hop=manifest.get("ice_pair") or manifest.get("hop"), presentation=presentation["source"],
+        encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
+        layers=layers(manifest), versions=manifest["versions"], synthetic="synthetic" in manifest)
+
+
+def layers(manifest: dict) -> list[dict] | None:
+    """Put SFU simulcast and relay ladder observations in one shape, lowest first."""
+    if "simulcast" in manifest:
+        order = [entry["rid"] for entry in manifest["simulcast"]["encodings"]]
+        found = sorted(manifest["simulcast"]["layers"], key=lambda layer: order.index(layer["rid"]))
+        return [dict(name=layer["rid"], width=layer.get("frame_width"), height=layer.get("frame_height"),
+                     frames_sent=layer["frames_sent"], bytes_sent=layer["bytes_sent"]) for layer in found]
+    if "ladder" in manifest:
+        sent = {entry["name"]: entry for entry in manifest["ladder"]["active_renditions"]}
+        return [dict(name=entry["name"], width=entry["width"], height=entry["height"],
+                     frames_sent=sent.get(entry["name"], {}).get("frames_sent", 0),
+                     bytes_sent=sent.get(entry["name"], {}).get("bytes_sent", 0))
+                for entry in manifest["ladder"]["catalog_renditions"]]
+    return None
+
+
+def check(root: Path) -> tuple[dict[Cell, dict[int, dict]], dict[str, str]]:
+    """Accept only a complete, passing matrix. Return every capture and every file's hash."""
+    if not (root / "index.json").is_file():
+        raise ValueError(f"{root} has no index.json, so the runner did not finish the full matrix")
+    completed, captures, files = {}, {}, {}
+    for cell in matrix():
+        captures[cell] = {}
+        for seed in SEEDS:
+            completed[cell, seed], captures[cell][seed] = capture(root, cell, seed)
+            files.update({f"{cell.path}/{seed}/{name}": value for name, value in completed[cell, seed].items()})
+    extra = {str(file.relative_to(root)) for file in root.rglob("*") if not file.is_dir()} - files.keys() - {"index.json"}
+    if extra:
+        raise ValueError(f"unexpected files in the bundle: {sorted(extra)[:5]}")
+    # Recompute the summaries, since index.json is the only file no hash covers.
+    expected = json.loads(json.dumps(index(root, completed)))
+    if json.loads((root / "index.json").read_text()) != expected:
+        raise ValueError("index.json does not match the evidence")
+    return captures, files
+
+
+def link(config: dict) -> dict:
+    """Spell out one direction of a profile in plain units."""
+    rate = config.get("rate")
+    return dict(
+        delay_ms=duration(config.get("delay", "0ms")) * 1000, jitter_ms=duration(config.get("jitter", "0ms")) * 1000,
+        loss_pct=round(100 * config.get("loss", 0), 6),
+        bits_per_second=rate and rate["bits_per_second"], queue_ms=rate and duration(rate["queue"]) * 1000,
+        batch=config.get("batch"),
+        steps=[dict(at_s=duration(step["at"]), bits_per_second=step["bits_per_second"]) for step in config.get("steps", ())])
+
+
+def scenario(group: str, name: str) -> dict:
+    """Describe the link each way, for each end the impaired client can hold."""
+    links = {}
+    for mode in ("sender", "receiver"):
+        profile = tomllib.loads(Cell(next(iter(ROWS)), group, name, mode).profile(SEEDS[0]))
+        links[mode] = {way: link(profile.get(way, {})) for way in ("up", "down")}
+    return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name], links=links)
+
+
+def machine() -> dict:
+    """Describe the host. It stays the same when an upload is retried."""
+    cpus = re.findall(r"^model name\s*:\s*(.+)$", Path("/proc/cpuinfo").read_text(), re.M)
+    return dict(cpu=cpus[0] if cpus else platform.machine(), arch=platform.machine(), cores=os.cpu_count(),
+                kernel=platform.release().split("-")[0])
+
+
+def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_id: str, commit: str, kind: str) -> dict:
+    """Build run.json, giving every cell of the matrix either numbers or the reason it has none."""
+    if not commit.startswith(run_id.rpartition("-")[2]):
+        raise ValueError(f"run {run_id} was not measured at commit {commit}")
+    versions, cells = {}, {}
+    for cell in matrix():
+        if cell in gaps:
+            if cell in captures or gaps[cell]["status"] not in GAPS:
+                raise ValueError(f"contradictory state for {cell.path}")
+            cells[str(cell.path)] = gaps[cell]
+            continue
+        seeds = {str(seed): dict(captures[cell][seed]) for seed in SEEDS}
+        for seed in seeds.values():
+            if seed.pop("synthetic") != (kind == "synthetic"):
+                raise ValueError(f"{cell.path}: synthetic and measured data cannot mix, nor be published")
+            if versions.setdefault(cell.adapter, seed["versions"]) != seed.pop("versions"):
+                raise ValueError(f"changed versions for {cell.adapter}")
+        cells[str(cell.path)] = dict(
+            status="ok", seeds=seeds,
+            summary={key: summarize([seed["metrics"][key] for seed in seeds.values()]) for key in KEYS})
+    return dict(
+        format=FORMAT, suite="av", kind=kind, run_id=run_id, started_at=started_at(run_id), commit=commit,
+        epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, warmup_s=POLICY["warmup_s"], host=machine(),
+        metrics=CATALOG["metrics"],
+        suites={group: dict(CATALOG["suites"][group], scenarios=list(names)) for group, names in GROUPS.items()},
+        scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},
+        adapters={name: dict(CATALOG["adapters"][name], transport=row.transport, topology=row.topology,
+                             versions=versions.get(name)) for name, row in ROWS.items()},
+        cells=cells)
