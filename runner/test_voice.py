@@ -610,7 +610,6 @@ class VoiceRunner(Isolated):
         for reason, samples in (("saturation", [{**idle, "time_ns": i * 10**9, "cpu_s": i} for i in range(3)]),
                                 ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
             process = MagicMock(returncode=None, pid=os.getpid())
-            process.wait.side_effect = subprocess.TimeoutExpired("adapter", 1)
             with (self.subTest(reason=reason), tempfile.TemporaryDirectory(dir=self.root) as work,
                   patch.object(run, "executable", return_value=FIXTURE),
                   patch.object(run.subprocess, "Popen") as spawn,
