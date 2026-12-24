@@ -249,12 +249,13 @@ Profile steps count from the end of the warmup and always follow a 10-second
 scored baseline. The upstream `av-bloat` had a 30-second lead-in, which is now the
 shared warmup plus that baseline.
 
+Every scenario must add something no other one tests. MoQ's `cellular-bursty` and `av-staircase` are
+left out: the first releases packets in bursts, which only Voice still tests, and
+the second drops twice in a row over the range `av-bloat` crosses at once.
+
 Stationary scenarios score one 10-second clip. Dynamic scenarios include a
 full clip after recovery.
 The shared stamper loops before assigning IDs and generating the audio pilot.
-No kept scenario repeats another. MoQ's `cellular-bursty` and `av-staircase` are
-left out: the first releases packets in bursts, which only Voice still tests, and
-the second drops twice in a row over the range `av-bloat` crosses at once.
 Epoch 1 has never been published, so these profiles changed in place with a
 schema bump. After the first publication, change profiles or policy only in
 a new epoch.
