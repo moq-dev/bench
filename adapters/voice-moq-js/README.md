@@ -40,14 +40,12 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Agent playout.** Uplink audio is dated on a 48 kHz device that buffers one 20 ms
   period whenever it starts or runs dry, and never speeds up. `agent.end_receipt_lag_ms`
   shows how late the last packet really arrived.
-- **Echo.** In `aec` the caller interrupts the reply after 800 ms. The live render tap
+- **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.
   Nothing cancels it, which `aec_mode: "browser-baseline"` records.
 
 ## Known limits
 
-- Grading `aec` needs [#58](https://github.com/moq-dev/bench/issues/58). Until then
-  the grader rejects any capture whose reply starts before the caller speaks.
 - Chromium 156's network service crashes when an address goes away while a page opens
   WebTransport streams. It also happens without MoQ. The redial after the crash is
   part of the `nat-rebind` score.

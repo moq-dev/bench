@@ -11,11 +11,12 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from . import host
-from .voice import bundle, network, run
+from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import VoiceAdapter, merge_roles, verify_adapter
 from .voice.impairment import verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
+from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
 from grader.voice.report import SCHEMA_VERSION
@@ -26,9 +27,9 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "voice"
 def good_report():
     paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
     return dict(suite="voice", schema_version=SCHEMA_VERSION, epoch=1, scenario="clean",
-                text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256,
+                text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
                 uplink=dict(paired, wer=0, entity_accuracy_pct=100),
-                downlink=dict(paired, visqol_mos=4))
+                downlink=dict(paired, visqol_mos=4.6))
 
 
 def fixture_grade(source, work, destination):
@@ -81,11 +82,17 @@ class VoiceRunner(Isolated):
 
     def test_clean_and_publication(self):
         clean(good_report())
-        for key, value in (("speech_coverage_pct", 97), ("wer", 0.9), ("entity_accuracy_pct", 45)):
+        for side, key, value in (("uplink", "speech_coverage_pct", 97), ("uplink", "wer", 0.9), ("uplink", "entity_accuracy_pct", 45),
+                                 ("uplink", "silence_pct", 2.1), ("downlink", "speech_coverage_pct", 97), ("downlink", "silence_pct", 2.1),
+                                 ("downlink", "visqol_mos", 4.3), ("downlink", "visqol_mos", None)):
             report = good_report()
-            report["uplink"][key] = value
-            with self.assertRaises(ValueError):
+            report[side][key] = value
+            with self.subTest(side=side, key=key), self.assertRaises(ValueError):
                 clean(report)
+        # Dropping the pilot in a pause loses no speech.
+        report = good_report()
+        report["uplink"]["audio_coverage_pct"] = 80
+        clean(report)
         report = good_report()
         report["epoch"] = 2
         with self.assertRaises(ValueError):
@@ -135,6 +142,33 @@ class VoiceRunner(Isolated):
                         verify_adapter(wrong, VoiceAdapter(name, *run.VOICE_ADAPTERS[name]),
                                        mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
+    def test_far_lead_is_locked(self):
+        self.assertEqual(matrix.AEC["far_lead_ms"], 1000)
+        for bad in (800, None, "1000"):
+            with self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), self.assertRaisesRegex(ValueError, "disagree"):
+                matrix.validate_profiles()
+        for bad in (-1, 1000.0):
+            with (self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), patch.dict(matrix.POLICY["scenarios"]["aec"], far_lead_ms=bad),
+                  self.assertRaisesRegex(ValueError, "AEC parameters")):
+                matrix.validate_profiles()
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "VOICE_SEEDS", (1,))
+    def test_aec_runs_require_the_locked_lead(self):
+        graded = []
+
+        def record(source, work, destination):
+            graded.append(json.loads((work / "metadata.json").read_text()))
+            fixture_grade(source, work, destination)
+
+        with patch.object(run, "grade", record):
+            run.run_voice(self.root / "locked", adapter="ws-opus", profile="aec")
+            self.assertEqual(graded[-1]["far_lead_ms"], 1000)
+            with patch.dict(run.AEC, far_lead_ms=900), self.assertRaisesRegex(ValueError, "AEC metadata"):
+                run.run_voice(self.root / "unlocked", adapter="ws-opus", profile="aec")
+
     def test_anchor_must_share_the_capture_clock(self):
         started = time.monotonic()
         path = self.root / "caller.events.jsonl"
@@ -163,7 +197,7 @@ class VoiceRunner(Isolated):
                 completed[cell, seed] = bundle.fingerprint(path)
         with patch.object(bundle, "voice_matrix", return_value=cells):
             published = index(self.root, completed)
-            self.assertEqual(published["cells"]["ws-opus/clean/sender"]["downlink.visqol_mos"]["median"], 4)
+            self.assertEqual(published["cells"]["ws-opus/clean/sender"]["downlink.visqol_mos"]["median"], 4.6)
             partial = dict(completed)
             partial.popitem()
             with self.assertRaisesRegex(ValueError, "incomplete"):
