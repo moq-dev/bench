@@ -39,7 +39,7 @@ def speech(seconds, seed):
 
 
 def observation(tuned=True, **changes):
-    codec = {"mimeType": "audio/opus", "clockRate": 48000}
+    codec = {"mimeType": "audio/opus", "clockRate": 48000, "sdpFmtpLine": "minptime=10;useinbandfec=1"}
     pair = {"local": "10.231.0.1:6000", "remote": ENDPOINT}
     return {
         "live": {"sent": {"bytesSent": 9000, "targetBitrate": 32000},
@@ -68,6 +68,10 @@ class Manifest(unittest.TestCase):
             self.build(live=result["live"])
         with self.assertRaisesRegex(ValueError, "did not send RED"):
             self.build(features={**result["features"], "inband_fec": False})
+        live = observation()["live"]
+        live["codec"]["receive"] = {**live["codec"]["receive"], "sdpFmtpLine": "minptime=10"}
+        with self.assertRaisesRegex(ValueError, "did not send RED"):
+            self.build(live=live)
 
     def test_latency_is_what_the_receiver_did(self):
         self.assertEqual(self.build(applied=350)["max_latency_ms"], 350)
@@ -157,6 +161,9 @@ class Live(unittest.TestCase):
             self.assertGreater(covered, 0.8)
             # Nothing can arrive before its 40 ms propagation delay.
             self.assertGreater(min(heard), 40)
+            if key == "uplink_asset_id":
+                # The caller talks through ICE and DTLS, so those words are gone.
+                self.assertLess(covered, 1 - 160 / 2000)
 
     def test_tuned_row_restarts_ice_after_a_rebind(self):
         _, data = self.results["rebind"]

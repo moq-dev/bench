@@ -42,7 +42,7 @@ class Stream:
     PLAYBACK, RECORD = 1, 2
 
     def __init__(self, server, direction, device, channels, buffer_ms):
-        self._lib = ctypes.CDLL("libpulse-simple.so.0")
+        self._lib = ctypes.CDLL(os.environ["BENCH_PULSE_LIB"] + "/libpulse-simple.so.0")
         self._lib.pa_simple_new.restype = ctypes.c_void_p
         self._channels = channels
         attr = _Attr(2**32 - 1, buffer_ms * RATE // 1000 * 2 * channels, 0, 2**32 - 1, BLOCK * 2 * channels)
@@ -117,7 +117,8 @@ class Room:
                 self.close()
                 raise RuntimeError("PulseAudio did not start")
             time.sleep(0.01)
-        self.environment = {"PULSE_SERVER": self.server, "PULSE_SINK": "speaker", "PULSE_SOURCE": "microphone"}
+        self.environment = {"PULSE_SERVER": self.server, "PULSE_SINK": "speaker", "PULSE_SOURCE": "microphone",
+                            "LD_LIBRARY_PATH": os.environ["BENCH_PULSE_LIB"]}
         self.speaking = Event()
         self.armed = Event()
         self.failure = None

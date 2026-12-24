@@ -160,6 +160,9 @@ def browse(call, folder):
     version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
     prefix = "/" + secrets.token_urlsafe() + "/"
     server = serve(call, prefix)
+    # Browser helpers can still write here after exit. The runner deletes its work
+    # directory once the PID namespace has killed them.
+    profile = tempfile.mkdtemp(prefix="chromium-", dir=call.args.manifest_out.parent)
     command = [
         chromium, "--headless",
         # The harness namespace maps this user to root, which Chromium's own sandbox refuses.
@@ -169,7 +172,7 @@ def browse(call, folder):
         "--autoplay-policy=no-user-gesture-required",
         "--use-fake-ui-for-media-stream",
         "--disable-features=WebRtcHideLocalIpsWithMdns",
-        f"--user-data-dir={folder}/profile", f"http://127.0.0.1:{server.server_port}{prefix}",
+        f"--user-data-dir={profile}", f"http://127.0.0.1:{server.server_port}{prefix}",
     ]
     # Never reach the host's own speakers, microphone or desktop session.
     environment = {**os.environ, "ALSA_CONFIG_PATH": "/dev/null", "PULSE_SERVER": f"unix:{folder}/none",

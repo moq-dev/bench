@@ -24,7 +24,9 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
 2. The caller points the agent's host candidate at `--impairment-endpoint`.
    Any candidate outside the veth, or a second UDP one, voids the run.
 3. Both sides wait up to 8 s for a full second of playout at the jitter
-   buffer's target (`settle_ms`). `cold-connect-*` skips this wait.
+   buffer's target (`settle_ms`). On
+   `cold-connect-*` the caller speaks as it dials instead, and Chromium drops what
+   it says before the call connects.
 4. The caller speaks, then the agent replies. In `aec` the agent talks first
    and the caller interrupts the policy's `far_lead_ms` after the reply is first
    heard.
@@ -50,6 +52,8 @@ tap, not the decoded track.
 - **`red`**: `getStats()` names the codec inside RED, never RED itself. The flag
   needs both descriptions to prefer RED and the receiver to discard redundant
   copies of at least half its packets. Stock calls discard none.
+- **`inband_fec`**: needs both descriptions and both live codecs to carry
+  `useinbandfec=1`.
 - **`dred`**: true when both descriptions carry a DRED parameter. The pinned
   Chromium has no DRED support, so it reads false.
 - **`max_latency_ms`**: Tuned reads back the applied target. Default has no
@@ -59,5 +63,8 @@ tap, not the decoded track.
   reads the offer.
 - **`trace`**: both directions' RTP, loss, NACK, FEC and jitter buffer counters
   every 100 ms.
+- **`audio_output_ms`**: `AudioContext.outputLatency`, added to every capture
+  timestamp because the track is tapped before the output device plays it. The
+  echo room taps the device itself, so its render needs none.
 - **Clocks**: each page maps itself to `CLOCK_MONOTONIC` over loopback and
   reports the round trip as `clock_rtt_ms`.

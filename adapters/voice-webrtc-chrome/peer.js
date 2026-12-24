@@ -129,10 +129,18 @@ async function run() {
 	}
 	const negotiated = () => features(pc.localDescription.sdp, pc.remoteDescription.sdp);
 
+	let spoken;
+	async function speak() {
+		spoken = await input.play(pcm);
+		await post('utterance', { origin_ms: stamp(spoken) });
+	}
+
 	const local = [];
 	if (caller) {
 		const offer = await wait('offer');
 		timing.start = now();
+		// A cold caller speaks while dialing, so setup counts against its first words.
+		if (cold) speak().catch(fail);
 		const { sdp } = route(offer.sdp, endpoint);
 		pc.addTrack(track);
 		await pc.setRemoteDescription({ type: 'offer', sdp });
@@ -161,6 +169,9 @@ async function run() {
 	speaker.srcObject = new MediaStream([heard]);
 	await speaker.play();
 	const recorder = capture(heard);
+	// The processor taps audio as Chromium fills the output device's buffers. A
+	// context on that device reports how long they take. The echo room taps later.
+	const device = aec ? undefined : new AudioContext();
 	await recorder.started;
 	timing.playout = now();
 	const agreed = negotiated();
@@ -210,7 +221,7 @@ async function run() {
 	}
 
 	// Both microphones are live before anyone speaks, as on a real call. A cold
-	// connect is scored from its first packet instead.
+	// caller is already talking.
 	const opened = now();
 	if (!cold) while (now() < opened + SETTLE_MS && !settled(trace)) await sleep(100);
 	const settle_ms = now() - opened;
@@ -218,14 +229,12 @@ async function run() {
 	let origin;
 	if (caller) {
 		await wait('listening');
-		let spoken;
 		if (aec) {
 			// The room speaks for the caller once it hears the agent.
 			await post('turn');
 			spoken = (await wait('utterance')).origin_ms - clock.offset;
-		} else {
-			spoken = await input.play(pcm);
-			await post('utterance', { origin_ms: stamp(spoken) });
+		} else if (!cold) {
+			await speak();
 		}
 		if (rebind) await recover();
 		await sleep(spoken + clip_ms + TAIL_MS - now());
@@ -247,18 +256,20 @@ async function run() {
 	const live = await observe(pc);
 	const applied = receiver.jitterBufferTarget;
 	const final = negotiated();
+	const audio_output_ms = device && device.outputLatency * 1000;
+	if (device && !(device.state === 'running' && audio_output_ms > 0)) throw Error('unknown audio output latency');
 	const blocks = await recorder.stop();
 	if (caller) await post('finish');
 	const upload = recording(blocks, origin);
 	await call('capture', new Blob([upload.pcm]));
 	await post('done-' + role, {
 		origin_ms: stamp(origin),
-		audio: upload.audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: stamp(capture_ms) })),
+		audio: upload.audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: stamp(capture_ms + (audio_output_ms ?? 0)) })),
 		live, local, pairs, trace, states, restarts, applied, settings,
 		features: agreed,
 		renegotiated: JSON.stringify(final) !== JSON.stringify(agreed),
 		playout_delay_ms: playoutDelays(trace),
-		clock_rtt_ms: clock.rtt, settle_ms,
+		clock_rtt_ms: clock.rtt, settle_ms, audio_output_ms,
 		connect_ms: caller ? {
 			ice: timing.ice - timing.start,
 			connected: timing.connected - timing.start,

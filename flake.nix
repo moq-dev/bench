@@ -48,7 +48,7 @@
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
           # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libpulseaudio ];
+          BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
           BENCH_VOICE_MOQ_JS = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
             inherit moq;
             inherit (moq.packages.${system}) moq-libav;

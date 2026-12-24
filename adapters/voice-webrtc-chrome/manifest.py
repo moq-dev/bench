@@ -28,6 +28,9 @@ def build(adapter, role, budget, endpoint, interface, version, result):
     sent, received = live["sent"], live["received"]
     name, = {codec(live["codec"][way]) for way in ("send", "receive")}
     features = {key: result["features"][key] for key in ("red", "inband_fec", "dred", "audio_nack")}
+    # A description only offers FEC. The live codecs in both directions carry it.
+    features["inband_fec"] = features["inband_fec"] and all(
+        "useinbandfec=1" in (live["codec"][way].get("sdpFmtpLine") or "").split(";") for way in ("send", "receive"))
     # Chromium reports the codec inside RED, never RED itself. Its receiver
     # discards every redundant copy it does not need, which stock Opus has none of.
     if features["red"] and 2 * received["packetsDiscarded"] < received["packetsReceived"]:
@@ -65,6 +68,7 @@ def build(adapter, role, budget, endpoint, interface, version, result):
         "trace": result["trace"],
         "clock_rtt_ms": result["clock_rtt_ms"],
         "settle_ms": result["settle_ms"],
+        "audio_output_ms": result.get("audio_output_ms"),
     }
     if caller:
         if pairs[0]["remote"] != endpoint:
