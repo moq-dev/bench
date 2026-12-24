@@ -87,9 +87,10 @@ Capture fails if Chromium reports no displayed frame for received video, no
 output latency or no refresh interval.
 
 Acknowledge each frame in order. Append each native size returned by
-`y4m.append(spool, payload)` to a list. The epoch-1 Y4M reader requires
+`y4m.append(output, payload)` to a list, where `output` is the output video opened with
+`w+b`, so that each 720p frame is written once. The epoch-1 Y4M reader requires
 even dimensions. Round the canvas up to even dimensions and preserve the
-native I420 chroma planes with rounded-up half width and height. Pass the seekable binary spool, sizes and output file to
+native I420 chroma planes with rounded-up half width and height. Pass the output file and sizes to
 `y4m.finish`. Save its returned histogram as `adapter.json`'s `decoded_sizes`.
 The writer uses the largest received geometry for the single Y4M header
 and bilinear scaling per I420 plane for smaller frames. Total loss produces

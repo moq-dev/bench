@@ -84,12 +84,12 @@ func TestResamplerRejectsAliases(t *testing.T) {
 func TestSpeaker(t *testing.T) {
 	var s speaker
 	frame := make([]int16, samples)
-	// The late second frame is absorbed. The device runs dry before the last one.
-	for _, at := range []float64{100, 125, 126, 190} {
+	// A burst waits its turn. The queue runs dry before the last frame, which goes out as it arrives.
+	for _, at := range []float64{100, 105, 106, 190} {
 		s.play(frame, at)
 	}
-	if want := []block{{0, 120}, {3 * samples, 210}}; !slices.Equal(s.blocks, want) || s.end != 230 {
-		t.Fatalf("%v until %v, want %v until 230", s.blocks, s.end, want)
+	if want := []block{{0, 100}, {3 * samples, 190}}; !slices.Equal(s.blocks, want) || s.end != 210 {
+		t.Fatalf("%v until %v, want %v until 210", s.blocks, s.end, want)
 	}
 }
 

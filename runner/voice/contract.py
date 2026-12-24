@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from ..matrix import Presentation
+
 # Shipping Chromium exposes no latency cap, so these rows report the buffer wait they measured.
 _UNCAPPED = {"webrtc-livekit-sfu", "webrtc-chrome-default"}
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
@@ -22,7 +24,8 @@ class VoiceAdapter:
     name: str
     transport: Literal["websocket", "webtransport", "webrtc-udp", "quic"]
     codec: Literal["opus", "pcm16"]
-    topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"] = "direct"
+    topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
+    presentation: Presentation
 
 
 @dataclass(frozen=True)

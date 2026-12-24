@@ -4,7 +4,7 @@ warmup_s = 30
 min_idle_pct = 5
 max_silence_pct = 2
 
-# The reference device every row plays on: Chromium's headless display and fake speaker.
+# The reference device every A/V and Voice row plays on: Chromium's headless display and fake speaker.
 # The tolerances cover how Chromium rounds what it reports.
 [presentation]
 refresh_hz = 60

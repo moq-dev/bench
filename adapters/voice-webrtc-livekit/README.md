@@ -21,15 +21,17 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   scenario's budget and Chromium picks its own delay. The manifest reports `max_latency_ms` as
   `null`, beside the mean wait in the buffer over every 100 ms (`buffer_wait_ms`). The
   `-tuned` twins and the Pareto sweep are therefore expected to stay flat.
-- **Output delay:** the track is tapped before the output device plays it, so every capture
-  timestamp adds `AudioContext.outputLatency` (`audio_output_ms`). The `aec` speaker tap needs
-  none. Outside `aec`, the pages cannot reach the host's sound card.
+- **Speaker:** the caller's track is tapped before the output device plays it, so the reply's
+  timestamps add `AudioContext.outputLatency`, reported as `presentation.audio_output_ms`. In
+  `aec` the tap is the room's own device and `presentation` is `{"device": "room"}`. The agent
+  has no speaker and adds nothing. Outside `aec`, the pages cannot reach the host's sound card.
 - **Turn:** the caller speaks once each side has received the other's silent microphone.
   The agent replies once the turn ends and any rotated address has recovered. In `aec` the
   agent speaks first, and the caller interrupts `far_lead_ms` after the speaker plays the
   reply.
 - **Reply:** the track takes each 20 ms chunk in real time, as it plays, so the synthesizer
-  never runs ahead. `tts_handoff_ms` stamps each chunk as it enters the track.
+  never runs ahead. `tts_handoff_ms` stamps each chunk as it enters the track, and the
+  first stamp is the reply's origin.
 - **Cold connect:** the caller speaks as it joins. The SDK sends nothing before its
   connection is up, so those words are lost.
 - **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the

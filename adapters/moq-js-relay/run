@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import wave
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -63,20 +64,19 @@ def browse(args, host, server, work):
     else:
         config["output_pcm"] = str(work / "pcm")
     sizes, decoded = [], None
-    with (tempfile.TemporaryFile(dir=work) as spool,
+    with (args.output_video.open("w+b") if args.output_video else nullcontext() as capture,
           subprocess.Popen(["node", HERE / "driver.mjs"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as driver):
         try:
             driver.stdin.write(json.dumps(config).encode())
             driver.stdin.close()
             while header := driver.stdout.read(4):
-                sizes.append(y4m.append(spool, driver.stdout.read(*struct.unpack("<I", header))))
+                sizes.append(y4m.append(capture, driver.stdout.read(*struct.unpack("<I", header))))
             if driver.wait():
                 raise subprocess.CalledProcessError(driver.returncode, driver.args)
         finally:
             driver.kill()
         if args.output_video:
-            with args.output_video.open("wb") as output:
-                decoded = y4m.finish(spool, sizes, output)
+            decoded = y4m.finish(capture, sizes)
     return json.loads((work / "result.json").read_text()), decoded
 
 
@@ -127,7 +127,7 @@ def main():
 
     server = args.control_dir / "relay.json"
     relay, versions, offered_bytes = None, {}, {}
-    # The spool holds the raw capture, so keep it beside the output instead of in tmpfs.
+    # The page's PCM passes through here, so keep it beside the output instead of in tmpfs.
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as directory:
         work = Path(directory)
         try:

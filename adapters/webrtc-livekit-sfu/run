@@ -2,6 +2,7 @@
 """Run one role of an isolated LiveKit room. The peer role hosts the server."""
 import argparse
 import base64
+from contextlib import nullcontext
 import hmac
 import json
 import os
@@ -58,8 +59,8 @@ def serve(ip, config):
     return server, dict(tokens=tokens, versions=dict(livekit=json.loads(line.split("\t")[-1])["version"]))
 
 
-def drive(payload, spool):
-    """Run the browser and spool the frames it captures, returning their sizes."""
+def drive(payload, capture):
+    """Run the browser and store the frames it captures, returning their sizes."""
     sizes = []
     with subprocess.Popen(["node", HERE / "driver.js"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as driver:
         try:
@@ -67,7 +68,7 @@ def drive(payload, spool):
             driver.stdin.close()
             while header := driver.stdout.read(4):
                 length, = struct.unpack("<I", header)
-                sizes.append(y4m.append(spool, driver.stdout.read(length)))
+                sizes.append(y4m.append(capture, driver.stdout.read(length)))
             if driver.wait():
                 raise subprocess.CalledProcessError(driver.returncode, driver.args)
         finally:
@@ -84,7 +85,6 @@ def main():
     for name in ["input-video", "input-audio", "output-video", "output-audio", "timestamps-out"]:
         parser.add_argument("--" + name)
     args = parser.parse_args()
-    # The spool holds the raw capture, so keep it beside the output instead of in tmpfs.
     with tempfile.TemporaryDirectory(dir=Path(args.manifest_out).parent) as directory:
         scratch = Path(directory)
         chrome, = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-linux*/chrome")
@@ -100,11 +100,10 @@ def main():
         if args.role == "peer":
             server, payload["session"] = serve(args.local_ip, scratch / "server.yaml")
         try:
-            with tempfile.TemporaryFile(dir=directory) as spool:
-                sizes = drive(payload, spool)
+            with open(args.output_video, "w+b") if args.output_video else nullcontext() as capture:
+                sizes = drive(payload, capture)
                 if args.output_video:
-                    with open(args.output_video, "wb") as output:
-                        decoded = y4m.finish(spool, sizes, output)
+                    decoded = y4m.finish(capture, sizes)
         finally:
             if server:
                 server.kill()

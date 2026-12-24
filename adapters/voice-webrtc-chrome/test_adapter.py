@@ -20,6 +20,7 @@ from runner.test_voice import blame_host, idle_sample, judged
 from runner.voice import run
 from runner.voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from runner.voice.impairment import verify_impairment
+from runner.voice.presentation import present
 from runner.voice.matrix import AEC, AEC_KEYS, POLICY, TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
 
 HERE = Path(__file__).resolve().parent
@@ -145,6 +146,7 @@ class Live(unittest.TestCase):
                                   expected_remote=report["endpoint"], expected_interface="veth-c")
         verify_impairment(work / "backend.json", direction="up", encoded_bytes=observed.encoded_bytes["up"],
                           profile=cell.profile, seed=1, require_rebind=cell.profile == "nat-rebind")
+        present(row, policy["kind"], observed.raw, work)
         return work, observed.raw
 
     def result(self, name):
@@ -164,6 +166,7 @@ class Live(unittest.TestCase):
         work, data = self.result("stock")
         self.assertEqual(data["sdp_features"], dict(red=False, inband_fec=True, dred=False, audio_nack=False))
         self.assertIsNone(data["jitter_buffer_target_ms"])
+        self.assertEqual(data["presentation"], {"audio_output_ms": 30})
         # ICE and DTLS each need at least one 80 ms round trip.
         self.assertGreaterEqual(data["connect_ms"]["ice"], 80)
         self.assertGreaterEqual(data["connect_ms"]["connected"], 160)
@@ -194,6 +197,7 @@ class Live(unittest.TestCase):
         self.assertEqual(data["aec_mode"], "libwebrtc-aec3 echoCancellation")
         self.assertEqual(data["agent"]["aec_mode"], "none")
         self.assertLessEqual(data["room"]["loop_error"], 2)
+        self.assertEqual(data["presentation"], {"device": "room"})
         covered, _ = self.coverage(work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json")
         self.assertGreater(covered, 0.8)
         metadata = json.loads((work / "metadata.json").read_text())

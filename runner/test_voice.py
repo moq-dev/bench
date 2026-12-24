@@ -19,6 +19,7 @@ from . import host
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
+from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
 from grader.audio import RATE, write_wav
@@ -27,6 +28,9 @@ from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
 from grader.voice.report import SCHEMA_VERSION
 
+# How a browser caller reports the device that played the reply.
+SPEAKER = {"audio_output_ms": 30}
+ROOM = {"device": "room"}
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "voice"
 
 
@@ -249,6 +253,109 @@ class VoiceRunner(Isolated):
             self.assertEqual(graded[-1]["far_lead_ms"], 1000)
             with patch.dict(run.AEC, far_lead_ms=900), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
+
+    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None):
+        """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""
+        folder = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(folder.cleanup)
+        work = Path(folder.name)
+        raw = {}
+        for capture, stamps, times in (("audio.wav", "timestamps.json", up), ("downlink.wav", "downlink_timestamps.json", down)):
+            write_wav(work / capture, np.zeros(960 * len(times), "i2"))
+            raw[stamps] = dict(origin_ms=origin, audio=[dict(sample=960 * i, capture_ms=origin + at) for i, at in enumerate(times)])
+            (work / stamps).write_text(json.dumps(raw[stamps]))
+        (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
+        (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
+        manifest = dict(agent=dict(tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
+        row = VoiceAdapter(name, *matrix.VOICE_ADAPTERS[name])
+        present(row, kind, manifest, work)
+        evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
+        self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
+        self.assertEqual(uplink, raw["timestamps.json"])
+        self.assertEqual(evidence["downlink"].get("raw_timestamps", raw["downlink_timestamps.json"]), raw["downlink_timestamps.json"])
+        self.assertEqual((reply["origin_ms"], [block["sample"] for block in reply["audio"]]), (origin, [960 * i for i in range(len(down))]))
+        with self.assertRaises(FileExistsError):
+            present(row, kind, manifest, work)
+        self.assertEqual(json.loads((work / "downlink_timestamps.json").read_text()), reply)
+        return evidence["downlink"], [block["capture_ms"] - origin for block in reply["audio"]]
+
+    def test_every_row_shares_the_speaker(self):
+        native = {"ws-opus", "ws-pcm16", "moq-native-direct", "moq-native-relay", "webrtc-pion-p2p"}
+        self.assertEqual({name for name, row in matrix.VOICE_ADAPTERS.items() if row[-1] == "runner"}, native)
+        for name in matrix.VOICE_ADAPTERS:
+            with self.subTest(name=name):
+                if name in native:
+                    evidence, heard = self.present(name)
+                    self.assertEqual(heard, [-10, 37])
+                    self.assertEqual((evidence["source"], evidence["applied"]), ("runner", dict(audio_output_ms=30)))
+                    # A row that already delayed its reply would be delayed twice.
+                    for observed in (SPEAKER, ROOM):
+                        with self.assertRaisesRegex(ValueError, "hand-off"):
+                            self.present(name, observed, kind="aec")
+                else:
+                    evidence, heard = self.present(name, SPEAKER)
+                    self.assertEqual(heard, [-40, 7])
+                    self.assertEqual((evidence["source"], evidence["observed"]), ("browser", SPEAKER))
+                    self.assertNotIn("applied", evidence)
+                    with self.assertRaisesRegex(ValueError, "missing the browser's"):
+                        self.present(name)
+                self.assertEqual(evidence["plane"], "user")
+                # No row's agent has a speaker.
+                with self.assertRaisesRegex(ValueError, "no output device"):
+                    self.present(name, None if name in native else SPEAKER, agent=SPEAKER)
+
+    def test_browser_on_another_device(self):
+        # 32 is how Chromium rounds the same speaker for a page without a microphone.
+        for bad in (0, 10, 28.9, 32, 60, None, "30"):
+            for kind in ("clean", "aec"):
+                with self.subTest(bad=bad, kind=kind), self.assertRaisesRegex(ValueError, "30 ms of audio output"):
+                    self.present("webrtc-chrome-default", dict(audio_output_ms=bad), kind=kind)
+        # Only the echo scenario plays through the room.
+        evidence, heard = self.present("webrtc-chrome-default", ROOM, kind="aec")
+        self.assertEqual((evidence, heard), (dict(plane="room", source="room", observed=ROOM), [-40, 7]))
+        with self.assertRaisesRegex(ValueError, "30 ms of audio output"):
+            self.present("webrtc-chrome-default", ROOM)
+
+    def test_the_reply_counts_from_its_first_hand_off(self):
+        self.present("ws-opus", handoff=5000.5, burst=5000)
+        # A live track's own origin is a 10 ms block before its first hand-off.
+        for bad in (dict(handoff=5010), dict(handoff=4990), dict(burst=4990)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "first hand-off"):
+                self.present("webrtc-chrome-default", SPEAKER, **bad)
+
+    def test_a_delay_never_hides_a_bad_clock(self):
+        for bad in (dict(down=(7, 8)), dict(down=(40, 7)), dict(up=(7, 8))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "voice audio"):
+                self.present("ws-opus", **bad)
+        # performance.now() restarts per page, and Date.now() is wall time.
+        for origin in (12.5, 3995.0, 5980.0, 1.8e12):
+            with self.subTest(origin=origin), self.assertRaisesRegex(ValueError, "monotonic clock"):
+                self.present("ws-opus", origin=origin, down=(0, 25))
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "VOICE_SEEDS", (1,))
+    def test_the_grader_hears_the_shared_speaker(self):
+        heard = []
+
+        def record(source, work, destination):
+            reply = json.loads((work / "downlink_timestamps.json").read_text())
+            heard.append(reply["audio"][0]["capture_ms"] - reply["origin_ms"])
+            fixture_grade(source, work, destination)
+
+        with patch.object(run, "grade", record):
+            for name, delay in (("ws-opus", 37), ("moq-native-direct", 37), ("moq-js-direct", 7)):
+                with self.subTest(name=name):
+                    output = self.root / name
+                    run.run_voice(output, adapter=name, profile="clean")
+                    self.assertAlmostEqual(heard[-1], delay, 5)
+                    evidence = json.loads((output / VoiceCell(name, "clean").path / "1/presentation.json").read_text())
+                    self.assertEqual(evidence["downlink"]["source"], "runner" if delay == 37 else "browser")
+            for name, observed in (("ws-opus", SPEAKER), ("moq-js-direct", {"audio_output_ms": 10}), ("moq-js-direct", ROOM)):
+                with (self.subTest(name=name, observed=observed), patch.dict(os.environ, FIXTURE_CALLER=json.dumps(dict(presentation=observed))),
+                      self.assertRaisesRegex(ValueError, "hand-off|30 ms of audio output")):
+                    run.run_voice(self.root / "void", adapter=name, profile="clean")
 
     def test_only_browser_rows_run_aec(self):
         rows = {"webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "moq-js-direct", "moq-js-relay"}
@@ -493,7 +600,7 @@ class VoiceRunner(Isolated):
                   patch.object(run.os, "killpg") as cleanup):
                 spawn.return_value.__enter__.return_value = process
                 with self.assertRaisesRegex(host.ContendedHost, reason):
-                    run.capture(VoiceAdapter("ws-opus", "websocket", "opus"), 750, Path(work), Path(work))
+                    run.capture(VoiceAdapter("ws-opus", *matrix.VOICE_ADAPTERS["ws-opus"]), 750, Path(work), Path(work))
                 cleanup.assert_called_once()
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")

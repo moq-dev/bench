@@ -19,8 +19,9 @@ const browser = await chromium.launch({
 });
 try {
 	const context = await browser.newContext();
-	// The caller dials a private address, which Chromium otherwise asks its user about.
-	await context.grantPermissions(["local-network-access"]);
+	// The caller dials a private address, which Chromium otherwise asks its user about. A caller also
+	// lets the page use its microphone, and Chromium then reports outputLatency to 3 ms instead of 8.
+	await context.grantPermissions(["local-network-access", "microphone"]);
 	const page = await context.newPage();
 	page.on("pageerror", failure.reject);
 	page.on("crash", () => failure.reject(Error("page crashed")));

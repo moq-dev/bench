@@ -36,9 +36,10 @@ travels through `--control-dir`. Turns are framed by small JSON text messages.
 - **Address change.** The caller watches netlink, as browsers do, and
   reconnects from the new address. Frames TCP accepted but never delivered are
   lost. Frames spoken while reconnecting are sent afterwards.
-- **Playout.** Both ends record a 48 kHz output device that buffers one 20 ms
-  period whenever it starts or ran dry. It never speeds up, so a stall delays
-  the rest of the turn. `end_receipt_lag_ms` in the agent's manifest shows how
+- **Playout.** Both ends log when each frame is handed to a 48 kHz output: on arrival,
+  or once everything before it has played. Nothing is buffered first and nothing speeds
+  up, so a stall delays the rest of the turn. The runner adds the caller's
+  [speaker delay](../../runner/README.md#voice-timing). `end_receipt_lag_ms` in the agent's manifest shows how
   late the end of the turn actually arrived.
 
 `adapter.json` reports the negotiated session, `TCP_INFO` counters, congestion

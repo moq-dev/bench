@@ -18,18 +18,28 @@ def near(value, expected, tolerance):
     return type(value) in (int, float) and abs(value - expected) <= tolerance
 
 
+def check_speaker(observed):
+    """Require a browser to have heard its audio on the reference speaker."""
+    if not isinstance(observed, dict):
+        raise ValueError("missing the browser's presentation delays")
+    if not near(observed.get("audio_output_ms"), DEVICE["audio_output_ms"], DEVICE["audio_tolerance_ms"]):
+        raise ValueError(f"expected {DEVICE['audio_output_ms']} ms of audio output, got {observed.get('audio_output_ms')}")
+
+
+def speaker(blocks):
+    """Play handed-off audio on the reference speaker."""
+    return [{**block, "capture_ms": block["capture_ms"] + DEVICE["audio_output_ms"]} for block in blocks]
+
+
 def check(observed, frames):
     """Require a browser to have played on the reference device."""
-    if not isinstance(observed, dict):
-        raise ValueError("missing the browser's receiver.presentation delays")
+    check_speaker(observed)
     refresh, playing, scanout, feedback = (
         observed.get(key) for key in ("refresh_ms", "playing_refresh_ms", "scanout_ms", "display_feedback_ms"))
     # Chromium can slow the display once video plays, so the refresh before it proves nothing.
     for value in (refresh, playing) if frames else (refresh,):
         if not near(value, REFRESH_MS, DEVICE["refresh_tolerance_ms"]):
             raise ValueError(f"expected a {REFRESH_MS:.2f} ms refresh, got {value}")
-    if not near(observed.get("audio_output_ms"), DEVICE["audio_output_ms"], DEVICE["audio_tolerance_ms"]):
-        raise ValueError(f"expected {DEVICE['audio_output_ms']} ms of audio output, got {observed.get('audio_output_ms')}")
     if observed.get("decoded_frames") != frames:
         raise ValueError("receiver.presentation does not cover every frame in timestamps.json")
     if feedback is None:
@@ -55,9 +65,8 @@ def project(log, seed):
         # Order frames replaced within one refresh a microsecond apart, as chromium/media.mjs does.
         previous = max(first + refresh * REFRESH_MS, previous + 0.001)
         video.append({**frame, "capture_ms": previous})
-    audio = [{**block, "capture_ms": block["capture_ms"] + DEVICE["audio_output_ms"]} for block in log["audio"]]
     applied = dict(refresh_ms=REFRESH_MS, phase_ms=phase, scanout_ms=REFRESH_MS, audio_output_ms=DEVICE["audio_output_ms"])
-    return {**log, "video": video, "audio": audio}, applied
+    return {**log, "video": video, "audio": speaker(log["audio"])}, applied
 
 
 def present(cell: Cell, seed: int, manifest: dict, work: Path):
