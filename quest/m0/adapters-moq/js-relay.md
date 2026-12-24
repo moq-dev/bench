@@ -16,7 +16,7 @@ catalog ladder observations).
 - Feed the harness-stamped 720p30 Y4M + 48 kHz WAV into sender Chromium and capture receiver Chromium's decoded video + audio with wall-clock presentation timestamps and per-frame native dimensions (`timestamps.json["video"]`).
 - Configure `@moq/publish` with idiomatic H.264 ABR ladder + Opus and `@moq/watch` with its default `"auto"` playout/ABR settings.
 - Implement the runner's two-role Linux netns contract (`--role impaired|peer`, `--local-ip`, `--peer-ip`, `--control-dir`): host `moq-relay` and the unimpaired Chromium peer in `ns-peer` (`10.231.0.2` + clean loopback) and the impaired Chromium peer in `ns-impaired` (`10.231.0.1`), dialing `moq-relay` over WebTransport UDP with certificate hash pin (failing loud if WebTransport does not connect so WebSocket fallback can never bypass the impaired `veth`).
-- Emit `adapter.json` from live session/catalog/feedback stats (actual `webtransport` session and `10.231.0.2` hop, negotiated H.264 + Opus renditions, runtime `ladder` catalog and active renditions, `moq` git SHA, and layer diagnostic metrics for attribution).
+- Emit `adapter.json` from live session/catalog/feedback stats (actual `webtransport` session and `10.231.0.2` hop, negotiated H.264 + Opus renditions, runtime `ladder` catalog and active renditions, `moq` git SHA, non-empty send-rate `estimates` from stock Chromium's `WebTransport.getStats()`, and layer diagnostic metrics for attribution).
 - Verify uniform steady-state Clean baseline gate, startup metrics, and sender/receiver impaired runs pass two-netns `tc netem` anti-bypass checks (`impairment.report.json`).
 
 ## Related
