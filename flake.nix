@@ -47,6 +47,8 @@
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
+          # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
+          BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
           BENCH_VOICE_MOQ_JS = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
             inherit moq;
             inherit (moq.packages.${system}) moq-libav;
@@ -69,11 +71,7 @@
               unset QUEST_DEV_SHELL
             fi
           '';
-          LIBPULSE = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.libpulseaudio}/lib";
-          packages = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-            (pkgs.callPackage ./adapters/voice-webrtc-livekit/server.nix { })
-            pkgs.pulseaudio
-          ];
+          packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux (pkgs.callPackage ./adapters/voice-webrtc-livekit/server.nix { });
           nativeBuildInputs = with pkgs; [
             bun
             go
@@ -99,6 +97,7 @@
             pkg-config
             x264
             libopus
+            pulseaudio
             ffmpeg-full.dev
             moq.packages.${system}.moq
             moq.packages.${system}.moq-relay

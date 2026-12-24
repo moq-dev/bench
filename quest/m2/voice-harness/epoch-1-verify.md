@@ -29,10 +29,6 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
 
-## Required
-
-- [Voice AI Chrome WebRTC P2P Default and Tuned adapters](/quest/m2/voice-harness/chrome-webrtc.md) - Chrome WebRTC Default and Tuned rows
-
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue

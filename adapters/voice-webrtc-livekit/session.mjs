@@ -283,7 +283,7 @@ async function caller() {
 	const signal = await relay({ host: HOST, port: 0 }, { path: 'signal.sock' });
 	const device = config.impulse && (await openDevice());
 	// Nix's Chromium links only ALSA, so point its loader at libpulse.
-	const env = device && { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.LIBPULSE };
+	const env = device && { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.BENCH_PULSE_LIB };
 	const page = await openPage(config.uplink, config.output_dir + '/downlink.wav', env);
 	const url = `ws://${HOST}:${signal.address().port}`;
 	const options = { url, token: await post('/token'), device: Boolean(device) };
