@@ -46,6 +46,7 @@ type agent struct {
 	sent, frames  int
 	received      int
 	tcp           map[string]any
+	handoffs      []float64
 }
 
 type leg struct {
@@ -151,23 +152,44 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 	}
 }
 
-// speak sends the whole reply as fast as TCP accepts it. The scripted reply already
-// exists, so nothing models how fast a synthesizer would produce it.
-// https://github.com/moq-dev/bench/issues/59 tracks one shared schedule for every row.
+// synthesize hands over the reply's 20 ms chunks at speed times real time, stamping each.
+// The channel holds them all, so a stalled connection never slows the synthesizer.
+func synthesize(start float64, chunks int, speed float64) <-chan float64 {
+	ready := make(chan float64, chunks)
+	go func() {
+		defer close(ready)
+		ready <- start
+		for i := 1; i < chunks; i++ {
+			due := start + float64(i)*frameMS/speed
+			for now() < due {
+				sleepUntil(due)
+			}
+			ready <- now()
+		}
+	}()
+	return ready
+}
+
+// speak sends each chunk of the reply once it is synthesized, as fast as TCP accepts it.
 func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 	a.burst = now()
+	if err := a.event("first_audio", a.burst); err != nil {
+		return err
+	}
+	ready := synthesize(a.burst, (len(a.reply)+samples-1)/samples, a.speed)
 	if err := say(ctx, ws, "reply", a.burst); err != nil {
 		return err
 	}
-	err := utterance(a.codec, a.reply, func(i int, data []byte) error {
+	err := utterance(a.codec, a.reply, func(_ int, data []byte) error {
+		// The codec's tail follows the last chunk at once.
+		if at, ok := <-ready; ok {
+			a.handoffs = append(a.handoffs, at)
+		}
 		if err := ws.Write(ctx, websocket.MessageBinary, data); err != nil {
 			return err
 		}
 		a.sent += len(data)
 		a.frames++
-		if i == 0 {
-			return a.event("first_audio", now())
-		}
 		return nil
 	})
 	if err != nil {
@@ -230,5 +252,6 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 		"mode": "agent", "local": local.String(), "peer_history": a.peers,
 		"encoded_bytes": map[string]int{"down": a.sent}, "received_payload_bytes": a.received,
 		"payload_bitrate_bps": observed(a.sent, a.frames), "end_receipt_lag_ms": a.receiptLag, "tcp": a.tcp,
+		"tts_handoff_ms": a.handoffs,
 	}, map[string]any{"burst_origin_ms": a.burst})
 }

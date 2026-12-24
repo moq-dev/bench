@@ -18,8 +18,6 @@ import { install, Server } from "@moq/web-transport";
 const RATE = 48_000;
 const FRAME = 960;
 const FRAME_US = 20_000;
-/** How much faster than real time the scripted TTS engine produces speech. */
-const TTS_SPEED = 5;
 
 const config = JSON.parse(process.argv[2]);
 
@@ -129,7 +127,7 @@ if (config.listen) {
 }
 console.log("listening");
 
-/** Speak the scripted reply as a TTS engine does: future-dated and faster than it plays. */
+/** Speak the scripted reply as the shared synthesis schedule hands it over: future-dated and faster than it plays. */
 async function reply() {
 	const samples = pcm(config.reply);
 	const writer = new Container.Legacy.Producer(speech as Moq.Track.Producer, new Container.Legacy.Format("audio"));
@@ -157,8 +155,14 @@ async function reply() {
 	const origin = monotonic();
 	base = Math.round(origin * 1000);
 	signal("reply", { monotonic_ms: origin });
+	const handoffs = [origin];
 	for (let i = 0; i < samples.length; i += FRAME) {
-		await wait(origin + i / 48 / TTS_SPEED - monotonic());
+		if (i) {
+			// Timers can fire early, and nothing exists before it is synthesized.
+			const due = origin + i / 48 / config.tts_speed;
+			while (monotonic() < due) await wait(due - monotonic());
+			handoffs.push(monotonic());
+		}
 		if (failure) throw failure;
 		const data = new Float32Array(FRAME);
 		data.set(samples.subarray(i, i + FRAME));
@@ -177,7 +181,7 @@ async function reply() {
 	await encoder.flush();
 	if (failure) throw failure;
 	writer.finish();
-	return { origin, delivered_ms: monotonic() - origin, ...stats };
+	return { origin, delivered_ms: monotonic() - origin, handoffs, ...stats };
 }
 
 /** Follow the caller's microphone, giving up on a missing group only past the latency budget. */

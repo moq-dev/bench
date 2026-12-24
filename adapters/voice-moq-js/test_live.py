@@ -27,8 +27,8 @@ def stamp(_, source):
     """Write band-limited noise, which Opus keeps and no two spans share."""
     source.mkdir()
     assets = []
-    # The utterance must outlast the 5 s address rotation, and the reply the 2 s blackout.
-    for seed, (name, seconds) in enumerate(((POLICY["uplink_asset_id"], 6.5), (POLICY["downlink_asset_id"], 4))):
+    # The utterance must outlast the 5 s address rotation, and the reply the loss as long as the pinned one does.
+    for seed, (name, seconds) in enumerate(((POLICY["uplink_asset_id"], 6.5), (POLICY["downlink_asset_id"], 8))):
         noise = np.random.default_rng(seed).normal(0, 3000, int(seconds * RATE))
         write_wav(source / f"{name}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000))
         assets.append({"id": name, "path": f"{name}.wav"})
@@ -66,16 +66,17 @@ def grade(source, work, destination):
         microphone, near, speaker = (read_wav(path).astype(float) for path in (
             work / "audio.wav", source / f"{POLICY['uplink_asset_id']}.wav", work / "downlink.wav"))
         room = convolve_rir(speaker, read_wav(source / "room.wav"), metadata["acoustic_delay_ms"])
-        events = [json.loads((work / f"{role}.events.jsonl").read_text())["monotonic_ms"] for role in ("agent", "caller")]
+        events = {event["event"]: event["monotonic_ms"] for event in map(json.loads, (work / "caller.events.jsonl").read_text().splitlines())}
+        spoke_at = events["utterance_started"]
         # Use what the speaker played, because the player may stretch the reply onto a new delay.
         clock, origin = _clock(work / "downlink_timestamps.json", len(speaker))
-        spoken = events[1] - offset(microphone, near)
+        spoken = spoke_at - offset(microphone, near)
         evidence["echo_ms"] = spoken + offset(microphone, room) - origin - clock[0]
-        evidence["interrupted_ms"] = events[1] - events[0]
+        evidence["interrupted_ms"] = spoke_at - events["first_playout"]
         # Every recorded reflection has to reach the microphone before it closes.
         heard, spoke = (_clock(work / f"{name}timestamps.json", len(played))[0][-1] for name, played in (("", microphone), ("downlink_", speaker)))
         room_ms = metadata["acoustic_delay_ms"] + len(read_wav(source / "room.wav")) / 48
-        evidence["mic_margin_ms"] = events[1] + heard - (origin + spoke + room_ms)
+        evidence["mic_margin_ms"] = spoke_at + heard - (origin + spoke + room_ms)
     (destination / "evidence.json").write_text(json.dumps(evidence))
     for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
         (destination / name).write_bytes(b"test-only")
@@ -128,8 +129,8 @@ class Live(unittest.TestCase):
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             self.assertEqual(manifest["dials"], [True])
             self.assertEqual(len(manifest["agent"]["peer_history"]), 1)
-            # The whole reply arrived long before it finished playing.
-            self.assertLess(manifest["agent"]["reply"]["delivered_ms"], 1500)
+            # The 8 s reply arrived long before it finished playing.
+            self.assertLess(manifest["agent"]["reply"]["delivered_ms"], 4000)
 
         self.each("clean", check)
         self.assertNotIn("agent.moq-relay", self.read("moq-js-direct", "clean")[0]["versions"])

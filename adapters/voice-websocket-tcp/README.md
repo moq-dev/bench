@@ -29,8 +29,10 @@ travels through `--control-dir`. Turns are framed by small JSON text messages.
 - **Uplink.** Frames leave as the microphone completes them. A call is already
   connected when speech starts, except in `cold-connect-*`, where the caller
   is already talking and frames queue until the upgrade completes.
-- **Downlink.** The agent writes the whole reply as fast as TCP accepts it, once
-  the caller's turn ends.
+- **Downlink.** Once the caller's turn ends, the agent's synthesizer queues 20 ms
+  chunks on the runner's shared `--tts-speed` schedule. Each is written as soon as it is
+  ready and TCP accepts it. `ws-pcm16` synthesizes faster than the `tts-blackout-*`
+  link carries, so its queue grows.
 - **Address change.** The caller watches netlink, as browsers do, and
   reconnects from the new address. Frames TCP accepted but never delivered are
   lost. Frames spoken while reconnecting are sent afterwards.

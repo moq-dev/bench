@@ -148,7 +148,7 @@ async function converse(options, watch) {
 				const first = heard(data.time);
 				speaking.resolve(data.time);
 				// The tap runs ahead of the speaker. Report the sample once it is audible.
-				void wait(first - performance.now()).then(() => window.report("first_audio", first));
+				void wait(first - performance.now()).then(() => window.report("first_playout", first));
 			}
 			speaker.end = data.time + data.samples.length / context.sampleRate;
 			if (started) speaker.missing += data.missing;

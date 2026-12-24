@@ -7,14 +7,14 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from .test_voice import FIXTURE, Isolated, fixture_grade, good_report
+from .test_voice import FIXTURE, Isolated, fixture_grade, good_report, stamp_reply
 from .voice import run
 from .voice.matrix import VoiceCell, scenario_policy
 
 
 class VoiceNetem(Isolated):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "grade", fixture_grade)
     @patch.dict(os.environ, FIXTURE_STOP_EARLY="1")
@@ -29,7 +29,7 @@ class VoiceNetem(Isolated):
             self.assertEqual(list(self.root.iterdir()), [])
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "grade", fixture_grade)
     @patch.object(run, "VOICE_SEEDS", (1,))
@@ -47,7 +47,7 @@ class VoiceNetem(Isolated):
             self.assertTrue(second.startswith("10.231.0.3:"))
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-    @patch.object(run, "stamp_voice_from_cache", lambda cache, source: source.mkdir())
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
     def test_blackouts_drop_every_packet(self):
@@ -59,7 +59,7 @@ class VoiceNetem(Isolated):
 
         for name, profile, key in (("moq-native-direct", "blackout-1500-early", "up_bytes"),
                                    ("ws-opus", "blackout-1500-early-tuned", "up_bytes"),
-                                   ("moq-native-direct", "tts-blackout-2000", "down_bytes")):
+                                   ("ws-opus", "tts-blackout-2000", "down_bytes")):
             with self.subTest(name=name, profile=profile):
                 output = self.root / f"{name}-{profile}"
                 cell = VoiceCell(name, profile)
@@ -87,6 +87,21 @@ class VoiceNetem(Isolated):
                 # Packets already queued still drain: a 500 ms queue plus 30 ms delay.
                 self.assertEqual(sent(start + 530, stop), 0)
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "VOICE_SEEDS", (1,))
+    def test_unfair_replies_void_the_run(self):
+        # 80 payloads outweigh the 2 s of echo the blackout still catches.
+        for name, change, reason in (("moq-native-direct", {"FIXTURE_BURST": "80"}, "unsent when the downlink blackout began"),
+                                     ("moq-native-direct", {"FIXTURE_TTS_SPEED": "1000"}, "outran the shared schedule"),
+                                     ("ws-opus", {"FIXTURE_TTS_SPEED": "1"}, "fell behind the shared schedule")):
+            cell = VoiceCell(name, "tts-blackout-2000")
+            with (self.subTest(change), patch.object(run, "voice_matrix", return_value=[cell]), patch.dict(os.environ, change),
+                  self.assertRaisesRegex(ValueError, reason)):
+                run.run_voice(self.root / "output", adapter=name, profile=cell.profile)
+            self.assertEqual(list(self.root.iterdir()), [])
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     def test_queue_entries_are_wire_packets(self):

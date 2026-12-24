@@ -104,6 +104,20 @@ func TestScenarioKind(t *testing.T) {
 	}
 }
 
+func TestSynthesisIsPaced(t *testing.T) {
+	start := now()
+	var i int
+	for at := range synthesize(start, 100, 6) {
+		if due := start + float64(i)*frameMS/6; at < due {
+			t.Fatalf("chunk %d came %f ms early", i, due-at)
+		}
+		i++
+	}
+	if i != 100 {
+		t.Fatalf("%d of 100 chunks", i)
+	}
+}
+
 func loopback(t *testing.T, adapter, kind string) options {
 	t.Helper()
 	dir := t.TempDir()
@@ -115,7 +129,7 @@ func loopback(t *testing.T, adapter, kind string) options {
 			t.Fatal(err)
 		}
 	}
-	return options{adapter: adapter, scenario: kind, kind: kind, latency: 750, input: dir, output: dir, control: dir,
+	return options{adapter: adapter, scenario: kind, kind: kind, latency: 750, speed: 6, input: dir, output: dir, control: dir,
 		bind: "127.0.0.1", uplink: "up", downlink: "down"}
 }
 

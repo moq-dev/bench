@@ -28,9 +28,9 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The agent
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
-- **Downlink.** The agent encodes the reply at 5 times real time and dates it in
-  the future. The player's 10 s `lookahead` holds the whole reply, so a blackout
-  after it arrives is inaudible.
+- **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
+  schedule hands it over, and dates it in the future. The player's 10 s `lookahead` holds
+  whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
 - **Turns.** The agent replies when the caller's track finishes. While a call is
   down the microphone stays open, so the end of the turn waits for the reconnect.
 - **Cold connect.** The caller speaks as it dials. `@moq/publish` keeps
