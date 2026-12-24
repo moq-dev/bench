@@ -169,8 +169,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (5, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (6, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -183,7 +183,7 @@ class VoiceGolden(unittest.TestCase):
         provenance = dict(text_normalizer_version=1, asr_model_sha256=ASR_MODEL_SHA256)
         with self.assertRaisesRegex(ValueError, "text_normalizer_version"):
             validate(dict(report, schema_version=4, uplink=dict(section, **provenance)))
-        for version in (4, 5):
+        for version in (4, 5, 6):
             validate(dict(report, schema_version=version, **provenance))
         for version in (0, -1, True, 2, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):

@@ -211,8 +211,8 @@ async function converse(options, watch) {
 		const mic = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
 		root.connect(mono).connect(room).connect(gain).connect(air).connect(mic);
 		talker.connect(mic);
-		// The caller talks over the reply, starting late enough for the echo to cover every word.
-		const start = Math.ceil(((await speaking.promise) + 0.8) * rate) / rate;
+		// The caller talks over the reply after the epoch's locked lead.
+		const start = Math.ceil(((await speaking.promise) + options.echo.lead_ms / 1000) * rate) / rate;
 		talker.start(start);
 		origin = heard(start);
 		const base = pts(origin);

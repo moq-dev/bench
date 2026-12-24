@@ -189,6 +189,50 @@ def interruptions(captured, clock, latency, first=0):
     return 100 * (length - len(active)) / length, int(gaps.sum())
 
 
+def visqol(reference, captured, matches, temp: Path, speech=False):
+    """Return the MOS of matched audio joined without repeats, or None if it is too short."""
+    aligned_ref, aligned_cap = [], []
+    played = 0
+    for sample, pos in sorted(matches.items()):
+        repeated = max(played - pos, 0)
+        aligned_ref.append(reference[sample + repeated : sample + STEP])
+        aligned_cap.append(captured[pos + repeated : pos + STEP])
+        played = pos + STEP
+    # ImagePatchCreator needs 45 windows of 80 ms at 20 ms intervals.
+    if sum(map(len, aligned_ref)) < (80 + 44 * 20) * RATE // 1000:
+        return None
+    for name, chunks in (("ref.wav", aligned_ref), ("deg.wav", aligned_cap)):
+        write_wav(temp / name, np.concatenate(chunks))
+        if speech:
+            # The speech model hears up to 8 kHz and expects 16 kHz input.
+            full = (temp / name).rename(temp / f"full-{name}")
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-i", full, "-af", "aresample=16000:resampler=soxr", "-c:a", "pcm_s16le", temp / name],
+                check=True,
+            )
+    subprocess.run(
+        [
+            "visqol",
+            *(["--use_speech_mode"] if speech else []),
+            "--reference_file",
+            "ref.wav",
+            "--degraded_file",
+            "deg.wav",
+            "--results_csv",
+            "scores.csv",
+        ],
+        cwd=temp,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    with (temp / "scores.csv").open() as results:
+        (row,) = csv.DictReader(results)
+        mos = float(row["moslqo"])
+        if not 1 <= mos <= 5:
+            raise ValueError("invalid ViSQOL MOS")
+    return mos
+
+
 def measure(reference, captured, clock, temp: Path, warmup_s=0):
     """Score aligned audio after warmup, retaining missing time in the denominator.
 
@@ -197,40 +241,13 @@ def measure(reference, captured, clock, temp: Path, warmup_s=0):
     if len(reference) < BLOCK or len(reference) % STEP:
         raise ValueError("reference must span at least 100 ms in whole 10 ms intervals")
     first = warmup_s * RATE // STEP
-    aligned_ref, aligned_cap = [], []
     latency = [None] * (len(reference) // STEP)
-    for sample, pos in sorted(locate(reference, captured, clock).items()):
+    matches = locate(reference, captured, clock)
+    for sample, pos in matches.items():
         latency[sample // STEP] = float(clock[pos] - sample / 48)
-        if sample // STEP >= first:
-            aligned_ref.append(reference[sample : sample + STEP])
-            aligned_cap.append(captured[pos : pos + STEP])
-
     received = [value for value in latency[first:] if value is not None]
-    mos = None
-    # ImagePatchCreator needs 45 windows of 80 ms at 20 ms intervals.
-    if len(received) * 10 >= 80 + 44 * 20:
-        write_wav(temp / "ref.wav", np.concatenate(aligned_ref))
-        write_wav(temp / "deg.wav", np.concatenate(aligned_cap))
-        subprocess.run(
-            [
-                "visqol",
-                "--reference_file",
-                "ref.wav",
-                "--degraded_file",
-                "deg.wav",
-                "--results_csv",
-                "scores.csv",
-            ],
-            cwd=temp,
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
-        with (temp / "scores.csv").open() as results:
-            (row,) = csv.DictReader(results)
-            mos = float(row["moslqo"])
-            if not 1 <= mos <= 5:
-                raise ValueError("invalid ViSQOL MOS")
-
+    scored = {sample: pos for sample, pos in matches.items() if sample // STEP >= first}
+    mos = visqol(reference, captured, scored, temp)
     silence, underruns = interruptions(captured, clock, latency, first)
     coverage = 100 * len(received) / (len(latency) - first)
     return {

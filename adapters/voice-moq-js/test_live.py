@@ -118,7 +118,7 @@ class Live(unittest.TestCase):
         def check(manifest, report, evidence):
             for way in ("up", "down"):
                 # The policy's own Clean floor.
-                self.assertGreaterEqual(coverage(evidence[way]), POLICY["min_audio_coverage_pct"])
+                self.assertGreaterEqual(coverage(evidence[way]), POLICY["min_speech_coverage_pct"])
                 # QUIC framing only adds to the payload that crossed netem.
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             self.assertEqual(manifest["dials"], [True])
@@ -185,7 +185,7 @@ class Live(unittest.TestCase):
             self.assertEqual(manifest["aec_mode"], "browser-baseline")
             # The room hears the reply when the caller does, and nothing cancels it.
             self.assertAlmostEqual(evidence["echo_ms"], 0, delta=10)
-            self.assertAlmostEqual(evidence["interrupted_ms"], 800, delta=10)
+            self.assertAlmostEqual(evidence["interrupted_ms"], AEC["far_lead_ms"], delta=10)
 
         self.each("aec", check)
 
