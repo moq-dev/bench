@@ -5,14 +5,31 @@ import json
 import os
 import subprocess
 import tempfile
+from itertools import product
 from pathlib import Path
 
-from grader.grade import grade
 from grader.y4m import FPS, Video
+from .batch import measure
 from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
 from .host import exclusive
 from .matrix import GROUPS, POLICY, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
+
+
+def accept(cell, work: Path, destination: Path):
+    """Move a graded capture's evidence beside its scores, and gate them."""
+    for name in TRANSPORT:
+        (work / "evidence" / name).rename(destination / name)
+    report = json.loads((destination / "report.json").read_text())
+    values = metrics(report)
+    row = ROWS[cell.adapter]
+    manifest = json.loads((destination / "adapter.json").read_text())
+    if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
+        timestamps = json.loads((work / "timestamps.json").read_text())
+        native_resolution(timestamps, manifest.get("decoded_sizes"))
+    if cell.scenario == "clean":
+        clean(report, values)
+    return fingerprint(destination)
 
 
 def run(output: Path, adapter=None, scenario=None):
@@ -32,8 +49,10 @@ def run(output: Path, adapter=None, scenario=None):
     with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
         stage = Path(directory)
         bundle = stage / "bundle"
-        completed, versions = {}, {}
-        for cell in cells:
+        versions = {}
+
+        def record(cell, seed, work):
+            """Capture one run and return the input it played."""
             seconds = POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]
             source = stage / f"source-{seconds}"
             if not source.exists():
@@ -42,29 +61,14 @@ def run(output: Path, adapter=None, scenario=None):
                     raise ValueError("incomplete stamped input")
                 for file in source.iterdir():
                     file.chmod(0o444)
-            for seed in SEEDS:
-                destination = bundle / cell.path / str(seed)
-                print(destination.relative_to(bundle), flush=True)
-                with tempfile.TemporaryDirectory(dir=stage) as tmp:
-                    work = Path(tmp)
-                    pins = capture(cell, seed, source, work)
-                    if versions.setdefault(cell.adapter, pins) != pins:
-                        raise ValueError(f"changed versions for {cell.adapter}")
-                    grade(source, work, destination, warmup_s=POLICY["warmup_s"])
-                    for name in TRANSPORT:
-                        (work / "evidence" / name).rename(destination / name)
-                    report = json.loads((destination / "report.json").read_text())
-                    values = metrics(report)
-                    row = ROWS[cell.adapter]
-                    manifest = json.loads((destination / "adapter.json").read_text())
-                    if "decoded_sizes" in manifest or (
-                        row.transport == "webrtc-udp" and "chromium" in row.components
-                    ):
-                        timestamps = json.loads((work / "timestamps.json").read_text())
-                        native_resolution(timestamps, manifest.get("decoded_sizes"))
-                    if cell.scenario == "clean":
-                        clean(report, values)
-                    completed[cell, seed] = fingerprint(destination)
+            print(cell.path / str(seed), flush=True)
+            pins = capture(cell, seed, source, work)
+            if versions.setdefault(cell.adapter, pins) != pins:
+                raise ValueError(f"changed versions for {cell.adapter}")
+            return source
+
+        completed = measure(stage, product(cells, SEEDS), lambda cell: cell.scenario == "clean", record,
+                            ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept)
         if adapter is None and scenario is None:
             result = index(bundle, completed)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")

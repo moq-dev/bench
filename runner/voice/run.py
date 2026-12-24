@@ -7,11 +7,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
-from grader.voice.score import grade
+from ..batch import measure
 from ..host import exclusive, monitor, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
@@ -63,6 +64,74 @@ def _validate_role_assets(work: Path) -> None:
                 raise ValueError(f"{role} metadata {key} does not match the epoch policy")
 
 
+def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: float):
+    """Capture one call and verify everything but its scores."""
+    row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
+    policy = scenario_policy(cell.profile)
+    direction = policy["direction"]
+    latency = latency_budget(policy, max_latency_ms)
+    profile_path = work / "profile.toml"
+    profile_path.write_text(cell.profile_text(seed))
+    capture(row, latency, source, work)
+    if profile_path.read_text() != cell.profile_text(seed):
+        raise ValueError("changed Voice impairment profile")
+    backend = work / "backend.json"
+    report = json.loads(backend.read_text())
+    if report["backend"] != "linux-netem":
+        raise ValueError("unexpected Voice impairment backend")
+    merge_roles(work, report["target"])
+    _validate_role_assets(work)
+    verify_synthesis(work, transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
+    metadata_path = work / "metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    for key in ("uplink_asset_id", "downlink_asset_id"):
+        expected_asset = POLICY[key]
+        if metadata.get(key) != expected_asset:
+            raise ValueError(f"Voice metadata {key} does not match the epoch policy")
+    if policy["kind"] == "aec":
+        expected_aec = {key: AEC[key] for key in AEC_KEYS}
+        if any(metadata.get(key) != value for key, value in expected_aec.items()):
+            raise ValueError("AEC metadata does not match the epoch policy")
+        metadata.update(expected_aec)
+        metadata_path.write_text(json.dumps(metadata))
+    if policy["kind"] == "nat-rebind":
+        observed = report.get("rebind_ms")
+        if type(observed) not in (int, float) or observed < 0:
+            raise ValueError("missing observed NAT rebind timing")
+        # Adapter metadata is untrusted. The supervisor's measured
+        # transition is the sole timestamp used by the grader.
+        metadata.pop("rebind_ms", None)
+        metadata.pop("ip_rebind_ms", None)
+        metadata.update(rebind_ms=observed, ip_rebind_ms=observed)
+        metadata["rebind_window_ms"] = 500
+        metadata_path.write_text(json.dumps(metadata))
+    manifest = verify_adapter(
+        work / "adapter.json", row, mode=cell.mode, max_latency_ms=latency,
+        expected_remote=report["endpoint"], expected_interface="veth-c")
+    verified = verify_impairment(
+        backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
+        profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind",
+        require_live_reply=policy["kind"] == "downlink-blackout")
+    write_impairment_report(work / "impairment.report.json", verified)
+    metadata = json.loads(metadata_path.read_text())
+    if metadata.get("scenario") != cell.profile or metadata.get("scenario_kind") != policy["kind"] or not metadata.get("uplink_asset_id"):
+        raise ValueError("invalid Voice capture metadata")
+    present(row, policy["kind"], manifest.raw, work)
+
+
+def accept(cell, work: Path, destination: Path):
+    """Gate a graded call, then move its evidence beside its scores."""
+    report = json.loads((destination / "report.json").read_text())
+    if scenario_policy(cell.profile)["kind"] == "downlink-blackout" and not isinstance(report.get("downlink"), dict):
+        raise ValueError(f"{cell.profile} grading omitted downlink evidence")
+    if cell.profile == "clean":
+        clean(report)
+    for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl",
+                 "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
+        (work / name).rename(destination / name)
+    return fingerprint(destination)
+
+
 def run_voice(output: Path, *, adapter: str | None = None, profile: str | None = None,
               max_latency_ms: int = VOICE_DEFAULT_LATENCY_MS) -> None:
     """Run Clean first and atomically publish only a complete matrix."""
@@ -85,74 +154,13 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         source, bundle = stage / "voice-input", stage / "bundle"
         stamp_voice_from_cache(Path.home() / ".cache/moq-bench", source)
         reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
-        completed = {}
-        for cell in cells:
-            row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
-            policy = scenario_policy(cell.profile)
-            direction = policy["direction"]
-            latency = latency_budget(policy, max_latency_ms)
-            for seed in VOICE_SEEDS:
-                work = stage / "captures" / cell.path / str(seed)
-                work.mkdir(parents=True)
-                profile_path = work / "profile.toml"
-                profile_path.write_text(cell.profile_text(seed))
-                capture(row, latency, source, work)
-                if profile_path.read_text() != cell.profile_text(seed):
-                    raise ValueError("changed Voice impairment profile")
-                backend = work / "backend.json"
-                report = json.loads(backend.read_text())
-                if report["backend"] != "linux-netem":
-                    raise ValueError("unexpected Voice impairment backend")
-                merge_roles(work, report["target"])
-                _validate_role_assets(work)
-                verify_synthesis(work, transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
-                metadata_path = work / "metadata.json"
-                metadata = json.loads(metadata_path.read_text())
-                for key in ("uplink_asset_id", "downlink_asset_id"):
-                    expected_asset = POLICY[key]
-                    if metadata.get(key) != expected_asset:
-                        raise ValueError(f"Voice metadata {key} does not match the epoch policy")
-                if policy["kind"] == "aec":
-                    expected_aec = {key: AEC[key] for key in AEC_KEYS}
-                    if any(metadata.get(key) != value for key, value in expected_aec.items()):
-                        raise ValueError("AEC metadata does not match the epoch policy")
-                    metadata.update(expected_aec)
-                    metadata_path.write_text(json.dumps(metadata))
-                if policy["kind"] == "nat-rebind":
-                    observed = report.get("rebind_ms")
-                    if type(observed) not in (int, float) or observed < 0:
-                        raise ValueError("missing observed NAT rebind timing")
-                    # Adapter metadata is untrusted. The supervisor's measured
-                    # transition is the sole timestamp used by the grader.
-                    metadata.pop("rebind_ms", None)
-                    metadata.pop("ip_rebind_ms", None)
-                    metadata.update(rebind_ms=observed, ip_rebind_ms=observed)
-                    metadata["rebind_window_ms"] = 500
-                    metadata_path.write_text(json.dumps(metadata))
-                manifest = verify_adapter(
-                    work / "adapter.json", row, mode=cell.mode, max_latency_ms=latency,
-                    expected_remote=report["endpoint"], expected_interface="veth-c")
-                verified = verify_impairment(
-                    backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-                    profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind",
-                    require_live_reply=policy["kind"] == "downlink-blackout")
-                write_impairment_report(work / "impairment.report.json", verified)
-                metadata = json.loads(metadata_path.read_text())
-                if metadata.get("scenario") != cell.profile or metadata.get("scenario_kind") != policy["kind"] or not metadata.get("uplink_asset_id"):
-                    raise ValueError("invalid Voice capture metadata")
-                present(row, policy["kind"], manifest.raw, work)
-                destination = bundle / cell.path / str(seed)
-                grade(source, work, destination)
-                if policy["kind"] == "downlink-blackout":
-                    graded = json.loads((destination / "report.json").read_text())
-                    if not isinstance(graded.get("downlink"), dict):
-                        raise ValueError(f"{cell.profile} grading omitted downlink evidence")
-                if cell.profile == "clean":
-                    clean(json.loads((destination / "report.json").read_text()))
-                for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl",
-                             "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
-                    (work / name).rename(destination / name)
-                completed[cell, seed] = fingerprint(destination)
+
+        def captured(cell, seed, work):
+            record(cell, seed, source, work, max_latency_ms, reply_ms)
+            return source
+
+        completed = measure(stage, product(cells, VOICE_SEEDS), lambda cell: cell.profile == "clean", captured,
+                            ROOT / "grader/voice/grade", (), accept)
         if adapter is None and profile is None:
             (bundle / "index.json").write_text(json.dumps(index(bundle, completed), indent=2) + "\n")
         bundle.rename(output)
