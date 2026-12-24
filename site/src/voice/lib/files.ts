@@ -53,9 +53,11 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		caller: "The sentence every caller says, split into `words`. `key` lists the ones that carry its facts.",
 		'metrics["<metric>"]':
 			"`label`, `unit`, `better` (`lower` or `higher`) and `with`: metrics you must report beside it. A `ratio` of 0.1 is 10%.",
+		'adapters["<adapter>"].budgeted':
+			"Whether the stack has a latency budget to set. One without has no cell in the tests that change it.",
 		'scenarios["<scenario>"]':
 			"The link in each direction with every step, the latency budget, and the `metrics` it scores.",
-		groups: "Tests that answer the same question.",
+		groups: "Tests that answer the same question. The default budget's tests are also in the budget sweep.",
 		notes: "What is not equal between stacks. Read these before comparing them.",
 		"epoch, schema_version": "Compare runs only when both match.",
 	},

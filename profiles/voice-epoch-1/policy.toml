@@ -1,5 +1,5 @@
 epoch = 1
-schema_version = 10
+schema_version = 11
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
@@ -8,9 +8,7 @@ min_visqol_mos = 4.4
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2
-pareto_max_latency_ms = [150, 350, 750, 1500, 3000]
 default_max_latency_ms = 750
-tuned_max_latency_ms = 1500
 # Every agent's synthesizer hands over 20 ms chunks this many times faster than they play.
 # Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
 # https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md
@@ -86,79 +84,7 @@ start_ms = 4500
 placement = "end"
 anchor = "utterance"
 
-[scenarios.blackout-200-early-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 200
-start_ms = 500
-placement = "early"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-200-mid-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 200
-start_ms = 2500
-placement = "mid"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-200-end-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 200
-start_ms = 5800
-placement = "end"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-500-early-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 500
-start_ms = 500
-placement = "early"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-500-mid-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 500
-start_ms = 2500
-placement = "mid"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-500-end-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 500
-start_ms = 5500
-placement = "end"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-1500-early-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 1500
-start_ms = 500
-placement = "early"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-1500-mid-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 1500
-start_ms = 1500
-placement = "mid"
-anchor = "utterance"
-max_latency_ms = 1500
-[scenarios.blackout-1500-end-tuned]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 1500
-start_ms = 4500
-placement = "end"
-anchor = "utterance"
-max_latency_ms = 1500
-
+# The default budget's point is the blackout scenario with the same length and start.
 [scenarios.pareto-500-150]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -166,6 +92,7 @@ direction = "up"
 blackout_ms = 500
 max_latency_ms = 150
 start_ms = 2500
+placement = "mid"
 [scenarios.pareto-500-350]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -173,13 +100,7 @@ direction = "up"
 blackout_ms = 500
 max_latency_ms = 350
 start_ms = 2500
-[scenarios.pareto-500-750]
-anchor = "utterance"
-kind = "uplink-pareto"
-direction = "up"
-blackout_ms = 500
-max_latency_ms = 750
-start_ms = 2500
+placement = "mid"
 [scenarios.pareto-500-1500]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -187,6 +108,7 @@ direction = "up"
 blackout_ms = 500
 max_latency_ms = 1500
 start_ms = 2500
+placement = "mid"
 [scenarios.pareto-500-3000]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -194,6 +116,7 @@ direction = "up"
 blackout_ms = 500
 max_latency_ms = 3000
 start_ms = 2500
+placement = "mid"
 [scenarios.pareto-1500-150]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -201,6 +124,7 @@ direction = "up"
 blackout_ms = 1500
 max_latency_ms = 150
 start_ms = 1500
+placement = "mid"
 [scenarios.pareto-1500-350]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -208,13 +132,7 @@ direction = "up"
 blackout_ms = 1500
 max_latency_ms = 350
 start_ms = 1500
-[scenarios.pareto-1500-750]
-anchor = "utterance"
-kind = "uplink-pareto"
-direction = "up"
-blackout_ms = 1500
-max_latency_ms = 750
-start_ms = 1500
+placement = "mid"
 [scenarios.pareto-1500-1500]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -222,6 +140,7 @@ direction = "up"
 blackout_ms = 1500
 max_latency_ms = 1500
 start_ms = 1500
+placement = "mid"
 [scenarios.pareto-1500-3000]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -229,6 +148,17 @@ direction = "up"
 blackout_ms = 1500
 max_latency_ms = 3000
 start_ms = 1500
+placement = "mid"
+
+# Chrome WebRTC Tuned pays less for a bigger budget at the end of a turn than in the middle.
+[scenarios.pareto-1500-1500-end]
+anchor = "utterance"
+kind = "uplink-pareto"
+direction = "up"
+blackout_ms = 1500
+max_latency_ms = 1500
+start_ms = 4500
+placement = "end"
 
 [scenarios.cellular-bursty]
 kind = "uplink-bufferbloat"

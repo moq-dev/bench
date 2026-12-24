@@ -436,14 +436,20 @@ Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 happened. The runner voids a capture whose stamp falls outside it, so convert
 browser `performance.now()` readings before writing them.
 
-Every adapter runs a scenario at the same `max_latency` budget. Blackout placements
-run at the 750 ms default, and their `-tuned` twins repeat the identical impairment
-at 1500 ms. The `pareto-*` scenarios sweep the full 150 to 3000 ms grid mid-utterance.
+Every adapter runs a scenario at the same `max_latency` budget, 750 ms by default. The
+`pareto-*` scenarios repeat `blackout-500-mid` and `blackout-1500-mid` at 150, 350, 1500 and
+3000 ms, and `blackout-1500-end` at 1500 ms. Those three are the sweep's 750 ms points. The end
+of a turn has its own test because `webrtc-chrome-tuned` pays less for a bigger budget there. The
+runner refuses two scenarios with the same link and budget.
+
+Four rows have no budget to set: `webrtc-chrome-default`, `webrtc-livekit-sfu`, `ws-opus` and
+`ws-pcm16`, listed as `UNBUDGETED` in [the matrix](voice/matrix.py). They skip `pareto-*`,
+which would only repeat their dropout cells, and a run that asks for it is refused.
 
 A manifest's `max_latency_ms` is the limit the live receiver applied. Shipping Chromium has no
 such limit, so `webrtc-livekit-sfu` and `webrtc-chrome-default` report `null` and each endpoint
-lists its measured jitter buffer waits in `buffer_wait_ms`. Their `-tuned` twins and `pareto-*`
-sweep are expected to stay flat.
+lists its measured jitter buffer waits in `buffer_wait_ms`. TCP delivers every byte in order, so
+the WebSocket rows report the budget they accepted but skip nothing to meet it.
 
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 

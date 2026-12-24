@@ -2,13 +2,13 @@
 import Trends from "@/components/Trends.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, runs } from "@/lib/data";
-import { TABLES } from "@/voice/lib/run";
+import { groupOf, TABLES } from "@/voice/lib/run";
 
 const run = latest("voice");
 const tables = TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) }));
-const networks = Object.values(run.groups).map(({ label, scenarios }) => ({
+const networks = Object.entries(run.groups).map(([id, { label, scenarios }]) => ({
 	label,
-	options: scenarios.map((name) => ({ value: name, label: run.scenarios[name].label })),
+	options: scenarios.filter((name) => groupOf(run, name) === id).map((name) => ({ value: name, label: run.scenarios[name].label })),
 }));
 ---
 

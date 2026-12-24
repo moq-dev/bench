@@ -4,23 +4,28 @@
 import type { Cell } from "@/lib/data";
 import { beside, format, GAPS, readout } from "@/lib/readout";
 import { rows } from "@/lib/views";
-import { cell, page, tick, tidy, time, type VoiceRun } from "@/voice/lib/run";
+import { cell, dropout, page, tick, tidy, time, type VoiceRun } from "@/voice/lib/run";
 import Picker from "./Picker.astro";
 
 interface Props {
 	run: VoiceRun;
 	id: string;
 	scenarios: string[];
-	/** The dropout to start with, in milliseconds. */
-	start: number;
+	/** A test of the dropout to start with. */
+	start: string;
 }
 
 const { run, id, scenarios, start } = Astro.props;
 const LATE = "uplink.end_of_turn_ms";
 const HEARD = "uplink.speech_coverage_pct";
+const FIXED = "no budget to set";
 const SCORES = ["uplink.wer", "uplink.entity_accuracy_pct"];
 const [WIDTH, HEIGHT, LEFT, RIGHT, TOP, BOTTOM] = [320, 214, 46, 12, 12, 34];
-const drops = [...new Set(scenarios.map((name) => run.scenarios[name].blackout_ms ?? 0))].sort((a, b) => a - b);
+/** The tests of each dropout, from the shortest budget to the longest. */
+const drops = [...Map.groupBy(scenarios, (name) => dropout(run.scenarios[name])).entries()].map(([title, names]) => ({
+	title,
+	names: names.sort((a, b) => run.scenarios[a].budget_ms - run.scenarios[b].budget_ms),
+}));
 const stacks = rows(run).flatMap((group) => group.adapters);
 const spreads = (key: string) =>
 	scenarios.flatMap((name) =>
@@ -40,15 +45,15 @@ const latest = tidy(Math.max(0, ...spreads(LATE).map((spread) => spread.max)));
 /** How far a score falls short of perfect, which is what the height shows. */
 const short = (key: string, value: number) => (run.metrics[key].better === "higher" ? (run.metrics[key].scale?.[1] ?? 0) - value : value);
 
-const panels = drops.flatMap((gone) =>
+const panels = drops.flatMap(({ title, names }) =>
 	SCORES.map((key) => {
 		const metric = run.metrics[key];
 		const worst = tidy(Math.max(...spreads(key).flatMap((spread) => [short(key, spread.min), short(key, spread.max)]), metric.unit === "ratio" ? 0.1 : 10));
 		const x = (value: number) => LEFT + (value / latest) * (WIDTH - LEFT - RIGHT);
 		const y = (value: number) => HEIGHT - BOTTOM - (short(key, value) / worst) * (HEIGHT - TOP - BOTTOM);
-		const names = scenarios.filter((name) => run.scenarios[name].blackout_ms === gone).sort((a, b) => run.scenarios[a].budget_ms - run.scenarios[b].budget_ms);
 		const paths = stacks.map((adapter) => {
-			const cells = names.map((name) => ({ name, budget: run.scenarios[name].budget_ms, found: run.cells[cell(adapter.id, name)] }));
+			// A stack without a budget has one result per dropout, so it gets one dot.
+			const cells = names.filter((name) => run.cells[cell(adapter.id, name)]).map((name) => ({ name, budget: run.scenarios[name].budget_ms, found: run.cells[cell(adapter.id, name)] }));
 			const points = cells.flatMap(({ name, budget, found }) => {
 				if (found?.status !== "ok") return [];
 				const [late, score, heard] = [readout(run, found, LATE), readout(run, found, key), readout(run, found, HEARD)];
@@ -62,20 +67,20 @@ const panels = drops.flatMap((gone) =>
 				if (near) near.points.push(point);
 				else dots.push({ x: point.x, y: point.y, points: [point] });
 			}
-			return { adapter, cells, points, dots, heard: sum(points.flatMap(({ heard }) => (heard.spread ? [heard.spread.median] : [])), cells[0].found) };
+			return { adapter, budgeted: run.adapters[adapter.id].budgeted, cells, points, dots, heard: sum(points.flatMap(({ heard }) => (heard.spread ? [heard.spread.median] : [])), cells[0]?.found) };
 		});
-		return { gone, key, metric, worst, x, y, names, paths };
+		return { title, key, metric, worst, x, y, names, paths };
 	}),
 );
 const pickers = [
-	{ label: "Dropout", options: drops.map(time) },
+	{ label: "Dropout", options: drops.map(({ title }) => title) },
 	{ label: "Score", options: SCORES.map((key) => run.metrics[key].label) },
 ];
-const choices = Object.fromEntries(panels.map(({ gone, key }) => [`${gone} ${key}`, [time(gone), run.metrics[key].label]]));
+const choices = Object.fromEntries(panels.map(({ title, key }) => [`${title} ${key}`, [title, run.metrics[key].label]]));
 const every = [...new Set(scenarios.map((name) => run.scenarios[name].budget_ms))].sort((a, b) => a - b);
 /** Name some budgets, joining neighbors. */
-function label(budgets: number[], all: number): string {
-	if (budgets.length === all && all > 1) return "any budget";
+function label(budgets: number[]): string {
+	if (budgets.length === every.length) return "any budget";
 	const spans: number[][] = [];
 	for (const budget of budgets) {
 		const last = spans.at(-1);
@@ -110,7 +115,7 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 ---
 
 <div class="pareto" id={id}>
-	<Picker id={id} pickers={pickers} choices={choices} start={`${start} ${SCORES[0]}`} />
+	<Picker id={id} pickers={pickers} choices={choices} start={`${dropout(run.scenarios[start])} ${SCORES[0]}`} />
 	{panels.map(({ key, metric, worst, x, y, paths, names }, panel) => {
 		const base = HEIGHT - BOTTOM;
 		const best = metric.better === "higher" ? (metric.scale?.[1] ?? 0) : 0;
@@ -123,14 +128,14 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 					</symbol>
 				</svg>
 				<ul>
-					{paths.map(({ adapter, points, dots, heard }) => {
-						const names = dots.map((dot) => label(dot.points.map((point) => point.budget), points.length));
+					{paths.map(({ adapter, budgeted, points, dots, heard }) => {
+						const names = dots.map((dot) => (budgeted ? label(dot.points.map((point) => point.budget)) : FIXED));
 						const spots = place(dots, names);
 						return (
 						<li>
 							<h3>{adapter.label}</h3>
 							<p>{heard}</p>
-							<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${adapter.label}: ${points.map((point) => `${time(point.budget)} budget, ${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`).join("; ") || "no result"}`}>
+							<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${adapter.label}: ${points.map((point) => `${budgeted ? `${time(point.budget)} budget` : FIXED}, ${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`).join("; ") || "no result"}`}>
 								{ticks.map((tick) => <Fragment><path class="grid" d={`M${LEFT} ${tick.at}H${WIDTH - RIGHT}`} /><text x={LEFT - 6} y={tick.at + 4} text-anchor="end">{tick.text}</text></Fragment>)}
 								{[0, 0.5, 1].map((part) => <text x={x(part * latest)} y={HEIGHT - 18} text-anchor={part === 0 ? "start" : part === 1 ? "end" : "middle"}>{part ? tick(part * latest, run.metrics[LATE]) : "0"}</text>)}
 								<text x={WIDTH - RIGHT} y={HEIGHT - 3} text-anchor="end">turn ends late</text>
@@ -141,7 +146,7 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 									const [first] = dot.points;
 									const spans = [first.late.spread, first.score.spread];
 									return (
-										<g data-tip={`${adapter.label}, ${label(dot.points.map((point) => point.budget), points.length + 1)} budget`} data-lines={dot.points.flatMap((point) => [`${dot.points.length > 1 ? `${time(point.budget)}: ` : ""}${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`]).join("|")}>
+										<g data-tip={`${adapter.label}, ${budgeted ? label(dot.points.map((point) => point.budget)).replace(/( budget)?$/, " budget") : FIXED}`} data-lines={dot.points.flatMap((point) => [`${dot.points.length > 1 ? `${time(point.budget)}: ` : ""}${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`]).join("|")}>
 											{spans[0] && <path class="range" d={`M${x(spans[0].min)} ${dot.y}H${x(spans[0].max)}`} />}
 											{spans[1] && <path class="range" d={`M${dot.x} ${y(spans[1].min)}V${y(spans[1].max)}`} />}
 											<circle class="hit" cx={dot.x} cy={dot.y} r="14" />
@@ -161,12 +166,13 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 						<table class="numbers">
 							<thead><tr><th scope="col">Stack</th>{names.map((name) => <th scope="col"><a href={page(name)}>{time(run.scenarios[name].budget_ms)}</a></th>)}</tr></thead>
 							<tbody>
-								{paths.map(({ adapter, cells }) => (
+								{paths.map(({ adapter, budgeted, cells }) => (
 									<tr>
 										<th scope="row">{adapter.label}</th>
 										{cells.map(({ name, found }) => (
-											<td>
+											<td class:list={{ fixed: !budgeted }} colspan={budgeted ? undefined : names.length}>
 												<a href={page(name, adapter.id)}>
+													{!budgeted && <small>{FIXED}</small>}
 													{found?.status === "ok" ? (
 														<Fragment>
 															<b>{beside(readout(run, found, LATE))}</b>
@@ -284,5 +290,10 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 
 	.pareto td a {
 		text-decoration: none;
+	}
+
+	/* One result for the whole row, so it sits under no single budget. */
+	.pareto td.fixed {
+		text-align: center;
 	}
 </style>

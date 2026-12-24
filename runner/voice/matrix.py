@@ -15,7 +15,6 @@ AEC = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "baseline" / "aec.tom
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
-VOICE_TUNED_LATENCY_MS = POLICY["tuned_max_latency_ms"]
 TTS_SPEED = POLICY["tts_speed"]
 # Transport, codec, topology, and who adds the caller's speaker delay: the runner, or the browser that
 # plays the reply.
@@ -34,6 +33,9 @@ VOICE_ADAPTERS = {
 # Browser rows play into the simulated room. MoQ JS cancels nothing yet, so it is the
 # uncancelled baseline. The other rows have neither a room nor a canceller.
 AEC_ROWS = frozenset(name for name, (*_, presentation) in VOICE_ADAPTERS.items() if presentation == "browser")
+# Shipping Chromium picks its own delay and TCP can't skip anything, so a latency budget changes
+# nothing here. These rows run each dropout once instead of once per budget.
+UNBUDGETED = frozenset({"ws-opus", "ws-pcm16", "webrtc-chrome-default", "webrtc-livekit-sfu"})
 
 
 @dataclass(frozen=True)
@@ -112,15 +114,16 @@ def validate_profiles() -> None:
         raise ValueError("Voice tts_speed must outrun real time")
     if set(voice_profiles()) != set(POLICY["scenarios"]):
         raise ValueError("Voice policy and profile matrix disagree")
+    tests = {}
     for name in voice_profiles():
         profile = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / _profile_path(name)).read_text())
         if profile.get("name") != name or profile.get("shared") is not True:
             raise ValueError(f"invalid Voice profile identity: {name}")
         policy = scenario_policy(name)
-        if name.endswith("-tuned"):
-            placement = scenario_policy(name.removesuffix("-tuned"))
-            if policy != {**placement, "max_latency_ms": VOICE_TUNED_LATENCY_MS}:
-                raise ValueError(f"tuned Voice placement differs beyond its latency budget: {name}")
+        test = ({key: value for key, value in profile.items() if key != "name"}, policy["direction"], policy["kind"] == "aec", latency_budget(policy))
+        if test in tests.values():
+            raise ValueError(f"Voice scenario repeats another: {name}")
+        tests[name] = test
         steps = profile.get(policy["direction"], {}).get("steps", [])
         if steps and policy.get("start_ms") is not None:
             if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["start_ms"]:
@@ -155,6 +158,7 @@ def voice_matrix():
     """Yield the complete adapter/profile matrix in deterministic order."""
     for profile in voice_profiles():
         for adapter in VOICE_ADAPTERS:
-            if scenario_policy(profile)["kind"] == "aec" and adapter not in AEC_ROWS:
+            kind = scenario_policy(profile)["kind"]
+            if kind == "aec" and adapter not in AEC_ROWS or kind == "uplink-pareto" and adapter in UNBUDGETED:
                 continue
             yield VoiceCell(adapter, profile)
