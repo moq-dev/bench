@@ -13,21 +13,26 @@ from runner.voice.matrix import AEC, AEC_KEYS, POLICY
 
 
 class LiveKit(Live):
-    def test_clean_cold_rebind_and_aec(self):
-        cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "aec", "cold-connect-200")
+    def test_clean_cold_and_rebind(self):
+        cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "cold-connect-200")
         for way in ("uplink", "downlink"):
             self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
+        self.assertEqual(manifest["bitrate_bps"], 32_000)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
         self.assert_cold(cells["cold-connect-200"], 200)
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
-        self.assertEqual(self.manifest(cells["aec"])["aec_mode"], "browser-default")
+
+    def test_aec(self):
+        # The sound card runs in real time, so nothing else shares this run.
+        folder = self.run_cells("webrtc-livekit-sfu", "aec")["aec"]
+        self.assertEqual(self.manifest(folder)["aec_mode"], "browser-default")
         # A torn speaker tap would feed the canceller an echo it never played.
-        self.assertGreaterEqual(self.coverage(cells["aec"], "downlink"), POLICY["min_speech_coverage_pct"])
-        self.assert_interrupted(cells["aec"])
+        self.assertGreaterEqual(self.coverage(folder, "downlink"), POLICY["min_speech_coverage_pct"])
+        self.assert_interrupted(folder)
 
     def assert_interrupted(self, folder):
         """The caller talks over the reply on time, and the microphone outlasts the echo."""

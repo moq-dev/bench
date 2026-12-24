@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net"
 	"net/http"
 	"os"
@@ -25,20 +24,19 @@ import (
 )
 
 type config struct {
-	Adapter       string         `json:"adapter"`
-	Role          string         `json:"role"`
-	BindIP        string         `json:"bind_ip"`
-	Endpoint      string         `json:"impairment_endpoint"`
-	MaxLatencyMS  int            `json:"max_latency_ms"`
-	OutputDir     string         `json:"output_dir"`
-	ControlDir    string         `json:"control_dir"`
-	ManifestOut   string         `json:"manifest_out"`
-	EventsOut     string         `json:"events_out"`
-	Uplink        string         `json:"uplink"`
-	Downlink      string         `json:"downlink"`
-	ScenarioKind  string         `json:"scenario_kind"`
-	MinDurationMS float64        `json:"min_duration_ms"`
-	Metadata      map[string]any `json:"metadata"`
+	Adapter      string         `json:"adapter"`
+	Role         string         `json:"role"`
+	BindIP       string         `json:"bind_ip"`
+	Endpoint     string         `json:"impairment_endpoint"`
+	MaxLatencyMS int            `json:"max_latency_ms"`
+	OutputDir    string         `json:"output_dir"`
+	ControlDir   string         `json:"control_dir"`
+	ManifestOut  string         `json:"manifest_out"`
+	EventsOut    string         `json:"events_out"`
+	Uplink       string         `json:"uplink"`
+	Downlink     string         `json:"downlink"`
+	ScenarioKind string         `json:"scenario_kind"`
+	Metadata     map[string]any `json:"metadata"`
 }
 
 const (
@@ -47,8 +45,6 @@ const (
 	socket = "signal.sock"
 	// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
 	queueTail = 2 * time.Second
-	// The grader's speech floor in PCM units.
-	speechRMS = 32
 )
 
 // monotonicMS maps Go's monotonic readings onto the host's CLOCK_MONOTONIC.
@@ -190,20 +186,7 @@ func (c *config) agent(ctx context.Context) error {
 	capture, silence := context.WithCancel(ctx)
 	defer silence()
 	go func() {
-		listening <- p.listen(capture, func(pcm []int16) {
-			// The turn is full duplex: answer as soon as the caller is audible.
-			if !began.IsZero() || rms(pcm) < speechRMS {
-				return
-			}
-			began = time.Now()
-			go func() {
-				replied <- p.send(ctx, began, frames(reply, false), func() {
-					if err := c.emit("first_audio", time.Now()); err != nil {
-						p.fail(err)
-					}
-				})
-			}()
-		})
+		listening <- p.listen(capture)
 	}()
 
 	finished := make(chan struct{})
@@ -241,6 +224,17 @@ func (c *config) agent(ctx context.Context) error {
 			return nil, err
 		}
 		return p.describe(answer)
+	})
+	handle("/reply", func([]byte) (any, error) {
+		began = time.Now()
+		go func() {
+			replied <- p.send(ctx, began, frames(reply, false), func() {
+				if err := c.emit("first_audio", time.Now()); err != nil {
+					p.fail(err)
+				}
+			})
+		}()
+		return nil, nil
 	})
 	handle("/finish", func(body []byte) (any, error) {
 		var origin float64
@@ -313,6 +307,9 @@ func post(path string, in, out any) error {
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: %s", path, raw)
 	}
+	if out == nil {
+		return nil
+	}
 	return json.Unmarshal(raw, out)
 }
 
@@ -380,7 +377,7 @@ func (c *config) caller(ctx context.Context) error {
 		}()
 		go func() {
 			defer workers.Done()
-			if err := p.listen(live, func([]int16) {}); err != nil {
+			if err := p.listen(live); err != nil {
 				failures <- err
 			}
 		}()
@@ -412,15 +409,18 @@ func (c *config) caller(ctx context.Context) error {
 	}
 	var began float64
 	go func() {
-		seconds := max(float64(len(turn))/rate, c.MinDurationMS/1000)
-		time.Sleep(time.Until(origin.Add(time.Duration(math.Ceil(seconds * float64(time.Second))))))
-		// A rotated address must carry live media before the call ends.
+		time.Sleep(time.Until(origin.Add(time.Duration(len(turn)) * time.Second / rate)))
+		// The agent answers once the turn ends, over whatever address the call recovered on.
 		for {
 			host, _, _ := net.SplitHostPort(p.selected().Local)
 			if _, err := interfaceOf(host); err == nil {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
+		}
+		if err := post("/reply", nil, nil); err != nil {
+			failures <- err
+			return
 		}
 		failures <- post("/finish", monotonicMS(origin), &began)
 	}()

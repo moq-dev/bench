@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"regexp"
 	"strings"
@@ -215,8 +214,8 @@ func (p *peer) send(ctx context.Context, origin time.Time, next source, began fu
 	}
 }
 
-// listen plays the incoming track until ctx ends. heard observes each block.
-func (p *peer) listen(ctx context.Context, heard func(pcm []int16)) error {
+// listen plays the incoming track until ctx ends.
+func (p *peer) listen(ctx context.Context) error {
 	for {
 		var due <-chan time.Time
 		if len(p.speaker.queue) > 0 {
@@ -240,17 +239,8 @@ func (p *peer) listen(ctx context.Context, heard func(pcm []int16)) error {
 				return err
 			}
 			p.speaker.play(pcm, at)
-			heard(pcm)
 		}
 	}
-}
-
-func rms(pcm []int16) float64 {
-	sum := 0.0
-	for _, v := range pcm {
-		sum += float64(v) * float64(v)
-	}
-	return math.Sqrt(sum / float64(len(pcm)))
 }
 
 type features struct {

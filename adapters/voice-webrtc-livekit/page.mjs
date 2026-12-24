@@ -1,10 +1,10 @@
-// The browser half of one endpoint. LiveKit's client keeps its default options.
+// The browser half of one endpoint. LiveKit's client keeps its default options, except for the
+// bitrate every Opus row shares.
 import { recording } from './audio.mjs';
 const { Room, RoomEvent, Track } = LivekitClient;
+const BITRATE = 32_000;
 const RATE = 48000;
 const STEP = 480;
-// The grader's speech floor in PCM units.
-const SPEECH_RMS = 32;
 
 // Observe the connections LiveKit creates. The namespace reaches no STUN server.
 const peers = [];
@@ -22,7 +22,6 @@ globalThis.RTCPeerConnection = class extends RTCPeerConnection {
 };
 
 const blocks = [];
-const audible = Promise.withResolvers();
 const heard = Promise.withResolvers();
 const formats = new Set();
 let room;
@@ -71,7 +70,6 @@ async function listen(track) {
 		blocks.push({ time: performance.now(), timestamp: frame.timestamp, pcm });
 		frame.close();
 		heard.resolve();
-		if (Math.sqrt(pcm.reduce((sum, v) => sum + v * v, 0) / pcm.length) >= SPEECH_RMS) audible.resolve();
 	}
 }
 
@@ -79,7 +77,7 @@ const fail = (error) => reportError(error instanceof Error ? error : Error(Strin
 
 globalThis.voice = {
 	async join({ url, token, packets, device }) {
-		room = new Room();
+		room = new Room({ publishDefaults: { audioPreset: { maxBitrate: BITRATE } } });
 		room.on(RoomEvent.TrackSubscribed, (track) => listen(track).catch(fail));
 		// A resume restarts ICE. Reconnecting means a full rejoin.
 		for (const event of [RoomEvent.SignalReconnecting, RoomEvent.Reconnecting]) room.on(event, () => restarts++);
@@ -100,7 +98,6 @@ globalThis.voice = {
 		return connected;
 	},
 	heard: () => heard.promise,
-	audible: () => audible.promise,
 	// Resolves once the first block is written.
 	async speak() {
 		const pcm = new Int16Array((await (await fetch('speech')).arrayBuffer()).slice(44));
@@ -109,11 +106,6 @@ globalThis.voice = {
 		return speech.began.promise;
 	},
 	spoken: () => spoken.promise,
-	async route() {
-		const report = await peers.at(-1).getStats();
-		const transport = [...report.values()].find((s) => s.type === 'transport');
-		return report.get(report.get(transport?.selectedCandidatePairId)?.localCandidateId)?.address;
-	},
 	async observe() {
 		const reports = [];
 		for (const peer of peers) {

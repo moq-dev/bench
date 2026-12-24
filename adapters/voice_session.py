@@ -43,9 +43,6 @@ def configure():
         config[key] = str(args.input_dir / assets[config[f"{key}_asset"]]["path"])
     profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
     kind = scenario_policy(args.scenario)["kind"]
-    # Every step needs live traffic after it, even past the end of the turn.
-    steps = [step for way in ("up", "down") for step in profile[way].get("steps", [])]
-    config["min_duration_ms"] = max((1000 * float(step["at"].removesuffix("s")) + 1000 for step in steps), default=0)
     config["metadata"] = {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
     config["scenario_kind"] = kind
     if args.role == "caller":

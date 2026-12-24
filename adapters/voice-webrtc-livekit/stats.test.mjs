@@ -10,11 +10,11 @@ function sample() {
 		{ id: 'R', type: 'remote-candidate', address: '10.231.0.2', port: 5000, protocol: 'udp' },
 		{ id: 'red', type: 'codec', mimeType: 'audio/red', payloadType: 63, sdpFmtpLine: '111/111', transportId: 'T' },
 		{ id: 'opus', type: 'codec', mimeType: 'audio/opus', payloadType: 111, sdpFmtpLine: 'minptime=10', transportId: 'T' },
-		{ id: 'O', type: 'outbound-rtp', kind: 'audio', transportId: 'T', codecId: 'red', bytesSent: 900, targetBitrate: 48000 },
+		{ id: 'O', type: 'outbound-rtp', kind: 'audio', transportId: 'T', codecId: 'red', bytesSent: 900, targetBitrate: 32000 },
 		{ id: 'I', type: 'inbound-rtp', kind: 'audio', transportId: 'T', codecId: 'opus', bytesReceived: 700 },
 	];
 	const sdp = 'a=rtpmap:63 red/48000/2\r\na=fmtp:111 useinbandfec=1\r\na=rtcp-fb:111 nack\r\n';
-	const report = { stats, packets: 37, local: sdp, remote: sdp, encodings: [{ maxBitrate: 48000 }] };
+	const report = { stats, packets: 37, local: sdp, remote: sdp, encodings: [{ maxBitrate: 32000 }] };
 	return { reports: [report], restarts: 0, formats: ['48000/1'], settings: {}, find: (id) => stats.find((s) => s.id === id) };
 }
 const limits = { packets: 37 };

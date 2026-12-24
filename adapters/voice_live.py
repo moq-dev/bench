@@ -7,7 +7,10 @@ without the corpus download or the speech recognizer.
 import json
 import shutil
 import sys
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import numpy as np
@@ -19,16 +22,17 @@ from runner.test_voice import Isolated, good_report
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell
 
-SECONDS = 3
+# The utterance must outlast the 5 s address rotation.
+CLIPS = ((POLICY["uplink_asset_id"], 6.5), (POLICY["downlink_asset_id"], 4.5))
 
 
 def synthetic_corpus(cache, source):
     """Write syllable-like noise bursts under the pinned asset IDs."""
     source.mkdir()
     noise = np.random.default_rng(3)
-    count = SECONDS * RATE
     assets = []
-    for asset_id in (POLICY["uplink_asset_id"], POLICY["downlink_asset_id"]):
+    for asset_id, seconds in CLIPS:
+        count = int(seconds * RATE)
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
         write_wav(source / f"{asset_id}.wav", np.clip(speech + pilot(count), -32768, 32767))
@@ -58,13 +62,20 @@ class Live(Isolated):
     @patch.object(run, "stamp_voice_from_cache", synthetic_corpus)
     @patch.object(run, "grade", keep_capture)
     @patch.object(run, "VOICE_SEEDS", (1,))
+    @patch.object(run, "exclusive", nullcontext)
     def run_cells(self, adapter, *profiles):
         """Run each profile once and return its evidence directory by name."""
-        cells = [VoiceCell(adapter, profile) for profile in profiles]
-        output = self.root / "output"
-        with patch.object(run, "voice_matrix", return_value=cells):
+        # Each cell has its own namespaces, so a one-cell matrix per thread runs them together.
+        thread = threading.local()
+
+        def run_cell(profile):
+            thread.cell = VoiceCell(adapter, profile)
+            output = self.root / profile
             run.run_voice(output, adapter=adapter)
-        return {cell.profile: output / cell.path / "1" for cell in cells}
+            return output / thread.cell.path / "1"
+
+        with patch.object(run, "voice_matrix", lambda: [thread.cell]), ThreadPoolExecutor(len(profiles)) as pool:
+            return dict(zip(profiles, pool.map(run_cell, profiles)))
 
     def manifest(self, folder):
         return json.loads((folder / "adapter.json").read_text())
@@ -103,3 +114,5 @@ class Live(Isolated):
         self.assertTrue(first.startswith("10.231.0.1:"))
         self.assertTrue(last.startswith("10.231.0.3:"))
         self.assertEqual(manifest["hop"]["local"], last)
+        # The reply starts after the call recovers.
+        self.assertGreaterEqual(self.coverage(folder, "downlink"), POLICY["min_speech_coverage_pct"])

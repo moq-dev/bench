@@ -13,15 +13,16 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   off. Only the caller's leg crosses the impaired veth.
 - **Signaling:** a Unix socket in the control directory carries the caller's WebSocket,
   so it neither crosses nor pads the impaired link.
-- **Options:** the SDK's 48 kbit/s Opus with RED, DTX, FEC and NACK stays on. The page only
-  removes the `stereo=1` that the SDK requests for mono tracks. The manifest reports the
-  features found in both descriptions.
+- **Options:** the SDK's Opus with RED, DTX, FEC and NACK stays on. `audioPreset` lowers
+  its 48 kbit/s music default to the 32 kbit/s that every Opus row shares. The page removes
+  the `stereo=1` that the SDK requests for mono tracks. The manifest reports the features
+  found in both descriptions.
 - **Max latency:** Chromium's `rtcAudioJitterBufferMaxPackets` bounds NetEq at the
   scenario's budget. The manifest reads it back from every connection.
-- **Turn:** full duplex. The caller speaks once each side has received the other's
-  silent microphone. The agent replies as soon as it hears speech.
-  In `aec` the agent speaks first and the caller interrupts `far_lead_ms` after the
-  speaker plays the reply.
+- **Turn:** the caller speaks once each side has received the other's silent microphone.
+  The agent replies once the turn ends and any rotated address has recovered. In `aec` the
+  agent speaks first, and the caller interrupts `far_lead_ms` after the speaker plays the
+  reply.
 - **Cold connect:** the caller speaks as it joins. The SDK sends nothing before its
   connection is up, so those words are lost.
 - **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the

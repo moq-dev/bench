@@ -205,11 +205,9 @@ async function agent() {
 	const url = `ws://${HOST}:${server.port}`;
 	const joined = page.call('join', { url, token: token(server.key, 'agent'), packets });
 	const listening = Promise.withResolvers();
-	// The turn is full duplex: answer as soon as the caller is audible. In aec
-	// the reply comes first, so that the caller can interrupt it.
 	const replied = (async () => {
 		await joined;
-		await (config.scenario_kind === 'aec' ? listening.promise : page.call('audible'));
+		await listening.promise;
 		const { origin, sent } = await page.call('speak');
 		emit('first_audio', page.toHost(sent));
 		await page.call('spoken');
@@ -219,6 +217,7 @@ async function agent() {
 	const routes = {
 		'/token': () => token(server.key, 'caller'),
 		'/heard': () => page.call('heard'),
+		'/route': () => peerHistory(server.logs).at(-1).split(':')[0],
 		'/reply': () => listening.resolve(),
 		'/drain': async () => {
 			const began = await replied;
@@ -304,6 +303,7 @@ async function caller() {
 		await Promise.all([page.call('heard'), post('/heard')]);
 	}
 	if (device) {
+		// The reply comes first, so that the caller can interrupt it.
 		const interrupted = device.command('interrupt');
 		await post('/reply');
 		({ origin } = await interrupted);
@@ -313,9 +313,11 @@ async function caller() {
 	}
 	emit('utterance_started', origin);
 	const turn = (readFileSync(config.uplink).length - 44) / 96;
-	await sleep(Math.max(0, origin + Math.max(turn, config.min_duration_ms) - monotonic()));
-	// A rotated address must carry live media before the call ends.
-	while (!interfaceOf(await page.call('route'))) await sleep(50);
+	await sleep(Math.max(0, origin + turn - monotonic()));
+	// The agent answers once the turn ends, over whatever address the call recovered on.
+	// Chromium can select a pair on the new address that never reaches the SFU, so ask the SFU.
+	while (!interfaceOf(await post('/route'))) await sleep(50);
+	if (!device) await post('/reply');
 	const began = await Promise.race([page.failed, post('/drain')]);
 	let audio;
 	if (device) {

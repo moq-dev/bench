@@ -17,8 +17,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
 - **Stack:** `RegisterDefaultInterceptors` only. Pion enables NACK for video alone and
   has no bandwidth estimator by default, so lost Opus stays lost and the bitrate is fixed
   at 32 kbit/s (RFC 7587 section 3.1.1). The manifest reports the negotiated SDP features.
-- **Turn:** full duplex. The agent replies as soon as it hears the caller. The caller's
-  microphone sends silence after its turn until both directions drain.
+- **Turn:** the agent replies once the caller's turn ends and any rotated address has
+  recovered. The caller's microphone sends silence after its turn until both directions drain.
 - **Cold connect:** the caller speaks as it dials. Pion sends nothing before DTLS
   connects, so those words are lost.
 - **Playout:** a 48 kHz device plays packets in order, on arrival when its queue is empty.
