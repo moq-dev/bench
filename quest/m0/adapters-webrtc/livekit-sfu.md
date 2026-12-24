@@ -17,7 +17,7 @@ including live simulcast RID evidence for `runner/simulcast.py`.
 
 ## Waiting
 
-- moq-dev/bench: [#65](https://github.com/moq-dev/bench/issues/65) stamps Chromium frames when they are presented. The adapter is complete, but about one Clean seed in three misses the ±30 ms lip-sync gate because video is stamped 20-30 ms early. Once #65 is fixed on `main`, merge it, rerun Clean and `low-bw` through `python3 -m runner`, then delete this quest
+- moq-dev/bench: [#77](https://github.com/moq-dev/bench/issues/77) fixes shared capture attached to a track that is already playing. The adapter is complete, but LiveKit announces tracks only after media flows, so its audio is stamped 14 to 17 ms late and Clean fails the ±30 ms lip-sync gate on some seeds. Once #77 is fixed on `main`, merge it, attach capture the new way, run Clean and `low-bw` through `python3 -m runner`, then delete this quest
 
 ## Related
 
