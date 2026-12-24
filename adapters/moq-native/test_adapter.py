@@ -57,6 +57,11 @@ class Live(unittest.TestCase):
         capture(Cell(row, GROUPS[scenario], scenario, mode), 1, self.root / "source", work)
         video, audio = Video(work / "video.y4m"), read_wav(work / "audio.wav")
         shown, _ = clocks(work / "timestamps.json", len(video), len(audio))
+        # The adapter logs hand-off. Only the runner adds the display and speaker.
+        raw = json.loads((work / "evidence/presentation.json").read_text())["raw_timestamps"]
+        player = json.loads((work / "evidence/adapter.json").read_text())["player"]
+        self.assertEqual(len(raw["video"]), player["video"]["frames"])
+        self.assertLess(raw["video"][0]["capture_ms"], shown[0].capture_ms + raw["origin_ms"])
         frames = [decode(video, index) for index in range(len(video))]
         return frames, audio, shown, json.loads((work / "evidence/adapter.json").read_text())
 

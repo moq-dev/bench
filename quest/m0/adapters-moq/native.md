@@ -1,54 +1,35 @@
-# [M] MoQ Native Direct and MoQ Native Relay adapters
+# [S] MoQ Native Relay across ABR rendition switches
 
 ## Goal
 
-Implement the 2 pure-Rust v1 MoQ Native A/V adapters driving the exact shipped
-`nix build` `moq` and `moq-relay` binaries (`moq import raw
---video-file/--audio-file` and `moq play --output-video/--output-audio`, using
-pure-Rust `kodecs-h264` software H.264 on GPU-less hosts, never `openh264`):
-
-1. **MoQ Native Direct (`moq-native-direct`):** `moq --listen` ↔
-   `moq --connect` over direct QUIC (zero relay hop, single adaptive encoder).
-2. **MoQ Native Relay (`moq-native-relay`):** `moq --connect` → `moq-relay` →
-   `moq --connect` (idiomatic ABR ladder via `--rendition`).
+The `moq-native-relay` row completes every scenario, dynamic steps included,
+with the player's own ABR moving between renditions. `adapters/moq-native`
+already runs both native rows. Direct passes, and Relay passes wherever playback
+stays on one rendition (Clean and `low-bw`).
 
 ## Plan
 
-Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
-
-- ✅ Split pure-Rust MoQ Native Direct + Relay out of the former
-  `native-and-js-direct.md` quest so they do not wait on `js-relay.md` or
-  Chrome 159 `WebTransport.getStats()` send-rate estimates (rejected: keeping
-  pure-Rust QUIC rows coupled to browser WebTransport). Both `moq import raw`
-  and `moq play --output-video/--output-audio` are already present in the
-  pinned `moq` binary on `main`.
-
-Implementation steps:
-
-- Wire both `moq-native-direct` and `moq-native-relay` purely through the
-  shipped `moq` and `moq-relay` binaries in `flake.nix` (zero custom bench-only
-  MoQ code or rate controllers; pure-Rust `kodecs-h264` on GPU-less hosts).
-- Implement the runner's verified two-role Linux two-netns `veth` + `tc netem`
-  contract (`--role impaired|peer`, `--local-ip`, `--peer-ip`, `--control-dir`,
-  writing `origin.json` in `CLOCK_MONOTONIC` ms as frame 0 starts; for Relay,
-  host `moq-relay` bound on `10.231.0.2` in `ns-peer` plus the unimpaired peer
-  over `ns-peer`'s clean loopback).
-- Emit structured `timestamps.json["video"]` (`[{capture_ms, width, height}]`)
-  matching `adapter.json["decoded_sizes"]`.
-- Populate `adapter.json` from live `moq play --metrics` / runtime session
-  inspection (verifying QUIC transport, `10.231.0.1`/`10.231.0.2` hop, H.264 +
-  Opus, `kodecs-h264`/hardware backend, `moq` git SHA, runtime `ladder` catalog
-  and active renditions for `moq-native-relay` per `runner/simulcast.py`, and
-  layer diagnostics).
-- Add unit and live tests registered in `quest.toml`, and verify both rows pass
-  the uniform steady-state Clean baseline gates (3 seeds), first-class startup
-  metrics, and sender/receiver impaired runs (`low-bw` and a dynamic step such
-  as `cellular-step`) through `python3 -m runner` with `impairment.report.json`
-  anti-bypass verification.
+- `moq play --output-video` exits when ABR switches rendition, because a Y4M
+  file holds one picture size. Relay `cellular-step` fails on it in every seed,
+  in both directions.
+- Once upstream scales onto one canvas and logs each picture's decoded size,
+  bump the `moq` input in `flake.nix`, and the matching `rev`s in
+  `adapters/voice-moq-native/Cargo.toml`.
+- In `received()` of `adapters/moq-native/adapter.py`, take each frame's `width`
+  and `height` in `timestamps.json`, and the `decoded_sizes` histogram, from the
+  logged decoded size. The Y4M header would then report a scaled 180p picture as
+  native 720p.
+- Add a live test that switches rendition, then verify `cellular-step` in both
+  directions on 3 seeds through `python3 -m runner`.
+- Never pin a rendition with `--video-name`: it turns the row's ABR off.
 
 ## Hosts
 
 - linux - `m0` runner uses unprivileged two-netns `veth` + `tc netem`
+
+## Waiting
+
+- moq-dev/moq: [moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456) lets `moq play --output-video` record across a rendition switch. Check that the issue is closed and the fix is on `main`.
 
 ## Related
 

@@ -37,8 +37,12 @@ The publisher's media report is read by a second local `moq`. `moq` exits when
 any of its stages ends, so reading it in the same process would cut the linger
 short.
 
+Timestamps are `moq play`'s own hand-off times. The runner adds the
+[display and speaker delay](../../runner/README.md#presentation).
+
 ## Known gap
 
-`moq play --output-video` exits when ABR changes rendition, so the relay row
-only captures runs that stay on one rung:
+`moq play --output-video` exits when ABR changes rendition, which fails the
+relay row's run. It passes only where playback stays on one rung, as in Clean
+and `low-bw`:
 [moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456).
