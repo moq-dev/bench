@@ -43,7 +43,8 @@ def observation(tuned=True, **changes):
     pair = {"local": "10.231.0.1:6000", "remote": ENDPOINT}
     return {
         "live": {"sent": {"bytesSent": 9000, "targetBitrate": 32000},
-                 "received": {"bytesReceived": 9000, "packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0},
+                 "received": {"bytesReceived": 9000, "packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0,
+                              "jitterBufferTargetDelay": 750 if tuned else 40, "jitterBufferEmittedCount": 1000},
                  "codec": {"send": codec, "receive": codec}},
         "features": {"red": tuned, "inband_fec": True, "dred": False, "audio_nack": tuned, "opus_fmtp": {}},
         "pairs": [{"monotonic_ms": 1, "pair": pair}], "local": [pair["local"]],
@@ -74,9 +75,13 @@ class Manifest(unittest.TestCase):
             self.build(live=live)
 
     def test_latency_is_what_the_receiver_did(self):
-        self.assertEqual(self.build(applied=350)["max_latency_ms"], 350)
-        self.assertEqual(self.build("default")["max_latency_ms"], 750)
-        self.assertEqual(self.build("default", playout_delay_ms=[30, 900])["max_latency_ms"], 900)
+        # Chromium that ignored the applied target cannot claim it.
+        live = observation()["live"]
+        live["received"]["jitterBufferTargetDelay"] = 40
+        self.assertEqual(self.build(live=live)["max_latency_ms"], 40)
+        for row in ("default", "tuned"):
+            data = self.build(row, playout_delay_ms=[30, 900])
+            self.assertEqual((data["max_latency_ms"], data["max_playout_delay_ms"], data["over_budget_intervals"]), (750, 900, 1))
 
     def test_route_must_match(self):
         stray = [{"pair": {"local": "10.231.0.1:6000", "remote": "10.231.0.2:1"}}]

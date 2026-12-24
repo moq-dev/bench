@@ -9,17 +9,14 @@ def codec(observed):
     return name
 
 
-def max_latency(result, budget):
-    """Return the latency bound the live receiver kept.
+def max_latency(result, budget, target):
+    """Return the budget the live receiver ran at.
 
-    A tuned receiver reads back the target it applied. Stock Chromium has no
-    bound to read, so its measured jitter buffer wait has to stay within the
-    budget. A receiver that waited longer reports what it did instead.
+    WebRTC has no playout cap, so late audio plays late and is scored that way.
+    A tuned receiver reports the target its jitter buffer really aimed for over
+    the call. Stock Chromium takes no budget and only accepts the scenario's.
     """
-    if result["applied"] is not None:
-        return round(result["applied"])
-    longest = max(result["playout_delay_ms"])
-    return budget if longest <= budget else round(longest)
+    return budget if result["applied"] is None else round(target)
 
 
 def build(adapter, role, budget, endpoint, interface, version, result):
@@ -37,6 +34,8 @@ def build(adapter, role, budget, endpoint, interface, version, result):
         features["red"] = False
     if adapter == "webrtc-chrome-tuned" and not (features["red"] and features["inband_fec"]):
         raise ValueError("Chromium did not send RED with in-band FEC")
+    target = 1000 * received["jitterBufferTargetDelay"] / received["jitterBufferEmittedCount"]
+    waits = result["playout_delay_ms"]
     data = {
         "adapter": adapter,
         "mode": "sender" if caller else "agent",
@@ -47,9 +46,12 @@ def build(adapter, role, budget, endpoint, interface, version, result):
         "sample_rate_hz": live["codec"]["send"]["clockRate"],
         # Capture rejects any decoded block that is not mono.
         "channels": 1,
-        "max_latency_ms": max_latency(result, budget),
+        "max_latency_ms": max_latency(result, budget, target),
         "jitter_buffer_target_ms": result["applied"],
-        "playout_delay_ms": result["playout_delay_ms"],
+        "jitter_buffer_target_delay_ms": target,
+        "playout_delay_ms": waits,
+        "max_playout_delay_ms": max(waits),
+        "over_budget_intervals": sum(wait > budget for wait in waits),
         "bitrate_bps": round(sent["targetBitrate"]),
         "encoder_backend": "libwebrtc " + live["codec"]["send"]["mimeType"],
         "decoder_backend": "libwebrtc " + live["codec"]["receive"]["mimeType"],

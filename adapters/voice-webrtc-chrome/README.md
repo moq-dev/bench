@@ -56,9 +56,13 @@ tap, not the decoded track.
   `useinbandfec=1`.
 - **`dred`**: true when both descriptions carry a DRED parameter. The pinned
   Chromium has no DRED support, so it reads false.
-- **`max_latency_ms`**: Tuned reads back the applied target. Default has no
-  bound to read, so it reports the budget only if every traced jitter buffer
-  wait stayed within it, and the longest wait otherwise, which voids the run.
+- **`max_latency_ms`**: WebRTC has no playout cap, so late audio plays late and
+  is scored that way. Tuned reports the target its jitter buffer aimed for over
+  the call, from `getStats()`. Any other target voids the run. After a long
+  blackout, retransmitted speech queues behind that target and drains at about
+  40 ms/s. Stock Chromium takes no budget, so Default echoes the scenario's and
+  its Pareto sweep is flat. `max_playout_delay_ms` and `over_budget_intervals`
+  say how far each 100 ms of `playout_delay_ms` overran.
 - **`connect_ms`**: ICE, DTLS and first playout, counted from when the caller
   reads the offer.
 - **`trace`**: both directions' RTP, loss, NACK, FEC and jitter buffer counters
