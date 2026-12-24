@@ -59,7 +59,7 @@ def build(adapter, role, endpoint, interface, version, result):
         "trace": result["trace"],
         "clock_rtt_ms": result["clock_rtt_ms"],
         "settle_ms": result["settle_ms"],
-        "audio_output_ms": result.get("audio_output_ms"),
+        "presentation": result.get("presentation"),
     }
     if caller:
         if pairs[0]["remote"] != endpoint:

@@ -42,8 +42,10 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   `max_latency_ms` of speech for its first subscriber and drops what is older.
 - **Address change.** The client redials with its stock backoff. A dial that takes over
   500 ms is hedged with a second one, so `dials` may list a loser.
-- **Agent playout.** Uplink audio is dated on a 48 kHz device that buffers one 20 ms
-  period whenever it starts or runs dry, and never speeds up. `agent.end_receipt_lag_ms`
+- **Caller playout.** The reply is dated by `getOutputTimestamp()`, when the speaker plays it.
+  `presentation.audio_output_ms` is the delay that includes, from the player's own context.
+- **Agent hand-off.** Uplink audio is dated when the agent can hand it to its recognizer: on
+  arrival, or once everything before it has played at 48 kHz. `agent.end_receipt_lag_ms`
   shows how late the last packet really arrived.
 - **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.

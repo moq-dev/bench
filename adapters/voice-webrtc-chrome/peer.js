@@ -171,8 +171,9 @@ async function run() {
 	await speaker.play();
 	const recorder = capture(heard);
 	// The processor taps audio as Chromium fills the output device's buffers. A
-	// context on that device reports how long they take. The echo room taps later.
-	const device = aec ? undefined : new AudioContext();
+	// context on that device reports how long they take. The echo room taps later,
+	// and the agent feeds a recognizer instead of a speaker.
+	const device = caller && !aec ? new AudioContext() : undefined;
 	await recorder.started;
 	timing.playout = now();
 	const agreed = negotiated();
@@ -249,7 +250,8 @@ async function run() {
 		await post('listening');
 		await wait('turn');
 		const reply = await input.play(pcm);
-		await post('reply', { origin_ms: stamp(reply.origin), handoff_ms: stamp(reply.handoff) });
+		// The reply counts from its first hand-off, 10 ms into the track's own origin.
+		await post('reply', { origin_ms: stamp(reply.handoff) });
 		origin = (await wait('utterance')).origin_ms - clock.offset;
 		await wait('finish');
 	}
@@ -258,21 +260,21 @@ async function run() {
 	const live = await observe(pc);
 	const applied = receiver.jitterBufferTarget;
 	const final = negotiated();
-	const audio_output_ms = device && device.outputLatency * 1000;
-	if (device && !(device.state === 'running' && audio_output_ms > 0)) throw Error('unknown audio output latency');
+	const presentation = device && { audio_output_ms: device.outputLatency * 1000 };
+	if (device && !(device.state === 'running' && presentation.audio_output_ms > 0)) throw Error('unknown audio output latency');
 	const blocks = await recorder.stop();
 	if (caller) await post('finish');
 	const upload = recording(blocks, origin);
 	await call('capture', new Blob([upload.pcm]));
 	await post('done-' + role, {
 		origin_ms: stamp(origin),
-		audio: upload.audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: stamp(capture_ms + (audio_output_ms ?? 0)) })),
+		audio: upload.audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: stamp(capture_ms + (presentation?.audio_output_ms ?? 0)) })),
 		live, local, pairs, trace, states, restarts, applied, settings,
 		features: agreed,
 		renegotiated: JSON.stringify(final) !== JSON.stringify(agreed),
 		buffer_wait_ms: bufferWaits(trace),
 		tts_handoff_ms: caller ? undefined : (await input.handoffs).map(stamp),
-		clock_rtt_ms: clock.rtt, settle_ms, audio_output_ms,
+		clock_rtt_ms: clock.rtt, settle_ms, presentation,
 		connect_ms: caller ? {
 			ice: timing.ice - timing.start,
 			connected: timing.connected - timing.start,

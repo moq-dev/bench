@@ -169,8 +169,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (8, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (9, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -676,7 +676,9 @@ class VoiceCorpus(CorpusFixture):
         self.assertEqual(aec["false_barge_in_rate_pct"], 0)
         self.assertEqual(aec["double_talk_wer"], 0)
         self.assertEqual(aec["speech_coverage_pct"], 100)
-        self.assertEqual(report["downlink"]["ttfa_ms"], 10)
+        # The room's own device played the reply, so its timing compares with no other row.
+        self.assertEqual([report["downlink"][key] for key in ("ttfa_ms", "latency_ms")], [None, None])
+        self.assertEqual(report["downlink"]["speech_coverage_pct"], 100)
         self.assertEqual([r["sample_10ms"] for r in rows if r["aec_double_talk"]], list(range(20, 40)))
         self.assertEqual([r["sample_10ms"] for r in rows if r["aec_far_end_only"]], [*range(2, 20), *range(40, 52)])
         self.assertEqual(rows[20]["latency_ms"], 80)

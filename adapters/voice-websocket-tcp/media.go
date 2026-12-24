@@ -72,9 +72,8 @@ type block struct {
 	At     float64 `json:"capture_ms"`
 }
 
-// speaker is a 48 kHz output device. Frames play in arrival order and a burst waits
-// for the samples already queued. A stream that starts or ran dry plays one 20 ms
-// period after its next frame arrives, so sub-period scheduling jitter is inaudible.
+// speaker logs when each frame is handed to a 48 kHz output. Frames go in arrival order and
+// a burst waits for the samples already queued. The runner adds the output device's delay.
 type speaker struct {
 	pcm    []int16
 	blocks []block
@@ -82,8 +81,9 @@ type speaker struct {
 }
 
 func (s *speaker) play(pcm []int16, at float64) {
-	if at > s.end {
-		s.end = at + frameMS
+	// Closer than half a sample is rounding.
+	if len(s.blocks) == 0 || at-s.end > 500.0/rate {
+		s.end = at
 		s.blocks = append(s.blocks, block{len(s.pcm), s.end})
 	}
 	s.pcm = append(s.pcm, pcm...)

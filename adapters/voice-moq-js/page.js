@@ -128,6 +128,8 @@ async function converse(options, watch) {
 			// A mark past the last recorded sample would date nothing.
 			if (speaker.closed) return;
 			clock.read(context.getOutputTimestamp(), data.time, samples);
+			// A suspended context can report no latency.
+			if (context.state === "running" && context.outputLatency > 0) speaker.output = context.outputLatency;
 			if (!clock.running) return;
 			recording.resolve();
 			if (!started && data.samples.some((x) => Math.abs(x) > 0.001)) {
@@ -253,6 +255,7 @@ async function converse(options, watch) {
 	const stats = player.audio.out.stats.peek();
 	const rendition = player.audio.source.out.config.peek();
 	const blob = new Blob(speaker.blocks);
+	if (!speaker.output) throw Error("unknown audio output latency");
 	return {
 		origin,
 		dialed,
@@ -262,6 +265,8 @@ async function converse(options, watch) {
 		catalog: encoder.out.catalog.peek(),
 		rendition: { codec: rendition.codec, sampleRate: rendition.sampleRate, numberOfChannels: rendition.numberOfChannels },
 		lookahead_ms,
+		// The marks come from getOutputTimestamp(), which already counts this delay.
+		presentation: { audio_output_ms: speaker.output * 1000 },
 		playout: {
 			delay_ms: sync.out.delay.peek().asMillis(),
 			missing_ms: (speaker.missing * 1000) / player.audio.out.sampleRate.peek(),

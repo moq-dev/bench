@@ -66,12 +66,11 @@ class VoiceNetem(Isolated):
             with self.subTest(name=name, profile=profile), blame_host():
                 output = self.root / f"{name}-{profile}"
                 cell = VoiceCell(name, profile)
-                # The runner's own checks require these downlink captures.
+
                 def capture(row, latency, source, work, capture=run.capture):
                     self.assertEqual(latency, 1500 if profile.endswith("-tuned") else 750)
                     capture(row, latency, source, work)
-                    for item in ("downlink.wav", "downlink_timestamps.json"):
-                        (work / item).write_bytes(b"test-only")
+
                 with (patch.object(run, "voice_matrix", return_value=[cell]), patch.object(run, "grade", grade),
                       patch.object(run, "capture", capture)):
                     run.run_voice(output, adapter=name, profile=profile)

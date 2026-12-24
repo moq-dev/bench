@@ -33,6 +33,9 @@ and the flake pin the same moq commit, and a test holds them together.
 - **Downlink.** Once the caller's turn ends, the agent publishes each 20 ms chunk of
   the reply as the runner's shared `--tts-speed` schedule hands it over. The caller plays it through
   `moq_watch::Player` with 30 s of `lookahead`.
+- **Playout.** Both ends log hand-off times: the player's own schedule at the caller, and
+  arrival at the agent. The runner adds the caller's
+  [speaker delay](../../runner/README.md#voice-timing).
 - **Address change.** The caller redials when its interface's address changes and
   keeps the old connection until the new one is up. Both carry the same
   broadcasts, so speech resumes where it stopped.

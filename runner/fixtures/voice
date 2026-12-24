@@ -32,6 +32,14 @@ def emit(path, event):
     return at
 
 
+def record(folder, capture, stamps, at):
+    """Write one silent 20 ms frame, handed over 7 ms after its origin."""
+    with wave.open(str(folder / capture), "wb") as wav:
+        wav.setparams((1, 2, 48000, 0, "NONE", ""))
+        wav.writeframes(bytes(1920))
+    (folder / stamps).write_text(json.dumps({"origin_ms": at, "audio": [{"sample": 0, "capture_ms": at + 7}]}))
+
+
 def synthesize(start, chunks, speed, handoffs):
     """Stamp each 20 ms reply chunk on the runner's schedule."""
     handoffs.append(start)
@@ -161,6 +169,7 @@ def main():
             speed = float(os.environ.get("FIXTURE_TTS_SPEED", args.tts_speed))
             handoffs = []
             peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs))
+        record(args.output_dir, "audio.wav", "timestamps.json", handoffs[0])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}
     else:
@@ -173,11 +182,16 @@ def main():
                 while data := sock.recv(65535):
                     received += len(data)
         done.touch()
+        first = json.loads((args.output_dir / "agent.events.jsonl").read_text().splitlines()[0])
+        record(args.output_dir, "downlink.wav", "downlink_timestamps.json", first["monotonic_ms"])
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}
         if transport == "webtransport":
+            # What Chromium's fake speaker reports.
+            manifest["presentation"] = {"audio_output_ms": 30}
             manifest["playout"] = {"speaker_withdrawn_ms": 0}
+        manifest.update(json.loads(os.environ.get("FIXTURE_CALLER", "{}")))
         metadata.update(scenario=args.scenario, scenario_kind=POLICY["scenarios"][args.scenario]["kind"])
         if args.scenario == "aec":
             metadata.update({key: profile[key] for key in ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")})

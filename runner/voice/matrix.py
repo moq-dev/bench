@@ -17,21 +17,23 @@ VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_TUNED_LATENCY_MS = POLICY["tuned_max_latency_ms"]
 TTS_SPEED = POLICY["tts_speed"]
+# Transport, codec, topology, and who adds the caller's speaker delay: the runner, or the browser that
+# plays the reply.
 VOICE_ADAPTERS = {
-    "ws-opus": ("websocket", "opus", "direct"),
-    "ws-pcm16": ("websocket", "pcm16", "direct"),
-    "moq-native-direct": ("quic", "opus", "direct"),
-    "moq-native-relay": ("quic", "opus", "relay"),
-    "moq-js-direct": ("webtransport", "opus", "direct-browser-server"),
-    "moq-js-relay": ("webtransport", "opus", "relay"),
-    "webrtc-chrome-default": ("webrtc-udp", "opus", "p2p"),
-    "webrtc-chrome-tuned": ("webrtc-udp", "opus", "p2p"),
-    "webrtc-livekit-sfu": ("webrtc-udp", "opus", "sfu"),
-    "webrtc-pion-p2p": ("webrtc-udp", "opus", "p2p"),
+    "ws-opus": ("websocket", "opus", "direct", "runner"),
+    "ws-pcm16": ("websocket", "pcm16", "direct", "runner"),
+    "moq-native-direct": ("quic", "opus", "direct", "runner"),
+    "moq-native-relay": ("quic", "opus", "relay", "runner"),
+    "moq-js-direct": ("webtransport", "opus", "direct-browser-server", "browser"),
+    "moq-js-relay": ("webtransport", "opus", "relay", "browser"),
+    "webrtc-chrome-default": ("webrtc-udp", "opus", "p2p", "browser"),
+    "webrtc-chrome-tuned": ("webrtc-udp", "opus", "p2p", "browser"),
+    "webrtc-livekit-sfu": ("webrtc-udp", "opus", "sfu", "browser"),
+    "webrtc-pion-p2p": ("webrtc-udp", "opus", "p2p", "runner"),
 }
 # Browser rows play into the simulated room. MoQ JS cancels nothing yet, so it is the
 # uncancelled baseline. The other rows have neither a room nor a canceller.
-AEC_ROWS = frozenset({"webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "moq-js-direct", "moq-js-relay"})
+AEC_ROWS = frozenset(name for name, (*_, presentation) in VOICE_ADAPTERS.items() if presentation == "browser")
 
 
 @dataclass(frozen=True)
@@ -108,8 +110,6 @@ def validate_profiles() -> None:
         raise ValueError("invalid locked Voice AEC parameters")
     if type(POLICY.get("tts_speed")) not in (int, float) or not POLICY["tts_speed"] > 1:
         raise ValueError("Voice tts_speed must outrun real time")
-    if not AEC_ROWS <= VOICE_ADAPTERS.keys():
-        raise ValueError("Voice AEC rows are not in the matrix")
     if set(voice_profiles()) != set(POLICY["scenarios"]):
         raise ValueError("Voice policy and profile matrix disagree")
     for name in voice_profiles():
