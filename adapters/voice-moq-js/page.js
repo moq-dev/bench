@@ -112,7 +112,7 @@ async function converse(options, watch) {
 	watch(encoder.out.error);
 	watch(player.audio.out.error);
 
-	const speaker = { blocks: [], marks: [], missing: 0 };
+	const speaker = { blocks: [], marks: [], missing: 0, closed: false };
 	const recording = Promise.withResolvers();
 	const speaking = Promise.withResolvers();
 	const tapped = until(player.audio.out.root, Boolean).then(async (root) => {
@@ -142,7 +142,7 @@ async function converse(options, watch) {
 					recording.resolve();
 				}
 			}
-			if (zero === undefined) return;
+			if (zero === undefined || speaker.closed) return;
 			if (!started && data.samples.some((x) => Math.abs(x) > 0.001)) {
 				started = true;
 				const first = heard(data.time);
@@ -231,9 +231,12 @@ async function converse(options, watch) {
 		};
 		await wait(origin - performance.now());
 		window.report("utterance_started", origin);
-		// Keep the microphone open for the far end's last reflection.
+		// The player keeps playing comfort noise. Keep the microphone open for the last reflection of
+		// whatever the speaker recording holds, plus the frame being filled.
 		hangup = async () => {
-			await wait(options.echo.delay_ms + impulse.duration * 1000);
+			await wait(100);
+			speaker.closed = true;
+			await wait(options.echo.delay_ms + impulse.duration * 1000 + 40);
 			mic.port.onmessage = null;
 			await hush();
 		};

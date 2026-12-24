@@ -54,7 +54,8 @@ def _candidates(reference, captured):
     # Overlap-save: short blocks correlate one short anchor much faster than one long transform.
     size = 4096
     hop = size - width + 1
-    spectra = np.fft.rfft([np.resize(np.r_[signal[start : start + size], np.zeros(size, np.float32)], size) for start in range(0, len(norm), hop)])
+    padded = np.pad(signal, (0, size))
+    spectra = np.fft.rfft([padded[start : start + size] for start in range(0, len(norm), hop)])
     steps = len(reference) // audio.STEP
     found = [set() for _ in range(steps)]
     for first in range(0, steps - ANCHOR // audio.STEP + 1):

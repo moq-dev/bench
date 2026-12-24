@@ -85,10 +85,6 @@ Implementation steps:
     byte-identical repeat runs, neutral 24 kHz PCM16 + Opus 32/48/64 kbps
     AUDIO/VOIP headroom, and all negative impairment/PLC controls).
 
-## Required
-
-- [Fix Voice AI grader fairness for Opus VOIP, WSOLA, AEC pre-speech echo, and 24 kHz downlink ViSQOL](/quest/m2/voice-grader/fair-voice-grader.md) - finalizes the Voice grader formulas and `calibrate.py` Opus VOIP / 24 kHz PCM16 / WSOLA / PLC controls used to select and verify the replacement `caller-turn-02`
-
 ## Related
 
 - [moq-dev/bench#8](https://github.com/moq-dev/bench/issues/8) - parent Voice AI corpus and grader issue
