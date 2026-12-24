@@ -1,0 +1,432 @@
+---
+import Timeline from "@/components/Timeline.astro";
+import Page from "@/layouts/Page.astro";
+import { latest, type Mode, ref } from "@/lib/data";
+import { EVIDENCE } from "@/lib/files";
+import { GAPS, readout } from "@/lib/readout";
+import { facts, MODES, media, rows, TABLES } from "@/lib/views";
+
+export function getStaticPaths() {
+	return Object.keys(latest().cells).map((path) => {
+		const { adapter, suite, scenario, mode } = ref(path);
+		return { params: { adapter, suite, scenario, mode } };
+	});
+}
+
+const run = latest();
+const { suite, scenario: name } = Astro.params;
+const at = ref(`${Astro.params.adapter}/${suite}/${name}/${Astro.params.mode}`);
+const cell = run.cells[at.path];
+const adapter = run.adapters[at.adapter];
+const scenario = run.scenarios[`${suite}/${name}`];
+const base = `${run.base}${at.path}/`;
+const others = rows(run).flatMap((group) => group.adapters).filter((row) => run.cells[`${row.id}/${suite}/${name}/${at.mode}`]);
+const modes = (Object.keys(MODES) as Mode[]).filter((mode) => run.cells[`${at.adapter}/${suite}/${name}/${mode}`]);
+const mb = (bytes: number) => `${(bytes / 1e6).toFixed(2)} MB`;
+const files = Object.keys(EVIDENCE);
+const raw = [
+	{ file: "adapter.json", about: "What the stack negotiated" },
+	{ file: "impairment.report.json", about: "What the kernel did to the link" },
+	{ file: "presentation.json", about: "How frames were captured on screen" },
+];
+const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, presented by the runner" };
+---
+
+<Page run={run} tab={suite} title={`${adapter.label}, ${scenario.label} · bench.moq.dev`} description={`${adapter.label} on ${scenario.label}, ${MODES[at.mode].label.toLowerCase()}. Side by side video, timeline and every seed.`}>
+	<div class="lede">
+		<p class="crumbs">
+			<a href={suite === Object.keys(run.suites)[0] ? "/" : `/${suite}/`}>{run.suites[at.suite].label}</a><a href={`/${suite}/${name}/`}>{scenario.label}</a>
+		</p>
+		<h1>{adapter.label}</h1>
+		<p>{scenario.about}{modes.length > 1 && ` ${MODES[at.mode].about}`}</p>
+		<ul class="facts">{facts(media(scenario)).map((fact) => <li>{fact}</li>)}</ul>
+	</div>
+
+	<nav class="switch" aria-label="Same network">
+		{modes.length > 1 && (
+			<div>
+				{modes.map((mode) => <a href={ref(`${at.adapter}/${suite}/${name}/${mode}`).href} aria-current={mode === at.mode ? "page" : undefined}>{MODES[mode].label}</a>)}
+			</div>
+		)}
+		<div>
+			{others.map((row) => (
+				<a href={ref(`${row.id}/${suite}/${name}/${at.mode}`).href} aria-current={row.id === at.adapter ? "page" : undefined}>{row.label}</a>
+			))}
+		</div>
+	</nav>
+
+	{cell.status !== "ok" ? (
+		<section class="void gap">
+			<h2><b>{GAPS[cell.status]}</b></h2>
+			<p>{cell.reason}</p>
+		</section>
+	) : (
+		<Fragment>
+			<section class="seeded" aria-labelledby="watch">
+				<div class="bar">
+					<h2 id="watch">Watch</h2>
+					<fieldset>
+						<legend>Seed</legend>
+						{run.seeds.map((seed, i) => (
+							<label><input type="radio" name="seed" value={seed} checked={i === 0} /><span>Seed {seed}</span></label>
+						))}
+					</fieldset>
+				</div>
+				<div class="sides" aria-hidden="true"><span>Source</span><span>Received</span></div>
+				{run.seeds.map((seed) => (
+					<video class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
+				))}
+				{run.kind !== "synthetic" && (
+					<p class="credit">
+						Picture from <a href="https://durian.blender.org/">Sintel</a>, © Blender Foundation,{" "}
+						<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, resized, looped and marked with frame numbers. Speech from{" "}
+						<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
+					</p>
+				)}
+				<Timeline run={run} scenario={scenario} />
+			</section>
+
+			<section aria-labelledby="numbers">
+				<h2 id="numbers">Every seed</h2>
+				<div class="sheet" role="region" tabindex="0" aria-label="Every metric for every seed">
+					<table class="numbers seeds">
+						<thead>
+							<tr>
+								<th scope="col">Metric</th>
+								<th scope="col">Median</th>
+								<th scope="col">Interquartile range</th>
+								{run.seeds.map((seed) => <th scope="col">Seed {seed}</th>)}
+							</tr>
+						</thead>
+						{TABLES.map((table) => (
+							<tbody>
+								<tr class="group"><th scope="rowgroup" colspan={3 + run.seeds.length}>{table.label}</th></tr>
+								{table.keys.map((key) => {
+									const found = readout(run, cell, key);
+									return (
+										<tr>
+											<th scope="row">{found.label}<small>{run.metrics[key].about}</small></th>
+											<td><b>{found.text}</b>{found.paired.map((other) => <small>{other.text} {other.short}</small>)}</td>
+											<td>{found.iqr || "none"}{found.paired.map((other) => <small>{other.iqr || "none"} {other.short}</small>)}</td>
+											{run.seeds.map((_, i) => <td>{found.seeds[i]}{found.paired.map((other) => <small>{other.seeds[i]} {other.short}</small>)}</td>)}
+										</tr>
+									);
+								})}
+							</tbody>
+						))}
+					</table>
+				</div>
+			</section>
+
+			<section aria-labelledby="ran">
+				<h2 id="ran">What ran</h2>
+				{run.seeds.map((seed) => {
+					const seen = cell.seeds[seed];
+					const layers = seen.layers ?? [];
+					const total = layers.reduce((sum, layer) => sum + layer.bytes_sent, 0);
+					return (
+						<div class={`s ran s-${seed}`}>
+							<dl>
+								<div><dt>Stack</dt><dd>{adapter.stack}</dd></div>
+								<div><dt>Transport</dt><dd>{adapter.transport}, {adapter.topology}</dd></div>
+								<div><dt>Encoder</dt><dd>{seen.encoder}</dd></div>
+								<div><dt>Decoder</dt><dd>{seen.decoder}</dd></div>
+								<div><dt>Route</dt><dd>{seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote}</dd></div>
+								<div><dt>Screen capture</dt><dd>{CAPTURE[seen.presentation]}</dd></div>
+								<div><dt>Media encoded</dt><dd>{mb(seen.encoded_bytes)}</dd></div>
+								<div><dt>Crossed the impaired link</dt><dd>{mb(seen.impaired_bytes)}</dd></div>
+								<div>
+									<dt>Pictures shown</dt>
+									<dd>{Object.entries(seen.resolutions).map(([size, frames]) => `${frames} at ${size.replace("x", "\u00d7")}`).join(", ") || "none"}</dd>
+								</div>
+								{Object.entries(adapter.versions ?? {}).map(([part, version]) => <div><dt>{part}</dt><dd><code>{version}</code></dd></div>)}
+							</dl>
+							{layers.length > 0 && (
+								<table class="layers">
+									<caption>Bytes sent per layer</caption>
+									<tbody>
+										{layers.map((layer, i) => (
+											<tr>
+												<th scope="row">{layer.width && layer.height ? `${layer.width}\u00d7${layer.height}` : layer.name}</th>
+												<td class="track"><i style={`width:${((100 * layer.bytes_sent) / Math.max(1, total)).toFixed(1)}%;background:var(--layer-${Math.min(2, i)})`} /></td>
+												<td>{mb(layer.bytes_sent)}</td>
+												<td>{layer.frames_sent} frames</td>
+											</tr>
+										))}
+									</tbody>
+								</table>
+							)}
+							<div class="raw">
+								{raw.map(({ file, about }) => (
+									<details data-src={`${base}${seed}/${file}`}>
+										<summary>{about} <code>{file}</code></summary>
+										<pre tabindex="0" />
+									</details>
+								))}
+							</div>
+							<p class="files">
+								Seed {seed} files: {files.map((file, i) => <Fragment>{i > 0 && ", "}<a href={`${base}${seed}/${file}`} data-timeline={file === "timeline.jsonl" ? seed : undefined}>{file}</a></Fragment>)}
+							</p>
+						</div>
+					);
+				})}
+			</section>
+		</Fragment>
+	)}
+</Page>
+
+<style is:inline set:html={run.seeds.map((seed) => `main:has([name=seed][value="${seed}"]:checked) .s-${seed}{display:grid}`).join("")} />
+
+<style>
+	.s {
+		display: none;
+	}
+
+	.switch {
+		display: grid;
+		gap: 0.5rem;
+		margin-top: -1rem;
+	}
+
+	.switch div {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+	}
+
+	.switch a {
+		padding: 0.35rem 0.7rem;
+		border: 1px solid var(--rule);
+		border-radius: 5px;
+		font-size: 0.9rem;
+		text-decoration: none;
+	}
+
+	.switch a:hover {
+		border-color: var(--ink);
+	}
+
+	.switch a[aria-current] {
+		border-color: var(--ink);
+		box-shadow: inset 0 0 0 1px var(--ink);
+		font-weight: 600;
+	}
+
+	.credit {
+		margin: 0.6rem 0 1.2rem;
+		color: var(--soft);
+		font-size: 0.85rem;
+	}
+
+	.void {
+		padding: 2.5rem 1.5rem;
+		border-radius: 6px;
+	}
+
+	.void p {
+		justify-self: start;
+		background: var(--surface);
+		padding: 0.3rem 0.6rem;
+		border-radius: 3px;
+	}
+
+	.void h2 b {
+		font-size: inherit;
+	}
+
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	fieldset {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		gap: 0.4rem;
+	}
+
+	legend {
+		position: absolute;
+		clip-path: inset(50%);
+	}
+
+	label {
+		position: relative;
+		cursor: pointer;
+	}
+
+	input {
+		position: absolute;
+		inset: 0;
+		margin: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+
+	label span {
+		display: block;
+		padding: 0.45rem 0.8rem;
+		border: 1px solid var(--axis);
+		border-radius: 5px;
+		background: var(--surface);
+	}
+
+	input:checked + span {
+		background: var(--ink);
+		border-color: var(--ink);
+		color: var(--paper);
+	}
+
+	input:focus-visible + span {
+		outline: 2.5px solid var(--pen);
+		outline-offset: 2px;
+	}
+
+	.sides {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		font-weight: 600;
+		margin-bottom: -0.6rem;
+	}
+
+	video {
+		width: 100%;
+		height: auto;
+		aspect-ratio: 32 / 9;
+		background: #000;
+		border-radius: 6px;
+	}
+
+	.seeds {
+		min-width: 46rem;
+	}
+
+	.seeds th[scope="row"] {
+		font-weight: 560;
+		width: 38%;
+	}
+
+	.seeds th small {
+		display: block;
+		font-weight: 400;
+		font-size: 0.82rem;
+		color: var(--soft);
+		line-height: 1.3;
+	}
+
+	.seeds td {
+		white-space: nowrap;
+	}
+
+	.ran {
+		gap: 1.5rem;
+	}
+
+	dl {
+		margin: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+		gap: 0 2.5rem;
+	}
+
+	dl div {
+		padding: 0.6rem 0;
+		border-top: 1px solid var(--rule);
+		min-width: 0;
+	}
+
+	dt {
+		color: var(--soft);
+		font-size: 0.88rem;
+	}
+
+	dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.layers {
+		width: min(100%, 44rem);
+	}
+
+	.layers caption {
+		text-align: left;
+		font-weight: 600;
+		padding-bottom: 0.4rem;
+	}
+
+	.layers th,
+	.layers td {
+		padding: 0.25rem 1rem 0.25rem 0;
+		white-space: nowrap;
+		font-weight: 400;
+		width: 1px;
+	}
+
+	.layers .track {
+		width: auto;
+	}
+
+	.track i {
+		display: block;
+		height: 14px;
+		min-width: 1px;
+		border-radius: 0 4px 4px 0;
+	}
+
+	.raw {
+		border-bottom: 1px solid var(--rule);
+	}
+
+	details {
+		border-top: 1px solid var(--rule);
+	}
+
+	summary {
+		padding: 0.7rem 0;
+		cursor: pointer;
+	}
+
+	summary code {
+		color: var(--soft);
+	}
+
+	pre {
+		margin: 0 0 1rem;
+		padding: 1rem;
+		max-height: 28rem;
+		overflow: auto;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+
+	.files {
+		max-width: none;
+		color: var(--soft);
+		font-size: 0.92rem;
+	}
+
+	@media (max-width: 48rem) {
+		.switch div:last-child {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			margin-inline: calc(-1 * var(--gutter));
+			padding-inline: var(--gutter);
+		}
+
+		.switch a {
+			white-space: nowrap;
+			padding: 0.5rem 0.8rem;
+		}
+	}
+</style>
+
+<script>
+	import "@/scripts/raw";
+</script>

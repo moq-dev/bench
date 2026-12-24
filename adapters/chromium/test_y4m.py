@@ -56,6 +56,19 @@ class TestCapture(unittest.TestCase):
             video = Video(path)
             self.assertEqual((video.width, video.height, len(video)), (320, 180, 1))
 
+    def test_ladder_top(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ladder.y4m"
+            with path.open("w+b") as output:
+                low = struct.pack('<HH', 320, 176) + b'Y' * (320 * 176) + b'U' * (160 * 88) + b'V' * (160 * 88)
+                sizes = [y4m.append(output, low) for _ in range(2)]
+                self.assertEqual(y4m.finish(output, sizes, y4m.LARGEST), {"320x176": 2})
+            video = Video(path)
+            self.assertEqual((video.width, video.height, len(video)), (1280, 720, 2))
+            chroma = 1280 * 720 // 4
+            for frame in video:
+                self.assertEqual(frame.tobytes(), b'Y' * (1280 * 720) + b'U' * chroma + b'V' * chroma)
+
     def test_odd_layer(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "odd.y4m"

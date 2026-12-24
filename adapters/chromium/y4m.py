@@ -33,9 +33,10 @@ def append(stream, data):
     return width, height
 
 
-def finish(stream, sizes):
-    """Give all frames the largest received geometry, in place, and return native counts for adapter.json."""
+def finish(stream, sizes, top=(0, 0)):
+    """Give all frames the largest received geometry, or the ladder's top, in place. Return native counts for adapter.json."""
     width, height = max(sizes, key=lambda size: size[0] * size[1], default=LARGEST)
+    width, height = max(width, top[0]), max(height, top[1])
     # grader.y4m.Video requires 192x120. Keep a 16:9 canvas for tiny layers.
     if width < 192 or height < 120:
         width, height = max(width, 320), max(height, 180)
