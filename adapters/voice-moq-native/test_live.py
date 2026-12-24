@@ -14,7 +14,7 @@ import numpy as np
 
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.score import _clock
-from runner.test_voice import good_report, idle_sample
+from runner.test_voice import blame_host, good_report, idle_sample
 from runner.voice import run
 from runner.voice.matrix import POLICY, VoiceCell
 
@@ -67,7 +67,8 @@ class Live(unittest.TestCase):
 
         def run_cell(cell):
             thread.cell = cell
-            run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
+            with blame_host():
+                run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
 
         # Unscored runs may share the host with each other and with real benchmarks.
         for name, value in (("stamp_voice_from_cache", stamp), ("grade", grade), ("sample", idle_sample),
@@ -80,10 +81,13 @@ class Live(unittest.TestCase):
         with ThreadPoolExecutor(len(cells)) as pool:
             list(pool.map(run_cell, cells))
 
+    def folder(self, row, scenario):
+        return self.root / row / scenario / VoiceCell(row, scenario).path / "1"
+
     def each(self, scenario, check):
         for row in ROWS:
-            with self.subTest(row=row):
-                folder = self.root / row / scenario / VoiceCell(row, scenario).path / "1"
+            folder = self.folder(row, scenario)
+            with self.subTest(row=row), blame_host([folder]):
                 check(*(json.loads((folder / name).read_text())
                         for name in ("adapter.json", "impairment.report.json", "coverage.json")))
 
@@ -112,10 +116,12 @@ class Live(unittest.TestCase):
         lost, kept = {}, {}
         self.each("pareto-1500-150", lambda manifest, _, heard: lost.update({manifest["topology"]: heard["up"]}))
         self.each("pareto-1500-3000", lambda manifest, _, heard: kept.update({manifest["topology"]: heard["up"]}))
-        for hop in ("direct", "relay"):
-            # The small budget gives up most of the 1.5 s blackout, and the large one recovers it.
-            self.assertLess(lost[hop], 90)
-            self.assertGreaterEqual(kept[hop], POLICY["min_speech_coverage_pct"])
+        for row in ROWS:
+            hop = row.rsplit("-", 1)[1]
+            with blame_host([self.folder(row, f"pareto-1500-{budget}") for budget in (150, 3000)]):
+                # The small budget gives up most of the 1.5 s blackout, and the large one recovers it.
+                self.assertLess(lost[hop], 90)
+                self.assertGreaterEqual(kept[hop], POLICY["min_speech_coverage_pct"])
 
     def test_cold_connect(self):
         # The caller is already talking, so only the handshake's worth of speech may be missing.

@@ -16,7 +16,7 @@ from grader.audio import RATE, STEP, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
 from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.score import _alignment, _clock
-from runner.test_voice import idle_sample
+from runner.test_voice import blame_host, idle_sample, judged
 from runner.voice import run
 from runner.voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from runner.voice.impairment import verify_impairment
@@ -135,7 +135,8 @@ class Live(unittest.TestCase):
         policy = scenario_policy(cell.profile)
         row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
         latency = latency_budget(policy)
-        run.capture(row, latency, cls.source, work)
+        with blame_host():
+            run.capture(row, latency, cls.source, work)
         report = json.loads((work / "backend.json").read_text())
         merge_roles(work, report["target"])
         run._validate_role_assets(work)
@@ -146,6 +147,11 @@ class Live(unittest.TestCase):
                           profile=cell.profile, seed=1, require_rebind=cell.profile == "nat-rebind")
         return work, observed.raw
 
+    def result(self, name):
+        work, data = self.results[name]
+        self.calls.append(work)
+        return work, data
+
     def coverage(self, work, key, name, log):
         capture = read_wav(work / name)
         clock, _ = _clock(work / log, len(capture))
@@ -153,8 +159,9 @@ class Live(unittest.TestCase):
         heard = [value for value in latency if value is not None]
         return len(heard) / len(latency), heard
 
+    @judged
     def test_stock_row_crosses_the_impaired_link(self):
-        work, data = self.results["stock"]
+        work, data = self.result("stock")
         self.assertEqual(data["sdp_features"], dict(red=False, inband_fec=True, dred=False, audio_nack=False))
         self.assertIsNone(data["jitter_buffer_target_ms"])
         # ICE and DTLS each need at least one 80 ms round trip.
@@ -170,8 +177,9 @@ class Live(unittest.TestCase):
                 # The caller talks while dialing, and ICE alone costs it a round trip of speech.
                 self.assertLess(covered, 1 - 80 / 2000)
 
+    @judged
     def test_tuned_row_restarts_ice_after_a_rebind(self):
-        _, data = self.results["rebind"]
+        _, data = self.result("rebind")
         self.assertTrue(data["sdp_features"]["red"] and data["sdp_features"]["inband_fec"])
         self.assertEqual((data["ice_restarts"], data["agent"]["ice_restarts"]), (1, 1))
         self.assertFalse(data["renegotiated"])
@@ -180,8 +188,9 @@ class Live(unittest.TestCase):
         last = data["hop_history"][-1]["pair"]
         self.assertTrue(last["local"].startswith("10.231.0.3:") and last["remote"].startswith("10.231.0.2:"))
 
+    @judged
     def test_room_feeds_the_live_canceller(self):
-        work, data = self.results["room"]
+        work, data = self.result("room")
         self.assertEqual(data["aec_mode"], "libwebrtc-aec3 echoCancellation")
         self.assertEqual(data["agent"]["aec_mode"], "none")
         self.assertLessEqual(data["room"]["loop_error"], 2)

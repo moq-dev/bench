@@ -5,9 +5,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from functools import wraps
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -53,10 +55,51 @@ def fixture_grade(source, work, destination):
         (destination / name).write_bytes(b"test-only")
 
 
+# The longest wait of the call each thread is recording.
+recording = threading.local()
+
+
 def idle_sample(waits):
-    # Keep the real process evidence, but not the load other work puts on this host.
+    """Keep the real process evidence, but do not void the call for other work on this host."""
     current = host.sample(waits)
-    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9, "max_wait": dict(wait_ms=0)}
+    wait_ms = current["max_wait"]["wait_ms"]
+    recording.wait_ms = max(getattr(recording, "wait_ms", 0), wait_ms)
+    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9, "max_wait": dict(wait_ms=0),
+            "ignored_wait_ms": wait_ms}
+
+
+@contextmanager
+def blame_host(calls=None):
+    """Name the host when a check has failed on a call that waited too long for a core.
+
+    The check still fails, and a passing one still passes. `calls` holds the evidence folders the
+    check read. Without it, judge the call that this thread records inside the block.
+    """
+    recording.wait_ms = 0
+    try:
+        yield
+    except Exception as error:
+        wait_ms = recording.wait_ms if calls is None else max((
+            json.loads(line)["ignored_wait_ms"] for call in calls
+            for line in (call / "host.jsonl").read_text().splitlines()), default=0)
+        if wait_ms <= host.MAX_WAIT_MS:
+            raise
+        reason = (f"contended host: the call waited {wait_ms:.0f} ms for a core, and a benchmark run allows "
+                  f"{host.MAX_WAIT_MS}. This failure may not be the adapter's.")
+        if isinstance(error, AssertionError):
+            raise AssertionError(reason) from error
+        error.add_note(reason)
+        raise
+
+
+def judged(test):
+    """Blame the host for a failed test, given the folders it adds to `self.calls`."""
+    @wraps(test)
+    def wrapper(self):
+        self.calls = []
+        with blame_host(self.calls):
+            test(self)
+    return wrapper
 
 
 class Isolated(unittest.TestCase):
@@ -411,6 +454,30 @@ class VoiceRunner(Isolated):
                 run._validate_role_assets(self.root)
             metadata["uplink_asset_id"] = "caller-turn-01"
             (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
+
+    def test_a_starved_call_names_the_host(self):
+        for number, wait_ms in enumerate((host.MAX_WAIT_MS, host.MAX_WAIT_MS + 1)):
+            call = self.root / str(number)
+            call.mkdir()
+            (call / "host.jsonl").write_text("".join(json.dumps(dict(ignored_wait_ms=ms)) + "\n" for ms in (wait_ms, 0)))
+        quiet, starved = self.root / "0", self.root / "1"
+        # A pass is a pass, however starved.
+        with blame_host([starved]):
+            pass
+        with self.assertRaisesRegex(AssertionError, "^lost speech$"), blame_host([quiet]):
+            raise AssertionError("lost speech")
+        with self.assertRaisesRegex(AssertionError, "contended host.* 21 ms") as raised, blame_host([quiet, starved]):
+            raise AssertionError("lost speech")
+        self.assertEqual(str(raised.exception.__cause__), "lost speech")
+        # An adapter's own error keeps its type.
+        with self.assertRaisesRegex(ValueError, "no FEC") as raised, blame_host():
+            with patch.object(host, "sample", return_value=dict(time_ns=0, max_wait=dict(wait_ms=90))):
+                idle_sample(None)
+            raise ValueError("no FEC")
+        self.assertIn("contended host", raised.exception.__notes__[0])
+        with self.assertRaises(ValueError) as raised, blame_host():
+            raise ValueError("no FEC")
+        self.assertFalse(hasattr(raised.exception, "__notes__"))
 
     def test_contended_capture_is_void(self):
         idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0))
