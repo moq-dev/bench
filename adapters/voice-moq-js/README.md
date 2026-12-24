@@ -29,7 +29,8 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
 - **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
-  schedule hands it over, and dates it in the future. The player's 10 s `lookahead` holds
+  schedule hands it over, and dates it in the future. `synthesizer.ts` keeps that schedule in its
+  own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
   whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
 - **Turns.** The agent replies when the caller's track finishes. While a call is
   down the microphone stays open, so the end of the turn waits for the reconnect.

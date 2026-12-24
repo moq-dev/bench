@@ -48,6 +48,8 @@ stdenvNoCC.mkDerivation {
     root = ./.;
     fileset = lib.fileset.unions [
       ./agent.ts
+      ./clock.ts
+      ./synthesizer.ts
       ./page.js
       ./caller.mjs
     ];
@@ -61,8 +63,9 @@ stdenvNoCC.mkDerivation {
     # The upstream browser build owns the worklet and workspace resolution, for one page per name.
     cp $src/page.js bench/browser/page/media.ts
     bun bench/browser/build.ts dist voice=$PWD
-    cp $src/agent.ts test/interop/clients/js-native/
-    bun build test/interop/clients/js-native/agent.ts --target bun --outdir dist/agent
+    cp $src/{agent,clock,synthesizer}.ts test/interop/clients/js-native/
+    # The agent starts the synthesizer as a worker, so it needs its own bundle.
+    bun build test/interop/clients/js-native/{agent,synthesizer}.ts --target bun --outdir dist/agent
   '';
   installPhase = ''
     mkdir -p $out/node_modules
