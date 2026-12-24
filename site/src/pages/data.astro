@@ -21,6 +21,7 @@ const parts = (text: string) => text.split("`");
 		<h2 id="method">Method</h2>
 		<ul class="rules">
 			<li><h3>Real stacks</h3><p>Each one sends H.264 and Opus with its own congestion control and adaptation. Nothing is tuned for this test.</p></li>
+			<li><h3>Players</h3><p>Pion and str0m ship no audio player. Their plain rows play sound as it arrives. A second row for each plays it through a published library, named on the label and left at its defaults.</p></li>
 			<li><h3>Real packets</h3><p>Linux <code>tc netem</code> shapes a link between two network namespaces. A run is void unless the kernel saw the media cross it.</p></li>
 			<li><h3>Three seeds</h3><p>Each cell runs {run.seeds.length} times with fixed random seeds. Tables show the median and the spread.</p></li>
 			<li><h3>Warmed up</h3><p>The first {run.warmup_s} seconds are not scored. Cold start has its own metrics.</p></li>

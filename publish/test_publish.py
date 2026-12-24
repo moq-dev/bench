@@ -27,7 +27,7 @@ RUN, COMMIT = "2020-01-01T0000Z-abcdef0", "abcdef0" + "0" * 33
 NEXT, NEXT_COMMIT = "2020-02-01T0000Z-abcdef1", "abcdef1" + "0" * 33
 HOST = dict(cpu="Test CPU", arch="x86_64", cores=8, kernel="7.0.0")
 FULL = list(matrix())
-# One of each topology on Clean and one impaired profile. Uploading all 172 cells per case would take minutes.
+# One of each topology on Clean and one impaired profile. Uploading all 210 cells per case would take minutes.
 CELLS = [cell for cell in FULL if cell.scenario in ("clean", "low-bw")
          and cell.adapter in ("webrtc-chrome-p2p", "webrtc-livekit-sfu", "moq-native-relay")]
 IMPAIRED = next(cell for cell in CELLS if cell.scenario == "low-bw")

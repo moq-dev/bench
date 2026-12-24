@@ -21,8 +21,10 @@
     "moq-js-direct": {"label": "MoQ JS Direct", "stack": "Chromium and a Rust moq server"},
     "moq-js-relay": {"label": "MoQ JS Relay", "stack": "Chromium, moq-relay, Chromium"},
     "webrtc-chrome-p2p": {"label": "Chrome WebRTC P2P", "stack": "Chromium to Chromium"},
-    "webrtc-pion-p2p": {"label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion"},
-    "webrtc-str0m-p2p": {"label": "str0m WebRTC P2P", "stack": "Rust str0m to Rust str0m"},
+    "webrtc-pion-p2p": {"label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion, with no playout buffer"},
+    "webrtc-pion-mediasdk-p2p": {"label": "Pion + LiveKit audio", "stack": "Go Pion to Go Pion, playing audio through LiveKit's media-sdk mixer"},
+    "webrtc-str0m-p2p": {"label": "str0m WebRTC P2P", "stack": "Rust str0m to Rust str0m, with no playout buffer"},
+    "webrtc-str0m-neteq-p2p": {"label": "str0m + NetEq", "stack": "Rust str0m to Rust str0m, playing audio through the neteq crate, a port of WebRTC's NetEq"},
     "webrtc-livekit-sfu": {"label": "LiveKit SFU", "stack": "Chromium, LiveKit, Chromium"},
     "webrtc-mediasoup-sfu": {"label": "mediasoup SFU", "stack": "Chromium, mediasoup, Chromium"}
   },
