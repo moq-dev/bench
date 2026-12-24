@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { capture, monotonic, presented, source } from './media.mjs';
+import { capture, monotonic, presented, scanout, source } from './media.mjs';
 
 const saved = {};
 let clock;
@@ -158,7 +158,7 @@ test('coalesced frames keep one ordered time each, between their neighbors', () 
 });
 
 // Play one frame and one audio block through capture's real worker.
-async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03 }) {
+async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0 }) {
 	const close = () => {};
 	const frames = {
 		video: {
@@ -189,14 +189,20 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03 }) {
 		pause() {},
 	};
 	globalThis.document = { createElement: () => playout, body: { append() {} } };
+	let refresh;
+	globalThis.requestAnimationFrame = (callback) => (refresh = callback);
+	globalThis.cancelAnimationFrame = () => {};
 	const uploads = [];
 	replies = (path) => uploads.push(path) && { ok: true };
 	clock = 70;
 	const output = await capture({ getTracks: () => [{ kind: 'video' }, { kind: 'audio' }] });
 	while (!uploads.includes('frame')) await new Promise(setImmediate);
-	present(95, { rtpTimestamp, mediaTime, expectedDisplayTime: 92 });
+	const frame = { rtpTimestamp, mediaTime };
+	present(95, { ...frame, expectedDisplayTime: 92, presentationTime: 92 - feedback });
 	// A repeated callback for the same frame keeps its first display.
-	present(110, { rtpTimestamp, mediaTime, expectedDisplayTime: 108 });
+	present(110, { ...frame, expectedDisplayTime: 108, presentationTime: 108 - feedback });
+	// One janky callback spans two refreshes.
+	for (const time of [60, 76, 92, 124, 140]) refresh(time);
 	return output.stop(20000.1, 20000 - performance.timeOrigin);
 }
 
@@ -205,13 +211,25 @@ for (const [name, frame] of Object.entries({
 	'any other': { timestamp: 230800, mediaTime: 0.2308 },
 })) {
 	test(`capture times ${name} track at display and audible playout on the host clock`, async () => {
-		const { origin_ms, video, audio } = await record(frame);
+		const { timestamps, presentation } = await record(frame);
+		const { origin_ms, video, audio } = timestamps;
 		assert.equal(origin_ms, 20000.1);
 		assert.deepEqual([video.length, audio.length], [1, 1]);
-		assert.ok(Math.abs(video[0].capture_ms - 20092) < 0.01);
+		// Headless output reports no scanout, so the next refresh shows the frame.
+		assert.ok(Math.abs(video[0].capture_ms - 20108) < 0.01);
 		assert.ok(Math.abs(audio[0].capture_ms - 20100) < 0.01);
+		assert.deepEqual(presentation, {
+			audio_output_ms: 30, refresh_ms: 16, display_feedback_ms: 0, scanout_ms: 16,
+		});
 	});
 }
+
+test('a display that reports its scanout is not delayed twice', async () => {
+	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, feedback: 15 });
+	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20092) < 0.01);
+	assert.equal(presentation.scanout_ms, 0);
+	assert.deepEqual([scanout(-0.3, 16.7), scanout(16.3, 16.7)], [16.7, 0]);
+});
 
 test('an unreported output latency fails the capture', async () => {
 	await assert.rejects(record({ timestamp: 0, mediaTime: 0, latency: 0 }), /output latency/);

@@ -27,22 +27,31 @@ control origin. The workers resolve the following endpoints relative to
    the runner schedules profile steps from it. `finished` settles once the
    whole clip is written. Keep capture active through the playout tail.
 5. Await `output.stop(origin_ms, offset)` on the capture handle with the
-   number from `origin.json` and the receiver's own offset. Save its result as
+   number from `origin.json` and the receiver's own offset. Save its `timestamps` as
    [timestamps.json](../../grader/README.md#timestamp-contract). Each video
    entry has the frame's native size and presentation time. Audio uses the
    first post-origin block, the output latency and the 48 kHz sample clock,
    with new anchors for missing processor blocks.
+   Report its `presentation` delays in `adapter.json`.
 
-Both tracks carry Chromium's own estimate of when they reach the user, because
-the processor delivers them earlier. Video uses `expectedDisplayTime` from
-`requestVideoFrameCallback`, matched by `rtpTimestamp` for WebRTC and by the
-frame timestamp for any other track. Those callbacks coalesce, so a decoded
-frame without one is never dropped. It takes the last observed delay after its
-delivery, no later than the next observed frame. Audio adds
-`AudioContext.outputLatency` on the default device, which is also the delay
-WebRTC's lip sync compensates. It is rounded to 8 ms without microphone
-permission and 1 ms with it. Capture fails if Chromium reports no displayed
-frame for received video, or no output latency.
+Both tracks carry Chromium's own schedule for reaching a user, because the
+processor delivers them earlier.
+
+- **Video** uses `expectedDisplayTime` from `requestVideoFrameCallback`,
+  matched by `rtpTimestamp` for WebRTC and by the frame timestamp for any other
+  track. Those callbacks coalesce, so a decoded frame without one is kept. It
+  takes the last observed delay after its delivery, no later than the next
+  observed frame.
+- **Scanout.** Chromium picks each frame for the refresh after its compositor
+  frame. A real display reports that delay in `expectedDisplayTime`. Headless
+  output reports none (`display_feedback_ms` near zero), so capture adds the
+  refresh interval it measured from `requestAnimationFrame` as `scanout_ms`.
+- **Audio** adds `AudioContext.outputLatency` on the default device
+  (`audio_output_ms`). WebRTC's lip sync already plays audio early by the same
+  delay. Chromium rounds it to 8 ms without microphone permission and 1 ms with it.
+
+Capture fails if Chromium reports no displayed frame for received video, no
+output latency or no refresh interval.
 
 Acknowledge each frame in order. Append each native size returned by
 `y4m.append(spool, payload)` to a list. The epoch-1 Y4M reader requires

@@ -86,6 +86,15 @@ export function presented(frames, shown) {
 	});
 }
 
+const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
+
+// Chromium picks each frame for the refresh after its compositor frame. A real
+// display reports that scanout delay in expectedDisplayTime. Headless output
+// reports none, so return the refresh to add back.
+export function scanout(feedback_ms, refresh_ms) {
+	return feedback_ms < refresh_ms / 2 ? refresh_ms : 0;
+}
+
 // Attach to both incoming tracks before playback. Stop after draining playout.
 export async function capture(stream) {
 	const tracks = {};
@@ -103,10 +112,17 @@ export async function capture(stream) {
 	playout.srcObject = stream;
 	document.body.append(playout);
 	const shown = new Map();
+	const feedback = [];
 	playout.requestVideoFrameCallback(function observe(_, frame) {
 		const id = frameId(frame.rtpTimestamp, frame.mediaTime * 1e6);
 		if (!shown.has(id)) shown.set(id, performance.timeOrigin + frame.expectedDisplayTime);
+		feedback.push(frame.expectedDisplayTime - frame.presentationTime);
 		playout.requestVideoFrameCallback(observe);
+	});
+	const refreshes = [];
+	let refresh = requestAnimationFrame(function observe(time) {
+		refreshes.push(time);
+		refresh = requestAnimationFrame(observe);
 	});
 	void playout.play();
 	// The processor taps audio as Chromium fills the output device's buffers.
@@ -115,18 +131,30 @@ export async function capture(stream) {
 	const output = worker('receive', tracks);
 	await output.ready;
 	return {
-		// The origin and every returned time are CLOCK_MONOTONIC. The offset
-		// from monotonic() converts them for this browser.
+		// The origin and every timestamp are CLOCK_MONOTONIC. The offset from
+		// monotonic() converts them for this browser.
 		async stop(origin_ms, offset) {
-			const latency = device.outputLatency * 1000;
-			if (device.state !== 'running' || !(latency > 0)) throw Error('unknown audio output latency');
+			const audio_output_ms = device.outputLatency * 1000;
+			if (device.state !== 'running' || !(audio_output_ms > 0)) throw Error('unknown audio output latency');
 			playout.pause();
 			void device.close();
 			output.thread.postMessage({ command: 'stop', origin: origin_ms - offset });
 			const { video, audio } = await output.finished;
-			const host = (entry) => ({ ...entry, capture_ms: entry.capture_ms + offset });
-			const heard = audio.map((entry) => ({ ...entry, capture_ms: entry.capture_ms + latency }));
-			return { origin_ms, video: presented(video, shown).map(host), audio: heard.map(host) };
+			cancelAnimationFrame(refresh);
+			const refresh_ms = median(refreshes.slice(1).map((time, i) => time - refreshes[i]));
+			if (!(refresh_ms > 0)) throw Error('unknown display refresh interval');
+			// Without any video there is no display feedback to report.
+			const display_feedback_ms = median(feedback) ?? null;
+			const scanout_ms = feedback.length ? scanout(display_feedback_ms, refresh_ms) : 0;
+			const shift = (delay) => (entry) => ({ ...entry, capture_ms: entry.capture_ms + delay + offset });
+			return {
+				timestamps: {
+					origin_ms,
+					video: presented(video, shown).map(shift(scanout_ms)),
+					audio: audio.map(shift(audio_output_ms)),
+				},
+				presentation: { audio_output_ms, refresh_ms, display_feedback_ms, scanout_ms },
+			};
 		},
 	};
 }
