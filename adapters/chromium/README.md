@@ -17,7 +17,8 @@ control origin. The workers resolve the following endpoints relative to
    worker has validated the Y4M header and read frame zero.
 2. Await `capture(incomingStream)` once the subscriber has one track of
    each kind. Allow autoplay so Chromium pulls remote audio. Capture reads
-   the processor tracks directly, before device buffering.
+   the processor tracks directly. It also plays the stream in a `<video>` it
+   appends to the page, so call it from a visible page with a body.
 3. Await `monotonic()` in each browser before playback. It returns the one
    offset from that browser's performance clock to `CLOCK_MONOTONIC`.
 4. Once both peers are connected, await `input.play()` on the source handle.
@@ -28,10 +29,20 @@ control origin. The workers resolve the following endpoints relative to
 5. Await `output.stop(origin_ms, offset)` on the capture handle with the
    number from `origin.json` and the receiver's own offset. Save its result as
    [timestamps.json](../../grader/README.md#timestamp-contract). Each video
-   entry has the frame's native size. Its time is observed when the processor
-   delivers each frame, before copying or uploading. Audio uses the first
-   post-origin block and the 48 kHz sample clock, with new anchors for missing
-   processor blocks.
+   entry has the frame's native size and presentation time. Audio uses the
+   first post-origin block, the output latency and the 48 kHz sample clock,
+   with new anchors for missing processor blocks.
+
+Both tracks carry Chromium's own estimate of when they reach the user, because
+the processor delivers them earlier. Video uses `expectedDisplayTime` from
+`requestVideoFrameCallback`, matched by `rtpTimestamp` for WebRTC and by the
+frame timestamp for any other track. Those callbacks coalesce, so a decoded
+frame without one is never dropped. It takes the last observed delay after its
+delivery, no later than the next observed frame. Audio adds
+`AudioContext.outputLatency` on the default device, which is also the delay
+WebRTC's lip sync compensates. It is rounded to 8 ms without microphone
+permission and 1 ms with it. Capture fails if Chromium reports no displayed
+frame for received video, or no output latency.
 
 Acknowledge each frame in order. Append each native size returned by
 `y4m.append(spool, payload)` to a list. The epoch-1 Y4M reader requires
@@ -44,6 +55,6 @@ only a 720p header and empty counts. Below the grader’s 192×120 minimum
 the writer uses at least 320×180. The runner matches these counts to
 the sizes in `timestamps.json`. Clean requires native 1280×720 after the warmup.
 
-Video uploads drain in order behind a two-second queue. Tied clock readings
-are ordered one microsecond apart. Audio gaps use processor timestamp deltas
+Video uploads drain in order behind a two-second queue. Frames
+replaced within one refresh are ordered one microsecond apart. Audio gaps use processor timestamp deltas
 from the first retained block, independent of later callback jitter.

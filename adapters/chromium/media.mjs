@@ -58,6 +58,34 @@ export async function source() {
 	};
 }
 
+// Name a decoded frame alike in a VideoFrame and in Chromium's presentation
+// callbacks. WebRTC rebases media time per consumer, so only RTP time matches.
+// Other tracks keep the exact timestamp their producer wrote.
+export const frameId = (rtpTimestamp, timestamp) => rtpTimestamp ?? Math.round(timestamp);
+
+// Give every decoded frame one presentation time, in order. Callbacks coalesce,
+// so a frame without its own takes the last observed delay after delivery, no
+// later than the next observed frame that replaced it.
+export function presented(frames, shown) {
+	const times = frames.map(({ id }) => shown.get(id));
+	const known = times.findIndex((time) => time !== undefined);
+	if (frames.length && known < 0) throw Error('Chromium presented no captured frame');
+	let delay = times[known] - frames[known]?.time;
+	let previous = -Infinity;
+	return frames.map(({ time, width, height }, i) => {
+		let capture_ms = times[i];
+		if (capture_ms === undefined) {
+			const next = times.slice(i + 1).find((later) => later !== undefined) ?? Infinity;
+			capture_ms = Math.min(time + delay, next);
+		} else {
+			delay = capture_ms - time;
+		}
+		// Order frames replaced within one refresh a microsecond apart.
+		capture_ms = previous = Math.max(capture_ms, previous + 0.001);
+		return { capture_ms, width, height };
+	});
+}
+
 // Attach to both incoming tracks before playback. Stop after draining playout.
 export async function capture(stream) {
 	const tracks = {};
@@ -69,22 +97,36 @@ export async function capture(stream) {
 		tracks[track.kind] = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
 	}
 	if (!tracks.video || !tracks.audio) throw Error('expected audio and video');
-	// Chromium pulls remote audio only during active playout. The processor
-	// captures the track directly, upstream of the device's output buffers.
-	const playout = new Audio();
-	playout.srcObject = new MediaStream(stream.getAudioTracks());
+	// Chromium pulls remote audio only during active playout, and reports when
+	// it expects to display each frame of a rendered video element.
+	const playout = document.createElement('video');
+	playout.srcObject = stream;
+	document.body.append(playout);
+	const shown = new Map();
+	playout.requestVideoFrameCallback(function observe(_, frame) {
+		const id = frameId(frame.rtpTimestamp, frame.mediaTime * 1e6);
+		if (!shown.has(id)) shown.set(id, performance.timeOrigin + frame.expectedDisplayTime);
+		playout.requestVideoFrameCallback(observe);
+	});
 	void playout.play();
+	// The processor taps audio as Chromium fills the output device's buffers.
+	// A context on the same default device reports how long they take to play.
+	const device = new AudioContext();
 	const output = worker('receive', tracks);
 	await output.ready;
 	return {
 		// The origin and every returned time are CLOCK_MONOTONIC. The offset
 		// from monotonic() converts them for this browser.
 		async stop(origin_ms, offset) {
+			const latency = device.outputLatency * 1000;
+			if (device.state !== 'running' || !(latency > 0)) throw Error('unknown audio output latency');
 			playout.pause();
+			void device.close();
 			output.thread.postMessage({ command: 'stop', origin: origin_ms - offset });
 			const { video, audio } = await output.finished;
 			const host = (entry) => ({ ...entry, capture_ms: entry.capture_ms + offset });
-			return { origin_ms, video: video.map(host), audio: audio.map(host) };
+			const heard = audio.map((entry) => ({ ...entry, capture_ms: entry.capture_ms + latency }));
+			return { origin_ms, video: presented(video, shown).map(host), audio: heard.map(host) };
 		},
 	};
 }

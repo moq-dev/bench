@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { capture, monotonic, source } from './media.mjs';
+import { capture, monotonic, presented, source } from './media.mjs';
 
 const saved = {};
 let clock;
 let workers = 0;
+let running = 0;
 let replies;
 
 // Run the real worker module on this thread, under a clock that only timers advance.
 beforeEach(() => {
 	clock = 0;
+	const test = ++running;
 	const stubs = {
 		self: globalThis,
 		close() {},
@@ -17,6 +19,8 @@ beforeEach(() => {
 		setTimeout(callback, ms) {
 			const at = clock + ms;
 			setImmediate(() => {
+				// A failed clip leaves its other track playing.
+				if (test !== running) return;
 				clock = Math.max(clock, at);
 				callback();
 			});
@@ -32,10 +36,6 @@ beforeEach(() => {
 			}
 		},
 		MediaStream: class {},
-		Audio: class {
-			async play() {}
-			pause() {}
-		},
 	};
 	for (const [name, value] of Object.entries(stubs)) {
 		saved[name] = globalThis[name];
@@ -135,31 +135,84 @@ test('the tightest clock reading sets the offset', async () => {
 	await assert.rejects(monotonic(), /host clock/);
 });
 
-test('capture returns every time on the host clock with the exact origin', async () => {
+test('coalesced frames keep one ordered time each, between their neighbors', () => {
+	const frame = (id, time, width = 1280) => ({ id, time, width, height: 720 });
+	const frames = [
+		frame(1, 0, 640), // Coalesced before the first callback.
+		frame(2, 33),
+		frame(3, 66), // Displayed, but its callback was skipped.
+		frame(4, 100),
+		// A stall delivers a burst. Only its last frame is displayed.
+		frame(5, 500),
+		frame(6, 500),
+		frame(7, 500),
+		frame(8, 533), // Still waiting when capture stops.
+	];
+	const shown = new Map([[2, 50], [4, 120], [7, 510], [99, 700]]);
+	const video = presented(frames, shown);
+	assert.deepEqual(video.map(({ width }) => width), frames.map(({ width }) => width));
+	const expected = [17, 50, 83, 120, 510, 510.001, 510.002, 543];
+	for (const [i, { capture_ms }] of video.entries()) assert.ok(Math.abs(capture_ms - expected[i]) < 1e-6);
+	assert.deepEqual(presented([], shown), []);
+	assert.throws(() => presented(frames, new Map()), /presented no captured frame/);
+});
+
+// Play one frame and one audio block through capture's real worker.
+async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03 }) {
+	const close = () => {};
 	const frames = {
 		video: {
+			timestamp,
+			metadata: () => ({ rtpTimestamp }),
 			visibleRect: { width: 1280, height: 720 },
 			format: 'I420',
 			allocationSize: () => 0,
 			async copyTo() {},
-			close() {},
+			close,
 		},
-		audio: { sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480, timestamp: 0, copyTo() {}, close() {} },
+		audio: { sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480, timestamp: 0, copyTo() {}, close },
 	};
 	globalThis.MediaStreamTrackProcessor = class {
 		constructor({ track }) {
 			this.readable = new ReadableStream({ start: (controller) => controller.enqueue(frames[track.kind]) });
 		}
 	};
+	globalThis.AudioContext = class {
+		state = 'running';
+		outputLatency = latency;
+		async close() {}
+	};
+	let present;
+	const playout = {
+		requestVideoFrameCallback: (callback) => (present = callback),
+		async play() {},
+		pause() {},
+	};
+	globalThis.document = { createElement: () => playout, body: { append() {} } };
 	const uploads = [];
 	replies = (path) => uploads.push(path) && { ok: true };
 	clock = 70;
-	const tracks = [{ kind: 'video' }, { kind: 'audio' }];
-	const output = await capture({ getTracks: () => tracks, getAudioTracks: () => tracks.slice(1) });
+	const output = await capture({ getTracks: () => [{ kind: 'video' }, { kind: 'audio' }] });
 	while (!uploads.includes('frame')) await new Promise(setImmediate);
-	const offset = 20000 - performance.timeOrigin;
-	const result = await output.stop(20000.1, offset);
-	assert.equal(result.origin_ms, 20000.1);
-	assert.deepEqual([result.video.length, result.audio.length], [1, 1]);
-	for (const { capture_ms } of [...result.video, ...result.audio]) assert.ok(Math.abs(capture_ms - 20070) < 0.01);
+	present(95, { rtpTimestamp, mediaTime, expectedDisplayTime: 92 });
+	// A repeated callback for the same frame keeps its first display.
+	present(110, { rtpTimestamp, mediaTime, expectedDisplayTime: 108 });
+	return output.stop(20000.1, 20000 - performance.timeOrigin);
+}
+
+for (const [name, frame] of Object.entries({
+	'a WebRTC': { rtpTimestamp: 9000, timestamp: 36008286000, mediaTime: 0.017 },
+	'any other': { timestamp: 230800, mediaTime: 0.2308 },
+})) {
+	test(`capture times ${name} track at display and audible playout on the host clock`, async () => {
+		const { origin_ms, video, audio } = await record(frame);
+		assert.equal(origin_ms, 20000.1);
+		assert.deepEqual([video.length, audio.length], [1, 1]);
+		assert.ok(Math.abs(video[0].capture_ms - 20092) < 0.01);
+		assert.ok(Math.abs(audio[0].capture_ms - 20100) < 0.01);
+	});
+}
+
+test('an unreported output latency fails the capture', async () => {
+	await assert.rejects(record({ timestamp: 0, mediaTime: 0, latency: 0 }), /output latency/);
 });
