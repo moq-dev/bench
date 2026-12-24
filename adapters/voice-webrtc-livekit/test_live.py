@@ -1,0 +1,55 @@
+"""Run two Chromium pages and the SFU across two real network namespaces."""
+
+import json
+import unittest
+
+import numpy as np
+
+from adapters.voice_live import Live
+from grader.audio import read_wav
+from grader.voice.rir import VAD_RMS, window_power
+from grader.voice.score import _clock
+from runner.voice.matrix import AEC, AEC_KEYS, POLICY
+
+
+class LiveKit(Live):
+    def test_clean_cold_and_rebind(self):
+        cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
+        for way in ("uplink", "downlink"):
+            self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
+        manifest = self.manifest(cells["clean"])
+        self.assertEqual(manifest["aec_mode"], "none")
+        self.assertEqual(manifest["reconnects"], 0)
+        self.assertIsNone(manifest["max_latency_ms"])
+        self.assertGreater(manifest["audio_output_ms"], 0)
+        self.assertGreater(manifest["agent"]["audio_output_ms"], 0)
+        self.assertEqual(manifest["bitrate_bps"], 32_000)
+        self.assertTrue(manifest["sdp_features"]["audio_nack"])
+        self.assert_cold(cells["cold-connect-200"], 200)
+        self.assert_rebound(cells["nat-rebind"])
+        self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
+
+    def test_aec(self):
+        # The sound card runs in real time, so nothing else shares this run.
+        folder = self.run_cells("webrtc-livekit-sfu", "aec")["aec"]
+        self.assertEqual(self.manifest(folder)["aec_mode"], "browser-default")
+        # A torn speaker tap would feed the canceller an echo it never played.
+        self.assertGreaterEqual(self.coverage(folder, "downlink"), POLICY["min_speech_coverage_pct"])
+        self.assert_interrupted(folder)
+
+    def assert_interrupted(self, folder):
+        """The caller talks over the reply on time, and the microphone outlasts the echo."""
+        metadata = json.loads((folder / "metadata.json").read_text())
+        self.assertEqual({key: metadata[key] for key in AEC_KEYS}, {key: AEC[key] for key in AEC_KEYS})
+        speaker = read_wav(folder / "downlink.wav")
+        played, reply_ms = _clock(folder / "downlink_timestamps.json", len(speaker))
+        heard, origin_ms = _clock(folder / "timestamps.json", len(read_wav(folder / "audio.wav")))
+        onset = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[0] * 480
+        self.assertAlmostEqual(origin_ms - reply_ms - played[onset], AEC["far_lead_ms"], delta=1)
+        room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / "rir.wav")) / 48
+        self.assertLess(heard[0] - self.manifest(folder)["agent"]["audio_output_ms"], 10)
+        self.assertGreater(origin_ms + heard[-1], reply_ms + played[-1] + room_ms)
+
+
+if __name__ == "__main__":
+    unittest.main()
