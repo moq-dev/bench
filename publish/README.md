@@ -37,8 +37,8 @@ and pairing rules that `run.json` carries.
 ## The workflow
 
 [`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run`. With `deploy` it only rebuilds the
-site from the runs already published. Measuring runs third-party packages, so its machine is treated as hostile and shares
-nothing with the ones that hold a token:
+site from the runs already published, or says that there are none yet. Measuring runs third-party packages, so its machine
+is treated as hostile and shares nothing with the ones that hold a token:
 
 | Job | Machine | Runs | Secrets it can read |
 | --- | --- | --- | --- |
@@ -54,7 +54,8 @@ nothing with the ones that hold a token:
 
 ## One-time setup
 
-The workflow needs these. All names are exact. Cloudflare items go in the account that owns `moq.dev`.
+The workflow needs these, and all but the runner in step 7 have existed since 2026-12-24. All names are exact.
+Cloudflare items go in the account that owns `moq.dev`.
 
 1. R2 bucket `bench-moq-dev`, with public access off, since the Worker serves it. Lock the prefix `runs/` indefinitely
    (bucket Settings, Bucket lock rules), so not even a token that can write may change a published run.

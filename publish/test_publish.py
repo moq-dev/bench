@@ -204,6 +204,12 @@ class Publish(unittest.TestCase):
         pull(self.bucket, self.root / "site")
         self.assertEqual(sorted(path.name for path in (self.root / "site").rglob("*.json")), [LATEST, "run.json", "run.json"])
 
+    def test_before_the_first_run_the_site_gets_an_empty_list(self):
+        pull(self.bucket, self.root / "site")
+        self.assertEqual([path.name for path in (self.root / "site").rglob("*.json")], [LATEST])
+        self.assertEqual(json.loads((self.root / "site" / LATEST).read_text())["runs"], [])
+        self.assertEqual(self.server.objects, {})
+
     def test_an_existing_run_is_never_overwritten(self):
         publish(self.good, self.bucket, RUN, COMMIT, HOST)
         before = dict(self.server.objects)

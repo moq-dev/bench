@@ -24,13 +24,16 @@ Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
   Chromium exposes the estimates with no feature flag. If it slipped, wait.
+- Dispatch `bench.yml` with `deploy` before measuring, if nobody has. It tries the
+  three publishing jobs, and `bench.moq.dev` must then say that no results are
+  published yet.
 - Run the full `(9 adapters × dual 1:1 scenarios × 3 seeds)` matrix, 516
   captures, by dispatching `.github/workflows/bench.yml` with `run`. It
   publishes only a complete run. This first publication locks epoch 1.
 - If a capture is voided for contention, the run ends and can't resume. Fix the
   host, never the check, and start again.
-- Watch the first upload, since conditional writes and the bucket lock have only
-  met a stub. If R2 answers with an unexpected code, land a fix for
+- Watch the first upload, since the publisher has only met a stub of R2. If R2
+  answers with an unexpected code, land a fix for
   `publish/store.py`, since re-running the job would use the old commit. The run
   is still on the machine that measured it, so upload it from there as
   [publish/README.md](/publish/README.md) shows under By hand, with a
@@ -43,10 +46,6 @@ Steps:
 
 ## Waiting
 
-- Maintainer (action): create the bucket, Worker, tokens, `publish` environment
-  and key pair that [publish/README.md](/publish/README.md) lists under One-time
-  setup. Verify by dispatching `bench.yml` with `deploy`: before the first run
-  its `upload` job must reach "nothing is published yet".
 - Maintainer (action): approve the runner that measures. It doesn't exist yet:
   its host is `nixos` if the check in
   [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) finds it quiet

@@ -34,7 +34,8 @@ const { env, dispose } = await getPlatformProxy<{ RUNS: R2Bucket }>({
 const [newest, ...older] = JSON.parse(readFileSync(join(root, "latest.json"), "utf8")).runs.map(
 	(entry: { run: string }) => entry.run,
 );
-const files = ["latest.json", ...older, ...[...walk(join(root, dirname(newest)))].map((path) => relative(root, path))];
+const evidence = newest ? [...walk(join(root, dirname(newest)))].map((path) => relative(root, path)) : [];
+const files = ["latest.json", ...older, ...evidence];
 const held = new Set<string>();
 for (let cursor: string | undefined, more = true; more; ) {
 	const page = await env.RUNS.list({ cursor });

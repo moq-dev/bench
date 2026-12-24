@@ -58,10 +58,9 @@ def publish(root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
 
 
 def pull(bucket: Bucket, output: Path):
-    """Download what the site builds from: the pointer and each run's description."""
+    """Download what the site builds from: the pointer and each run's description. Before the first run, list none."""
     held, _ = bucket.read(LATEST)
-    if not held:
-        raise ValueError("nothing is published yet")
+    held = held or dict(format=run.FORMAT, suite="av", kind="published", runs=[])
     for entry in held["runs"]:
         description, _ = bucket.read(entry["run"])
         if not description:
