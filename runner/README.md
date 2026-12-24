@@ -14,7 +14,8 @@ quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-c
 The destination must be new. Either filter makes a diagnostic run, which
 includes Clean and never writes an index. The runner holds an exclusive
 host lock through grading and publication. A failed seed stops the entire
-invocation. Start over with a fresh matrix.
+invocation. Start over with a fresh matrix. The one exception is a capture that
+the [host spoiled](#contention), which is recorded again.
 
 ## Adapter contract
 
@@ -254,6 +255,8 @@ Sampling starts as the runner creates the namespaces, repeats every second and
 ends once both roles exit. A/V and Voice share this monitor,
 [`host.py`](host.py).
 
+### Contention
+
 Two rules void a capture on a contended host, from launch to exit:
 
 - **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
@@ -273,6 +276,27 @@ An adapter that starves itself keeps its result. The wait rule ignores:
 One case stays ambiguous. When an adapter's own threads queue behind each other
 while other work also runs, the wait counts as contention. Rerun on a quiet
 host, where the last rule keeps the result.
+
+A voided capture is deleted, then the same cell, seed and profile are recorded
+again from scratch. This happens before grading, so no score or media can
+influence it, and it is the same for every row. Anything else that goes wrong
+still stops the run, even in the second that shows contention.
+
+The runner first waits 10 s, doubling with each void, and until the host passes
+the idle rule for two seconds. The whole run fails, publishing nothing, once a
+capture is voided 5 times, waits 30 minutes, or the run has lost 24 hours to
+contention. That bounds the worst case below the 5 days GitHub allows a
+self-hosted job.
+
+Every seed publishes `attempts.json` with its number of `attempts` and, for each
+void, the `attempt`, the `reason`, how long it had recorded (`after_s`), how long
+the runner then waited (`waited_s`) and the `host.jsonl` samples that show it.
+`attempts` in `index.json` lists the count per cell, by seed. A row with more
+threads can be voided more often, and its results then come from quieter moments,
+so compare these counts between rows. Re-recording absorbs brief contention. It
+does not make a busy host fit to publish from, so keep other work off it.
+
+### Clean gates
 
 The epoch-1 Clean gates apply to the scored window of every seed. Require
 native 1280×720 decoding in every frame, at least 29 effective fps and 98%

@@ -10,9 +10,9 @@ from pathlib import Path
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from .matrix import VOICE_SEEDS, VoiceCell, voice_matrix
 from .matrix import POLICY
-from runner.bundle import summarize
+from runner.bundle import ATTEMPTS, attempts, summarize
 
-REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "wire_bytes_series.jsonl", "host.jsonl",
+REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "wire_bytes_series.jsonl", "host.jsonl", ATTEMPTS,
             "report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4")
 
 
@@ -60,7 +60,7 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) ->
     expected = {(cell, seed) for cell in voice_matrix() for seed in VOICE_SEEDS}
     if completed.keys() != expected:
         raise ValueError("incomplete or unexpected Voice matrix")
-    cells = {}
+    cells, recordings = {}, {}
     for cell in voice_matrix():
         reports = []
         for seed in VOICE_SEEDS:
@@ -84,5 +84,6 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) ->
                 if present and all(type(number) in (int, float) and math.isfinite(number) for number in present):
                     metrics[f"{section}.{key}"] = summarize(numbers)
         cells[str(cell.path)] = metrics
+        recordings[str(cell.path)] = [attempts(root / cell.path / str(seed)) for seed in VOICE_SEEDS]
     return {"suite": "voice", "epoch": EPOCH, "schema_version": SCHEMA_VERSION,
-            "seeds": list(VOICE_SEEDS), "cells": cells}
+            "seeds": list(VOICE_SEEDS), "attempts": recordings, "cells": cells}

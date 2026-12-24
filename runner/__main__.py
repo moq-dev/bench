@@ -10,7 +10,7 @@ from pathlib import Path
 from grader.grade import grade
 from grader.y4m import FPS, Video
 from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
-from .host import exclusive
+from .host import Recorder, exclusive
 from .matrix import GROUPS, POLICY, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
 
@@ -33,6 +33,7 @@ def run(output: Path, adapter=None, scenario=None):
         stage = Path(directory)
         bundle = stage / "bundle"
         completed, versions = {}, {}
+        recorder = Recorder(POLICY["min_idle_pct"])
         for cell in cells:
             seconds = POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]
             source = stage / f"source-{seconds}"
@@ -46,13 +47,14 @@ def run(output: Path, adapter=None, scenario=None):
                 destination = bundle / cell.path / str(seed)
                 print(destination.relative_to(bundle), flush=True)
                 with tempfile.TemporaryDirectory(dir=stage) as tmp:
-                    work = Path(tmp)
-                    pins = capture(cell, seed, source, work)
+                    work, pins, attempts = recorder.record(
+                        Path(tmp), source, lambda work: capture(cell, seed, source, work))
                     if versions.setdefault(cell.adapter, pins) != pins:
                         raise ValueError(f"changed versions for {cell.adapter}")
                     grade(source, work, destination, warmup_s=POLICY["warmup_s"])
                     for name in TRANSPORT:
                         (work / "evidence" / name).rename(destination / name)
+                    (destination / "attempts.json").write_text(json.dumps(attempts) + "\n")
                     report = json.loads((destination / "report.json").read_text())
                     values = metrics(report)
                     row = ROWS[cell.adapter]

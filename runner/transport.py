@@ -114,8 +114,6 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
     evidence.mkdir()
     profile = evidence / "profile.toml"
     profile.write_text(cell.profile(seed))
-    # Never grade against a reference that changed during capture.
-    before = {file: file.stat().st_ctime_ns for file in source.iterdir()}
     # A Unix socket path holds about 100 bytes, so stay out of the output tree.
     with tempfile.TemporaryDirectory(prefix="moq-bench-") as control:
         command = [*netns.UNSHARE, sys.executable, "-m", "runner.transport",
@@ -130,8 +128,6 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
                     os.killpg(supervisor.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-    if before != {file: file.stat().st_ctime_ns for file in source.iterdir()}:
-        raise ValueError("adapter changed the stamped reference")
     if profile.read_text() != cell.profile(seed):
         raise ValueError("changed impairment profile")
     manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))

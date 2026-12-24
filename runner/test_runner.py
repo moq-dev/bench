@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -160,6 +161,88 @@ class Runner(unittest.TestCase):
         adapter.wait.side_effect = lambda **kwargs: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
 
+    def test_failure_beats_contention(self):
+        starved = dict(time_ns=0, cpu_s=0, idle_s=0, max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))
+        for code, error in ((1, subprocess.CalledProcessError), (0, host.ContendedHost), (None, host.ContendedHost)):
+            with self.subTest(code=code), self.assertRaises(error):
+                host.monitor(Mock(returncode=code, pid=os.getpid()), self.root / f"{code}.jsonl", 5, Mock(return_value=starved))
+
+    def record(self, *outcomes, idle=lambda now: True, recorder=None):
+        """Record one capture on a fake clock. Return its folder, attempts, and what each attempt found in its own."""
+        source, folder = self.root / "source", self.root / "work"
+        source.mkdir(exist_ok=True)
+        (source / "video").touch()
+        clock, found = [0.0], []
+        outcomes = iter(outcomes)
+
+        def capture(work):
+            found.append(list(work.iterdir()))
+            (work / "media").touch()
+            clock[0] += 40
+            outcome = next(outcomes)
+            if callable(outcome):
+                outcome = outcome(source)
+            if outcome:
+                raise outcome
+            return "pins"
+
+        def cpu():
+            # One core, which other work holds unless `idle`.
+            cpu.idle_s += idle(clock[0])
+            return dict(cpu_s=clock[0] - cpu.idle_s, idle_s=cpu.idle_s)
+
+        cpu.idle_s = 0
+        with (patch.object(host.time, "monotonic", lambda: clock[0]), patch.object(host, "host_cpu", cpu),
+              patch.object(host.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))):
+            work, pins, attempts = (recorder or host.Recorder(5)).record(folder, source, capture)
+        self.assertEqual((pins, [file.name for file in folder.iterdir()]), ("pins", [work.name]))
+        return work, attempts, found
+
+    def test_contention_is_recorded_again(self):
+        void = host.ContendedHost("contended host: test", [dict(idle_s=0)])
+        self.assertEqual(self.record(None)[1], dict(attempts=1, voids=[]))
+        shutil.rmtree(self.root / "work")
+        work, attempts, found = self.record(void, void, None)
+        # Every attempt starts empty, and the voided ones are gone.
+        self.assertEqual((work.name, found), ("3", [[], [], []]))
+        self.assertEqual(attempts["attempts"], 3)
+        self.assertEqual(attempts["voids"], [
+            dict(attempt=number, reason=str(void), after_s=40, samples=void.samples, waited_s=waited)
+            for number, waited in ((1, 10), (2, 20))])
+
+    def test_only_contention_is_recorded_again(self):
+        void = host.ContendedHost("contended host: test", [{}])
+        for error in (subprocess.CalledProcessError(1, "adapter"), ValueError("bypassed media"), TimeoutError()):
+            with self.subTest(error=error), self.assertRaises(type(error)) as raised:
+                self.record(void, error, None)
+            self.assertIs(raised.exception, error)
+            shutil.rmtree(self.root / "work")
+        # A voided attempt cannot leave a doctored reference for the next one.
+        def tamper(source):
+            (source / "video").write_text("doctored")
+            return void
+        with self.assertRaisesRegex(ValueError, "changed the stamped reference"):
+            self.record(tamper, None)
+
+    def test_contention_is_bounded(self):
+        void = host.ContendedHost("contended host: test", [{}])
+        with self.assertRaisesRegex(host.ContendedHost, "all 5 attempts"):
+            self.record(*[void] * 5, None)
+        shutil.rmtree(self.root / "work")
+        # The host never falls quiet.
+        with self.assertRaisesRegex(host.ContendedHost, "within 1800 s"):
+            self.record(void, None, idle=lambda now: False)
+        shutil.rmtree(self.root / "work")
+        # It does after ten minutes, which the wait sits out.
+        _, attempts, _ = self.record(void, None, idle=lambda now: now > 600)
+        self.assertGreater(attempts["voids"][0]["waited_s"], 550)
+        shutil.rmtree(self.root / "work")
+        # The run has little left to lose.
+        recorder = host.Recorder(5)
+        recorder.lost_s = host.MAX_LOST_S - 100
+        with self.assertRaisesRegex(host.ContendedHost, "within 60 s"):
+            self.record(void, None, idle=lambda now: False, recorder=recorder)
+
     def test_matrix(self):
         cells = list(matrix())
         self.assertEqual(len(set(cells)), 9 * 19 + 1)
@@ -199,6 +282,8 @@ class Runner(unittest.TestCase):
             for name in (*bundle.TRANSPORT, "timeline.jsonl", "comparison.mp4"):
                 (path / name).write_text("test fixture")
             (path / "report.json").write_text(json.dumps(report()))
+            voids = [dict(attempt=1, reason="contended host", samples=[{}])] if seed == 2 else []
+            (path / "attempts.json").write_text(json.dumps(dict(attempts=len(voids) + 1, voids=voids)))
             ready[SENDER, seed] = bundle.fingerprint(path)
 
         with patch.object(bundle, "matrix", return_value=[SENDER]):
@@ -207,6 +292,11 @@ class Runner(unittest.TestCase):
             self.assertEqual(summary["video.frames_received_pct"]["median"], 98)
             self.assertEqual(summary["audio.silence_pct"]["median"], 0)
             self.assertEqual(summary["startup.time_to_720p_ms"]["median"], 24253)
+            self.assertEqual(result["attempts"], {str(SENDER.path): [1, 2, 1]})
+            # A void cannot be left out of the count.
+            (path / "attempts.json").write_text(json.dumps(dict(attempts=2, voids=[])))
+            with self.assertRaisesRegex(ValueError, "unexplained attempts"):
+                bundle.index(self.root, {**ready, (SENDER, seed): bundle.fingerprint(path)})
             (path / "adapter.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 bundle.index(self.root, ready)

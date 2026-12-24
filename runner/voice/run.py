@@ -12,7 +12,7 @@ from pathlib import Path
 from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
 from grader.voice.score import grade
-from ..host import exclusive, monitor, sample
+from ..host import Recorder, exclusive, monitor, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
@@ -40,7 +40,6 @@ def capture(row, latency, source, work):
     command = ["unshare", "-Urmn", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable,
                "-m", "runner.voice.network", program, row.name, str(latency), source, work]
     host_log = work / "host.jsonl"
-    before = {f: f.stat().st_ctime_ns for f in source.rglob("*")}
     with subprocess.Popen(command, start_new_session=True) as process:
         try:
             monitor(process, host_log, POLICY["min_idle_pct"], sample)
@@ -49,8 +48,6 @@ def capture(row, latency, source, work):
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-    if before != {f: f.stat().st_ctime_ns for f in source.rglob("*")}:
-        raise ValueError("adapter changed the Voice reference")
 
 
 def _validate_role_assets(work: Path) -> None:
@@ -85,17 +82,19 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         stamp_voice_from_cache(Path.home() / ".cache/moq-bench", source)
         reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
         completed = {}
+        recorder = Recorder(POLICY["min_idle_pct"])
         for cell in cells:
             row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
             policy = scenario_policy(cell.profile)
             direction = policy["direction"]
             latency = latency_budget(policy, max_latency_ms)
             for seed in VOICE_SEEDS:
-                work = stage / "captures" / cell.path / str(seed)
-                work.mkdir(parents=True)
+                def attempt(work):
+                    (work / "profile.toml").write_text(cell.profile_text(seed))
+                    capture(row, latency, source, work)
+
+                work, _, attempts = recorder.record(stage / "captures" / cell.path / str(seed), source, attempt)
                 profile_path = work / "profile.toml"
-                profile_path.write_text(cell.profile_text(seed))
-                capture(row, latency, source, work)
                 if profile_path.read_text() != cell.profile_text(seed):
                     raise ValueError("changed Voice impairment profile")
                 backend = work / "backend.json"
@@ -145,6 +144,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                             raise ValueError(f"{cell.profile} requires {name}")
                 destination = bundle / cell.path / str(seed)
                 grade(source, work, destination)
+                (destination / "attempts.json").write_text(json.dumps(attempts) + "\n")
                 if policy["kind"] == "downlink-blackout":
                     graded = json.loads((destination / "report.json").read_text())
                     if not isinstance(graded.get("downlink"), dict):

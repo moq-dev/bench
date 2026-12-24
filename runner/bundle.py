@@ -12,6 +12,8 @@ from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from .matrix import POLICY, SEEDS, Cell, matrix
 
 TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl")
+# How often the host voided this capture before it was recorded undisturbed, and why.
+ATTEMPTS = "attempts.json"
 
 METRICS = {
     "startup": STARTUP,
@@ -86,7 +88,7 @@ def summarize(values):
 def fingerprint(path: Path) -> dict[str, str]:
     """Bind successful verification to the exact raw evidence that will ship."""
     result = {}
-    for name in (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4"):
+    for name in (*TRANSPORT, ATTEMPTS, "report.json", "timeline.jsonl", "comparison.mp4"):
         file = path / name
         if file.is_symlink() or not file.is_file() or (not file.stat().st_size and name != "timeline.jsonl"):
             raise ValueError(f"missing evidence: {file}")
@@ -95,12 +97,23 @@ def fingerprint(path: Path) -> dict[str, str]:
     return result
 
 
+def attempts(path: Path):
+    """Count a capture's recordings, once its record accounts for each void."""
+    record = json.loads((path / ATTEMPTS).read_text())
+    voids = record["voids"]
+    if record["attempts"] != len(voids) + 1 or any(
+        void["attempt"] != number or not void["reason"] or not void["samples"] for number, void in enumerate(voids, 1)
+    ):
+        raise ValueError(f"unexplained attempts: {path}")
+    return record["attempts"]
+
+
 def index(root: Path, completed: dict[tuple[Cell, int], dict]):
     """Only the runner adds a receipt after successful capture, verification and grading."""
     expected = {(cell, seed) for cell in matrix() for seed in SEEDS}
     if completed.keys() != expected:
         raise ValueError("incomplete or unexpected matrix")
-    cells = {}
+    cells, recordings = {}, {}
     for cell in matrix():
         runs = []
         for seed in SEEDS:
@@ -109,5 +122,7 @@ def index(root: Path, completed: dict[tuple[Cell, int], dict]):
                 raise ValueError(f"changed evidence: {path}")
             report = json.loads((path / "report.json").read_text())
             runs.append(metrics(report))
+        recordings[str(cell.path)] = [attempts(root / cell.path / str(seed)) for seed in SEEDS]
         cells[str(cell.path)] = {key: summarize([run[key] for run in runs]) for key in runs[0]}
-    return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY, cells=cells)
+    return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY,
+                attempts=recordings, cells=cells)

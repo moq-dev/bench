@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from . import host
+from .bundle import attempts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
@@ -306,10 +307,12 @@ class VoiceRunner(Isolated):
                 for name in bundle.REQUIRED:
                     (path / name).write_text("test-only")
                 (path / "report.json").write_text(json.dumps(good_report()))
+                (path / "attempts.json").write_text(json.dumps(dict(attempts=1, voids=[])))
                 completed[cell, seed] = bundle.fingerprint(path)
         with patch.object(bundle, "voice_matrix", return_value=cells):
             published = index(self.root, completed)
             self.assertEqual(published["cells"]["ws-opus/clean/sender"]["downlink.visqol_mos"]["median"], 4.6)
+            self.assertEqual(published["attempts"], {str(cell.path): [1, 1, 1] for cell in cells})
             partial = dict(completed)
             partial.popitem()
             with self.assertRaisesRegex(ValueError, "incomplete"):
@@ -427,6 +430,29 @@ class VoiceRunner(Isolated):
                 with self.assertRaisesRegex(host.ContendedHost, reason):
                     run.capture(VoiceAdapter("ws-opus", "websocket", "opus"), 750, Path(work), Path(work))
                 cleanup.assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "grade", fixture_grade)
+    @patch.object(run, "VOICE_SEEDS", (1,))
+    @patch.object(host, "BACKOFF_S", 0)
+    @patch.object(host, "saturated", lambda *_: False)
+    def test_contended_call_is_recorded_again(self):
+        starved = iter([True])
+
+        def sample(waits):
+            return {**idle_sample(waits), "max_wait": dict(wait_ms=(host.MAX_WAIT_MS + 1) * next(starved, False))}
+
+        with patch.object(run, "sample", sample):
+            run.run_voice(self.root / "output", adapter="ws-opus", profile="clean")
+        folder = self.root / "output" / VoiceCell("ws-opus", "clean").path / "1"
+        self.assertEqual(attempts(folder), 2)
+        void, = json.loads((folder / "attempts.json").read_text())["voids"]
+        self.assertIn("waited", void["reason"])
+        # The published samples are the second recording's own.
+        self.assertTrue(all(json.loads(line)["max_wait"]["wait_ms"] == 0 
+                            for line in (folder / "host.jsonl").read_text().splitlines()))
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)

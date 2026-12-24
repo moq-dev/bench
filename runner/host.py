@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import time
 from collections import deque
@@ -17,10 +18,22 @@ LOCK = Path("/tmp/moq-bench.lock")
 MAX_WAIT_MS = 20
 # Short enough that harmless waits do not add up to the limit.
 WINDOW_S = 0.1
+# A capture gets this many recordings. The first retry waits this long, and each later one twice as long.
+MAX_ATTEMPTS = 5
+BACKOFF_S = 10
+# Long enough to sit out another build on the host.
+MAX_WAIT_S = 30 * 60
+# Everything one run may lose to contention. With 8.3 h of A/V media, or about 30 h of Voice, and
+# grading, the worst case still fits the 5 days GitHub allows a self-hosted job.
+MAX_LOST_S = 24 * 3600
 
 
 class ContendedHost(ValueError):
     """Other work held the CPU, so the capture says nothing about its adapter."""
+
+    def __init__(self, reason, samples=()):
+        super().__init__(reason)
+        self.samples = list(samples)
 
 
 @contextmanager
@@ -124,9 +137,23 @@ class Waits:
         return worst
 
 
-def sample(waits: Waits):
+def host_cpu():
     """Use cumulative CPU seconds so the last short interval is measurable."""
     times = psutil.cpu_times()
+    # Guest time is already included in Linux user/nice time.
+    total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
+    return dict(cpu_s=total - times.idle, idle_s=times.idle)
+
+
+def saturated(before, after, min_idle_pct):
+    """Whether the host ran short of idle CPU between two readings."""
+    idle, busy = (after[key] - before[key] for key in ("idle_s", "cpu_s"))
+    return 100 * idle < min_idle_pct * (idle + busy)
+
+
+def sample(waits: Waits):
+    """Read the host and every process in the capture."""
+    cpu_times = host_cpu()
     processes = []
     for pid in [os.getpid(), *waits.live]:
         try:
@@ -137,40 +164,37 @@ def sample(waits: Waits):
                                       wait_s=waits.wait_ns.get(pid, 0) / 1e9, rss_bytes=proc.memory_info().rss))
         except psutil.NoSuchProcess:
             continue
-    # Guest time is already included in Linux user/nice time.
-    total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
-    return dict(time_ns=time.monotonic_ns(), cpu_s=total - times.idle, idle_s=times.idle,
+    return dict(time_ns=time.monotonic_ns(), **cpu_times,
                 used_bytes=psutil.virtual_memory().used, max_wait=waits.take(), processes=processes)
 
 
 def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=sample):
     """Log the capture's process tree once a second through exit. Void it if the host starved it."""
     waits = Waits(capture.pid, min_idle_pct)
-    previous = None
-    saturated = False
+    recent = deque(maxlen=3)
+    low = False
     with path.open("x") as log:
         while True:
             current = sample(waits)
             print(json.dumps(current), file=log, flush=True)
+            # An adapter that failed has failed, whatever else the host was doing.
+            if capture.returncode:
+                raise subprocess.CalledProcessError(capture.returncode, capture.args)
+            previous = recent[-1] if recent else None
+            recent.append(current)
             worst = current["max_wait"]
             if worst["wait_ms"] > MAX_WAIT_MS:
-                raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
+                raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core", [current])
             if previous:
                 elapsed = current["time_ns"] - previous["time_ns"]
                 if elapsed <= 0:
                     raise ValueError("host monitor clock regressed")
                 if elapsed >= 1e9:
-                    idle = current["idle_s"] - previous["idle_s"]
-                    busy = current["cpu_s"] - previous["cpu_s"]
-                    low = 100 * idle < min_idle_pct * (idle + busy)
-                    if low and saturated:
-                        raise ContendedHost("contended host: sustained CPU saturation")
-                    saturated = low
+                    was_low, low = low, saturated(previous, current, min_idle_pct)
+                    if low and was_low:
+                        raise ContendedHost("contended host: sustained CPU saturation", recent)
             if capture.returncode is not None:
-                if capture.returncode:
-                    raise subprocess.CalledProcessError(capture.returncode, capture.args)
                 return
-            previous = current
             for _ in range(round(1 / WINDOW_S)):
                 try:
                     capture.wait(timeout=WINDOW_S)
@@ -179,3 +203,54 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
                 waits.scan()
                 if capture.returncode is not None:
                     break
+
+
+class Recorder:
+    """Record a capture again when the host spoiled it. Nothing here sees media or a score."""
+
+    def __init__(self, min_idle_pct: float):
+        self.min_idle_pct, self.lost_s = min_idle_pct, 0
+
+    def record(self, folder: Path, source: Path, capture):
+        """Return the first uncontended recording's own folder, its result, and every attempt's record."""
+        def reference():
+            return {file: file.stat().st_ctime_ns for file in source.rglob("*")}
+
+        stamped = reference()
+        voids = []
+        while True:
+            work = folder / str(len(voids) + 1)
+            work.mkdir(parents=True)
+            started = time.monotonic()
+            try:
+                result = capture(work)
+            except ContendedHost as void:
+                voids.append(dict(attempt=len(voids) + 1, reason=str(void), after_s=time.monotonic() - started,
+                                  samples=void.samples))
+                print(f"void {work}: {void}", flush=True)
+                if len(voids) == MAX_ATTEMPTS:
+                    raise ContendedHost(f"contended host on all {MAX_ATTEMPTS} attempts", void.samples) from void
+            else:
+                if reference() != stamped:
+                    raise ValueError("adapter changed the stamped reference")
+                return work, result, dict(attempts=len(voids) + 1, voids=voids)
+            waited_s = sum(void.get("waited_s", 0) for void in voids)
+            limit_s = min(MAX_WAIT_S - waited_s, MAX_LOST_S - self.lost_s - voids[-1]["after_s"])
+            voids[-1]["waited_s"] = self.settle(BACKOFF_S * 2 ** (len(voids) - 1), limit_s)
+            self.lost_s += time.monotonic() - started
+            # By now the voided processes are gone, so nothing they did can reach the next attempt.
+            shutil.rmtree(work)
+            if reference() != stamped:
+                raise ValueError("adapter changed the stamped reference")
+
+    def settle(self, floor_s, limit_s):
+        """Wait out the backoff, and until the monitor's idle rule holds for two seconds."""
+        started, before, quiet = time.monotonic(), host_cpu(), 0
+        while (waited_s := time.monotonic() - started) < floor_s or quiet < 2:
+            if waited_s >= limit_s:
+                raise ContendedHost(f"contended host: no quiet spell within {limit_s:.0f} s")
+            time.sleep(1)
+            after = host_cpu()
+            quiet = 0 if saturated(before, after, self.min_idle_pct) else quiet + 1
+            before = after
+        return waited_s
