@@ -85,13 +85,12 @@ func (m *mixed) play(pcm media.PCM16Sample) error {
 	m.heard = heard
 	// The mixer plays in order and drops only its oldest frames, so its counters name this one.
 	index := heard - 1 + m.stats.InputFramesDropped.Load()
-	// A frame fed since the mixer picked this one can already have pushed out the next.
-	for _, index := range []uint64{index, index - 1} {
-		i := index - m.first
-		if i < uint64(len(m.pending)) && m.pending[i].sounds(pcm) {
+	// A burst fed since the mixer picked this one can already have pushed out later frames.
+	for i := min(int(index-m.first), len(m.pending)-1); i >= 0; i-- {
+		if m.pending[i].sounds(pcm) {
 			source := m.pending[i].source
 			m.pending = m.pending[i+1:]
-			m.first = index + 1
+			m.first += uint64(i) + 1
 			return m.hand(source, true, data)
 		}
 	}

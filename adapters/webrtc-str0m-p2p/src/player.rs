@@ -134,6 +134,7 @@ fn play(
 }
 
 /// Pictures must follow the audio NetEq really plays, through a stall it fills and catches up from.
+/// They must keep moving once no more audio comes, or the capture would never end.
 #[test]
 fn pictures_follow_the_audio() {
     extern "C" {
@@ -172,7 +173,7 @@ fn pictures_follow_the_audio() {
     let start = Instant::now();
     let pictures = thread::spawn(move || {
         thread::sleep(Duration::from_millis(100));
-        (1..11)
+        (1..14)
             .map(|burst| {
                 playing.wait(burst as f64 * 200., &clock);
                 clock.elapsed()
@@ -222,7 +223,7 @@ fn pictures_follow_the_audio() {
     for (burst, at) in shown
         .iter()
         .enumerate()
-        .filter(|(i, _)| !(3..6).contains(i))
+        .filter(|(i, _)| *i < 10 && !(3..6).contains(i))
     {
         let nearest = loud
             .iter()

@@ -38,7 +38,7 @@ enum Mode {
     Sender,
     Receiver,
 }
-/// The rows this program runs. They differ only in what plays the audio.
+/// The rows this program runs. They differ only in what plays the audio, and in pictures waiting for it.
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum Row {
     #[value(name = "webrtc-str0m-p2p")]

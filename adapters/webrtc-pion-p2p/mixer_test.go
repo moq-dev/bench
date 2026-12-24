@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	media "github.com/livekit/media-sdk"
 	"github.com/pion/rtp"
 )
 
@@ -98,4 +99,23 @@ func TestMixerPlayout(t *testing.T) {
 			t.Fatalf("picture at %v, audio at %v", got, last.at)
 		}
 	})
+}
+
+// The mixer picks frame 0, then a burst pushes out five more before its output is logged.
+func TestMixerNamesFrameAfterBurst(t *testing.T) {
+	var played time.Duration = -1
+	m := &mixed{hand: func(source time.Duration, _ bool, _ []byte) error {
+		played = source
+		return nil
+	}}
+	for i := range 11 {
+		pcm := make(media.PCM16Sample, samples)
+		pcm[0] = int16(i + 1)
+		m.pending = append(m.pending, mixedFrame{time.Duration(i) * audioPeriod, pcm})
+	}
+	m.stats.MixedFrames.Store(1)
+	m.stats.InputFramesDropped.Store(5)
+	if err := m.play(m.pending[0].pcm); err != nil || played != 0 || m.first != 1 {
+		t.Fatalf("named %v as source %v: %v", m.first, played, err)
+	}
 }
