@@ -23,8 +23,6 @@ PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 STARTUP_MS = 40_000
 # The other role must finish draining within the bind allowance too.
 DRAIN_MS = 20_000
-# Coarse, because host.monitor already voids a supervisor that waited for the CPU.
-STEP_LATE_MS = 1000
 
 
 def endpoint(address, ip):
@@ -101,7 +99,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
     if [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]] != schedule:
         raise ValueError("missing impairment steps")
-    if any(not 0 <= step["applied_ms"] - step["scheduled_ms"] < STEP_LATE_MS for step in report["steps"]):
+    if any(not 0 <= step["applied_ms"] - step["scheduled_ms"] < netns.STEP_LATE_MS for step in report["steps"]):
         raise ValueError("impairment step applied off schedule")
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]

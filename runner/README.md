@@ -183,6 +183,8 @@ a profile field it cannot apply.
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
+Both runners keep one `tc` open per link end, so no queue change waits for a new
+process to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
@@ -371,6 +373,10 @@ Chrome and LiveKit rows cancel its echo with libwebrtc's AEC3. MoQ JS cancels
 nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-baseline"`).
 A run that asks for `aec` on another row is refused, and a full run without `aec`
 on a listed row cannot publish.
+
+Each step records when it was due and when it applied, and the runner voids a cell with a step
+a second or more late, as on the A/V side. A blackout's end is due from its start, so this also
+bounds how long one lasts.
 
 Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 `monotonic_ms` read from the host's `CLOCK_MONOTONIC`, written once the event has
