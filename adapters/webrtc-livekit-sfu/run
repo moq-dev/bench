@@ -115,6 +115,12 @@ def main():
             with wave.open(args.output_audio, "wb") as audio:
                 audio.setparams((1, 2, 48000, 0, "NONE", ""))
                 audio.writeframes((scratch / "pcm").read_bytes())
+    # The runner limits how long one role may outlive the other, so exit together once the media is written.
+    written = Path(args.control_dir) / "written"
+    if args.output_video:
+        written.touch()
+    while not written.exists():
+        time.sleep(0.01)
 
 
 if __name__ == "__main__":
