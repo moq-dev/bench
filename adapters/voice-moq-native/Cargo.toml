@@ -7,12 +7,12 @@ publish = false
 # Every moq crate is pinned to the `moq` flake input, which also supplies moq-relay.
 # A test fails when the two locks name different revisions.
 [dependencies]
-kio = { git = "https://github.com/moq-dev/moq", rev = "93f53a4d3f1209f1238aeb2cc715028592ba9a55" }
-moq-audio = { git = "https://github.com/moq-dev/moq", rev = "93f53a4d3f1209f1238aeb2cc715028592ba9a55" }
-moq-mux = { git = "https://github.com/moq-dev/moq", rev = "93f53a4d3f1209f1238aeb2cc715028592ba9a55" }
-moq-net = { git = "https://github.com/moq-dev/moq", rev = "93f53a4d3f1209f1238aeb2cc715028592ba9a55" }
-moq-tokio = { git = "https://github.com/moq-dev/moq", rev = "93f53a4d3f1209f1238aeb2cc715028592ba9a55" }
-moq-watch = { git = "https://github.com/moq-dev/moq", rev = "93f53a4d3f1209f1238aeb2cc715028592ba9a55", default-features = false }
+kio = { git = "https://github.com/moq-dev/moq", rev = "813cb4ca85355acf32abde8b81502b746869fc1c" }
+moq-audio = { git = "https://github.com/moq-dev/moq", rev = "813cb4ca85355acf32abde8b81502b746869fc1c" }
+moq-mux = { git = "https://github.com/moq-dev/moq", rev = "813cb4ca85355acf32abde8b81502b746869fc1c" }
+moq-net = { git = "https://github.com/moq-dev/moq", rev = "813cb4ca85355acf32abde8b81502b746869fc1c" }
+moq-tokio = { git = "https://github.com/moq-dev/moq", rev = "813cb4ca85355acf32abde8b81502b746869fc1c" }
+moq-watch = { git = "https://github.com/moq-dev/moq", rev = "813cb4ca85355acf32abde8b81502b746869fc1c", default-features = false }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 bytes = "1"
