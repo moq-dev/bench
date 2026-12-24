@@ -43,6 +43,10 @@ run = "node --test adapters/chromium/media.test.mjs"
 tier = "pr"
 run = "node --test adapters/webrtc-mediasoup-sfu/stats.test.js"
 
+[tests.webrtc-chrome-p2p]
+tier = "pr"
+run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs"
+
 [tests.chromium-y4m]
 tier = "pr"
 run = "python3 -m unittest -v adapters.chromium.test_y4m"

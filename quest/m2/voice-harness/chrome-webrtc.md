@@ -53,7 +53,10 @@ Implementation steps:
 
 - linux - `runner/voice/` routes UDP verification through the orchestrator's two-netns media-only `veth` harness
 
+## Required
+
+- [Fix Voice AI grader fairness for Opus VOIP, WSOLA, AEC pre-speech echo, and 24 kHz downlink ViSQOL](/quest/m2/voice-grader/fair-voice-grader.md) - fixes #57 (Opus `voip` Clean speech coverage) and #58 (causal AEC pre-speech echo grading) so Chrome WebRTC rows can pass unmodified Clean and AEC gates
+
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
-- [Chrome WebRTC P2P adapter](/quest/m0/adapters-webrtc/chrome-p2p.md) - shared headless Chromium WebRTC capture and SDP candidate rewriting patterns
