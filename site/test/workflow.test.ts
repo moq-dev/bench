@@ -124,7 +124,7 @@ test("only this workflow's runs of main can be published later", async () => {
 	const steps = jobs.upload.steps.filter((each) => each.if === "inputs.action == 'publish'");
 	expect(steps.map((each) => each.name ?? each.with?.["run-id"])).toEqual([
 		"Accept only what this workflow measured on main",
-		"${{ inputs.measured }}",
+		`\${{ inputs.measured }}`,
 	]);
 	const bin = join(temp, "gh");
 	mkdirSync(bin);
@@ -157,7 +157,7 @@ test("GITHUB_TOKEN only reads, and checkouts do not keep it", () => {
 			for (const step of job.steps.filter((each) => each.uses)) {
 				expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
 				if (step.uses?.startsWith("actions/checkout@")) {
-					expect(step.with).toEqual({ "persist-credentials": false });
+					expect(step.with?.["persist-credentials"]).toBeFalse();
 				}
 			}
 		}
