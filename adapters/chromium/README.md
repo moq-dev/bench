@@ -32,7 +32,7 @@ control origin. The workers resolve the following endpoints relative to
    number from `origin.json` and the receiver's own offset. Save its `timestamps` as
    [timestamps.json](../../grader/README.md#timestamp-contract). Each video
    entry has the frame's native size and presentation time. Audio starts at the
-   first post-origin block and has a new entry after each lost one.
+   origin or its first later sample and has a new entry after each lost block.
    Report its `presentation` delays in `adapter.json`.
 
 Both tracks carry Chromium's own schedule for reaching a user, because the

@@ -6,22 +6,25 @@ test('empty playout has no timestamp', () => {
 	assert.deepEqual(recording([], 1), { pcm: new Int16Array(), audio: [] });
 });
 
+const near = (actual, expected) => {
+	assert.deepEqual(actual.map(({ sample }) => sample), expected.map(([sample]) => sample));
+	for (const [i, { capture_ms }] of actual.entries())
+		assert.ok(Math.abs(capture_ms - expected[i][1]) < 1e-6, capture_ms + ' is not ' + expected[i][1]);
+};
+
 test('keep silence and repeats, trim pre-roll and preserve gaps without callback jitter', () => {
 	const block = (time, timestamp, value) => ({ time, timestamp, pcm: new Int16Array(480).fill(value) });
 	const { pcm, audio } = recording(
 		[
 			block(90, 0, 1),
 			block(100, 10000, 0),
-			block(110.2, 20100, -5),
-			block(119.9, 29900, -5),
-			block(139.9, 49900, 11),
+			block(110.1, 20100, -5),
+			block(120.2, 29900, -5),
+			block(140, 50000, 11),
 		],
 		100,
 	);
-	assert.deepEqual(audio, [
-		{ sample: 0, capture_ms: 99.9 },
-		{ sample: 1440, capture_ms: 139.9 },
-	]);
+	near(audio, [[0, 100], [1440, 140.1]]);
 	assert.deepEqual(
 		[...pcm],
 		[0, -5, -5, 11].flatMap((x) => Array(480).fill(x)),
@@ -59,12 +62,6 @@ const attached = {
 	'a clean start': playing({ queued: 0, read: (due) => due }),
 };
 
-const near = (actual, expected) => {
-	assert.deepEqual(actual.map(({ sample }) => sample), expected.map(([sample]) => sample));
-	for (const [i, { capture_ms }] of actual.entries())
-		assert.ok(Math.abs(capture_ms - expected[i][1]) < 1e-6, capture_ms + ' is not ' + expected[i][1]);
-};
-
 for (const [name, blocks] of Object.entries(attached)) {
 	test(`${name} keeps the steady clock`, () => near(recording(blocks, 0).audio, [[0, 1000]]));
 
@@ -76,6 +73,16 @@ for (const [name, blocks] of Object.entries(attached)) {
 		}
 	});
 }
+
+test('a stall across the origin cannot place silence before it', () => {
+	const blocks = attached['a clean start'].map((b, i) => (i >= 20 && i < 25 ? { ...b, time: 1251 } : b));
+	const { audio, pcm } = recording(blocks, 1242);
+	// Sample 96 of block 24 plays exactly at the origin.
+	near(audio, [[0, 1242]]);
+	assert.equal(pcm.length, 276 * 480 - 96);
+	assert.deepEqual([pcm[383], pcm[384]], [24, 25]);
+	assert.deepEqual(recording(blocks, 1e6), { audio: [], pcm: new Int16Array() });
+});
 
 test('a late callback is not a gap', () => {
 	const blocks = attached['a clean start'].map((b, i) =>
