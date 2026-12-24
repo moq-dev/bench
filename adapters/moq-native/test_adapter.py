@@ -1,6 +1,7 @@
 """Exercise both rows through the runner boundary offline, with a short stream."""
 
 import json
+import math
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
+from runner import host
 from runner.matrix import POLICY, Cell
 from runner.transport import capture
 
@@ -70,6 +72,7 @@ class Live(unittest.TestCase):
     def setUpClass(cls):
         # Nothing here is graded, so it needs no lock, idle host or warmup.
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
+        cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         raw = cls.root / "raw.y4m"
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
