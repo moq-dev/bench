@@ -37,10 +37,13 @@ jobs:
       - name: Name the run after its start and commit
         id: name
         run: echo "run_id=$(date -u +%Y-%m-%dT%H%MZ)-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install the packages two adapters need
+      # A capture has no route for downloads and no time to compile.
+      - name: Build and install what four adapters need
         run: |
           nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
           nix develop --command bun install --cwd adapters/webrtc-livekit-sfu --frozen-lockfile
+          nix develop --command go build -C adapters/webrtc-pion-p2p -o /dev/null .
+          nix develop --command cargo build --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml
       - name: Check that this host can shape traffic
         run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
       # The bundle waits in the runner's home for the next job. Actions artifacts of a public

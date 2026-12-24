@@ -103,7 +103,7 @@ test("gaps say what they are, everywhere", () => {
 test("no page shows a blank, a NaN or an undefined value", () => {
 	for (const [path, source] of html) {
 		// Only the glossary has a column that may be empty.
-		const bad = [...texts(source, "td:not(.track)"), ...texts(source, ".v b")].filter(
+		const bad = [...texts(source, "td:not(.track)"), ...texts(source, "th"), ...texts(source, ".v b")].filter(
 			(text) => /NaN|undefined|null|Infinity/.test(text) || (!text && path !== "/data/"),
 		);
 		expect([path, bad]).toEqual([path, []]);

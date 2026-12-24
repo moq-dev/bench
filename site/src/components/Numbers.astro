@@ -17,13 +17,14 @@ const groups = rows(run)
 	.map((group) => ({ ...group, adapters: group.adapters.filter((adapter) => run.cells[path(adapter.id)]) }))
 	.filter((group) => group.adapters.length);
 
-/** Both modes share a scale, so the two halves of the page compare too. */
-function domain(key: string): [number, number] {
+/** Both modes share a scale, so the two halves of the page compare too. Without a value there is none. */
+function domain(key: string): [number, number] | null {
 	const metric = run.metrics[key];
 	const seen = Object.keys(run.adapters)
 		.flatMap((adapter) => (Object.keys(MODES) as Mode[]).map((side) => run.cells[path(adapter, side)]))
 		.flatMap((cell) => (cell?.status === "ok" ? Object.values(cell.seeds).map((seed) => seed.metrics[key]) : []))
 		.filter((value) => value !== null);
+	if (!seen.length) return null;
 	if (metric.better === "zero") {
 		const reach = Math.max(1, ...seen.map(Math.abs));
 		return [-reach, reach];
@@ -45,7 +46,7 @@ function domain(key: string): [number, number] {
 						{table.keys.map((key, i) => (
 							<th scope="col" title={run.metrics[key].about}>
 								{run.metrics[key].label}
-								<small aria-hidden="true"><span>{format(domains[i][0], run.metrics[key])}</span><span>{format(domains[i][1], run.metrics[key])}</span></small>
+								{domains[i] && <small aria-hidden="true">{domains[i].map((end) => <span>{format(end, run.metrics[key])}</span>)}</small>}
 							</th>
 						))}
 					</tr>
@@ -62,7 +63,7 @@ function domain(key: string): [number, number] {
 									{cell.status === "ok" ? (
 										table.keys.map((key, i) => {
 											const found = readout(run, cell, key);
-											const [low, high] = domains[i];
+											const [low, high] = domains[i] ?? [0, 1];
 											return (
 												<td>
 													<b>{found.text}</b>

@@ -1,7 +1,7 @@
 // Draws one small chart per transport, all on the same scale and in the same color.
 
 import type { Metric, Mode } from "@/lib/data";
-import { absent, format, GAPS } from "@/lib/readout";
+import { absent, between, format, GAPS } from "@/lib/readout";
 import { type History, lanes, type Mark, type Point, segments, strokes } from "@/lib/trend";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -36,7 +36,7 @@ function say(key: string, mark: Mark | undefined): string {
 	const metric = config.metrics[key];
 	if (mark === undefined) return "not measured";
 	if (!mark) return absent(key);
-	return `${format(mark[0], metric)} (${format(mark[1], metric, false)} to ${format(mark[2], metric)})`;
+	return `${format(mark[0], metric)} (${between(mark[1], mark[2], metric)})`;
 }
 
 const date = (at: string) =>
@@ -46,7 +46,7 @@ const date = (at: string) =>
 function domain(all: Point[][], key: string): [number, number] {
 	const metric = config.metrics[key];
 	const seen = all.flat().flatMap((point) => point.values[key]?.slice(1) ?? []) as number[];
-	if (!seen.length) return [0, 1];
+	if (!seen.length) return metric.scale ?? [0, 1];
 	if (metric.better === "zero") {
 		const reach = Math.max(1, ...seen.map(Math.abs));
 		return [-reach, reach];

@@ -1,6 +1,6 @@
 // Draws a seed's timeline: what the link could carry, and what reached the viewer.
 
-import { holds, parse, type Row, seconds, sizes } from "@/lib/timeline";
+import { finish, holds, parse, type Row, seconds, sizes } from "@/lib/timeline";
 
 interface Config {
 	warmup: number;
@@ -36,7 +36,7 @@ const clock = (at: number) => `${at < 0 ? "\u2212" : ""}${Math.abs(at).toFixed(2
 function draw(chart: HTMLElement, rows: Row[], config: Config) {
 	const { warmup, duration, steps } = config;
 	const width = Math.max(300, chart.clientWidth);
-	const [start, end] = [-warmup, Math.max(duration, rows.at(-1)?.at ?? 0)];
+	const [start, end] = [-warmup, finish(rows, duration)];
 	const x = (at: number) => LEFT + ((at - start) / (end - start)) * (width - LEFT - RIGHT);
 	const fresh = rows.filter((row) => row.fresh);
 	const still = holds(rows, start, end);
@@ -181,7 +181,7 @@ function table(rows: Row[], config: Config): HTMLTableElement {
 	};
 	add(["Second", "New frames", "Video delay", "Audio delay", "Lip sync", "Frozen", "Size"], "th", made.createTHead());
 	const body = made.createTBody();
-	for (const found of seconds(rows, -config.warmup, config.duration)) {
+	for (const found of seconds(rows, -config.warmup, finish(rows, config.duration))) {
 		add(
 			[
 				`${`${found.at}`.replace("-", "\u2212")}${found.at < 0 ? " (warmup)" : ""}`,
@@ -280,7 +280,9 @@ export function timeline(root: HTMLElement) {
 			}
 			const loaded = await found;
 			if (wanted !== seed) return;
-			rows = loaded;
+			// The player keeps repeating the last picture after scoring ends.
+			const end = finish(loaded, config.duration);
+			rows = loaded.filter((row) => row.at <= end);
 			index = nearest(0);
 			status.hidden = rows.length > 0;
 			status.textContent = rows.length ? "" : "No frame reached the viewer.";

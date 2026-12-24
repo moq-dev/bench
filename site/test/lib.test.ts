@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Metric } from "@/lib/data";
 import { contrast, DARK, ink, LIGHT, scale } from "@/lib/heat";
-import { format, readout } from "@/lib/readout";
-import { holds, parse, seconds, sizes } from "@/lib/timeline";
+import { between, format, readout } from "@/lib/readout";
+import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
 import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
 import { rows, TABLES, VIEWS } from "@/lib/views";
 import { run, runs } from "./fixture";
@@ -17,6 +17,8 @@ test("formats without hiding a shortfall or a trace", () => {
 	expect(format(1234, { unit: "ms", better: "lower" })).toBe("1.23\u00a0s");
 	expect(format(-12.4, { unit: "ms", better: "zero" })).toBe("\u221212\u00a0ms");
 	expect(format(12.4, { unit: "ms", better: "zero" })).toBe("+12\u00a0ms");
+	expect(between(850, 1230, { unit: "ms", better: "lower" })).toBe("850\u00a0ms to 1.23\u00a0s");
+	expect(between(1050, 1230, { unit: "ms", better: "lower" })).toBe("1.05 to 1.23\u00a0s");
 	expect(format(2, { unit: "", better: "lower" })).toBe("2");
 });
 
@@ -140,6 +142,16 @@ test("the timeline counts frozen time as the grader does", () => {
 	expect(still.reduce((sum, { from, to }) => sum + to - from, 0)).toBeCloseTo(0.4332, 3);
 	expect(sizes(found, 0.6).map(({ size }) => size)).toEqual(["1280\u00d7720", "640\u00d7360"]);
 	expect(seconds(found, 0, 1)[0]).toMatchObject({ frames: 3, video: 100, audio: 120 });
+});
+
+test("a missing end counts as frozen, however late the last picture came", () => {
+	// Three seconds, whose last picture was sent at 1.5 s and shown 2 s late. A repeat follows.
+	const found = parse([row(3500, { latency_ms: 2000 }), row(4600, { fresh: false })].join("\n"), 0);
+	const end = finish(found, 3);
+	expect(end).toBe(5);
+	expect(holds(found, 3.5, end).at(-1)?.to).toBe(5);
+	expect(seconds(found, 0, end).map(({ frozen }) => Number(frozen.toFixed(2)))).toEqual([1, 1, 1, 0.97, 1]);
+	expect(finish([], 3)).toBe(3);
 });
 
 test("the timeline refuses rows it does not know", () => {

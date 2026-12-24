@@ -21,6 +21,11 @@ export interface Span {
 
 const maybe = (value: unknown) => value === null || typeof value === "number";
 
+/** Where scoring ends: after the last new picture's delay, so a missing tail counts as frozen. */
+export function finish(rows: Row[], duration: number): number {
+	return duration + (rows.findLast((row) => row.fresh)?.video ?? 0) / 1000;
+}
+
 /** Parse the file, refusing rows that do not have the fields this chart draws. */
 export function parse(text: string, warmup: number): Row[] {
 	return text

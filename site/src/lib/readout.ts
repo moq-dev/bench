@@ -46,6 +46,12 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	return `${sign}${text}${unit && suffix ? gap + suffix : ""}`;
 }
 
+/** Format two ends of a range, naming the unit once unless one end is in ms and the other in s. */
+export function between(low: number, high: number, metric: Pick<Metric, "unit" | "better" | "scale">): string {
+	const mixed = metric.unit === "ms" && Math.abs(low) >= 1000 !== Math.abs(high) >= 1000;
+	return `${format(low, metric, mixed)} to ${format(high, metric)}`;
+}
+
 /** What an unmeasured value means for this metric. */
 export function absent(key: string): string {
 	return key === "startup.time_to_720p_ms" ? "never" : "none";
@@ -56,8 +62,7 @@ function value(run: Run, cell: Extract<Cell, { status: "ok" }>, key: string): Va
 	const spread = cell.summary[key];
 	const seeds = Object.values(cell.seeds).map((seed) => seed.metrics[key]);
 	const lost = seeds.filter((seed) => seed === null).length;
-	const low = spread && format(spread.min, metric, false);
-	const high = spread && format(spread.max, metric);
+	const same = spread && format(spread.min, metric) === format(spread.max, metric);
 	return {
 		key,
 		label: metric.label,
@@ -67,7 +72,7 @@ function value(run: Run, cell: Extract<Cell, { status: "ok" }>, key: string): Va
 			: lost === seeds.length
 				? absent(key)
 				: `${lost} of ${seeds.length} ${absent(key)}`,
-		range: !spread ? "" : low === format(spread.max, metric, false) ? `all ${seeds.length} seeds` : `${low} to ${high}`,
+		range: !spread ? "" : same ? `all ${seeds.length} seeds` : between(spread.min, spread.max, metric),
 		iqr: spread ? format(spread.iqr, { ...metric, better: "lower" }) : "",
 		seeds: seeds.map((seed) => (seed === null ? absent(key) : format(seed, metric))),
 		spread,

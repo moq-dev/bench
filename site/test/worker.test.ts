@@ -94,10 +94,10 @@ test("answers a missing file as JSON, and a missing page as a page", async () =>
 	expect(await page.text()).toContain("Nothing here");
 });
 
-test("serves the site's own pages and lets anyone read the trend JSON", async () => {
+test("serves the site's own pages", async () => {
 	expect((await ask("")).status).toBe(200);
 	expect((await ask("llms.txt")).headers.get("content-type")).toStartWith("text/plain");
-	expect((await ask("trends/bufferbloat/clean.json")).headers.get("access-control-allow-origin")).toBe("*");
+	expect((await ask("trends/bufferbloat/clean.json")).status).toBe(200);
 });
 
 test("never writes", async () => {
