@@ -6,7 +6,7 @@ const name = Publish.Net.Path.from("bench.hang");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Epoch 1's deepest queue holds 2 s, but a rate step can stretch it. The LiveKit row waits as long.
 const TAIL_MS = 6000;
-// The halving ladder of the SFU rows, as shares of the pixels.
+// The halving ladder of the SFU rows, as shares of the pixels. Without a relay, only its top encodes.
 const LADDER = { low: 0.0625, mid: 0.25, high: 1 };
 
 // A signal swallows what its subscribers throw. Reject outside it so the driver sees a page error.
@@ -54,7 +54,7 @@ window.connect = async ({ endpoint, pin }) => {
 };
 const session = () => ({ transport: connection.transport.peek(), sessions });
 
-window.publish = async () => {
+window.publish = async (ladder) => {
 	const encoder = observe(VideoEncoder, "encode");
 	const input = await media.source();
 	const [picture] = input.stream.getVideoTracks();
@@ -69,7 +69,7 @@ window.publish = async () => {
 		sample: connection.sample,
 	});
 	const options = { broadcast, bandwidth: connection.allocator };
-	const layers = Object.entries(LADDER).map(
+	const layers = Object.entries(ladder ? LADDER : { high: LADDER.high }).map(
 		([rung, maxScale]) =>
 			new Publish.Video.Encoder(`video/${rung}`, {
 				...options,

@@ -28,7 +28,7 @@ LADDER = ("--rendition", "low=0.0625", "--rendition", "mid=0.25")
 # Outlasts the deepest profile queue. The player leaving ends it early.
 LINGER = "15s"
 LOG = ("info,moq_net::lite::publisher=debug,moq_net::lite::subscriber=debug,"
-       "moq_tokio::failover=debug,moq_tokio::quic::backend=debug")
+       "moq::inbound=trace,moq_tokio::failover=debug,moq_tokio::quic::backend=debug")
 
 
 def publish(path, value):
@@ -154,6 +154,14 @@ def reports(process):
     return [json.loads(line) for line in process.output.read_text().splitlines()]
 
 
+def estimates(log):
+    """List the send estimates a listening publisher's encoders followed. Its report omits them."""
+    rates = [int(rate) for rate in re.findall(r"inbound send estimate .*rate=Some\(Rate\((\d+)", log)]
+    if not rates:
+        raise ValueError("the listener reported no send estimate")
+    return rates
+
+
 def ladder(final, catalog):
     """Join the live catalog with what the publisher sent of each video rendition."""
     video = sorted(catalog["video"]["renditions"].items(), key=lambda item: item[1]["codedWidth"])
@@ -165,13 +173,13 @@ def ladder(final, catalog):
     )
 
 
-def send(args, stack, work, connection):
+def send(args, stack, work, connection, *settings):
     """Start the publisher, which holds frame 0 until the player subscribes."""
     if "--listen" not in connection:
         # Its media report is read here rather than across the impaired link.
         connection = (*connection, *listening("127.0.0.1"))
     return moq(stack, "publisher", work, connection, "import", "--linger", LINGER, "--report",
-               "raw", "--software", "--demand", *(LADDER if args.relay else ()),
+               "raw", "--software", "--demand", *(LADDER if args.relay else ()), *settings,
                "--video-file", args.input_video, "--audio-file", args.input_audio)
 
 
@@ -193,7 +201,7 @@ def sent(args, publisher, reader):
     """Describe the finished publish from its own log and report."""
     reader.wait()
     # The runner bounds one role outliving the other, but not both waiting on a broadcast that is gone.
-    while not (args.control_dir / "received.json").exists():
+    while not (args.control_dir / "received").exists():
         if publisher.child.poll() is not None:
             raise RuntimeError("the publisher ended before the player had everything")
         time.sleep(0.005)
@@ -219,10 +227,13 @@ def play(args, stack, work, connection):
                "--output-audio", work / "stereo.wav", "--metrics", work / "metrics.ndjson")
 
 
-def received(args, player, work, clocks):
-    """Turn the player's files and metrics into the grader's capture contract."""
+def received(args, player, work, clocks, restamped=False):
+    """Turn the player's files and metrics into the grader's capture contract.
+
+    A browser publisher restamps each picture as it captures it, so only a file's stamps sit on its frame grid.
+    """
     player.wait()
-    publish(args.control_dir / "received.json", {})
+    publish(args.control_dir / "received", {})
     clocks = [*clocks, now()]
     *shown, played = map(json.loads, (work / "metrics.ndjson").read_text().splitlines())
     origin = await_file(args.control_dir / "origin.json")["origin_ms"]
@@ -233,7 +244,8 @@ def received(args, player, work, clocks):
     grid = 1000 / FPS
     ages = monotonic([(played["clock"] + frame["pts"]) / 1000 for frame in shown], clocks) - origin
     drift = np.abs((ages + grid / 2) % grid - grid / 2)
-    if not len(ages) or ages[0] < -STEP * 1000 / RATE or np.max(drift) > STEP * 1000 / RATE:
+    slack = STEP * 1000 / RATE
+    if not len(ages) or ages[0] < -slack or (not restamped and np.max(drift) > slack):
         raise ValueError("media timestamps disagree with origin.json")
 
     with wave.open(str(work / "stereo.wav"), "rb") as file:
@@ -335,7 +347,7 @@ def run(args, stack, work):
     else:
         manifest.update(received(args, endpoint, work, clocks))
     if relay:
-        await_file(control / "received.json")
+        await_file(control / "received")
         if direction == "down":
             manifest["encoded_bytes"] = {direction: relay_bytes(metrics)}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
