@@ -9,10 +9,12 @@ from adapters.voice_live import Live
 from grader.audio import read_wav
 from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.score import _clock
+from runner.test_voice import judged
 from runner.voice.matrix import AEC, AEC_KEYS, POLICY
 
 
 class LiveKit(Live):
+    @judged
     def test_clean_cold_and_rebind(self):
         cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
         for way in ("uplink", "downlink"):
@@ -29,6 +31,7 @@ class LiveKit(Live):
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
 
+    @judged
     def test_aec(self):
         # The sound card runs in real time, so nothing else shares this run.
         folder = self.run_cells("webrtc-livekit-sfu", "aec")["aec"]

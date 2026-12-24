@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from .test_voice import FIXTURE, Isolated, fixture_grade, good_report, stamp_reply
+from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, good_report, stamp_reply
 from .voice import run
 from .voice.matrix import VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
 from .voice.contract import VoiceAdapter
@@ -35,6 +35,7 @@ class VoiceNetem(Isolated):
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "grade", fixture_grade)
     @patch.object(run, "VOICE_SEEDS", (1,))
+    @blame_host()
     def test_live_rebind(self):
         for name in ("moq-native-direct", "ws-opus"):
             output = self.root / name
@@ -62,7 +63,7 @@ class VoiceNetem(Isolated):
         for name, profile, key in (("moq-native-direct", "blackout-1500-early", "up_bytes"),
                                    ("ws-opus", "blackout-1500-early-tuned", "up_bytes"),
                                    ("ws-opus", "tts-blackout-2000", "down_bytes")):
-            with self.subTest(name=name, profile=profile):
+            with self.subTest(name=name, profile=profile), blame_host():
                 output = self.root / f"{name}-{profile}"
                 cell = VoiceCell(name, profile)
 
@@ -91,6 +92,7 @@ class VoiceNetem(Isolated):
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "executable", lambda name: FIXTURE)
+    @blame_host()
     def test_steps_do_not_wait_for_a_new_process(self):
         # On a busy host a new process waits for a CPU before it does anything.
         slow, work = self.root / "bin", self.root / "work"
@@ -121,7 +123,7 @@ class VoiceNetem(Isolated):
                                      ("moq-native-direct", {"FIXTURE_TTS_SPEED": "1000"}, "outran the shared schedule"),
                                      ("ws-opus", {"FIXTURE_TTS_SPEED": "1"}, "fell behind the shared schedule")):
             cell = VoiceCell(name, "tts-blackout-2000")
-            with (self.subTest(change), patch.object(run, "voice_matrix", return_value=[cell]), patch.dict(os.environ, change),
+            with (self.subTest(change), blame_host(), patch.object(run, "voice_matrix", return_value=[cell]), patch.dict(os.environ, change),
                   self.assertRaisesRegex(ValueError, reason)):
                 run.run_voice(self.root / "output", adapter=name, profile=cell.profile)
             self.assertEqual(list(self.root.iterdir()), [])

@@ -4,10 +4,12 @@ import subprocess
 import unittest
 
 from adapters.voice_live import Live
+from runner.test_voice import judged
 from runner.voice.matrix import POLICY
 
 
 class Pion(Live):
+    @judged
     def test_clean_cold_and_rebind(self):
         cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
         for way in ("uplink", "downlink"):
@@ -21,6 +23,7 @@ class Pion(Live):
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["ice_restarts"], 1)
 
+    @judged
     def test_aec_is_rejected(self):
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_cells("webrtc-pion-p2p", "aec")
