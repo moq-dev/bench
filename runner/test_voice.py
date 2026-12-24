@@ -355,7 +355,7 @@ class VoiceRunner(Isolated):
         path = self.root / "good" / VoiceCell("moq-js-direct", "clean").path / "1/adapter.json"
         data = json.loads(path.read_text())
         row = VoiceAdapter("moq-js-direct", *matrix.VOICE_ADAPTERS["moq-js-direct"])
-        for playout, reason in (({"speaker_withdrawn_ms": 0}, None), ({"speaker_withdrawn_ms": 51}, "contended host"),
+        for playout, reason in (({"speaker_withdrawn_ms": 0}, None), ({"speaker_withdrawn_ms": 51}, "fell 51 ms behind"),
                                 ({}, "speaker clock"), ({"speaker_withdrawn_ms": -1}, "speaker clock")):
             path.write_text(json.dumps({**data, "playout": playout}))
             with self.subTest(playout), self.assertRaisesRegex(ValueError, reason) if reason else nullcontext():

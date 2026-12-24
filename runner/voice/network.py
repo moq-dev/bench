@@ -305,11 +305,12 @@ def run(executable, adapter, latency, source, work):
                                 else:
                                     transition["delivered"] = delivered()
                                     transition.update(offered(*qdisc(*change, before=OFFERED)[:2]))
+                                transition["timestamp_ms"] = wire()["timestamp_ms"]
                                 if step.get("rebind"):
                                     rotate()
+                                    transition["rebound_ms"] = wire()["timestamp_ms"]
                                     rebind_mode = "veth-address-rotation"
                                     rebinds += 1
-                                transition["timestamp_ms"] = wire()["timestamp_ms"]
                                 phase_evidence.append(transition)
                                 last_phase_bytes = count
                                 phase += 1
@@ -355,7 +356,7 @@ def run(executable, adapter, latency, source, work):
         }
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
-        report["rebind_ms"] = rebind["timestamp_ms"] - anchor * 1000
+        report["rebind_ms"] = rebind["rebound_ms"] - anchor * 1000
     (work / "backend.json").write_text(json.dumps(report))
 
 

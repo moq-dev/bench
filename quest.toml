@@ -2,7 +2,7 @@
 # Only quest-check reads quest/, so the other tests exclude it and a plan edit keeps their passes.
 
 [repo]
-shell = ["grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/voice-moq-js/caller.mjs"]
+shell = ["adapters/webrtc-livekit-sfu/server.nix", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/voice-moq-js/caller.mjs"]
 
 [tests.quest-check]
 tier = "pr"
@@ -27,6 +27,11 @@ run = "python3 -m unittest -v runner.test_simulcast"
 tier = "pr"
 exclude = ["quest/"]
 run = "python3 -m unittest -v grader.test_voice"
+
+[tests.livekit-stats]
+tier = "pr"
+exclude = ["quest/"]
+run = "node --test adapters/webrtc-livekit-sfu/stats.test.js"
 
 [tests.webrtc-pion-p2p]
 tier = "pr"
@@ -77,6 +82,38 @@ run = "python3 -m unittest -v runner.test_voice"
 tier = "pr"
 exclude = ["quest/"]
 run = "python3 -m unittest -v runner.test_voice_netem"
+
+[tests.shipping-chromium]
+tier = "pr"
+exclude = ["quest/"]
+run = "python3 -m unittest -v adapters.test_shipping_chromium"
+
+[tests.voice-session]
+tier = "pr"
+exclude = ["quest/"]
+run = "python3 -m unittest -v adapters.test_voice_session"
+
+[tests.voice-webrtc-pion]
+tier = "pr"
+exclude = ["quest/"]
+run = "go test -C adapters/voice-webrtc-pion ./..."
+
+[tests.voice-webrtc-pion-live]
+tier = "gate"
+exclude = ["quest/"]
+run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
+
+[tests.voice-webrtc-livekit]
+tier = "pr"
+exclude = ["quest/"]
+run = "node --test adapters/voice-webrtc-livekit/stats.test.mjs"
+
+# Chromium plays audio in real time here too, like voice-moq-js below.
+[tests.voice-webrtc-livekit-live]
+tier = "gate"
+phase = "fast"
+exclude = ["quest/"]
+run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"

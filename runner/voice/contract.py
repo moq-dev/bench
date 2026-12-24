@@ -102,7 +102,7 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
             raise ValueError("a browser player must report its speaker clock")
         # Chromium played silence for what its late audio thread rendered, which the capture holds as speech.
         if withdrawn:
-            raise ValueError(f"contended host: the caller's audio thread fell {withdrawn:.0f} ms behind its speaker")
+            raise ValueError(f"the caller's audio thread fell {withdrawn:.0f} ms behind its speaker")
     if "aec_mode" not in data or not isinstance(data["aec_mode"], str) or not data["aec_mode"]:
         raise ValueError("runtime AEC mode is required")
     versions = data.get("versions")

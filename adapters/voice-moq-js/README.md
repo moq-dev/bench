@@ -35,7 +35,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Speaker clock.** `speaker.mjs` dates the recording from `getOutputTimestamp()`. If Chromium's
   audio thread stalls, the clock reads late until it catches up. Those jumps are withdrawn, and
   `playout.speaker_withdrawn_ms` adds them up. The speaker was silent for that long, but the recording
-  isn't, so the runner voids the capture as host contention if it is above zero.
+  isn't, so the runner voids the capture if it is above zero.
 - **Turns.** The agent replies when the caller's track finishes. While a call is
   down the microphone stays open, so the end of the turn waits for the reconnect.
 - **Cold connect.** The caller speaks as it dials. `@moq/publish` keeps
