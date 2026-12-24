@@ -9,14 +9,14 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from .audio import read_wav, write_wav
-from .stamp import VOICE_ASSETS, fetch, stamp_voice, validate_voice_manifest
-from .voice import calibrate, model
+from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
+from .stamp import VOICE_ASSETS, fetch, pilot, stamp_voice, validate_voice_manifest
+from .voice import align, calibrate, model
 from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _barge_in_metrics, _double_talk_text, _entity_accuracy, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _barge_in_metrics, _cancel_matches, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
 
 def fixture(length=96_000):
@@ -169,8 +169,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (5, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (6, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -183,7 +183,7 @@ class VoiceGolden(unittest.TestCase):
         provenance = dict(text_normalizer_version=1, asr_model_sha256=ASR_MODEL_SHA256)
         with self.assertRaisesRegex(ValueError, "text_normalizer_version"):
             validate(dict(report, schema_version=4, uplink=dict(section, **provenance)))
-        for version in (4, 5):
+        for version in (4, 5, 6):
             validate(dict(report, schema_version=version, **provenance))
         for version in (0, -1, True, 2, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
@@ -369,6 +369,144 @@ class VoiceGolden(unittest.TestCase):
                 score_uplink(reference, reference, {"transcript": "hello"}, timestamps=path, hypothesis="hello")
 
 
+def spoken(seconds=3):
+    """Synthesize speech: voicing over a low hum, fricatives and true pauses, then stamp it."""
+    rng = np.random.default_rng(11)
+    count = seconds * 48_000
+    time = np.arange(count) / 48_000
+    pitch = 125 + 20 * np.sin(2 * np.pi * 0.7 * time)
+    phase = 2 * np.pi * np.cumsum(pitch) / 48_000
+    voiced = sum(np.cos(k * phase + k * k) * (1 / k + np.exp(-((k * 125 - 600) / 250) ** 2) + np.exp(-((k * 125 - 1800) / 400) ** 2))
+                 for k in range(1, 40))
+    # Real microphones carry room rumble, whose phase Opus `voip` mode changes.
+    hiss = np.convolve(rng.normal(0, 1, count), [1, -2, 1], "same") + 8 * np.sin(2 * np.pi * 70 * time)
+    # Each second holds 640 ms of voicing, 200 ms of a fricative and a 160 ms pause.
+    place = np.arange(count) % 48_000
+    edges = np.convolve(place < 640 * 48, np.hanning(960) / np.hanning(960).sum(), "same")
+    fricative = (place >= 640 * 48) & (place < 840 * 48)
+    speech = np.rint(2000 * voiced * edges * (place < 840 * 48) + 250 * hiss * fricative).astype(np.int16)
+    speech[place >= 840 * 48] = 0
+    return speech, np.clip(speech + pilot(count), -32768, 32767).astype(np.int16)
+
+
+class VoiceTracking(unittest.TestCase):
+    """Check that only speech that arrived earns coverage."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.speech, cls.stamped = spoken()
+        cls.steps = _active_steps(_activity(cls.stamped, {}))
+
+    def coverage(self, capture, locate=None):
+        clock = np.arange(len(capture)) / 48
+        matches = locate(self.stamped, capture, clock) if locate else align.locate(self.stamped, self.speech, capture, clock)
+        heard = np.zeros(len(self.steps), dtype=bool)
+        heard[[sample // STEP for sample in matches]] = True
+        return 100 * heard[self.steps].mean(), matches
+
+    def test_voip_mode_is_heard(self):
+        for kbps in calibrate.VOIP_KBPS:
+            with self.subTest(kbps=kbps):
+                capture = calibrate.opus(self.stamped, kbps, "voip")
+                self.assertGreaterEqual(self.coverage(capture)[0], 98)
+                # Full-band correlation loses the same audio, which voided every WebRTC row.
+                self.assertLess(self.coverage(capture, full_band_locate)[0], 98)
+        self.assertGreaterEqual(self.coverage(calibrate.pcm24(self.stamped))[0], 98)
+
+    def test_time_stretch_is_heard_once(self):
+        for rate in calibrate.STRETCHES:
+            with self.subTest(rate=rate):
+                capture = calibrate.time_stretch(self.stamped, rate)
+                self.assertGreater(abs(1 - len(capture) / len(self.stamped)), abs(rate) / 4)
+                coverage, matches = self.coverage(capture)
+                self.assertGreaterEqual(coverage, 98)
+                samples, positions = np.array(sorted(matches.items())).T
+                self.assertTrue((np.diff(positions) > 0).all())
+                # Playout may be shared around splices only, at most one per 50 ms.
+                shared = np.flatnonzero(np.diff(positions) < STEP - align.JITTER)
+                self.assertLessEqual(len(shared), 3 * len(samples) / align.SPLICE_STEPS)
+                self.assertEqual(rate < 0, not len(shared))
+
+    def test_faked_speech_is_not_credited(self):
+        row = calibrate.alignment_row(("synthetic", self.stamped, {}))
+        self.assertEqual({(item["kind"], item["length_ms"]) for item in row["losses"]},
+                         {(kind, ms) for kind in ("opus PLC", "repeat", "comfort noise", "zeroed", "spliced out") for ms in (20, 40, 100, 500)})
+        self.assertEqual(calibrate.credit_failures([row]), [])
+        for item in row["losses"]:
+            with self.subTest(**item):
+                self.assertGreater(item["replaced"], 0)
+                self.assertLess(item["coverage_pct"], 98)
+
+    def test_truncation_loses_every_missing_step(self):
+        end = 103_000
+        _, matches = self.coverage(self.stamped[:end])
+        self.assertLessEqual(max(matches) + STEP, end)
+        self.assertEqual(set(matches.values()), {sample for sample in range(0, end - STEP + 1, STEP)})
+
+    def test_splice_needs_repeating_speech(self):
+        # Removing one exact pitch period is inaudible. Removing as much of a fricative is not.
+        voiced, fricative = 12_000, 34_000
+        lag = max(range(*align.PERIOD), key=lambda lag: np.corrcoef(self.speech[voiced:voiced + lag], self.speech[voiced + lag:voiced + 2 * lag])[0, 1])
+        for start, lost in ((voiced, 0), (fricative, 1)):
+            with self.subTest(start=start):
+                _, matches = self.coverage(np.delete(self.stamped, slice(start, start + lag)))
+                missing = set(range(start // STEP - 2, start // STEP + 4)) - {sample // STEP for sample in matches}
+                self.assertGreaterEqual(len(missing), lost)
+                self.assertEqual(bool(missing), bool(lost))
+
+    def test_shared_playout_is_used_once(self):
+        matches = {0: 0, 480: 300, 960: 780}
+        reference = np.zeros(1440, dtype=np.int16)
+        clean = _cancel_matches(np.zeros(1260, dtype=np.int16), reference, matches, {})
+        np.testing.assert_array_equal(np.abs(clean), 400)
+        # The fitted gain also skips playout another step already cleaned.
+        fitted = _cancel_matches(pilot(1260), pilot(1440), {0: 0, 480: 300}, {}, fit_gain=True)
+        self.assertFalse(fitted[:480].any())
+
+        reference, capture = np.arange(96_000, dtype=np.int16), np.arange(96_000, dtype=np.int16)[::-1]
+        matches = {sample: sample - 180 * (sample >= 48_000) for sample in range(0, 96_000, STEP)}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scores.csv").write_text("moslqo\n4\n")
+            with patch("grader.audio.subprocess.run"):
+                self.assertEqual(visqol(reference, capture, matches, root), 4)
+            np.testing.assert_array_equal(read_wav(root / "deg.wav"), capture[:-180])
+            # The reference loses the shared 180 samples in one cut, so a removed pitch period leaves no click.
+            half = 48_000 - STEP + (2 * STEP - 180) // 2
+            np.testing.assert_array_equal(read_wav(root / "ref.wav"), np.delete(reference, slice(half, half + 180)))
+
+    def test_silence_counts_only_against_speech(self):
+        steps = np.repeat([True, False, True], 50)
+        clock = np.arange(150 * STEP) / 48
+        def score(capture, latency, clock=clock):
+            return _interruptions(steps, capture, clock, latency)
+        loud = np.full(150 * STEP, 1000, dtype=np.int16)
+        paused = loud.copy()
+        paused[50 * STEP:100 * STEP] = 0
+        self.assertEqual(score(paused, [0.0] * 150), (0, 0))
+        lost = paused.copy()
+        lost[10 * STEP:20 * STEP] = 0
+        self.assertEqual(score(lost, [0.0] * 10 + [None] * 10 + [0.0] * 130), (10, 1))
+        # A 500 ms stall inside a word is silence even though every step eventually plays.
+        stalled = clock + 500 * (np.arange(len(clock)) >= 20 * STEP)
+        silence, underruns = score(paused, [0.0] * 20 + [500.0] * 130, stalled)
+        self.assertAlmostEqual(silence, 100 * 50 / 150)
+        self.assertEqual(underruns, 1)
+        # A missing tail and a missing capture are charged.
+        self.assertEqual(score(paused[:120 * STEP], [0.0] * 120 + [None] * 30, clock[:120 * STEP]), (30, 1))
+        self.assertEqual(score(np.zeros_like(loud), [None] * 150), (100, 2))
+
+    def test_lossless_pcm_outscores_lossy_opus(self):
+        def mos(capture):
+            with tempfile.TemporaryDirectory() as directory:
+                return score_downlink(self.stamped, capture, np.arange(len(capture)) / 48, Path(directory))[0]["visqol_mos"]
+        lossless, lossy, narrow = (mos(capture) for capture in (
+            calibrate.pcm24(self.stamped), calibrate.opus(self.stamped, 32), calibrate.opus(self.stamped, 8, "voip")))
+        self.assertGreater(lossless, lossy)
+        self.assertGreaterEqual(lossless, calibrate.POLICY["min_visqol_mos"])
+        self.assertLess(narrow, calibrate.POLICY["min_visqol_mos"])
+
+
 class CorpusFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -495,14 +633,14 @@ class VoiceCorpus(CorpusFixture):
         rows = [dict(sample=ms * 48, capture_ms=value) for ms, value in blocks]
         (self.capture / name).write_text(json.dumps(dict(origin_ms=origin, audio=rows)))
 
-    def run_grade(self, mic, name="result"):
+    def run_grade(self, mic, name="result", lead_in=130):
         output = self.root / name
-        write_wav(self.capture / "audio.wav", np.pad(mic, (130 * 48, 0)))
+        write_wav(self.capture / "audio.wav", np.pad(mic, (lead_in * 48, 0)))
         (self.capture / "metadata.json").write_text(json.dumps(self.meta))
         run = subprocess.run
 
         def record_evidence(command, **kwargs):
-            if command[0] == "ffmpeg":
+            if Path(command[-1]).name == "comparison.mp4":
                 self.cues = (Path(command[-1]).parent.parent / "conversation.srt").read_text()
             return run(command, **kwargs)
 
@@ -576,6 +714,67 @@ class VoiceCorpus(CorpusFixture):
         self.assertEqual(report["aec"]["double_talk_wer"], 0.25)
         self.assertAlmostEqual(report["aec"]["false_barge_in_rate_pct"], 100 / 30)
         self.assertEqual(rows[32]["aec_segment"], "inactive")
+
+    def early_reply(self):
+        """Interrupt a reply that started before the caller, whose echo is already in the room."""
+        self.conversation()
+        rng = np.random.default_rng(42)
+        near = rng.choice([-1000, 1000], 600 * 48).astype(np.int16)
+        near[:40 * 48] = near[240 * 48:] = 0
+        render = rng.choice([-500, 500], 1500 * 48).astype(np.int16)
+        write_wav(self.files["caller-turn-01"], near)
+        write_wav(self.files["downlink-reply-01"], render)
+        for asset in self.manifest["assets"]:
+            if asset["id"] == "caller-turn-01":
+                asset["speech_windows_ms"] = [[40, 240]]
+        self.stamped = self.root / "early"
+        stamp_voice(self.manifest, self.files, self.stamped)
+        self.mic = read_wav(self.stamped / "caller-turn-01.wav")
+        write_wav(self.capture / "downlink.wav", read_wav(self.stamped / "downlink-reply-01.wav"))
+        self.clock("downlink_timestamps.json", 0, [(0, 0)])
+        self.meta.update(acoustic_delay_ms=80, far_lead_ms=1000, enr_db=20 * np.log10(0.25).item())
+        # The room halves the reply 80 ms after it plays.
+        echo = np.pad(render[920 * 48:] // 2, (0, 20 * 48))
+        self.asr["timestamps"] = [0.18, 0.2, 0.21, 0.24, 0.28, 0.33]
+        return echo
+
+    def test_aec_keeps_the_echo_of_an_earlier_reply(self):
+        echo = self.early_reply()
+        report, rows = self.run_grade(self.mic + echo, "echo")
+        self.assertAlmostEqual(report["aec"]["erle_db"], 0, delta=0.1)
+        # The caller speaks from 40 ms, before any audio rendered after 0 ms could return.
+        self.assertEqual([row["sample_10ms"] for row in rows if row["aec_double_talk"]], list(range(4, 24)))
+        self.assertEqual([row["sample_10ms"] for row in rows if row["aec_far_end_only"]], [*range(4), *range(24, 58)])
+        report, _ = self.run_grade(self.mic, "cancelled")
+        self.assertGreater(report["aec"]["erle_db"], 50)
+
+    def test_aec_rejects_a_truncated_microphone(self):
+        self.early_reply()
+        with self.assertRaisesRegex(ValueError, "does not span"):
+            self.run_grade(self.mic[:300 * 48])
+        # Recording starts 20 ms into the call, still with 80 ms of transit.
+        self.clock("timestamps.json", 1000, [(0, 1100)])
+        with self.assertRaisesRegex(ValueError, "does not span"):
+            self.run_grade(self.mic[20 * 48:], lead_in=0)
+        self.assertFalse((self.root / "result").exists())
+
+    def test_aec_capture_span_bounds_every_scored_step(self):
+        active = np.zeros(100, dtype=bool)
+        active[10:90] = True
+        _check_capture_span(np.arange(105.0, 895.0), active)
+        for clock in (np.arange(111.0, 895.0), np.arange(105.0, 889.0), np.empty(0)):
+            with self.assertRaisesRegex(ValueError, "does not span"):
+                _check_capture_span(clock, active)
+
+    def test_aec_reply_must_lead_by_the_locked_interval(self):
+        self.early_reply()
+        for lead_ms in (900, 1100):
+            self.meta["far_lead_ms"] = lead_ms
+            self.run_grade(self.mic, f"accepted-{lead_ms}")
+        for lead_ms, error in ((880, "880 ms before"), (1120, "1120 ms before"), ("1000", "invalid far_lead_ms"), (float("inf"), "invalid far_lead_ms")):
+            with self.subTest(lead_ms=lead_ms), self.assertRaisesRegex(ValueError, error):
+                self.meta["far_lead_ms"] = lead_ms
+                self.run_grade(self.mic)
 
     def test_stamped_barge_gap_leak_bytes_and_timeline(self):
         self.conversation()
@@ -745,7 +944,8 @@ class VoiceCalibration(CorpusFixture):
 
     def test_neutral_codec_commands(self):
         encode, decode = calibrate.opus_commands("in.wav", "x.opus", "out.wav", 48)
-        self.assertEqual(encode, "ffmpeg -v error -i in.wav -c:a libopus -b:a 48k x.opus".split())
+        self.assertEqual(encode, "ffmpeg -v error -i in.wav -c:a libopus -application audio -b:a 48k x.opus".split())
+        self.assertIn("voip", calibrate.opus_commands("in.wav", "x.opus", "out.wav", 48, "voip")[0])
         self.assertEqual(decode, "ffmpeg -v error -i x.opus out.wav".split())
 
     def test_pilot_checks_catch_residue_and_fabricated_tails(self):
@@ -770,7 +970,7 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(calibrate.floor_failures(good), [])
         for side, key, bad in (("uplink", "wer", 0.21), ("uplink", "entity_accuracy_pct", 99), ("uplink", "intelligible_turn_pct", 0),
                                ("downlink", "visqol_mos", None), ("downlink", "visqol_mos", 2.7), ("uplink", "speech_coverage_pct", 97),
-                               ("downlink", "audio_coverage_pct", 97), ("downlink", "silence_pct", 0.1), ("uplink", "underruns", 1)):
+                               ("downlink", "silence_pct", 0.1), ("uplink", "underruns", 1)):
             with self.subTest(side=side, key=key, bad=bad):
                 self.assertEqual(len(calibrate.floor_failures({**good, side: {**good[side], key: bad}})), 1)
 

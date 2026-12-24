@@ -27,8 +27,6 @@ def clean(report: dict) -> None:
     for section in (uplink, downlink):
         if section["speech_coverage_pct"] < POLICY["min_speech_coverage_pct"]:
             raise ValueError("insufficient Voice speech coverage")
-        if section["audio_coverage_pct"] < POLICY["min_audio_coverage_pct"]:
-            raise ValueError("insufficient Voice audio coverage")
         if section["silence_pct"] > POLICY["max_silence_pct"]:
             raise ValueError("excessive Voice silence")
     for section, key, low, high in (

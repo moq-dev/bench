@@ -52,10 +52,6 @@ Implementation steps:
 
 - linux - requires orchestrator Linux `netem`/netns packet-level TCP impairment and netns IP rotation
 
-## Required
-
-- [Fix Voice AI grader fairness for Opus VOIP, WSOLA, AEC pre-speech echo, and 24 kHz downlink ViSQOL](/quest/m2/voice-grader/fair-voice-grader.md) - fixes the uniform Voice downlink perceptual scorer so lossless 24 kHz `ws-pcm16` clears the single row-blind Clean ViSQOL floor
-
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
