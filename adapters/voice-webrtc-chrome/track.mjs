@@ -1,4 +1,6 @@
 // Pace a live microphone or TTS track in 10 ms blocks: silence until a clip plays.
+// A block is delivered once its last sample has sounded, so a clip's origin is
+// 10 ms before its first block.
 // Workers and the page each start performance.now() at their own origin.
 const now = () => performance.timeOrigin + performance.now();
 let clip;
@@ -11,14 +13,14 @@ async function send(writable) {
 		if (due > now()) await new Promise((resolve) => setTimeout(resolve, due - now()));
 		if (clip && clip.origin === undefined) {
 			clip.origin = due;
-			clip.block = block;
+			clip.block = block + 1;
 			postMessage({ origin: due });
 		}
 		const data = new Int16Array(480);
-		if (clip) data.set(clip.pcm.subarray((block - clip.block) * 480, (block - clip.block + 1) * 480));
+		if (clip && block >= clip.block) data.set(clip.pcm.subarray((block - clip.block) * 480, (block - clip.block + 1) * 480));
 		const frame = new AudioData({
 			format: 's16', sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480,
-			timestamp: Math.round(due * 1000), data,
+			timestamp: Math.round((due - 10) * 1000), data,
 		});
 		try {
 			await writer.write(frame);

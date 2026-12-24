@@ -131,8 +131,7 @@ async function run() {
 
 	let spoken;
 	async function speak() {
-		// A microphone delivers a 10 ms block once it has heard all of it.
-		spoken = (await input.play(pcm)) - 10;
+		spoken = await input.play(pcm);
 		await post('utterance', { origin_ms: stamp(spoken) });
 	}
 

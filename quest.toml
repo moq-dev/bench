@@ -66,7 +66,7 @@ run = "python3 -m unittest -v runner.test_voice_netem"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
-run = "node --test adapters/voice-webrtc-chrome/sdp.test.mjs adapters/voice-webrtc-chrome/stats.test.mjs"
+run = "node --test adapters/voice-webrtc-chrome/sdp.test.mjs adapters/voice-webrtc-chrome/stats.test.mjs adapters/voice-webrtc-chrome/track.test.mjs"
 
 [tests.voice-websocket-tcp]
 tier = "pr"
