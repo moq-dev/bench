@@ -165,24 +165,24 @@ transmitted layers. Reject missing counters.
 
 ### Bitrate demand
 
-Each stack keeps the bitrates it ships: its own default, or its project's
-published setup, for the highest and starting video bitrates, the lower rungs
-and Opus. Only where the library leaves the encoder to the application does the
-adapter choose. It then starts at and never exceeds the upper
-[calibration point](#calibration-and-host-evidence): 4 Mbps video and 64 kbps
-Opus. The stack's congestion control decides everything below that.
+Each stack keeps the bitrates it ships, whether its library's default or its
+project's published setup: the highest and starting video bitrates, the lower
+rungs and Opus. Only where the library leaves the encoder to the application
+does the adapter choose. It then starts at, and never exceeds, the upper
+[calibration point](#calibration-and-host-evidence) of 4 Mbps video and 64 kbps
+Opus. Below that, the stack's congestion control decides.
 
-| Row | Highest 720p bitrate | Start | Lower rungs | Opus | Set by |
+| Row | Highest 720p | Start | Lower rungs | Opus | Set by |
 | --- | ---: | ---: | --- | ---: | --- |
 | Chrome P2P | 2.5 Mbps | 300 kbps | | 32 kbps | [libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/video/config/encoder_stream_factory.cc) |
-| LiveKit | 1.7 Mbps | up to 1 Mbps | 450, 160 kbps | 48 kbps | LiveKit's SDK presets |
-| mediasoup | 5 Mbps | 300 kbps | 1 Mbps, 500 kbps | 32 kbps | [mediasoup's demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js), libwebrtc for the start and Opus |
+| LiveKit | 1.7 Mbps | up to 1 Mbps | 450 and 160 kbps | 48 kbps | LiveKit's SDK presets |
+| mediasoup | 5 Mbps | 300 kbps | 1 Mbps and 500 kbps | 32 kbps | [mediasoup's demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js). The start and Opus are libwebrtc's |
 | Pion, str0m | 4 Mbps | 4 Mbps | | 64 kbps | The shared demand |
-| MoQ native | 3.98 Mbps | 3.98 Mbps | relay: 1.42 Mbps, 398 kbps | libopus's own | `moq` |
-| MoQ JS | 3.98 Mbps | 3.98 Mbps | relay: 1.42 Mbps, 398 kbps | 32 kbps | `@moq/publish` |
+| MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | 99 kbps | `moq`, which codes the mono clip as stereo |
+| MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
 
-So on a fast link part of a row's picture and audio quality is its stack's
-shipped bitrate, not its transport. Compare it with `encoded_bytes`.
+On a fast link, part of a row's picture and audio quality is therefore the
+bitrate its stack ships, not its transport. Read them beside `encoded_bytes`.
 
 ## Impairment
 

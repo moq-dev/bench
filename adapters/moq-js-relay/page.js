@@ -80,7 +80,8 @@ window.publish = async () => {
 	layers.push(
 		new Publish.Audio.Encoder("audio", {
 			...options,
-			capture: new Publish.Audio.Capture({ source: sound }),
+			// The clip is mono, but the track does not say so as a microphone's would.
+			capture: new Publish.Audio.Capture({ source: sound, channelCount: 1 }),
 			config: { codec: "opus" },
 		}),
 	);
