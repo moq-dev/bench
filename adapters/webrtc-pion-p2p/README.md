@@ -24,6 +24,13 @@ The same x264 encoder consumes the live GCC estimate minus the audio budget
 for every frame. The manifest includes the final encoder setting, GCC
 statistics, TWCC report count and received RTP payload bytes.
 
+Lost video is resent over RTX, as with Pion's default codecs. Without it, SRTP
+discards repeated copies as replays, and GCC counts them as lost. On a link with
+5% loss it then saw 19.5% and fell to its floor. Pion's GCC gives its pacer no
+writer for the RTX stream ([pion/interceptor#406](https://github.com/pion/interceptor/issues/406)),
+so `estimator` adds the stream through the public `AddStream`. Estimation and
+pacing stay Pion's own.
+
 The receiver plays Opus on arrival. It serializes bursts at 48 kHz and
 logs a new timestamp block when the audio device runs dry. Missing audio
 leaves a gap. A deep queue can leave a backlog even after the link recovers.

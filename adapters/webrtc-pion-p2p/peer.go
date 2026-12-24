@@ -16,9 +16,39 @@ var videoCodec = webrtc.RTPCodecParameters{
 	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"},
 	PayloadType:        106,
 }
+
+// As in Pion's default codecs. Without RTX, a packet resent twice repeats its sequence
+// number, and SRTP discards the copy before the receiver can acknowledge it to GCC.
+var repairCodec = webrtc.RTPCodecParameters{
+	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeRTX, ClockRate: 90000, SDPFmtpLine: "apt=106"},
+	PayloadType:        107,
+}
 var audioCodec = webrtc.RTPCodecParameters{
 	RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2},
 	PayloadType:        111,
+}
+
+// estimator is Pion's GCC. SendSideBWE gives its pacer a writer for the media SSRC only, so
+// the pacer drops every retransmission: https://github.com/pion/interceptor/issues/406
+type estimator struct{ *gcc.SendSideBWE }
+
+func (e estimator) AddStream(info *interceptor.StreamInfo, writer interceptor.RTPWriter) interceptor.RTPWriter {
+	if info.SSRCRetransmission != 0 {
+		repair := *info
+		repair.SSRC = info.SSRCRetransmission
+		e.SendSideBWE.AddStream(&repair, writer)
+	}
+	return e.SendSideBWE.AddStream(info, writer)
+}
+
+func newEstimator() (cc.BandwidthEstimator, error) {
+	// Start at the runner's middle 720p calibration point.
+	// H.264 Annex A, Table A-1 caps Baseline Level 3.1 at 14 Mbit/s.
+	bwe, err := gcc.NewSendSideBWE(
+		gcc.SendSideBWEInitialBitrate(2500000+opusRate),
+		gcc.SendSideBWEMaxBitrate(14000000+opusRate),
+	)
+	return estimator{bwe}, err
 }
 
 type peer struct {
@@ -30,22 +60,17 @@ type peer struct {
 func newPeer(send bool) (*peer, error) {
 	p := &peer{connected: make(chan struct{}, 1)}
 	m := &webrtc.MediaEngine{}
-	if err := m.RegisterCodec(videoCodec, webrtc.RTPCodecTypeVideo); err != nil {
-		return nil, err
+	for _, codec := range []webrtc.RTPCodecParameters{videoCodec, repairCodec} {
+		if err := m.RegisterCodec(codec, webrtc.RTPCodecTypeVideo); err != nil {
+			return nil, err
+		}
 	}
 	if err := m.RegisterCodec(audioCodec, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
 	}
 	reg := &interceptor.Registry{}
 	if send {
-		f, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-			// Start at the runner's middle 720p calibration point.
-			// H.264 Annex A, Table A-1 caps Baseline Level 3.1 at 14 Mbit/s.
-			return gcc.NewSendSideBWE(
-				gcc.SendSideBWEInitialBitrate(2500000+opusRate),
-				gcc.SendSideBWEMaxBitrate(14000000+opusRate),
-			)
-		})
+		f, err := cc.NewInterceptor(newEstimator)
 		if err != nil {
 			return nil, err
 		}
