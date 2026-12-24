@@ -10,14 +10,14 @@ interface Props {
 }
 
 const { run, tables, docs } = Astro.props;
-const better = { lower: "Lower", higher: "Higher", zero: "Closest to zero" };
+const better = { lower: "Lower", higher: "Higher", zero: "Closest to zero", none: "Not a score" };
 /** Turn `code` into markup. */
 const parts = (text: string) => text.split("`");
 ---
 
 <section aria-labelledby="metrics">
 	<h2 id="metrics">Metrics</h2>
-	<p>Some scores cover only what arrived. They always appear with the metrics that say how much did not.</p>
+	<p>Some scores cover only what arrived, or can be bought. They always appear with the metrics that say so.</p>
 	<div class="sheet" role="region" tabindex="0" aria-label="Metrics">
 		<table class="numbers">
 			<thead><tr><th scope="col">Metric</th><th scope="col">Meaning</th><th scope="col">Best</th><th scope="col">Always shown with</th><th scope="col">JSON key</th></tr></thead>

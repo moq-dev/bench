@@ -32,10 +32,11 @@ const MINUS = "\u2212";
 export function format(value: number, metric: Pick<Metric, "unit" | "better" | "scale">, unit = true): string {
 	let [number, suffix] = [value, metric.unit];
 	if (suffix === "ms" && Math.abs(value) >= 1000) [number, suffix] = [value / 1000, "s"];
+	if (suffix === "bps") [number, suffix] = value >= 1e6 ? [value / 1e6, "Mbps"] : [value / 1000, "kbps"];
 	if (suffix === "ratio") [number, suffix] = [100 * value, "%"];
 	if (suffix === "bytes") [number, suffix] = [value / 1000, "kB"];
 	const digits =
-		suffix === "ms" || (!metric.unit && !metric.scale && Number.isInteger(number))
+		suffix === "ms" || suffix === "kbps" || (!metric.unit && !metric.scale && Number.isInteger(number))
 			? 0
 			: suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
 				? 2
@@ -51,9 +52,13 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	return `${sign}${text}${unit && suffix ? gap + suffix : ""}`;
 }
 
-/** Format two ends of a range, naming the unit once unless one end is in ms and the other in s. */
+/** Where a unit gives way to the next one up. */
+const STEPS: Record<string, number> = { ms: 1000, bps: 1e6 };
+
+/** Format two ends of a range, naming the unit once unless each end has its own. */
 export function between(low: number, high: number, metric: Pick<Metric, "unit" | "better" | "scale">): string {
-	const mixed = metric.unit === "ms" && Math.abs(low) >= 1000 !== Math.abs(high) >= 1000;
+	const step = STEPS[metric.unit] ?? Number.POSITIVE_INFINITY;
+	const mixed = Math.abs(low) >= step !== Math.abs(high) >= step;
 	return `${format(low, metric, mixed)} to ${format(high, metric)}`;
 }
 
