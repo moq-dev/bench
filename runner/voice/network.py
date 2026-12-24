@@ -27,20 +27,28 @@ def setup():
     for link in LINKS.values():
         netns.split(link)
     # Counts each wire packet before netem, so a blackout cannot hide what it drops.
-    for command in (["qdisc", "add", "dev", AGENT, "clsact"],
-                    ["filter", "add", "dev", AGENT, "egress", "matchall", "action", "pass"]):
-        subprocess.run(["tc", "-n", "agent", *command], check=True)
+    LINKS["down"].batch(("qdisc", "add", "dev", AGENT, "clsact"),
+                        ("filter", "add", "dev", AGENT, "egress", "matchall", "action", "pass"))
 
 
-def offered():
-    """Count what the agent has offered to its impaired queue, dropped ones included."""
-    filters = json.loads(subprocess.check_output(
-        ["tc", "-n", "agent", "-s", "-j", "filter", "show", "dev", AGENT, "egress"]))
+# What the agent has offered to its impaired queue, dropped packets included, and the queue itself.
+OFFERED = (("filter", "show", "dev", AGENT, "egress"), ("qdisc", "show", "dev", AGENT))
+
+
+def offered(filters, queues):
+    """Read the counters around a downlink blackout's edge."""
     action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
-    return {key: action["stats"][key] for key in ("bytes", "packets")}
+    return {"offered": {key: action["stats"][key] for key in ("bytes", "packets")}, "drops": netem(queues)["drops"]}
 
 
-def qdisc(direction, config, rate=None, seed=None):
+def netem(queues):
+    """Pick the impaired queue out of an interface's."""
+    queue, = [item for item in queues if item["kind"] == "netem"]
+    return queue
+
+
+def qdisc(direction, config, rate=None, seed=None, before=(), after=()):
+    """Install or change one direction's queue, with queries right before or after it."""
     command = ["netem", *netns.delay(config)]
     rate_config = config.get("rate", {})
     if rate_config:
@@ -63,13 +71,14 @@ def qdisc(direction, config, rate=None, seed=None):
         command += netns.slot(config["batch"])
     if seed is not None:
         command += ["seed", seed]
-    LINKS[direction].tc("replace", "parent", "1:1", "handle", "10:", *command)
+    link = LINKS[direction]
+    change = ("qdisc", "replace", "dev", link.interface, "parent", "1:1", "handle", "10:", *command)
+    return link.batch(*before, change, *after)
 
 
 def counters(direction):
     raw = LINKS[direction].counters()
-    queue, = [item for item in raw["qdiscs"] if item["kind"] == "netem"]
-    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": queue}
+    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": netem(raw["qdiscs"])}
 
 
 def delivered():
@@ -286,14 +295,15 @@ def run(executable, adapter, latency, source, work):
                                     "loss": step.get("loss", 0.0),
                                 }
                                 config = {**profile[direction], **step}
+                                change = direction, config, step.get("bits_per_second"), profile["seed"]
+                                if policy["kind"] != "downlink-blackout":
+                                    qdisc(*change)
                                 # Count outside the blackout's edges, so it never claims a packet it missed.
-                                downlink = policy["kind"] == "downlink-blackout"
-                                if downlink and not step["loss"]:
-                                    transition.update(offered=offered(), drops=counters("down")["qdisc"]["drops"],
-                                                      delivered=delivered())
-                                qdisc(direction, config, step.get("bits_per_second"), profile["seed"])
-                                if downlink and step["loss"]:
-                                    transition.update(offered=offered(), drops=counters("down")["qdisc"]["drops"])
+                                elif step["loss"]:
+                                    transition.update(offered(*qdisc(*change, after=OFFERED)[:2]))
+                                else:
+                                    transition["delivered"] = delivered()
+                                    transition.update(offered(*qdisc(*change, before=OFFERED)[:2]))
                                 if step.get("rebind"):
                                     rotate()
                                     rebind_mode = "veth-address-rotation"

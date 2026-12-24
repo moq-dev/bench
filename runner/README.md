@@ -183,6 +183,8 @@ a profile field it cannot apply.
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
+Both runners keep one `tc` open per link end, so no step waits for a new process
+to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled

@@ -6,6 +6,7 @@ import re
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cached_property
 
 # The private PID namespace reaps every process in the tree with its first one.
 UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
@@ -31,16 +32,35 @@ class Link:
     def _args(self):
         return ("-n", self.namespace) if self.namespace else ()
 
+    @cached_property
+    def _shell(self):
+        return subprocess.Popen(["tc", *self._args(), "-j", "-s", "-batch", "-"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def batch(self, *commands):
+        """Run tc commands back to back, and return what each `show` among them printed.
+
+        One process stays open for them all. A new one waits for a CPU several times before
+        it reaches the kernel, which held a 500 ms blackout open for up to 1.6 s on a busy host.
+        """
+        # A change prints nothing, so a last query confirms it. tc exits at the first error.
+        commands = [*commands, ("qdisc", "show", "dev", self.interface)]
+        self._shell.stdin.write("".join(" ".join(map(str, command)) + "\n" for command in commands))
+        self._shell.stdin.flush()
+        shown = [self._shell.stdout.readline() for command in commands if command[1] == "show"]
+        if not all(shown):
+            raise subprocess.CalledProcessError(self._shell.wait(), commands)
+        return [json.loads(line) for line in shown]
+
     def tc(self, action, *args):
         """Change this end's queue, failing on anything the kernel rejects."""
-        subprocess.run(["tc", *self._args(), "qdisc", action, "dev", self.interface, *map(str, args)], check=True)
+        self.batch(("qdisc", action, "dev", self.interface, *args))
 
     def counters(self):
         """Read the raw interface and queue counters, outermost queue first."""
         link, = json.loads(subprocess.check_output(
             ["ip", *self._args(), "-j", "-s", "link", "show", "dev", self.interface]))
-        queues = json.loads(subprocess.check_output(
-            ["tc", *self._args(), "-j", "-s", "qdisc", "show", "dev", self.interface]))
+        queues, = self.batch()
         return dict(link=link, qdiscs=queues)
 
 

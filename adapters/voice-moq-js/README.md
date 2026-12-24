@@ -32,6 +32,9 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   schedule hands it over, and dates it in the future. `synthesizer.ts` keeps that schedule in its
   own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
   whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
+- **Speaker clock.** `speaker.mjs` dates the recording from `getOutputTimestamp()`. If Chromium's
+  audio thread stalls, the clock reads late until it catches up. Those jumps are withdrawn, and
+  `playout.speaker_withdrawn_ms` adds them up. Anything above zero means the host starved the caller.
 - **Turns.** The agent replies when the caller's track finishes. While a call is
   down the microphone stays open, so the end of the turn waits for the reconnect.
 - **Cold connect.** The caller speaks as it dials. `@moq/publish` keeps
