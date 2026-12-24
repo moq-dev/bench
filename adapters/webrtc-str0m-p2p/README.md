@@ -30,19 +30,47 @@ video codecs on their own thread, so a slow frame cannot delay Opus packets.
 
 On a video gap the receiver requests a keyframe over RTCP unless the new
 frame already is one. The sender serves PLI or FIR with an IDR on the next
-input frame. The receiver hands each decoded frame to the display immediately. PCM buffers
-play in order at 48 kHz, starting a new timestamp block when the queue runs dry.
-A deep queue can leave a backlog even after the link recovers
-([#110](https://github.com/moq-dev/bench/issues/110)).
-Both are logged at hand-off. The [runner](../../runner/README.md#presentation) adds the
-display and speaker delay.
+input frame.
 
-Both native WebRTC rows wait only while a repair can still come. For video that is
+Both native WebRTC stacks wait only while a repair can still come. For video that is
 str0m's own rule: up to five requests a round trip apart, then three round trips.
-Nothing resends Opus, so the adapter sets str0m's audio reordering size to 1, where
-the default holds 15 packets behind a lost one.
+
+## Playout
+
+str0m ships no player, so two rows run this program. `--adapter` picks one.
+
+- **`webrtc-str0m-p2p`** has no playout buffer. PCM plays on arrival, in order at 48 kHz,
+  starting a new timestamp block when the queue runs dry. A deep queue leaves a backlog
+  that lasts after the link recovers. Each decoded picture shows immediately.
+- **`webrtc-str0m-neteq-p2p`** plays through [neteq](https://crates.io/crates/neteq), a
+  port of WebRTC's NetEq, unmodified and at its defaults with its own Opus decoder. It
+  adapts its delay, speeds up and slows down, and makes up sound for what is missing.
+  Each picture waits until NetEq plays the audio of its source time.
+
+Nothing resends Opus, so the bare row sets str0m's audio reordering size to 1, where
+the default holds 15 packets behind a lost one. The NetEq row sets 0, because NetEq
+expects packets as they arrive and orders them itself.
+
+Everything is logged at hand-off. The [runner](../../runner/README.md#presentation) adds the
+display and speaker delay. A thread takes 10 ms from NetEq every 10 ms, as a sound card
+would, and logs all of it. NetEq names the source time of each piece, stretched or
+made up ones included. `playout` in the manifest has NetEq's statistics and each change
+of what it was doing, as an output sample and an operation (`Expand` is made up).
 
 The capture includes three seconds of drain time for the two-second deep
 queue and one second of retransmissions.
 The byte counts cover access units offered to str0m and depacketized at
 the receiver. Annex B start codes can differ after packetization.
+
+### Made-up audio
+
+The grader never sees which audio was made up. In every row it credits any 10 ms that
+correlates with the source by at least 0.5. NetEq repeats the last pitch period, so some
+made-up speech passes: 32 to 41% of the lost audio at 5% random loss of the benchmark's
+clip, 20% when packets are lost three at a time and 11% for ten. Missed audio around the
+gaps outweighs it, so coverage still came out below the share of packets received.
+
+Chrome's row gets the same credit, because Chrome's player is NetEq too. The crate's
+[parity harness](https://github.com/security-union/videocall-rs/tree/main/neteq/parity)
+ran WebRTC's C++ NetEq beside this version, with its own decoder, on that clip with five
+loss patterns, each with and without 60 ms of jitter. Every sample was identical.

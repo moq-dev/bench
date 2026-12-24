@@ -11,6 +11,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 clap = {version="4",features=["derive"]}
 hound = "3.5"
 libc = "0.2"
+# Its defaults add a command line player and a web server. `ropus` is its built-in Opus decoder.
+neteq = { version = "1.0.4", default-features = false, features = ["ropus"] }
 
 [build-dependencies]
 cc = "1"

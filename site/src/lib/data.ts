@@ -20,7 +20,8 @@ export type Spread = { median: number; iqr: number; min: number; max: number };
 export interface Metric {
 	label: string;
 	unit: string;
-	better: "lower" | "higher" | "zero";
+	/** `none` is a cost to weigh, not a score. */
+	better: "lower" | "higher" | "zero" | "none";
 	about: string;
 	/** Fixed ends for a score that has them. */
 	scale?: [number, number];

@@ -24,6 +24,8 @@ type run struct {
 	times     timestamps
 	feedback  atomic.Uint64
 	rtcpError chan error
+	mixer     bool // play through LiveKit's media-sdk
+	playout   map[string]any
 }
 
 // rtpStart carries each track's randomized first timestamp, like RTSP's RTP-Info.
@@ -157,18 +159,25 @@ func (r *run) receive(offer bool) (err error) {
 	return nil
 }
 
-func pionVersion() (string, error) {
+// The rows this program runs, and the modules whose versions each reports.
+var rows = map[string]map[string]string{
+	"webrtc-pion-p2p":          {"pion": "github.com/pion/webrtc/v4"},
+	"webrtc-pion-mediasdk-p2p": {"pion": "github.com/pion/webrtc/v4", "media-sdk": "github.com/livekit/media-sdk"},
+}
+
+func version(module string) (string, error) {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, d := range info.Deps {
-			if d.Path == "github.com/pion/webrtc/v4" && d.Replace == nil && d.Version != "" {
+			if d.Path == module && d.Replace == nil && d.Version != "" {
 				return d.Version, nil
 			}
 		}
 	}
-	return "", errors.New("no pinned Pion version in build info")
+	return "", fmt.Errorf("no pinned %s version in build info", module)
 }
 
 func execute() (err error) {
+	adapter := flag.String("adapter", "webrtc-pion-p2p", "row to run, which selects the audio player")
 	role := flag.String("role", "", "impaired or peer end of the veth")
 	mode := flag.String("mode", "", "whether the impaired role sends or receives")
 	local := flag.String("local-ip", "", "this role's veth address")
@@ -185,11 +194,11 @@ func execute() (err error) {
 	send := offer == (*mode == "sender")
 	near, e1 := netip.ParseAddr(*local)
 	far, e2 := netip.ParseAddr(*remote)
-	if flag.NArg() != 0 || (!offer && *role != "peer") || (*mode != "sender" && *mode != "receiver") ||
+	if flag.NArg() != 0 || rows[*adapter] == nil || (!offer && *role != "peer") || (*mode != "sender" && *mode != "receiver") ||
 		errors.Join(e1, e2) != nil || *cp == "" || *mp == "" || send != (*iv != "" && *ia != "") || send == (*ov != "" && *oa != "" && *tp != "") {
 		return errors.New("invalid runner arguments")
 	}
-	r := &run{control: control(*cp), rtcpError: make(chan error, 2), times: timestamps{Video: []picture{}, Audio: []block{}}}
+	r := &run{control: control(*cp), rtcpError: make(chan error, 2), mixer: *adapter == "webrtc-pion-mediasdk-p2p", times: timestamps{Video: []picture{}, Audio: []block{}}}
 	defer r.c.close()
 	defer func() { err = errors.Join(err, r.video.close(), r.audio.close()) }()
 	if send {
@@ -202,17 +211,19 @@ func execute() (err error) {
 	} else if err = errors.Join(r.video.sink(*ov, videoCodec), r.audio.sink(*oa, audioCodec)); err != nil {
 		return err
 	}
-	version, err := pionVersion()
-	if err != nil {
-		return err
+	versions := map[string]string{}
+	for name, module := range rows[*adapter] {
+		if versions[name], err = version(module); err != nil {
+			return err
+		}
 	}
 	if r.peer, err = newPeer(send); err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
 	manifest := map[string]any{
-		"adapter": "webrtc-pion-p2p", "topology": "p2p", "mode": *mode,
-		"versions": map[string]string{"pion": version},
+		"adapter": *adapter, "topology": "p2p", "mode": *mode,
+		"versions": versions,
 	}
 	if send {
 		err = r.send(offer)
@@ -247,6 +258,9 @@ func execute() (err error) {
 		}
 		manifest["video_codec"], manifest["audio_codec"] = r.video.negotiated, r.audio.negotiated
 		manifest["decoder"] = r.c.decoderName()
+		if r.mixer {
+			manifest["playout"] = r.playout
+		}
 		manifest["received_payload_bytes"] = r.video.received + r.audio.received
 	}
 	if err = writeJSON(*mp, manifest); err != nil {

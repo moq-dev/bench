@@ -141,6 +141,7 @@
             pkg-config
             x264
             libopus
+            soxr # livekit/media-sdk links it
             pulseaudio
             ffmpeg-full.dev
             moq-native

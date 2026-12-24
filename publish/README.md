@@ -41,6 +41,28 @@ beside the numbers it touches. Reread it whenever an adapter changes.
 - `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The commit comes from the run ID, and the
   host is what `check` printed on the machine that measured.
 
+### Bitrate
+
+A picture score never appears without `link.bitrate_bps`, which `run.py` works out from evidence already recorded:
+`impaired_bytes` of `impairment.report.json` over the call's length, warmup included. The kernel counts those bytes as they
+leave the impaired link, so they mean the same for every stack: video, sound, headers, resends, probing and every size
+sent. Packets the link dropped are not in them. The warmup is, though no score covers it, so a stack that ramps up slowly
+used more than this while it was scored. [Issue 126](https://github.com/moq-dev/bench/issues/126) asks the runner for the
+count that would leave it out.
+
+`encoded_bytes` can't be that number. Each stack fills it from its own counters, always for the whole call and with Opus,
+but they count different things:
+
+| Row | Sending | Receiving |
+| --- | --- | --- |
+| Pion, str0m, MoQ direct | What the encoder made, sent or not | The same |
+| MoQ relay | What the encoder made in every size, sent or not | What the viewer acknowledged, with the catalog and framing |
+| Chrome P2P | RTP payload without resends | The same |
+| mediasoup | RTP payload of every size, without resends | RTP payload the SFU sent the viewer, without resends |
+| LiveKit | RTP payload of every size, with resends | Whole RTP packets with headers, padding and resends, up to the SFU's last report |
+
+The cell pages show it as the stack's own count, and never rank by it.
+
 ## The workflow
 
 [`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. With `deploy` it only
