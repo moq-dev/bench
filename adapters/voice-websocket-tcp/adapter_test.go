@@ -36,7 +36,7 @@ func roundtrip(t *testing.T, protocol string, pcm []int16) (out []int16, size in
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := utterance(c, pcm, func(_ int, data []byte) error {
+	if err := utterance(c, pcm, func() {}, func(_ int, data []byte) error {
 		size += len(data)
 		frame, err := c.decode(data)
 		out = append(out, frame...)

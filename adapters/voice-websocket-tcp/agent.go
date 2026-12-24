@@ -180,11 +180,13 @@ func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 	if err := say(ctx, ws, "reply", a.burst); err != nil {
 		return err
 	}
-	err := utterance(a.codec, a.reply, func(_ int, data []byte) error {
+	synthesized := func() {
 		// The codec's tail follows the last chunk at once.
 		if at, ok := <-ready; ok {
 			a.handoffs = append(a.handoffs, at)
 		}
+	}
+	err := utterance(a.codec, a.reply, synthesized, func(_ int, data []byte) error {
 		if err := ws.Write(ctx, websocket.MessageBinary, data); err != nil {
 			return err
 		}

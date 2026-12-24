@@ -295,9 +295,11 @@ than 100 ms behind at the median chunk, or stalls for more than 500 ms.
 `tts-blackout-*` drops everything the agent sends from 500 ms after `first_audio`.
 By then 37% of the reply exists. The rows do not all face the same test:
 
-- **WebSocket and MoQ** send each chunk as it is synthesized, so their player can
-  hold about 2.5 s of speech when the loss begins. The rest of the reply is lost,
-  and has to be recovered before that runs out.
+- **WebSocket and MoQ Opus** send each chunk as it is synthesized, so their player can
+  hold about 2.5 s of speech when the loss begins. Later speech waits for the link
+  to return, and has to arrive before that runs out.
+- **`ws-pcm16`** synthesizes 2.3 Mbit/s into a 1 Mbit/s downlink, so its player holds
+  under 0.8 s. That is the cost of sending uncompressed audio.
 - **WebRTC** feeds a live track, which takes audio only as fast as it plays. Its
   hand-offs may therefore follow real time, and its player holds no more than its
   jitter buffer. It loses what plays during the blackout. That is a real limit of
