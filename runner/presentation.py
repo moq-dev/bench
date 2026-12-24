@@ -22,9 +22,12 @@ def check(observed, frames):
     """Require a browser to have played on the reference device."""
     if not isinstance(observed, dict):
         raise ValueError("missing the browser's receiver.presentation delays")
-    refresh, scanout, feedback = (observed.get(key) for key in ("refresh_ms", "scanout_ms", "display_feedback_ms"))
-    if not near(refresh, REFRESH_MS, DEVICE["refresh_tolerance_ms"]):
-        raise ValueError(f"expected a {REFRESH_MS:.2f} ms refresh, got {refresh}")
+    refresh, playing, scanout, feedback = (
+        observed.get(key) for key in ("refresh_ms", "playing_refresh_ms", "scanout_ms", "display_feedback_ms"))
+    # Chromium can slow the display once video plays, so the refresh before it proves nothing.
+    for value in (refresh, playing) if frames else (refresh,):
+        if not near(value, REFRESH_MS, DEVICE["refresh_tolerance_ms"]):
+            raise ValueError(f"expected a {REFRESH_MS:.2f} ms refresh, got {value}")
     if not near(observed.get("audio_output_ms"), DEVICE["audio_output_ms"], DEVICE["audio_tolerance_ms"]):
         raise ValueError(f"expected {DEVICE['audio_output_ms']} ms of audio output, got {observed.get('audio_output_ms')}")
     if observed.get("decoded_frames") != frames:
