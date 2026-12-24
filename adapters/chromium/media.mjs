@@ -88,6 +88,21 @@ export function presented(frames, shown) {
 
 const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 
+// Measure the display's refresh interval. Playing video lowers the callback
+// rate to its own, so measure first. Late callbacks skip whole refreshes.
+async function refreshInterval() {
+	const frame = () => new Promise(requestAnimationFrame);
+	let previous = await frame();
+	let interval = Infinity;
+	for (let i = 0; i < 30; ++i) {
+		const time = await frame();
+		interval = Math.min(interval, time - previous);
+		previous = time;
+	}
+	if (!(interval > 0)) throw Error('unknown display refresh interval');
+	return interval;
+}
+
 // Chromium picks each frame for the refresh after its compositor frame. A real
 // display reports that scanout delay in expectedDisplayTime. Headless output
 // reports none, so return the refresh to add back.
@@ -106,6 +121,7 @@ export async function capture(stream) {
 		tracks[track.kind] = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
 	}
 	if (!tracks.video || !tracks.audio) throw Error('expected audio and video');
+	const refresh_ms = await refreshInterval();
 	// Chromium pulls remote audio only during active playout, and reports when
 	// it expects to display each frame of a rendered video element.
 	const playout = document.createElement('video');
@@ -118,11 +134,6 @@ export async function capture(stream) {
 		if (!shown.has(id)) shown.set(id, performance.timeOrigin + frame.expectedDisplayTime);
 		feedback.push(frame.expectedDisplayTime - frame.presentationTime);
 		playout.requestVideoFrameCallback(observe);
-	});
-	const refreshes = [];
-	let refresh = requestAnimationFrame(function observe(time) {
-		refreshes.push(time);
-		refresh = requestAnimationFrame(observe);
 	});
 	void playout.play();
 	// The processor taps audio as Chromium fills the output device's buffers.
@@ -140,9 +151,6 @@ export async function capture(stream) {
 			void device.close();
 			output.thread.postMessage({ command: 'stop', origin: origin_ms - offset });
 			const { video, audio } = await output.finished;
-			cancelAnimationFrame(refresh);
-			const refresh_ms = median(refreshes.slice(1).map((time, i) => time - refreshes[i]));
-			if (!(refresh_ms > 0)) throw Error('unknown display refresh interval');
 			// Without any video there is no display feedback to report.
 			const display_feedback_ms = median(feedback) ?? null;
 			const scanout_ms = feedback.length ? scanout(display_feedback_ms, refresh_ms) : 0;

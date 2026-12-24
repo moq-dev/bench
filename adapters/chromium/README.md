@@ -18,7 +18,8 @@ control origin. The workers resolve the following endpoints relative to
 2. Await `capture(incomingStream)` once the subscriber has one track of
    each kind. Allow autoplay so Chromium pulls remote audio. Capture reads
    the processor tracks directly. It also plays the stream in a `<video>` it
-   appends to the page, so call it from a visible page with a body.
+   appends to the page, so call it from a visible page with a body. It first
+   measures the display for half a second, so await it before media flows.
 3. Await `monotonic()` in each browser before playback. It returns the one
    offset from that browser's performance clock to `CLOCK_MONOTONIC`.
 4. Once both peers are connected, await `input.play()` on the source handle.
@@ -44,8 +45,9 @@ processor delivers them earlier.
   observed frame.
 - **Scanout.** Chromium picks each frame for the refresh after its compositor
   frame. A real display reports that delay in `expectedDisplayTime`. Headless
-  output reports none (`display_feedback_ms` near zero), so capture adds the
-  refresh interval it measured from `requestAnimationFrame` as `scanout_ms`.
+  output reports none (`display_feedback_ms` near zero), so capture adds
+  one refresh interval as `scanout_ms`. It measures that interval before
+  playing, because Chromium slows its compositor to the video's frame rate.
 - **Audio** adds `AudioContext.outputLatency` on the default device
   (`audio_output_ms`). WebRTC's lip sync already plays audio early by the same
   delay. Chromium rounds it to 8 ms without microphone permission and 1 ms with it.

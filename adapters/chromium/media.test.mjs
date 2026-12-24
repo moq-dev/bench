@@ -189,9 +189,13 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 		pause() {},
 	};
 	globalThis.document = { createElement: () => playout, body: { append() {} } };
-	let refresh;
-	globalThis.requestAnimationFrame = (callback) => (refresh = callback);
-	globalThis.cancelAnimationFrame = () => {};
+	let refreshes = 0;
+	// Most callbacks are late and skip a refresh.
+	globalThis.requestAnimationFrame = (callback) => {
+		assert.ok(!present, 'measured the refresh during playback');
+		refreshes += refreshes % 5 ? 2 : 1;
+		setImmediate(callback, refreshes * 16);
+	};
 	const uploads = [];
 	replies = (path) => uploads.push(path) && { ok: true };
 	clock = 70;
@@ -201,8 +205,6 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 	present(95, { ...frame, expectedDisplayTime: 92, presentationTime: 92 - feedback });
 	// A repeated callback for the same frame keeps its first display.
 	present(110, { ...frame, expectedDisplayTime: 108, presentationTime: 108 - feedback });
-	// One janky callback spans two refreshes.
-	for (const time of [60, 76, 92, 124, 140]) refresh(time);
 	return output.stop(20000.1, 20000 - performance.timeOrigin);
 }
 
