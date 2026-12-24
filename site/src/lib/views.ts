@@ -75,6 +75,10 @@ export const MODES = {
 	receiver: { label: "Receiving", about: "The impaired client receives. Its downlink carries the media." },
 } as const;
 
+/** Why a stack has no second direction. */
+export const ONCE =
+	"The limited direction always carries the media, and both ends run the same program, so swapping them would repeat the test.";
+
 const SERVED = ["sfu", "relay"];
 
 /** Rows that share a path shape, each in alphabetical order. Nobody gets a better seat. */
@@ -98,6 +102,11 @@ export function rate(bits: number): string {
 /** The direction that carries the media, which is the same link either way round. */
 export function media(scenario: Scenario): Link {
 	return scenario.links.sender.up;
+}
+
+/** Whether a link does anything to what crosses it. */
+export function limited(link: Link): boolean {
+	return Boolean(link.bits_per_second || link.delay_ms || link.loss_pct);
 }
 
 /**

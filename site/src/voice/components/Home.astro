@@ -45,7 +45,7 @@ const start = (group: string, names: string[]) => (names.includes(hardest[group]
 			) : ["dropout", "connect", "rebind", "cellular", "control"].includes(id) ? (
 				<Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} start={start(id, group.scenarios)} also={["uplink.speech_coverage_pct", ...(beside[id] ?? [])]} />
 			) : id === "budget" ? (
-				<Pareto run={run} id="t-budget" scenarios={group.scenarios} start={1500} />
+				<Pareto run={run} id="t-budget" scenarios={group.scenarios} start={start("dropout", group.scenarios) ?? ""} />
 			) : id === "reply" ? (
 				<Tradeoff run={run} id="t-reply" scenarios={group.scenarios} start={start(id, group.scenarios)} late="downlink.latency_ms.p95" title="Reply behind, p95" lost="downlink.audio_coverage_pct" rest="Reply lost" also={["downlink.underruns"]} more={false}>
 					{group.scenarios.map((name, i) => <div class={`panel t-reply-${i}`}><Table run={run} group={id} name={name} /></div>)}

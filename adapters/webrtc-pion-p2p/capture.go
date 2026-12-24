@@ -3,10 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pion/rtcp"
@@ -70,9 +70,18 @@ const audioPeriod = time.Second * samples / rate
 // Serialize decoded PCM at 48 kHz. A late packet starts another block if
 // the device ran dry. A burst waits for the already queued samples to play.
 type speaker struct {
+	mu       sync.Mutex
 	timeline []audioBuffer
+	newest   time.Duration // one past the source time of the last decoded packet
+	frames   int
 	end      time.Time
 	pcm      [samples * 2]byte
+
+	// Only the media-sdk row sets these. Its mixer plays on its own goroutine.
+	mixed  *mixed
+	played chan struct{}
+	closed bool
+	err    error
 }
 
 type audioBuffer struct {
@@ -86,27 +95,46 @@ func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
 		return errors.New("Opus timestamp outside source buffers")
 	}
 	source := time.Duration(ticks) * time.Second / rate
-	n := len(a.timeline)
-	if n > 0 && source <= a.timeline[n-1].source {
+	if source < a.newest {
 		return nil
 	}
 	if err := r.c.decodeAudio(p.Payload, a.pcm[:]); err != nil {
 		return err
 	}
-	now := clock()
+	a.newest = source + 1
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !r.mixer {
+		a.hand(r, source, true, a.pcm[:], clock())
+		return nil
+	}
+	if a.mixed == nil {
+		if err := a.startMixer(r); err != nil {
+			return err
+		}
+	}
+	return errors.Join(a.err, a.mixed.feed(source, a.pcm[:]))
+}
+
+// Log one frame as it leaves for the speaker. Silence that a mixer adds has no source time.
+func (a *speaker) hand(r *run, source time.Duration, audible bool, pcm []byte, now time.Time) {
 	if now.After(a.end) {
-		r.times.Audio = append(r.times.Audio, block{n * samples, r.clock.ms(now)})
+		r.times.Audio = append(r.times.Audio, block{a.frames * samples, r.clock.ms(now)})
 		a.end = now
 	}
-	a.timeline = append(a.timeline, audioBuffer{source, a.end})
+	if audible {
+		a.timeline = append(a.timeline, audioBuffer{source, a.end})
+	}
+	a.frames++
 	a.end = a.end.Add(audioPeriod)
-	_, err := r.audio.output.Write(a.pcm[:])
-	return err
+	r.audio.output.write(pcm)
 }
 
 // Use the buffer covering the picture's source time. Projecting backwards
 // from the newest audio would move queued pictures whenever a packet is lost.
 func (a *speaker) videoAt(ticks uint32) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	source := time.Duration(ticks) * time.Second / 90000
 	i := sort.Search(len(a.timeline), func(i int) bool { return a.timeline[i].source > source })
 	if i == 0 {
@@ -122,9 +150,18 @@ func (a *speaker) videoAt(ticks uint32) time.Time {
 	return at
 }
 
-func (a *speaker) finish(out *os.File) error {
-	_, err := out.WriteAt(wavHeader(len(a.timeline)*samples*2), 0)
-	return err
+func (a *speaker) finish(r *run) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	time.Sleep(time.Until(a.end))
+	a.closed = true
+	if a.mixed != nil {
+		a.mixed.mixer.Stop()
+		r.playout = a.mixed.manifest()
+	}
+	err := r.audio.output.drain()
+	_, sized := r.audio.output.file.WriteAt(wavHeader(a.frames*samples*2), 0)
+	return errors.Join(a.err, err, sized)
 }
 
 // Pion asks for a missing packet every 100 ms, by default.
@@ -226,20 +263,15 @@ func (v *pictures) pop(now time.Time, sink *speaker, patience time.Duration) (da
 
 // Log when a decoded picture leaves for the display. The runner adds the
 // display and speaker delay to every native row.
-func (r *run) show(frame []byte, clock func() time.Time) error {
+func (r *run) show(frame []byte, clock func() time.Time) {
 	at := r.clock.ms(clock())
-	if _, err := r.video.output.WriteString(marker); err != nil {
-		return err
-	}
-	if _, err := r.video.output.Write(frame); err != nil {
-		return err
-	}
+	r.video.output.write([]byte(marker))
+	r.video.output.write(frame)
 	r.times.Video = append(r.times.Video, picture{at, int(r.c.decoder.width), int(r.c.decoder.height)})
-	return nil
 }
 
 func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
-	var sink speaker
+	sink := speaker{played: make(chan struct{}, 1)}
 	var video pictures
 	frame := make([]byte, frameBytes)
 	var ssrc uint32
@@ -290,6 +322,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				video.push(p.data, time.Now())
 			}
 		case <-wake:
+		case <-sink.played:
 		case <-tail:
 			drained = true
 			tail = nil
@@ -314,17 +347,14 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 				lastPLI = time.Now()
 			}
 			if decoded {
-				if err = r.show(frame, time.Now); err != nil {
-					return err
-				}
+				r.show(frame, time.Now)
 			}
 		}
 		if drained && wake == nil {
 			if r.video.received == 0 || r.audio.received == 0 {
 				return errors.New("missing negotiated RTP track")
 			}
-			time.Sleep(time.Until(sink.end))
-			return sink.finish(r.audio.output)
+			return errors.Join(sink.finish(r), r.video.output.drain())
 		}
 	}
 }

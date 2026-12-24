@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, good_report, stamp_reply
+from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, good_report, graded_by, stamp_reply
 from .voice import run
 from .voice.matrix import VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
 from .voice.contract import VoiceAdapter
@@ -18,7 +18,7 @@ class VoiceNetem(Isolated):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
-    @patch.object(run, "grade", fixture_grade)
+    @graded_by(fixture_grade)
     @patch.dict(os.environ, FIXTURE_STOP_EARLY="1")
     def test_missing_live_rebind_aborts_run(self):
         # The executable exits before the 5 s step. Neither backend can claim a rebind.
@@ -33,7 +33,7 @@ class VoiceNetem(Isolated):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
-    @patch.object(run, "grade", fixture_grade)
+    @graded_by(fixture_grade)
     @patch.object(run, "VOICE_SEEDS", (1,))
     @blame_host()
     def test_live_rebind(self):
@@ -61,17 +61,18 @@ class VoiceNetem(Isolated):
             (destination / "report.json").write_text(json.dumps(report))
 
         for name, profile, key in (("moq-native-direct", "blackout-1500-early", "up_bytes"),
-                                   ("ws-opus", "blackout-1500-early-tuned", "up_bytes"),
+                                   ("ws-opus", "blackout-1500-mid", "up_bytes"),
+                                   ("moq-native-direct", "pareto-1500-1500", "up_bytes"),
                                    ("ws-opus", "tts-blackout-2000", "down_bytes")):
             with self.subTest(name=name, profile=profile), blame_host():
                 output = self.root / f"{name}-{profile}"
                 cell = VoiceCell(name, profile)
 
                 def capture(row, latency, source, work, capture=run.capture):
-                    self.assertEqual(latency, 1500 if profile.endswith("-tuned") else 750)
+                    self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
                     capture(row, latency, source, work)
 
-                with (patch.object(run, "voice_matrix", return_value=[cell]), patch.object(run, "grade", grade),
+                with (patch.object(run, "voice_matrix", return_value=[cell]), graded_by(grade),
                       patch.object(run, "capture", capture)):
                     run.run_voice(output, adapter=name, profile=profile)
                 folder = output / cell.path / "1"

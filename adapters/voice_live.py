@@ -19,7 +19,7 @@ from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import pilot
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _active_steps, _activity, _alignment, _clock, _speech_coverage
-from runner.test_voice import Isolated, blame_host, good_report
+from runner.test_voice import Isolated, blame_host, good_report, graded_by
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell
 
@@ -61,7 +61,7 @@ def keep_capture(source, work, destination):
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(Isolated):
     @patch.object(run, "stamp_voice_from_cache", synthetic_corpus)
-    @patch.object(run, "grade", keep_capture)
+    @graded_by(keep_capture)
     @patch.object(run, "VOICE_SEEDS", (1,))
     @patch.object(run, "exclusive", nullcontext)
     def run_cells(self, adapter, *profiles):

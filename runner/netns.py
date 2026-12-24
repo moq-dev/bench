@@ -67,15 +67,18 @@ class Link:
 
 
 def check_support():
-    """Require versions that implement the tc netem seed option."""
+    """Require a tc and kernel that seed netem, and a kernel that counts a tbf backlog right.
+
+    Until 6.13, tbf subtracted a batched UDP send from its backlog without ever adding it.
+    """
     try:
         version = subprocess.check_output(["tc", "-V"], text=True, stderr=subprocess.STDOUT)
     except (FileNotFoundError, subprocess.CalledProcessError) as error:
         raise RuntimeError("netem seed requires iproute2 tc >= 6.7") from error
     iproute = re.search(r"iproute2-(\d+)\.(\d+)", version)
     kernel = re.match(r"(\d+)\.(\d+)", platform.release())
-    if not iproute or not kernel or (int(iproute[1]), int(iproute[2])) < (6, 7) or (int(kernel[1]), int(kernel[2])) < (6, 7):
-        raise RuntimeError("netem seed requires Linux kernel >= 6.7 and iproute2 >= 6.7")
+    if not iproute or not kernel or (int(iproute[1]), int(iproute[2])) < (6, 7) or (int(kernel[1]), int(kernel[2])) < (6, 13):
+        raise RuntimeError("impairment requires Linux kernel >= 6.13 and iproute2 >= 6.7")
 
 
 def setup(namespace, near, far):

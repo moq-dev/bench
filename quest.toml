@@ -19,6 +19,11 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v runner.test_runner"
 
+[tests.batch]
+tier = "pr"
+exclude = ["quest/", "site/", "publish/", ".github/"]
+run = "python3 -m unittest -v runner.test_batch"
+
 [tests.install-scripts]
 tier = "pr"
 run = "python3 -m unittest -v adapters.test_install_scripts"

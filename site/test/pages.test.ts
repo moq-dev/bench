@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { ref } from "@/lib/data";
 import { beside, GAPS, readout } from "@/lib/readout";
-import { copies } from "@/lib/views";
+import { copies, ONCE } from "@/lib/views";
 import { data, dead, read, run, site, texts } from "./fixture";
 
 const dist = join(site, "dist");
@@ -61,6 +61,23 @@ test("every other table does the same, for each seed", () => {
 			}
 		}
 	}
+});
+
+test("a stack that runs one way says why, wherever its other direction would be", () => {
+	const both = Object.keys(run.cells).filter((path) => path.endsWith("/receiver"));
+	const once = Object.keys(run.cells)
+		.map(ref)
+		.filter(({ path, mode }) => mode === "sender" && !both.includes(path.replace(/sender$/, "receiver")));
+	for (const { suite: group, scenario, href } of once.filter((at) => at.scenario !== "clean")) {
+		expect(texts(page(href), ".lede p").join()).toContain(ONCE);
+		expect(texts(page(`/${group}/${scenario}/`), "section p").join()).toContain(ONCE);
+		expect(texts(suite(group), "p.once").join()).toContain(ONCE);
+	}
+	expect(new Set(once.map(({ adapter }) => run.adapters[adapter].topology))).toEqual(
+		new Set(["direct", "p2p", "relay", "sfu"]),
+	);
+	for (const { adapter, scenario } of once)
+		if (["relay", "sfu"].includes(run.adapters[adapter].topology)) expect(scenario).toBe("clean");
 });
 
 test("every page with a picture score says once that each stack picks its own bitrate", () => {

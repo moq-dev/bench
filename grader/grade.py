@@ -5,6 +5,7 @@ import itertools
 import json
 import math
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -94,14 +95,18 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
         temp = Path(directory)
         result = temp / "result"
         result.mkdir()
-        sound, latency = audio.measure(speech, pcm, clock, temp, warmup_s)
-        picture, sync, rows = video.measure(ref, cap, shown, latency, temp, warmup_s)
-        (result / "report.json").write_text(serialize(startup(rows, latency, warmup_s), picture, sound, sync))
-        with (result / "timeline.jsonl").open("w") as file:
-            for row in rows:
-                print(json.dumps(row, allow_nan=False), file=file)
-        audio_end = audio.window(latency, clock, warmup_s * audio.RATE // audio.STEP)[1]
-        render(reference, cap, rows, pcm, clock, audio_end, result / "comparison.mp4", warmup_s)
+        matches, latency = audio.align(speech, pcm, clock)
+        # ViSQOL runs on one core for as long as everything below it.
+        with ThreadPoolExecutor() as pool:
+            sound = pool.submit(audio.score, speech, pcm, clock, matches, latency, temp, warmup_s)
+            picture, sync, rows = video.measure(ref, cap, shown, latency, temp, warmup_s)
+            with (result / "timeline.jsonl").open("w") as file:
+                for row in rows:
+                    print(json.dumps(row, allow_nan=False), file=file)
+            audio_end = audio.window(latency, clock, warmup_s * audio.RATE // audio.STEP)[1]
+            render(reference, cap, rows, pcm, clock, audio_end, result / "comparison.mp4", warmup_s)
+        report = serialize(startup(rows, latency, warmup_s), picture, sound.result(), sync)
+        (result / "report.json").write_text(report)
         result.rename(output)
 
 

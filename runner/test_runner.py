@@ -3,10 +3,14 @@
 import json
 import math
 import os
+import resource
+import select
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from collections import Counter
@@ -52,7 +56,14 @@ class Runner(unittest.TestCase):
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR)
         queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
-                             snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999))
+                             snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
+                             scored=self.scored("low-bw"))
+
+    def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5)):
+        """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
+        begin = 5000 + 1000 * POLICY["warmup_s"]
+        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(zip(("bytes", "backlog"), read))]) for way in ("up", "down")}}
+                for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
 
     def verify(self, cell=SENDER, origin=5000):
         return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
@@ -97,12 +108,29 @@ class Runner(unittest.TestCase):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         steps = [dict(direction="up", at_ms=at, bits_per_second=rate, scheduled_ms=35000 + at, applied_ms=35001 + at)
                  for at, rate in ((10000, 500_000), (20000, 2_000_000))]
-        self.impaired.update(profile="cellular-step", steps=steps)
+        self.impaired.update(profile="cellular-step", steps=steps, scored=self.scored("cellular-step"))
         self.verify(cell)
         for bad in (steps[:1], steps[::-1], [steps[0], {**steps[1], "bits_per_second": 1}],
                     [steps[0], {**steps[1], "applied_ms": 54999}], [steps[0], {**steps[1], "applied_ms": 56000}]):
             with self.subTest(steps=bad), patch.dict(self.impaired, steps=bad), self.assertRaisesRegex(ValueError, "step"):
                 self.verify(cell)
+
+    def test_scored_bytes(self):
+        """A queue counts for the seconds that filled it, whenever it drains."""
+        for before, after, want in (((700, 0), (1700, 0), 1000), ((700, 300), (1700, 0), 700), ((700, 0), (1700, 300), 1300),
+                                    ((700, 300), (1700, 300), 1000)):
+            with self.subTest(before=before, after=after):
+                verdict = self.verify_scored(before=before, after=after)
+                self.assertEqual((verdict["scored_bytes"], verdict["scored_ms"]), (want, 10_002))
+        # A late reading voids the capture, like a late step, and so does a link nothing entered.
+        for reason, bend in (("off schedule", dict(late=(1000, 5))), ("off schedule", dict(late=(3, 1000))),
+                             ("off schedule", dict(late=(-1, 5))), ("no up traffic", dict(before=(700, 1000)))):
+            with self.subTest(bend=bend), self.assertRaisesRegex(ValueError, reason):
+                self.verify_scored(**bend)
+
+    def verify_scored(self, **read):
+        with patch.dict(self.impaired, scored=self.scored("low-bw", **read)):
+            return self.verify()
 
     def test_merge(self):
         near = dict(mode="sender", encoder="x264", versions=dict(chromium="1.2.3"), ice_pair=PAIR)
@@ -154,16 +182,18 @@ class Runner(unittest.TestCase):
                 self.fail("two concurrent runs")
         samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
         adapter = Mock(returncode=None, pid=os.getpid())
-        adapter.wait.side_effect = subprocess.TimeoutExpired("adapter", 1)
         with self.assertRaisesRegex(host.ContendedHost, "saturation"):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
-        adapter.wait.side_effect = lambda **kwargs: setattr(adapter, "returncode", 0)
+        adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
 
     def test_matrix(self):
         cells = list(matrix())
-        self.assertEqual(len(set(cells)), 9 * 19 + 1)
-        self.assertEqual(len(ROWS), 9)
+        # Clean once per row and once more for JS Direct. Seven limited networks, in both modes where they differ.
+        self.assertEqual(len(set(cells)), 12 + 7 * (6 + 2 * 5))
+        both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
+        self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
+        self.assertEqual(len(ROWS), 11)
         self.assertEqual(len(set(SEEDS)), 3)
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
@@ -242,7 +272,7 @@ class Runner(unittest.TestCase):
 
     def test_every_row_shares_the_plane(self):
         cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
-        self.assertEqual(len(cells), 2 * len(ROWS))
+        self.assertEqual(len(cells), 6 + 2 * 5)
         sources = Counter()
         for cell in cells:
             with self.subTest(adapter=cell.adapter, mode=cell.mode):
@@ -264,7 +294,7 @@ class Runner(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=9, browser=9))
+        self.assertEqual(sources, dict(runner=8, browser=8))
 
     def test_reference_display(self):
         cell = Cell("webrtc-str0m-p2p", SENDER.group, SENDER.scenario, SENDER.mode)
@@ -345,21 +375,199 @@ class RunQueue(unittest.TestCase):
         self.monitor("taskset", "-c", str(min(self.cpus)))
         rows = self.rows()
         self.assertTrue(all(row["max_wait"]["wait_ms"] == 0 for row in rows))
+        self.assertTrue(all(row["steal_s"] >= 0 for row in rows))
         # It waited far past the limit all the same.
         self.assertGreater(max(proc["wait_s"] for row in rows for proc in row["processes"]), 10 * host.MAX_WAIT_MS / 1000)
+
+    def python(self, script, *args):
+        """Run a script until the test ends, or for 20 s if this process dies first."""
+        script = "import os, signal, sys, time\nsignal.alarm(20)\n" + script
+        process = subprocess.Popen([sys.executable, "-c", script, *map(str, args)], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, bufsize=0)
+        self.addCleanup(process.__exit__, None, None, None)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.read(1), b"0")
+        return process
+
+    def asleep(self, process):
+        return Path(f"/proc/{process.pid}/stat").read_text().rpartition(")")[2].split()[0] != "R"
+
+    def hog(self, core):
+        """Keep one core busy, and this process off it."""
+        if len(self.cpus) == 1:
+            self.skipTest("requires a second core")
+        os.sched_setaffinity(0, self.cpus - {core})
+        self.python("os.sched_setaffinity(0, {int(sys.argv[1])}); os.write(1, b'0')\nwhile True: pass", core)
+
+    def test_sleep_booked_as_a_wait(self):
+        """Linux 6.12 and later book a sleep as a wait if the thread changes cores early in it."""
+        busy = min(self.cpus)
+        self.hog(busy)
+        other = min(self.cpus - {busy})
+        child = self.python("""
+os.write(1, b"0")
+while os.read(0, 1):
+    os.sched_setaffinity(0, {int(sys.argv[1])})
+    end = time.thread_time() + 0.0015
+    while time.thread_time() < end: pass
+    os.write(1, b"1")
+    os.read(0, 1)
+    os.write(1, b"2")
+""", busy)
+        made_up = 0
+        with host.Waits(child.pid, 5) as waits:
+            thread = waits.threads[child.pid]
+            for i in range(80):
+                child.stdin.write(b"1")
+                self.assertEqual(child.stdout.read(1), b"1")
+                while not self.asleep(child):
+                    pass
+                os.sched_setaffinity(child.pid, {other})
+                time.sleep(0.03 + i % 8 / 2000)  # It depends on where in a 4 ms tick each round falls.
+                began = time.monotonic_ns()
+                waits.scan()
+                booked, counted = thread.waited, waits.wait_ns.get(child.pid, 0)
+                child.stdin.write(b"2")
+                self.assertEqual(child.stdout.read(1), b"2")
+                waits.scan()
+                # The thread still slept at `began`, and has answered by now. It cannot have waited longer.
+                possible = time.monotonic_ns() - began
+                booked, counted = thread.waited - booked, waits.wait_ns[child.pid] - counted
+                self.assertLessEqual(counted, possible)
+                if booked > 1e6 * host.MAX_WAIT_MS + possible:
+                    made_up += 1
+                    self.assertIn(child.pid, waits.watched)
+                if made_up == 3:
+                    return
+        self.skipTest("this kernel books no sleep as a wait")
+
+    def test_wait_after_a_sleep(self):
+        """The monitor counts at least what a thread that times its own waits saw."""
+        core = min(self.cpus)
+        self.hog(core)
+        # Low priority, so that the other process holds it up for long.
+        child = self.python("""
+import struct
+os.sched_setaffinity(0, {int(sys.argv[1])}); os.nice(19); os.write(1, b"0")
+while os.read(0, 1):
+    began = time.monotonic() + 0.03
+    time.sleep(0.03)
+    ran = time.thread_time()
+    while time.thread_time() < ran + 0.005: pass
+    os.write(1, struct.pack("d", time.monotonic() - began - (time.thread_time() - ran)))
+""", core)
+        real = []
+        with host.Waits(child.pid, 5) as waits:
+            while len(real) < 3:
+                while not self.asleep(child):  # Until it waits for its cue.
+                    pass
+                waits.scan()
+                counted = -waits.wait_ns.get(child.pid, 0)
+                child.stdin.write(b"1")
+                while not select.select([child.stdout], [], [], host.SCAN_S)[0]:
+                    waits.scan()
+                waits.scan()
+                counted += waits.wait_ns[child.pid]
+                real += struct.unpack("d", child.stdout.read(8))
+                self.assertGreater(counted / 1e9, real[-1] - 0.001)
+        self.assertGreater(1000 * max(real), host.MAX_WAIT_MS)
+
+    def test_exit_while_listed(self):
+        """The capture lives on when one of its processes exits between two steps of a scan."""
+        for step in ("listdir", "open", "pread"):
+            with self.subTest(step=step):
+                child = self.python("os.write(1, b'0'); time.sleep(60)")
+                original = getattr(os, step)
+
+                def exits(path, *args, **kwargs):
+                    if child.returncode is None:
+                        # The kernel has found the process, but not yet what was asked of it.
+                        if step == "listdir":
+                            found = os.open(os.path.dirname(path), os.O_RDONLY)
+                            self.addCleanup(os.close, found)
+                        child.kill()
+                        child.wait()
+                        if step == "listdir":
+                            return os.open("task", os.O_RDONLY, dir_fd=found)
+                    return original(path, *args, **kwargs)
+                waits = host.Waits(child.pid, 5)
+                with patch.object(os, step, exits), waits:
+                    self.assertIsNotNone(child.returncode)
+                    waits.walk()
+                    self.assertEqual(waits.threads, {})
+                    waits.scan()
+                    waits.judge()
+                    host.sample(waits)
+
+    def test_file_limit(self):
+        """Adapters start with the limit they always had, even next to another capture."""
+        limit = lambda: resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        before, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (before, hard))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (1024, hard))
+        first, second = host.Waits(os.getpid(), 5), host.Waits(os.getpid(), 5)
+        with second:
+            with first:
+                raised = limit()
+            self.assertEqual(limit(), raised)
+        self.assertGreater(raised, 1024)
+        self.assertEqual(limit(), 1024)
+
+    def test_scans_keep_pace(self):
+        """Slow work between scans must not add to the 10 ms between them."""
+        now, scans, rows = 0, [], []
+
+        def spend(seconds):
+            nonlocal now
+            now += seconds
+
+        def scan(_, threads=None):
+            if threads == {}:
+                return
+            scans.append(now)
+            spend(0.003)
+
+        def sample(_):
+            rows.append(now)
+            spend(0.015)
+            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), max_wait=dict(wait_ms=0))
+        capture = Mock(returncode=None, pid=os.getpid())
+        capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
+        with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
+              patch.object(host.Waits, "scan", scan), patch.object(host.Waits, "walk", lambda _: spend(0.004)),
+              patch.object(host.Waits, "judge", lambda _: None)):
+            host.monitor(capture, self.log, 5, sample)
+        gaps = [after - before for before, after in zip(scans[1:], scans[2:])]
+        self.assertLess(max(gaps), 0.0181)  # One scan and sample in a row.
+        self.assertLess(sorted(gaps)[len(gaps) * 9 // 10], 0.0101)
+        # A thread whose waits the kernel made up is read more often in between.
+        waits = host.Waits(os.getpid(), 5)
+        waits.watched, now, scans[:] = {1: None}, 0, []
+        with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend)),
+              patch.object(waits, "scan", lambda threads: scans.append((now, threads)))):
+            waits.sleep(0.0099)
+        self.assertEqual([round(at, 4) for at, _ in scans], [0.0025, 0.005, 0.0075])
+        self.assertTrue(all(threads is waits.watched for _, threads in scans))
+        # Each full row spans the second that the idle rule needs.
+        self.assertTrue(all(1 <= after - before < 1.05 for before, after in zip(rows, rows[1:-1])))
 
     def scan(self, *windows, busy_ms=(6400,) * 4):
         """Feed one thread's cumulative (CPU, wait) in ms through 100 ms windows of a 64-core host."""
         clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
-        reading = iter([[]] + [[(1, 1, *(ms * 10**6 for ms in window))] if window else [] for window in windows])
-        # Pid 1 stands for a live thread nobody restricted.
+        # This process stands for a live thread nobody restricted.
+        thread = host.Thread(os.getpid(), os.getpid())
+        updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else (0, 0)
+                   for i, window in enumerate([None, *windows]))
         with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
-              patch.object(host.Waits, "_read", lambda _: next(reading)),
+              patch.object(host.Waits, "walk", lambda waits: waits.threads.update({thread.tid: thread})),
+              patch.object(thread, "scan", lambda: next(updates)),
               patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
-            waits, peaks = host.Waits(1, 5), []
-            for _ in windows:
-                waits.scan()
-                peaks.append(waits.take()["wait_ms"])
+            peaks = []
+            with host.Waits(1, 5) as waits:
+                for _ in windows:
+                    waits.scan()
+                    waits.judge()
+                    peaks.append(waits.take()["wait_ms"])
         return peaks
 
     def test_attribution(self):
@@ -376,12 +584,47 @@ class RunQueue(unittest.TestCase):
         with patch.object(os, "getpriority", side_effect=[0, 10]):
             self.assertEqual(self.scan((10, 30)), [0])
 
+    def longest(self, *readings):
+        """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart."""
+        thread, waits = host.Thread(os.getpid(), os.getpid()), host.Waits(os.getpid(), 5)
+        self.addCleanup(thread.close)
+        for i, (asleep, waited) in enumerate(readings, 1):
+            if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)[1]):
+                waits.note(thread, wait)
+        return waits.longest[thread.tid][0] / 1e6
+
+    def test_suspect_waits(self):
+        thread = host.Thread(os.getpid(), os.getpid())
+        self.addCleanup(thread.close)
+        thread.update(10**7, True, 10**7, 0, 0)
+        thread.update(2 * 10**7, True, 2 * 10**7, 0, 10**6)
+        self.assertIsNone(thread.suspect_ns)
+        # A whole sleep between two scans, booked as a wait.
+        thread.update(3 * 10**7, True, 3 * 10**7, 0, 10 * 10**6)
+        self.assertEqual(thread.suspect_ns, 3 * 10**7)
+
+    def test_only_waits_count(self):
+        asleep, ready = True, False
+        # The kernel booked 45 ms, but the thread slept until at least the last scan.
+        self.assertEqual(self.longest(*[(asleep, 0)] * 4, (ready, 45)), 10)
+        # It woke early in the wait, and has been ready since.
+        self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 3, (ready, 45)), 40)
+        # Never seen asleep, so all of it may be real.
+        self.assertEqual(self.longest(*[(ready, 0)] * 4, (ready, 45)), 45)
+        # Seen asleep only after the wait ended.
+        self.assertEqual(self.longest(*[(ready, 0)] * 4, (asleep, 45)), 45)
+        # A move between cores books a wait in parts.
+        self.assertEqual(self.longest((asleep, 0), (ready, 0), (ready, 12), (ready, 12), (ready, 24)), 24)
+        # The parts count together wherever they fall, but not once 100 ms have passed.
+        self.assertEqual(self.longest(*[(ready, 0)] * 8, (ready, 12), (ready, 12), (ready, 24)), 24)
+        self.assertEqual(self.longest((ready, 12), *[(ready, 12)] * 9, (ready, 24)), 12)
+
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Netns(unittest.TestCase):
     """Run the fixture roles, or raw datagrams, over the kernel's own queues."""
 
-    def capture(self, cell=SENDER, seed=1, profile=None, **bend):
+    def capture(self, cell=SENDER, seed=1, profile=None, scored_s=0.1, **bend):
         """Capture with one bent observation. Return the evidence folder and supervisor log."""
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -395,7 +638,7 @@ class Netns(unittest.TestCase):
         self.log = root / "log"
         with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
               # Fixture runs publish no scores, so they do not need an idle host.
-              patch.dict(POLICY, warmup_s=0.5, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
+              patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
               self.log.open("w") as log,
               patch.object(transport.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
                            popen(*args, stderr=log, **options)),
@@ -417,6 +660,11 @@ class Netns(unittest.TestCase):
                 for direction in ("up", "down"):
                     queue = actual["snapshots"][-1][direction]["qdiscs"][1]
                     self.assertEqual((queue["options"]["seed"], queue["options"]["delay"]["delay"]), (seed, 0.04))
+                first, last = actual["scored"]
+                for reading, due in ((first, 100), (last, 200)):
+                    self.assertGreaterEqual(reading["time_ms"], actual["origin_ms"] + due)
+                self.assertEqual(actual["verdict"]["scored_ms"], last["time_ms"] - first["time_ms"])
+                self.assertLess(actual["verdict"]["scored_bytes"], actual[cell.direction]["bytes"])
 
     def test_one_plane(self):
         """Hand-off times reach the grader delayed exactly once, and a browser's untouched."""
@@ -446,20 +694,21 @@ class Netns(unittest.TestCase):
     def test_anchored_steps(self):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         profile = cell.profile(1).replace('"10s"', '"300ms"').replace('"20s"', '"600ms"')
-        actual = self.capture(cell, profile=profile, seconds=1.4)
+        actual = self.capture(cell, profile=profile, scored_s=0.9, seconds=1.1)
         for step, at, rate in zip(actual["steps"], (300, 600), (500_000, 2_000_000), strict=True):
             self.assertEqual((step["at_ms"], step["bits_per_second"]), (at, rate))
-            self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 500 + at)
+            self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 100 + at)
             self.assertGreaterEqual(step["applied_ms"], step["scheduled_ms"])
         rates = [snap["up"]["qdiscs"][2]["options"]["rate"] * 8 for snap in actual["snapshots"]]
         self.assertEqual(rates, [2_000_000, 500_000, 2_000_000, 2_000_000])
-        for reason, bend in (("before 2 impairment steps", dict(seconds=0.2)),
-                             ("before 1 impairment steps", dict(seconds=0.95)),
-                             ("no traffic after the last impairment step", dict(seconds=0.95, until_bps=3_000_000))):
+        for reason, bend in (("before 3 steps or readings", dict(seconds=0.2)),
+                             ("before 2 steps or readings", dict(seconds=0.55)),
+                             ("before 1 steps or readings", dict(seconds=0.55, until_bps=3_000_000)),
+                             ("no traffic after the last impairment step", dict(seconds=0.55, idle_until=1.1))):
             with self.subTest(reason=reason):
                 with self.assertRaises(subprocess.CalledProcessError):
                     # A last rate of its own tells the fixture when that step has landed.
-                    self.capture(cell, profile=profile.replace("= 2000000 }", "= 3000000 }"), **bend)
+                    self.capture(cell, profile=profile.replace("= 2000000 }", "= 3000000 }"), scored_s=0.9, **bend)
                 self.assertIn(reason, self.log.read_text())
 
     def test_unsupported_profiles(self):
@@ -480,7 +729,7 @@ class Netns(unittest.TestCase):
                                          env={**os.environ, "PYTHONPATH": str(FIXTURES.parents[1])})
         actual = json.loads(output)
         for cell in matrix():
-            if cell.adapter != SENDER.adapter or cell.scenario == "clean":
+            if cell.adapter != "webrtc-livekit-sfu" or cell.scenario == "clean":
                 continue
             with self.subTest(cell=cell):
                 config = tomllib.loads(cell.profile(3))[cell.direction]
@@ -493,19 +742,17 @@ class Netns(unittest.TestCase):
                     self.assertEqual(options.get("delay", {}).get("jitter", 0), netns.duration(config.get("jitter", "0s")))
                     self.assertAlmostEqual(options.get("loss-random", {}).get("loss", 0), config.get("loss", 0), 6)
                     held = bottleneck["options"]
-                    if "batch" in config:
-                        self.assertEqual(held["rate"]["rate"] * 8, rate["bits_per_second"])
-                        self.assertEqual((held["slot"]["packets"], held["slot"]["min-delay"], held["slot"]["max-delay"]),
-                                         (5, 0.02, 0.02))
-                    else:
-                        self.assertEqual(held["rate"] * 8, rate["bits_per_second"])
-                        # tc reports the queue without the one frame in the bucket.
-                        frame = netns.FRAME * 8 / rate["bits_per_second"]
-                        self.assertAlmostEqual(held["lat"] / 1e6 + frame, netns.duration(config["rate"]["queue"]), 3)
+                    self.assertEqual(held["rate"] * 8, rate["bits_per_second"])
+                    # tc reports the queue without the one frame in the bucket.
+                    frame = netns.FRAME * 8 / rate["bits_per_second"]
+                    self.assertAlmostEqual(held["lat"] / 1e6 + frame, netns.duration(config["rate"]["queue"]), 3)
         for name in ("tbf", "batch"):
             with self.subTest(step=name):
                 self.assertGreater(actual[name]["held"], 40)
                 self.assertEqual(actual[name]["order"], list(range(80)))
+        grants = actual["batch"]["options"]
+        self.assertEqual(grants["rate"]["rate"] * 8, 1_000_000)
+        self.assertEqual((grants["slot"]["packets"], grants["slot"]["min-delay"], grants["slot"]["max-delay"]), (5, 0.02, 0.02))
         # The token bucket drains its backlog of 1042-byte frames at the new 1 Mbit/s.
         self.assertAlmostEqual(actual["tbf"]["last_s"], actual["tbf"]["held"] * 1042 * 8 / 1e6, delta=0.05)
         # Full 1514-byte frames pass, and the backlog behind the first waits at most 100 ms.
@@ -519,6 +766,11 @@ class Netns(unittest.TestCase):
         self.assertEqual(first, again)
         self.assertNotEqual(first, other)
         self.assertEqual(actual["gso"], first)
+        # Bytes that left plus bytes still queued are what entered, however the sender batched them.
+        held, left = actual["accounting"]
+        self.assertGreater(held[1], 30 * 1042)
+        self.assertEqual(left, [40 * 1042, 0])
+        self.assertEqual(sum(held), sum(left))
 
 
 if __name__ == "__main__":

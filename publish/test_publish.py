@@ -353,15 +353,20 @@ class Video(Cases, unittest.TestCase):
                            ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
             self.assertLessEqual(needs, set(run.CATALOG["metrics"][key]["with"]))
 
-    def test_bitrate_is_what_the_kernel_saw_cross(self):
-        """Neither the stack's own count nor a configured cap can stand in for it."""
+    def test_bitrate_is_what_the_kernel_counted(self):
+        """It comes from the raw counters around the scored seconds, and no derived field can stand in for them."""
         root = self.copy()
-        seconds = POLICY["warmup_s"] + POLICY["duration_s"][self.impaired.scenario]
+        path = root / self.impaired.path / "2/impairment.report.json"
+        seconds = POLICY["duration_s"][self.impaired.scenario]
 
-        def cross(report):
-            report[self.impaired.direction]["bytes"] = report["verdict"]["impaired_bytes"] = 125_000 * seconds
+        def count(report):
+            first, last = (reading[self.impaired.direction]["qdiscs"][0] for reading in report["scored"])
+            last.update(bytes=first["bytes"] + 124_000 * seconds, backlog=first["backlog"] + 1000 * seconds)
 
-        self.rewrite(root / self.impaired.path / "2/impairment.report.json", cross)
+        self.rewrite(path, count)
+        with self.assertRaisesRegex(ValueError, "does not support its verdict"):
+            run.capture(root, self.impaired, 2)
+        self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds))
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual(measured["metrics"]["link.bitrate_bps"], 1_000_000)
 
@@ -405,7 +410,15 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ADAPTERS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
-        self.assertEqual(sorted(name for group in voice.groups(described).values() for name in group["scenarios"]), sorted(described))
+        grouped = {name: group["scenarios"] for name, group in voice.groups(described).items()}
+        # The sweep borrows its default budget from the dropout tests. Nothing else is in two groups.
+        borrowed = ["blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"]
+        self.assertEqual(sorted(sum(grouped.values(), [])), sorted([*described, *borrowed]))
+        budgets = {}
+        for name in grouped["budget"]:
+            budgets.setdefault((described[name]["blackout_ms"], described[name]["placement"]), []).append(described[name]["budget_ms"])
+        self.assertEqual(budgets, {(500, "mid"): [150, 350, 750, 1500, 3000], (1500, "mid"): [150, 350, 750, 1500, 3000], (1500, "end"): [750, 1500]})
+        self.assertLessEqual(set(borrowed), set(grouped["budget"]))
         self.assertLessEqual(catalog["scenarios"].keys(), described.keys())
         labels = Counter(text["label"] for text in described.values())
         self.assertEqual(set(labels.values()), {1}, labels)

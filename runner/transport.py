@@ -105,7 +105,27 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
         raise ValueError(f"invalid or bypassed {cell.direction} media")
-    return dict(direction=cell.direction, encoded_bytes=encoded, impaired_bytes=crossed, byte_floor=True)
+    return dict(direction=cell.direction, encoded_bytes=encoded, impaired_bytes=crossed, byte_floor=True,
+                **scored(cell, report))
+
+
+def scored(cell: Cell, report: dict):
+    """Count what entered the impaired link during the scored seconds, from the kernel's raw counters.
+
+    What waits in the link's queue when the warmup ends belongs to the warmup, and what waits there
+    when the clip ends belongs to the score. Neither a long queue nor a slow exit changes the count.
+    """
+    begin = report["origin_ms"] + 1000 * POLICY["warmup_s"]
+    first, last = report["scored"]
+    for reading, due in ((first, begin), (last, begin + 1000 * POLICY["duration_s"][cell.scenario])):
+        if not 0 <= reading["time_ms"] - due < netns.STEP_LATE_MS:
+            raise ValueError("scored seconds read off schedule")
+    # The outermost queue's backlog includes the queues inside it.
+    before, after = (queue["bytes"] + queue["backlog"] for queue in (
+        reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
+    if after <= before:
+        raise ValueError(f"no {cell.direction} traffic during the scored seconds")
+    return dict(scored_bytes=after - before, scored_ms=last["time_ms"] - first["time_ms"])
 
 
 def capture(cell: Cell, seed: int, source: Path, work: Path):
@@ -120,7 +140,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
     with tempfile.TemporaryDirectory(prefix="moq-bench-") as control:
         command = [*netns.UNSHARE, sys.executable, "-m", "runner.transport",
                    ROOT / "adapters" / cell.adapter / "run", cell.mode, str(POLICY["warmup_s"]),
-                   source, work, control]
+                   str(POLICY["duration_s"][cell.scenario]), source, work, control]
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as supervisor:
             try:
                 monitor(supervisor, evidence / "host.jsonl", POLICY["min_idle_pct"])
@@ -166,7 +186,7 @@ def read_origin(control: Path, started: float):
     return origin
 
 
-def supervise(executable: str, mode: str, warmup_s: float, source: Path, work: Path, control: Path):
+def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path):
     """Impair the veth and run both roles across it, inside the new namespaces."""
     netns.check_support()
     netns.setup("peer", LINKS["up"].interface, LINKS["down"].interface)
@@ -178,6 +198,11 @@ def supervise(executable: str, mode: str, warmup_s: float, source: Path, work: P
 
     def snapshot():
         return dict(time_ms=now(), **{direction: link.counters() for direction, link in LINKS.items()})
+
+    def reading():
+        """Read the queues through the open tc alone, which takes under 1 ms and starts no process."""
+        queues = {direction: dict(qdiscs=link.batch()[0]) for direction, link in LINKS.items()}
+        return dict(time_ms=now(), **queues)
 
     def sent(before, after, direction):
         """Count what left the queue and the interface since an earlier snapshot."""
@@ -196,8 +221,9 @@ def supervise(executable: str, mode: str, warmup_s: float, source: Path, work: P
                      "--timestamps-out", work / "timestamps.json"]
         return args if role == "impaired" else ["ip", "netns", "exec", "peer", *args]
 
-    pending = transitions(profile)
-    snapshots = [snapshot()]
+    # Read the counters as the warmup ends and as the clip does. No adapter is told of either.
+    pending = sorted([(0,), (1000 * scored_s,), *transitions(profile)], key=lambda event: event[0])
+    snapshots, readings = [snapshot()], []
     steps, origin, drained = [], None, math.inf
     started = now()
     with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
@@ -216,26 +242,30 @@ def supervise(executable: str, mode: str, warmup_s: float, source: Path, work: P
                 if now() > drained:
                     raise TimeoutError("one adapter role outlived the other")
             if origin is not None and pending and now() >= origin + warmup_s * 1000 + pending[0][0]:
-                at, direction, rate = pending.pop(0)
-                netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
-                steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
-                                  scheduled_ms=origin + warmup_s * 1000 + at, applied_ms=now()))
-                snapshots.append(snapshot())
-                if sent(*snapshots[-2:], direction) <= 0:
-                    raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
+                at, *step = pending.pop(0)
+                if step:
+                    direction, rate = step
+                    netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
+                    steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
+                                      scheduled_ms=origin + warmup_s * 1000 + at, applied_ms=now()))
+                    snapshots.append(snapshot())
+                    if sent(*snapshots[-2:], direction) <= 0:
+                        raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
+                else:
+                    readings.append(reading())
             time.sleep(0.01)
     if origin is None:
         raise ValueError("missing origin.json")
     if pending:
-        raise ValueError(f"adapter exited before {len(pending)} impairment steps")
+        raise ValueError(f"adapter exited before {len(pending)} steps or readings")
     snapshots.append(snapshot())
     if steps and sent(*snapshots[-2:], steps[-1]["direction"]) <= 0:
         raise ValueError("no traffic after the last impairment step")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
-                  origin_ms=origin, **totals, steps=steps, snapshots=snapshots)
+                  origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     (work / "impairment.json").write_text(json.dumps(report))
 
 
 if __name__ == "__main__":
-    supervise(sys.argv[1], sys.argv[2], float(sys.argv[3]), *map(Path, sys.argv[4:]))
+    supervise(*sys.argv[1:3], *map(float, sys.argv[3:5]), *map(Path, sys.argv[5:]))

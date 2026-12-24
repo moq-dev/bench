@@ -1,10 +1,11 @@
 # A/V runner
 
 Run from the repository root on a dedicated Linux benchmark host. The full
-command requires all nine executables listed in [the registry](matrix.py).
+command requires all eleven executables listed in [the registry](matrix.py).
 They ship in the adapter quests. The host must allow unprivileged user
-namespaces. The runner checks that its kernel and iproute2 are both 6.7 or
-newer, the first with a seeded `tc netem`.
+namespaces. The runner checks for iproute2 6.7 or newer, the first
+with a seeded `tc netem`, and for Linux 6.13 or newer, the first whose `tbf`
+counts a batched UDP send in its backlog.
 
 ```sh
 quest gate nix develop --command python3 -m runner runs/1/new-run
@@ -15,6 +16,31 @@ The destination must be new. Either filter makes a diagnostic run, which
 includes Clean and never writes an index. The runner holds an exclusive
 host lock through grading and publication. A failed seed stops the entire
 invocation. Start over with a fresh matrix.
+
+## Batches
+
+Both suites capture a few runs in a row, then stop capturing and grade them all
+at once, one grader each ([`batch.py`](batch.py)). Nothing is graded while a
+capture runs, so no capture shares a core, cache or memory bandwidth with a
+grader. The scores and the comparison video don't depend on the batch.
+
+- **Size.** One capture per physical core, read for each batch. Free disk and
+  memory lower it: each capture needs 7 GB of disk until its scores are done
+  (2.9 GB of raw A/V and 3.3 GB of frames for VMAF at most) and 2 GB of memory
+  (a Voice grader peaks at 1.6 GB). With 8 cores, keep 56 GB of disk free beyond
+  the 10 GB of stamped inputs and the results, and 16 GB of memory.
+- **Failures.** All Clean captures are graded and gated before the first impaired
+  one starts, and never share a batch with one. A failed capture still ends the run at
+  once. A failed grade ends it after the rest of its batch was captured. Either
+  way nothing is published.
+- **Between captures.** Every grader process is gone and every file is written back
+  before a capture starts, so it competes with nothing from the one before it.
+- **Interrupts.** The kernel kills every grader with the runner. A run stopped by
+  anything but Ctrl-C leaves its staging directory, named `tmp*`, beside the output.
+  The workflow's machine is wiped after each job. After a manual run, remove it yourself.
+
+On 8 cores, grading takes about 1 hour of a full A/V run instead of 2.7, and
+15 minutes of a full Voice run instead of 1.4 hours.
 
 ## Adapter contract
 
@@ -47,8 +73,13 @@ roles crosses the impaired link. All file paths are absolute.
 
 Both roles start at once, so build steps in `run` need a lock. Neither learns
 the warmup, scenario or profile. Disable fallback paths and reject
-renegotiations that leave this contract. Clean uses sender mode except that
-MoQ JS Direct also runs receiver mode to test its reversed media pipeline.
+renegotiations that leave this contract.
+
+The bottleneck always follows the media, so the mode picks which side of a relay
+or SFU it is on. A direct row has no such side: with the same program at both
+ends, receiver mode only swaps which end connects. `Row.modes` therefore gives
+those rows sender mode alone. MoQ JS Direct runs both everywhere because its ends
+differ, and the relays and SFUs run Clean once.
 
 Each role reports what it observed in session metrics or selected ICE stats.
 The runner merges both into `adapter.json`, rejecting any disagreement, and
@@ -212,20 +243,33 @@ process to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
-and applied step times. The runner requires:
+and applied step times.
+
+`scored` holds the same `tc` counters read twice more, as the warmup ends and
+as the clip ends. What entered the link in between is the growth of the
+outermost queue's `bytes` plus `backlog`, in `verdict.scored_bytes`. So what
+waits in the link's queue as the warmup ends is not charged to the score, what
+waits there as the clip ends is, and how long a stack takes to exit changes
+nothing. What a stack holds back in its own buffers counts once it sends it, at
+both ends alike. Dividing by `scored_ms`, the time between the two readings,
+keeps a few ms of lateness out of the rate. A reading takes the `tc` that is
+already open, under 1 ms and no new process, and changes nothing on the link.
+
+The runner requires:
 
 - traffic both ways, with at least half the encoded bytes sent in the media
   direction. Reverse traffic cannot make up the difference.
 - the cell's profile name, and its seed as the kernel reports it.
 - every step in order, less than one second late, with media flowing before
   and after it.
+- both `scored` readings, less than one second late too, with media in between.
 - media endpoints on `10.231.0.1` and `10.231.0.2`, and one `origin_ms`
   across both roles.
 
 ## Profiles and publication
 
 [Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
-near-zero profiles and its audio-quality A/V profiles from
+near-zero profiles and its `av-bloat` profile from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
 way. LiveTok-parity applies the cap and loss on the media path with equal
@@ -241,12 +285,15 @@ covers stock Chromium P2P, which needs 24.25 s to reach 720p. Adapters receive
 one continuous clip and no hint of the boundary.
 
 Profile steps count from the end of the warmup and always follow a 10-second
-scored baseline. The upstream `av-bloat` and
-`av-staircase` profiles had a 30-second lead-in. It is now the shared warmup
-plus the 10-second baseline.
+scored baseline. The upstream `av-bloat` had a 30-second lead-in, which is now the
+shared warmup plus that baseline.
+
+Every scenario must add something no other one tests. MoQ's `cellular-bursty` and `av-staircase` are
+left out: the first releases packets in bursts, which only Voice still tests, and
+the second drops twice in a row over the range `av-bloat` crosses at once.
 
 Stationary scenarios score one 10-second clip. Dynamic scenarios include a
-full clip after recovery, with 65 scored seconds for the upstream A/V staircase.
+full clip after recovery.
 The shared stamper loops before assigning IDs and generating the audio pilot.
 Epoch 1 has never been published, so these profiles changed in place with a
 schema bump. After the first publication, change profiles or policy only in
@@ -271,7 +318,7 @@ scored about 3.21, 3.59 and 3.72 ViSQOL MOS, each with 100% audio coverage,
 zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
-The runner logs cumulative host CPU and idle seconds, used memory and
+The runner logs cumulative host CPU, idle and steal seconds, used memory and
 per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
 to `host.jsonl`. Take differences between monotonic samples for utilization.
 Sampling starts as the runner creates the namespaces, repeats every second and
@@ -282,10 +329,17 @@ Two rules void a capture on a contended host, from launch to exit:
 
 - **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
   wait and steal count as busy.
-- **Wait.** Any adapter thread spent more than 20 ms of a 100 ms window ready
-  to run without getting a core, per the kernel's `schedstat`. That is one Opus
-  packet, the media period every row shares. `max_wait` in each sample holds
-  the longest wait since the last one that counts against the host.
+- **Wait.** Any adapter thread spent more than 20 ms of any 100 ms ready to run
+  without getting a core. That is one Opus packet, the media period every row
+  shares. `max_wait` in each sample holds the longest wait since the last one
+  that counts against the host.
+
+Waits come from each thread's `schedstat`, read every 10 ms along with whether
+the thread sleeps. Linux 6.12 and later can book a sleep as a wait
+([proposed fix](https://ratatoskr.run/lkml/2026/09/17538628)). A sleeping thread
+waits for no core, so only the part of a wait after the thread was last seen
+asleep counts, in `max_wait` and `wait_s` alike. A thread never seen asleep has
+its whole wait counted.
 
 An adapter that starves itself keeps its result. The wait rule ignores:
 
@@ -307,7 +361,7 @@ and VoIP Opus. Require at least 98% audio coverage and at most
 2% silence so a short surviving fragment cannot pass. Median signed lip
 offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
 allowing initial convergence while checking drift. Offline stamping and
-grading are outside the monitored window.
+grading are outside the monitored window, and never overlap it.
 
 ## Voice AI epoch-1 harness
 
@@ -407,14 +461,20 @@ Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 happened. The runner voids a capture whose stamp falls outside it, so convert
 browser `performance.now()` readings before writing them.
 
-Every adapter runs a scenario at the same `max_latency` budget. Blackout placements
-run at the 750 ms default, and their `-tuned` twins repeat the identical impairment
-at 1500 ms. The `pareto-*` scenarios sweep the full 150 to 3000 ms grid mid-utterance.
+Every adapter runs a scenario at the same `max_latency` budget, 750 ms by default. The
+`pareto-*` scenarios repeat `blackout-500-mid` and `blackout-1500-mid` at 150, 350, 1500 and
+3000 ms, and `blackout-1500-end` at 1500 ms. Those three are the sweep's 750 ms points. The end
+of a turn has its own test because `webrtc-chrome-tuned` pays less for a bigger budget there. The
+runner refuses two scenarios with the same link and budget.
+
+Four rows have no budget to set: `webrtc-chrome-default`, `webrtc-livekit-sfu`, `ws-opus` and
+`ws-pcm16`, listed as `UNBUDGETED` in [the matrix](voice/matrix.py). They skip `pareto-*`,
+which would only repeat their dropout cells, and a run that asks for it is refused.
 
 A manifest's `max_latency_ms` is the limit the live receiver applied. Shipping Chromium has no
 such limit, so `webrtc-livekit-sfu` and `webrtc-chrome-default` report `null` and each endpoint
-lists its measured jitter buffer waits in `buffer_wait_ms`. Their `-tuned` twins and `pareto-*`
-sweep are expected to stay flat.
+lists its measured jitter buffer waits in `buffer_wait_ms`. TCP delivers every byte in order, so
+the WebSocket rows report the budget they accepted but skip nothing to meet it.
 
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 
@@ -426,8 +486,8 @@ netem counts queue entries, and segmentation offload would let one entry carry a
 whole TCP or QUIC batch. `gso_max_segs 1` stops TCP batches at the sender, and a
 `tbf` parent on both veth ends splits `UDP_SEGMENT` batches, so no entry exceeds
 one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs also use the
-`tc netem seed` option, so the runner fails before capture unless the Linux
-kernel and iproute2 are both version 6.7 or newer.
+`tc netem seed` option, so the runner fails before capture on an iproute2
+older than 6.7. It shares the A/V runner's kernel floor of 6.13.
 
 ### Opus mode
 
