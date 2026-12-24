@@ -282,7 +282,7 @@ again from scratch. This happens before grading, so no score or media can
 influence it, and it is the same for every row. Anything else that goes wrong
 still stops the run, even in the second that shows contention.
 
-The runner first waits 10 s, doubling with each void, and until the host passes
+The runner first waits 60 s, doubling with each void, and until the host passes
 the idle rule for two seconds. The whole run fails, publishing nothing, once a
 capture is voided 5 times, waits 30 minutes, or the run has lost 24 hours to
 contention. That bounds the worst case below the 5 days GitHub allows a

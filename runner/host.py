@@ -18,10 +18,11 @@ LOCK = Path("/tmp/moq-bench.lock")
 MAX_WAIT_MS = 20
 # Short enough that harmless waits do not add up to the limit.
 WINDOW_S = 0.1
-# A capture gets this many recordings. The first retry waits this long, and each later one twice as long.
+# A capture gets this many recordings. The first retry waits this long, and each later one twice as
+# long, 15 minutes in all. A build can starve threads while the idle rule passes, so only time sits it out.
 MAX_ATTEMPTS = 5
-BACKOFF_S = 10
-# Long enough to sit out another build on the host.
+BACKOFF_S = 60
+# Twice that, for a host that stays saturated.
 MAX_WAIT_S = 30 * 60
 # Everything one run may lose to contention. With 8.3 h of A/V media, or about 30 h of Voice, and
 # grading, the worst case still fits the 5 days GitHub allows a self-hosted job.

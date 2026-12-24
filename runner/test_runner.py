@@ -208,7 +208,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(attempts["attempts"], 3)
         self.assertEqual(attempts["voids"], [
             dict(attempt=number, reason=str(void), after_s=40, samples=void.samples, waited_s=waited)
-            for number, waited in ((1, 10), (2, 20))])
+            for number, waited in ((1, 60), (2, 120))])
 
     def test_only_contention_is_recorded_again(self):
         void = host.ContendedHost("contended host: test", [{}])
@@ -239,8 +239,8 @@ class Runner(unittest.TestCase):
         shutil.rmtree(self.root / "work")
         # The run has little left to lose.
         recorder = host.Recorder(5)
-        recorder.lost_s = host.MAX_LOST_S - 100
-        with self.assertRaisesRegex(host.ContendedHost, "within 60 s"):
+        recorder.lost_s = host.MAX_LOST_S - 140
+        with self.assertRaisesRegex(host.ContendedHost, "within 100 s"):
             self.record(void, None, idle=lambda now: False, recorder=recorder)
 
     def test_matrix(self):
