@@ -18,7 +18,7 @@ import numpy as np
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import pilot
 from grader.voice.score import _active_steps, _activity, _alignment, _clock, _speech_coverage
-from runner.test_voice import Isolated, good_report
+from runner.test_voice import Isolated, blame_host, good_report
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell
 
@@ -64,18 +64,21 @@ class Live(Isolated):
     @patch.object(run, "VOICE_SEEDS", (1,))
     @patch.object(run, "exclusive", nullcontext)
     def run_cells(self, adapter, *profiles):
-        """Run each profile once and return its evidence directory by name."""
+        """Run each profile once, inside a `judged` test, and return its evidence directory by name."""
         # Each cell has its own namespaces, so a one-cell matrix per thread runs them together.
         thread = threading.local()
 
         def run_cell(profile):
             thread.cell = VoiceCell(adapter, profile)
             output = self.root / profile
-            run.run_voice(output, adapter=adapter)
+            with blame_host():
+                run.run_voice(output, adapter=adapter)
             return output / thread.cell.path / "1"
 
         with patch.object(run, "voice_matrix", lambda: [thread.cell]), ThreadPoolExecutor(len(profiles)) as pool:
-            return dict(zip(profiles, pool.map(run_cell, profiles)))
+            folders = dict(zip(profiles, pool.map(run_cell, profiles)))
+        self.calls += folders.values()
+        return folders
 
     def manifest(self, folder):
         return json.loads((folder / "adapter.json").read_text())

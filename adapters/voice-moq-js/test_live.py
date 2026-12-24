@@ -15,7 +15,7 @@ import numpy as np
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.rir import convolve_rir
 from grader.voice.score import _clock
-from runner.test_voice import good_report, idle_sample
+from runner.test_voice import blame_host, good_report, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
@@ -99,7 +99,8 @@ class Live(unittest.TestCase):
 
         def run_cell(cell):
             thread.cell = cell
-            run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
+            with blame_host():
+                run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
 
         # Unscored runs may share the host with each other and with real benchmarks.
         for name, value in (("stamp_voice_from_cache", stamp), ("grade", grade), ("sample", idle_sample),
@@ -111,13 +112,15 @@ class Live(unittest.TestCase):
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(run_cell, cells))
 
+    def folder(self, row, scenario):
+        return self.root / row / scenario / VoiceCell(row, scenario).path / "1"
+
     def read(self, row, scenario):
-        folder = self.root / row / scenario / VoiceCell(row, scenario).path / "1"
-        return [json.loads((folder / name).read_text()) for name in ("adapter.json", "impairment.report.json", "evidence.json")]
+        return [json.loads((self.folder(row, scenario) / name).read_text()) for name in ("adapter.json", "impairment.report.json", "evidence.json")]
 
     def each(self, scenario, check):
         for row in ROWS:
-            with self.subTest(row=row):
+            with self.subTest(row=row), blame_host([self.folder(row, scenario)]):
                 check(*self.read(row, scenario))
 
     def test_clean(self):
@@ -138,8 +141,9 @@ class Live(unittest.TestCase):
 
     def test_max_latency_trades_loss_for_delay(self):
         for row in ROWS:
-            with self.subTest(row=row):
-                (tight, _, lost), (loose, _, late) = (self.read(row, f"pareto-1500-{budget}") for budget in (150, 3000))
+            scenarios = [f"pareto-1500-{budget}" for budget in (150, 3000)]
+            with self.subTest(row=row), blame_host([self.folder(row, scenario) for scenario in scenarios]):
+                (tight, _, lost), (loose, _, late) = (self.read(row, scenario) for scenario in scenarios)
                 self.assertEqual([tight["agent"]["max_latency_ms"], loose["agent"]["max_latency_ms"]], [150, 3000])
                 # A blackout longer than the budget costs the speech that outlived it.
                 self.assertLess(coverage(lost["up"]), 90)

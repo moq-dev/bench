@@ -14,7 +14,7 @@ import numpy as np
 
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.score import _clock
-from runner.test_voice import good_report, idle_sample
+from runner.test_voice import blame_host, good_report, idle_sample
 from runner.voice import run
 from runner.voice.matrix import POLICY, VoiceCell
 
@@ -64,7 +64,8 @@ class Live(unittest.TestCase):
 
         def run_cell(cell):
             thread.cell = cell
-            run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
+            with blame_host():
+                run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
 
         # Unscored runs may share the host with each other and with real benchmarks.
         for name, value in (("stamp_voice_from_cache", stamp), ("grade", grade), ("sample", idle_sample),
@@ -79,8 +80,8 @@ class Live(unittest.TestCase):
 
     def each(self, scenario, check):
         for row in ROWS:
-            with self.subTest(row=row):
-                folder = self.root / row / scenario / VoiceCell(row, scenario).path / "1"
+            folder = self.root / row / scenario / VoiceCell(row, scenario).path / "1"
+            with self.subTest(row=row), blame_host([folder]):
                 check(*(json.loads((folder / name).read_text())
                         for name in ("adapter.json", "impairment.report.json", "latency.json")))
 
