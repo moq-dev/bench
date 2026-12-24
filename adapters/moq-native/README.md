@@ -2,7 +2,8 @@
 
 `moq-native-direct` and `moq-native-relay` run the `moq` and `moq-relay` that
 the flake pins. This directory only starts them, reads what they report, and
-converts it to the runner's capture contract.
+converts it to the runner's capture contract. [MoQ JS Direct](../moq-js-direct/)
+reuses `adapter.py` for its server end.
 
 ```sh
 quest gate nix develop --command python3 -m unittest discover -v -s adapters/moq-native

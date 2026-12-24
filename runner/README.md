@@ -185,9 +185,12 @@ Opus. Below that, the stack's congestion control decides.
 | Pion, str0m | 4 Mbps | 4 Mbps | | 64 kbps | The shared demand |
 | MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | 99 kbps | `moq`, which codes the mono clip as stereo |
 | MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
+| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, 99 kbps from the server | The sending end: `@moq/publish` or `moq` |
 
 On a fast link, part of a row's picture and audio quality is therefore the
-bitrate its stack ships, not its transport. Read them beside `encoded_bytes`.
+bitrate its stack ships, not its transport. Read them beside the kernel's byte
+counts in `impairment.report.json`, which the site shows as `link.bitrate_bps`.
+Each stack's `encoded_bytes` [counts different things](../publish/README.md#bitrate).
 
 ## Impairment
 
@@ -355,8 +358,8 @@ transitions. The backend enforces a directional 50% byte floor against encoded
 media. The orchestrator samples the dedicated media veth counters to
 `wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
 contains three deterministic seeds for every adapter/profile cell, Clean sanity
-passes, raw impairment, adapter and presentation reports, transcript and timeline JSONL, and
-playable conversation evidence. Any missing cell or changed evidence aborts the
+passes, raw impairment, adapter and presentation reports, a transcript, and a playable clip and
+timeline JSONL of both turns. Any missing cell or changed evidence aborts the
 atomic publication.
 
 Every agent speaks its reply on one synthesis schedule, `tts_speed` in the epoch

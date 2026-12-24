@@ -1,4 +1,5 @@
 ---
+import Bitrates from "@/components/Bitrates.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
@@ -8,7 +9,8 @@ import Timeline from "@/components/Timeline.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
-import { facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
+import { format } from "@/lib/readout";
+import { copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest().cells).map((path) => {
@@ -27,6 +29,8 @@ const base = `${run.base}${at.path}/`;
 const others = rows(run).flatMap((group) => group.adapters).filter((row) => run.cells[`${row.id}/${suite}/${name}/${at.mode}`]);
 const modes = (Object.keys(MODES) as Mode[]).filter((mode) => run.cells[`${at.adapter}/${suite}/${name}/${mode}`]);
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(2)} MB`;
+/** The average over the call, as the bitrate metric takes it. */
+const rate = (bytes: number) => format((8 * bytes) / (run.warmup_s + scenario.duration_s), run.metrics["link.bitrate_bps"]);
 const raw = [
 	{ file: "adapter.json", about: "What the stack negotiated" },
 	{ file: "impairment.report.json", about: "What the kernel did to the link" },
@@ -78,6 +82,8 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
+				<p><Bitrates /></p>
+				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
 				<Seeds run={run} cell={cell} tables={TABLES} />
 			</section>
 
@@ -98,7 +104,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 								["Decoder", seen.decoder],
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Screen capture", CAPTURE[seen.presentation]],
-								["Media encoded", mb(seen.encoded_bytes)],
+								["Media by the stack's own count", mb(seen.encoded_bytes)],
 								["Crossed the impaired link", mb(seen.impaired_bytes)],
 								["Pictures shown", Object.entries(seen.resolutions).map(([size, frames]) => `${frames} at ${size.replace("x", "\u00d7")}`).join(", ") || "none"],
 							]}
@@ -109,13 +115,13 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 						>
 							{layers.length > 0 && (
 								<table class="layers">
-									<caption>Bytes sent per layer</caption>
+									<caption>{at.mode === "sender" ? "Each size the client sent" : "Each size the other end sent to the server"}, averaged over the call by its own count</caption>
 									<tbody>
 										{layers.map((layer, i) => (
 											<tr>
 												<th scope="row">{layer.width && layer.height ? `${layer.width}\u00d7${layer.height}` : layer.name}</th>
 												<td class="track"><i style={`width:${((100 * layer.bytes_sent) / Math.max(1, total)).toFixed(1)}%;background:var(--layer-${Math.min(2, i)})`} /></td>
-												<td>{mb(layer.bytes_sent)}</td>
+												<td>{rate(layer.bytes_sent)}</td>
 												<td>{layer.frames_sent} frames</td>
 											</tr>
 										))}

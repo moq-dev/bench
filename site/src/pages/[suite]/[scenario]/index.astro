@@ -1,9 +1,10 @@
 ---
+import Bitrates from "@/components/Bitrates.astro";
 import Capacity from "@/components/Capacity.astro";
 import Numbers from "@/components/Numbers.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
-import { facts, limited, MODES, media, ONCE, TABLES } from "@/lib/views";
+import { copies, facts, limited, MODES, media, ONCE, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.entries(latest().suites).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
@@ -29,15 +30,17 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 			<li>{scenario.duration_s} s scored after a {run.warmup_s} s warmup</li>
 		</ul>
 	</div>
-	{modes.map((mode) => (
+	{modes.map((mode, i) => (
 		<section aria-labelledby={mode}>
 			<h2 id={mode}>{MODES[mode].label}</h2>
 			<p>{limited(link) ? MODES[mode].about : "Nothing is impaired, so each stack runs once, except where its two ends differ."} Each dot is one seed.{limited(link) && once && mode === "receiver" && ` Most direct stacks run only above. ${ONCE}`}</p>
+			{i === 0 && <p><Bitrates /></p>}
 			<Numbers
 				run={run}
 				tables={TABLES}
 				about={MODES[mode].label.toLowerCase()}
 				at={(adapter) => ref(`${adapter}/${suite}/${name}/${mode}`)}
+				aside={(adapter, table) => table === "Video" ? copies(run.cells[`${adapter}/${suite}/${name}/${mode}`], mode).map((part) => part.replaceAll(" ", "\u00a0")).join(", ") : undefined}
 				scale={paths}
 			/>
 		</section>

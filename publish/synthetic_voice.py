@@ -14,7 +14,7 @@ from grader.voice.report import EPOCH, SCHEMA_VERSION
 from runner.netns import IMPAIRED_IP, PEER_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
-from runner.voice.matrix import VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
+from runner.voice.matrix import TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
 from . import run, voice
 from .synthetic import NOTE, RUNS, clip, draw
 
@@ -23,7 +23,7 @@ SENTENCE = "Made up: book a table for four at seven on Friday, under the name Ba
 ENTITIES = ("four", "seven", "friday", "baker")
 WORDS = normalize(SENTENCE)
 # How long the sentence and the reply last.
-SECONDS, REPLY_CHUNKS = 6, 400
+LASTS = dict(up=6, down=8)
 ENCODED = 30_000
 RATE = 8000
 
@@ -68,6 +68,11 @@ def aec_mode(cell: VoiceCell) -> str:
     return "browser-default" if cell.adapter == "webrtc-livekit-sfu" else "libwebrtc-aec3 echoCancellation"
 
 
+def pace(cell: VoiceCell, way: str) -> float:
+    """How many times faster than it plays a turn goes out. A WebRTC track takes a reply only as fast as it plays."""
+    return TTS_SPEED if way == "down" and VOICE_ADAPTERS[cell.adapter][0] != "webrtc-udp" else 1
+
+
 def manifest(cell: VoiceCell, marked: bool) -> dict:
     """Fill in the runtime observations the runner demands of this row."""
     transport, codec, topology, _ = VOICE_ADAPTERS[cell.adapter]
@@ -78,7 +83,7 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         max_latency_ms=None if uncapped else latency_budget(policy), encoded_bytes=dict(up=ENCODED, down=ENCODED),
         encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
         versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
-        hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=list(range(REPLY_CHUNKS))))
+        hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
     if uncapped:
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
@@ -107,37 +112,38 @@ def backend(cell: VoiceCell, seed: int) -> dict:
 
 
 @cache
-def gap(profile: str) -> tuple[float, float]:
-    """When the caller can't get through, in seconds. Never, for a scenario that drops nothing of theirs."""
+def gap(profile: str, way: str, speed: float) -> tuple[float, float]:
+    """Which part of a turn can't get through, in seconds. Never, for a scenario that drops nothing of it."""
     policy = scenario_policy(profile)
-    if policy["kind"] == "cold-connect":
+    if policy["kind"] == "cold-connect" and way == "up":
         return 0, 3 * policy["rtt_ms"] / 1000
-    if policy["direction"] != "up" or "blackout_ms" not in policy:
-        return SECONDS, SECONDS
-    return policy["start_ms"] / 1000, (policy["start_ms"] + policy["blackout_ms"]) / 1000
+    if policy["direction"] != way or "blackout_ms" not in policy:
+        return math.inf, math.inf
+    start = policy.get("start_ms", 500)  # A reply always drops half a second in.
+    return speed * start / 1000, speed * (start + policy["blackout_ms"]) / 1000
 
 
 @cache
-def timeline(profile: str) -> bytes:
+def timeline(profile: str, way: str, speed: float) -> bytes:
     """Make up one story per scenario: the first half of a dropout is lost, and the rest comes late and catches up."""
-    start, end = gap(profile)
+    (start, end), echo, seconds = gap(profile, way, speed), scenario_policy(profile)["kind"] == "aec", LASTS[way]
     rows = []
     # An echo timeline goes on while the reply does.
-    for tick in range(100 * (SECONDS + (scenario_policy(profile)["kind"] == "aec"))):
+    for tick in range(100 * (seconds + (echo and way == "up"))):
         at = tick / 100
-        lost = start <= at < (start + end) / 2 or at >= SECONDS
+        lost = start <= at < (start + end) / 2 or at >= seconds
         behind = max(0, end - at if at < end else 0, (end - start) / 2 - max(0, at - end) / 4) if at >= start else 0
         rows.append(json.dumps(dict(schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, sample_10ms=tick,
-                                    latency_ms=None if lost else 80 + 1000 * behind, matched=not lost)))
+                                    latency_ms=None if lost or (echo and way == "down") else 80 + 1000 * behind, matched=not lost)))
     return ("\n".join(rows) + "\n").encode()
 
 
 @cache
-def conversation(profile: str) -> bytes:
+def conversation(profile: str, way: str, speed: float) -> bytes:
     """Beep once per word on the left. The right hears the same a little later, minus what the dropout took."""
-    start, end = gap(profile)
-    samples, beat = array.array("h", bytes(4 * RATE * (SECONDS + 1))), SECONDS / len(WORDS)
-    for sample in range(RATE * SECONDS):
+    (start, end), seconds = gap(profile, way, speed), LASTS[way]
+    samples, beat = array.array("h", bytes(4 * RATE * (seconds + 1))), LASTS["up"] / len(WORDS)
+    for sample in range(RATE * seconds):
         at = sample / RATE
         if at % beat < 0.6 * beat:
             level = int(6000 * math.sin(2 * math.pi * (300 + 40 * (at // beat)) * at))
@@ -181,9 +187,11 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "transcript.json", (cell, seed), lambda: dict(
                 reference=SENTENCE, hypothesis=scores["uplink"]["hypothesis"], entities=ENTITIES, text_normalizer_version=TEXT_NORMALIZER_VERSION))
             write(path / "profile.toml", (profile, seed), lambda: cell.profile_text(seed))
-            write(path / "voice-timeline.jsonl", profile, lambda: timeline(profile))
-            write(path / "conversation.wav", gap(profile), lambda: conversation(profile))
-            write(path / "comparison.mp4", None, lambda: clip(SECONDS))
+            for way, log, sound in (("up", "voice-timeline.jsonl", "conversation.wav"), ("down", "reply-timeline.jsonl", "reply.wav")):
+                speed = pace(cell, way)
+                write(path / log, (profile, speed), lambda: timeline(profile, way, speed))
+                write(path / sound, gap(profile, way, speed), lambda: conversation(profile, way, speed))
+            write(path / "comparison.mp4", None, lambda: clip(LASTS["up"]))
             for name in ("host.jsonl", "wire_bytes_series.jsonl"):
                 write(path / name, None, lambda: json.dumps(dict(note=NOTE)) + "\n")
             completed[cell, seed] = fingerprint(path)

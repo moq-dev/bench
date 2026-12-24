@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from runner import bundle
-from runner.matrix import GROUPS, ROWS
+from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle
 from runner.voice.matrix import VOICE_ADAPTERS, voice_profiles
 from . import __main__ as main
@@ -92,7 +92,7 @@ class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 12)):
+        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 14)):
             cells = list(suite.matrix())
             with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -343,15 +343,27 @@ class Video(Cases, unittest.TestCase):
         self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
         self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
         # Scores that only cover what arrived must name what did not.
-        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct"}),
-                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct"}),
+        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
+                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
                            ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
             self.assertLessEqual(needs, set(run.CATALOG["metrics"][key]["with"]))
+
+    def test_bitrate_is_what_the_kernel_saw_cross(self):
+        """Neither the stack's own count nor a configured cap can stand in for it."""
+        root = self.copy()
+        seconds = POLICY["warmup_s"] + POLICY["duration_s"][self.impaired.scenario]
+
+        def cross(report):
+            report[self.impaired.direction]["bytes"] = report["verdict"]["impaired_bytes"] = 125_000 * seconds
+
+        self.rewrite(root / self.impaired.path / "2/impairment.report.json", cross)
+        _, measured = run.capture(root, self.impaired, 2)
+        self.assertEqual(measured["metrics"]["link.bitrate_bps"], 1_000_000)
 
     def voided(self, cell, clean):
         """Name what only A/V evidence can get wrong."""
         def bypassed(manifest):
-            manifest["encoded_bytes"] = {self.impaired.direction: 3_000_000}
+            manifest["encoded_bytes"] = {self.impaired.direction: 1_000_000_000}
 
         return {
             "voided: media bypassed the link": ("bypassed", self.edit(cell / "adapter.json", bypassed)),

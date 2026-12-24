@@ -13,6 +13,7 @@ from unittest.mock import patch
 import numpy as np
 
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
+from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
 from runner.test_voice import blame_host, good_report, idle_sample
 from runner.voice import run
@@ -47,7 +48,7 @@ def grade(source, work, destination):
         "up": latencies(source, work, "uplink_asset_id", "audio.wav", "timestamps.json"),
         "down": latencies(source, work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json"),
     }))
-    for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
+    for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")
 
 

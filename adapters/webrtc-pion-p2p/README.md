@@ -12,7 +12,7 @@ quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-p
 
 The short test uses generated media and the real impaired link. Both captures
 require the shared benchmark lock. The runner diagnostic covers Clean and
-both directions of low-bw across all three seeds.
+low-bw across all three seeds.
 
 One process runs per role. The impaired role offers, both exchange complete
 descriptions through the control directory, and stock ICE selects the `veth`

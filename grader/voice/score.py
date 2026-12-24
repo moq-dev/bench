@@ -455,7 +455,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         scores["rebind_wer"] = float(rebind_wer)
     return scores, {
         "latency_ms": latency, "matches": matches, "transcript": result, "clean": clean,
-        "clock": caller_clock, "origin_ms": origin_ms, "words": words, "token_ticks": token_ticks,
+        "clock": caller_clock, "heard_ms": clock, "origin_ms": origin_ms, "words": words, "token_ticks": token_ticks,
     }
 
 
@@ -496,13 +496,24 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     return result, latency
 
 
-def _write_conversation(reference, capture, output):
-    count = max(len(reference), len(capture))
+def _write_clip(reference, capture, clock, output):
+    """Write what was said on the left and what was heard on the right, on one clock.
+
+    Late speech sounds late and a wait stays silent, whether or not the stack recorded it.
+    """
+    count = max(len(reference), round(clock[-1] * 48) + 1) if len(clock) else len(reference)
     left = np.pad(reference, (0, count - len(reference)))
-    right = np.pad(capture, (0, count - len(capture)))
+    right = _project_caller_grid(capture, clock, count)
     with wave.open(str(output), "wb") as file:
         file.setparams((2, 2, RATE, 0, "NONE", ""))
         file.writeframes(np.column_stack((left, right)).astype("<i2").tobytes())
+    return count
+
+
+def _tick(index, latency, matched):
+    """Return the timeline fields that both turns share."""
+    return {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH,
+            "sample_10ms": index, "latency_ms": latency, "matched": matched}
 
 
 def _srt_time(seconds):
@@ -550,7 +561,7 @@ def _render_evidence(conversation, output, reference, hypothesis, report, durati
         f"[leftwave][rightwave]hstack,subtitles='{text_path}'{subtitle_options}[out]"
     )
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(conversation), "-filter_complex", graph, "-map", "[out]", "-map", "0:a", "-shortest", "-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart", str(output)],
+        ["ffmpeg", "-v", "error", "-i", str(conversation), "-filter_complex", graph, "-map", "[out]", "-map", "0:a", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(output)],
         check=True,
     )
 
@@ -681,9 +692,14 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 # its timing compares with no other row.
                 downlink.update(latency_ms=None, ttfa_ms=None)
             report["downlink"] = downlink
+            _write_clip(down_ref, speaker, down_clock, result_dir / "reply.wav")
+            with (result_dir / "reply-timeline.jsonl").open("w") as file:
+                for i, value in enumerate(down_latency):
+                    # Like the report, `aec` says what arrived but not when.
+                    file.write(json.dumps(_tick(i, None if scenario == "aec" else value, value is not None), allow_nan=False) + "\n")
 
         phases = []
-        evidence = capture
+        heard, heard_ms = capture, details["heard_ms"]
         if scenario in ("aec", "barge-in"):
             # Playout is already at the caller. Only received mic samples need
             # transit removed. With no mic clock, tick zero is the shared origin.
@@ -694,7 +710,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 count = max(count, round(details["clock"][-1] * 48) + 1)
             count = math.ceil(count / audio.STEP) * audio.STEP
             if scenario == "barge-in":
-                evidence = _project_caller_grid(speaker, speaker_clock, count)
+                heard, heard_ms = speaker, speaker_clock
                 onset = metadata["barge_in_onset_ms"] - origin
                 stop = downlink["barge_in_stop_ms"]
                 silence = onset + stop if stop is not None else None
@@ -725,12 +741,12 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 if "far_lead_ms" in metadata:
                     _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
                 near = np.pad(_unstamp(reference, uplink_corpus), (0, count - len(reference)))
-                evidence = _project_caller_grid(details["clean"], details["clock"], count)
+                mic = _project_caller_grid(details["clean"], details["clock"], count)
                 echo = synthesize_echo(render, rir, metadata.get("acoustic_delay_ms", 0),
                                        np.pad(near, (lead, 0)), metadata.get("enr_db", 0))[lead:]
                 active, far, talk = derive_masks(near, echo)
                 _check_capture_span(details["clock"], active | far)
-                aec, residual = score_aec(echo, evidence, far, talk, details["token_ticks"])
+                aec, residual = score_aec(echo, mic, far, talk, details["token_ticks"])
                 aec["double_talk_wer"], aec["entity_accuracy_pct"] = _double_talk_text(
                     uplink_asset, details["words"], active, talk
                 )
@@ -746,8 +762,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             latency = details["latency_ms"]
             for i in range(len(phases) or len(latency)):
                 value = latency[i] if i < len(latency) else None
-                row = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH,
-                       "sample_10ms": i, "latency_ms": value, "matched": value is not None}
+                row = _tick(i, value, value is not None)
                 if scenario == "barge-in":
                     row.update(barge_in_phase=phases[i], barge_in_onset_ms=onset,
                                barge_in_silence_start_ms=silence, barge_in_stop_ms=stop,
@@ -758,9 +773,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                                aec_far_end_only=bool(far[i]), aec_double_talk=bool(talk[i]),
                                aec_residual_echo=bool(residual[i]))
                 file.write(json.dumps(row, allow_nan=False) + "\n")
-        _write_conversation(reference, evidence, result_dir / "conversation.wav")
+        duration = _write_clip(reference, heard, heard_ms, result_dir / "conversation.wav")
         _render_evidence(result_dir / "conversation.wav", result_dir / "comparison.mp4", _entities(uplink_asset)[0],
-                         uplink["hypothesis"], report, max(len(reference), len(evidence)), phases,
+                         uplink["hypothesis"], report, duration, phases,
                          onset % 10 if scenario == "barge-in" else 0)
         if output.exists():
             raise ValueError("output already exists")
