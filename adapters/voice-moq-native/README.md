@@ -8,7 +8,7 @@ One Rust executable serves both rows of the [Voice runner](../../runner/README.m
 | `moq-native-relay` | The caller dials the flake's `moq-relay`, spawned beside the agent |
 
 Run from the repository root. The namespaces have no network, so the first
-command also fetches crates and warms the build cache.
+command also fetches crates. The runner builds the adapter before its first call.
 
 ```sh
 quest gate nix develop --command cargo test --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml

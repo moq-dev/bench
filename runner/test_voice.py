@@ -64,6 +64,12 @@ def graded_by(grade):
     return patch.object(batch, "grade", lambda grader, captures: [grade(*capture) for capture in captures])
 
 
+def compilers(folder):
+    """Return the build tools that ran during a recorded call."""
+    return {process["name"] for line in (folder / "host.jsonl").read_text().splitlines()
+            for process in json.loads(line)["processes"]} & {"cargo", "mbx", "rustc", "go", "compile", "link"}
+
+
 # The longest wait of the call each thread is recording.
 recording = threading.local()
 
@@ -624,6 +630,23 @@ class VoiceRunner(Isolated):
                 with self.assertRaisesRegex(host.ContendedHost, reason):
                     run.capture(VoiceAdapter("ws-opus", *matrix.VOICE_ADAPTERS["ws-opus"]), 750, Path(work), Path(work))
                 cleanup.assert_called_once()
+
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    def test_builds_once_before_the_first_call(self):
+        log, script = self.root / "log", self.root / "build"
+        for status, expected in ((0, ["build", "ws-opus"]), (1, ["build"])):
+            script.write_text(f"#!/bin/sh\necho build >> {log}\nexit {status}\n")
+            script.chmod(0o755)
+            log.write_text("")
+
+            def capture(row, *_):
+                log.write_text(log.read_text() + f"{row.name}\n")
+                raise InterruptedError
+
+            with (self.subTest(status=status), patch.object(run, "executable", lambda name: self.root / "run"),
+                  patch.object(run, "capture", capture), self.assertRaises((InterruptedError, subprocess.CalledProcessError))):
+                run.run_voice(self.root / "output")
+            self.assertEqual(log.read_text().split(), expected)
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
