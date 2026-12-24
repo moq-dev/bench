@@ -10,7 +10,7 @@ from pathlib import Path
 from grader.grade import grade
 from grader.y4m import FPS, Video
 from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
-from .host import exclusive
+from .host import exclusive, require_steal_clock
 from .matrix import GROUPS, POLICY, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
 
@@ -19,6 +19,8 @@ def run(output: Path, adapter=None, scenario=None):
     """Start with an empty staging directory. A failed run cannot be resumed."""
     if output.exists():
         raise FileExistsError(output)
+    if adapter is None and scenario is None:
+        require_steal_clock()
     cells = [cell for cell in matrix() if (not adapter or cell.adapter == adapter)
              and (not scenario or cell.scenario in ("clean", scenario))]
     if not cells:

@@ -12,7 +12,7 @@ from pathlib import Path
 from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
 from grader.voice.score import grade
-from ..host import exclusive, monitor, sample
+from ..host import exclusive, monitor, require_steal_clock, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
@@ -71,6 +71,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         raise FileExistsError(output)
     if adapter is None and profile is None and max_latency_ms != VOICE_DEFAULT_LATENCY_MS:
         raise ValueError("full Voice publication uses the epoch default max latency")
+    if adapter is None and profile is None:
+        require_steal_clock()
     if profile is not None:
         scenario_policy(profile)
     cells = [cell for cell in voice_matrix() if adapter is None or cell.adapter == adapter]

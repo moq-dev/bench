@@ -68,7 +68,7 @@ def idle_sample(waits):
     current = host.sample(waits)
     wait_ms = current["max_wait"]["wait_ms"]
     recording.wait_ms = max(getattr(recording, "wait_ms", 0), wait_ms)
-    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9, "max_wait": dict(wait_ms=0),
+    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9, "max_wait": dict(wait_ms=0), "max_steal": None,
             "ignored_wait_ms": wait_ms}
 
 
@@ -588,7 +588,7 @@ class VoiceRunner(Isolated):
         self.assertFalse(hasattr(raised.exception, "__notes__"))
 
     def test_contended_capture_is_void(self):
-        idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0))
+        idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0), max_steal=None)
         for reason, samples in (("saturation", [{**idle, "time_ns": i * 10**9, "cpu_s": i} for i in range(3)]),
                                 ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
             process = MagicMock(returncode=None, pid=os.getpid())

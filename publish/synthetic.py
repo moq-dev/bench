@@ -136,7 +136,7 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                                 ("presentation.json", presentation), ("report.json", report(cell, seed, salt))):
                 (path / name).write_text(json.dumps(value))
             (path / "profile.toml").write_text(cell.profile(seed))
-            (path / "host.jsonl").write_text(json.dumps(dict(note=NOTE)) + "\n")
+            (path / "host.jsonl").write_text(json.dumps(dict(note=NOTE, steal="none")) + "\n")
             warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
             for name, make in (("timeline.jsonl", lambda: timeline(seconds, warmup)), ("comparison.mp4", lambda: clip(warmup + seconds))):
                 # Every cell tells the same story, so keep one copy.

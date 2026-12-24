@@ -291,6 +291,8 @@ class Cases:
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
             "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update(extra="1.2.3"))),
             "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
+            "hidden steal": ("unknown", self.edit(cell / "host.jsonl", lambda value: value.update(steal="unknown"))),
+            "steal not recorded": ("unknown", self.edit(cell / "host.jsonl", lambda value: value.pop("steal"))),
             "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
             "extra file in a cell": ("unexpected files", lambda root: (root / cell / "video.y4m").write_text("hello")),
             "synthetic data": ("synthetic", lambda root: [self.rewrite(path, lambda value: value.update(synthetic=synthetic.NOTE)) for path in root.rglob("adapter.json")] and self.reindex(root)),

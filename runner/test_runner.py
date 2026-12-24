@@ -20,8 +20,9 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from grader.audio import write_wav
-from . import bundle, host, netns, presentation, transport
+from . import __main__ as main, bundle, host, netns, presentation, transport
 from grader.report import EPOCH, SCHEMA_VERSION
+from .voice import run as voice
 from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
@@ -156,12 +157,41 @@ class Runner(unittest.TestCase):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
             with self.assertRaises(BlockingIOError), host.exclusive():
                 self.fail("two concurrent runs")
-        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
+        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, max_wait=dict(wait_ms=host.MAX_WAIT_MS), max_steal=None) for i in range(3)]
         adapter = Mock(returncode=None, pid=os.getpid())
         with self.assertRaisesRegex(host.ContendedHost, "saturation"):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
         adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
+        adapter = Mock(returncode=None, pid=os.getpid())
+        taken = dict(samples[0], max_steal=dict(steal_ms=host.MAX_WAIT_MS, core=3))
+        with self.assertRaisesRegex(host.ContendedHost, "core was taken"):
+            host.monitor(adapter, self.root / "taken.jsonl", 5, Mock(return_value=taken))
+
+    def test_steal_clock(self):
+        kvm, hyperv, steal = b"KVMKVMKVM\0\0\0", b"Microsoft Hv", 1 << 5
+        for expected, machine, flags, signature, features, clocks in (
+            ("none", "x86_64", "fpu sse", kvm, steal, "tsc"),
+            ("measured", "x86_64", "fpu hypervisor sse", kvm, steal, "tsc kvm-clock"),
+            ("unknown", "x86_64", "fpu hypervisor sse", kvm, 0, "tsc kvm-clock"),
+            ("unknown", "x86_64", "fpu hypervisor sse", kvm, steal, "tsc"),
+            ("unknown", "x86_64", "fpu hypervisor sse", hyperv, steal, "tsc kvm-clock"),
+            ("unknown", "aarch64", "fpu", kvm, steal, "kvm-clock"),
+        ):
+            files = {"cpuinfo": f"model name\t: hypervisor\nflags\t\t: {flags}\n", "available_clocksource": clocks}
+            leaves = {0x40000000: (0x40000001, *struct.unpack("<3I", signature)), 0x40000001: (features, 0, 0, 0)}
+            with (self.subTest(expected=expected, machine=machine, features=features, clocks=clocks),
+                  patch.object(host.platform, "machine", return_value=machine), patch.object(host, "cpuid", leaves.__getitem__),
+                  patch.object(host.Path, "read_text", lambda path: files[path.name])):
+                self.assertEqual(host.steal_clock(), expected)
+
+    def test_full_run_needs_a_steal_clock(self):
+        for start in (lambda: main.run(self.root / "out"), lambda: voice.run_voice(self.root / "out")):
+            with patch.object(host, "steal_clock", return_value="unknown"), self.assertRaisesRegex(RuntimeError, "takes a core"):
+                start()
+        # A run for one row starts, and goes on to fail for its missing executable.
+        with patch.object(host, "steal_clock", return_value="unknown"), patch.object(main, "ROOT", self.root), self.assertRaises(FileNotFoundError):
+            main.run(self.root / "out", next(iter(ROWS)))
 
     def test_matrix(self):
         cells = list(matrix())
@@ -348,7 +378,7 @@ class RunQueue(unittest.TestCase):
         self.monitor("taskset", "-c", str(min(self.cpus)))
         rows = self.rows()
         self.assertTrue(all(row["max_wait"]["wait_ms"] == 0 for row in rows))
-        self.assertTrue(all(row["steal_s"] >= 0 for row in rows))
+        self.assertEqual({row["steal"] for row in rows}, {host.steal_clock()})
         # It waited far past the limit all the same.
         self.assertGreater(max(proc["wait_s"] for row in rows for proc in row["processes"]), 10 * host.MAX_WAIT_MS / 1000)
 
@@ -503,7 +533,7 @@ while os.read(0, 1):
         def sample(_):
             rows.append(now)
             spend(0.015)
-            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), max_wait=dict(wait_ms=0))
+            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), max_wait=dict(wait_ms=0), max_steal=None)
         capture = Mock(returncode=None, pid=os.getpid())
         capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
         with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
@@ -556,6 +586,50 @@ while os.read(0, 1):
         self.assertEqual(self.scan((6100, 30)), [0])
         with patch.object(os, "getpriority", side_effect=[0, 10]):
             self.assertEqual(self.scan((10, 30)), [0])
+
+    def steal(self, *scans):
+        """Feed (cores a capture thread was on, each core's steal in ms) through scans 10 ms apart."""
+        with patch.object(host, "steal_clock", return_value="measured"):
+            steal = host.Steal()
+        reading = iter([(i * 10**7, dict(enumerate(ms))) for i, (_, *ms) in enumerate(scans)])
+        with patch.object(steal, "_read", lambda: next(reading)):
+            for cores, *_ in scans:
+                for core in cores:
+                    steal.seen(Mock(core=core, pid=1, tid=2))
+                steal.scan()
+        return steal.take()["steal_ms"]
+
+    def test_steal(self):
+        # The count since boot is not this capture's.
+        self.assertEqual(self.steal(([0], 500), ([0], 500)), 0)
+        # The host took core 0 from a thread, and gave it back three scans later.
+        self.assertEqual(self.steal(([0], 0, 0), ([0], 0, 0), ([0], 0, 0), ([0], 30, 0)), 30)
+        # The thread fell asleep before the kernel counted it.
+        self.assertEqual(self.steal(([0], 0), ([0], 0), ([], 30)), 30)
+        # Nothing of the capture was there, or it left long before.
+        self.assertEqual(self.steal(([1], 0, 0), ([1], 30, 0), ([1], 60, 0)), 0)
+        self.assertEqual(self.steal(([0], 0), ([], 0), ([], 0), ([], 30)), 0)
+        # Short ones add up within 100 ms, on one core, and not over longer.
+        self.assertEqual(self.steal(([0], 0), ([0], 10), *[([0], 10)] * 7, ([0], 20)), 20)
+        self.assertEqual(self.steal(([0], 0), ([0], 10), *[([0], 10)] * 12, ([0], 20)), 10)
+        self.assertEqual(self.steal(([0, 1], 0, 0), ([0, 1], 10, 10)), 10)
+
+    def test_steal_is_read(self):
+        """The kernel's own text, and the thread's own core."""
+        now, taken = host.Steal._read()
+        self.assertEqual(len(taken), os.cpu_count())
+        thread, core = host.Thread(os.getpid(), os.getpid()), min(self.cpus)
+        self.addCleanup(thread.close)
+        os.sched_setaffinity(0, {core})
+        thread.scan()
+        self.assertEqual(thread.core, core)
+
+    def test_unknown_steal(self):
+        """Azure captures go on, and say what they cannot see."""
+        with patch.object(host, "steal_clock", return_value="unknown"), host.Waits(os.getpid(), 5) as waits:
+            waits.scan()
+            row = host.sample(waits)
+        self.assertEqual((row["steal"], row["steal_s"], row["max_steal"]), ("unknown", None, None))
 
     def longest(self, *readings):
         """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart."""

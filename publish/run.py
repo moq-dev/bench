@@ -99,6 +99,9 @@ def complete(root: Path, cells, seeds, capture, index) -> tuple[dict, dict[str, 
         captures[cell] = {}
         for seed in seeds:
             completed[cell, seed], captures[cell][seed] = capture(root, cell, seed)
+            steal = {json.loads(row).get("steal") for row in (root / cell.path / str(seed) / "host.jsonl").read_text().splitlines()}
+            if not steal or not steal <= {"none", "measured"}:
+                raise ValueError(f"{cell.path}/{seed} was recorded where time taken from its cores is unknown")
             files.update({f"{cell.path}/{seed}/{name}": value for name, value in completed[cell, seed].items()})
     extra = {str(file.relative_to(root)) for file in root.rglob("*") if not file.is_dir()} - files.keys() - {"index.json"}
     if extra:

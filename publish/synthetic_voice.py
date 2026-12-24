@@ -185,7 +185,7 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "conversation.wav", gap(profile), lambda: conversation(profile))
             write(path / "comparison.mp4", None, lambda: clip(SECONDS))
             for name in ("host.jsonl", "wire_bytes_series.jsonl"):
-                write(path / name, None, lambda: json.dumps(dict(note=NOTE)) + "\n")
+                write(path / name, None, lambda: json.dumps(dict(note=NOTE, steal="none")) + "\n")
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 

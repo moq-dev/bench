@@ -1,9 +1,14 @@
 """Host-wide exclusion and resource evidence for measured processes."""
 
+import ctypes
 import fcntl
 import json
+import mmap
 import os
+import platform
+import re
 import resource
+import struct
 import subprocess
 import threading
 import time
@@ -39,6 +44,39 @@ def exclusive():
     with os.fdopen(fd, "rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
+
+
+def cpuid(leaf):
+    """Ask an x86 CPU about itself. Any process may."""
+    with mmap.mmap(-1, mmap.PAGESIZE, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC) as code:
+        # mov eax, edi; push rbx; xor ecx, ecx; cpuid; store eax, ebx, ecx and edx at rsi; pop rbx; ret
+        code.write(bytes.fromhex("89f8 53 31c9 0fa2 8906 895e04 894e08 89560c 5b c3"))
+        registers, entry = (ctypes.c_uint32 * 4)(), ctypes.c_char.from_buffer(code)
+        ctypes.CFUNCTYPE(None, ctypes.c_uint32, ctypes.c_void_p)(ctypes.addressof(entry))(leaf, ctypes.addressof(registers))
+        del entry
+    return tuple(registers)
+
+
+def steal_clock():
+    """Whether this machine sees time taken from its cores: "measured", "unknown", or "none" to take on bare metal.
+
+    A count of 0 proves nothing. Hyper-V, and so Azure, takes cores without telling the guest.
+    """
+    if platform.machine() != "x86_64":
+        return "unknown"  # No way to tell a guest from bare metal without root.
+    if not re.search(r"^flags\s*:.* hypervisor\b", Path("/proc/cpuinfo").read_text(), re.M):
+        return "none"
+    kvm = struct.pack("<3I", *cpuid(0x40000000)[1:]) == b"KVMKVMKVM\0\0\0" and cpuid(0x40000001)[0] >> 5 & 1
+    # The host offers the clock. A kernel with KVM guest support, which lists this clock too, reads it.
+    clocks = Path("/sys/devices/system/clocksource/clocksource0/available_clocksource").read_text().split()
+    return "measured" if kvm and "kvm-clock" in clocks else "unknown"
+
+
+def require_steal_clock():
+    """Refuse to record a run for publication on a VM that hides how long its cores were taken."""
+    if steal_clock() == "unknown":
+        raise RuntimeError("this machine cannot tell when its host takes a core away, so it cannot record a full run. "
+                           "Use bare metal or a KVM guest with steal time, or pick one adapter or scenario")
 
 
 class Files:
@@ -88,7 +126,7 @@ class Thread:
         self.pid, self.tid = pid, tid
         self.ran = self.waited = 0
         self.read_ns = time.monotonic_ns() - round(1e9 * WINDOW_S)  # It may be as old as the last walk.
-        self.asleep_ns, self.suspect_ns, self.last = None, None, b""
+        self.asleep_ns, self.suspect_ns, self.last, self.core = None, None, b"", None
         self.waits, self.files = deque(), []
         try:
             for name in ("stat", "schedstat", "children"):
@@ -108,6 +146,8 @@ class Thread:
         booked = os.pread(self.files[1], 96, 0)
         # The name may hold anything, so find the state after its last parenthesis.
         asleep = stat[stat.rindex(b")") + 2] != ord("R")
+        # The core it runs or queues on, or ran on since the last reading.
+        self.core = None if asleep and booked == self.last else int(stat[stat.rindex(b")"):].split()[37])
         if booked == self.last:  # Most threads sleep through most scans.
             self.read_ns = asked
             if asleep:
@@ -145,6 +185,50 @@ class Thread:
         return ran_ns, wait_ns
 
 
+class Steal:
+    """How long the host of this VM took each core away while a capture thread was on it."""
+
+    def __init__(self):
+        self.clock, self.worst = steal_clock(), dict(steal_ms=0)
+        self.scans, self.threads, self.taken = 0, {}, {}
+        self.before_ns, self.before = 0, {}
+
+    @staticmethod
+    def _read():
+        """Return the time, and each core's stolen ms since boot in the kernel's 10 ms steps."""
+        with open("/proc/stat", "rb") as file:
+            rows = [line.split() for line in file.read().split(b"\nintr", 1)[0].splitlines()[1:]]
+        return time.monotonic_ns(), {int(row[0][3:]): 1000 * int(row[8]) // os.sysconf("SC_CLK_TCK") for row in rows}
+
+    def seen(self, thread):
+        self.threads[thread.core] = self.scans, thread.pid, thread.tid
+
+    def scan(self):
+        """Close one scan, after its threads were read."""
+        if self.clock != "measured":
+            return
+        now_ns, now = self._read()
+        for core, ms in now.items():
+            scan, pid, tid = self.threads.get(core, (-2, None, None))
+            # The kernel counts stolen time only once the core is back, when the thread may already sleep.
+            if ms == self.before.get(core, ms) or scan < self.scans - 1:
+                continue
+            taken = self.taken.setdefault(core, deque())
+            taken.append((now_ns, self.before[core]))
+            while taken[0][0] <= self.before_ns - 1e9 * WINDOW_S:
+                taken.popleft()
+            # Both readings are rounded down, so no more than the limit was hidden if this stays below it.
+            if (steal_ms := ms - taken[0][1]) > self.worst["steal_ms"]:
+                self.worst = dict(steal_ms=steal_ms, core=core, pid=pid, tid=tid)
+        self.before_ns, self.before = now_ns, now
+        self.scans += 1
+
+    def take(self):
+        """Return the worst 100 ms since the last call, or None if this machine cannot tell."""
+        worst, self.worst = self.worst, dict(steal_ms=0)
+        return None if self.clock == "unknown" else worst
+
+
 class Waits:
     """How long each thread of a process tree was ready to run without getting a core."""
 
@@ -154,6 +238,7 @@ class Waits:
         Path("/proc/self/schedstat").read_text()  # Fail here on a kernel without it.
         self.live, self.threads, self.watched, self.longest = [], {}, {}, {}
         self.wait_ns, self.tree_ns, self.worst = {}, 0, dict(wait_ms=0)
+        self.steal = Steal()
         # Host and capture CPU over time, to look back over a wait of several seconds.
         self.history = deque([(*self._clock(), 0)], maxlen=64)
 
@@ -215,12 +300,16 @@ class Waits:
             self.tree_ns += ran_ns
             if wait_ns:
                 self.note(thread, wait_ns)
+            if thread.core is not None:
+                self.steal.seen(thread)
             if thread.suspect_ns is not None:
                 if thread.read_ns - thread.suspect_ns < 1e9 * CLOSE_FOR_S:
                     self.watched[tid] = thread
                 else:
                     thread.suspect_ns = None
                     self.watched.pop(tid, None)
+        if threads is None:
+            self.steal.scan()
 
     def sleep(self, due):
         """Sleep until the next full scan. Meanwhile, watch the threads with suspect waits."""
@@ -280,7 +369,7 @@ def sample(waits: Waits):
     # Guest time is already included in Linux user/nice time.
     total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
     return dict(time_ns=time.monotonic_ns(), cpu_s=total - times.idle, idle_s=times.idle,
-                steal_s=times.steal,
+                steal=waits.steal.clock, steal_s=None if waits.steal.clock == "unknown" else times.steal, max_steal=waits.steal.take(),
                 used_bytes=psutil.virtual_memory().used, max_wait=waits.take(), processes=processes)
 
 
@@ -296,6 +385,10 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
             worst = current["max_wait"]
             if worst["wait_ms"] > MAX_WAIT_MS:
                 raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
+            taken = current["max_steal"]
+            # A reading at the limit can hide up to 10 ms more.
+            if taken and taken["steal_ms"] >= MAX_WAIT_MS:
+                raise ContendedHost(f"contended host: a core was taken for about {taken['steal_ms']} ms from a thread on it: {taken}")
             if previous:
                 elapsed = current["time_ns"] - previous["time_ns"]
                 if elapsed <= 0:

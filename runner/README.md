@@ -268,14 +268,14 @@ scored about 3.21, 3.59 and 3.72 ViSQOL MOS, each with 100% audio coverage,
 zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
-The runner logs cumulative host CPU, idle and steal seconds, used memory and
+The runner logs cumulative host CPU and idle seconds, used memory and
 per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
 to `host.jsonl`. Take differences between monotonic samples for utilization.
 Sampling starts as the runner creates the namespaces, repeats every second and
 ends once both roles exit. A/V and Voice share this monitor,
 [`host.py`](host.py).
 
-Two rules void a capture on a contended host, from launch to exit:
+Three rules void a capture on a contended host, from launch to exit:
 
 - **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
   wait and steal count as busy.
@@ -283,6 +283,9 @@ Two rules void a capture on a contended host, from launch to exit:
   without getting a core. That is one Opus packet, the media period every row
   shares. `max_wait` in each sample holds the longest wait since the last one
   that counts against the host.
+- **Steal.** In a VM, the host took a core away for over 20 ms of any 100 ms
+  while an adapter thread was on it. The thread books no wait for this.
+  `max_steal` in each sample holds the longest since the last one.
 
 Waits come from each thread's `schedstat`, read every 10 ms along with whether
 the thread sleeps. Linux 6.12 and later can book a sleep as a wait
@@ -297,6 +300,24 @@ An adapter that starves itself keeps its result. The wait rule ignores:
 - a wait during which the adapter used over 95% of the host by itself.
 - a wait longer than everything else on the host ran meanwhile, unless the
   runner itself was denied some cores.
+
+Steal comes from `/proc/stat`, read every 10 ms. The kernel shows it in 10 ms
+steps, so the rule voids at a reading of 20 ms, which stands for 10 to 30 ms.
+It never misses more than 20 ms. A core counts if an adapter thread ran or
+queued on it in the scan that saw the steal or the one before. One loss goes
+unseen: netem releases packets from a kernel timer, so a core can hold up
+packets while no adapter thread is on it.
+
+Each sample's `steal` says whether this works here:
+
+- `none`: bare metal, with no host to take a core.
+- `measured`: a KVM guest whose host reports steal. The host must be bare metal
+  and give every vCPU a CPU of its own. A vCPU thread that can move between
+  CPUs shows steal that never happened, for the same reason a thread shows
+  waits that never happened.
+- `unknown`: any other VM, and all of ARM. Azure takes cores without telling
+  the guest. Runs limited by `--adapter`, `--scenario` or `--profile` still
+  work here. A full run refuses to start, and `publish` refuses the evidence.
 
 One case stays ambiguous. When an adapter's own threads queue behind each other
 while other work also runs, the wait counts as contention. Rerun on a quiet
