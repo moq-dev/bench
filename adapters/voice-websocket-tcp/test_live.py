@@ -19,14 +19,14 @@ from runner.voice import run
 from runner.voice.matrix import POLICY, VoiceCell
 
 ROWS = ("ws-opus", "ws-pcm16")
-SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-early", "nat-rebind")
+SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-early", "tts-blackout-2000", "nat-rebind")
 
 
 def stamp(_, source):
     """Write band-limited noise, which every codec keeps and no two spans share."""
     source.mkdir()
-    # The utterance must outlast the 5 s address rotation.
-    for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 1))):
+    # The utterance must outlast the 5 s address rotation, and the reply the loss as long as the pinned one does.
+    for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 8))):
         noise = np.random.default_rng(seed).normal(0, 3000, seconds * RATE)
         write_wav(source / f"{POLICY[key]}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000))
 
@@ -127,6 +127,14 @@ class Live(unittest.TestCase):
             self.assertGreater(manifest["tcp"]["retransmits"], 0)
 
         self.each("blackout-1500-early", check)
+
+    def test_downlink_blackout_hits_the_reply(self):
+        def check(manifest, report, latency):
+            self.assertGreaterEqual(report["unsent_share"], 0.5)
+            self.assertGreaterEqual(self.coverage(latency["down"]), 95)
+            self.assertGreater(manifest["agent"]["tcp"]["retransmits"], 0)
+
+        self.each("tts-blackout-2000", check)
 
     def test_rebind_reconnects(self):
         def check(manifest, report, latency):

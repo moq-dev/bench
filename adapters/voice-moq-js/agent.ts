@@ -4,7 +4,6 @@
  * Direct accepts the caller's WebTransport session itself. Relay dials the relay the caller also
  * dials. Everything after the session is shared, so the hop is the only difference between rows.
  */
-import { dlopen } from "bun:ffi";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Libav } from "@moq/browser";
@@ -14,25 +13,17 @@ import * as Container from "@moq/hang/container";
 import * as Json from "@moq/json";
 import * as Moq from "@moq/net";
 import { install, Server } from "@moq/web-transport";
+import { monotonic, wait } from "./clock";
+import type { Chunk, Script } from "./synthesizer";
 
 const RATE = 48_000;
 const FRAME = 960;
 const FRAME_US = 20_000;
-/** How much faster than real time the scripted TTS engine produces speech. */
-const TTS_SPEED = 5;
 
 const config = JSON.parse(process.argv[2]);
 
-// Bun counts process.hrtime from its own start, and the runner needs CLOCK_MONOTONIC.
-const libc = dlopen("libc.so.6", { clock_gettime: { args: ["i32", "ptr"], returns: "i32" } });
-const CLOCK_MONOTONIC = 1;
-const timespec = new BigInt64Array(2);
-function monotonic() {
-	if (libc.symbols.clock_gettime(CLOCK_MONOTONIC, timespec)) throw new Error("clock_gettime failed");
-	return Number(timespec[0]) * 1000 + Number(timespec[1]) / 1e6;
-}
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+// Loaded up front, so its startup never delays the reply.
+const synthesizer = new Worker(new URL("./synthesizer.js", import.meta.url));
 
 /** Publish a control file whole, so the other role never reads half of one. */
 function signal(name: string, value: unknown) {
@@ -45,13 +36,6 @@ async function received(name: string) {
 	const path = join(config.control, name);
 	while (!existsSync(path)) await wait(5);
 	return JSON.parse(readFileSync(path, "utf8"));
-}
-
-function pcm(path: string): Float32Array {
-	const wav = readFileSync(path);
-	const at = wav.indexOf("data") + 8;
-	const samples = new Int16Array(wav.buffer.slice(wav.byteOffset + at, wav.byteOffset + at + wav.readUInt32LE(at - 4)));
-	return Float32Array.from(samples, (sample) => sample / 32768);
 }
 
 /** Record which WebCodecs implementation actually ran. */
@@ -129,9 +113,19 @@ if (config.listen) {
 }
 console.log("listening");
 
-/** Speak the scripted reply as a TTS engine does: future-dated and faster than it plays. */
+/** Start the scripted reply and yield each chunk once the synthesizer hands it over. */
+function synthesize() {
+	return new ReadableStream<Chunk>({
+		start(chunks) {
+			synthesizer.onmessage = ({ data }: MessageEvent<Chunk | null>) => (data ? chunks.enqueue(data) : chunks.close());
+			synthesizer.onerror = ({ message }) => chunks.error(new Error(`synthesizer failed: ${message}`));
+			synthesizer.postMessage({ reply: config.reply, speed: config.tts_speed } satisfies Script);
+		},
+	});
+}
+
+/** Speak the scripted reply as it is synthesized: future-dated and faster than it plays. */
 async function reply() {
-	const samples = pcm(config.reply);
 	const writer = new Container.Legacy.Producer(speech as Moq.Track.Producer, new Container.Legacy.Format("audio"));
 	const spans: number[] = [];
 	const stats = { bytes: 0, frames: 0 };
@@ -154,30 +148,34 @@ async function reply() {
 		},
 	});
 	encoder.configure({ codec: "opus", sampleRate: RATE, numberOfChannels: 1, bitrate: config.bitrate });
-	const origin = monotonic();
-	base = Math.round(origin * 1000);
-	signal("reply", { monotonic_ms: origin });
-	for (let i = 0; i < samples.length; i += FRAME) {
-		await wait(origin + i / 48 / TTS_SPEED - monotonic());
+	const handoffs: number[] = [];
+	for await (const { at, samples } of synthesize()) {
+		if (!handoffs.length) {
+			base = Math.round(at * 1000);
+			signal("reply", { monotonic_ms: at });
+		}
 		if (failure) throw failure;
-		const data = new Float32Array(FRAME);
-		data.set(samples.subarray(i, i + FRAME));
-		spans.push((i / FRAME) * FRAME_US);
+		const timestamp = handoffs.length * FRAME_US;
+		handoffs.push(at);
+		spans.push(timestamp);
 		encoder.encode(
 			new AudioData({
 				format: "f32-planar",
 				sampleRate: RATE,
 				numberOfChannels: 1,
 				numberOfFrames: FRAME,
-				timestamp: (i / FRAME) * FRAME_US,
-				data,
+				timestamp,
+				data: samples,
 			}),
 		);
+		// Queued chunks would otherwise run back to back, and the session could send none of them.
+		await wait(0);
 	}
 	await encoder.flush();
 	if (failure) throw failure;
 	writer.finish();
-	return { origin, delivered_ms: monotonic() - origin, ...stats };
+	const origin = handoffs[0];
+	return { origin, delivered_ms: monotonic() - origin, handoffs, ...stats };
 }
 
 /** Follow the caller's microphone, giving up on a missing group only past the latency budget. */

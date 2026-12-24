@@ -49,6 +49,9 @@ struct Args {
     scenario: String,
     #[arg(long)]
     max_latency_ms: u64,
+    /// How many times faster than it plays the reply is synthesized.
+    #[arg(long)]
+    tts_speed: f64,
     #[arg(long)]
     input_dir: PathBuf,
     #[arg(long)]

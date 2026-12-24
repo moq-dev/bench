@@ -31,7 +31,7 @@ BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
 TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
 # The epoch's equal-bitrate Opus rows all run at 32 kbps.
 BITRATE = 32_000
-# Holds the pinned 8 s replies, which arrive about 5 times faster than they play.
+# Holds the pinned 8 s replies, which are synthesized faster than they play.
 LOOKAHEAD_MS = 10_000
 
 
@@ -103,6 +103,7 @@ def agent(args, policy, work):
     result, pcm = work / "result.json", work / "uplink.pcm"
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
                   reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
+                  tts_speed=args.tts_speed,
                   overlap=policy["kind"] == "aec")
     relay = None
     try:
@@ -126,11 +127,10 @@ def agent(args, policy, work):
             peers.watch(int(local.rpartition(":")[2]))
             publish(args.control_dir / "server", {"pin": pin})
             print(json.dumps({"ready": local}), flush=True)
-            # The caller hears the reply first. Its render tap dates the event.
-            while endpoint.poll() is None and not (args.control_dir / "first_audio").exists():
+            while endpoint.poll() is None and not (args.control_dir / "reply").exists():
                 time.sleep(0.002)
             if endpoint.poll() is None:
-                record_event(args.events_out, "first_audio", await_file(args.control_dir / "first_audio"))
+                record_event(args.events_out, "first_audio", await_file(args.control_dir / "reply"))
             if endpoint.wait() != 0 and not result.exists():
                 raise subprocess.CalledProcessError(endpoint.returncode, "agent.js")
         finally:
@@ -164,7 +164,8 @@ def agent(args, policy, work):
         # The playout clock hides how promptly a stalled turn's end arrived.
         "end_receipt_lag_ms": observed["arrivals"][-1] - spoken - len(observed["arrivals"]) * 1000 * FRAME / RATE,
         "sessions": len(observed["sessions"]), "subscriptions": observed["subscriptions"], "gaps": observed["gaps"],
-        "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")}, "versions": versions,
+        "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
+        "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
     }
     return manifest, {"burst_origin_ms": observed["reply"]["origin"],
                       "first_uplink_ms": observed["arrivals"][0] - spoken}
@@ -205,6 +206,8 @@ def caller(args, policy, work):
         finally:
             browser.kill()
     seen = hops.finish()
+    # The render tap dates when the reply became audible, which only the caller knows.
+    record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
     observed = json.loads(result.read_text())
     transport, = observed["transports"]
     # A slow dial is hedged with a second one, and either may win.
@@ -251,6 +254,7 @@ def main():
     for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--max-latency-ms", type=int, required=True)
+    parser.add_argument("--tts-speed", type=float, required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         manifest, metadata = (agent if args.role == "agent" else caller)(

@@ -30,8 +30,8 @@ and the flake pin the same moq commit, and a test holds them together.
 - **Uplink.** Frames leave as the microphone completes them. A call is already
   connected when speech starts, except in `cold-connect-*`, where the caller
   is already talking.
-- **Downlink.** Once the caller's turn ends, the agent publishes the reply over
-  1.5 s, as a fast synthesizer would. The caller plays it through
+- **Downlink.** Once the caller's turn ends, the agent publishes each 20 ms chunk of
+  the reply as the runner's shared `--tts-speed` schedule hands it over. The caller plays it through
   `moq_watch::Player` with 30 s of `lookahead`.
 - **Address change.** The caller redials when its interface's address changes and
   keeps the old connection until the new one is up. Both carry the same
@@ -43,5 +43,4 @@ The player can miss the opening of a reply that arrives within a round trip of
 its first packet, as [moq-dev/moq#13367](https://github.com/moq-dev/moq/issues/13367) tracks.
 
 The `aec` scenario is rejected because the driver simulates no room, so there is no
-echo for moq's canceller to remove. [#56](https://github.com/moq-dev/bench/issues/56)
-tracks the matrix scheduling it for such rows.
+echo for moq's canceller to remove. The matrix never schedules it here.
