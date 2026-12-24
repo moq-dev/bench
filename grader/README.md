@@ -166,7 +166,7 @@ Version 9 times every reply at the user's speaker and every turn at the agent's 
 [runner](../runner/README.md#voice-timing) describes. `ttfa_ms`, `latency_ms` and `end_of_turn_ms`
 from earlier versions are not comparable. In `aec`, `ttfa_ms` and the downlink `latency_ms` are null.
 WebSocket and MoQ JS agents no longer hide arrival jitter behind a 20 ms start buffer, which can
-lower their uplink `speech_coverage_pct`: by up to a point for WebSocket on Clean and 0.3 for
+lower their uplink `speech_coverage_pct`: by up to 1.2 points for WebSocket on Clean and 0.5 for
 MoQ JS. MoQ Native never had one.
 Version 8 changed no formula. It marks the shared synthesis schedule and the earlier `tts-blackout-*`
 loss described in the [runner](../runner/README.md#voice-ai-epoch-1-harness).
