@@ -360,6 +360,9 @@ class RunQueue(unittest.TestCase):
         self.assertEqual(process.stdout.read(1), b"0")
         return process
 
+    def asleep(self, process):
+        return Path(f"/proc/{process.pid}/stat").read_text().rpartition(")")[2].split()[0] != "R"
+
     def hog(self, core):
         """Keep one core busy, and this process off it."""
         if len(self.cpus) == 1:
@@ -388,13 +391,13 @@ while os.read(0, 1):
             for i in range(80):
                 child.stdin.write(b"1")
                 self.assertEqual(child.stdout.read(1), b"1")
-                while not thread.read()[1]:
+                while not self.asleep(child):
                     pass
                 os.sched_setaffinity(child.pid, {other})
                 time.sleep(0.03 + i % 8 / 2000)  # It depends on where in a 4 ms tick each round falls.
                 began = time.monotonic_ns()
                 waits.scan()
-                booked, counted = thread.waited, waits.wait_ns[child.pid]
+                booked, counted = thread.waited, waits.wait_ns.get(child.pid, 0)
                 child.stdin.write(b"2")
                 self.assertEqual(child.stdout.read(1), b"2")
                 waits.scan()
@@ -424,12 +427,11 @@ while os.read(0, 1):
 """, core)
         real = []
         with host.Waits(child.pid, 5) as waits:
-            thread = waits.threads[child.pid]
             while len(real) < 3:
-                while not thread.read()[1]:  # Until it waits for its cue.
+                while not self.asleep(child):  # Until it waits for its cue.
                     pass
                 waits.scan()
-                counted = -waits.wait_ns[child.pid]
+                counted = -waits.wait_ns.get(child.pid, 0)
                 child.stdin.write(b"1")
                 while not select.select([child.stdout], [], [], host.SCAN_S)[0]:
                     waits.scan()
@@ -460,6 +462,7 @@ while os.read(0, 1):
                 waits = host.Waits(child.pid, 5)
                 with patch.object(os, step, exits), waits:
                     self.assertIsNotNone(child.returncode)
+                    waits.walk()
                     self.assertEqual(waits.threads, {})
                     waits.scan()
                     waits.judge()
@@ -470,11 +473,11 @@ while os.read(0, 1):
         clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
         # This process stands for a live thread nobody restricted.
         thread = host.Thread(os.getpid(), os.getpid())
-        self.addCleanup(thread.close)
-        reading = iter([[]] + [[(thread, (i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)))] if window else []
-                               for i, window in enumerate(windows, 1)])
+        updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else (0, 0)
+                   for i, window in enumerate([None, *windows]))
         with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
-              patch.object(host.Waits, "_read", lambda _: next(reading)),
+              patch.object(host.Waits, "walk", lambda waits: waits.threads.update({thread.tid: thread})),
+              patch.object(thread, "scan", lambda: next(updates)),
               patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
             peaks = []
             with host.Waits(1, 5) as waits:
@@ -500,12 +503,12 @@ while os.read(0, 1):
 
     def longest(self, *readings):
         """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart."""
-        thread, longest = host.Thread(os.getpid(), os.getpid()), 0
+        thread, waits = host.Thread(os.getpid(), os.getpid()), host.Waits(os.getpid(), 5)
         self.addCleanup(thread.close)
         for i, (asleep, waited) in enumerate(readings, 1):
-            thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)
-            longest = max(longest, sum(ns for *_, ns in thread.waits) / 1e6)
-        return longest
+            if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)[1]):
+                waits.note(thread, wait)
+        return waits.longest[thread.tid][0] / 1e6
 
     def test_only_waits_count(self):
         asleep, ready = True, False

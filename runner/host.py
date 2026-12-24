@@ -64,7 +64,7 @@ class Thread:
     def __init__(self, pid, tid):
         self.pid, self.tid = pid, tid
         self.ran = self.waited = self.read_ns = 0
-        self.asleep_ns = None
+        self.asleep_ns, self.last = None, b""
         self.waits, self.files = deque(), []
         try:
             for name in ("stat", "schedstat", "children"):
@@ -77,14 +77,21 @@ class Thread:
         for file in self.files:
             os.close(file)
 
-    def read(self):
-        """Return (time, whether asleep, time, CPU ns, wait ns), in the order the kernel was asked."""
-        stat, schedstat, _ = self.files
+    def scan(self):
+        """Take one reading. Return the CPU ns and the real wait ns since the last."""
         asked = time.monotonic_ns()
+        stat = os.pread(self.files[0], 1024, 0)
+        booked = os.pread(self.files[1], 96, 0)
         # The name may hold anything, so find the state after its last parenthesis.
-        state = os.pread(stat, 1024, 0).rpartition(b")")[2].split(maxsplit=1)[0]
-        ran, waited, _ = map(int, os.pread(schedstat, 96, 0).split())
-        return asked, state != b"R", time.monotonic_ns(), ran, waited
+        asleep = stat[stat.rindex(b")") + 2] != ord("R")
+        if booked == self.last:  # Most threads sleep through most scans.
+            self.read_ns = asked
+            if asleep:
+                self.asleep_ns = asked
+            return 0, 0
+        self.last = booked
+        ran, waited, _ = map(int, booked.split())
+        return self.update(asked, asleep, time.monotonic_ns(), ran, waited)
 
     def children(self):
         found = b""
@@ -93,7 +100,7 @@ class Thread:
         return map(int, found.split())
 
     def update(self, asked, asleep, now, ran, waited):
-        """Take one reading. Return the CPU ns and the real wait ns since the last."""
+        """Judge what the kernel booked by `now`, for a thread whose state was read after `asked`."""
         if ran < self.ran or waited < self.waited:  # Another thread took over this ID to exec.
             self.ran, self.waited, self.asleep_ns = 0, 0, None
         ran_ns, wait_ns = ran - self.ran, waited - self.waited
@@ -104,9 +111,7 @@ class Thread:
             wait_ns = min(wait_ns, now - self.asleep_ns)
         if wait_ns:
             self.waits.append((self.read_ns, now, wait_ns))
-        while self.waits and self.waits[0][1] <= now - 1e9 * WINDOW_S:
-            self.waits.popleft()
-        self.ran, self.waited, self.read_ns = ran, waited, now
+        self.ran, self.waited, self.read_ns = ran, waited, asked
         if asleep:
             self.asleep_ns = asked
         return ran_ns, wait_ns
@@ -125,6 +130,7 @@ class Waits:
         self.history = deque([(*self._clock(), 0)], maxlen=64)
 
     def __enter__(self):
+        self.walk()
         self.scan()  # What came before the monitor is not the capture's.
         self.wait_ns, self.tree_ns, self.longest = {}, 0, {}
         for thread in self.threads.values():
@@ -134,6 +140,7 @@ class Waits:
     def __exit__(self, *_):
         for thread in self.threads.values():
             thread.close()
+        self.threads = {}
 
     @staticmethod
     def _clock():
@@ -142,8 +149,8 @@ class Waits:
         busy = times.user + times.nice + times.system + times.irq + times.softirq + times.steal
         return time.monotonic_ns(), 1e9 * busy - time.process_time_ns()
 
-    def _read(self):
-        """Yield each live thread with a new reading."""
+    def walk(self):
+        """Find the live threads of the process tree."""
         self.live, pending, seen = [], [self.root], set()
         while pending:
             pid = pending.pop()
@@ -154,30 +161,39 @@ class Waits:
                 continue
             for tid in map(int, tids):
                 try:
-                    thread = self.threads.get(tid)
-                    if thread is None:
-                        thread = self.threads[tid] = Thread(pid, tid)
-                    reading = thread.read()
-                    pending += thread.children()
+                    if tid not in self.threads:
+                        self.threads[tid] = Thread(pid, tid)
+                    pending += self.threads[tid].children()
                 except (FileNotFoundError, ProcessLookupError):
                     continue
                 seen.add(tid)
-                yield thread, reading
         # An open file never moves on to a new thread with a reused ID.
         for tid in self.threads.keys() - seen:
             self.threads.pop(tid).close()
 
     def scan(self):
-        """Read every thread, and keep its longest 100 ms of waiting since the last judgement."""
-        for thread, reading in self._read():
-            ran_ns, wait_ns = thread.update(*reading)
+        """Read every known thread, and keep its longest 100 ms of waiting since the last judgement."""
+        for tid, thread in list(self.threads.items()):
+            try:
+                ran_ns, wait_ns = thread.scan()
+            except ProcessLookupError:
+                self.threads.pop(tid).close()
+                continue
             self.tree_ns += ran_ns
-            self.wait_ns[thread.pid] = self.wait_ns.get(thread.pid, 0) + wait_ns
-            total = sum(ns for *_, ns in thread.waits)
-            if total > self.longest.get(thread.tid, (0,))[0]:
-                before, _, first = thread.waits[0]
-                # The first wait ended after the reading before it, and began at most that long earlier.
-                self.longest[thread.tid] = total, before - first, thread.pid
+            if wait_ns:
+                self.note(thread, wait_ns)
+
+    def note(self, thread, wait_ns):
+        """Add a wait that has just ended."""
+        self.wait_ns[thread.pid] = self.wait_ns.get(thread.pid, 0) + wait_ns
+        waits = thread.waits
+        while waits[0][1] <= waits[-1][1] - 1e9 * WINDOW_S:
+            waits.popleft()
+        total = sum(ns for *_, ns in waits)
+        if total > self.longest.get(thread.tid, (0,))[0]:
+            before, _, first = waits[0]
+            # The first wait ended after the reading before it, and began at most that long earlier.
+            self.longest[thread.tid] = total, before - first, thread.pid
 
     def judge(self):
         """Keep the longest wait that the capture did not cause itself."""
@@ -254,5 +270,6 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
                 waits.scan()
                 if step % round(WINDOW_S / SCAN_S) == 0 or capture.returncode is not None:
                     waits.judge()
+                    waits.walk()
                 if capture.returncode is not None:
                     break
