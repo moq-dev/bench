@@ -37,6 +37,7 @@ async function send({ video, audio }) {
 	const sound = audio.getWriter();
 	await command('play');
 	const origin = now();
+	postMessage({ origin });
 	async function pace(ms) {
 		const delay = origin + ms - now();
 		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -74,7 +75,7 @@ async function send({ video, audio }) {
 		}
 	}
 	await Promise.all([pictures(), samples()]);
-	return origin;
+	return {};
 }
 
 async function receive({ video, audio }) {

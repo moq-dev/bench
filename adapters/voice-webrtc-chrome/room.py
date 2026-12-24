@@ -26,8 +26,6 @@ LEAD_MS = 40
 # Mixing may round a sample. Anything more means the loop slipped.
 TOLERANCE = 2
 MARKER = 8000
-# Far-end speech plays alone first, then covers the whole near-end turn.
-NEAR_AFTER_MS = 1000
 
 
 class _Spec(ctypes.Structure):
@@ -93,11 +91,13 @@ class Echo:
 class Room:
     """Run the loop on its own thread from construction until close."""
 
-    def __init__(self, folder, far, near, rir, delay_ms, enr_db):
+    def __init__(self, folder, far, near, rir, aec):
         self.near = read_wav(near)
         self.rir = read_wav(rir)
-        self.delay_ms = delay_ms
-        self.gain = echo_gain(read_wav(far), self.near, self.rir, delay_ms, enr_db)
+        self.delay_ms = aec["acoustic_delay_ms"]
+        # Far-end speech plays alone this long before the caller interrupts it.
+        self.far_lead_ms = aec["far_lead_ms"]
+        self.gain = echo_gain(read_wav(far), self.near, self.rir, self.delay_ms, aec["enr_db"])
         socket = Path(folder) / "pulse"
         self.server = f"unix:{socket}"
         env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": "disabled:", "HOME": str(folder), "XDG_RUNTIME_DIR": str(folder), "PULSE_RUNTIME_PATH": str(folder)}
@@ -185,7 +185,7 @@ class Room:
             out = echo.push(far)
             landing = position + lead
             if self.armed.is_set() and near_at is None and np.sqrt(np.mean(far.astype(float) ** 2)) >= VAD_RMS:
-                near_at = landing + NEAR_AFTER_MS * 48
+                near_at = position + self.far_lead_ms * 48
                 self.near_origin_ms = self.start_ms + near_at / 48
                 self.speaking.set()
             if near_at is not None:

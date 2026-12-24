@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Queue
@@ -26,8 +25,8 @@ import numpy as np  # noqa: E402
 from grader.audio import RATE, read_wav, write_wav  # noqa: E402
 from grader.stamp import VOICE_ROLES  # noqa: E402
 from manifest import build  # noqa: E402
+from runner.voice.matrix import AEC_KEYS, POLICY, scenario_policy  # noqa: E402
 
-POLICY = tomllib.loads((ROOT / "profiles/voice-epoch-1/policy.toml").read_text())
 ROWS = ("webrtc-chrome-default", "webrtc-chrome-tuned")
 SCRIPTS = {name: HERE / name for name in ("peer.js", "sdp.mjs", "stats.mjs", "track.mjs")}
 SCRIPTS["audio.mjs"] = HERE.parent / "chromium/audio.mjs"
@@ -195,7 +194,7 @@ def browse(call, folder):
 def main():
     args = arguments()
     caller = args.role == "caller"
-    policy = POLICY["scenarios"][args.scenario]
+    policy = scenario_policy(args.scenario)
     aec = policy["kind"] == "aec"
     clips = {role: args.input_dir / VOICE_ROLES[asset][1]
              for role, asset in (("caller", args.uplink_asset), ("agent", args.downlink_asset))}
@@ -214,9 +213,8 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         if config["aec"]:
             from room import Room
-            settings = {key: policy[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
-            room = Room(folder, clips["agent"], clips["caller"], args.input_dir / VOICE_ROLES[settings["rir_asset_id"]][1],
-                        settings["acoustic_delay_ms"], settings["enr_db"])
+            settings = {key: policy[key] for key in AEC_KEYS}
+            room = Room(folder, clips["agent"], clips["caller"], args.input_dir / VOICE_ROLES[settings["rir_asset_id"]][1], settings)
             metadata.update(settings, render_tap=True)
         try:
             call = Call(args, config, clip[args.role], room)

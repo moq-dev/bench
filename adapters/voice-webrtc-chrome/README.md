@@ -26,7 +26,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
 3. Both sides wait up to 8 s for a full second of playout at the jitter
    buffer's target (`settle_ms`). `cold-connect-*` skips this wait.
 4. The caller speaks, then the agent replies. In `aec` the agent talks first
-   and the caller joins one second later.
+   and the caller interrupts the policy's `far_lead_ms` after the reply is first
+   heard.
 
 On `nat-rebind` the caller restarts ICE as soon as Chromium reports the path
 gone. A restart binds a new agent port, so `local` and `hop` describe the first

@@ -1,0 +1,292 @@
+// The caller's browser: @moq/publish for the microphone and @moq/watch for the speaker.
+import * as Publish from "@moq/publish";
+import * as Watch from "@moq/watch";
+
+const { Duration } = Publish.Clock;
+/** The speech corpus and Opus both run at 48 kHz. */
+const RATE = 48000;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+const decode = (wav, rate) =>
+	new OfflineAudioContext(1, 1, rate).decodeAudioData(Uint8Array.fromBase64(wav).buffer);
+
+function until(signal, accept) {
+	return new Promise((resolve) => {
+		let dispose;
+		const check = (value) => {
+			if (!accept(value)) return false;
+			dispose?.();
+			resolve(value);
+			return true;
+		};
+		if (!check(signal.peek())) dispose = signal.subscribe(check);
+	});
+}
+
+// Observe real WebCodecs calls, not capability probes that only configure a codec.
+function observe(type, method) {
+	const original = type.prototype[method];
+	const observed = {
+		get name() {
+			if (!this.codec) throw Error(`no ${method} calls`);
+			return `WebCodecs ${this.codec.constructor.name}`;
+		},
+	};
+	type.prototype[method] = function (...args) {
+		observed.codec = this;
+		return original.apply(this, args);
+	};
+	return observed;
+}
+
+const worklet = (body) => URL.createObjectURL(new Blob([body], { type: "text/javascript" }));
+const TAP = `
+	let missing = 0;
+	globalThis[Symbol.for("@moq/watch/rendered")] = (_frame, samples) => { missing = samples; };
+	registerProcessor("tap", class extends AudioWorkletProcessor {
+		process(inputs) {
+			this.port.postMessage({ time: currentTime, samples: inputs[0][0]?.slice() ?? new Float32Array(128), missing });
+			missing = 0;
+			return true;
+		}
+	});`;
+
+window.call = (options) => {
+	// A signal swallows what its subscribers throw, so failures end the call here.
+	const { promise, reject } = Promise.withResolvers();
+	const watch = (signal) => signal.subscribe((error) => error && reject(error));
+	return Promise.race([promise, converse(options, watch)]);
+};
+
+async function converse(options, watch) {
+	const encoding = observe(AudioEncoder, "encode");
+	const packets = observe(EncodedAudioChunk, "copyTo");
+	const decoding = observe(AudioDecoder, "decode");
+	// A real echo comes back through the sound card, which may not run at 48 kHz.
+	const rate = options.echo ? new AudioContext().sampleRate : RATE;
+	const near = await decode(options.near, rate);
+	const frame = rate / 50;
+	const dialed = performance.now();
+	const connection = new Publish.Net.Connection({
+		url: new URL(options.url),
+		websocket: { enabled: false },
+		webtransport: {
+			serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(options.pin) }],
+		},
+	});
+	watch(connection.error);
+	const sessions = [];
+	connection.status.subscribe((status) => {
+		if (status === "connected") sessions.push(performance.now());
+	});
+	const transports = new Set();
+	connection.transport.subscribe((transport) => transport && transports.add(transport));
+
+	// Microphone.
+	let microphone;
+	const capture = new Publish.Audio.Capture({
+		source: {
+			samples: new ReadableStream({ start: (controller) => (microphone = controller) }),
+			sampleRate: rate,
+			channelCount: 1,
+		},
+	});
+	const broadcast = new Publish.Broadcast({
+		origin: connection.origin,
+		name: Publish.Net.Path.from("caller.hang"),
+	});
+	const encoder = new Publish.Audio.Encoder("audio", {
+		broadcast,
+		capture,
+		bandwidth: connection.allocator,
+		config: { codec: { mime: "opus", bitrate: options.bitrate } },
+	});
+
+	// Speaker.
+	const player = new Watch.Player({
+		origin: connection.origin,
+		name: Publish.Net.Path.from("agent.hang"),
+		lookahead: Duration.millis(options.lookahead_ms),
+		audio: { volume: 1 },
+		viewer: { viewers: connection.viewers },
+	});
+	watch(encoder.out.error);
+	watch(player.audio.out.error);
+
+	const speaker = { blocks: [], marks: [], missing: 0, closed: false };
+	const recording = Promise.withResolvers();
+	const speaking = Promise.withResolvers();
+	const tapped = until(player.audio.out.root, Boolean).then(async (root) => {
+		const { context } = root;
+		await context.audioWorklet.addModule(worklet(TAP));
+		const tap = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+		let started = false;
+		let samples = 0;
+		// When the context's time zero is heard, on the page's clock.
+		let zero;
+		let moved;
+		const heard = (time) => zero + time * 1000;
+		tap.port.onmessage = ({ data }) => {
+			const stamp = context.getOutputTimestamp();
+			if (stamp.performanceTime) {
+				const reading = stamp.performanceTime - stamp.contextTime * 1000;
+				if (Math.abs(reading - zero) <= 50) moved = undefined;
+				// The player suspends its context while nothing plays, which stops the context's clock.
+				// A context that just resumed can pair two unrelated times once, so a second stamp must agree.
+				else if (!moved || Math.abs(reading - moved.zero) > 50)
+					moved = { zero: reading, stamp: stamp.performanceTime, time: data.time, sample: samples };
+				else if (stamp.performanceTime !== moved.stamp) {
+					const from = zero === undefined ? { time: data.time, sample: 0 } : moved;
+					zero = moved.zero;
+					speaker.marks.push({ sample: from.sample, at: heard(from.time) });
+					moved = undefined;
+					recording.resolve();
+				}
+			}
+			if (zero === undefined || speaker.closed) return;
+			if (!started && data.samples.some((x) => Math.abs(x) > 0.001)) {
+				started = true;
+				const first = heard(data.time);
+				speaking.resolve(data.time);
+				// The tap runs ahead of the speaker. Report the sample once it is audible.
+				void wait(first - performance.now()).then(() => window.report("first_audio", first));
+			}
+			if (started) speaker.missing += data.missing;
+			samples += data.samples.length;
+			speaker.blocks.push(Int16Array.from(data.samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
+		};
+		root.connect(tap);
+		return { root, heard };
+	});
+
+	const pts = (at) => Publish.MediaClock.now().asMicros() + (at - performance.now()) * 1000;
+	let last;
+	const speak = (samples, timestamp) => {
+		last = timestamp;
+		microphone.enqueue(
+			new AudioData({
+				format: "f32-planar",
+				sampleRate: rate,
+				numberOfChannels: 1,
+				numberOfFrames: frame,
+				timestamp: Math.round(timestamp),
+				data: samples,
+			}),
+		);
+	};
+	// A microphone stays open until its last word is on its way: while the call is down, or while a
+	// resampler holds the end of it. Closing the broadcast then finishes the track, which is how the
+	// agent hears the turn end.
+	const hush = async () => {
+		const word = last;
+		const quiet = performance.now();
+		for (let i = 1; ; i++) {
+			await wait(quiet + i * 20 - performance.now());
+			// Opus dates a packet up to its 6.5 ms look-ahead early.
+			if (packets.codec?.timestamp > word - 10000) break;
+			speak(new Float32Array(frame), word + i * 20000);
+		}
+		broadcast.close();
+	};
+
+	// A cold call speaks as it dials. Otherwise wait until the agent listens and the speaker records.
+	if (!options.cold) {
+		await until(encoder.out.active, Boolean);
+		await recording.promise;
+		window.report("recording", performance.now());
+	}
+	let origin;
+	let hangup;
+	if (options.echo) {
+		// The live render tap feeds the room, and the room feeds the microphone.
+		const { root, heard } = await tapped;
+		const { context } = root;
+		if (context.sampleRate !== rate) throw Error("the speaker and microphone share one sound card");
+		const impulse = await decode(options.echo.rir, rate);
+		const mono = new GainNode(context, { channelCount: 1, channelCountMode: "explicit" });
+		const room = new ConvolverNode(context, { disableNormalization: true, buffer: impulse });
+		// Convolution sums one product per sample, so fewer samples need a larger gain.
+		const gain = new GainNode(context, { gain: (options.echo.gain * RATE) / rate });
+		const air = new DelayNode(context, { maxDelayTime: 1, delayTime: options.echo.delay_ms / 1000 });
+		const talker = new AudioBufferSourceNode(context, { buffer: near });
+		const mic = new AudioWorkletNode(context, "tap", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+		root.connect(mono).connect(room).connect(gain).connect(air).connect(mic);
+		talker.connect(mic);
+		// The caller talks over the reply after the epoch's locked lead.
+		const start = Math.ceil(((await speaking.promise) + options.echo.lead_ms / 1000) * rate) / rate;
+		talker.start(start);
+		origin = heard(start);
+		const base = pts(origin);
+		let block = new Float32Array(frame);
+		let filled = 0;
+		let framed = 0;
+		mic.port.onmessage = ({ data }) => {
+			const skip = Math.max(0, Math.round((start - data.time) * rate));
+			for (let i = skip; i < data.samples.length; i++) {
+				block[filled++] = data.samples[i];
+				if (filled < frame) continue;
+				speak(block, base + framed++ * 20000);
+				block = new Float32Array(frame);
+				filled = 0;
+			}
+		};
+		await wait(origin - performance.now());
+		window.report("utterance_started", origin);
+		// The player keeps playing comfort noise. Keep the microphone open for the last reflection of
+		// whatever the speaker recording holds, plus the frame being filled.
+		hangup = async () => {
+			await wait(100);
+			speaker.closed = true;
+			await wait(options.echo.delay_ms + impulse.duration * 1000 + 40);
+			mic.port.onmessage = null;
+			await hush();
+		};
+	} else {
+		origin = options.cold ? dialed : performance.now();
+		const base = pts(origin);
+		window.report("utterance_started", origin);
+		for (let i = 0; i * frame < near.length; i++) {
+			// A microphone delivers a block once it has heard all of it.
+			await wait(origin + (i + 1) * 20 - performance.now());
+			const block = new Float32Array(frame);
+			near.copyFromChannel(block, 0, i * frame);
+			speak(block, base + i * 20000);
+		}
+		await hush();
+	}
+
+	await tapped;
+	const { sync } = player;
+	await until(player.audio.out.stats, (stats) => stats?.frames > 0);
+	const lookahead_ms = sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis();
+	await until(player.audio.out.ended, Boolean);
+	await hangup?.();
+	await wait(100);
+	const stats = player.audio.out.stats.peek();
+	const rendition = player.audio.source.out.config.peek();
+	const blob = new Blob(speaker.blocks);
+	return {
+		origin,
+		dialed,
+		sessions,
+		transports: [...transports],
+		up: encoder.out.stats.peek(),
+		catalog: encoder.out.catalog.peek(),
+		rendition: { codec: rendition.codec, sampleRate: rendition.sampleRate, numberOfChannels: rendition.numberOfChannels },
+		lookahead_ms,
+		playout: {
+			delay_ms: sync.out.delay.peek().asMillis(),
+			missing_ms: (speaker.missing * 1000) / player.audio.out.sampleRate.peek(),
+			frames: stats.frames,
+			bytes: stats.bytes,
+			underruns: stats.underruns,
+			skips: stats.skips,
+			stalls: stats.stalls,
+			late: stats.late,
+			accelerated_ms: stats.accelerated.asMillis(),
+			trimmed_ms: stats.trimmed.asMillis(),
+		},
+		speaker: { marks: speaker.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
+		encoder_backend: encoding.name,
+		decoder_backend: decoding.name,
+	};
+}

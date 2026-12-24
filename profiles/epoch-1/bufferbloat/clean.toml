@@ -1,7 +1,5 @@
-# The control: the shaper sits in the path but treats nothing.
-#
-# Every other profile is graded against this one, and a harness asserting that an
-# impairment applied needs a profile where `delayed == 0` is the right answer.
+# The control every other profile is graded against: the kernel queues sit in the
+# path but treat nothing.
 name = "near-zero"
 seed = 1
 shared = true

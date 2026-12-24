@@ -43,7 +43,7 @@ def sample():
                 used_bytes=psutil.virtual_memory().used, processes=processes)
 
 
-def monitor(adapter: subprocess.Popen, shaper: subprocess.Popen, path: Path):
+def monitor(capture: subprocess.Popen, path: Path):
     """Sample the entire child tree through exit and void saturated intervals."""
     previous = None
     saturated = False
@@ -60,14 +60,12 @@ def monitor(adapter: subprocess.Popen, shaper: subprocess.Popen, path: Path):
                     if low and saturated:
                         raise ValueError("contended host: sustained CPU saturation")
                     saturated = low
-            if shaper.poll() is not None:
-                raise ValueError("shaper exited during capture")
-            if adapter.returncode is not None:
-                if adapter.returncode:
-                    raise subprocess.CalledProcessError(adapter.returncode, adapter.args)
+            if capture.returncode is not None:
+                if capture.returncode:
+                    raise subprocess.CalledProcessError(capture.returncode, capture.args)
                 return
             previous = current
             try:
-                adapter.wait(timeout=1)
+                capture.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 pass

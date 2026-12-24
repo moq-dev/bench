@@ -12,14 +12,15 @@ from unittest.mock import patch
 
 import numpy as np
 
-from grader.audio import RATE, read_wav, write_wav
+from grader.audio import RATE, STEP, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
+from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.score import _alignment, _clock
 from runner.test_voice import idle_sample
 from runner.voice import run
 from runner.voice.contract import VoiceAdapter, merge_roles, verify_adapter
 from runner.voice.impairment import verify_impairment
-from runner.voice.matrix import POLICY, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
+from runner.voice.matrix import AEC, AEC_KEYS, POLICY, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("voice_chrome_manifest", HERE / "manifest.py")
@@ -139,7 +140,7 @@ class Live(unittest.TestCase):
     def coverage(self, work, key, name, log):
         capture = read_wav(work / name)
         clock, _ = _clock(work / log, len(capture))
-        _, latency = _alignment(self.clips[key], capture, clock)
+        _, latency = _alignment(self.clips[key], capture, clock, {})
         heard = [value for value in latency if value is not None]
         return len(heard) / len(latency), heard
 
@@ -176,7 +177,16 @@ class Live(unittest.TestCase):
         self.assertGreater(covered, 0.8)
         metadata = json.loads((work / "metadata.json").read_text())
         self.assertIs(metadata["render_tap"], True)
-        self.assertEqual(metadata["acoustic_delay_ms"], POLICY["scenarios"]["aec"]["acoustic_delay_ms"])
+        self.assertEqual({key: metadata[key] for key in AEC_KEYS}, {key: AEC[key] for key in AEC_KEYS})
+        # The caller interrupts the rendered reply by the locked lead, and the call outlasts both turns.
+        render = read_wav(work / "downlink.wav")
+        clock, _ = _clock(work / "downlink_timestamps.json", len(render))
+        origins = [json.loads((work / name).read_text())["origin_ms"] for name in ("downlink_timestamps.json", "timestamps.json")]
+        onset = clock[np.flatnonzero(window_power(render) >= VAD_RMS**2)[0] * STEP] + origins[0]
+        self.assertAlmostEqual(origins[1] - onset, AEC["far_lead_ms"], delta=11)
+        microphone, _ = _clock(work / "timestamps.json", len(read_wav(work / "audio.wav")))
+        render_end = onset + self.SECONDS["downlink_asset_id"] * 1000 - origins[1]
+        self.assertGreater(microphone[-1], max(render_end, self.SECONDS["uplink_asset_id"] * 1000))
 
 
 if __name__ == "__main__":

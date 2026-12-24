@@ -134,6 +134,21 @@ print(largest)
                 self.assertTrue(0 < float(output) <= 1514, output)
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    def test_rebind_needs_no_arp(self):
+        script = """
+import subprocess
+from runner.voice import network
+network.setup()
+network.rotate()
+for command in (["ip"], ["ip", "-n", "agent"]):
+    print(subprocess.check_output([*command, "neigh", "show", "nud", "permanent"], text=True))
+"""
+        output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
+                                          sys.executable, "-c", script], text=True)
+        self.assertRegex(output, r"(?m)^10\.231\.0\.2 dev veth-c lladdr .* PERMANENT")
+        self.assertRegex(output, r"(?m)^10\.231\.0\.3 dev veth-a lladdr .* PERMANENT")
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     def test_blackout_is_wire_loss_to_tcp(self):
         script = """
 import socket, struct, subprocess, sys

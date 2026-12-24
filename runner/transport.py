@@ -1,29 +1,63 @@
-"""UDP routing, adapter execution and evidence checked before grading."""
+"""Two-namespace capture and the evidence checked before grading."""
 
 import json
+import math
 import os
 import re
 import signal
-import select
-import time
 import subprocess
-from contextlib import contextmanager
+import sys
+import tempfile
+import time
+import tomllib
 from pathlib import Path
 
-from . import simulcast
+from . import netns, simulcast
 from .host import monitor
-from .matrix import MOQ_REV, ROOT, ROWS, Cell
+from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
 
-LISTEN = "127.0.0.2"
-PEER = "127.0.0.1"
+ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
+LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
 PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
+# MoQ audio-quality's 20 s bind allowance, then Pion's 20 s connection deadline.
+STARTUP_MS = 40_000
+# The other role must finish draining within the bind allowance too.
+DRAIN_MS = 20_000
+# host.monitor cannot vouch for the CPU at a finer grain than its 1 s samples.
+STEP_LATE_MS = 1000
 
 
-def verify(cell: Cell, seed: int, listen: str, evidence: Path):
-    """Cross-check the negotiated path and media counters with the live shaper."""
-    if (evidence / "profile.toml").read_bytes() != cell.profile(seed).encode():
-        raise ValueError("changed shaper profile")
-    manifest = json.loads((evidence / "adapter.json").read_text())
+def endpoint(address, ip):
+    """Accept only a bound port on the expected end of the impaired veth."""
+    host, _, port = str(address).partition(":")
+    if host != ip or not port.isascii() or not port.isdecimal() or not 0 < int(port) <= 65535:
+        raise ValueError(f"expected media endpoint on {ip}, got {address}")
+
+
+def merge(cell: Cell, impaired: dict, peer: dict):
+    """Combine what each role observed, keeping the hop seen from the impaired end."""
+    merged = dict(peer)
+    for key, value in impaired.items():
+        known = merged.get(key, value)
+        if key in ("ice_pair", "hop"):
+            merged[key] = value
+        elif isinstance(known, dict) and isinstance(value, dict):
+            if any(known.get(name, item) != item for name, item in value.items()):
+                raise ValueError(f"roles disagree on {key}")
+            merged[key] = {**known, **value}
+        elif known != value:
+            raise ValueError(f"roles disagree on {key}")
+        else:
+            merged[key] = value
+    if ROWS[cell.adapter].topology == "p2p":
+        near, far = impaired.get("ice_pair"), peer.get("ice_pair")
+        if not near or not far or near != {"local": far.get("remote"), "remote": far.get("local")}:
+            raise ValueError("roles selected different ICE pairs")
+    return {**merged, "peer": peer}
+
+
+def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict):
+    """Cross-check the negotiated path, clocks and media counters with the kernel."""
     row = ROWS[cell.adapter]
     expected = dict(adapter=cell.adapter, mode=cell.mode, transport=row.transport,
                     topology=row.topology, video_codec="h264", audio_codec="opus")
@@ -44,100 +78,165 @@ def verify(cell: Cell, seed: int, listen: str, evidence: Path):
     simulcast.verify(cell, manifest)
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
-    if not isinstance(hop, dict) or hop.get("remote") != listen:
-        raise ValueError("selected peer bypassed shaper")
+    if not isinstance(hop, dict):
+        raise ValueError("missing selected media hop")
+    endpoint(hop.get("remote"), netns.PEER_IP)
     if row.transport != "webtransport" or "local" in hop:
-        peer(hop.get("local"))
+        endpoint(hop.get("local"), netns.IMPAIRED_IP)
 
-    report = json.loads((evidence / "shaper.report.json").read_text())
-    name = "near-zero" if cell.scenario == "clean" else cell.scenario
-    if report.get("profile") != name or type(report.get("seed")) is not int or report["seed"] != seed:
-        raise ValueError("wrong shaper profile or seed")
-    for direction in ("up", "down"):
+    profile = tomllib.loads(cell.profile(seed))
+    if report.get("backend") != "linux-netem":
+        raise ValueError("unsupported impairment backend")
+    if report.get("profile") != profile["name"] or type(report.get("seed")) is not int or report["seed"] != seed:
+        raise ValueError("wrong impairment profile or seed")
+    for direction in LINKS:
         count = report.get(direction, {}).get("bytes")
         if type(count) is not int or count <= 0:
-            raise ValueError(f"missing shaper traffic on {direction}")
+            raise ValueError(f"missing impaired traffic on {direction}")
+        # The kernel's own account of the seed it draws loss and jitter from.
+        if report["snapshots"][-1][direction]["qdiscs"][1]["options"].get("seed") != seed:
+            raise ValueError(f"netem is not seeded with {seed} on {direction}")
+    if timestamps.get("origin_ms") != report.get("origin_ms"):
+        raise ValueError("timestamps.json and origin.json disagree on origin_ms")
+    schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
+    if [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]] != schedule:
+        raise ValueError("missing impairment steps")
+    if any(not 0 <= step["applied_ms"] - step["scheduled_ms"] < STEP_LATE_MS for step in report["steps"]):
+        raise ValueError("impairment step applied off schedule")
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
-    if type(encoded) is not int or encoded <= 0 or 2 * report[cell.direction]["bytes"] < encoded:
+    crossed = report[cell.direction]["bytes"]
+    if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
         raise ValueError(f"invalid or bypassed {cell.direction} media")
-    return versions
-
-
-@contextmanager
-def shape(cell: Cell, seed: int, evidence: Path, target: str):
-    """Wait for the bind announcement, then require the exit-time verify verdict."""
-    profile = evidence / "profile.toml"
-    profile.write_text(cell.profile(seed))
-    command = ["moq-shaper", "--profile", profile, "--listen", f"{LISTEN}:0",
-               "--target", target, "--report", evidence / "shaper.report.json"]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as proc:
-        try:
-            name = "near-zero" if cell.scenario == "clean" else cell.scenario
-            ready = proc.stdout.readline().strip()
-            match = re.fullmatch(rf"shaper: ({re.escape(LISTEN)}:\d+) -> " + re.escape(target)
-                                 + f", seed {seed}, profile {name}", ready)
-            if not match:
-                raise ValueError(f"shaper failed to start: {ready}")
-            yield proc, match[1]
-        finally:
-            proc.terminate()
-            proc.wait()
-        if proc.returncode:
-            raise subprocess.CalledProcessError(proc.returncode, command)
-
-
-def peer(address):
-    """Accept only a bound IPv4 loopback endpoint, distinct from the shaper IP."""
-    host, _, port = str(address).partition(":")
-    if host != PEER or not port.isascii() or not port.isdecimal() or not 0 < int(port) <= 65535:
-        raise ValueError("expected bound loopback peer")
-    return address
-
-
-def read_target(stream):
-    """Bound the whole startup line by MoQ audio-quality's 20 s startup window."""
-    deadline = time.monotonic() + 20
-    line = bytearray()
-    while len(line) <= len("127.0.0.1:65535"):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
-            raise TimeoutError("adapter did not bind its target")
-        byte = os.read(stream.fileno(), 1)
-        if byte == b"\n":
-            return peer(line.decode("ascii"))
-        if not byte:
-            break
-        line.extend(byte)
-    raise ValueError("missing or malformed adapter target")
+    return dict(direction=cell.direction, encoded_bytes=encoded, impaired_bytes=crossed, byte_floor=True)
 
 
 def capture(cell: Cell, seed: int, source: Path, work: Path):
-    """Measure a fresh adapter process and return its validated version pins."""
+    """Measure a fresh pair of adapter roles and return their validated version pins."""
     evidence = work / "evidence"
     evidence.mkdir()
+    profile = evidence / "profile.toml"
+    profile.write_text(cell.profile(seed))
     # Never grade against a reference that changed during capture.
     before = {file: file.stat().st_ctime_ns for file in source.iterdir()}
-    command = [
-        ROOT / "adapters" / cell.adapter / "run", "--mode", cell.mode,
-        "--input-video", source / "video.y4m", "--input-audio", source / "audio.wav",
-        "--output-video", work / "video.y4m", "--output-audio", work / "audio.wav",
-        "--shaper-addr", "-", "--manifest-out", evidence / "adapter.json",
-        "--timestamps-out", work / "timestamps.json",
-    ]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True) as adapter:
-        try:
-            with adapter.stdout:
-                target = read_target(adapter.stdout)
-            with shape(cell, seed, evidence, target) as (shaper, listen):
-                adapter.stdin.write(f"{listen}\n".encode())
-                adapter.stdin.close()
-                monitor(adapter, shaper, evidence / "host.jsonl")
-        finally:
-            # Also reap siblings such as a relay if startup or capture failed.
+    # A Unix socket path holds about 100 bytes, so stay out of the output tree.
+    with tempfile.TemporaryDirectory(prefix="moq-bench-") as control:
+        command = [*netns.UNSHARE, sys.executable, "-m", "runner.transport",
+                   ROOT / "adapters" / cell.adapter / "run", cell.mode, str(POLICY["warmup_s"]),
+                   source, work, control]
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as supervisor:
             try:
-                os.killpg(adapter.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+                monitor(supervisor, evidence / "host.jsonl")
+            finally:
+                # Also reap both roles if startup or capture failed.
+                try:
+                    os.killpg(supervisor.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
     if before != {file: file.stat().st_ctime_ns for file in source.iterdir()}:
         raise ValueError("adapter changed the stamped reference")
-    return verify(cell, seed, listen, evidence)
+    if profile.read_text() != cell.profile(seed):
+        raise ValueError("changed impairment profile")
+    manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
+    report = json.loads((work / "impairment.json").read_text())
+    report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()))
+    for name, value in (("adapter.json", manifest), ("impairment.report.json", report)):
+        (evidence / name).write_text(json.dumps(value, indent=2) + "\n")
+    return manifest["versions"]
+
+
+def transitions(profile):
+    """List every step as (milliseconds after the warmup, direction, rate) in order."""
+    return sorted((netns.duration(step["at"]) * 1000, direction, step["bits_per_second"])
+                  for direction in LINKS for step in profile.get(direction, {}).get("steps", ()))
+
+
+def now():
+    """Read the host's CLOCK_MONOTONIC in ms, the clock adapters stamp origin.json with."""
+    return time.monotonic_ns() / 1e6
+
+
+def read_origin(control: Path, started: float):
+    """Return when the sending role began frame 0, once it has."""
+    try:
+        text = (control / "origin.json").read_text()
+    except FileNotFoundError:
+        return None
+    origin = json.loads(text)["origin_ms"]
+    if type(origin) not in (int, float) or not math.isfinite(origin) or not started <= origin <= now():
+        raise ValueError(f"origin.json is not on the capture's monotonic clock: {origin}")
+    return origin
+
+
+def supervise(executable: str, mode: str, warmup_s: float, source: Path, work: Path, control: Path):
+    """Impair the veth and run both roles across it, inside the new namespaces."""
+    netns.check_support()
+    netns.setup("peer", LINKS["up"].interface, LINKS["down"].interface)
+    profile = tomllib.loads((work / "evidence/profile.toml").read_text())
+    if profile.keys() - {"name", "seed", "shared", *LINKS} or profile["shared"] is not True:
+        raise ValueError("unsupported impairment profile")
+    for direction, link in LINKS.items():
+        netns.impair(link, profile.get(direction, {}), profile["seed"])
+
+    def snapshot():
+        return dict(time_ms=now(), **{direction: link.counters() for direction, link in LINKS.items()})
+
+    def sent(before, after, direction):
+        """Count what left the queue and the interface since an earlier snapshot."""
+        first, last = before[direction], after[direction]
+        return min(last["qdiscs"][0]["bytes"] - first["qdiscs"][0]["bytes"],
+                   last["link"]["stats64"]["tx"]["bytes"] - first["link"]["stats64"]["tx"]["bytes"])
+
+    def command(role):
+        local, remote = ROLES[role]
+        args = [executable, "--role", role, "--mode", mode, "--local-ip", local, "--peer-ip", remote,
+                "--control-dir", control, "--manifest-out", work / f"{role}.json"]
+        if (role == "impaired") == (mode == "sender"):
+            args += ["--input-video", source / "video.y4m", "--input-audio", source / "audio.wav"]
+        else:
+            args += ["--output-video", work / "video.y4m", "--output-audio", work / "audio.wav",
+                     "--timestamps-out", work / "timestamps.json"]
+        return args if role == "impaired" else ["ip", "netns", "exec", "peer", *args]
+
+    pending = transitions(profile)
+    snapshots = [snapshot()]
+    steps, origin, drained = [], None, math.inf
+    started = now()
+    with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
+        while True:
+            for role in (peer, impaired):
+                netns.check_exit(role)
+            running = [role for role in (peer, impaired) if role.returncode is None]
+            if origin is None:
+                origin = read_origin(control, started)
+                if origin is None and now() > started + STARTUP_MS:
+                    raise TimeoutError("adapter did not start frame 0")
+            if not running:
+                break
+            if len(running) == 1:
+                drained = min(drained, now() + DRAIN_MS)
+                if now() > drained:
+                    raise TimeoutError("one adapter role outlived the other")
+            if origin is not None and pending and now() >= origin + warmup_s * 1000 + pending[0][0]:
+                at, direction, rate = pending.pop(0)
+                netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
+                steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
+                                  scheduled_ms=origin + warmup_s * 1000 + at, applied_ms=now()))
+                snapshots.append(snapshot())
+                if sent(*snapshots[-2:], direction) <= 0:
+                    raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
+            time.sleep(0.01)
+    if origin is None:
+        raise ValueError("missing origin.json")
+    if pending:
+        raise ValueError(f"adapter exited before {len(pending)} impairment steps")
+    snapshots.append(snapshot())
+    if steps and sent(*snapshots[-2:], steps[-1]["direction"]) <= 0:
+        raise ValueError("no traffic after the last impairment step")
+    totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
+    report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
+                  origin_ms=origin, **totals, steps=steps, snapshots=snapshots)
+    (work / "impairment.json").write_text(json.dumps(report))
+
+
+if __name__ == "__main__":
+    supervise(sys.argv[1], sys.argv[2], float(sys.argv[3]), *map(Path, sys.argv[4:]))
