@@ -7,14 +7,14 @@ second. Keep the stamped directory unchanged for grading.
 ```sh
 nix develop --command grader/stamp .tmp/source
 # Capture the receiver into .tmp/capture using the contract below.
-nix develop --command grader/grade .tmp/source .tmp/capture .tmp/result
+nix develop --command grader/grade .tmp/source .tmp/capture .tmp/result --warmup 0
 ```
 
 Both directories contain `video.y4m` (8-bit planar 4:2:0) and `audio.wav`
 (mono signed 16-bit PCM at 48 kHz). Record the receiver at presentation,
-including repeats and silence. The Y4M header gives the decoded dimensions
-for the entire stream. A capture spanning layer changes on a fixed canvas
-reports canvas size. This cannot establish which ABR layer was decoded.
+including repeats and silence. The Y4M header gives one canvas for
+the entire stream. Scale smaller layers up to it and log each frame's decoded
+size in `timestamps.json`.
 
 ## Timestamp contract
 
@@ -25,7 +25,11 @@ a 20 ms playout gap. Times are milliseconds on the same clock as the source.
 ```json
 {
   "origin_ms": 20000,
-  "video_ms": [20070, 20103.333, 20136.667],
+  "video": [
+    {"capture_ms": 20070, "width": 640, "height": 360},
+    {"capture_ms": 20103.333, "width": 640, "height": 360},
+    {"capture_ms": 20136.667, "width": 1280, "height": 720}
+  ],
   "audio": [
     {"sample": 0, "capture_ms": 20090},
     {"sample": 960, "capture_ms": 20130}
@@ -35,7 +39,8 @@ a 20 ms playout gap. Times are milliseconds on the same clock as the source.
 
 `origin_ms` is the scheduled presentation time of reference frame and
 sample zero. Latency includes sender scheduling delays. Log each displayed
-frame in file order. Each audio entry gives
+frame in file order with the size its decoder produced, before any scaling.
+No frame can exceed the canvas. Each audio entry gives
 the zero-based WAV sample index and presentation time of the first sample
 in a contiguous buffer. Start at sample zero, advance at 48 kHz and log a
 new entry only at a real discontinuity, avoiding callback clock jitter.
@@ -66,21 +71,33 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 1` and
+scoring and rendering. `report.json` contains `schema_version: 3` and
 `epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
-metrics. Change the schema version and epoch before changing these formulas.
+metrics. Change the schema version before changing these formulas, and the
+epoch too after the first public publication.
+
+`--warmup <seconds>` leaves that much leading reference media unscored. It
+defaults to zero and the runner always passes the epoch's `warmup_s`. Video,
+audio and A/V sync cover only the frame IDs and source samples after it.
+
+- **Startup** covers the whole run, in ms from `origin_ms`: the first valid
+  frame ID, the first advancing ID decoded at 1280×720 and the earliest matched
+  audio. `warmup_s` records the declared warmup.
 
 - **Video** credits a frame only when its ID exceeds all earlier IDs.
   Repeated, reordered and looped frames stay in the timeline. Latency
-  subtracts source time from presentation. TTFF is elapsed time to the
-  first valid ID. Coverage divides advancing IDs by reference frames.
+  subtracts source time from presentation. Coverage divides advancing IDs by reference frames.
   Effective FPS divides advancing IDs by the time between first and last new frames plus one frame interval
   and any missing prefix or tail at the source rate. Ignore capture slack
   after the final source ID. A freeze is the excess over one frame interval
   between advancing IDs or up to this end, including reduced cadence.
   Report total frozen time as a percentage and the longest excess in ms.
-  The resolution histogram counts all captured frames. libvmaf compares
+  After a warmup, the window opens at the warmup's end plus the latency of
+  the last new frame shown before then, or of the first scored frame if lower.
+  A stall that began earlier counts from there, even if its backlog arrives
+  in a burst. With no earlier frame, a missing prefix is also a freeze.
+  The resolution histogram counts the native size of every scored frame. libvmaf compares
   matched pairs in presentation order after bicubic scaling to 720p and
   removing 48 top rows from both images for the barcode and filter bleed.
   Report mean and p05 alongside frame coverage, freeze percentage and maximum.
@@ -90,21 +107,82 @@ metrics. Change the schema version and epoch before changing these formulas.
   contiguous playback, RMS of at least 32 and normalized PCM correlation
   of at least 0.5. The highest total correlation in non-overlapping playback
   order resolves repeats. Each match contributes latency and source coverage.
+  Voice references may end in a partial 100 ms block. Its 10 ms intervals also
+  search within 100 ms of the nearest known offsets and pass the same checks.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
   full-band SVR model. Fewer than 45 analysis windows (960 ms) yields null.
   Count quiet playback intervals (RMS below 32 PCM units) independently
   between the first and last matches, extending by the missing prefix and
-  tail. Include clock gaps and exclude post-roll. With no matches, use the
-  reference duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
+  tail. Include clock gaps and exclude warmup and post-roll. After a warmup,
+  the window opens like video's, by the last match played before the warmup's
+  end if that is earlier than the first scored match implies. With no scored
+  matches, use the latency of the last warmup match, or else the reference
+  duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
 - **A/V sync** subtracts each advancing ID's video latency from audio latency at
   the nearest 10 ms source interval. Positive means audio is late. Report
   signed p50/p95 and the fractions of paired observations within ±10 and
   ±45 ms, expressed as percentages.
 - **Evidence** includes `timeline.jsonl` with one record per captured
-  presentation and `comparison.mp4` with the sender on the left, receiver
-  on the right, receiver sound and a live timing overlay. The replay holds
+  presentation, including its native size and `warmup` or `steady` phase. An
+  unreadable frame is steady after the first scored ID or the warmup's end.
+  `comparison.mp4` has the sender on the left, receiver
+  on the right, receiver sound and a live timing overlay marked
+  `WARMUP` or `SCORED`. The replay holds
   the last presented picture across gaps.
+
+## Voice scoring
+
+The Voice graders differ from the A/V rules above since `schema_version = 6`:
+
+- **Tracking** ([align.py](voice/align.py)) correlates 10 ms steps between 300 Hz and 5 kHz,
+  where Opus `voip` keeps the waveform. Each step needs its own playout and a normalized
+  correlation of at least 0.5. When a jitter buffer removes a pitch period, the steps
+  inside the crossfade count only if the unstamped speech repeats at exactly that lag with
+  a correlation above 0.9, the rule NetEq itself uses.
+- **Silence** counts only where the unstamped reference speaks, so discontinuous
+  transmission in a pause is free. A stall counts against the speech it interrupts.
+  `audio_coverage_pct` still covers every step, pauses included, but is not a Clean gate.
+- **Downlink ViSQOL** uses Google's 16 kHz speech mode for every row. The 48 kHz audio mode
+  scored lossless 24 kHz PCM16 below 32 kbps Opus: about 4.65 without the pilot and 2.5 with
+  it, although the replies hold under 0.001% of their energy above 12 kHz.
+- **AEC** builds the echo from everything the speaker played, including before the caller
+  speaks. The reply must lead the caller by the policy's `far_lead_ms`, within 100 ms, and
+  the microphone recording must span every scored step.
+
+## Voice corpus
+
+`grader/voice-stamp` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
+objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
+version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
+a fixture stamped from another manifest.
+
+- `word_timestamps_ms` holds one onset per normalized word, from the pinned recognizer's
+  token times on the original recordings.
+- `caller-turn-02` is the first LibriTTS `test-clean` clip, in path order, that met a
+  [filter posted before any recognition](https://github.com/moq-dev/bench/pull/70#issuecomment-8015479536)
+  and that `v2-int8` and `v2-fp16` both transcribed perfectly: raw, Clean, 24 kHz PCM16, and
+  Opus `audio` and `voip` at 32, 48 and 64 kbps. The previous prompt's "Van" was heard as "Fan".
+
+## Voice calibration
+
+`grader/voice-calibrate` checks the Voice graders without any contender adapter.
+Both modes print Markdown tables, write a JSON report under `.tmp/voice-calibrate/`
+(override with `--output`) and exit nonzero on failure.
+
+```sh
+nix develop --command grader/voice-calibrate --verify
+nix develop --command grader/voice-calibrate --compare-checkpoints
+```
+
+- `--verify` grades the whole pinned corpus with the active recognizer: Clean twice,
+  Opus `audio` at 32, 48 and 64 kbps, Opus `voip` at 24, 32, 48 and 64 kbps, 24 kHz PCM16,
+  pilot cancellation, and impairments that must lower the scores. It also requires
+  jitter-buffer time stretch to keep its coverage and reply quality, and Opus concealment, repeats, noise,
+  silence and splices to fail Clean. `just voice-verify` runs it through `quest test`, and
+  the nightly tier runs it when the Voice graders or corpus pins change.
+- `--compare-checkpoints` runs each pinned recognizer in processes that receive only
+  numbered audio clips, then scores the transcripts. It downloads about 2 GB once.
 
 The PR suite (`nix develop --command just check`) generates its own media
 offline and exercises the production scorers. Nix also checks ViSQOL against
-Google's 48 kHz guitar/AAC conformance vector.
+Google's 48 kHz guitar/AAC and transcoded speech conformance vectors.

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Unscored socket endpoints. Only the test suite selects this executable."""
+
+import argparse
+import json
+import os
+import select
+import socket
+import time
+import tomllib
+from pathlib import Path
+
+POLICY = tomllib.loads((Path(__file__).parents[2] / "profiles/voice-epoch-1/policy.toml").read_text())
+PAYLOAD = bytes(range(256)) * 4
+ROTATED = "10.231.0.3"
+
+
+def address(pair):
+    return "%s:%d" % pair
+
+
+def emit(path, event):
+    with path.open("a") as events:
+        print(json.dumps({"event": event, "monotonic_ms": time.monotonic_ns() / 1e6}), file=events)
+
+
+def echo(sock, tcp, done, events):
+    """Echo until the caller signals completion, following it across addresses."""
+    peers, sent, conn = [], 0, None
+    if tcp:
+        sock.listen()
+    while True:
+        ready = select.select([item for item in (sock, conn) if item], [], [], 0.05)[0]
+        if not ready and done.exists():
+            return peers, sent
+        for item in ready:
+            if tcp and item is sock:
+                conn, peer = sock.accept()
+                conn.settimeout(10)
+                peers.append(address(peer))
+                continue
+            data, peer = (item.recv(65535), None) if tcp else item.recvfrom(65535)
+            if not data:
+                conn.close()
+                conn = None
+                continue
+            if peer and peers[-1:] != [address(peer)]:
+                peers.append(address(peer))
+            if not sent:
+                emit(events, "first_audio")
+            item.sendall(data) if tcp else item.sendto(data, peer)
+            sent += len(data)
+
+
+def connect(host, target, tcp):
+    sock = socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM)
+    try:
+        sock.bind((host, 0))
+        sock.settimeout(10)
+        sock.connect(target)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def stream(host, target, tcp, seconds, rebind, events):
+    """Send paced payloads, reconnecting once the runner rotates the address."""
+    sock = connect(host, target, tcp)
+    emit(events, "utterance_started")
+    sent = received = position = 0
+    tick = time.monotonic()
+    heard = tick
+    end = None if rebind else tick + seconds
+    # A stalled host may restore the link late, so finish only on live traffic.
+    while end is None or tick < end or tick - heard > 0.5:
+        if end is None:
+            try:
+                rotated = connect(ROTATED, target, tcp)
+            except OSError:
+                pass
+            else:
+                sock.close()
+                sock, position, end = rotated, 0, tick + seconds
+        try:
+            sock.sendall(PAYLOAD)
+            sent += len(PAYLOAD)
+            while select.select([sock], [], [], 0)[0]:
+                data = sock.recv(65535)
+                expected = (PAYLOAD * (len(data) // len(PAYLOAD) + 2))[position:][:len(data)]
+                if not data or data != expected:
+                    raise ValueError("corrupt echo")
+                position = (position + len(data)) % len(PAYLOAD)
+                received += len(data)
+                heard = time.monotonic()
+        except OSError:
+            # The old source address disappears just before its replacement binds.
+            if end is not None:
+                raise
+        tick += 0.02
+        time.sleep(max(0, tick - time.monotonic()))
+    return sock, sent, received
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for flag in ("role", "bind-ip", "adapter", "scenario", "input-dir", "impairment-endpoint", "uplink-asset", "downlink-asset"):
+        parser.add_argument(f"--{flag}", required=True)
+    for flag in ("control-dir", "output-dir", "manifest-out", "events-out"):
+        parser.add_argument(f"--{flag}", type=Path, required=True)
+    parser.add_argument("--max-latency-ms", type=int, required=True)
+    args = parser.parse_args()
+    host, port = args.impairment_endpoint.split(":")
+    target = host, int(port)
+    transport = {"ws-opus": "websocket", "moq-native-direct": "quic",
+                 "moq-js-direct": "webtransport"}[args.adapter]
+    tcp = transport == "websocket"
+    done = args.control_dir / "done"
+    profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
+    steps = [step for way in ("up", "down") for step in profile[way].get("steps", [])]
+    stop_early = "FIXTURE_STOP_EARLY" in os.environ
+    rebind = any(step.get("rebind") for step in steps) and not stop_early
+    # Run past the last configured step so every phase sees live traffic.
+    last = 0 if stop_early or rebind or not steps else max(float(step["at"].removesuffix("s")) for step in steps)
+    common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus", "codec": "opus",
+              "topology": "direct-browser-server" if transport == "webtransport" else "direct",
+              "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
+              "bitrate_bps": 32000, "max_latency_ms": args.max_latency_ms,
+              "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder"}
+    metadata = {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
+    (args.output_dir / args.role).write_text(os.readlink("/proc/self/ns/net"))
+    if args.role == "agent":
+        with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
+            sock.bind(target)
+            local = address(sock.getsockname())
+            print(json.dumps({"ready": local}), flush=True)
+            peers, sent = echo(sock, tcp, done, args.events_out)
+        manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent}}
+    else:
+        sock, sent, received = stream(args.bind_ip, target, tcp, last + 1, rebind, args.events_out)
+        with sock:
+            hop = {"local": address(sock.getsockname()), "remote": address(sock.getpeername())}
+            if tcp:
+                # Closing with unread echoes would reset the agent's connection.
+                sock.shutdown(socket.SHUT_WR)
+                while data := sock.recv(65535):
+                    received += len(data)
+        done.touch()
+        interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
+        manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
+                    "encoded_bytes": {"up": sent, "down": received}}
+        metadata.update(scenario=args.scenario, scenario_kind=POLICY["scenarios"][args.scenario]["kind"])
+        if args.scenario == "aec":
+            metadata.update({key: profile[key] for key in ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")})
+    args.manifest_out.write_text(json.dumps(manifest))
+    (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
+
+
+if __name__ == "__main__":
+    main()

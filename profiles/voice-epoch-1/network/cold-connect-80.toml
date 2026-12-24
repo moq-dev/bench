@@ -1,0 +1,7 @@
+name = "cold-connect-80"
+seed = 1
+shared = true
+[up]
+delay = "40ms"
+[down]
+delay = "40ms"

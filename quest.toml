@@ -1,7 +1,7 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
 
 [repo]
-shell = ["grader/visqol.nix"]
+shell = ["grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/caller.mjs"]
 
 [tests.quest-check]
 tier = "pr"
@@ -15,10 +15,61 @@ run = "python3 -m unittest -v grader.test_golden"
 tier = "pr"
 run = "python3 -m unittest -v runner.test_runner"
 
+[tests.simulcast]
+tier = "pr"
+run = "python3 -m unittest -v runner.test_simulcast"
+
 [tests.voice-corpus]
 tier = "pr"
 run = "python3 -m unittest -v grader.test_voice"
 
+[tests.webrtc-pion-p2p]
+tier = "pr"
+run = "go test -C adapters/webrtc-pion-p2p ./..."
+
 [tests.str0m]
 tier = "pr"
 run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"
+
+[tests.chromium-audio]
+tier = "pr"
+run = "node --test adapters/chromium/audio.test.mjs"
+
+[tests.chromium-media]
+tier = "pr"
+run = "node --test adapters/chromium/media.test.mjs"
+
+[tests.webrtc-chrome-p2p]
+tier = "pr"
+run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs"
+
+[tests.chromium-y4m]
+tier = "pr"
+run = "python3 -m unittest -v adapters.chromium.test_y4m"
+
+[tests.voice-corpus-live]
+tier = "nightly"
+paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]
+run = "grader/voice-calibrate --verify"
+
+[tests.voice-runner]
+tier = "pr"
+run = "python3 -m unittest -v runner.test_voice"
+
+[tests.voice-netem]
+tier = "pr"
+run = "python3 -m unittest -v runner.test_voice_netem"
+
+# Browsers play audio in real time here, so run before the builds that would starve them.
+[tests.voice-moq-js]
+tier = "pr"
+phase = "fast"
+run = "python3 -m unittest discover -v -s adapters/voice-moq-js"
+
+[tests.voice-moq-native]
+tier = "pr"
+run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml"
+
+[tests.voice-moq-native-netem]
+tier = "pr"
+run = "python3 -m unittest discover -v -s adapters/voice-moq-native"

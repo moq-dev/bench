@@ -14,19 +14,24 @@ from pathlib import Path
 import numpy as np
 
 from .. import audio
-from .model import transcribe
+from ..report import percentiles
+from ..stamp import VOICE_MANIFEST
+from .align import locate
+from .model import ASR_MODEL_SHA256, transcribe
+from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned
 from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
 RATE = 48_000
 DEFAULT_PILOT_SEED = 1
 DEFAULT_PILOT_AMPLITUDE = 400
-WORD = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)?")
+# How far the reply's real start may stray from the epoch's locked lead over the caller.
+FAR_LEAD_TOLERANCE_MS = 100
 
 
 def normalize(text):
     """Normalize transcript text for deterministic word scoring."""
-    return WORD.findall(str(text).lower())
+    return normalize_text(text)
 
 
 def word_error_rate(reference, hypothesis):
@@ -123,15 +128,14 @@ def to_caller_ms(clock, matches):
     return clock - np.interp(clock, arrival, arrival - source / 48)
 
 
-def _alignment(reference, capture, clock):
-    """Return the pilot alignment shared by every voice scoring path."""
+def _alignment(reference, capture, clock, corpus):
+    """Return the alignment shared by every voice scoring path."""
     reference = np.asarray(reference, dtype=np.int16)
     capture = np.asarray(capture, dtype=np.int16)
-    matches = audio.locate(reference, capture, clock) if len(capture) else {}
-    latency = [None] * math.ceil(len(reference) / audio.STEP)
+    matches = locate(reference, _unstamp(reference, corpus), capture, clock) if len(capture) else {}
+    latency = [None] * (len(reference) // audio.STEP)
     for sample, position in matches.items():
-        if sample // audio.STEP < len(latency):
-            latency[sample // audio.STEP] = float(clock[position] - sample / 48)
+        latency[sample // audio.STEP] = float(clock[position] - sample / 48)
     return matches, latency
 
 
@@ -159,7 +163,11 @@ def _transcript_words(result, caller_clock):
             words[-1] = (word + piece, onset)
         else:
             words.append((piece, start))
-    return words, token_ticks
+    expanded = []
+    groups = normalize_aligned([word for word, _ in words])
+    for group, (_, onset) in zip(groups, words):
+        expanded.extend((token, onset) for token in group)
+    return expanded, token_ticks
 
 
 def _unstamp(samples, corpus):
@@ -187,25 +195,47 @@ def _activity(reference, corpus=None):
     return energy >= 32**2
 
 
-def _speech_coverage(reference, captured, clock, latency, corpus=None, active=None):
-    active = _activity(reference, corpus) if active is None else active
-    if not active.any():
-        return 100.0
-    received = 0
-    total = 0
-    for sample in range(0, len(reference), audio.STEP):
-        if active[sample : sample + audio.STEP].mean() < 0.5:
-            continue
-        total += 1
-        if sample // audio.STEP < len(latency) and latency[sample // audio.STEP] is not None:
-            received += 1
-    return 100 * received / max(total, 1)
+def _active_steps(active):
+    """Return which whole 10 ms steps are mostly speech."""
+    return active[: len(active) // audio.STEP * audio.STEP].reshape(-1, audio.STEP).mean(axis=1) >= 0.5
+
+
+def _speech_coverage(steps, latency):
+    received = np.array([value is not None for value in latency])
+    return 100 * received[steps].mean() if steps.any() else 100.0
+
+
+def _interruptions(steps, captured, clock, latency):
+    """Count quiet playout where the reference speaks, and each run of it.
+
+    A stall belongs to the step it interrupts, so only pauses in the reference may be quiet.
+    """
+    known = [index for index, value in enumerate(latency) if value is not None]
+    delay = np.interp(np.arange(len(steps)), known, [latency[index] for index in known]) if known else np.full(len(steps), clock[0] if len(clock) else 0)
+    starts = np.maximum.accumulate(np.arange(len(steps)) * 10 + delay)
+    length = round((starts[-1] + 10 - starts[0]) / 10)
+    spoken = steps[np.searchsorted(starts, starts[0] + np.arange(length) * 10 + 5, side="right") - 1]
+    if not spoken.any():
+        return 0.0, 0
+    ticks = np.rint((clock - starts[0]) * 48).astype(np.int64) // audio.STEP
+    inside = (ticks >= 0) & (ticks < length)
+    energy = np.bincount(ticks[inside], captured[inside].astype(float) ** 2, length)
+    quiet = spoken & (energy < audio.STEP * VAD_RMS**2)
+    return 100 * quiet.sum() / spoken.sum(), int(np.count_nonzero(np.diff(np.r_[False, quiet].astype(int)) > 0))
+
+
+def _reference_text(asset):
+    raw = asset.get("transcript", asset.get("text"))
+    spoken = asset.get("normalized_transcript")
+    if raw is not None and spoken is not None and normalize(raw) != normalize(spoken):
+        raise ValueError("normalized_transcript does not match transcript")
+    return spoken if spoken is not None else raw or ""
 
 
 def _entities(corpus):
     if isinstance(corpus, dict):
-        if "transcript" in corpus or "text" in corpus:
-            return corpus.get("transcript", corpus.get("text", "")), corpus.get("entities", corpus.get("high_stakes_entities", [])), corpus.get("speech_activity", corpus.get("speech_windows_ms"))
+        if "transcript" in corpus or "text" in corpus or "normalized_transcript" in corpus:
+            return _reference_text(corpus), corpus.get("entities", corpus.get("high_stakes_entities", [])), corpus.get("speech_activity", corpus.get("speech_windows_ms"))
         corpus = corpus.get("turns", corpus.get("utterances", []))
     if not isinstance(corpus, list):
         corpus = [corpus]
@@ -214,7 +244,7 @@ def _entities(corpus):
         if not isinstance(turn, dict):
             text.append(str(turn))
             continue
-        text.append(turn.get("transcript", turn.get("text", "")))
+        text.append(_reference_text(turn))
         entities.extend(turn.get("entities", turn.get("high_stakes_entities", [])))
         activity = activity or turn.get("speech_activity", turn.get("speech_windows_ms"))
     return " ".join(text), entities, activity
@@ -242,12 +272,23 @@ def _cancel_matches(capture, reference, matches, corpus, *, fit_gain=False):
     clean = np.array(capture, dtype=np.float64)
     seed, amplitude = _pilot_config(corpus)
     pilot = _pilot(len(reference), seed, amplitude)
-    for sample, position in matches.items():
-        length = min(audio.STEP, len(reference) - sample, len(clean) - position)
-        chunk = clean[position : position + length]
-        pattern = pilot[sample : sample + length]
+    whole = len(reference) // audio.STEP * audio.STEP
+    cancelled = 0
+    for sample, position in sorted(matches.items()):
+        length = audio.STEP
+        if sample + length == whole < len(reference):
+            # The leftover under 10 ms earns no tick. Cancel it only where the
+            # capture demonstrably continues the final matched step.
+            stub = clean[position + length : position + length + len(reference) - whole]
+            if len(stub) and audio.similarity(reference[whole : whole + len(stub)].astype(float), stub) >= 0.5:
+                length += len(stub)
+        # Steps that share a time-stretched crossfade must not subtract the pilot twice.
+        shared = max(cancelled - position, 0)
+        cancelled = position + length
+        chunk = clean[position + shared : position + length]
+        pattern = pilot[sample + shared : sample + length]
         # AEC and gain control can attenuate the injected pilot even in pauses.
-        gain = (chunk @ pattern) / (pattern @ pattern) if fit_gain and amplitude else 1
+        gain = (chunk @ pattern) / (pattern @ pattern) if fit_gain and amplitude and len(pattern) else 1
         chunk -= gain * pattern
     return np.clip(clean, -32768, 32767).astype(np.int16)
 
@@ -304,7 +345,9 @@ def _barge_in_metrics(capture, clock, onset_ms, wire_series=None, origin_ms=0):
 
 def _word_times(corpus, count, duration_ms):
     values = corpus.get("word_timestamps_ms") if isinstance(corpus, dict) else None
-    if isinstance(values, list) and len(values) == count:
+    if values is not None:
+        if not isinstance(values, list):
+            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
         result = []
         for value in values:
             if isinstance(value, dict):
@@ -312,7 +355,12 @@ def _word_times(corpus, count, duration_ms):
             if type(value) not in (int, float) or not math.isfinite(value):
                 raise ValueError("invalid corpus word timestamp")
             result.append(float(value))
-        return result
+        if len(result) == count:
+            return result
+        groups = normalize_aligned(str(corpus.get("transcript", corpus.get("text", ""))).split())
+        if len(result) != len(groups) or sum(map(len, groups)) != count:
+            raise ValueError("word_timestamps_ms must match normalized or raw transcript words")
+        return [stamp for stamp, group in zip(result, groups) for _ in group]
     if not count:
         return []
     return [(index + 0.5) * duration_ms / count for index in range(count)]
@@ -341,7 +389,7 @@ def _turn_intelligibility(corpus, text):
     turns = corpus.get("turns", corpus.get("utterances")) if isinstance(corpus, dict) else None
     if not isinstance(turns, list) or not turns:
         return 100.0 if word_error_rate(_entities(corpus)[0], text) <= 0.1 and _entity_accuracy(_entities(corpus)[1], text) == 100 else 0.0
-    expected = [turn.get("transcript", turn.get("text", "")) if isinstance(turn, dict) else str(turn) for turn in turns]
+    expected = [_reference_text(turn) if isinstance(turn, dict) else str(turn) for turn in turns]
     hyp = normalize(text)
     cursor = 0
     good = 0
@@ -359,23 +407,24 @@ def _turn_intelligibility(corpus, text):
 
 def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
-    reference = np.asarray(reference, dtype=np.int16)
-    reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
-    if not len(reference):
+    stamped = np.asarray(reference, dtype=np.int16)
+    if len(stamped) < audio.BLOCK:
         raise ValueError("uplink reference is shorter than one 100 ms block")
+    reference = stamped[: len(stamped) // audio.STEP * audio.STEP]
     capture = np.asarray(capture, dtype=np.int16)
     clock, origin_ms = _clock(timestamps, len(capture))
-    matches, latency = _alignment(reference, capture, clock)
+    matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
-    clean = _cancel_matches(capture, reference, matches, corpus, fit_gain=(metadata or {}).get("scenario") == "aec")
+    steps = _active_steps(active)
+    clean = _cancel_matches(capture, stamped, matches, corpus, fit_gain=(metadata or {}).get("scenario") == "aec")
     expected, entities, _ = _entities(corpus)
     result = _hypothesis(clean, hypothesis, cache)
     text = result.get("text", "")
-    silence, underruns = audio.interruptions(capture, clock, latency) if len(capture) else (100.0, 0)
+    silence, underruns = _interruptions(steps, capture, clock, latency) if len(capture) else (100.0, 0)
     scores = {
         "wer": word_error_rate(expected, text),
         "entity_accuracy_pct": _entity_accuracy(entities, text),
-        "speech_coverage_pct": float(_speech_coverage(reference, clean, clock, latency, corpus, active)),
+        "speech_coverage_pct": float(_speech_coverage(steps, latency)),
         "audio_coverage_pct": 100 * sum(value is not None for value in latency) / max(len(latency), 1),
         "silence_pct": float(silence),
         "underruns": int(underruns),
@@ -413,8 +462,8 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
 def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0, leak_ticks=None):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
     corpus = corpus or {}
-    reference = reference[: len(reference) // audio.BLOCK * audio.BLOCK]
-    if not len(reference):
+    reference = reference[: len(reference) // audio.STEP * audio.STEP]
+    if len(reference) < audio.BLOCK:
         raise ValueError("downlink reference is shorter than one 100 ms block")
     if not len(capture):
         raise ValueError("empty downlink capture")
@@ -422,11 +471,21 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
         burst_origin_ms = clock_origin_ms
     if type(burst_origin_ms) not in (int, float) or not math.isfinite(burst_origin_ms):
         raise ValueError("invalid burst origin")
-    result, latency = audio.measure(reference, capture, clock, temp)
+    matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
+    steps = _active_steps(active)
+    matched = [value for value in latency if value is not None]
+    silence, underruns = _interruptions(steps, capture, clock, latency)
+    result = {
+        "latency_ms": percentiles(matched),
+        "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
+        "speech_coverage_pct": float(_speech_coverage(steps, latency)),
+        "audio_coverage_pct": 100 * len(matched) / len(latency),
+        "silence_pct": float(silence),
+        "underruns": underruns,
+    }
     received = [tick for tick, value in enumerate(latency) if value is not None and active[tick * audio.STEP : (tick + 1) * audio.STEP].any()]
     result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 + clock_origin_ms - burst_origin_ms) if received else None
-    result["speech_coverage_pct"] = float(_speech_coverage(reference, capture, clock, latency, corpus, active))
     if scenario == "barge-in":
         metrics, leaks = _barge_in_metrics(capture, clock, barge_in_onset_ms, wire_series, clock_origin_ms)
         result.update(metrics)
@@ -514,6 +573,25 @@ def _select_asset(corpus, metadata, role, key):
     return choices[0]
 
 
+def _check_capture_span(clock, active):
+    """Reject a microphone recording that starts after or ends before the scored audio.
+
+    Its missing ticks would project as silence, which scores as perfect echo cancellation.
+    """
+    first, last = np.flatnonzero(active)[[0, -1]]
+    if not len(clock) or math.floor(clock[0] / 10) > first or math.floor(clock[-1] / 10) < last:
+        raise ValueError("AEC uplink capture does not span every far-end and near-end tick")
+
+
+def _check_far_lead(render, start_ms, far_lead_ms):
+    """Require the reply to have led the caller by the epoch's locked interval."""
+    if type(far_lead_ms) not in (int, float) or not math.isfinite(far_lead_ms):
+        raise ValueError("invalid far_lead_ms")
+    audible = np.flatnonzero(window_power(render) >= VAD_RMS**2)
+    if not len(audible) or abs(audible[0] * 10 + start_ms + far_lead_ms) > FAR_LEAD_TOLERANCE_MS:
+        raise ValueError(f"AEC reply did not start {far_lead_ms} ms before the caller")
+
+
 def _double_talk_text(asset, transcript, near, talk):
     """Keep only words and whole entity occurrences within double-talk."""
     def in_talk(ms):
@@ -522,13 +600,10 @@ def _double_talk_text(asset, transcript, near, talk):
 
     text, entities, _ = _entities(asset)
     words = normalize(text)
-    if "word_timestamps_ms" not in asset:
+    if asset.get("word_timestamps_ms") is None:
         if np.any(near & ~talk):
             raise ValueError("partial double-talk requires word_timestamps_ms")
     else:
-        stamps = asset["word_timestamps_ms"]
-        if not isinstance(stamps, list) or len(stamps) != len(words):
-            raise ValueError("word_timestamps_ms must match transcript words")
         selected = [in_talk(ms) for ms in _word_times(asset, len(words), len(talk) * 10)]
 
         def included(entity):
@@ -548,6 +623,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
     reference_dir, capture_dir, output = map(Path, (reference_dir, capture_dir, output))
     output.parent.mkdir(parents=True, exist_ok=True)
     corpus = json.loads((reference_dir / "corpus.json").read_text())
+    if corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
+        raise ValueError("voice fixture was not stamped from the pinned corpus manifest, so stamp it again")
     metadata_path = capture_dir / "metadata.json"
     metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
     if not isinstance(metadata, dict):
@@ -558,7 +635,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
     ref_path = reference_dir / uplink_asset.get("path", uplink_asset.get("stamped_path", ""))
     if not ref_path.is_file():
         raise FileNotFoundError(ref_path)
-    if not normalize(uplink_asset.get("transcript", "")):
+    if not normalize(_reference_text(uplink_asset)):
         raise ValueError("caller corpus asset is missing transcript metadata")
     capture_path = capture_dir / "audio.wav"
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
@@ -575,7 +652,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             metadata=metadata,
             cache=cache,
         )
-        report = {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH, "scenario": metadata.get("scenario", "clean"), "uplink": uplink, "entities": uplink_asset.get("entities", [])}
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=corpus["manifest_sha256"])
+        report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
+                      scenario=metadata.get("scenario", "clean"), uplink=uplink,
+                      entities=uplink_asset.get("entities", []), **provenance)
         scenario = report["scenario"]
         downlink_path = capture_dir / "downlink.wav"
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
@@ -635,11 +715,17 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                     for tick, lag in enumerate(down_latency) if lag is not None
                 }
                 clean = _cancel_matches(speaker, down_ref, matches, down_corpus, fit_gain=True)
-                render = _project_caller_grid(clean, speaker_clock, count)
+                # The room still carries what the speaker played before the caller spoke.
+                lead = max(0, math.ceil(-speaker_clock[0] * 48 / audio.STEP) * audio.STEP)
+                render = _project_caller_grid(clean, speaker_clock + lead / 48, lead + count)
+                if "far_lead_ms" in metadata:
+                    _check_far_lead(render, -lead / 48, metadata["far_lead_ms"])
                 near = np.pad(_unstamp(reference, uplink_corpus), (0, count - len(reference)))
                 evidence = _project_caller_grid(details["clean"], details["clock"], count)
-                echo = synthesize_echo(render, rir, metadata.get("acoustic_delay_ms", 0), near, metadata.get("enr_db", 0))
+                echo = synthesize_echo(render, rir, metadata.get("acoustic_delay_ms", 0),
+                                       np.pad(near, (lead, 0)), metadata.get("enr_db", 0))[lead:]
                 active, far, talk = derive_masks(near, echo)
+                _check_capture_span(details["clock"], active | far)
                 aec, residual = score_aec(echo, evidence, far, talk, details["token_ticks"])
                 aec["double_talk_wer"], aec["entity_accuracy_pct"] = _double_talk_text(
                     uplink_asset, details["words"], active, talk
@@ -649,7 +735,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                     segment = "double-talk" if talk[i] else "far-end-only" if far[i] else "inactive"
                     phases.append("residual echo" if residual[i] else segment)
         (result_dir / "report.json").write_text(serialize(report))
-        (result_dir / "transcript.json").write_text(json.dumps({"reference": _entities(uplink_asset)[0], "hypothesis": uplink["hypothesis"], "entities": uplink_asset.get("entities", [])}, indent=2) + "\n")
+        raw = uplink_asset.get("transcript", uplink_asset.get("text", uplink_asset.get("normalized_transcript", "")))
+        transcript = dict(reference=raw, hypothesis=uplink["hypothesis"], entities=report["entities"], **provenance)
+        (result_dir / "transcript.json").write_text(json.dumps(transcript, indent=2) + "\n")
         with (result_dir / "voice-timeline.jsonl").open("w") as file:
             latency = details["latency_ms"]
             for i in range(len(phases) or len(latency)):

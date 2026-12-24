@@ -1,0 +1,301 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
+	payload "github.com/pion/rtp/codecs"
+	"github.com/pion/webrtc/v4"
+)
+
+type block struct {
+	Sample int     `json:"sample"`
+	At     float64 `json:"capture_ms"`
+}
+type picture struct {
+	At     float64 `json:"capture_ms"`
+	Width  int     `json:"width"`
+	Height int     `json:"height"`
+}
+type timestamps struct {
+	Origin float64   `json:"origin_ms"`
+	Video  []picture `json:"video"`
+	Audio  []block   `json:"audio"`
+}
+
+type packet struct {
+	track *webrtc.TrackRemote
+	data  *rtp.Packet
+	err   error
+}
+
+func receive(pc *peer, done <-chan struct{}) <-chan packet {
+	incoming := make(chan packet)
+	pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		for {
+			pkt, _, err := t.ReadRTP()
+			select {
+			case <-done:
+				return
+			case incoming <- packet{t, pkt, err}:
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+	return incoming
+}
+
+func (s *stream) observe(p packet) error {
+	codec := p.track.Codec()
+	if codec.MimeType != s.codec.MimeType || codec.ClockRate != s.codec.ClockRate || codec.PayloadType != s.codec.PayloadType || p.data.PayloadType != uint8(codec.PayloadType) {
+		return fmt.Errorf("unexpected negotiated codec: %+v", codec)
+	}
+	_, name, _ := strings.Cut(codec.MimeType, "/")
+	s.negotiated = strings.ToLower(name)
+	s.received += len(p.data.Payload)
+	return nil
+}
+
+const audioPeriod = time.Second * samples / rate
+
+// Serialize decoded PCM at 48 kHz. A late packet starts another block if
+// the device ran dry. A burst waits for the already queued samples to play.
+type speaker struct {
+	timeline []audioBuffer
+	end      time.Time
+	pcm      [samples * 2]byte
+}
+
+type audioBuffer struct {
+	source time.Duration
+	at     time.Time
+}
+
+func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
+	ticks := p.Timestamp - r.audio.start
+	if ticks%samples != 0 || ticks >= 1<<31 {
+		return errors.New("Opus timestamp outside source buffers")
+	}
+	source := time.Duration(ticks) * time.Second / rate
+	n := len(a.timeline)
+	if n > 0 && source <= a.timeline[n-1].source {
+		return nil
+	}
+	if err := r.c.decodeAudio(p.Payload, a.pcm[:]); err != nil {
+		return err
+	}
+	now := clock()
+	if now.After(a.end) {
+		r.times.Audio = append(r.times.Audio, block{n * samples, r.clock.ms(now)})
+		a.end = now
+	}
+	a.timeline = append(a.timeline, audioBuffer{source, a.end})
+	a.end = a.end.Add(audioPeriod)
+	_, err := r.audio.output.Write(a.pcm[:])
+	return err
+}
+
+// Use the buffer covering the picture's source time. Projecting backwards
+// from the newest audio would move queued pictures whenever a packet is lost.
+func (a *speaker) videoAt(ticks uint32) time.Time {
+	source := time.Duration(ticks) * time.Second / 90000
+	i := sort.Search(len(a.timeline), func(i int) bool { return a.timeline[i].source > source })
+	if i == 0 {
+		return time.Time{}
+	}
+	b := a.timeline[i-1]
+	at := b.at.Add(source - b.source)
+	// A picture in a missing audio span cannot precede the previous buffer
+	// or hold back video past the next audible buffer.
+	if i < len(a.timeline) && at.After(a.timeline[i].at) {
+		return a.timeline[i].at
+	}
+	return at
+}
+
+func (a *speaker) finish(out *os.File) error {
+	_, err := out.WriteAt(wavHeader(len(a.timeline)*samples*2), 0)
+	return err
+}
+
+// Only gaps wait for repair. Bound the wait at one Pion NACK interval
+// plus 150 ms, the longest baseline round trip in epoch 1 (3g).
+const reorder = 100*time.Millisecond + 2*75*time.Millisecond
+
+type fragment struct {
+	*rtp.Packet
+	arrived time.Time
+}
+
+type pictures struct {
+	queue   []fragment
+	next    uint16
+	started bool
+}
+
+func (v *pictures) push(p *rtp.Packet, now time.Time) {
+	if !v.started {
+		v.next = p.SequenceNumber
+		v.started = true
+	}
+	if int16(p.SequenceNumber-v.next) < 0 {
+		return
+	}
+	i, found := slices.BinarySearchFunc(v.queue, p.SequenceNumber, func(f fragment, seq uint16) int {
+		return int(int16(f.SequenceNumber - seq))
+	})
+	if !found {
+		v.queue = slices.Insert(v.queue, i, fragment{p, now})
+	}
+}
+
+// RFC 6184 section 5.1 marks the last packet in an access unit. Pion
+// SampleBuilder normally waits for the following timestamp to infer duration,
+// which would add a frame of delay even when every fragment is present.
+func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wait <-chan time.Time, err error) {
+	if len(v.queue) == 0 {
+		return
+	}
+	first := v.queue[0]
+	for i, f := range v.queue {
+		// Pion's NACK generator tracks 512 packets. A lost marker
+		// also becomes apparent when the timestamp changes.
+		changed := f.Timestamp != first.Timestamp
+		if f.SequenceNumber != v.next+uint16(i) || changed {
+			if left := f.arrived.Add(reorder).Sub(now); left > 0 && len(v.queue) < 512 {
+				return nil, false, time.After(left), nil
+			}
+			if i > 0 {
+				v.queue = v.queue[i:]
+				v.next = f.SequenceNumber
+				return nil, true, nil, nil
+			}
+			v.next = f.SequenceNumber
+			return nil, true, nil, nil
+		}
+		if !f.Marker {
+			if i+1 >= 512 {
+				return nil, false, nil, errors.New("H.264 access unit exceeds NACK history")
+			}
+			continue
+		}
+		if delay := sink.videoAt(first.Timestamp).Sub(now); delay > 0 {
+			return nil, false, time.After(delay), nil
+		}
+		unit := v.queue[:i+1]
+		v.queue = v.queue[i+1:]
+		v.next = f.SequenceNumber + 1
+		var h264 payload.H264Packet
+		if !h264.IsPartitionHead(first.Payload) {
+			return nil, true, nil, nil
+		}
+		for _, part := range unit {
+			nal, e := h264.Unmarshal(part.Payload)
+			if e != nil {
+				return nil, false, nil, e
+			}
+			data = append(data, nal...)
+		}
+		return data, false, nil, nil
+	}
+	return
+}
+
+func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
+	var sink speaker
+	var video pictures
+	frame := make([]byte, frameBytes)
+	var ssrc uint32
+	var lastPLI time.Time
+	var wake, tail <-chan time.Time
+	finished := false
+	drained := false
+	for {
+		// Allow the deepest epoch queue and propagation after the last packet.
+		if finished && tail == nil && !drained {
+			tail = time.After(2*time.Second + reorder)
+		}
+		select {
+		case err := <-sent:
+			if err != nil {
+				return err
+			}
+			finished = true
+			continue
+		case p := <-incoming:
+			if p.err != nil {
+				return p.err
+			}
+			drained = false
+			tail = nil
+			if p.track.Kind() == webrtc.RTPCodecTypeAudio {
+				if err := r.audio.observe(p); err != nil {
+					return err
+				}
+				if err := sink.play(r, p.data, time.Now); err != nil {
+					return err
+				}
+			} else {
+				if err := r.video.observe(p); err != nil {
+					return err
+				}
+				ssrc = p.data.SSRC
+				p.data.Timestamp -= r.video.start
+				if p.data.Timestamp >= 1<<31 {
+					return errors.New("H.264 timestamp before clip")
+				}
+				video.push(p.data, time.Now())
+			}
+		case <-wake:
+		case <-tail:
+			drained = true
+			tail = nil
+		}
+		for {
+			data, lost, wait, err := video.pop(time.Now(), &sink)
+			if err != nil {
+				return err
+			}
+			wake = wait
+			if !lost && data == nil {
+				break
+			}
+			decoded, err := r.c.decodeVideo(data, frame)
+			if err != nil {
+				return err
+			}
+			if (!decoded || lost) && time.Since(lastPLI) >= reorder {
+				if err = r.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}}); err != nil {
+					return err
+				}
+				lastPLI = time.Now()
+			}
+			if decoded {
+				at := r.clock.ms(time.Now())
+				if _, err = r.video.output.WriteString(marker); err != nil {
+					return err
+				}
+				if _, err = r.video.output.Write(frame); err != nil {
+					return err
+				}
+				r.times.Video = append(r.times.Video, picture{at, int(r.c.decoder.width), int(r.c.decoder.height)})
+			}
+		}
+		if drained && wake == nil {
+			if r.video.received == 0 || r.audio.received == 0 {
+				return errors.New("missing negotiated RTP track")
+			}
+			time.Sleep(time.Until(sink.end))
+			return sink.finish(r.audio.output)
+		}
+	}
+}

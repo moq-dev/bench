@@ -4,10 +4,10 @@
 
 Build and deploy the static Astro/HTML interactive index at `bench.moq.dev`
 directly from `moq-dev/bench`, publish immutable epoch-versioned run bundles
-(JSON reports, `shaper.report.json`, `adapter.json`, per-frame JSONL timelines,
-and playable side-by-side MP4 clips) to R2, automate monthly + `workflow_dispatch`
-runs on `azure-x64` with all-or-nothing publication, and file the `moq.dev`
-link and maintainer promotion issue once live.
+(JSON reports, `impairment.report.json`, `adapter.json`, per-frame JSONL
+timelines, and playable side-by-side MP4 clips) to R2, automate monthly +
+`workflow_dispatch` runs on `azure-x64` with all-or-nothing publication, and
+file the `moq.dev` link and maintainer promotion issue once live.
 
 ## Plan
 
@@ -24,13 +24,16 @@ Implementation steps:
     Cloudflare Pages/Workers.
   - Separate top-level tabs for **Bufferbloat & dynamic-rate** vs
     **LiveTok-parity lossy & capped** suites.
-  - Primary tables show raw metrics with median + IQR across the 3 seeds:
-    VMAF + `frames_received_pct`, ViSQOL v3 + `audio_coverage_pct` +
-    `silence_pct`, audio & video latency (p50/p95), freeze % / max freeze,
-    effective FPS, lip-sync offset (ms + ITU-R BT.1359 pass %), and TTFF.
+  - Primary tables show raw steady-state metrics alongside first-class startup
+    metrics with median + IQR across the 3 seeds: VMAF + `frames_received_pct`,
+    ViSQOL v3 + `audio_coverage_pct` + `silence_pct`, audio & video latency
+    (p50/p95), freeze % / max freeze, effective FPS, lip-sync offset (ms +
+    ITU-R BT.1359 pass %), and startup (`time_to_first_frame_ms`,
+    `time_to_720p_ms`, `time_to_first_audio_ms`).
   - Per-cell drill-down modal/page displays exact commit SHAs/versions,
-    `adapter.json`, `shaper.report.json`, per-frame latency/sync timeline
-    charts, layer attribution, and an embedded side-by-side MP4 player.
+    `adapter.json`, `impairment.report.json`, per-frame latency/sync timeline
+    charts (showing warmup vs scored steady-state phases), layer attribution,
+    and an embedded side-by-side MP4 player.
   - Historical trend view across monthly runs (strictly partitioned by
     `epoch` / `schema_version`, never mixing incompatible epochs).
 - **R2 publishing & monthly `azure-x64` workflow (`.github/workflows/bench.yml`):**

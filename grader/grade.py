@@ -16,7 +16,7 @@ from .y4m import FPS, Video, decode
 
 
 def clocks(path: Path, frames: int, samples: int):
-    """Map media positions to presentation times relative to source start."""
+    """Read presentations and map PCM samples to times relative to source start."""
     log = json.loads(path.read_text())
     origin = log["origin_ms"]
 
@@ -28,13 +28,18 @@ def clocks(path: Path, frames: int, samples: int):
             raise ValueError("invalid presentation time")
         return value - origin
 
-    times = [relative(value) for value in log["video_ms"]]
-    if len(times) != frames or any(a >= b for a, b in itertools.pairwise(times)):
+    shown = [
+        video.Presentation(relative(entry["capture_ms"]), entry["width"], entry["height"])
+        for entry in log["video"]
+    ]
+    if len(shown) != frames or any(a.capture_ms >= b.capture_ms for a, b in itertools.pairwise(shown)):
         raise ValueError("expected a strictly increasing timestamp per video frame")
+    if any(type(size) is not int or size <= 0 for entry in shown for size in entry[1:]):
+        raise ValueError("invalid native video size")
     clock = np.empty(samples)
     blocks = log["audio"]
     if not samples and blocks == []:
-        return times, clock
+        return shown, clock
     if not blocks or blocks[0]["sample"] != 0:
         raise ValueError("missing first audio timestamp")
     for i, block in enumerate(blocks):
@@ -46,11 +51,25 @@ def clocks(path: Path, frames: int, samples: int):
         if start and timestamp <= clock[start - 1]:
             raise ValueError("overlapping audio blocks")
         clock[start:end] = timestamp + np.arange(end - start) / 48
-    return times, clock
+    return shown, clock
 
 
-def grade(reference: Path, capture: Path, output: Path):
-    """Emit a complete evidence directory only after all backends succeed."""
+def startup(rows, latency, warmup_s):
+    """Measure cold start over the whole run, relative to source start."""
+    new = [row for row in rows if row["fresh"]]
+    sharp = (row["capture_ms"] for row in new if (row["width"], row["height"]) == (1280, 720))
+    return {
+        "warmup_s": warmup_s,
+        "time_to_first_frame_ms": new[0]["capture_ms"] if new else None,
+        "time_to_720p_ms": next(sharp, None),
+        "time_to_first_audio_ms": next(
+            (index * 10 + value for index, value in enumerate(latency) if value is not None), None
+        ),
+    }
+
+
+def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
+    """Score media after the warmup, emitting evidence only after all backends succeed."""
     ref = Video(reference / "video.y4m")
     cap = Video(capture / "video.y4m")
     speech = audio.read_wav(reference / "audio.wav")
@@ -62,21 +81,25 @@ def grade(reference: Path, capture: Path, output: Path):
         or any(decode(ref, i) != i for i in range(len(ref)))
     ):
         raise ValueError("invalid stamped 720p30 reference or mismatched duration")
-    times, clock = clocks(capture / "timestamps.json", len(cap), len(pcm))
+    if type(warmup_s) is not int or not 0 <= warmup_s < len(ref) / FPS:
+        raise ValueError("warmup must be whole seconds within the reference")
+    shown, clock = clocks(capture / "timestamps.json", len(cap), len(pcm))
+    # The canvas holds the largest decoded frame, so a larger claim is false.
+    if any(entry.width > cap.width or entry.height > cap.height for entry in shown):
+        raise ValueError("native video size exceeds the captured canvas")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
         result = temp / "result"
         result.mkdir()
-        sound, latency = audio.measure(speech, pcm, clock, temp)
-        picture, sync, rows = video.measure(ref, cap, times, latency, temp)
-        (result / "report.json").write_text(serialize(picture, sound, sync))
+        sound, latency = audio.measure(speech, pcm, clock, temp, warmup_s)
+        picture, sync, rows = video.measure(ref, cap, shown, latency, temp, warmup_s)
+        (result / "report.json").write_text(serialize(startup(rows, latency, warmup_s), picture, sound, sync))
         with (result / "timeline.jsonl").open("w") as file:
             for row in rows:
                 print(json.dumps(row, allow_nan=False), file=file)
-        render(
-            reference, cap, rows, pcm, clock, audio.window(latency, clock)[1], result / "comparison.mp4"
-        )
+        audio_end = audio.window(latency, clock, warmup_s * audio.RATE // audio.STEP)[1]
+        render(reference, cap, rows, pcm, clock, audio_end, result / "comparison.mp4", warmup_s)
         result.rename(output)
 
 
@@ -85,8 +108,9 @@ def main():
     parser.add_argument("reference", type=Path)
     parser.add_argument("capture", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--warmup", type=int, default=0, help="unscored leading seconds")
     args = parser.parse_args()
-    grade(args.reference, args.capture, args.output)
+    grade(args.reference, args.capture, args.output, args.warmup)
 
 
 if __name__ == "__main__":
