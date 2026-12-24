@@ -265,6 +265,9 @@ export function timeline(root: HTMLElement) {
 	async function load(seed: string) {
 		if (!chart || !status || !twin) return;
 		wanted = seed;
+		// Fetch just enough of the shown seed's clip for its first picture.
+		const video = player();
+		if (video?.preload === "none") video.preload = "metadata";
 		const link = document.querySelector<HTMLAnchorElement>(`a[data-timeline="${seed}"]`);
 		if (!link) throw new Error(`no timeline for seed ${seed}`);
 		status.textContent = "Loading the timeline";
@@ -305,7 +308,9 @@ export function timeline(root: HTMLElement) {
 	};
 	const seek = () => {
 		const video = player();
-		if (video) video.currentTime = Math.max(0, rows[index].at + config.warmup);
+		if (!video) return;
+		video.preload = "auto";
+		video.currentTime = Math.max(0, rows[index].at + config.warmup);
 	};
 	chart.addEventListener("pointermove", (event) => point(nearest(locate(event)), true));
 	chart.addEventListener("pointerleave", () => {

@@ -76,6 +76,13 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				{run.seeds.map((seed) => (
 					<video class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
 				))}
+				{run.kind !== "synthetic" && (
+					<p class="credit">
+						Picture from <a href="https://durian.blender.org/">Sintel</a>, © Blender Foundation,{" "}
+						<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, resized, looped and marked with frame numbers. Speech from{" "}
+						<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
+					</p>
+				)}
 				<Timeline run={run} scenario={scenario} />
 			</section>
 
@@ -203,6 +210,12 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		border-color: var(--ink);
 		box-shadow: inset 0 0 0 1px var(--ink);
 		font-weight: 600;
+	}
+
+	.credit {
+		margin: 0.6rem 0 1.2rem;
+		color: var(--soft);
+		font-size: 0.85rem;
 	}
 
 	.void {

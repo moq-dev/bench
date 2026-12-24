@@ -30,7 +30,8 @@ function domain(key: string): [number, number] | null {
 		return [-reach, reach];
 	}
 	const [low, high] = [Math.min(...seen), Math.max(...seen)];
-	const ends: [number, number] = metric.better === "higher" ? [low, Math.max(high, metric.scale?.[1] ?? high)] : [0, high];
+	const ends: [number, number] =
+		metric.better === "higher" ? [low, Math.max(high, metric.scale?.[1] ?? high)] : [0, high || 1];
 	return ends[0] < ends[1] ? ends : [ends[1] - 1, ends[1]];
 }
 ---
