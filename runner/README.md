@@ -352,6 +352,10 @@ nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-basel
 A run that asks for `aec` on another row is refused, and a full run without `aec`
 on a listed row cannot publish.
 
+Each step records when it was due and when it applied, and the runner voids a cell with a step
+a second or more late, as on the A/V side. A blackout's end is due from its start, so this also
+bounds how long one lasts.
+
 Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 `monotonic_ms` read from the host's `CLOCK_MONOTONIC`, written once the event has
 happened. The runner voids a capture whose stamp falls outside it, so convert

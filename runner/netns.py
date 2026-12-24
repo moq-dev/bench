@@ -20,6 +20,8 @@ PACKET = 1200
 # Far above every profile, so these stages only segment, order and delay.
 LINE_RATE = "100gbit"
 LINE_LIMIT = 100_000
+# The host monitors cannot vouch for the CPU at a finer grain than their 1 s samples.
+STEP_LATE_MS = 1000
 
 
 @dataclass(frozen=True)

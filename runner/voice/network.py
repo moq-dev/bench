@@ -289,6 +289,7 @@ def run(executable, adapter, latency, source, work):
                                     "phase": phase,
                                     "at_s": float(step["at"].removesuffix("s")),
                                     "counter": count,
+                                    "scheduled_ms": (anchor + step_at) * 1000,
                                     # tc applied the change between these two stamps.
                                     "requested_ms": time.monotonic_ns() / 1e6,
                                     "rebind": bool(step.get("rebind", False)),

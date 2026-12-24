@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -327,7 +328,7 @@ class VoiceRunner(Isolated):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
                   "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
-                  "phase_evidence": [{"phase": 0, "counter": 250, "timestamp_ms": 1.0}],
+                  "phase_evidence": [{"phase": 0, "counter": 250, "scheduled_ms": 0.5, "timestamp_ms": 1.0}],
                   "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
         def verify(**update):
             path.write_text(json.dumps({**report, **update}))
@@ -338,6 +339,27 @@ class VoiceRunner(Isolated):
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):
                 verify(**bad)
+        # Early, never scheduled, and as late as the host monitor's grain.
+        for scheduled in (1.5, None, -999):
+            phase = {**report["phase_evidence"][0], "scheduled_ms": scheduled}
+            with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
+                verify(phase_evidence=[phase])
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(run, "grade", fixture_grade)
+    @patch.object(run, "VOICE_SEEDS", (1,))
+    def test_stalled_caller_audio_is_void(self):
+        run.run_voice(self.root / "good", adapter="moq-js-direct", profile="clean")
+        path = self.root / "good" / VoiceCell("moq-js-direct", "clean").path / "1/adapter.json"
+        data = json.loads(path.read_text())
+        row = VoiceAdapter("moq-js-direct", *matrix.VOICE_ADAPTERS["moq-js-direct"])
+        for playout, reason in (({"speaker_withdrawn_ms": 0}, None), ({"speaker_withdrawn_ms": 51}, "contended host"),
+                                ({}, "speaker clock"), ({"speaker_withdrawn_ms": -1}, "speaker clock")):
+            path.write_text(json.dumps({**data, "playout": playout}))
+            with self.subTest(playout), self.assertRaisesRegex(ValueError, reason) if reason else nullcontext():
+                verify_adapter(path, row, mode="sender", max_latency_ms=data["max_latency_ms"])
 
     def test_agent_renegotiation_is_rejected(self):
         caller = {
