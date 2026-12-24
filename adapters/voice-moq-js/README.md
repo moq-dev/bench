@@ -25,7 +25,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/smoke --adapter mo
 Media uses WebTransport only. The client disables the WebSocket fallback, and the
 driver voids the capture if Chromium opens a WebSocket or dials another host.
 
-- **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The agent
+- **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The source declares
+  `kind: "voice"`, as `Publish.Source.Microphone` does, so silence is not sent. The agent
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
 - **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
