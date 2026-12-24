@@ -153,6 +153,9 @@ def main():
         parser.error("wrong media paths for this role")
     if not ESBUILD.exists():
         parser.error(f"install the pinned packages first: npm ci --prefix {HERE}")
+    # mediasoup would otherwise look for a worker that some earlier install downloaded.
+    if not os.environ.get("MEDIASOUP_WORKER_BIN"):
+        parser.error("run in the flake's dev shell, which pins mediasoup-worker as MEDIASOUP_WORKER_BIN")
     bundle = subprocess.check_output([ESBUILD, HERE / "peer.js", "--bundle", "--format=esm", "--external:./media.mjs"])
     (chromium,) = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-*/chrome")
     version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
