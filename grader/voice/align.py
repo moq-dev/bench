@@ -142,11 +142,15 @@ def locate(reference, speech, captured, clock):
     if not nodes:
         return {}
     steps, positions, scores = (np.array(column) for column in zip(*nodes))
+    offsets = positions - steps * audio.STEP
     totals = scores.copy()
     previous = np.full(len(nodes), -1)
     for node, first in enumerate(np.searchsorted(steps, steps)):
+        # Steady voicing also matches itself a pitch period later. Sliding there could claim up to
+        # one lost step per 10 ms, so it costs that much. A real delay outlives the cost.
+        later = np.clip(np.ceil((offsets[node] - offsets[:first] - JITTER) / audio.STEP), 0, ANCHOR // audio.STEP)
         # The best path to any earlier step that finished playing before this one starts.
-        before = np.where(positions[:first] + audio.STEP - JITTER <= positions[node], totals[:first], 0)
+        before = np.where(positions[:first] + audio.STEP - JITTER <= positions[node], totals[:first] - later, 0)
         if len(before) and before.max() > 0:
             previous[node] = before.argmax()
             totals[node] += before.max()
