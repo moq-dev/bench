@@ -42,7 +42,8 @@ processor delivers them earlier.
   matched by `rtpTimestamp` for WebRTC and by the frame timestamp for any other
   track. Those callbacks coalesce, so a decoded frame without one is kept. It
   takes the last observed delay after its delivery, no later than the next
-  observed frame.
+  observed frame. `estimated_frames` counts these among `decoded_frames`, and
+  `presented_frames` is Chromium's own count of frames composited.
 - **Scanout.** Chromium picks each frame for the refresh after its compositor
   frame. A real display reports that delay in `expectedDisplayTime`. Headless
   output reports none (`display_feedback_ms` near zero), so capture adds one

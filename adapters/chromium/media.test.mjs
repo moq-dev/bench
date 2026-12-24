@@ -162,7 +162,7 @@ test('coalesced frames keep one ordered time each, between their neighbors', () 
 });
 
 // Play one frame and one audio block through capture's real worker.
-async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0 }) {
+async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0 }) {
 	const close = () => {};
 	const frames = {
 		video: {
@@ -178,7 +178,11 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 	};
 	globalThis.MediaStreamTrackProcessor = class {
 		constructor({ track }) {
-			this.readable = new ReadableStream({ start: (controller) => controller.enqueue(frames[track.kind]) });
+			this.readable = new ReadableStream({ start(controller) {
+				controller.enqueue(frames[track.kind]);
+				if (track.kind === 'audio') return;
+				for (let i = 1; i <= coalesced; ++i) controller.enqueue({ ...frames.video, timestamp: timestamp + i * 33333 });
+			} });
 		}
 	};
 	globalThis.AudioContext = class {
@@ -206,8 +210,8 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 		getVideoTracks: () => tracks.slice(0, 1),
 		getAudioTracks: () => tracks.slice(1),
 	});
-	while (!uploads.includes('frame')) await new Promise(setImmediate);
-	const frame = { rtpTimestamp, mediaTime };
+	while (uploads.filter((path) => path === 'frame').length <= coalesced) await new Promise(setImmediate);
+	const frame = { rtpTimestamp, mediaTime, presentedFrames: 1 };
 	// A frame displayed before capture attached matches nothing.
 	present(60, { rtpTimestamp: rtpTimestamp && rtpTimestamp - 1, mediaTime: mediaTime - 0.033, expectedDisplayTime: 58, presentationTime: 58 - feedback });
 	present(95, { ...frame, expectedDisplayTime: 92, presentationTime: 92 - feedback });
@@ -230,6 +234,7 @@ for (const [name, frame] of Object.entries({
 		assert.ok(Math.abs(audio[0].capture_ms - 20100) < 0.01);
 		assert.deepEqual(presentation, {
 			audio_output_ms: 30, refresh_ms: 16, display_feedback_ms: 0, scanout_ms: 16,
+			decoded_frames: 1, presented_frames: 1, estimated_frames: 0,
 		});
 	});
 }
@@ -239,6 +244,13 @@ test('a display that reports its scanout is not delayed twice', async () => {
 	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20092) < 0.01);
 	assert.equal(presentation.scanout_ms, 0);
 	assert.deepEqual([scanout(-0.3, 16.7), scanout(16.3, 16.7)], [16.7, 0]);
+});
+
+test('frames without a callback are kept and counted as estimates', async () => {
+	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, coalesced: 2 });
+	assert.equal(timestamps.video.length, 3);
+	const { decoded_frames, presented_frames, estimated_frames } = presentation;
+	assert.deepEqual([decoded_frames, presented_frames, estimated_frames], [3, 1, 2]);
 });
 
 test('an unreported output latency fails the capture', async () => {

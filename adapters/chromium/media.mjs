@@ -135,9 +135,11 @@ export async function capture(stream) {
 	document.body.append(screen);
 	const shown = new Map();
 	const feedback = [];
+	let presented_frames = 0;
 	screen.requestVideoFrameCallback(function observe(_, frame) {
 		const id = frameId(frame.rtpTimestamp, frame.mediaTime * 1e6);
 		if (!shown.has(id)) shown.set(id, performance.timeOrigin + frame.expectedDisplayTime);
+		presented_frames = frame.presentedFrames;
 		feedback.push(frame.expectedDisplayTime - frame.presentationTime);
 		screen.requestVideoFrameCallback(observe);
 	});
@@ -166,7 +168,12 @@ export async function capture(stream) {
 					video: presented(video, shown).map(shift(scanout_ms)),
 					audio: audio.map(shift(audio_output_ms)),
 				},
-				presentation: { audio_output_ms, refresh_ms, display_feedback_ms, scanout_ms },
+				presentation: {
+					audio_output_ms, refresh_ms, display_feedback_ms, scanout_ms,
+					decoded_frames: video.length,
+					presented_frames,
+					estimated_frames: video.filter(({ id }) => !shown.has(id)).length,
+				},
 			};
 		},
 	};
