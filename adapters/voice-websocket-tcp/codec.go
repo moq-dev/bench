@@ -66,11 +66,11 @@ type opus struct {
 	fmt format
 }
 
-// The process exits after one session, so libopus state is never destroyed. Audio mode
-// is what the native MoQ rows encode with, so the rows differ only in transport.
+// The process exits after one session, so libopus state is never destroyed. libopus
+// recommends the voip application for speech, and the native MoQ rows encode with it too.
 func newOpus(bps int) (*opus, error) {
 	var code C.int
-	c := &opus{enc: C.opus_encoder_create(rate, 1, C.OPUS_APPLICATION_AUDIO, &code)}
+	c := &opus{enc: C.opus_encoder_create(rate, 1, C.OPUS_APPLICATION_VOIP, &code)}
 	if code != C.OPUS_OK {
 		return nil, fmt.Errorf("opus encoder: %d", code)
 	}

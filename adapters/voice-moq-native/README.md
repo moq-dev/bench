@@ -22,7 +22,7 @@ This is a thin WAV driver around moq's shipped crates, because `moq play` has no
 `--lookahead`. It adds no pacing, rate control or frame dropping. `Cargo.toml`
 and the flake pin the same moq commit, and a test holds them together.
 
-- **Codec.** Both ways send moq's default Opus at 48 kHz mono and 32 kbps.
+- **Codec.** Both ways send moq's `Kind::Voice` Opus at 48 kHz mono and 32 kbps.
 - **Latency budget.** The agent hears the uplink through
   `moq_audio::decode::Consumer` with `delay.max` set to `max_latency_ms`. Speech
   later than that is skipped. The caller's manifest reports the budget the agent

@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from evidence import FRAME, RATE, echo_gain, playout, source, udp_sockets
+from evidence import FRAME, RATE, echo_gain, playout, receipt_lag, source, udp_sockets
 from grader.voice.rir import convolve_rir, synthesize_echo
 
 
@@ -26,6 +26,13 @@ class Playout(unittest.TestCase):
             {"sample": FRAME, "capture_ms": 500},
             {"sample": 5 * FRAME, "capture_ms": 700},
         ])
+
+
+class ReceiptLag(unittest.TestCase):
+    def test_unsent_silence_is_not_lateness(self):
+        # A second of silence between the packets was never sent.
+        self.assertEqual(receipt_lag([1030, 1050, 2070], [0, 20_000, 1_040_000]), 0)
+        self.assertEqual(receipt_lag([1030, 1050, 2570], [0, 20_000, 1_040_000]), 500)
 
 
 class Sockets(unittest.TestCase):

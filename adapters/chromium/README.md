@@ -93,7 +93,8 @@ even dimensions. Round the canvas up to even dimensions and preserve the
 native I420 chroma planes with rounded-up half width and height. Pass the output file and sizes to
 `y4m.finish`. Save its returned histogram as `adapter.json`'s `decoded_sizes`.
 The writer uses the largest received geometry for the single Y4M header
-and bilinear scaling per I420 plane for smaller frames. Total loss produces
+and bilinear scaling per I420 plane for smaller frames. A ladder whose lower rungs can last
+the whole capture passes its top size as well, or the grader would scale them instead. Total loss produces
 only a 720p header and empty counts. Below the grader’s 192×120 minimum
 the writer uses at least 320×180. The runner matches these counts to
 the sizes in `timestamps.json`. Clean requires native 1280×720 after the warmup.

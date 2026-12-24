@@ -29,7 +29,8 @@ every browser row instead of waiting for Chrome 159, which shipped with
 Implementation steps:
 
 - Reuse the Chromium `@moq/publish`/`@moq/watch` page and driver from
-  [`adapters/moq-js-relay/`](/adapters/moq-js-relay/README.md) and the shipped `moq` CLI conventions from `native.md` (zero
+  [`adapters/moq-js-relay/`](/adapters/moq-js-relay/README.md) and the shipped `moq` CLI conventions
+  from [`adapters/moq-native/`](/adapters/moq-native/README.md) (zero
   custom bench-only MoQ code or rate controllers).
 - Implement the runner's two-role Linux two-netns `veth` + `tc netem` contract
   (`--role impaired|peer`, `--local-ip`, `--peer-ip`, `--control-dir`,
@@ -46,10 +47,6 @@ Implementation steps:
 ## Hosts
 
 - linux - `m0` runner uses unprivileged two-netns `veth` + `tc netem`
-
-## Required
-
-- [MoQ Native Direct and MoQ Native Relay adapters](/quest/m0/adapters-moq/native.md) - shared headless `moq` CLI A/V I/O conventions
 
 ## Related
 

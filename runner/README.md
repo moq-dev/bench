@@ -405,6 +405,25 @@ one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs al
 `tc netem seed` option, so the runner fails before capture unless the Linux
 kernel and iproute2 are both version 6.7 or newer.
 
+### Opus mode
+
+Every Opus row runs the speech setting its own stack offers, which is libopus's `voip`
+application. The one exception is the MoQ JS reply, in `audio` mode:
+
+| Row | Caller to agent | Agent to caller |
+| --- | --- | --- |
+| `webrtc-chrome-*`, `webrtc-livekit-sfu` | `voip`, libwebrtc's fixed choice for mono | same |
+| `webrtc-pion-p2p`, `ws-opus` | `voip` | same |
+| `moq-native-*` | `voip`, from `Kind::Voice` | same |
+| `moq-js-*` | `voip`, from `kind: "voice"` | `audio`, because `@moq/browser`'s libav.js encoder [ignores `opus.application`](https://github.com/moq-dev/moq/issues/13582) |
+
+`voip` filters out speech below about 100 Hz and `audio` keeps it, so a capture shows which one ran.
+On this corpus at 32 kbps the mode alone is worth 0.04 ViSQOL MOS on a clean reply and
+0.05 across the `tts-blackout-*` losses, in favor of `audio`. It moves neither WER nor entity accuracy.
+The two MoQ speech settings also stop sending when a talker is silent. The grader's pilot fills this
+corpus's pauses, so the recorded MoQ calls still sent every packet.
+Read a gap that small between `moq-js-*` and another row's reply as the mode, not the transport.
+
 ### Voice timing
 
 A reply counts from when the caller hears it, on the same 30 ms speaker as the

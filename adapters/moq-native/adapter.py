@@ -209,12 +209,6 @@ def decoded(shown, video, relay):
     """The size each picture was decoded at, before the player scaled it to the file's."""
     if [frame["index"] for frame in shown] != list(range(len(video))):
         raise ValueError("captured frames do not match the player's metrics")
-    logged = [("width" in frame, "height" in frame) for frame in shown]
-    if not any(map(any, logged)):
-        # Before moq#13525 the player logs no size, and exits rather than write a second one.
-        return [(video.width, video.height)] * len(shown)
-    if not all(map(all, logged)):
-        raise ValueError("the player logged only some decoded sizes")
     if relay and (video.width, video.height) != (1280, 720):
         raise ValueError(f"the relay's ladder tops out at 1280x720, but the file is {video.width}x{video.height}")
     return [(frame["width"], frame["height"]) for frame in shown]

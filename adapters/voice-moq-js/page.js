@@ -6,6 +6,8 @@ import { SpeakerClock } from "./speaker.mjs";
 const { Duration } = Publish.Clock;
 /** The speech corpus and Opus both run at 48 kHz. */
 const RATE = 48000;
+/** How long a live encoder sends nothing before it counts as drained: ten packets. */
+const HUSH_MS = 200;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const decode = (wav, rate) =>
 	new OfflineAudioContext(1, 1, rate).decodeAudioData(Uint8Array.fromBase64(wav).buffer);
@@ -34,6 +36,7 @@ function observe(type, method) {
 	};
 	type.prototype[method] = function (...args) {
 		observed.codec = this;
+		observed.at = performance.now();
 		return original.apply(this, args);
 	};
 	return observed;
@@ -89,6 +92,8 @@ async function converse(options, watch) {
 			samples: new ReadableStream({ start: (controller) => (microphone = controller) }),
 			sampleRate: rate,
 			channelCount: 1,
+			// What `Publish.Source.Microphone` says about a real one.
+			kind: "voice",
 		},
 	});
 	const broadcast = new Publish.Broadcast({
@@ -164,15 +169,19 @@ async function converse(options, watch) {
 		);
 	};
 	// A microphone stays open until its last word is on its way: while the call is down, or while a
-	// resampler holds the end of it. Closing the broadcast then finishes the track, which is how the
-	// agent hears the turn end.
+	// resampler holds the end of it. A voice's silence is never sent, so the word has also left once a
+	// live encoder goes quiet. Closing the broadcast then finishes the track, which is how the agent
+	// hears the turn end.
 	const hush = async () => {
 		const word = last;
 		const quiet = performance.now();
+		let live = quiet;
 		for (let i = 1; ; i++) {
 			await wait(quiet + i * 20 - performance.now());
 			// Opus dates a packet up to its 6.5 ms look-ahead early.
 			if (packets.codec?.timestamp > word - 10000) break;
+			if (!encoder.out.active.peek()) live = performance.now();
+			if (performance.now() - Math.max(live, packets.at ?? 0) > HUSH_MS) break;
 			speak(new Float32Array(frame), word + i * 20000);
 		}
 		broadcast.close();
