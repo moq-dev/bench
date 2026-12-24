@@ -57,6 +57,11 @@ would, and logs all of it. NetEq names the source time of each piece, stretched 
 made up ones included. `playout` in the manifest has NetEq's statistics and each change
 of what it was doing, as an output sample and an operation (`Expand` is made up).
 
+The capture includes three seconds of drain time for the two-second deep
+queue and one second of retransmissions.
+The byte counts cover access units offered to str0m and depacketized at
+the receiver. Annex B start codes can differ after packetization.
+
 ### Made-up audio
 
 The grader never sees which audio was made up. In every row it credits any 10 ms that
@@ -69,8 +74,3 @@ Chrome's row gets the same credit, because Chrome's player is NetEq too. The cra
 [parity harness](https://github.com/security-union/videocall-rs/tree/main/neteq/parity)
 ran WebRTC's C++ NetEq beside this version, with its own decoder, on that clip with five
 loss patterns, each with and without 60 ms of jitter. Every sample was identical.
-
-The capture includes three seconds of drain time for the two-second deep
-queue and one second of retransmissions.
-The byte counts cover access units offered to str0m and depacketized at
-the receiver. Annex B start codes can differ after packetization.

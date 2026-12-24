@@ -163,7 +163,7 @@ class Runner(unittest.TestCase):
     def test_matrix(self):
         cells = list(matrix())
         self.assertEqual(len(set(cells)), 11 * 19 + 1)
-        self.assertEqual(len(ROWS), 9)
+        self.assertEqual(len(ROWS), 11)
         self.assertEqual(len(set(SEEDS)), 3)
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
