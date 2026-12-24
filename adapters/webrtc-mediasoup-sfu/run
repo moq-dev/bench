@@ -19,6 +19,7 @@ from threading import Thread
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from chromium import y4m  # noqa: E402
+from chromium.browser import SWITCHES  # noqa: E402
 
 SCRIPTS = {f"{name}.mjs": HERE.parent / "chromium" / f"{name}.mjs" for name in ("media", "worker", "audio")}
 ESBUILD = HERE / "node_modules/.bin/esbuild"
@@ -174,13 +175,8 @@ def main():
         ThreadingHTTPServer(("127.0.0.1", 0), handler(args, bundle, spool, sizes, results)) as server,
         subprocess.Popen([
             chromium,
-            "--headless",
-            # The runner's namespace maps this user to root, which Chromium's own sandbox refuses.
-            "--no-sandbox",
-            "--disable-background-networking",
+            *SWITCHES,
             "--use-fake-device-for-media-stream",
-            "--use-fake-ui-for-media-stream",
-            "--autoplay-policy=no-user-gesture-required",
             f"--user-data-dir={profile}",
             f"http://127.0.0.1:{server.server_port}{server.RequestHandlerClass.url}",
         ], stdout=sys.stderr) as browser,

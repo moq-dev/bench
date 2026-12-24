@@ -68,7 +68,7 @@ path.
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224},
   "receiver": {"presentation": {
-    "refresh_ms": 16.6, "display_feedback_ms": -0.2, "scanout_ms": 16.6, "audio_output_ms": 30,
+    "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "display_feedback_ms": -0.2, "scanout_ms": 16.6, "audio_output_ms": 30,
     "decoded_frames": 1200, "presented_frames": 1180, "estimated_frames": 20
   }}
 }

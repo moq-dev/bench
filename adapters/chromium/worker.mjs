@@ -5,7 +5,8 @@ const header = 'YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n';
 const decoder = new TextDecoder();
 
 async function transfer(path, body) {
-	const response = await fetch(path, body ? { method: 'POST', body } : {});
+	// Caching the clip on disk as it plays delays the media sent beside it.
+	const response = await fetch(path, body ? { method: 'POST', body } : { cache: 'no-store' });
 	if (!response.ok) throw Error(path + ': ' + response.status);
 	return response;
 }
