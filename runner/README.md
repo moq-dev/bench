@@ -268,7 +268,7 @@ scored about 3.21, 3.59 and 3.72 ViSQOL MOS, each with 100% audio coverage,
 zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
-The runner logs cumulative host CPU and idle seconds, used memory and
+The runner logs cumulative host CPU, idle and steal seconds, used memory and
 per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
 to `host.jsonl`. Take differences between monotonic samples for utilization.
 Sampling starts as the runner creates the namespaces, repeats every second and

@@ -276,6 +276,7 @@ def sample(waits: Waits):
     # Guest time is already included in Linux user/nice time.
     total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
     return dict(time_ns=time.monotonic_ns(), cpu_s=total - times.idle, idle_s=times.idle,
+                steal_s=times.steal,
                 used_bytes=psutil.virtual_memory().used, max_wait=waits.take(), processes=processes)
 
 

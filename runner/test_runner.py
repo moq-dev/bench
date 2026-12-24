@@ -348,6 +348,7 @@ class RunQueue(unittest.TestCase):
         self.monitor("taskset", "-c", str(min(self.cpus)))
         rows = self.rows()
         self.assertTrue(all(row["max_wait"]["wait_ms"] == 0 for row in rows))
+        self.assertTrue(all(row["steal_s"] >= 0 for row in rows))
         # It waited far past the limit all the same.
         self.assertGreater(max(proc["wait_s"] for row in rows for proc in row["processes"]), 10 * host.MAX_WAIT_MS / 1000)
 
