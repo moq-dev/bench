@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -9,7 +10,8 @@ from unittest.mock import patch
 
 from .test_voice import FIXTURE, Isolated, fixture_grade, good_report, stamp_reply
 from .voice import run
-from .voice.matrix import VoiceCell, scenario_policy
+from .voice.matrix import VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
+from .voice.contract import VoiceAdapter
 
 
 class VoiceNetem(Isolated):
@@ -88,6 +90,28 @@ class VoiceNetem(Isolated):
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @patch.object(run, "executable", lambda name: FIXTURE)
+    def test_steps_do_not_wait_for_a_new_process(self):
+        # On a busy host a new process waits for a CPU before it does anything.
+        slow, work = self.root / "bin", self.root / "work"
+        slow.mkdir()
+        work.mkdir()
+        for name in ("tc", "ip"):
+            (slow / name).write_text(f'#!/bin/sh\nsleep 0.5\nexec {shutil.which(name)} "$@"\n')
+            (slow / name).chmod(0o755)
+        source = self.root / "source"
+        stamp_reply(None, source)
+        cell = VoiceCell("moq-native-direct", "tts-blackout-500")
+        policy = scenario_policy(cell.profile)
+        (work / "profile.toml").write_text(cell.profile_text(1))
+        with patch.dict(os.environ, PATH=f"{slow}:{os.environ['PATH']}"):
+            run.capture(VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter]), latency_budget(policy), source, work)
+        lost, restored = json.loads((work / "backend.json").read_text())["phase_evidence"]
+        for step in (lost, restored):
+            self.assertLess(step["timestamp_ms"] - step["requested_ms"], 500)
+        self.assertLess(restored["timestamp_ms"] - lost["timestamp_ms"], policy["blackout_ms"] + 500)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
@@ -105,11 +129,10 @@ class VoiceNetem(Isolated):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     def test_queue_entries_are_wire_packets(self):
         script = """
-import json, socket, subprocess, sys, threading, time
+import socket, subprocess, sys
 from runner.voice import network
 tcp = sys.argv[1] == "tcp"
 network.setup()
-network.qdisc("up", {"delay": "50ms", "rate": {"bits_per_second": 20_000_000, "burst": 1500, "queue": "500ms"}})
 sink = subprocess.Popen([*network.IN_AGENT, sys.executable, "-c", '''
 import socket, sys
 sock = socket.socket(type=socket.SOCK_STREAM if sys.argv[1] == "tcp" else socket.SOCK_DGRAM)
@@ -125,27 +148,24 @@ while sock.recv(65536):
 sink.stdout.readline()
 with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
     sock.connect(("10.231.0.2", 5000))
-    if tcp:
-        sender = threading.Thread(target=sock.sendall, args=(bytes(1_000_000),))
-    else:
+    # tc reads backlog and qlen one after the other, so hold everything still between them.
+    network.qdisc("up", {"delay": "60s"})
+    if not tcp:
         sock.setsockopt(socket.IPPROTO_UDP, 103, 1200)  # UDP_SEGMENT, as QUIC stacks batch
-        sender = threading.Thread(target=lambda: [(sock.send(bytes(12_000)), time.sleep(0.01)) for _ in range(30)])
-    sender.start()
-    largest = 0
-    while sender.is_alive():
-        queue = network.counters("up")["qdisc"]
-        if queue["qlen"]:
-            largest = max(largest, queue["backlog"] / queue["qlen"])
-    sender.join()
+    # The first flight of a new TCP connection is ten segments.
+    sock.send(bytes(12_000))
+    queue = network.counters("up")["qdisc"]
 sink.kill()
-print(largest)
+print(queue["qlen"], queue["backlog"] / queue["qlen"])
 """
         for protocol in ("tcp", "udp"):
             with self.subTest(protocol=protocol):
                 output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
                                                   sys.executable, "-c", script, protocol], text=True)
-                # A 1500-byte MTU plus the Ethernet header.
-                self.assertTrue(0 < float(output) <= 1514, output)
+                entries, size = map(float, output.split())
+                # 12 kB fills at least nine 1500-byte MTUs, each plus the Ethernet header.
+                self.assertGreaterEqual(entries, 9)
+                self.assertLessEqual(size, 1514)
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     def test_rebind_needs_no_arp(self):

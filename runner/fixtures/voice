@@ -190,6 +190,7 @@ def main():
         if transport == "webtransport":
             # What Chromium's fake speaker reports.
             manifest["presentation"] = {"audio_output_ms": 30}
+            manifest["playout"] = {"speaker_withdrawn_ms": 0}
         manifest.update(json.loads(os.environ.get("FIXTURE_CALLER", "{}")))
         metadata.update(scenario=args.scenario, scenario_kind=POLICY["scenarios"][args.scenario]["kind"])
         if args.scenario == "aec":
