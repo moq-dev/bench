@@ -4,8 +4,8 @@ import { drawing, fill, ms, nice, node, say } from "@/scripts/svg";
 import { parse, parts, spans, type Tick } from "@/voice/lib/delay";
 
 interface Config {
-	/** How long the caller's sentence lasts. */
-	seconds: number;
+	/** How long the caller's sentence lasts, if anything measured it. */
+	seconds: number | null;
 	/** What the test does to the caller's line, and when. */
 	bands: { from: number; to: number | null; label: string }[];
 }

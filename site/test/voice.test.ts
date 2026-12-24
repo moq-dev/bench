@@ -191,6 +191,11 @@ test("every metric has a place, and lateness comes before words", () => {
 	const placed = TABLES.flatMap((table) => table.keys);
 	for (const key of Object.keys(run.metrics)) expect(placed).toContain(key);
 	expect(placed.indexOf(LATE)).toBeLessThan(placed.indexOf(WRONG));
+	// Trends opens on the first metric, so the test it opens on must measure that.
+	const [metric, scenario] = [/<option value="([^"]+)"/, /<option value="([^"]+)" selected/].map(
+		(start) => at("/voice/trends/").match(start)?.[1] ?? "",
+	);
+	expect([metric, run.scenarios[scenario]?.metrics.includes(metric)]).toEqual([LATE, true]);
 });
 
 test("trends have every test, with gaps where a run had them", async () => {

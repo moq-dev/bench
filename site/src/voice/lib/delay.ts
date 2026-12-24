@@ -9,7 +9,7 @@ export interface Tick {
 }
 
 /** Parse the caller's sentence, refusing rows without the fields this chart draws. A test of echo logs on past its end. */
-export function parse(text: string, seconds: number): Tick[] {
+export function parse(text: string, seconds: number | null): Tick[] {
 	const rows = text
 		.trim()
 		.split("\n")
@@ -20,6 +20,7 @@ export function parse(text: string, seconds: number): Tick[] {
 				throw new Error(`timeline row ${i} has an unknown shape`);
 			return { at: i * TICK_S, delay: row.latency_ms };
 		});
+	if (seconds === null) return rows;
 	const length = Math.round(seconds / TICK_S);
 	if (rows.length < length) throw new Error(`the timeline stops after ${rows.length} of ${length} rows`);
 	return rows.slice(0, length);

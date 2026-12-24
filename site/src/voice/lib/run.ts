@@ -54,8 +54,8 @@ export interface VoiceAdapter extends Adapter {
 }
 
 export interface VoiceRun extends AnyRun<VoiceSeed> {
-	/** The sentence every caller says. `key` lists the words that carry its facts. */
-	caller: { text: string; words: string[]; key: number[]; seconds: number };
+	/** The sentence every caller says. `key` lists the words that carry its facts. A preview of echo alone has no `seconds`. */
+	caller: { text: string; words: string[]; key: number[]; seconds: number | null };
 	reply: { seconds: number; speed: number };
 	groups: Record<string, { label: string; about: string; scenarios: string[] }>;
 	scenarios: Record<string, VoiceScenario>;
@@ -73,12 +73,12 @@ export const TABLES = [
 	{
 		label: "Caller to agent",
 		keys: [
-			"uplink.first_heard_ms",
 			"uplink.end_of_turn_ms",
 			"uplink.wer",
 			"uplink.speech_coverage_pct",
 			"uplink.entity_accuracy_pct",
 			"uplink.intelligible_turn_pct",
+			"uplink.first_heard_ms",
 			"uplink.rebind_words_lost",
 			"uplink.rebind_wer",
 			"uplink.silence_pct",
