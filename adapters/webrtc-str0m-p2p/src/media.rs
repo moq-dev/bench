@@ -1,5 +1,6 @@
 use super::*;
 use std::{
+    collections::VecDeque,
     ffi::{c_char, CStr},
     fs::File,
     io::{BufRead, BufReader, BufWriter, Read, Write},
@@ -214,15 +215,58 @@ fn encode(input: &mut impl Read, raw: &mut [u8], pts: usize, job: Job) -> Result
     Ok(unsafe { std::slice::from_raw_parts(ptr, size as usize) }.to_vec())
 }
 
+/// A live receiver drops a longer backlog instead of playing late for the rest of the call.
+/// `moq play` skips at the same 200 ms, its default stretch.
+const MAX_BACKLOG: f64 = 200.;
+const BLOCK_MS: f64 = 20.;
+
+/// One output device, which plays decoded blocks back to back at 48 kHz.
+struct Speaker {
+    out: hound::WavWriter<BufWriter<File>>,
+    /// Blocks the device has not started. The last one ends at `end`.
+    queued: VecDeque<[i16; 960]>,
+    end: f64,
+    starts: Vec<serde_json::Value>,
+}
+impl Speaker {
+    fn play(&mut self, now: f64, pcm: [i16; 960]) -> Result<()> {
+        self.start(now)?;
+        if self.starts.is_empty() || now > self.end {
+            self.starts
+                .push(json!({"sample":self.out.duration(),"capture_ms":now}));
+            self.end = now;
+        }
+        if self.end - now > MAX_BACKLOG {
+            self.end -= BLOCK_MS * self.queued.len() as f64;
+            self.queued.clear();
+        }
+        self.queued.push_back(pcm);
+        self.end += BLOCK_MS;
+        Ok(())
+    }
+    /// Write the blocks the device has started by `now`.
+    fn start(&mut self, now: f64) -> Result<()> {
+        while !self.queued.is_empty() && self.end - BLOCK_MS * self.queued.len() as f64 <= now {
+            for sample in self.queued.pop_front().into_iter().flatten() {
+                self.out.write_sample(sample)?;
+            }
+        }
+        Ok(())
+    }
+    fn finish(mut self) -> Result<Vec<serde_json::Value>> {
+        self.start(self.end)?;
+        self.out.finalize()?;
+        Ok(self.starts)
+    }
+}
+
 /// Everything the receiver handed to its display and speaker, on the host's monotonic
 /// clock. The runner adds their delay. Video decodes on its own thread, so it never
 /// holds up the arrival of Opus packets.
 pub struct Sink {
     units: Sender<Vec<u8>>,
     video: JoinHandle<Result<Vec<serde_json::Value>>>,
-    audio: hound::WavWriter<BufWriter<File>>,
-    blocks: Vec<serde_json::Value>,
-    audio_end: f64,
+    speaker: Speaker,
     clock: Clock,
     pub received: usize,
     pub decoder: String,
@@ -253,9 +297,12 @@ impl Sink {
         Ok(Self {
             units,
             video,
-            audio: hound::WavWriter::create(audio, SPEC)?,
-            blocks: vec![],
-            audio_end: 0.,
+            speaker: Speaker {
+                out: hound::WavWriter::create(audio, SPEC)?,
+                queued: VecDeque::new(),
+                end: 0.,
+                starts: vec![],
+            },
             clock,
             received: 0,
             decoder,
@@ -273,17 +320,7 @@ impl Sink {
                         decode_audio(d.data.as_ptr(), d.data.len().try_into()?, pcm.as_mut_ptr())
                     } == 960
                 );
-                let now = self.clock.elapsed();
-                // A single PCM output device serializes queued buffers at 48 kHz.
-                if self.blocks.is_empty() || now > self.audio_end {
-                    self.blocks
-                        .push(json!({"sample":self.audio.duration(),"capture_ms":now}));
-                    self.audio_end = now;
-                }
-                self.audio_end += 20.;
-                for s in pcm {
-                    self.audio.write_sample(s)?;
-                }
+                self.speaker.play(self.clock.elapsed(), pcm)?;
                 self.codecs[0] = Some(format!("{codec:?}").to_lowercase());
             }
             Codec::H264 if Some(d.mid) == mids[1] => {
@@ -303,9 +340,9 @@ impl Sink {
             Ok(shown) => shown?,
             Err(_) => bail!("video decoder panicked"),
         };
-        self.audio.finalize()?;
+        let blocks = self.speaker.finish()?;
         unsafe { close_decoders() };
-        Ok(json!({"origin_ms":origin,"video":shown,"audio":self.blocks}).to_string())
+        Ok(json!({"origin_ms":origin,"video":shown,"audio":blocks}).to_string())
     }
 }
 
@@ -329,6 +366,34 @@ fn decode(unit: &[u8], raw: &mut [u8]) -> Result<Option<[i32; 2]>> {
 /// The codecs are process globals, so one test holds them at a time.
 #[cfg(test)]
 static CODECS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A backlog past 200 ms is dropped down to the newest block, not played late for good.
+#[test]
+fn a_backlog_skips_to_live() {
+    let path = std::env::temp_dir().join(format!("str0m-backlog-{}.wav", std::process::id()));
+    let mut speaker = Speaker {
+        out: hound::WavWriter::create(&path, SPEC).unwrap(),
+        queued: VecDeque::new(),
+        end: 0.,
+        starts: vec![],
+    };
+    // Eleven blocks at once queue 200 ms behind the one playing. That is still allowed.
+    for block in 0..11 {
+        speaker.play(1000., [block; 960]).unwrap();
+    }
+    assert_eq!(speaker.end, 1220.);
+    // The twelfth drops the ten that wait and plays right after the first.
+    speaker.play(1000., [11; 960]).unwrap();
+    assert_eq!(speaker.end, 1040.);
+    // Once the device runs dry, the next block starts a new span.
+    speaker.play(1100., [12; 960]).unwrap();
+    let starts = speaker.finish().unwrap();
+    assert_eq!(starts[1], json!({"sample":1920,"capture_ms":1100.}));
+    let mut wav = hound::WavReader::open(&path).unwrap();
+    let blocks: Vec<i16> = wav.samples().step_by(960).map(Result::unwrap).collect();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(blocks, [0, 11, 12]);
+}
 
 /// The runner delays every native row, so a stamp must be the hand-off itself.
 #[test]

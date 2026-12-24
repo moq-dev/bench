@@ -61,6 +61,50 @@ func TestOpusPlayout(t *testing.T) {
 	}
 }
 
+// A backlog past 200 ms is dropped down to the newest buffer, not played late for good.
+func TestAudioBacklog(t *testing.T) {
+	r := run{clock: clock{at: time.Unix(0, 0)}}
+	defer r.c.close()
+	if err := errors.Join(r.c.openEncoders(2500), r.c.openDecoders()); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.CreateTemp(t.TempDir(), "audio.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	r.audio.output = out
+	data, err := r.c.encodeAudio(make([]byte, samples*2), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sink speaker
+	play := func(slot, ms int) {
+		packet := &rtp.Packet{Header: rtp.Header{Timestamp: uint32(slot * samples)}, Payload: data}
+		if err := sink.play(&r, packet, func() time.Time { return r.clock.at.Add(time.Duration(ms) * time.Millisecond) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Eleven buffers at once queue 200 ms behind the one playing. That is still allowed.
+	for slot := range 11 {
+		play(slot, 1000)
+	}
+	if got := r.clock.ms(sink.end); got != 1220 {
+		t.Fatalf("queue ends at %v ms", got)
+	}
+	// The twelfth drops the ten that wait and plays right after the first.
+	play(11, 1000)
+	if got := r.clock.ms(sink.end); got != 1040 || len(sink.timeline) != 2 || r.clock.ms(sink.videoAt(11*1800)) != 1020 {
+		t.Fatalf("queue ends at %v ms with %d buffers", got, len(sink.timeline))
+	}
+	if err := sink.finish(out); err != nil {
+		t.Fatal(err)
+	}
+	if size, err := out.Seek(0, 2); err != nil || size != 2*samples*2 || len(r.times.Audio) != 1 {
+		t.Fatalf("captured %d bytes in %v: %v", size, r.times.Audio, err)
+	}
+}
+
 // The runner delays every native row, so a stamp must be the hand-off itself.
 func TestPictureHandOff(t *testing.T) {
 	r := run{clock: clock{at: time.Unix(0, 0)}}
@@ -82,6 +126,7 @@ func TestPictureHandOff(t *testing.T) {
 }
 
 func TestMarkerAndNACK(t *testing.T) {
+	const limit = 250 * time.Millisecond
 	var v pictures
 	var sink speaker
 	now := time.Unix(0, 0)
@@ -90,20 +135,20 @@ func TestMarkerAndNACK(t *testing.T) {
 	}
 	push(65535, false, 0x7c, 0x85, 1)
 	push(1, true, 0x7c, 0x45, 3)
-	if data, lost, wait, err := v.pop(now, &sink); err != nil || lost || data != nil || wait == nil {
+	if data, lost, wait, err := v.pop(now, &sink, limit); err != nil || lost || data != nil || wait == nil {
 		t.Fatal("did not wait for missing fragment")
 	}
 	push(0, false, 0x7c, 0x05, 2)
 	push(0, false, 0x7c, 0x05, 2)
-	data, lost, wait, err := v.pop(now, &sink)
+	data, lost, wait, err := v.pop(now, &sink, limit)
 	if err != nil || lost || wait != nil || !bytes.Equal(data, []byte{0, 0, 0, 1, 0x65, 1, 2, 3}) {
 		t.Fatalf("expected immediate complete IDR, got %x %v", data, err)
 	}
 	push(3, true, 0x61, 4)
-	if _, lost, _, _ := v.pop(now.Add(reorder), &sink); !lost {
+	if _, lost, _, _ := v.pop(now.Add(limit), &sink, limit); !lost {
 		t.Fatal("expired gap did not request repair")
 	}
-	if data, _, _, _ := v.pop(now.Add(reorder), &sink); !bytes.Equal(data, []byte{0, 0, 0, 1, 0x61, 4}) {
+	if data, _, _, _ := v.pop(now.Add(limit), &sink, limit); !bytes.Equal(data, []byte{0, 0, 0, 1, 0x61, 4}) {
 		t.Fatal("did not resume after loss")
 	}
 }

@@ -82,9 +82,9 @@ func newPeer(send bool) (*peer, error) {
 		}
 	}
 	// Pion never learns that RTX filled a gap, so by default it asks until the packet leaves
-	// its history: https://github.com/pion/interceptor/issues/320. It asks every 100 ms, so a
-	// fourth request could not beat the reorder deadline.
-	limit := webrtc.WithNackGeneratorOptions(nack.GeneratorMaxNacksPerPacket(3))
+	// its history: https://github.com/pion/interceptor/issues/320. Every request past the
+	// first then costs a copy of a packet that mostly arrived.
+	limit := webrtc.WithNackGeneratorOptions(nack.GeneratorMaxNacksPerPacket(maxNacks))
 	if err := webrtc.RegisterDefaultInterceptorsWithOptions(m, reg, limit); err != nil {
 		return nil, err
 	}
@@ -166,6 +166,12 @@ func (p *peer) connect(c control, offer bool) error {
 type route struct {
 	Local  netip.AddrPort `json:"local"`
 	Remote netip.AddrPort `json:"remote"`
+}
+
+// roundTrip is ICE's latest measurement on the path in use. A receiver has no RTCP one.
+func (p *peer) roundTrip() time.Duration {
+	pair, _ := p.SCTP().Transport().ICETransport().GetSelectedCandidatePairStats()
+	return time.Duration(pair.CurrentRoundTripTime * float64(time.Second))
 }
 
 // selected reports the nominated pair, which must join the two veth addresses.

@@ -67,12 +67,17 @@ func (s *stream) observe(p packet) error {
 
 const audioPeriod = time.Second * samples / rate
 
+// A live receiver drops a longer backlog instead of playing late for the rest of the call.
+// `moq play` skips at the same 200 ms, its default stretch.
+const maxBacklog = 200 * time.Millisecond
+
 // Serialize decoded PCM at 48 kHz. A late packet starts another block if
 // the device ran dry. A burst waits for the already queued samples to play.
 type speaker struct {
 	timeline []audioBuffer
-	end      time.Time
-	pcm      [samples * 2]byte
+	// The end of the timeline, which the device has not started yet.
+	queued [][]byte
+	end    time.Time
 }
 
 type audioBuffer struct {
@@ -86,22 +91,41 @@ func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
 		return errors.New("Opus timestamp outside source buffers")
 	}
 	source := time.Duration(ticks) * time.Second / rate
-	n := len(a.timeline)
-	if n > 0 && source <= a.timeline[n-1].source {
+	if n := len(a.timeline); n > 0 && source <= a.timeline[n-1].source {
 		return nil
 	}
-	if err := r.c.decodeAudio(p.Payload, a.pcm[:]); err != nil {
+	pcm := make([]byte, samples*2)
+	if err := r.c.decodeAudio(p.Payload, pcm); err != nil {
 		return err
 	}
 	now := clock()
+	if err := a.start(r.audio.output, now); err != nil {
+		return err
+	}
 	if now.After(a.end) {
-		r.times.Audio = append(r.times.Audio, block{n * samples, r.clock.ms(now)})
+		r.times.Audio = append(r.times.Audio, block{len(a.timeline) * samples, r.clock.ms(now)})
 		a.end = now
 	}
+	if a.end.Sub(now) > maxBacklog {
+		a.timeline = a.timeline[:len(a.timeline)-len(a.queued)]
+		a.end = a.end.Add(-audioPeriod * time.Duration(len(a.queued)))
+		a.queued = nil
+	}
 	a.timeline = append(a.timeline, audioBuffer{source, a.end})
+	a.queued = append(a.queued, pcm)
 	a.end = a.end.Add(audioPeriod)
-	_, err := r.audio.output.Write(a.pcm[:])
-	return err
+	return nil
+}
+
+// Write the buffers the device has started by now.
+func (a *speaker) start(out *os.File, now time.Time) error {
+	for len(a.queued) > 0 && !a.timeline[len(a.timeline)-len(a.queued)].at.After(now) {
+		if _, err := out.Write(a.queued[0]); err != nil {
+			return err
+		}
+		a.queued = a.queued[1:]
+	}
+	return nil
 }
 
 // Use the buffer covering the picture's source time. Projecting backwards
@@ -123,13 +147,22 @@ func (a *speaker) videoAt(ticks uint32) time.Time {
 }
 
 func (a *speaker) finish(out *os.File) error {
+	if err := a.start(out, a.end); err != nil {
+		return err
+	}
 	_, err := out.WriteAt(wavHeader(len(a.timeline)*samples*2), 0)
 	return err
 }
 
-// Only gaps wait for repair. Bound the wait at one Pion NACK interval
-// plus 150 ms, the longest baseline round trip in epoch 1 (3g).
-const reorder = 100*time.Millisecond + 2*75*time.Millisecond
+// Pion asks for a missing packet every 100 ms, by default.
+const (
+	nackInterval = 100 * time.Millisecond
+	maxNacks     = 3
+)
+
+// Only gaps wait, and only while a repair can still come: until the answer to
+// Pion's last request has had one round trip to arrive.
+func patience(rtt time.Duration) time.Duration { return maxNacks*nackInterval + rtt }
 
 type fragment struct {
 	*rtp.Packet
@@ -161,7 +194,7 @@ func (v *pictures) push(p *rtp.Packet, now time.Time) {
 // RFC 6184 section 5.1 marks the last packet in an access unit. Pion
 // SampleBuilder normally waits for the following timestamp to infer duration,
 // which would add a frame of delay even when every fragment is present.
-func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wait <-chan time.Time, err error) {
+func (v *pictures) pop(now time.Time, sink *speaker, patience time.Duration) (data []byte, lost bool, wait <-chan time.Time, err error) {
 	if len(v.queue) == 0 {
 		return
 	}
@@ -171,7 +204,7 @@ func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wa
 		// also becomes apparent when the timestamp changes.
 		changed := f.Timestamp != first.Timestamp
 		if f.SequenceNumber != v.next+uint16(i) || changed {
-			if left := f.arrived.Add(reorder).Sub(now); left > 0 && len(v.queue) < 512 {
+			if left := f.arrived.Add(patience).Sub(now); left > 0 && len(v.queue) < 512 {
 				return nil, false, time.After(left), nil
 			}
 			if i > 0 {
@@ -233,10 +266,16 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 	var wake, tail <-chan time.Time
 	finished := false
 	drained := false
+	var rtt time.Duration
+	var measured time.Time
 	for {
+		// ICE measures the round trip only every few seconds.
+		if time.Since(measured) >= time.Second {
+			rtt, measured = r.roundTrip(), time.Now()
+		}
 		// Allow the deepest epoch queue and propagation after the last packet.
 		if finished && tail == nil && !drained {
-			tail = time.After(2*time.Second + reorder)
+			tail = time.After(2*time.Second + patience(rtt))
 		}
 		select {
 		case err := <-sent:
@@ -275,7 +314,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 			tail = nil
 		}
 		for {
-			data, lost, wait, err := video.pop(time.Now(), &sink)
+			data, lost, wait, err := video.pop(time.Now(), &sink, patience(rtt))
 			if err != nil {
 				return err
 			}
@@ -287,7 +326,8 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 			if err != nil {
 				return err
 			}
-			if (!decoded || lost) && time.Since(lastPLI) >= reorder {
+			// A keyframe takes a round trip, so asking sooner asks for a second one.
+			if (!decoded || lost) && time.Since(lastPLI) >= max(rtt, nackInterval) {
 				if err = r.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}}); err != nil {
 					return err
 				}
