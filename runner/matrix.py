@@ -4,7 +4,7 @@ import json
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import tomli_w
 
@@ -18,6 +18,18 @@ GROUPS = {
 }
 
 
+# Who adds the display and speaker delay to timestamps.json. A native player logs when it hands
+# media off, so the runner adds the reference device's. A browser times its own output.
+Presentation = Literal["runner", "browser"]
+
+
+class ByMode(NamedTuple):
+    """A row whose receiving end depends on the mode."""
+
+    sender: Presentation
+    receiver: Presentation
+
+
 @dataclass(frozen=True)
 class Row:
     """Expected runtime observations for one adapter executable."""
@@ -25,18 +37,20 @@ class Row:
     transport: Literal["quic", "webtransport", "webrtc-udp"]
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     components: tuple[str, ...]
+    presentation: Presentation | ByMode
 
 
 ROWS = {
-    "moq-native-direct": Row("quic", "direct", ("moq",)),
-    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay")),
-    "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium")),
-    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium")),
-    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",)),
-    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",)),
-    "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",)),
-    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit")),
-    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup")),
+    "moq-native-direct": Row("quic", "direct", ("moq",), "runner"),
+    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner"),
+    "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"),
+                         ByMode(sender="runner", receiver="browser")),
+    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser"),
+    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser"),
+    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner"),
+    "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner"),
+    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser"),
+    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser"),
 }
 
 
@@ -52,6 +66,11 @@ class Cell:
     @property
     def direction(self):
         return "up" if self.mode == "sender" else "down"
+
+    @property
+    def presentation(self):
+        source = ROWS[self.adapter].presentation
+        return getattr(source, self.mode) if isinstance(source, ByMode) else source
 
     @property
     def path(self):

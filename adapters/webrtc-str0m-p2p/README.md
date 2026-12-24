@@ -23,8 +23,10 @@ video codecs on their own thread, so a slow frame cannot delay Opus packets.
 
 On a video gap the receiver requests a keyframe over RTCP unless the new
 frame already is one. The sender serves PLI or FIR with an IDR on the next
-input frame. The receiver presents each decoded frame immediately. PCM buffers play
-in order at 48 kHz, starting a new timestamp block when the queue runs dry.
+input frame. The receiver hands each decoded frame to the display immediately. PCM buffers
+play in order at 48 kHz, starting a new timestamp block when the queue runs dry.
+Both are logged at hand-off. The [runner](../../runner/README.md#presentation) adds the
+display and speaker delay.
 The capture includes three seconds of drain time for the two-second deep
 queue and one second of retransmissions.
 The byte counts cover access units offered to str0m and depacketized at

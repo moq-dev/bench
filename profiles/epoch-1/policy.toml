@@ -4,6 +4,14 @@ warmup_s = 30
 min_idle_pct = 5
 max_silence_pct = 2
 
+# The reference device every row plays on: Chromium's headless display and fake speaker.
+# The tolerances cover how Chromium rounds what it reports.
+[presentation]
+refresh_hz = 60
+refresh_tolerance_ms = 1
+audio_output_ms = 30
+audio_tolerance_ms = 1
+
 [clean]
 "video.effective_fps" = 29
 "video.frames_received_pct" = 98

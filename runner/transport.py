@@ -12,7 +12,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import netns, simulcast
+from . import netns, presentation, simulcast
 from .host import monitor
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
 
@@ -139,7 +139,8 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
     manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
     report = json.loads((work / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()))
-    for name, value in (("adapter.json", manifest), ("impairment.report.json", report)):
+    shown = presentation.present(cell, seed, manifest, work)
+    for name, value in (("adapter.json", manifest), ("impairment.report.json", report), ("presentation.json", shown)):
         (evidence / name).write_text(json.dumps(value, indent=2) + "\n")
     return manifest["versions"]
 
