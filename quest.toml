@@ -39,6 +39,10 @@ run = "node --test adapters/chromium/audio.test.mjs"
 tier = "pr"
 run = "node --test adapters/chromium/media.test.mjs"
 
+[tests.webrtc-mediasoup-sfu]
+tier = "pr"
+run = "node --test adapters/webrtc-mediasoup-sfu/stats.test.js"
+
 [tests.webrtc-chrome-p2p]
 tier = "pr"
 run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs"
