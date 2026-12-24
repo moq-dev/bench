@@ -50,7 +50,6 @@ Implementation steps:
 ## Required
 
 - [MoQ JS Relay adapter (@moq/publish -> moq-relay -> @moq/watch)](/quest/m0/adapters-moq/js-relay.md) - shared Chromium `@moq/publish` and `@moq/watch` capture harnesses
-- [MoQ Native Direct and MoQ Native Relay adapters](/quest/m0/adapters-moq/native.md) - shared headless `moq` CLI A/V I/O conventions
 
 ## Related
 
