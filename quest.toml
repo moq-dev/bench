@@ -1,7 +1,7 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
 
 [repo]
-shell = ["grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/caller.mjs"]
+shell = ["adapters/webrtc-livekit-sfu/server.nix", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/caller.mjs"]
 
 [tests.quest-check]
 tier = "pr"
@@ -22,6 +22,10 @@ run = "python3 -m unittest -v runner.test_simulcast"
 [tests.voice-corpus]
 tier = "pr"
 run = "python3 -m unittest -v grader.test_voice"
+
+[tests.livekit-stats]
+tier = "pr"
+run = "node --test adapters/webrtc-livekit-sfu/stats.test.js"
 
 [tests.webrtc-pion-p2p]
 tier = "pr"
@@ -63,6 +67,32 @@ run = "python3 -m unittest -v runner.test_voice"
 [tests.voice-netem]
 tier = "pr"
 run = "python3 -m unittest -v runner.test_voice_netem"
+
+[tests.shipping-chromium]
+tier = "pr"
+run = "python3 -m unittest -v adapters.test_shipping_chromium"
+
+[tests.voice-session]
+tier = "pr"
+run = "python3 -m unittest -v adapters.test_voice_session"
+
+[tests.voice-webrtc-pion]
+tier = "pr"
+run = "go test -C adapters/voice-webrtc-pion ./..."
+
+[tests.voice-webrtc-pion-live]
+tier = "gate"
+run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
+
+[tests.voice-webrtc-livekit]
+tier = "pr"
+run = "node --test adapters/voice-webrtc-livekit/stats.test.mjs"
+
+# Chromium plays audio in real time here too, like voice-moq-js below.
+[tests.voice-webrtc-livekit-live]
+tier = "gate"
+phase = "fast"
+run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
