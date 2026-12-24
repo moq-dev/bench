@@ -1,4 +1,4 @@
-"""The complete A/V matrix and its epoch-locked shaper inputs."""
+"""The complete A/V matrix and its epoch-locked impairment inputs."""
 
 import json
 import tomllib
@@ -42,7 +42,7 @@ ROWS = {
 
 @dataclass(frozen=True)
 class Cell:
-    """A mode names the client on the shaped leg, even for Clean."""
+    """A mode names the client on the impaired leg, even for Clean."""
 
     adapter: str
     group: str
@@ -58,16 +58,12 @@ class Cell:
         return Path(self.adapter, self.group, self.scenario, self.mode)
 
     def profile(self, seed: int) -> str:
-        """Mirror the complete link and shift every step past the warmup."""
+        """Mirror the complete link when the original bottleneck points the other way."""
         path = ROOT / "profiles" / "epoch-1" / self.group / f"{self.scenario}.toml"
         data = tomllib.loads(path.read_text())
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
         data["seed"] = seed
-        # Profiles time steps from the scored window. The shaper counts from its own start.
-        for direction in ("up", "down"):
-            for step in data.get(direction, {}).get("steps", ()):
-                step["at"] = f"{POLICY['warmup_s'] + int(step['at'].removesuffix('s'))}s"
         return tomli_w.dumps(data)
 
 

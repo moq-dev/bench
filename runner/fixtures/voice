@@ -151,7 +151,7 @@ def main():
                     "encoded_bytes": {"up": sent, "down": received}}
         metadata.update(scenario=args.scenario, scenario_kind=POLICY["scenarios"][args.scenario]["kind"])
         if args.scenario == "aec":
-            metadata.update({key: profile[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")})
+            metadata.update({key: profile[key] for key in ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")})
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
 

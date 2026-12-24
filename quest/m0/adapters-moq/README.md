@@ -12,17 +12,13 @@ across both Bufferbloat and LiveTok-parity profiles, filing upstream
 
 ## Plan
 
-Once the upgraded `m0` harness and both child MoQ adapter quests land, run a
+Once the upgraded `m0` harness and all child MoQ adapter quests land, run a
 smoke sweep across all 4 MoQ rows through `runner/`, confirming two-netns
 `tc netem` anti-bypass checks (`impairment.report.json`), layer attribution
 (impairment vs transport vs encoder vs playout), startup metrics, and valid
 side-by-side MP4s. Any real MoQ performance/adaptation/sync gap uncovered is
 filed as an issue on `moq-dev/moq` (never hidden by tweaking profiles or
 adapters).
-
-## Required
-
-- [Verify upgraded m0 harness (netem, warmup, simulcast) end-to-end](/quest/m0/netem-warmup/README.md) - upgraded Linux two-netns `tc netem`, uniform warmup/steady-state grading, and ladder verification harness
 
 ## Closes
 

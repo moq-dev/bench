@@ -8,6 +8,7 @@ control origin. The workers resolve the following endpoints relative to
 | Request | Payload |
 | --- | --- |
 | GET video | Stamped epoch-1 Y4M, 1280×720 at 30 fps |
+| GET clock | The host's `CLOCK_MONOTONIC` in milliseconds, as decimal text. Resolved relative to the page |
 | GET pcm | Samples from the matching WAV, signed little-endian 16-bit mono at 48 kHz |
 | POST frame | Little-endian uint16 width and height, followed by tightly packed I420 in Y, U, V order |
 | POST pcm | Captured samples in the same PCM format, ready for a WAV header |
@@ -17,15 +18,20 @@ control origin. The workers resolve the following endpoints relative to
 2. Await `capture(incomingStream)` once the subscriber has one track of
    each kind. Allow autoplay so Chromium pulls remote audio. Capture reads
    the processor tracks directly, before device buffering.
-3. Once both peers are connected, await `input.play()` on the source handle.
-   It returns the scheduled origin in milliseconds after writing the clip.
-   Both workers use `performance.timeOrigin + performance.now()` on the same
-   host. Keep capture active through the playout tail.
-4. Await `output.stop(origin)` on the capture handle. Save its result as
+3. Await `monotonic()` in each browser before playback. It returns the one
+   offset from that browser's performance clock to `CLOCK_MONOTONIC`.
+4. Once both peers are connected, await `input.play()` on the source handle.
+   It resolves with `{ origin, finished }` as frame zero starts. Add the
+   sender's offset and publish the sum as `origin.json` immediately, because
+   the runner schedules profile steps from it. `finished` settles once the
+   whole clip is written. Keep capture active through the playout tail.
+5. Await `output.stop(origin_ms, offset)` on the capture handle with the
+   number from `origin.json` and the receiver's own offset. Save its result as
    [timestamps.json](../../grader/README.md#timestamp-contract). Each video
-   entry has the frame's native size. Its time is observed when the processor delivers each frame, before copying or
-   uploading. Audio uses the first post-origin block and the 48 kHz sample
-   clock, with new anchors for missing processor blocks.
+   entry has the frame's native size. Its time is observed when the processor
+   delivers each frame, before copying or uploading. Audio uses the first
+   post-origin block and the 48 kHz sample clock, with new anchors for missing
+   processor blocks.
 
 Acknowledge each frame in order. Append each native size returned by
 `y4m.append(spool, payload)` to a list. The epoch-1 Y4M reader requires

@@ -91,7 +91,7 @@ class Live(unittest.TestCase):
         def check(manifest, report, latency):
             # The policy's own Clean floor.
             for way in ("up", "down"):
-                self.assertGreaterEqual(self.coverage(latency[way]), POLICY["min_audio_coverage_pct"])
+                self.assertGreaterEqual(self.coverage(latency[way]), POLICY["min_speech_coverage_pct"])
                 # TLS and TCP framing only add to the payload that crossed netem.
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             opus = manifest["negotiated_codec"] == "opus"

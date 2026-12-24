@@ -18,10 +18,6 @@ bypasses (`impairment.report.json`), zero codec or simulcast mismatches,
 startup metrics, and valid graded reports + side-by-side MP4s. Fix any wiring
 discrepancies in the orchestrator registry.
 
-## Required
-
-- [Verify upgraded m0 harness (netem, warmup, simulcast) end-to-end](/quest/m0/netem-warmup/README.md) - upgraded Linux two-netns `tc netem`, uniform warmup/steady-state grading, and simulcast RID verification harness
-
 ## Closes
 
 - [moq-dev/bench#5](https://github.com/moq-dev/bench/issues/5)
