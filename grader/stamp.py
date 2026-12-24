@@ -27,12 +27,12 @@ SPEECH = (
 USER_AGENT = "moq-bench/1"
 
 VOICE_MANIFEST = (
-    "https://corpus.moq.dev/voice-epoch-1/manifest.json",
-    "772116a0cb4c32f3ae9dcaf164f9d9eda8a9aea005aa3ecfa1b3f9daac2f2d8a",
+    "https://corpus.moq.dev/voice-epoch-1/v2/manifest.json",
+    "9506745a91f46667dcfce0f2799afc49df6c3ade0b86b0d63734f96d522568a6",
 )
 VOICE_ASSETS = (
     ("caller-turn-01", "https://corpus.moq.dev/voice-epoch-1/caller-turn-01.wav", "81a412e45fc5584711a807c041d85bf3beb42e933899c7271454eeb227627eba"),
-    ("caller-turn-02", "https://corpus.moq.dev/voice-epoch-1/caller-turn-02.wav", "c20cf66840a283095f7992c0048163eef1c39b5940bb00c747f7d0f1c2ff4444"),
+    ("caller-turn-02", "https://corpus.moq.dev/voice-epoch-1/v2/caller-turn-02.wav", "e423514199edfcaf4c8e0f0eaa8cb015b5eec0ac670f8f0935262e5830cc0f72"),
     ("caller-turn-03", "https://corpus.moq.dev/voice-epoch-1/caller-turn-03.wav", "1b39a962c432fad856ae62bb58b49dd00f87fd52e2699266b2f64726d7d15cbf"),
     ("caller-turn-04", "https://corpus.moq.dev/voice-epoch-1/caller-turn-04.wav", "8ac60a02b5d15f0e859c381559682575d89392906c1f81c1d1969aba4b2a5a1c"),
     ("downlink-reply-01", "https://corpus.moq.dev/voice-epoch-1/downlink-reply-01.wav", "4b6fd85831434c082d10a8dacdefb4fb27daab2734830b8c045fc5aee0f5f11e"),
@@ -104,6 +104,7 @@ def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
             write_wav(staged / name, samples)
             written.append(dict(asset))
         corpus = dict(manifest)
+        corpus["manifest_sha256"] = VOICE_MANIFEST[1]
         corpus["pilot_chip_rate_hz"] = 6000
         corpus["pilot_amplitude"] = VOICE_PILOT_AMPLITUDE
         corpus["pilot_seed"] = 1
