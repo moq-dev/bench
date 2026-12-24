@@ -4,7 +4,7 @@
 
 Finish verifying every `voice-epoch-1` row through `runner/voice/` and
 `grader/voice/`: record the scenarios no row has run yet, measure the MoQ rows
-again on the next `moq` pin, and package one complete recorded matrix. This
+again on the current `moq` pin, and package one complete recorded matrix. This
 unlocks the `bench.moq.dev/voice` launch without waiting on `0.23` barge-in or
 `0.24` Wasm AEC.
 
@@ -20,7 +20,8 @@ What remains:
 
 - Record those two cells, then `cellular-step`, `blackout-*` with their `-tuned`
   twins, and `pareto-*` on every row.
-- Measure the four MoQ rows again once the pin moves.
+- Measure the four MoQ rows again on the pin that includes
+  [moq-dev/moq#13555](https://github.com/moq-dev/moq/pull/13555).
 - Record seeds 2 and 3, and confirm the packager emits a valid
   `runs/voice-epoch-1/<run-id>/`. It packaged a complete matrix of synthetic cells and
   refused five broken ones, but it has not packaged a recorded one.
@@ -33,10 +34,6 @@ On a shared host more than half the captures void for contention, so use a quiet
 ## Hosts
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
-
-## Waiting
-
-- moq-dev/bench: the `moq` pin must include [moq-dev/moq#13555](https://github.com/moq-dev/moq/pull/13555), or the MoQ rows get measured twice. Check: `git merge-base --is-ancestor` from that merge to the `moq` rev in `flake.lock`.
 
 ## Related
 
