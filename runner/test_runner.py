@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import resource
 import select
 import signal
 import struct
@@ -405,7 +406,9 @@ while os.read(0, 1):
                 possible = time.monotonic_ns() - began
                 booked, counted = thread.waited - booked, waits.wait_ns[child.pid] - counted
                 self.assertLessEqual(counted, possible)
-                made_up += booked > 1e6 * host.MAX_WAIT_MS + possible
+                if booked > 1e6 * host.MAX_WAIT_MS + possible:
+                    made_up += 1
+                    self.assertIn(child.pid, waits.close)
                 if made_up == 3:
                     return
         self.skipTest("this kernel books no sleep as a wait")
@@ -467,6 +470,57 @@ while os.read(0, 1):
                     waits.scan()
                     waits.judge()
                     host.sample(waits)
+
+    def test_file_limit(self):
+        """Adapters start with the limit they always had, even next to another capture."""
+        limit = lambda: resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        before, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (before, hard))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (1024, hard))
+        first, second = host.Waits(os.getpid(), 5), host.Waits(os.getpid(), 5)
+        with second:
+            with first:
+                raised = limit()
+            self.assertEqual(limit(), raised)
+        self.assertGreater(raised, 1024)
+        self.assertEqual(limit(), 1024)
+
+    def test_scans_keep_pace(self):
+        """Slow work between scans must not add to the 10 ms between them."""
+        now, scans, rows = 0, [], []
+
+        def spend(seconds):
+            nonlocal now
+            now += seconds
+
+        def scan(_, threads=None):
+            if threads == {}:
+                return
+            scans.append(now)
+            spend(0.003)
+
+        def sample(_):
+            rows.append(now)
+            spend(0.015)
+            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), max_wait=dict(wait_ms=0))
+        capture = Mock(returncode=None, pid=os.getpid())
+        capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
+        with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
+              patch.object(host.Waits, "scan", scan), patch.object(host.Waits, "walk", lambda _: spend(0.004)),
+              patch.object(host.Waits, "judge", lambda _: None)):
+            host.monitor(capture, self.log, 5, sample)
+        gaps = [after - before for before, after in zip(scans[1:], scans[2:])]
+        self.assertLess(max(gaps), 0.0221)  # One scan, walk and sample in a row.
+        self.assertLess(sorted(gaps)[len(gaps) * 9 // 10], 0.0101)
+        # A thread whose waits the kernel made up is read more often in between.
+        waits = host.Waits(os.getpid(), 5)
+        waits.close, now, scans[:] = {1: None}, 0, []
+        with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend)),
+              patch.object(waits, "scan", lambda threads: scans.append((now, threads)))):
+            waits.sleep(0.01)
+        self.assertEqual(scans, [(0.0025, waits.close), (0.005, waits.close), (0.0075, waits.close)])
+        # Each full row spans the second that the idle rule needs.
+        self.assertTrue(all(1 <= after - before < 1.05 for before, after in zip(rows, rows[1:-1])))
 
     def scan(self, *windows, busy_ms=(6400,) * 4):
         """Feed one thread's cumulative (CPU, wait) in ms through 100 ms windows of a 64-core host."""
