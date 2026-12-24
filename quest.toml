@@ -1,6 +1,6 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
-# Only quest-check reads quest/, and only the publish and site tests read site/, publish/ and .github/,
-# so the other tests exclude them and an edit there keeps their passes.
+# Only quest-check reads quest/, only the publish and site tests read site/ and publish/, and none reads
+# .github/, so the other tests exclude them and an edit there keeps their passes.
 
 [repo]
 shell = ["adapters/webrtc-livekit-sfu/server.nix", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/voice-moq-js/caller.mjs"]
@@ -171,5 +171,5 @@ run = "python3 -m unittest -v publish.test_publish"
 
 [tests.site]
 tier = "pr"
-paths = ["site/**", "publish/**", ".github/workflows/**", "runner/*.py", "grader/*.py", "profiles/**", "flake.nix", "flake.lock"]
+paths = ["site/**", "publish/**", "runner/*.py", "grader/*.py", "profiles/**", "flake.nix", "flake.lock"]
 run = "site/test/run"

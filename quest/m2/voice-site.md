@@ -81,3 +81,4 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#10](https://github.com/moq-dev/bench/issues/10) - parent Voice site issue
+- [Add the bench.moq.dev run workflow](/quest/m1/site.md) - settles how measuring stays apart from the tokens, which the Voice workflow reuses
