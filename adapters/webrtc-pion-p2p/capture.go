@@ -177,7 +177,15 @@ func (v *pictures) pop(now time.Time, sink *speaker, patience time.Duration) (da
 		// also becomes apparent when the timestamp changes.
 		changed := f.Timestamp != first.Timestamp
 		if f.SequenceNumber != v.next+uint16(i) || changed {
-			if left := f.arrived.Add(patience).Sub(now); left > 0 && len(v.queue) < 512 {
+			// A partial repair can come before the packets that revealed the gap. It does not
+			// restart the wait.
+			seen := f.arrived
+			for _, later := range v.queue[i+1:] {
+				if later.arrived.Before(seen) {
+					seen = later.arrived
+				}
+			}
+			if left := seen.Add(patience).Sub(now); left > 0 && len(v.queue) < 512 {
 				return nil, false, time.After(left), nil
 			}
 			if i > 0 {
