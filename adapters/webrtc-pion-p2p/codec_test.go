@@ -19,6 +19,16 @@ func TestLiveBitrateAndDecode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Slices per host core would multiply the packets each frame needs.
+		slices := 0
+		for _, nal := range bytes.Split(data, []byte{0, 0, 1})[1:] {
+			if kind := nal[0] & 31; kind == 1 || kind == 5 {
+				slices++
+			}
+		}
+		if slices != 1 {
+			t.Fatalf("frame %d has %d slices", i, slices)
+		}
 		ok, err := c.decodeVideo(data, decoded)
 		if err != nil || !ok || !bytes.Equal(frame, decoded) {
 			t.Fatalf("frame %d: %v %v", i, ok, err)

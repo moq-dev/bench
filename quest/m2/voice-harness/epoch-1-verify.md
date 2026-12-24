@@ -10,25 +10,36 @@ unlocks the `bench.moq.dev/voice` launch without waiting on `0.23` barge-in or
 
 ## Plan
 
-[moq-dev/bench#100](https://github.com/moq-dev/bench/pull/100) recorded seed 1 of 93 of the
-385 cells through the runner's own capture, grade and gate code, and none failed.
-Its description has the table. It covers Clean, `aec`, `nat-rebind`, `cold-connect-*`,
-`tts-blackout-*` and `cellular-bursty` on every row that runs them, and
-`cellular-deep` on all but `moq-js-relay` and `webrtc-pion-p2p`.
+Two PRs recorded seed 1 cells through the runner's own capture, grade and gate code, and
+none failed. Their descriptions have the tables.
+
+- [moq-dev/bench#100](https://github.com/moq-dev/bench/pull/100) covers Clean, `aec`,
+  `nat-rebind`, `cold-connect-*`, `tts-blackout-*` and `cellular-bursty` on every row that
+  runs them, and `cellular-deep` on all but `moq-js-relay` and `webrtc-pion-p2p`. Its MoQ
+  rows predate the current pin.
+- [moq-dev/bench#106](https://github.com/moq-dev/bench/pull/106) covers `cellular-step`,
+  `blackout-*` with their `-tuned` twins, and `pareto-*`, on the current pin
+  ([moq-dev/moq#13555](https://github.com/moq-dev/moq/pull/13555) included). It has them
+  whole for `moq-native-direct`, `moq-js-direct`, `webrtc-chrome-default` and
+  `webrtc-livekit-sfu`, all but `pareto-500-*` for `webrtc-pion-p2p`, and four for `ws-opus`.
 
 What remains:
 
-- Record those two cells, then `cellular-step`, `blackout-*` with their `-tuned`
-  twins, and `pareto-*` on every row.
-- Measure the four MoQ rows again on the pin that includes
-  [moq-dev/moq#13555](https://github.com/moq-dev/moq/pull/13555).
+- Record those three scenario families on `moq-native-relay`, `moq-js-relay`,
+  `webrtc-chrome-tuned` and `ws-pcm16`, and the rest of them on `webrtc-pion-p2p` and
+  `ws-opus`.
+- Record `cellular-deep` on `webrtc-pion-p2p`, and the four MoQ rows' other scenarios again
+  on the current pin.
 - Record seeds 2 and 3, and confirm the packager emits a valid
   `runs/voice-epoch-1/<run-id>/`. It packaged a complete matrix of synthetic cells and
   refused five broken ones, but it has not packaged a recorded one.
 - File upstream issues on `moq-dev/moq` for any genuine MoQ gaps, never hiding
-  them by tweaking profiles or adapters.
+  them by tweaking profiles or adapters. The latest is
+  [moq-dev/moq#13636](https://github.com/moq-dev/moq/issues/13636): the JS caller plays
+  each reply a round trip late.
 
-On a shared host more than half the captures void for contention, so use a quiet one
+A capture takes about 19 s, so one seed is two hours on a quiet host. On a shared one,
+contention can void more than half the captures
 ([moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94)).
 
 ## Hosts
