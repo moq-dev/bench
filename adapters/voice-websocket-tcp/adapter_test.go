@@ -56,12 +56,20 @@ func TestCodecs(t *testing.T) {
 	in := tone(1000, 2*rate+1)
 	for protocol, bps := range map[string]int{opusProtocol: 32000, pcmProtocol: 384000} {
 		out, size := roundtrip(t, protocol, in)
-		var dot float64
-		for i := range in {
-			dot += float64(in[i]) * float64(out[i])
+		// The tone repeats every 48 samples, so search under half a cycle either way. Opus filters
+		// speech, which turns a tone's phase by up to 2 samples.
+		best, at := 0.0, 0
+		for lag := -23; lag <= 23; lag++ {
+			var dot float64
+			for i := 23; i < len(in)-23; i++ {
+				dot += float64(in[i]) * float64(out[i+lag])
+			}
+			if match := dot / (rms(in) * rms(out) * float64(len(in)-46)); match > best {
+				best, at = match, lag
+			}
 		}
-		if match := dot / (rms(in) * rms(out) * float64(len(in))); match < 0.98 {
-			t.Errorf("%s: correlation %f at the declared delay", protocol, match)
+		if best < 0.98 || at < -2 || at > 2 {
+			t.Errorf("%s: correlation peaks at %f, %d samples off the declared delay", protocol, best, at)
 		}
 		if got := size * 8 / 2; math.Abs(float64(got-bps)) > 0.15*float64(bps) {
 			t.Errorf("%s: %d bps, want about %d", protocol, got, bps)
