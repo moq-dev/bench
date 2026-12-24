@@ -14,7 +14,9 @@ stays on one rendition (Clean and `low-bw`).
 - The upstream fix scales every picture onto one 1280x720 canvas and logs the
   size each was decoded at. `decoded()` in `adapters/moq-native/adapter.py`
   already reads both, so a scaled picture never counts as native 720p.
-- Once both waits below clear, bump the `moq` input in `flake.nix`, and the
+- That fix is merged ([moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525)), and its
+  final head passed relay `cellular-step` captures in both directions here.
+- Once the wait below clears, bump the `moq` input in `flake.nix`, and the
   matching `rev`s in `adapters/voice-moq-native/Cargo.toml`.
 - Then delete the branch in `decoded()` for a player that logs no size, with its
   test, and the gap in `adapters/moq-native/README.md`.
@@ -31,7 +33,6 @@ stays on one rendition (Clean and `low-bw`).
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525) lets `moq play --output-video` record across a rendition switch ([moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456)). Check that it is merged. Its head `3405a1b` passed relay `cellular-step` captures in both directions with this adapter.
 - moq-dev/moq: [moq-dev/moq#13472](https://github.com/moq-dev/moq/issues/13472) stops a direct JS reader hanging after its caller reconnects, which fails `voice-moq-js` on any newer pin. Check that the issue is closed and the fix is on `main`.
 
 ## Related
