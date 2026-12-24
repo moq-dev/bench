@@ -115,10 +115,10 @@ try {
   const options = {
     mode: args.mode, sending, url: args.signal, token: tokens[sending ? 'sender' : 'receiver'],
   }
-  const { manifest, times } = await Promise.race([failed, page.evaluate(options => benchmark(options), options)])
+  const { manifest, timestamps } = await Promise.race([failed, page.evaluate(options => benchmark(options), options)])
   manifest.versions = { chromium: browser.version(), ...args.session?.versions }
   write(args.manifest_out, manifest)
-  if (!sending) write(args.timestamps_out, times)
+  if (!sending) write(args.timestamps_out, timestamps)
   // The SFU must outlive the client on the impaired link.
   if (peer) await wait('impaired')
   else announce('impaired', {})

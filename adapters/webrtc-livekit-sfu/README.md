@@ -33,7 +33,9 @@ deepest queue has delayed presentations by 5.2 seconds.
 `adapter.json` combines both roles. The publisher reports its encodings,
 negotiated RIDs and per-layer counters, and the peer asks the server's
 RoomService which RIDs the track registered. The [runner](../../runner/simulcast.py)
-judges them, including layers left dormant by a narrow uplink. In sender mode
+judges them, including layers left dormant by a narrow uplink.
+`receiver.presentation` holds the [delays](../chromium/README.md) that place both
+tracks at the user. In sender mode
 the byte count covers all three video layers and Opus. In receiver mode it
 comes from the SFU's latest RTCP sender reports, which can lag the end of
 playback. Missing reports invalidate the sample.

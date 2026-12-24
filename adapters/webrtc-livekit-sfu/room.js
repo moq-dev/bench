@@ -30,7 +30,7 @@ async function benchmark({ mode, sending, url, token }) {
   const media = await import(location.href + 'media.mjs')
   const offset = await media.monotonic()
   const connect = () => room.connect(url, token, { autoSubscribe: !sending, rtcConfig: { iceServers: [] } })
-  const { registered, times, ended } = await (sending ? send(media, room, connect, offset, connections) : receive(media, room, connect, offset))
+  const { registered, timestamps, presentation, ended } = await (sending ? send(media, room, connect, offset, connections) : receive(media, room, connect, offset))
 
   if (connections.length !== 1) throw Error('expected one peer connection, got ' + connections.length)
   // Chromium names codec implementations only during active device capture.
@@ -39,11 +39,12 @@ async function benchmark({ mode, sending, url, token }) {
   const observed = observe(mode, sending, connections[0], await connections[0].getStats(), ended)
   device.getTracks().forEach(track => track.stop())
   if (registered) observed.simulcast = { ...observed.simulcast, ...registered }
+  if (presentation) observed.receiver = { presentation }
   if (sending) await announce('observed', {})
   else await wait('observed')
   closing = true
   await room.disconnect()
-  return { manifest: observed, times }
+  return { manifest: observed, timestamps }
 }
 
 async function send({ source }, room, connect, offset, connections) {
@@ -85,10 +86,10 @@ async function receive({ capture }, room, connect, offset) {
   await wait('ended')
   await new Promise(resolve => setTimeout(resolve, TAIL_MS))
   if (!output) throw Error('missing LiveKit subscription')
-  const times = await (await output).stop(origin_ms, offset)
+  const captured = await (await output).stop(origin_ms, offset)
   const registered = await askServer()
   await announce('drained', {})
-  return { registered, times }
+  return { registered, ...captured }
 }
 
 // Only the role beside the SFU can ask it for the publisher's simulcast layers.
