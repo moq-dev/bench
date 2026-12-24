@@ -248,10 +248,31 @@ zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
 The runner logs cumulative host CPU and idle seconds, used memory and
-per-process CPU seconds and RSS for its process tree to `host.jsonl`.
-Take differences between monotonic samples for utilization. Sampling starts
-as the runner creates the namespaces, repeats every second and ends once both
-roles exit.
+per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
+to `host.jsonl`. Take differences between monotonic samples for utilization.
+Sampling starts as the runner creates the namespaces, repeats every second and
+ends once both roles exit. A/V and Voice share this monitor,
+[`host.py`](host.py).
+
+Two rules void a capture on a contended host, from launch to exit:
+
+- **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
+  wait and steal count as busy.
+- **Wait.** Any adapter thread spent more than 20 ms of a 100 ms window ready
+  to run without getting a core, per the kernel's `schedstat`. That is one Opus
+  packet, the media period every row shares. `max_wait` in each sample holds
+  the longest wait since the last one that counts against the host.
+
+An adapter that starves itself keeps its result. The wait rule ignores:
+
+- a thread that narrowed its own CPU affinity or lowered its own priority.
+- a wait during which the adapter used over 95% of the host by itself.
+- a wait longer than everything else on the host ran meanwhile, unless the
+  runner itself was denied some cores.
+
+One case stays ambiguous. When an adapter's own threads queue behind each other
+while other work also runs, the wait counts as contention. Rerun on a quiet
+host, where the last rule keeps the result.
 
 The epoch-1 Clean gates apply to the scored window of every seed. Require
 native 1280×720 decoding in every frame, at least 29 effective fps and 98%
@@ -261,9 +282,8 @@ MOS 2.8. These are sanity floors with room for software encoders
 and VoIP Opus. Require at least 98% audio coverage and at most
 2% silence so a short surviving fragment cannot pass. Median signed lip
 offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
-allowing initial convergence while checking drift. Two consecutive full
-one-second intervals below 5% host idle invalidate a capture. I/O wait and
-steal count as busy. Offline stamping and grading are outside that window.
+allowing initial convergence while checking drift. Offline stamping and
+grading are outside the monitored window.
 
 ## Voice AI epoch-1 harness
 
