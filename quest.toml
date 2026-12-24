@@ -41,6 +41,7 @@ run = "go test -C adapters/webrtc-pion-p2p ./..."
 
 [tests.moq-native]
 tier = "pr"
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/moq-native"
 
 [tests.str0m]
