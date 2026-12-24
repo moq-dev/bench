@@ -88,5 +88,10 @@ own playback time so later losses cannot shift earlier pictures. Late
 pictures display immediately after decoding. The display holds its last
 picture across gaps.
 
+Both files are written on goroutines of their own. Pion times a packet's arrival when
+the application reads it, so a receiver that waits for the disk looks to GCC like a
+congested link. At 40 ms or more per picture, that took the estimate down to
+0.1 Mbit/s on Clean ([#105](https://github.com/moq-dev/bench/issues/105)).
+
 Both tracks are logged when they leave for the display and speaker. The
 [runner](../../runner/README.md#presentation) adds the delay of both.
