@@ -35,7 +35,8 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
     black = bytes([16]) * (cap.width * cap.height) + bytes([128]) * (cap.size // 3)
     index = -1
     changed = None
-    with (temp / "playback.yuv").open("wb") as pixels, (temp / "hud.srt").open("w") as hud:
+    shown = []
+    with (temp / "hud.srt").open("w") as hud:
         for tick in range(end):
             now = tick * FRAME_MS
             while (
@@ -44,7 +45,7 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
                 index += 1
                 if rows[index]["fresh"]:
                     changed = rows[index]["capture_ms"]
-            pixels.write(black if index < 0 else cap[index])
+            shown.append(index)
             info = "waiting for frame ID"
             if now >= video_end:
                 info = "video ended"
@@ -72,41 +73,43 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
         f"subtitles=hud.srt:fontsdir={font_dir}:force_style='FontName=DejaVu Sans Mono,"
         "FontSize=10,BorderStyle=3,Outline=1,Alignment=2'[out]"
     )
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-i",
-            (reference / "video.y4m").resolve(),
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "yuv420p",
-            "-s",
-            f"{cap.width}x{cap.height}",
-            "-r",
-            str(FPS),
-            "-i",
-            "playback.yuv",
-            "-i",
-            "playback.wav",
-            "-filter_complex",
-            graph,
-            "-map",
-            "[out]",
-            "-map",
-            "2:a",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-c:a",
-            "aac",
-            "-movflags",
-            "+faststart",
-            path.resolve(),
-        ],
-        cwd=temp,
-        check=True,
-    )
+    command = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        (reference / "video.y4m").resolve(),
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "yuv420p",
+        "-s",
+        f"{cap.width}x{cap.height}",
+        "-r",
+        str(FPS),
+        "-i",
+        "pipe:0",
+        "-i",
+        "playback.wav",
+        "-filter_complex",
+        graph,
+        "-map",
+        "[out]",
+        "-map",
+        "2:a",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-c:a",
+        "aac",
+        "-movflags",
+        "+faststart",
+        path.resolve(),
+    ]
+    # Piped, since a 40 s cell is over 1.6 GB of raw video to write to the SSD.
+    with subprocess.Popen(command, cwd=temp, stdin=subprocess.PIPE) as encoder:
+        for index in shown:
+            encoder.stdin.write(black if index < 0 else cap[index])
+    if encoder.returncode:
+        raise subprocess.CalledProcessError(encoder.returncode, command)
