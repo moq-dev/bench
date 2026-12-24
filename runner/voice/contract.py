@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+# Shipping Chromium exposes no latency cap, so these rows report the buffer wait they measured.
+_UNCAPPED = {"webrtc-livekit-sfu", "webrtc-chrome-default"}
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
 
@@ -33,7 +35,7 @@ class VoiceManifest:
     codec: str
     sample_rate_hz: int
     channels: int
-    max_latency_ms: int
+    max_latency_ms: int | None
     encoded_bytes: dict[str, int]
     versions: dict[str, str]
     hop: dict[str, str]
@@ -70,7 +72,14 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     if type(channels) is not int or channels != 1:
         raise ValueError("Voice AI requires mono audio")
     observed_latency = data.get("max_latency_ms")
-    if type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
+    if expected.name in _UNCAPPED:
+        if "max_latency_ms" not in data or observed_latency is not None:
+            raise ValueError("an uncapped row must report max_latency_ms as null")
+        for role in (data, data.get("agent", {})):
+            waits = role.get("buffer_wait_ms")
+            if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
+                raise ValueError("an uncapped row must report the buffer wait of both endpoints")
+    elif type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
         raise ValueError("max_latency_ms was not observed from the live adapter")
     encoded = data.get("encoded_bytes")
     if not isinstance(encoded, dict) or any(type(encoded.get(direction)) is not int or encoded[direction] <= 0 for direction in ("up", "down")):

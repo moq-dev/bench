@@ -31,7 +31,6 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 ## Required
 
-- [Voice AI Chrome WebRTC P2P Default and Tuned adapters](/quest/m2/voice-harness/chrome-webrtc.md) - Chrome WebRTC Default and Tuned rows
 - [Voice AI LiveKit SFU and Go Pion WebRTC adapters](/quest/m2/voice-harness/livekit-and-pion.md) - LiveKit SFU and Go Pion WebRTC rows
 
 ## Related
