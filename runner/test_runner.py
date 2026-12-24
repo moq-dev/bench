@@ -511,7 +511,7 @@ while os.read(0, 1):
               patch.object(host.Waits, "judge", lambda _: None)):
             host.monitor(capture, self.log, 5, sample)
         gaps = [after - before for before, after in zip(scans[1:], scans[2:])]
-        self.assertLess(max(gaps), 0.0221)  # One scan, walk and sample in a row.
+        self.assertLess(max(gaps), 0.0181)  # One scan and sample in a row.
         self.assertLess(sorted(gaps)[len(gaps) * 9 // 10], 0.0101)
         # A thread whose waits the kernel made up is read more often in between.
         waits = host.Waits(os.getpid(), 5)
@@ -565,6 +565,16 @@ while os.read(0, 1):
             if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)[1]):
                 waits.note(thread, wait)
         return waits.longest[thread.tid][0] / 1e6
+
+    def test_suspect_waits(self):
+        thread = host.Thread(os.getpid(), os.getpid())
+        self.addCleanup(thread.close)
+        thread.update(10**7, True, 10**7, 0, 0)
+        thread.update(2 * 10**7, True, 2 * 10**7, 0, 10**6)
+        self.assertIsNone(thread.suspect_ns)
+        # A whole sleep between two scans, booked as a wait.
+        thread.update(3 * 10**7, True, 3 * 10**7, 0, 10 * 10**6)
+        self.assertEqual(thread.suspect_ns, 3 * 10**7)
 
     def test_only_waits_count(self):
         asleep, ready = True, False

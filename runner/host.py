@@ -88,7 +88,7 @@ class Thread:
         self.pid, self.tid = pid, tid
         self.ran = self.waited = 0
         self.read_ns = time.monotonic_ns() - round(1e9 * WINDOW_S)  # It may be as old as the last walk.
-        self.asleep_ns, self.made_up_ns, self.last = None, None, b""
+        self.asleep_ns, self.suspect_ns, self.last = None, None, b""
         self.waits, self.files = deque(), []
         try:
             for name in ("stat", "schedstat", "children"):
@@ -131,8 +131,12 @@ class Thread:
         # Linux 6.12 and later can start a wait while the thread still sleeps, and book all of that
         # sleep. No sleeping thread waits for a core, so only what followed the sleep can be real.
         # Core busy time would not do: Hyper-V does not tell its guests when it takes a core away.
-        if self.asleep_ns is not None and wait_ns > now - self.asleep_ns:
-            wait_ns, self.made_up_ns = now - self.asleep_ns, now
+        if self.asleep_ns is not None:
+            possible_ns = now - self.asleep_ns
+            # A sleep shorter than a scan leaves a wait that is possible, but fills most of the gap.
+            if 2 * wait_ns > max(possible_ns, 1e9 * CLOSE_SCAN_S):
+                self.suspect_ns = now
+            wait_ns = min(wait_ns, possible_ns)
         if wait_ns:
             self.waits.append((self.read_ns, now, wait_ns))
         self.ran, self.waited, self.read_ns = ran, waited, asked
@@ -211,15 +215,15 @@ class Waits:
             self.tree_ns += ran_ns
             if wait_ns:
                 self.note(thread, wait_ns)
-            if thread.made_up_ns is not None:
-                if thread.read_ns - thread.made_up_ns < 1e9 * CLOSE_FOR_S:
+            if thread.suspect_ns is not None:
+                if thread.read_ns - thread.suspect_ns < 1e9 * CLOSE_FOR_S:
                     self.watched[tid] = thread
                 else:
-                    thread.made_up_ns = None
+                    thread.suspect_ns = None
                     self.watched.pop(tid, None)
 
     def sleep(self, due):
-        """Sleep until the next full scan. Meanwhile, watch the threads with made-up waits."""
+        """Sleep until the next full scan. Meanwhile, watch the threads with suspect waits."""
         while (left := due - time.monotonic()) > 0:
             time.sleep(min(left, CLOSE_SCAN_S) if self.watched else left)
             if self.watched and left > CLOSE_SCAN_S:
@@ -320,3 +324,4 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
                     judged = due
                     waits.judge()
                     waits.walk()
+            waits.scan()  # The next sample takes a while.
