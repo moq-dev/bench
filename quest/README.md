@@ -12,7 +12,7 @@ be built and verified in parallel without weakening benchmark integrity.
 - [m0](/quest/m0/README.md): core black-box media stamper & perceptual grader,
   anti-tamper dual 1:1 orchestrator, and all v1 MoQ and WebRTC adapters.
 - [m1](/quest/m1/README.md): public interactive index site (`bench.moq.dev`),
-  R2 artifact publishing, and monthly `azure-x64` scheduled runs.
+  R2 artifact publishing, and monthly scheduled runs.
 - [m2](/quest/m2/README.md): Voice AI black-box corpus & offline ASR/TTS/AEC
   graders, self-contained contender harness staged across `moq` `0.22.x`/`0.23`/
   `0.24` epochs, and the `bench.moq.dev/voice` shootout view.

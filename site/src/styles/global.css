@@ -152,6 +152,10 @@ pre {
 	text-decoration: none;
 }
 
+.mark:only-child {
+	padding-bottom: 1.1rem;
+}
+
 .mark span {
 	font-weight: 450;
 	color: var(--soft);

@@ -15,31 +15,43 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   while Chrome's stable release is older, and nothing is published until
   Chrome 160 is the stable release (planned for 2027-01-05), because the MoQ JS
   rows need its default `WebTransport.getStats()` send-rate estimates.
+- ✅ No retries: one disturbed capture ends a run, so the host that measures must
+  stay quiet for all 516 (rejected: recording a disturbed capture again).
+- ✅ Publish from GitHub-hosted runners and measure on our own machine, which
+  never holds a token (rejected: a wiped runner of our own for publishing).
 
 Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
   Chromium exposes the estimates with no feature flag. If it slipped, wait.
+- Dispatch `bench.yml` with `deploy` before measuring, if nobody has. It tries the
+  three publishing jobs, and `bench.moq.dev` must then say that no results are
+  published yet.
 - Run the full `(9 adapters × dual 1:1 scenarios × 3 seeds)` matrix, 516
-  captures, through the workflow. Publish only a complete run. This first
-  publication locks epoch 1.
-- Expect contention voids: the runner stops at the first voided capture and
-  cannot resume. If whole runs keep voiding, fix that in the runner or the host
-  before launch, never by loosening the check.
-- Watch the first upload, since conditional writes and the bucket lock have only
-  met a stub. If R2 answers with an unexpected code, keep the bundle, land a fix
-  for `publish/store.py`, and upload the same bundle from the new `main`.
+  captures, by dispatching `.github/workflows/bench.yml` with `run`. It
+  publishes only a complete run. This first publication locks epoch 1.
+- If a capture is voided for contention, the run ends and can't resume. Fix the
+  host, never the check, and start again.
+- Watch the first upload, since the publisher has only met a stub of R2. If R2
+  answers with an unexpected code, land a fix for `publish/store.py`, since
+  re-running the job would use the old commit. The machine that measured still
+  has the run, but must never get a token. Copy the run to a trusted machine and
+  upload it there, as [publish/README.md](/publish/README.md) shows under By
+  hand, with a short-lived R2 token. Then dispatch `deploy`.
 - Verify the run on `bench.moq.dev` with working side-by-side video playback,
-  then turn on the monthly cron.
+  then turn on the monthly cron, which `bench.yml` marks, and allow `schedule`
+  in `site/test/workflow.test.ts`.
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev` from
   `moq.dev` and ask the maintainer to try and promote it.
 
 ## Waiting
 
-- Maintainer (action): create the bucket, Worker and both tokens that
-  [publish/README.md](/publish/README.md) lists under One-time setup. Verify by
-  running `python3 -m publish pull .tmp/live` with the R2 token: before the first
-  run it must reach "nothing is published yet".
+- Maintainer (action): approve the runner that measures. It doesn't exist yet:
+  its host is `nixos` if the check in
+  [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) finds it quiet
+  enough, and a cloud VM created for each run if not. Verify that the runner is
+  online, admits only `bench.yml` on `main`, and has the label that `measure`
+  names in `bench.yml`.
 
 ## Scheduled
 
@@ -47,7 +59,6 @@ Steps:
 
 ## Required
 
-- [Add the bench.moq.dev run workflow](/quest/m1/site.md) - the workflow that measures, publishes and deploys
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
 
 ## Closes

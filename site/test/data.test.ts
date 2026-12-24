@@ -54,3 +54,17 @@ test("a public build shows a complete published run without a warning", async ()
 	expect(home).not.toContain("noindex");
 	expect(home).not.toContain('class="warning');
 }, 30_000);
+
+test("before the first run, a public build only says that there is none", async () => {
+	const { code, text, pages, home } = await build({ BENCH_DATA: folder(), BENCH_PUBLIC: "1" });
+	expect([code, code ? text : ""]).toEqual([0, ""]);
+	expect(pages).toEqual(["404.html", "index.html"]);
+	expect(home).toContain("No results are published yet");
+	expect(home).toContain("noindex");
+	expect([...home.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, href]) => href).sort()).toEqual([
+		"#main",
+		"/",
+		"https://github.com/moq-dev/bench",
+		"https://github.com/moq-dev/bench",
+	]);
+}, 30_000);

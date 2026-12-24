@@ -8,17 +8,15 @@ import { day } from "@/lib/views";
 interface Props {
 	title: string;
 	description: string;
-	/** The newest run, which sets the tabs, the stamp and the warnings. */
-	run: Run;
+	/** The newest run, which sets the tabs, the stamp and the warnings. Before the first run there is none. */
+	run?: Run;
 	/** The open tab. */
 	tab?: string;
 }
 
 const { title, description, run, tab } = Astro.props;
-const [first, ...rest] = Object.entries(run.suites);
-const tabs = [
-	{ id: first[0], href: "/", label: first[1].label },
-	...rest.map(([id, suite]) => ({ id, href: `/${id}/`, label: suite.label })),
+const tabs = run && [
+	...Object.entries(run.suites).map(([id, suite], i) => ({ id, href: i ? `/${id}/` : "/", label: suite.label })),
 	{ id: "trends", href: "/trends/", label: "Trends" },
 	{ id: "data", href: "/data/", label: "Method & data" },
 ];
@@ -37,12 +35,12 @@ const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>{title}</title>
 		<meta name="description" content={description} />
-		{run.kind !== "published" && <meta name="robots" content="noindex, nofollow" />}
+		{run?.kind !== "published" && <meta name="robots" content="noindex, nofollow" />}
 		<meta property="og:title" content={title} />
 		<meta property="og:description" content={description} />
 		<link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-		<link rel="alternate" type="application/json" href="/latest.json" title="Latest run" />
+		{run && <link rel="alternate" type="application/json" href="/latest.json" title="Latest run" />}
 		<meta name="color-scheme" content="light dark" />
 		<meta name="theme-color" content="#eef2eb" media="(prefers-color-scheme: light)" />
 		<meta name="theme-color" content="#0f1512" media="(prefers-color-scheme: dark)" />
@@ -50,23 +48,27 @@ const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root
 	</head>
 	<body>
 		<a class="skip" href="#main">Skip to content</a>
-		{warnings[run.kind] && <p class={`warning ${run.kind}`}><strong>{warnings[run.kind]}</strong></p>}
+		{run && warnings[run.kind] && <p class={`warning ${run.kind}`}><strong>{warnings[run.kind]}</strong></p>}
 		<header class="masthead">
 			<a class="mark" href="/">bench<span>.moq.dev</span></a>
-			<nav aria-label="Main">
-				{tabs.map((item) => <a href={item.href} aria-current={item.id === tab ? "page" : undefined}>{item.label}</a>)}
-			</nav>
+			{tabs && (
+				<nav aria-label="Main">
+					{tabs.map((item) => <a href={item.href} aria-current={item.id === tab ? "page" : undefined}>{item.label}</a>)}
+				</nav>
+			)}
 		</header>
 		<main id="main"><slot /></main>
 		<footer>
-			<p>
-				Run of {day(run)}, epoch {run.epoch}, schema {run.schema_version}, commit{" "}
-				<a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit.slice(0, 7)}</code></a>.{" "}
-				<a href={`${run.base}run.json`}>JSON</a>
-			</p>
+			{run && (
+				<p>
+					Run of {day(run)}, epoch {run.epoch}, schema {run.schema_version}, commit{" "}
+					<a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit.slice(0, 7)}</code></a>.{" "}
+					<a href={`${run.base}run.json`}>JSON</a>
+				</p>
+			)}
 			<p>
 				Built by the MoQ project, which also competes here. The{" "}
-				<a href="https://github.com/moq-dev/bench">code, rules and raw evidence</a> are open.
+				<a href="https://github.com/moq-dev/bench">{run ? "code, rules and raw evidence" : "code and rules"}</a> are open.
 			</p>
 		</footer>
 	</body>
