@@ -22,7 +22,7 @@ SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # What headless Chromium reports for two frames.
-BROWSER = dict(refresh_ms=16.6, scanout_ms=16.6, display_feedback_ms=-0.2, audio_output_ms=30, decoded_frames=2)
+BROWSER = dict(refresh_ms=16.6, playing_refresh_ms=16.7, scanout_ms=16.6, display_feedback_ms=-0.2, audio_output_ms=30, decoded_frames=2)
 PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
 
 
@@ -284,8 +284,8 @@ class Runner(unittest.TestCase):
     def test_browser_on_another_device(self):
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": 16.4, "scanout_ms": 0})
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": -3})
-        self.present(SENDER, observed={**BROWSER, "display_feedback_ms": None, "scanout_ms": 0, "decoded_frames": 0}, video=())
-        for bad in (dict(refresh_ms=8.3), dict(refresh_ms=None), dict(audio_output_ms=10), dict(audio_output_ms=32),
+        self.present(SENDER, observed={**BROWSER, "playing_refresh_ms": None, "display_feedback_ms": None, "scanout_ms": 0, "decoded_frames": 0}, video=())
+        for bad in (dict(refresh_ms=8.3), dict(playing_refresh_ms=33.3), dict(playing_refresh_ms=None), dict(refresh_ms=None), dict(audio_output_ms=10), dict(audio_output_ms=32),
                     dict(decoded_frames=3), dict(scanout_ms=0), dict(display_feedback_ms=16.4), dict(scanout_ms=16),
                     dict(display_feedback_ms=None, scanout_ms=0)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

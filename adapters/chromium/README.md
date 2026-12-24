@@ -47,8 +47,10 @@ processor delivers them earlier.
 - **Scanout.** Chromium picks each frame for the refresh after its compositor
   frame. A real display reports that delay in `expectedDisplayTime`. Headless
   output reports none (`display_feedback_ms` near zero), so capture adds one
-  refresh interval as `scanout_ms`. It measures `refresh_ms` before playing,
-  because Chromium slows its compositor to the video's frame rate.
+  refresh interval as `scanout_ms`. It measures `refresh_ms` before playing and
+  `playing_refresh_ms` once a second during it, because an experiment can halve
+  the display's rate while a lone video plays. The runner refuses either one off
+  60 Hz.
 - **Audio** follows the 48 kHz sample clock, [placed](audio.mjs) by when the
   processor typically delivers a block. One block cannot place it, because a
   device that just opened pulls its first ones at once and any read can be late.
@@ -58,6 +60,12 @@ processor delivers them earlier.
   `AudioContext.outputLatency` on the default device (`audio_output_ms`).
   WebRTC's lip sync already plays audio early by the same delay. Chromium rounds
   it to 8 ms without microphone permission and 1 ms with it.
+
+Launch Chromium with the shared [`SWITCHES`](browser.py). They turn off the
+[field trial testing config](https://chromium.googlesource.com/chromium/src/+/main/testing/variations/README.md),
+hundreds of experiments that developer builds enable and Chrome does not. Its
+documentation tells other builds to do so. The sender streams its clip uncached,
+because writing it to Chromium's disk cache delayed live media.
 
 The runner requires these delays to match its
 [reference device](../../runner/README.md#presentation), a 60 Hz display and a 30 ms

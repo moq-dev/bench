@@ -100,7 +100,7 @@ def main():
         manifest.update(decoder="fixture", video_codec="h264", audio_codec="opus")
         if "chromium" in manifest["versions"]:
             manifest["receiver"] = {"presentation": {
-                "refresh_ms": 16.6, "scanout_ms": 16.6, "display_feedback_ms": -0.2, "audio_output_ms": 30,
+                "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "scanout_ms": 16.6, "display_feedback_ms": -0.2, "audio_output_ms": 30,
                 "decoded_frames": len(shown)}}
     args.manifest_out.write_text(json.dumps(manifest))
 
