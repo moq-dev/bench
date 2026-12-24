@@ -911,7 +911,7 @@ dependencies = [
 [[package]]
 name = "hang"
 version = "0.22.3"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "bytes",
  "derive_more",
@@ -924,6 +924,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "thiserror 2.0.24",
+ "tracing",
 ]
 
 [[package]]
@@ -1469,7 +1470,7 @@ dependencies = [
 [[package]]
 name = "kio"
 version = "0.7.2"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "crossbeam-epoch",
  "kio-macros",
@@ -1484,7 +1485,7 @@ dependencies = [
 [[package]]
 name = "kio-macros"
 version = "0.7.0"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1494,7 +1495,7 @@ dependencies = [
 [[package]]
 name = "kixel-net"
 version = "0.1.0"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "arrayvec",
  "bytes",
@@ -1514,12 +1515,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kodecs-h264"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16c6e9e94c620692dd7700d819501bd7a7b0b180d797a1adacfd44f10d707bf6"
+dependencies = [
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "kodecs-h265"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4488e91672d9cd2e38f7d743fe4904e36ff7adbdc0f351a06afd0ebddc329f96"
 dependencies = [
- "kodecs-h264",
+ "kodecs-h264 0.5.3",
  "thiserror 2.0.24",
 ]
 
@@ -1535,7 +1545,7 @@ dependencies = [
 [[package]]
 name = "kongest"
 version = "0.1.2"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "kio",
  "rand",
@@ -1565,7 +1575,7 @@ dependencies = [
 [[package]]
 name = "kuic"
 version = "0.1.3"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "bytes",
  "fastbloom",
@@ -1588,7 +1598,7 @@ dependencies = [
 [[package]]
 name = "kuic-sock"
 version = "0.1.1"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "arc-swap",
  "cfg_aliases",
@@ -1768,7 +1778,7 @@ dependencies = [
 [[package]]
 name = "moq-audio"
 version = "0.22.4"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "bytes",
  "hang",
@@ -1795,7 +1805,7 @@ dependencies = [
 [[package]]
 name = "moq-crypto"
 version = "0.22.0"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "hex",
  "jni",
@@ -1821,7 +1831,7 @@ dependencies = [
 [[package]]
 name = "moq-json"
 version = "0.22.3"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "bytes",
  "kio",
@@ -1836,7 +1846,7 @@ dependencies = [
 [[package]]
 name = "moq-msf"
 version = "0.22.0"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "serde",
  "serde_json",
@@ -1846,7 +1856,7 @@ dependencies = [
 [[package]]
 name = "moq-mux"
 version = "0.22.4"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "base64",
  "bitstream-io",
@@ -1856,7 +1866,7 @@ dependencies = [
  "hang",
  "isolang",
  "kio",
- "kodecs-h264",
+ "kodecs-h264 0.6.1",
  "kodecs-h265",
  "memchr",
  "moq-json",
@@ -1880,7 +1890,7 @@ dependencies = [
 [[package]]
 name = "moq-net"
 version = "0.22.3"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "arrayvec",
  "bytes",
@@ -1902,7 +1912,7 @@ dependencies = [
 [[package]]
 name = "moq-tokio"
 version = "0.22.3"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "bytes",
  "dns-lookup",
@@ -1944,7 +1954,7 @@ dependencies = [
 [[package]]
 name = "moq-video"
 version = "0.22.4"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "anyhow",
  "block2",
@@ -1955,7 +1965,7 @@ dependencies = [
  "hang",
  "jpeg-encoder",
  "kio",
- "kodecs-h264",
+ "kodecs-h264 0.6.1",
  "kodecs-h265",
  "libc",
  "linux-raw-sys",
@@ -1982,7 +1992,7 @@ dependencies = [
 [[package]]
 name = "moq-watch"
 version = "0.0.1"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "anyhow",
  "futures",
@@ -2675,7 +2685,7 @@ dependencies = [
 [[package]]
 name = "qmux"
 version = "0.8.3"
-source = "git+https://github.com/moq-dev/moq?rev=45b8a1c7aae72e09cf28e291cfe85616cc836a26#45b8a1c7aae72e09cf28e291cfe85616cc836a26"
+source = "git+https://github.com/moq-dev/moq?rev=93f53a4d3f1209f1238aeb2cc715028592ba9a55#93f53a4d3f1209f1238aeb2cc715028592ba9a55"
 dependencies = [
  "bytes",
  "futures",

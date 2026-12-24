@@ -31,11 +31,11 @@
         "swole": "swole"
       },
       "locked": {
-        "lastModified": 1798044069,
-        "narHash": "sha256-wI9PkPP3YIJCc7BRZ1Gy9qfF8I8A9nfowWeuDVmP0O8=",
+        "lastModified": 1798069739,
+        "narHash": "sha256-k6G+gf0geoEJpM3i8daM/DhQmacJwYyi+4wF/fJC0Gg=",
         "owner": "moq-dev",
         "repo": "moq",
-        "rev": "45b8a1c7aae72e09cf28e291cfe85616cc836a26",
+        "rev": "93f53a4d3f1209f1238aeb2cc715028592ba9a55",
         "type": "github"
       },
       "original": {
