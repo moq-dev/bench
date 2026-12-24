@@ -14,8 +14,9 @@ stays on one rendition (Clean and `low-bw`).
 - The upstream fix scales every picture onto one 1280x720 canvas and logs the
   size each was decoded at. `decoded()` in `adapters/moq-native/adapter.py`
   already reads both, so a scaled picture never counts as native 720p.
-- That fix is merged ([moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525)), and its
-  final head passed relay `cellular-step` captures in both directions here.
+- That fix is merged ([moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525)). Built
+  from its merge commit, ungraded relay `cellular-step` captures pass here in both
+  directions.
 - Once the wait below clears, bump the `moq` input in `flake.nix`, and the
   matching `rev`s in `adapters/voice-moq-native/Cargo.toml`.
 - Then delete the branch in `decoded()` for a player that logs no size, with its
