@@ -3,7 +3,7 @@
 # so the other tests exclude them and an edit there keeps their passes.
 
 [repo]
-shell = ["adapters/webrtc-livekit-sfu/server.nix", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/voice-moq-js/caller.mjs"]
+shell = ["adapters/webrtc-livekit-sfu/server.nix", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/voice-moq-js/caller.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js"]
 
 [tests.quest-check]
 tier = "pr"
@@ -28,6 +28,11 @@ run = "python3 -m unittest -v runner.test_simulcast"
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v grader.test_voice"
+
+[tests.moq-js-relay]
+tier = "pr"
+exclude = ["quest/", "site/", "publish/", ".github/"]
+run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.livekit-stats]
 tier = "pr"

@@ -3,8 +3,10 @@ const median = (values) => values.toSorted((a, b) => a - b)[(values.length - 1) 
 // Turn processor blocks into contiguous PCM and the time each buffer played.
 //
 // No single block is trusted. Opening a device pulls several at once to fill
-// it, and any read or device callback can run late.
-export function recording(blocks, origin) {
+// it, and any read or device callback can run late. Samples count at the
+// track's own rate.
+export function recording(blocks, origin, rate = 48000) {
+	const perMs = rate / 1000;
 	const pcm = new Int16Array(blocks.reduce((n, b) => n + b.pcm.length, 0));
 	// Chromium stamps blocks queued before the stream reached its worker on
 	// another clock, so a backward timestamp starts a new timeline. The promptest
@@ -25,18 +27,18 @@ export function recording(blocks, origin) {
 		if (blocks[i + 1]?.timestamp < block.timestamp) offsets.pop();
 		sample -= block.pcm.length;
 		pcm.set(block.pcm, sample);
-		bound = Math.min(bound, offsets.at(-1) + block.timestamp / 1000 - sample / 48);
+		bound = Math.min(bound, offsets.at(-1) + block.timestamp / 1000 - sample / perMs);
 		zeros[i] = bound;
 	}
 	// These bounds never fall. Round their rise since the run began to whole
 	// blocks, so jitter doesn't look like a lost one.
 	const runs = [];
 	for (const [i, { time, pcm }] of blocks.entries()) {
-		if (!i || Math.round(((zeros[i] - runs.at(-1).zeros[0]) * 48) / pcm.length) > 0)
+		if (!i || Math.round(((zeros[i] - runs.at(-1).zeros[0]) * perMs) / pcm.length) > 0)
 			runs.push({ sample, zeros: [], reads: [] });
 		const run = runs.at(-1);
 		run.zeros.push(zeros[i]);
-		run.reads.push(time - sample / 48);
+		run.reads.push(time - sample / perMs);
 		run.end = sample += pcm.length;
 	}
 	// Late blocks can lead into a loss, so a run's middle block places it. The
@@ -50,10 +52,10 @@ export function recording(blocks, origin) {
 	for (const run of runs) {
 		const played = run.start + typical;
 		// Allow for float error on a block that plays exactly at the origin.
-		const first = Math.max(run.sample, Math.ceil((origin - played) * 48 - 1e-6));
+		const first = Math.max(run.sample, Math.ceil((origin - played) * perMs - 1e-6));
 		if (first >= run.end) continue;
 		cut ??= first;
-		audio.push({ sample: first - cut, capture_ms: played + first / 48 });
+		audio.push({ sample: first - cut, capture_ms: played + first / perMs });
 	}
 	return { audio, pcm: pcm.slice(cut ?? pcm.length) };
 }

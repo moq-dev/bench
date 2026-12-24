@@ -87,6 +87,7 @@ async function receive() {
 	const sound = streams.audio.promise.then((stream) => stream.getReader());
 	const decoded = [];
 	const blocks = [];
+	let rate;
 	// Keep observing delivery while a loopback POST stalls. Bound copied
 	// frames by the same two seconds as the processor and drain on stop.
 	const pictures = new ReadableStream({
@@ -119,7 +120,7 @@ async function receive() {
 			const { value: frame, done } = await reader.read();
 			if (done) return;
 			try {
-				if (frame.sampleRate !== 48000 || frame.numberOfChannels !== 1)
+				if (frame.sampleRate !== rate || frame.numberOfChannels !== 1)
 					throw Error('unexpected audio ' + frame.sampleRate + '/' + frame.numberOfChannels);
 				const pcm = new Int16Array(frame.numberOfFrames);
 				frame.copyTo(pcm, { planeIndex: 0, format: 's16' });
@@ -129,12 +130,15 @@ async function receive() {
 			}
 		}
 	}
-	const stop = command('stop', ({ kind, stream }) => streams[kind].resolve(stream)).then(async (origin) => {
+	const stop = command('stop', ({ kind, stream, sampleRate }) => {
+		if (kind === 'audio') rate = sampleRate;
+		streams[kind].resolve(stream);
+	}).then(async (origin) => {
 		await Promise.all([picture, sound].map(async (reader) => (await reader).cancel()));
 		return origin;
 	});
 	const [, , origin] = await Promise.all([pictures, samples(), stop]);
-	const { audio: log, pcm } = recording(blocks, origin);
+	const { audio: log, pcm } = recording(blocks, origin, rate);
 	await transfer('pcm', pcm);
 	return { video: decoded, audio: log };
 }
