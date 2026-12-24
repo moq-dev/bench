@@ -61,7 +61,7 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
         if cell.scenario == "clean":
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
-        values[BITRATE] = 8 * verdict["impaired_bytes"] / (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])
+        values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError(f"{cell.path}/{seed}: {error}") from error
     return hashes, dict(

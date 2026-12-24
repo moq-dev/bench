@@ -211,13 +211,26 @@ process to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
-and applied step times. The runner requires:
+and applied step times.
+
+`scored` holds the same `tc` counters read twice more, as the warmup ends and
+as the clip ends. What entered the link in between is the growth of the
+outermost queue's `bytes` plus `backlog`, in `verdict.scored_bytes`. So what
+waits in the link's queue as the warmup ends is not charged to the score, what
+waits there as the clip ends is, and how long a stack takes to exit changes
+nothing. What a stack holds back in its own buffers counts once it sends it, at
+both ends alike. Dividing by `scored_ms`, the time between the two readings,
+keeps a few ms of lateness out of the rate. A reading takes the `tc` that is
+already open, under 1 ms and no new process, and changes nothing on the link.
+
+The runner requires:
 
 - traffic both ways, with at least half the encoded bytes sent in the media
   direction. Reverse traffic cannot make up the difference.
 - the cell's profile name, and its seed as the kernel reports it.
 - every step in order, less than one second late, with media flowing before
   and after it.
+- both `scored` readings, less than one second late too, with media in between.
 - media endpoints on `10.231.0.1` and `10.231.0.2`, and one `origin_ms`
   across both roles.
 
