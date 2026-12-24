@@ -231,8 +231,9 @@ async function run() {
 		await sleep(spoken + clip_ms + TAIL_MS - now());
 		if (!aec) await post('turn');
 		origin = (await wait('reply')).origin_ms - clock.offset;
-		// In `aec` the turns overlap. Whichever ends last must still reach both captures.
-		await sleep(Math.max(origin + peer_clip_ms, spoken + clip_ms) + budget_ms + TAIL_MS - now());
+		const ended = Math.max(origin + peer_clip_ms + budget_ms, spoken + clip_ms);
+		// In `aec` the last speech or echo still has to cross the uplink.
+		await sleep(ended + (aec ? budget_ms : 0) + TAIL_MS - now());
 	} else {
 		if (rebind) follow().catch(fail);
 		await post('listening');

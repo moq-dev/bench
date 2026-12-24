@@ -186,7 +186,9 @@ class Live(unittest.TestCase):
         self.assertAlmostEqual(origins[1] - onset, AEC["far_lead_ms"], delta=11)
         microphone, _ = _clock(work / "timestamps.json", len(read_wav(work / "audio.wav")))
         render_end = onset + self.SECONDS["downlink_asset_id"] * 1000 - origins[1]
-        self.assertGreater(microphone[-1], max(render_end, self.SECONDS["uplink_asset_id"] * 1000))
+        spoken = max(render_end, self.SECONDS["uplink_asset_id"] * 1000)
+        # Both turns, their transit and the room's reverberation fit with margin.
+        self.assertGreater(microphone[-1] - latency_budget(scenario_policy("aec")), spoken + 500)
 
 
 if __name__ == "__main__":
