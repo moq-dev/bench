@@ -26,6 +26,11 @@ The server runs LiveKit's documented `room.sync_streams` option. By default it
 sends audio and video in separate `msid` streams, and Chromium then never runs
 WebRTC's lip sync. The option sets no playout delay.
 
+Audio uses the SDK's defaults for a mono track, Opus with RED redundancy and DTX.
+Chromium's stats name only the Opus inside RED, so `audio` in `adapter.json`
+reports the codecs the SFU answered, in order, and how many packets the receiver
+discarded as redundant.
+
 The receiver negotiates mono Opus by removing the SDK's stereo request on
 renegotiation. It captures for six seconds after the clip ends, since epoch 1's
 deepest queue has delayed presentations by 5.2 seconds.

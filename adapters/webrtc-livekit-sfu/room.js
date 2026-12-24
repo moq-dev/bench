@@ -58,7 +58,7 @@ async function send({ source }, room, connect, offset, connections) {
       videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360]
     }),
     room.localParticipant.publishTrack(input.stream.getAudioTracks()[0], {
-      source: Track.Source.Microphone, dtx: false, red: false
+      source: Track.Source.Microphone
     })
   ])
   // LiveKit announces video to subscribers only after receiving publisher RTP,

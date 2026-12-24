@@ -8,6 +8,7 @@ const video = (direction, rids, extra = '') => [
   ...RIDS.map(rid => `a=rid:${rid} ${direction}`), `a=simulcast:${direction} ${rids}`, extra, ''
 ].join('\r\n')
 // The SDK keeps idle sections for tracks it might receive.
+const audio = 'm=audio 9 UDP/TLS/RTP/SAVPF 63 111\r\na=mid:5\r\na=rtpmap:63 red/48000/2\r\na=rtpmap:111 opus/48000/2\r\n'
 const idle = 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:3\r\na=rtpmap:96 VP8/90000\r\n'
 
 function fixture(sending, mode = sending ? 'sender' : 'receiver') {
@@ -16,12 +17,12 @@ function fixture(sending, mode = sending ? 'sender' : 'receiver') {
     ['pair', { state: 'succeeded', localCandidateId: 'local', remoteCandidateId: 'remote' }],
     ['local', { address: '10.231.0.1', port: 2000, protocol: 'udp' }],
     ['remote', { address: '10.231.0.2', port: 7882, protocol: 'udp' }],
-    ['audio', { mimeType: 'audio/opus' }], ['video', { mimeType: 'video/H264' }]
+    ['audio', { mimeType: 'audio/opus', sdpFmtpLine: 'usedtx=1' }], ['video', { mimeType: 'video/H264' }]
   ])
   for (const id of sending ? ['f', 'q', 'h', 'mic'] : ['camera', 'mic']) {
     const kind = id === 'mic' ? 'audio' : 'video'
     report.set(id, {
-      id, type: sending ? 'outbound-rtp' : 'inbound-rtp', kind, rid: RIDS.includes(id) ? id : undefined,
+      id, mid: id === 'mic' ? '5' : '8', packetsReceived: 9, packetsDiscarded: 8, type: sending ? 'outbound-rtp' : 'inbound-rtp', kind, rid: RIDS.includes(id) ? id : undefined,
       active: true, codecId: kind, transportId: 'transport', framesSent: 5, bytesSent: 100, bytesReceived: 30,
       encoderImplementation: 'enc', decoderImplementation: 'dec', remoteId: 'sr-' + id, frameHeight: 180,
       qualityLimitationReason: 'none', qualityLimitationDurations: { none: 1 }
@@ -33,7 +34,7 @@ function fixture(sending, mode = sending ? 'sender' : 'receiver') {
   const connection = {
     getTransceivers: () => [{ mid: '3', sender: { track: null } }, { mid: '8', sender }],
     currentLocalDescription: { sdp: idle + video('send', 'q;h;f') },
-    currentRemoteDescription: { sdp: idle + video('recv', 'q;h;f') }
+    currentRemoteDescription: { sdp: idle + audio + video('recv', 'q;h;f') }
   }
   const ended = new Map([...report].map(([id, stats]) => [id, { ...stats }]))
   return { report, connection, read: () => observe(mode, sending, connection, report, ended) }
@@ -57,15 +58,23 @@ test('report the selected path and every negotiated RID', () => {
   assert.deepEqual(simulcast.layers.map(l => [l.rid, l.codec]), [['f', 'video/h264'], ['q', 'video/h264'], ['h', 'video/h264']])
 })
 
+test('show RED, which stats name only as the Opus inside', () => {
+  const negotiated = { sdp_codecs: ['red', 'opus'], opus_fmtp: 'usedtx=1' }
+  const { audio_codec, audio } = fixture(true).read()
+  assert.equal(audio_codec, 'opus')
+  assert.deepEqual(audio, { sent: negotiated })
+  assert.deepEqual(fixture(false).read().audio, { received: { ...negotiated, packets_received: 9, packets_discarded: 8 } })
+})
+
 test('expose RIDs and codecs that the SFU did not accept', () => {
   const refused = fixture(true)
-  refused.connection.currentRemoteDescription.sdp = idle + video('recv', 'q;~h;f', 'a=rtpmap:104 VP8/90000').replace('102 103', '102 103 104')
+  refused.connection.currentRemoteDescription.sdp = idle + audio + video('recv', 'q;~h;f', 'a=rtpmap:104 VP8/90000').replace('102 103', '102 103 104')
   const { simulcast } = refused.read()
   assert.deepEqual(simulcast.sdp_rids, ['q', 'f'])
   assert.deepEqual(simulcast.sdp_video_codecs, ['h264', 'vp8'])
 
   const single = fixture(true)
-  single.connection.currentRemoteDescription.sdp = idle + video('recv', 'q;h;f').replace(/a=simulcast.*\r\n/, '')
+  single.connection.currentRemoteDescription.sdp = idle + audio + video('recv', 'q;h;f').replace(/a=simulcast.*\r\n/, '')
   assert.deepEqual(single.read().simulcast.sdp_rids, [])
 })
 

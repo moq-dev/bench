@@ -19,7 +19,14 @@ globalThis.observe = function observe(mode, sending, connection, report, ended) 
     adapter: 'webrtc-livekit-sfu', mode, topology: 'sfu', transport: 'webrtc-' + protocol,
     video_codec: codec('video'), audio_codec: codec('audio'), ice_pair
   }
+  // Stats name the codec inside RED, so report what the SFU answered, preferred first.
+  const [microphone] = media('audio')
+  const section = mediaSection(connection.currentRemoteDescription.sdp, microphone.mid)
+  const audio = { sdp_codecs: payloads(section), opus_fmtp: report.get(microphone.codecId).sdpFmtpLine }
   if (!sending) {
+    // Chromium discards each redundant copy it did not need.
+    const { packetsReceived: packets_received, packetsDiscarded: packets_discarded } = microphone
+    manifest.audio = { received: { ...audio, packets_received, packets_discarded } }
     manifest.decoder = media('video')[0].decoderImplementation
     manifest.audio_energy = { received: media('audio')[0].totalAudioEnergy }
     if (mode === 'receiver') {
@@ -31,6 +38,7 @@ globalThis.observe = function observe(mode, sending, connection, report, ended) 
     return manifest
   }
 
+  manifest.audio = { sent: audio }
   const layers = media('video')
   // Dormant layers may not name an encoder. The runner checks that the rest agree.
   manifest.encoder = layers.map(s => s.encoderImplementation).find(Boolean)
@@ -68,11 +76,18 @@ function pair(report, streams) {
   return { local: address(local), remote: address(remote), protocol: local.protocol }
 }
 
+// Pick one track's section. The SDK also negotiates idle ones for tracks it might receive.
+const mediaSection = (sdp, mid) => sdp.split(/^(?=m=)/m).find(section => section.split('\r\n').includes('a=mid:' + mid))
+
+// Name a section's codecs in order of preference.
+function payloads(section) {
+  const names = new Map([...section.matchAll(/^a=rtpmap:(\d+) ([^/]+)/gm)].map(m => [m[1], m[2].toLowerCase()]))
+  return [...new Set(section.match(/^m=\S+ \S+ \S+ (.*)/)[1].trim().split(' ').map(payload => names.get(payload)))]
+}
+
 // Read the simulcast RIDs and codecs that the publisher offered and the SFU accepted.
 function negotiated(mid, local, remote) {
-  // The SDK also negotiates idle sections for tracks it might receive.
-  const [offer, answer] = [local, remote].map(sdp =>
-    sdp.split(/^(?=m=)/m).find(section => section.split('\r\n').includes('a=mid:' + mid)))
+  const [offer, answer] = [local, remote].map(sdp => mediaSection(sdp, mid))
   function rids(section, direction) {
     const line = section.match(new RegExp(`^a=simulcast:.*?\\b${direction} (\\S+)`, 'm'))?.[1] ?? ''
     const declared = new Set([...section.matchAll(new RegExp(`^a=rid:(\\S+) ${direction}\\b`, 'gm'))].map(m => m[1]))
@@ -80,10 +95,8 @@ function negotiated(mid, local, remote) {
     return line.split(/[;,]/).filter(rid => !rid.startsWith('~') && declared.has(rid))
   }
   const accepted = new Set(rids(answer, 'recv'))
-  const names = new Map([...answer.matchAll(/^a=rtpmap:(\d+) ([^/]+)/gm)].map(m => [m[1], m[2].toLowerCase()]))
-  const codecs = answer.match(/^m=video \S+ \S+ (.*)/)[1].trim().split(' ').map(payload => names.get(payload))
   return {
     sdp_rids: rids(offer, 'send').filter(rid => accepted.has(rid)),
-    sdp_video_codecs: [...new Set(codecs)].filter(name => !/^(rtx|red|ulpfec|flexfec.*)$/.test(name))
+    sdp_video_codecs: payloads(answer).filter(name => !/^(rtx|red|ulpfec|flexfec.*)$/.test(name))
   }
 }

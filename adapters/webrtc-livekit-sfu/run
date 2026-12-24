@@ -39,7 +39,7 @@ def serve(ip, config):
     config.write_text(json.dumps(dict(
         port=SIGNAL, bind_addresses=[LOOPBACK], keys=dict(bench=key),
         # By default the SFU puts each track in its own stream, which turns off WebRTC's lip sync.
-        room=dict(sync_streams=True, enabled_codecs=[dict(mime=mime) for mime in ("audio/opus", "video/h264", "video/rtx")]),
+        room=dict(sync_streams=True, enabled_codecs=[dict(mime=mime) for mime in ("audio/opus", "audio/red", "video/h264", "video/rtx")]),
         # An explicit node_ip would advertise the loopback socket as the veth address too.
         rtc=dict(udp_port=MEDIA, tcp_port=0, use_external_ip=False, use_ice_lite=True,
                  enable_loopback_candidate=True, ips=dict(includes=[f"{LOOPBACK}/32", f"{ip}/32"])))))
