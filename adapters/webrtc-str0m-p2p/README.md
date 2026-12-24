@@ -26,7 +26,8 @@ payload that was not resent, and never less than half, as in
 str0m sends padding and probes as RTX, so they count as resent.
 x264 runs one thread, since it otherwise cuts each frame into a slice per host core.
 str0m owns the packet queue, pacing and retransmissions. Both roles run
-video codecs on their own thread, so a slow frame cannot delay Opus packets.
+video codecs on their own thread, so a slow frame cannot delay Opus packets. Another
+thread writes the recorded pictures, so a slow disk cannot delay the next one.
 
 On a video gap the receiver requests a keyframe over RTCP unless the new
 frame already is one. The sender serves PLI or FIR with an IDR on the next

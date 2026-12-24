@@ -47,7 +47,8 @@ func expect(r io.Reader, want []byte) error {
 }
 
 type stream struct {
-	input, output  *os.File
+	input          *os.File
+	output         *recorder
 	track          *webrtc.TrackLocalStaticSample
 	codec          webrtc.RTPCodecParameters
 	count          int
@@ -77,17 +78,19 @@ func (s *stream) source(path string, codec webrtc.RTPCodecParameters) (err error
 	return expect(s.input, header)
 }
 
-func (s *stream) sink(path string, codec webrtc.RTPCodecParameters) (err error) {
+func (s *stream) sink(path string, codec webrtc.RTPCodecParameters) error {
 	s.codec = codec
-	if s.output, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644); err != nil {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
 		return err
 	}
+	s.output = newRecorder(file)
 	header := wavHeader(0)
 	if codec.MimeType == webrtc.MimeTypeH264 {
 		header = []byte(y4m)
 	}
-	_, err = s.output.Write(header)
-	return err
+	s.output.write(header)
+	return nil
 }
 
 func (s *stream) close() error {
@@ -96,7 +99,7 @@ func (s *stream) close() error {
 		err = s.input.Close()
 	}
 	if s.output != nil {
-		err = errors.Join(err, s.output.Close())
+		err = errors.Join(err, s.output.close())
 	}
 	return err
 }
