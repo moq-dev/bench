@@ -67,7 +67,7 @@ async function startServer() {
 		bind_addresses: [HOST],
 		keys: { bench: key },
 		logging: { json: true, level: 'debug' },
-		rtc: { udp_port: udp, tcp_port: 0, node_ip: config.bind_ip, use_external_ip: false, ips: { includes: [config.bind_ip + '/32'] } },
+		rtc: { udp_port: udp, tcp_port: 0, use_external_ip: false, ips: { includes: [config.bind_ip + '/32'] } },
 	};
 	const server = spawn('livekit-server', ['--config-body', JSON.stringify(settings)], { stdio: ['ignore', 'ignore', 'pipe'] });
 	const started = Promise.withResolvers();
