@@ -17,6 +17,31 @@ includes Clean and never writes an index. The runner holds an exclusive
 host lock through grading and publication. A failed seed stops the entire
 invocation. Start over with a fresh matrix.
 
+## Batches
+
+Both suites capture a few runs in a row, then stop capturing and grade them all
+at once, one grader each ([`batch.py`](batch.py)). Nothing is graded while a
+capture runs, so no capture shares a core, cache or memory bandwidth with a
+grader. The scores and the comparison video don't depend on the batch.
+
+- **Size.** One capture per physical core, read for each batch. Free disk and
+  memory lower it: each capture needs 7 GB of disk until its scores are done
+  (2.9 GB of raw A/V and 3.3 GB of frames for VMAF at most) and 2 GB of memory
+  (a Voice grader peaks at 1.6 GB). With 8 cores, keep 56 GB of disk free beyond
+  the 10 GB of stamped inputs and the results, and 16 GB of memory.
+- **Failures.** All Clean captures are graded and gated before the first impaired
+  one starts, and never share a batch with one. A failed capture still ends the run at
+  once. A failed grade ends it after the rest of its batch was captured. Either
+  way nothing is published.
+- **Between captures.** Every grader process is gone and every file is written back
+  before a capture starts, so it competes with nothing from the one before it.
+- **Interrupts.** The kernel kills every grader with the runner. A run stopped by
+  anything but Ctrl-C leaves its staging directory, named `tmp*`, beside the output.
+  The workflow removes it before the next run. After a manual run, remove it yourself.
+
+On 8 cores, grading takes about 1 hour of a full A/V run instead of 2.7, and
+15 minutes of a full Voice run instead of 1.4 hours.
+
 ## Adapter contract
 
 Install an executable at `adapters/<row>/run`. The runner starts it twice per
@@ -336,7 +361,7 @@ and VoIP Opus. Require at least 98% audio coverage and at most
 2% silence so a short surviving fragment cannot pass. Median signed lip
 offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
 allowing initial convergence while checking drift. Offline stamping and
-grading are outside the monitored window.
+grading are outside the monitored window, and never overlap it.
 
 ## Voice AI epoch-1 harness
 

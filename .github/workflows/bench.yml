@@ -79,13 +79,14 @@ jobs:
           nix develop --command cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml
       - name: Check that this host can shape traffic
         run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
-      # The runs stay here for a month, so a failed upload never costs one.
+      # The runs stay here for a month, so a failed upload never costs one. A run that was killed leaves up to
+      # about 70 GB in a tmp* directory, which nothing else uses, since only one run measures at a time.
       - name: Measure every cell
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: |
           mkdir -p "$HOME/bench-runs"
-          find "$HOME/bench-runs" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf {} +
+          find "$HOME/bench-runs" -mindepth 1 -maxdepth 1 \( -name 'tmp*' -o -mtime +30 \) -exec rm -rf {} +
           case $SUITE in
             av) module=runner ;;
             voice) module=runner.voice ;;

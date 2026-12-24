@@ -16,7 +16,7 @@ from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.rir import convolve_rir
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
-from runner.test_voice import blame_host, good_report, idle_sample
+from runner.test_voice import blame_host, good_report, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
@@ -104,9 +104,9 @@ class Live(unittest.TestCase):
                 run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
 
         # Unscored runs may share the host with each other and with real benchmarks.
-        for name, value in (("stamp_voice_from_cache", stamp), ("grade", grade), ("sample", idle_sample),
-                            ("exclusive", nullcontext), ("VOICE_SEEDS", (1,)), ("voice_matrix", lambda: [thread.cell])):
-            patcher = patch.object(run, name, value)
+        for patcher in (graded_by(grade), patch.multiple(
+                run, stamp_voice_from_cache=stamp, sample=idle_sample, exclusive=nullcontext, VOICE_SEEDS=(1,),
+                voice_matrix=lambda: [thread.cell])):
             patcher.start()
             cls.addClassCleanup(patcher.stop)
         # Every call plays in real time in its own Chromium. All 16 at once starve each other's audio.

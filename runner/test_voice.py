@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from . import host
+from . import batch, host
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
@@ -57,6 +57,11 @@ def fixture_grade(source, work, destination):
     (destination / "report.json").write_text(json.dumps(good_report()))
     for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")
+
+
+def graded_by(grade):
+    """Grade in this process instead."""
+    return patch.object(batch, "grade", lambda grader, captures: [grade(*capture) for capture in captures])
 
 
 # The longest wait of the call each thread is recording.
@@ -176,7 +181,7 @@ class VoiceRunner(Isolated):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
-    @patch.object(run, "grade", fixture_grade)
+    @graded_by(fixture_grade)
     def test_run_voice_media_paths(self):
         for name in ("ws-opus", "moq-native-direct", "moq-js-direct"):
             with self.subTest(name=name), blame_host():
@@ -264,7 +269,7 @@ class VoiceRunner(Isolated):
             graded.append(json.loads((work / "metadata.json").read_text()))
             fixture_grade(source, work, destination)
 
-        with patch.object(run, "grade", record):
+        with graded_by(record):
             run.run_voice(self.root / "locked", adapter="moq-js-direct", profile="aec")
             self.assertEqual(graded[-1]["far_lead_ms"], 1000)
             with patch.dict(run.AEC, far_lead_ms=900), self.assertRaisesRegex(ValueError, "AEC metadata"):
@@ -360,7 +365,7 @@ class VoiceRunner(Isolated):
             heard.append(reply["audio"][0]["capture_ms"] - reply["origin_ms"])
             fixture_grade(source, work, destination)
 
-        with patch.object(run, "grade", record):
+        with graded_by(record):
             for name, delay in (("ws-opus", 37), ("moq-native-direct", 37), ("moq-js-direct", 7)):
                 with self.subTest(name=name):
                     output = self.root / name
@@ -517,7 +522,7 @@ class VoiceRunner(Isolated):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
-    @patch.object(run, "grade", fixture_grade)
+    @graded_by(fixture_grade)
     @patch.object(run, "VOICE_SEEDS", (1,))
     def test_stalled_caller_audio_is_void(self):
         run.run_voice(self.root / "good", adapter="moq-js-direct", profile="clean")

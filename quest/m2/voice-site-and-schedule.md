@@ -24,7 +24,7 @@ Steps:
   setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
 - Run the full `voice-epoch-1` matrix (10 adapters × 29 scenarios, less 5 echo
   cells without a browser and 36 budget cells on the 4 rows with no budget to set, × 3 seeds:
-  747 captures, about 4.8 hours with grading) by dispatching
+  747 captures, about 4 hours with grading on 8 cores) by dispatching
   `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
   complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
