@@ -279,9 +279,18 @@ test('a page-fed frame takes the next refresh, whatever Chromium expects', () =>
 	assert.deepEqual(at(160, 160.1), { at: 160, feedback: 0 });
 	// The callback of a frame handed over just after a refresh can still name that refresh.
 	assert.deepEqual(at(160, 163), { at: 176, feedback: -16 });
+	// One handed over well after a refresh never snaps back to it.
+	assert.deepEqual(at(176, 160.25), { at: 176, feedback: 0 });
 	// A callback that coalesced two refreshes late.
 	assert.deepEqual(at(192, 150), { at: 160, feedback: 32 });
 	assert.deepEqual(composited(192, { rtpTimestamp: 1, presentationTime: 150, expectedDisplayTime: 151 }, 16), { at: 151, feedback: 1 });
+});
+
+test('a page-fed frame always scans out, and a late compositor stays visible', async () => {
+	// The runner refuses a refresh of feedback beside a refresh of scanout.
+	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, feedback: 20 });
+	assert.deepEqual([presentation.scanout_ms, presentation.display_feedback_ms], [16, 16]);
+	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20095) < 0.01);
 });
 
 test('audio named at another rate is accepted', async () => {

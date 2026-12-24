@@ -112,8 +112,8 @@ async function refreshInterval() {
 // refresh takes the frame, so use that, and report how far from it the callback saw it composited.
 export function composited(refresh, { rtpTimestamp, presentationTime, expectedDisplayTime }, refresh_ms) {
 	if (rtpTimestamp !== undefined) return { at: expectedDisplayTime, feedback: expectedDisplayTime - presentationTime };
-	// Allow for clock rounding on a frame handed over exactly at a refresh.
-	const late = Math.floor((refresh - presentationTime) / refresh_ms + 0.02) * refresh_ms;
+	// Both times are rounded to 0.1 ms, so one handed over at a refresh can read just after it.
+	const late = Math.floor((refresh - presentationTime + 0.15) / refresh_ms) * refresh_ms;
 	return { at: refresh - late, feedback: late };
 }
 
@@ -142,6 +142,7 @@ export async function capture() {
 	// Chromium can slow the whole display while only video plays, so keep timing it.
 	const refreshes = [];
 	let presented_frames = 0;
+	let pageFed = false;
 	screen.requestVideoFrameCallback(function observe(refresh, frame) {
 		if (feedback.length % 30 === 0)
 			requestAnimationFrame((first) => requestAnimationFrame((second) => refreshes.push(second - first)));
@@ -149,6 +150,7 @@ export async function capture() {
 		const id = Math.round(frameId(frame.rtpTimestamp, frame.mediaTime * 1e6));
 		if (!shown.has(id)) shown.set(id, performance.timeOrigin + at);
 		presented_frames = frame.presentedFrames;
+		pageFed = frame.rtpTimestamp === undefined;
 		feedback.push(reported);
 		screen.requestVideoFrameCallback(observe);
 	});
@@ -187,7 +189,7 @@ export async function capture() {
 			const { video, audio } = await output.finished;
 			// Without any video there is no display feedback to report.
 			const display_feedback_ms = median(feedback) ?? null;
-			const scanout_ms = feedback.length ? scanout(display_feedback_ms, refresh_ms) : 0;
+			const scanout_ms = !feedback.length ? 0 : pageFed ? refresh_ms : scanout(display_feedback_ms, refresh_ms);
 			const shift = (delay) => (entry) => ({ ...entry, capture_ms: entry.capture_ms + delay + offset });
 			return {
 				timestamps: {

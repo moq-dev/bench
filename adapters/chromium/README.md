@@ -60,7 +60,7 @@ processor delivers them earlier.
   scanout. In a screencast of Chromium's own output, that is when a canvas painted at
   the same moment appears. `display_feedback_ms` is then how much later than that
   refresh Chromium composited the frame.
-- **Audio** follows the 48 kHz sample clock, [placed](audio.mjs) by when the
+- **Audio** follows the track's sample clock, [placed](audio.mjs) by when the
   processor typically delivers a block. One block cannot place it, because a
   device that just opened pulls its first ones at once and any read can be late.
   A gap is a lasting step in processor timestamps against that clock. Those
