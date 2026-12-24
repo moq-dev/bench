@@ -28,7 +28,7 @@ LADDER = ("--rendition", "low=0.0625", "--rendition", "mid=0.25")
 # Outlasts the deepest profile queue. The player leaving ends it early.
 LINGER = "15s"
 LOG = ("info,moq_net::lite::publisher=debug,moq_net::lite::subscriber=debug,"
-       "moq::inbound=trace,moq_tokio::failover=debug,moq_tokio::quic::backend=debug")
+       "moq_tokio::failover=debug,moq_tokio::quic::backend=debug")
 
 
 def publish(path, value):

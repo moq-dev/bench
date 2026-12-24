@@ -17,6 +17,8 @@ sys.path[:0] = [str(HERE.parent / name) for name in ("moq-js-relay", "moq-native
 import adapter as native  # noqa: E402
 from browser import browse, leave_together, parse, received, sent  # noqa: E402
 
+# The only place a listening publisher tells which send estimate its encoders follow.
+native.LOG += ",moq::inbound=trace"
 PAGE = Path(os.environ["BENCH_MOQ_JS_RELAY"])
 # The bitrate of the page's own Opus encoder.
 AUDIO = ("--audio-bitrate", "64000")

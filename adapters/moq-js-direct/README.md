@@ -37,6 +37,12 @@ playback delay and 6 s playout tail are the same. These differ:
 | The peer's timestamps are `moq play`'s hand-off times | It has no page. The runner adds the same display and speaker delay to every native player |
 | The certificate port is fixed at 4443 | `moq` serves its certificate hash on the TCP port it was given, and logs only the QUIC one |
 
+## Known gap
+
+Clean `receiver` can fail the ±30 ms lip-sync gate. `@moq/watch` allows for the
+speaker's delay but not the screen's, so the sound leads the picture by about
+30 ms: https://github.com/moq-dev/moq/issues/13684. Fix it there, never here.
+
 ## Evidence
 
 Fields match the relay and native rows where they report the same thing.
