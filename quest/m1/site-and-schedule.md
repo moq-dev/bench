@@ -33,11 +33,11 @@ Steps:
 - If a capture is voided for contention, the run ends and can't resume. Fix the
   host, never the check, and start again.
 - Watch the first upload, since the publisher has only met a stub of R2. If R2
-  answers with an unexpected code, land a fix for
-  `publish/store.py`, since re-running the job would use the old commit. The run
-  is still on the machine that measured it, so upload it from there as
-  [publish/README.md](/publish/README.md) shows under By hand, with a
-  short-lived R2 token, and dispatch `deploy`.
+  answers with an unexpected code, land a fix for `publish/store.py`, since
+  re-running the job would use the old commit. The machine that measured still
+  has the run, but must never get a token. Copy the run to a trusted machine and
+  upload it there, as [publish/README.md](/publish/README.md) shows under By
+  hand, with a short-lived R2 token. Then dispatch `deploy`.
 - Verify the run on `bench.moq.dev` with working side-by-side video playback,
   then turn on the monthly cron, which `bench.yml` marks, and allow `schedule`
   in `site/test/workflow.test.ts`.

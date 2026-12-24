@@ -80,13 +80,20 @@ Cloudflare items go in the account that owns `moq.dev`.
 
 ## By hand
 
-`upload` and `pull` read the R2 token from `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, and `wrangler` reads
-`CLOUDFLARE_API_TOKEN`. The machine that measured keeps its runs in `~/bench-runs` for a month:
+The machine that measured keeps its runs in `~/bench-runs` for a month. Never put a token on it, since it ran every
+contender's packages. Only check the run there:
+
+```bash
+nix develop --command python3 -m publish check ~/bench-runs/<run-id> > ~/bench-runs/<run-id>.json
+```
+
+Do the rest on a machine you trust. `upload` and `pull` read the R2 token from `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY`, and `wrangler` reads `CLOUDFLARE_API_TOKEN`:
 
 ```bash
 mkdir -p .tmp
-nix develop --command python3 -m publish check ~/bench-runs/<run-id> > .tmp/host.json
-nix develop --command python3 -m publish upload ~/bench-runs/<run-id> .tmp/host.json
+rsync -a <machine>:bench-runs/<run-id> <machine>:bench-runs/<run-id>.json .tmp/
+nix develop --command python3 -m publish upload .tmp/<run-id> .tmp/<run-id>.json
 nix develop --command python3 -m publish pull .tmp/live
 nix develop --command bun install --cwd site --frozen-lockfile
 cd site
