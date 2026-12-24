@@ -235,7 +235,7 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 		);
 	}
 	// What each suite installs is there, and none of it is the other's.
-	const installs = jobs.measure.steps.filter((each) => each.if);
+	const installs = jobs.measure.steps.filter((each) => each.if && each.run);
 	expect(installs.map((each) => each.if)).toEqual(suite.options.map((name) => `env.SUITE == '${name}'`));
 	installs.forEach(({ run = "" }, i) => {
 		for (const [, name] of run.matchAll(/ adapters\/([\w-]+)/g)) {
