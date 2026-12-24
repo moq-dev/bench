@@ -1,0 +1,65 @@
+---
+// Every metric of one cell, seed by seed.
+import type { AnyRun, Measured, Seed } from "@/lib/data";
+import { absent, beside, readout } from "@/lib/readout";
+
+interface Props {
+	run: AnyRun;
+	cell: Measured<Pick<Seed, "metrics">>;
+	tables: { label: string; keys: string[] }[];
+}
+
+const { run, cell, tables } = Astro.props;
+---
+
+<div class="sheet" role="region" tabindex="0" aria-label="Every metric for every seed">
+	<table class="numbers seeds">
+		<thead>
+			<tr>
+				<th scope="col">Metric</th>
+				<th scope="col">Median</th>
+				<th scope="col">Interquartile range</th>
+				{run.seeds.map((seed) => <th scope="col">Seed {seed}</th>)}
+			</tr>
+		</thead>
+		{tables.map((table) => (
+			<tbody>
+				<tr class="group"><th scope="rowgroup" colspan={3 + run.seeds.length}>{table.label}</th></tr>
+				{table.keys.map((key) => {
+					const found = readout(run, cell, key);
+					return (
+						<tr>
+							<th scope="row">{found.label}<small>{run.metrics[key].about}</small></th>
+							<td><b>{found.text}</b>{found.paired.map((other) => <small>{beside(other)}</small>)}</td>
+							<td>{found.iqr || absent(key)}{found.paired.map((other) => <small>{beside(other, other.iqr || absent(other.key))}</small>)}</td>
+							{run.seeds.map((_, i) => <td>{found.seeds[i]}{found.paired.map((other) => <small>{beside(other, other.seeds[i])}</small>)}</td>)}
+						</tr>
+					);
+				})}
+			</tbody>
+		))}
+	</table>
+</div>
+
+<style>
+	.seeds {
+		min-width: 46rem;
+	}
+
+	.seeds th[scope="row"] {
+		font-weight: 560;
+		width: 38%;
+	}
+
+	.seeds th small {
+		display: block;
+		font-weight: 400;
+		font-size: 0.82rem;
+		color: var(--soft);
+		line-height: 1.3;
+	}
+
+	.seeds td {
+		white-space: nowrap;
+	}
+</style>

@@ -15,14 +15,17 @@ Use `python3 -m publish preview` instead of `synthetic` to look at your own capt
 
 Rules the code holds you to:
 
+- A suite is on the site once it has a run. Video calls are at `/` and Voice at `/voice/`. Before the first video run,
+  `src/voice/` is the whole site, and before any run `src/empty/` is, which says that there are no results.
 - `src/lib/data.ts` alone reads `run.json`. A new epoch or schema version stops the build until `KNOWN` lists it, so
   check what changed first.
 - `src/lib/readout.ts` alone turns a metric into text, and returns the metrics it must be shown with. VMAF and ViSQOL
-  never appear without coverage and freezes or silence.
+  never appear without coverage and freezes or silence, VMAF never without the bitrate it cost, and words wrong never
+  without how late the turn ended.
 - `src/lib/trend.ts` breaks lines where the epoch or schema version changes.
 - Stacks are listed alphabetically and share one color. Heat shows distance from perfect.
 - Missing, void and failed cells say so.
-- Before the first published run, `src/empty/` is the whole site, and it says that there are no results.
+- What is not equal between Voice rows is printed beside the numbers it touches, from `publish/voice.json`.
 
-A new suite in `run.json` gets its own tab. Another kind of benchmark, such as Voice, adds its reader beside `data.ts` and
-a tab in `src/layouts/Page.astro`, and its publisher writes `<kind>-latest.json` beside `latest.json`.
+The data decides what shows. A new group of networks in `run.json` gets its own tab, and a Voice question gets its section
+once the epoch has a test for it.

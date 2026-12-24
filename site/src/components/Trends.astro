@@ -1,0 +1,199 @@
+---
+// A suite's history: one small chart per stack, and every run behind them.
+import type { AnyRun, Metric } from "@/lib/data";
+import { day, rows } from "@/lib/views";
+
+interface Props {
+	/** Every run, newest first. */
+	runs: AnyRun[];
+	tables: { label: string; keys: string[] }[];
+	/** The pickers besides the metric. `network` names a file under `base`, and `mode` a part of it. */
+	networks: { label: string; options: { value: string; label: string }[] }[];
+	modes?: { value: string; label: string }[];
+	/** The network to start with. */
+	start?: string;
+	/** Where the history is, with a trailing slash. */
+	base: string;
+}
+
+const { runs, tables, networks, modes, start, base } = Astro.props;
+const [run] = runs;
+// A stack that left the matrix keeps its history.
+const adapters = Object.assign({}, ...[...runs].reverse().map((each) => each.adapters));
+const metrics: Record<string, Metric> = run.metrics;
+const config = {
+	base,
+	metrics,
+	adapters: rows({ adapters }).flatMap((group) => group.adapters).map(({ id, label }) => ({ id, label })),
+};
+---
+
+<section class="trends" aria-label="Trends">
+	<script is:inline type="application/json" set:html={JSON.stringify(config).replaceAll("<", "\\u003c")} />
+	<form>
+		<label>Metric
+			<select name="metric">
+				{tables.map((table) => <optgroup label={table.label}>{table.keys.map((key) => <option value={key}>{metrics[key].label}</option>)}</optgroup>)}
+			</select>
+		</label>
+		<label>Network
+			<select name="network">
+				{networks.map(({ label, options }) => (
+					<optgroup label={label}>
+						{options.map((option) => <option value={option.value} selected={option.value === start}>{option.label}</option>)}
+					</optgroup>
+				))}
+			</select>
+		</label>
+		{modes && (
+			<label>Direction
+				<select name="mode">{modes.map(({ value, label }) => <option value={value}>{label}</option>)}</select>
+			</label>
+		)}
+	</form>
+	<p class="note" aria-live="polite"></p>
+	<noscript><p>The charts need JavaScript. Every run below links to its JSON.</p></noscript>
+	<div class="panels"></div>
+	<details>
+		<summary>As a table</summary>
+		<div class="sheet twin" role="region" tabindex="0" aria-label="Trend as a table"></div>
+	</details>
+</section>
+
+<section aria-labelledby="runs">
+	<h2 id="runs">Runs</h2>
+	<div class="sheet" role="region" tabindex="0" aria-label="Every run">
+		<table class="numbers">
+			<thead><tr><th scope="col">Date</th><th scope="col">Epoch</th><th scope="col">Schema</th><th scope="col">Commit</th><th scope="col">Host</th><th scope="col">Data</th></tr></thead>
+			<tbody>
+				{runs.map((each) => (
+					<tr>
+						<th scope="row">{day(each)}</th>
+						<td>{each.epoch}</td>
+						<td>{each.schema_version}</td>
+						<td><a href={`https://github.com/moq-dev/bench/commit/${each.commit}`}><code>{each.commit.slice(0, 7)}</code></a></td>
+						<td class="host">{each.host.cpu}, {each.host.cores} cores, Linux {each.host.kernel}</td>
+						<td><a href={`${each.base}run.json`}>JSON</a></td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	</div>
+</section>
+
+<style is:global>
+	.trends form {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.8rem 1.2rem;
+	}
+
+	.trends label {
+		display: grid;
+		gap: 0.25rem;
+		color: var(--soft);
+		font-size: 0.88rem;
+		max-width: 100%;
+	}
+
+	.trends select {
+		color: var(--ink);
+		font-size: 1rem;
+		min-width: 0;
+	}
+
+	.trends .note {
+		color: var(--soft);
+	}
+
+	.trends .panels {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+		gap: 1rem;
+	}
+
+	.trends figure {
+		margin: 0;
+		padding: 0.9rem 1rem 0.6rem;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+		min-width: 0;
+	}
+
+	.trends figcaption {
+		font-weight: 600;
+	}
+
+	.numbers .host {
+		white-space: nowrap;
+	}
+
+	.trends svg {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+
+	.trends text {
+		fill: var(--soft);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.trends text.now {
+		fill: var(--ink);
+		font-weight: 600;
+	}
+
+	.trends .grid {
+		stroke: var(--rule);
+	}
+
+	.trends .edge {
+		stroke: var(--ink);
+		stroke-dasharray: 3 3;
+	}
+
+	.trends .range {
+		fill: var(--pen);
+		opacity: 0.18;
+	}
+
+	.trends .bar {
+		stroke: var(--pen);
+		stroke-width: 6;
+		stroke-linecap: round;
+		opacity: 0.25;
+	}
+
+	.trends .median {
+		fill: none;
+		stroke: var(--pen);
+		stroke-width: 2;
+	}
+
+	.trends .dot {
+		fill: var(--pen);
+		stroke: var(--surface);
+		stroke-width: 2;
+	}
+
+	.trends .lost {
+		stroke: var(--soft);
+		stroke-width: 1.5;
+	}
+
+	.trends .hit {
+		fill: transparent;
+	}
+
+	.trends .hit:hover {
+		fill: var(--wash);
+	}
+</style>
+
+<script>
+	import "@/scripts/tip";
+	import "@/scripts/trends";
+</script>

@@ -1,38 +1,15 @@
 // Checks the built pages in dist/ against the run they were built from.
 
 import { expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ref } from "@/lib/data";
-import { GAPS, readout } from "@/lib/readout";
-import { data, run, site } from "./fixture";
+import { beside, GAPS, readout } from "@/lib/readout";
+import { copies } from "@/lib/views";
+import { data, dead, read, run, site, texts } from "./fixture";
 
 const dist = join(site, "dist");
-const pages = readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".html"));
-const html = new Map<string, string>(
-	await Promise.all(
-		pages.map(
-			async (path) => [`/${path.replace(/index\.html$/, "")}`, await Bun.file(join(dist, path)).text()] as const,
-		),
-	),
-);
+const html = await read(dist);
 const page = (path: string) => html.get(path) ?? "";
-
-/** Collect the text of every element that matches, in document order. Matches must not nest. */
-function texts(source: string, selector: string): string[] {
-	const found: string[] = [];
-	new HTMLRewriter()
-		.on(selector, {
-			element() {
-				found.push("");
-			},
-			text(chunk) {
-				found[found.length - 1] += chunk.text.replaceAll("&lt;", "<").replaceAll("&nbsp;", "\u00a0");
-			},
-		})
-		.transform(source);
-	return found.map((text) => text.replace(/[\n\t ]+/g, " ").trim());
-}
 
 const SCORES = ["video.vmaf.mean", "video.vmaf.p05", "audio.visqol_mos"];
 const measured = Object.entries(run.cells).flatMap(([path, cell]) =>
@@ -43,7 +20,7 @@ const gaps = Object.entries(run.cells).flatMap(([path, cell]) =>
 );
 const suite = (name: string) => page(name === Object.keys(run.suites)[0] ? "/" : `/${name}/`);
 
-test("the matrix shows VMAF and ViSQOL only beside coverage and freezes or silence", () => {
+test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence, and VMAF beside its bitrate", () => {
 	for (const { at, cell } of measured) {
 		for (const [view, key] of [
 			["picture", "video.vmaf.mean"],
@@ -52,7 +29,8 @@ test("the matrix shows VMAF and ViSQOL only beside coverage and freezes or silen
 			const [text] = texts(suite(at.suite), `a[href="${at.href}"] .v-${view}`);
 			const found = readout(run, cell, key);
 			expect(text).toStartWith(found.text);
-			for (const pair of found.paired) expect(text).toContain(`${pair.text} ${pair.short}`);
+			for (const pair of found.paired) expect(text).toContain(beside(pair));
+			if (view === "picture") for (const part of copies(cell, at.mode)) expect(text).toContain(part);
 		}
 	}
 });
@@ -74,7 +52,7 @@ test("every other table does the same, for each seed", () => {
 		for (const { at, cell } of measured.filter((each) => `${each.at.suite}/${each.at.scenario}` === scenario)) {
 			for (const key of SCORES) {
 				const value = readout(run, cell, key);
-				const want = [value.text, ...value.paired.map((pair) => `${pair.text} ${pair.short}`)];
+				const want = [value.text, ...value.paired.map((pair) => beside(pair))];
 				expect([at.path, key, cells.some((text) => want.every((part) => text.includes(part)))]).toEqual([
 					at.path,
 					key,
@@ -83,6 +61,16 @@ test("every other table does the same, for each seed", () => {
 			}
 		}
 	}
+});
+
+test("every page with a picture score says once that each stack picks its own bitrate", () => {
+	const said = "Each stack keeps the bitrates it ships";
+	for (const [path, source] of html) {
+		const scored = texts(source, ".v-picture, .numbers thead, .seeds tbody").some((text) => text.includes("VMAF"));
+		// The data page has it among the rules for quoting a score.
+		expect([path, source.split(said).length - 1]).toEqual([path, scored || path === "/data/" ? 1 : 0]);
+	}
+	expect(measured.some(({ at, cell }) => copies(cell, at.mode).length > 0)).toBe(true);
 });
 
 test("gaps say what they are, everywhere", () => {
@@ -103,27 +91,20 @@ test("gaps say what they are, everywhere", () => {
 test("no page shows a blank, a NaN or an undefined value", () => {
 	for (const [path, source] of html) {
 		// Only the glossary has a column that may be empty.
-		const bad = [...texts(source, "td:not(.track)"), ...texts(source, "th"), ...texts(source, ".v b")].filter(
-			(text) => /NaN|undefined|null|Infinity/.test(text) || (!text && path !== "/data/"),
-		);
+		const glossary = path.endsWith("/data/");
+		const bad = [
+			...texts(source, "td:not(.track)"),
+			...texts(source, "th"),
+			...texts(source, ".v b"),
+			...(glossary ? [] : texts(source, "dd")),
+		].filter((text) => /NaN|undefined|null|Infinity/.test(text) || (!text && !glossary));
 		expect([path, bad]).toEqual([path, []]);
 	}
 });
 
 test("every cell has a page and every link leads somewhere", () => {
 	for (const path of Object.keys(run.cells)) expect(html.has(ref(path).href)).toBe(true);
-	for (const [path, source] of html) {
-		new HTMLRewriter()
-			.on("a[href], link[href], script[src], video[src], details[data-src]", {
-				element(found) {
-					const to = found.getAttribute("href") ?? found.getAttribute("src") ?? found.getAttribute("data-src") ?? "";
-					if (!to.startsWith("/")) return;
-					const known = html.has(to) || existsSync(join(dist, to)) || existsSync(join(data, to));
-					expect([path, to, known]).toEqual([path, to, true]);
-				},
-			})
-			.transform(source);
-	}
+	expect(dead(html, dist, data).slice(0, 20)).toEqual([]);
 });
 
 test("synthetic pages say so and stay out of search", () => {

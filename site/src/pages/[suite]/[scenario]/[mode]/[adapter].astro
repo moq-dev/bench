@@ -1,10 +1,16 @@
 ---
+import Bitrates from "@/components/Bitrates.astro";
+import Evidence from "@/components/Evidence.astro";
+import Gap from "@/components/Gap.astro";
+import SeedPicker from "@/components/SeedPicker.astro";
+import Seeds from "@/components/Seeds.astro";
+import Switch from "@/components/Switch.astro";
 import Timeline from "@/components/Timeline.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
-import { EVIDENCE } from "@/lib/files";
-import { GAPS, readout } from "@/lib/readout";
-import { facts, MODES, media, rows, TABLES } from "@/lib/views";
+import { DOCS } from "@/lib/files";
+import { format } from "@/lib/readout";
+import { copies, facts, MODES, media, rows, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest().cells).map((path) => {
@@ -23,7 +29,8 @@ const base = `${run.base}${at.path}/`;
 const others = rows(run).flatMap((group) => group.adapters).filter((row) => run.cells[`${row.id}/${suite}/${name}/${at.mode}`]);
 const modes = (Object.keys(MODES) as Mode[]).filter((mode) => run.cells[`${at.adapter}/${suite}/${name}/${mode}`]);
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(2)} MB`;
-const files = Object.keys(EVIDENCE);
+/** The average over the call, as the bitrate metric takes it. */
+const rate = (bytes: number) => format((8 * bytes) / (run.warmup_s + scenario.duration_s), run.metrics["link.bitrate_bps"]);
 const raw = [
 	{ file: "adapter.json", about: "What the stack negotiated" },
 	{ file: "impairment.report.json", about: "What the kernel did to the link" },
@@ -42,35 +49,22 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		<ul class="facts">{facts(media(scenario)).map((fact) => <li>{fact}</li>)}</ul>
 	</div>
 
-	<nav class="switch" aria-label="Same network">
-		{modes.length > 1 && (
-			<div>
-				{modes.map((mode) => <a href={ref(`${at.adapter}/${suite}/${name}/${mode}`).href} aria-current={mode === at.mode ? "page" : undefined}>{MODES[mode].label}</a>)}
-			</div>
-		)}
-		<div>
-			{others.map((row) => (
-				<a href={ref(`${row.id}/${suite}/${name}/${at.mode}`).href} aria-current={row.id === at.adapter ? "page" : undefined}>{row.label}</a>
-			))}
-		</div>
-	</nav>
+	<Switch
+		label="Same network"
+		groups={[
+			modes.map((mode) => ({ label: MODES[mode].label, href: ref(`${at.adapter}/${suite}/${name}/${mode}`).href, here: mode === at.mode })),
+			others.map((row) => ({ label: row.label, href: ref(`${row.id}/${suite}/${name}/${at.mode}`).href, here: row.id === at.adapter })),
+		]}
+	/>
 
 	{cell.status !== "ok" ? (
-		<section class="void gap">
-			<h2><b>{GAPS[cell.status]}</b></h2>
-			<p>{cell.reason}</p>
-		</section>
+		<Gap cell={cell} />
 	) : (
 		<Fragment>
 			<section class="seeded" aria-labelledby="watch">
 				<div class="bar">
 					<h2 id="watch">Watch</h2>
-					<fieldset>
-						<legend>Seed</legend>
-						{run.seeds.map((seed, i) => (
-							<label><input type="radio" name="seed" value={seed} checked={i === 0} /><span>Seed {seed}</span></label>
-						))}
-					</fieldset>
+					<SeedPicker seeds={run.seeds} />
 				</div>
 				<div class="sides" aria-hidden="true"><span>Source</span><span>Received</span></div>
 				{run.seeds.map((seed) => (
@@ -88,34 +82,9 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
-				<div class="sheet" role="region" tabindex="0" aria-label="Every metric for every seed">
-					<table class="numbers seeds">
-						<thead>
-							<tr>
-								<th scope="col">Metric</th>
-								<th scope="col">Median</th>
-								<th scope="col">Interquartile range</th>
-								{run.seeds.map((seed) => <th scope="col">Seed {seed}</th>)}
-							</tr>
-						</thead>
-						{TABLES.map((table) => (
-							<tbody>
-								<tr class="group"><th scope="rowgroup" colspan={3 + run.seeds.length}>{table.label}</th></tr>
-								{table.keys.map((key) => {
-									const found = readout(run, cell, key);
-									return (
-										<tr>
-											<th scope="row">{found.label}<small>{run.metrics[key].about}</small></th>
-											<td><b>{found.text}</b>{found.paired.map((other) => <small>{other.text} {other.short}</small>)}</td>
-											<td>{found.iqr || "none"}{found.paired.map((other) => <small>{other.iqr || "none"} {other.short}</small>)}</td>
-											{run.seeds.map((_, i) => <td>{found.seeds[i]}{found.paired.map((other) => <small>{other.seeds[i]} {other.short}</small>)}</td>)}
-										</tr>
-									);
-								})}
-							</tbody>
-						))}
-					</table>
-				</div>
+				<p><Bitrates /></p>
+				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
+				<Seeds run={run} cell={cell} tables={TABLES} />
 			</section>
 
 			<section aria-labelledby="ran">
@@ -125,49 +94,41 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 					const layers = seen.layers ?? [];
 					const total = layers.reduce((sum, layer) => sum + layer.bytes_sent, 0);
 					return (
-						<div class={`s ran s-${seed}`}>
-							<dl>
-								<div><dt>Stack</dt><dd>{adapter.stack}</dd></div>
-								<div><dt>Transport</dt><dd>{adapter.transport}, {adapter.topology}</dd></div>
-								<div><dt>Encoder</dt><dd>{seen.encoder}</dd></div>
-								<div><dt>Decoder</dt><dd>{seen.decoder}</dd></div>
-								<div><dt>Route</dt><dd>{seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote}</dd></div>
-								<div><dt>Screen capture</dt><dd>{CAPTURE[seen.presentation]}</dd></div>
-								<div><dt>Media encoded</dt><dd>{mb(seen.encoded_bytes)}</dd></div>
-								<div><dt>Crossed the impaired link</dt><dd>{mb(seen.impaired_bytes)}</dd></div>
-								<div>
-									<dt>Pictures shown</dt>
-									<dd>{Object.entries(seen.resolutions).map(([size, frames]) => `${frames} at ${size.replace("x", "\u00d7")}`).join(", ") || "none"}</dd>
-								</div>
-								{Object.entries(adapter.versions ?? {}).map(([part, version]) => <div><dt>{part}</dt><dd><code>{version}</code></dd></div>)}
-							</dl>
+						<Evidence
+							seed={seed}
+							folder={base}
+							facts={[
+								["Stack", adapter.stack],
+								["Transport", `${adapter.transport}, ${adapter.topology}`],
+								["Encoder", seen.encoder],
+								["Decoder", seen.decoder],
+								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
+								["Screen capture", CAPTURE[seen.presentation]],
+								["Media by the stack's own count", mb(seen.encoded_bytes)],
+								["Crossed the impaired link", mb(seen.impaired_bytes)],
+								["Pictures shown", Object.entries(seen.resolutions).map(([size, frames]) => `${frames} at ${size.replace("x", "\u00d7")}`).join(", ") || "none"],
+							]}
+							versions={adapter.versions}
+							raw={raw}
+							files={Object.keys(DOCS.evidence)}
+							timeline="timeline.jsonl"
+						>
 							{layers.length > 0 && (
 								<table class="layers">
-									<caption>Bytes sent per layer</caption>
+									<caption>{at.mode === "sender" ? "Each size the client sent" : "Each size the other end sent to the server"}, averaged over the call by its own count</caption>
 									<tbody>
 										{layers.map((layer, i) => (
 											<tr>
 												<th scope="row">{layer.width && layer.height ? `${layer.width}\u00d7${layer.height}` : layer.name}</th>
 												<td class="track"><i style={`width:${((100 * layer.bytes_sent) / Math.max(1, total)).toFixed(1)}%;background:var(--layer-${Math.min(2, i)})`} /></td>
-												<td>{mb(layer.bytes_sent)}</td>
+												<td>{rate(layer.bytes_sent)}</td>
 												<td>{layer.frames_sent} frames</td>
 											</tr>
 										))}
 									</tbody>
 								</table>
 							)}
-							<div class="raw">
-								{raw.map(({ file, about }) => (
-									<details data-src={`${base}${seed}/${file}`}>
-										<summary>{about} <code>{file}</code></summary>
-										<pre tabindex="0" />
-									</details>
-								))}
-							</div>
-							<p class="files">
-								Seed {seed} files: {files.map((file, i) => <Fragment>{i > 0 && ", "}<a href={`${base}${seed}/${file}`} data-timeline={file === "timeline.jsonl" ? seed : undefined}>{file}</a></Fragment>)}
-							</p>
-						</div>
+						</Evidence>
 					);
 				})}
 			</section>
@@ -175,116 +136,11 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 	)}
 </Page>
 
-<style is:inline set:html={run.seeds.map((seed) => `main:has([name=seed][value="${seed}"]:checked) .s-${seed}{display:grid}`).join("")} />
-
 <style>
-	.s {
-		display: none;
-	}
-
-	.switch {
-		display: grid;
-		gap: 0.5rem;
-		margin-top: -1rem;
-	}
-
-	.switch div {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.3rem;
-	}
-
-	.switch a {
-		padding: 0.35rem 0.7rem;
-		border: 1px solid var(--rule);
-		border-radius: 5px;
-		font-size: 0.9rem;
-		text-decoration: none;
-	}
-
-	.switch a:hover {
-		border-color: var(--ink);
-	}
-
-	.switch a[aria-current] {
-		border-color: var(--ink);
-		box-shadow: inset 0 0 0 1px var(--ink);
-		font-weight: 600;
-	}
-
 	.credit {
 		margin: 0.6rem 0 1.2rem;
 		color: var(--soft);
 		font-size: 0.85rem;
-	}
-
-	.void {
-		padding: 2.5rem 1.5rem;
-		border-radius: 6px;
-	}
-
-	.void p {
-		justify-self: start;
-		background: var(--surface);
-		padding: 0.3rem 0.6rem;
-		border-radius: 3px;
-	}
-
-	.void h2 b {
-		font-size: inherit;
-	}
-
-	.bar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-	}
-
-	fieldset {
-		border: 0;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		gap: 0.4rem;
-	}
-
-	legend {
-		position: absolute;
-		clip-path: inset(50%);
-	}
-
-	label {
-		position: relative;
-		cursor: pointer;
-	}
-
-	input {
-		position: absolute;
-		inset: 0;
-		margin: 0;
-		opacity: 0;
-		cursor: pointer;
-	}
-
-	label span {
-		display: block;
-		padding: 0.45rem 0.8rem;
-		border: 1px solid var(--axis);
-		border-radius: 5px;
-		background: var(--surface);
-	}
-
-	input:checked + span {
-		background: var(--ink);
-		border-color: var(--ink);
-		color: var(--paper);
-	}
-
-	input:focus-visible + span {
-		outline: 2.5px solid var(--pen);
-		outline-offset: 2px;
 	}
 
 	.sides {
@@ -300,54 +156,6 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		aspect-ratio: 32 / 9;
 		background: #000;
 		border-radius: 6px;
-	}
-
-	.seeds {
-		min-width: 46rem;
-	}
-
-	.seeds th[scope="row"] {
-		font-weight: 560;
-		width: 38%;
-	}
-
-	.seeds th small {
-		display: block;
-		font-weight: 400;
-		font-size: 0.82rem;
-		color: var(--soft);
-		line-height: 1.3;
-	}
-
-	.seeds td {
-		white-space: nowrap;
-	}
-
-	.ran {
-		gap: 1.5rem;
-	}
-
-	dl {
-		margin: 0;
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
-		gap: 0 2.5rem;
-	}
-
-	dl div {
-		padding: 0.6rem 0;
-		border-top: 1px solid var(--rule);
-		min-width: 0;
-	}
-
-	dt {
-		color: var(--soft);
-		font-size: 0.88rem;
-	}
-
-	dd {
-		margin: 0;
-		overflow-wrap: anywhere;
 	}
 
 	.layers {
@@ -378,55 +186,4 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		min-width: 1px;
 		border-radius: 0 4px 4px 0;
 	}
-
-	.raw {
-		border-bottom: 1px solid var(--rule);
-	}
-
-	details {
-		border-top: 1px solid var(--rule);
-	}
-
-	summary {
-		padding: 0.7rem 0;
-		cursor: pointer;
-	}
-
-	summary code {
-		color: var(--soft);
-	}
-
-	pre {
-		margin: 0 0 1rem;
-		padding: 1rem;
-		max-height: 28rem;
-		overflow: auto;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: 6px;
-	}
-
-	.files {
-		max-width: none;
-		color: var(--soft);
-		font-size: 0.92rem;
-	}
-
-	@media (max-width: 48rem) {
-		.switch div:last-child {
-			flex-wrap: nowrap;
-			overflow-x: auto;
-			margin-inline: calc(-1 * var(--gutter));
-			padding-inline: var(--gutter);
-		}
-
-		.switch a {
-			white-space: nowrap;
-			padding: 0.5rem 0.8rem;
-		}
-	}
 </style>
-
-<script>
-	import "@/scripts/raw";
-</script>

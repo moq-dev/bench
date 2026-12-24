@@ -3,6 +3,10 @@
 A run reaches [bench.moq.dev](https://bench.moq.dev) whole or not at all. `python3 -m publish` re-checks every seed of
 every cell with the runner's own verdicts, uploads the evidence, and only then points `latest.json` at it.
 
+Video calls and Voice AI calls are separate suites. Each has its own matrix, folder and pointer, so neither can hold up or
+change the other's results. `check`, `upload` and `preview` take `--suite voice` for Voice, and `pull` and `synthetic`
+handle both.
+
 ```bash
 nix develop --command python3 -m publish check <bundle> > host.json   # verify where it was measured, describe that host
 nix develop --command python3 -m publish upload <bundle> host.json    # verify, upload, then update latest.json
@@ -18,27 +22,53 @@ a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<rea
 ## Layout
 
 ```text
-latest.json                                  every published run, newest first
+latest.json                                  every published run of video calls, newest first
+voice-latest.json                            the same for Voice
 runs/<epoch>/<run-id>/run.json               what the site and agents read
 runs/<epoch>/<run-id>/index.json             the runner's own index, unchanged
 runs/<epoch>/<run-id>/files.json             SHA-256 and size of every file
 runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence
+runs/voice-epoch-<epoch>/<run-id>/...        the same for Voice
 ```
 
-The site's [Method & data](../site/src/pages/data.astro) page documents the fields. `catalog.json` holds the labels, units
-and pairing rules that `run.json` carries.
+The site's Method & data pages document the fields. `catalog.json` and `voice.json` hold the labels, units and pairing
+rules that `run.json` carries. `voice.json` also lists what is not equal between the Voice rows, which the site prints
+beside the numbers it touches. Reread it whenever an adapter changes.
 
 - Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.
   Repeating an interrupted upload skips identical files and stops on a different one.
-- `latest.json` is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
+- A pointer is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
 - `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The commit comes from the run ID, and the
   host is what `check` printed on the machine that measured.
 
+### Bitrate
+
+A picture score never appears without `link.bitrate_bps`, which `run.py` works out from evidence already recorded:
+`impaired_bytes` of `impairment.report.json` over the call's length, warmup included. The kernel counts those bytes as they
+leave the impaired link, so they mean the same for every stack: video, sound, headers, resends, probing and every size
+sent. Packets the link dropped are not in them. The warmup is, though no score covers it, so a stack that ramps up slowly
+used more than this while it was scored. [Issue 126](https://github.com/moq-dev/bench/issues/126) asks the runner for the
+count that would leave it out.
+
+`encoded_bytes` can't be that number. Each stack fills it from its own counters, always for the whole call and with Opus,
+but they count different things:
+
+| Row | Sending | Receiving |
+| --- | --- | --- |
+| Pion, str0m, MoQ direct | What the encoder made, sent or not | The same |
+| MoQ relay | What the encoder made in every size, sent or not | What the viewer acknowledged, with the catalog and framing |
+| Chrome P2P | RTP payload without resends | The same |
+| mediasoup | RTP payload of every size, without resends | RTP payload the SFU sent the viewer, without resends |
+| LiveKit | RTP payload of every size, with resends | Whole RTP packets with headers, padding and resends, up to the SFU's last report |
+
+The cell pages show it as the stack's own count, and never rank by it.
+
 ## The workflow
 
-[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run`. With `deploy` it only rebuilds the
-site from the runs already published, or says that there are none yet. Measuring runs third-party packages, so its machine
-is treated as hostile and shares nothing with the ones that hold a token:
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. With `deploy` it only
+rebuilds the site from the runs already published, or says that there are none yet. Runs of both suites wait for each other,
+because they share a machine and a site. Measuring runs third-party packages, so its machine is treated as hostile and
+shares nothing with the ones that hold a token:
 
 | Job | Machine | Runs | Secrets it can read |
 | --- | --- | --- | --- |
@@ -87,7 +117,7 @@ contender's packages. Only check the run there:
 nix develop --command python3 -m publish check ~/bench-runs/<run-id> > ~/bench-runs/<run-id>.json
 ```
 
-Do the rest on a machine you trust. `upload` and `pull` read the R2 token from `R2_ACCESS_KEY_ID` and
+Do the rest on a machine you trust. Add `--suite voice` to `check` and `upload` for a Voice run. `upload` and `pull` read the R2 token from `R2_ACCESS_KEY_ID` and
 `R2_SECRET_ACCESS_KEY`, and `wrangler` reads `CLOUDFLARE_API_TOKEN`:
 
 ```bash

@@ -1,6 +1,6 @@
 // The questions a reader can ask of the matrix, and how a run's rows are named and ordered.
 
-import type { Adapter, Link, Run, Scenario } from "./data";
+import type { Adapter, AnyRun, Cell, Link, Mode, Scenario } from "./data";
 
 export interface View {
 	id: string;
@@ -40,6 +40,7 @@ export const TABLES = [
 			"video.effective_fps",
 			"video.vmaf.mean",
 			"video.vmaf.p05",
+			"link.bitrate_bps",
 			"video.latency_ms.p50",
 			"video.latency_ms.p95",
 		],
@@ -77,7 +78,9 @@ export const MODES = {
 const SERVED = ["sfu", "relay"];
 
 /** Rows that share a path shape, each in alphabetical order. Nobody gets a better seat. */
-export function rows(run: Run): { label: string; adapters: (Adapter & { id: string })[] }[] {
+export function rows<A extends Adapter>(run: {
+	adapters: Record<string, A>;
+}): { label: string; adapters: (A & { id: string })[] }[] {
 	const all = Object.entries(run.adapters)
 		.map(([id, adapter]) => ({ id, ...adapter }))
 		.sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" }));
@@ -97,11 +100,31 @@ export function media(scenario: Scenario): Link {
 	return scenario.links.sender.up;
 }
 
+/**
+ * Say what the bitrate of a client that sends to a server paid for: how many sizes it sent at once, and the one that
+ * was mostly on the viewer's screen while scored. Nowhere else does more than one size cross the measured link.
+ */
+export function copies(cell: Cell, mode: Mode): string[] {
+	if (cell.status !== "ok" || mode !== "sender") return [];
+	const seeds = Object.values(cell.seeds);
+	const sent = seeds.flatMap(({ layers }) => (layers ? [layers.filter((layer) => layer.frames_sent > 0).length] : []));
+	if (!sent.length) return [];
+	const [low, high] = [Math.min(...sent), Math.max(...sent)];
+	const shown = new Map<string, number>();
+	for (const { resolutions } of seeds)
+		for (const [size, frames] of Object.entries(resolutions)) shown.set(size, (shown.get(size) ?? 0) + frames);
+	const [most] = [...shown].sort(([, a], [, b]) => b - a);
+	return [
+		`${low === high ? low : `${low} to ${high}`} ${high === 1 ? "size" : "sizes"} sent`,
+		...(most ? [`${most[0].split("x")[1]}p watched`] : []),
+	];
+}
+
 /** Say what a link does in a few short facts. */
-export function facts(link: Link): string[] {
+export function facts(link: Omit<Link, "steps"> & { steps: { bits_per_second: number | null }[] }): string[] {
 	const found = [];
-	if (link.bits_per_second)
-		found.push([link.bits_per_second, ...link.steps.map((step) => step.bits_per_second)].map(rate).join(" \u2192 "));
+	const rates = [link, ...link.steps].flatMap(({ bits_per_second: bits }) => (bits ? [rate(bits)] : []));
+	if (rates.length) found.push(rates.filter((text, i) => text !== rates[i - 1]).join(" \u2192 "));
 	if (link.queue_ms) found.push(`${link.queue_ms >= 1000 ? `${link.queue_ms / 1000} s` : `${link.queue_ms} ms`} queue`);
 	if (link.delay_ms) found.push(`${link.delay_ms} ms each way`);
 	if (link.jitter_ms) found.push(`${link.jitter_ms} ms jitter`);
@@ -111,7 +134,7 @@ export function facts(link: Link): string[] {
 }
 
 /** Format a run's start as a date. */
-export function day(run: { started_at: string }): string {
+export function day(run: Pick<AnyRun, "started_at">): string {
 	return new Date(run.started_at).toLocaleDateString("en-US", {
 		year: "numeric",
 		month: "short",

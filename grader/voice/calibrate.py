@@ -22,7 +22,7 @@ from .. import audio
 from ..stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice_from_cache
 from .align import PERIOD, REPEATS, SPLICE_STEPS
 from .model import ASR_MODEL_SHA256
-from .report import validate
+from .report import EVIDENCE, validate
 from .rir import synthesize_echo
 from .score import _activity, _active_steps, _alignment, _entity_accuracy, _reference_text, _resample, _turn_intelligibility, _unstamp, score_uplink, word_error_rate
 
@@ -32,7 +32,6 @@ MS = audio.RATE // 1000
 OPUS_KBPS = (32, 48, 64)
 VOIP_KBPS = (24, 32, 48, 64)
 FRAME = 20 * MS
-EVIDENCE = ("report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4")
 CALLERS = tuple(f"caller-turn-{i:02}" for i in range(1, 5))
 REPLIES = tuple(f"downlink-reply-{i:02}" for i in range(1, 3))
 PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))

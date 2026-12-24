@@ -179,10 +179,10 @@ run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 
 [tests.publish]
 tier = "pr"
-paths = ["publish/**", "runner/*.py", "grader/*.py", "profiles/**", "flake.nix", "flake.lock"]
+paths = ["publish/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.nix", "flake.lock"]
 run = "python3 -m unittest -v publish.test_publish"
 
 [tests.site]
 tier = "pr"
-paths = ["site/**", "publish/**", ".github/workflows/**", "runner/*.py", "grader/*.py", "profiles/**", "flake.nix", "flake.lock"]
+paths = ["site/**", "publish/**", ".github/workflows/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.nix", "flake.lock"]
 run = "site/test/run"

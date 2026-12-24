@@ -1,7 +1,10 @@
 // Turns a cell into text. A score that covers only what arrived can be read only together with
 // what did not, because `readout` is the only way to get one and it always returns both.
 
-import type { Cell, Metric, Run, Spread } from "./data";
+import type { AnyRun, Measured, Metric, Seed, Spread } from "./data";
+
+type Scored = Measured<Pick<Seed, "metrics">>;
+type Labels = Pick<AnyRun, "metrics">;
 
 export interface Value {
 	key: string;
@@ -29,8 +32,11 @@ const MINUS = "\u2212";
 export function format(value: number, metric: Pick<Metric, "unit" | "better" | "scale">, unit = true): string {
 	let [number, suffix] = [value, metric.unit];
 	if (suffix === "ms" && Math.abs(value) >= 1000) [number, suffix] = [value / 1000, "s"];
+	if (suffix === "bps") [number, suffix] = value >= 1e6 ? [value / 1e6, "Mbps"] : [value / 1000, "kbps"];
+	if (suffix === "ratio") [number, suffix] = [100 * value, "%"];
+	if (suffix === "bytes") [number, suffix] = [value / 1000, "kB"];
 	const digits =
-		suffix === "ms" || (!metric.unit && !metric.scale && Number.isInteger(number))
+		suffix === "ms" || suffix === "kbps" || (!metric.unit && !metric.scale && Number.isInteger(number))
 			? 0
 			: suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
 				? 2
@@ -46,18 +52,31 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	return `${sign}${text}${unit && suffix ? gap + suffix : ""}`;
 }
 
-/** Format two ends of a range, naming the unit once unless one end is in ms and the other in s. */
+/** Where a unit gives way to the next one up. */
+const STEPS: Record<string, number> = { ms: 1000, bps: 1e6 };
+
+/** Format two ends of a range, naming the unit once unless each end has its own. */
 export function between(low: number, high: number, metric: Pick<Metric, "unit" | "better" | "scale">): string {
-	const mixed = metric.unit === "ms" && Math.abs(low) >= 1000 !== Math.abs(high) >= 1000;
+	const step = STEPS[metric.unit] ?? Number.POSITIVE_INFINITY;
+	const mixed = Math.abs(low) >= step !== Math.abs(high) >= step;
 	return `${format(low, metric, mixed)} to ${format(high, metric)}`;
 }
 
+/** Moments that did not come. "None" would read as no delay at all. */
+const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn)|downlink\.(ttfa|latency))_ms/;
+
 /** What an unmeasured value means for this metric. */
 export function absent(key: string): string {
-	return key === "startup.time_to_720p_ms" ? "never" : "none";
+	return NEVER.test(key) ? "never" : "none";
 }
 
-function value(run: Run, cell: Extract<Cell, { status: "ok" }>, key: string): Value {
+/** Say a value in a few words beside another one, or one of its seeds. Nothing that never came was "never late". */
+export function beside({ text, short }: Value, one = text): string {
+	const words = one.endsWith("never") ? "arrived" : one === "1" ? short.replace(/s$/, "") : short;
+	return `${one} ${words}`.trim();
+}
+
+function value(run: Labels, cell: Scored, key: string): Value {
 	const metric = run.metrics[key];
 	const spread = cell.summary[key];
 	const seeds = Object.values(cell.seeds).map((seed) => seed.metrics[key]);
@@ -72,7 +91,13 @@ function value(run: Run, cell: Extract<Cell, { status: "ok" }>, key: string): Va
 			: lost === seeds.length
 				? absent(key)
 				: `${lost} of ${seeds.length} ${absent(key)}`,
-		range: !spread ? "" : same ? `all ${seeds.length} seeds` : between(spread.min, spread.max, metric),
+		range: !spread
+			? ""
+			: same
+				? seeds.length === 1
+					? "1 seed"
+					: `all ${seeds.length} seeds`
+				: between(spread.min, spread.max, metric),
 		iqr: spread ? format(spread.iqr, { ...metric, better: "lower" }) : "",
 		seeds: seeds.map((seed) => (seed === null ? absent(key) : format(seed, metric))),
 		spread,
@@ -80,12 +105,12 @@ function value(run: Run, cell: Extract<Cell, { status: "ok" }>, key: string): Va
 }
 
 /** The metrics that must be shown wherever this one is. */
-export function pairs(metrics: Run["metrics"], key: string): string[] {
+export function pairs(metrics: Labels["metrics"], key: string): string[] {
 	return metrics[key].with ?? [];
 }
 
 /** Read one metric of a measured cell, with every metric that must be shown beside it. */
-export function readout(run: Run, cell: Extract<Cell, { status: "ok" }>, key: string): Readout {
+export function readout(run: Labels, cell: Scored, key: string): Readout {
 	return { ...value(run, cell, key), paired: pairs(run.metrics, key).map((other) => value(run, cell, other)) };
 }
 

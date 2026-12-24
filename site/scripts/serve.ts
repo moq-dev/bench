@@ -15,6 +15,7 @@ const types: Record<string, string> = {
 	".jsonl": "application/x-ndjson",
 	".toml": "application/toml",
 	".mp4": "video/mp4",
+	".wav": "audio/wav",
 };
 
 /** List files, following the links `python3 -m publish preview` makes to the evidence. */
@@ -31,11 +32,13 @@ const { env, dispose } = await getPlatformProxy<{ RUNS: R2Bucket }>({
 	persist: { path: `${state}/v3` },
 });
 // Pages link only to the newest run's evidence. Older runs feed the trends through run.json.
-const [newest, ...older] = JSON.parse(readFileSync(join(root, "latest.json"), "utf8")).runs.map(
-	(entry: { run: string }) => entry.run,
-);
-const evidence = newest ? [...walk(join(root, dirname(newest)))].map((path) => relative(root, path)) : [];
-const files = ["latest.json", ...older, ...evidence];
+const files = ["latest.json", "voice-latest.json"].flatMap((pointer) => {
+	const [newest, ...older] = JSON.parse(readFileSync(join(root, pointer), "utf8")).runs.map(
+		(entry: { run: string }) => entry.run,
+	);
+	const evidence = newest ? [...walk(join(root, dirname(newest)))].map((path) => relative(root, path)) : [];
+	return [pointer, ...older, ...evidence];
+});
 const held = new Set<string>();
 for (let cursor: string | undefined, more = true; more; ) {
 	const page = await env.RUNS.list({ cursor });

@@ -1,0 +1,103 @@
+---
+// What one seed ran, and every file that proves it.
+interface Props {
+	seed: number;
+	/** Where the cell's evidence is, with a trailing slash. */
+	folder: string;
+	facts: [label: string, text: string][];
+	versions: Record<string, string> | null;
+	/** Files to show in place. */
+	raw: { file: string; about: string }[];
+	files: string[];
+	/** The file that the page's chart draws. */
+	timeline: string;
+}
+
+const { seed, folder, facts, versions, raw, files, timeline } = Astro.props;
+const base = `${folder}${seed}/`;
+---
+
+<div class={`s ran s-${seed}`}>
+	<dl>
+		{facts.map(([label, text]) => <div><dt>{label}</dt><dd>{text}</dd></div>)}
+		{Object.entries(versions ?? {}).map(([part, version]) => <div><dt>{part}</dt><dd><code>{version}</code></dd></div>)}
+	</dl>
+	<slot />
+	<div class="raw">
+		{raw.map(({ file, about }) => (
+			<details data-src={`${base}${file}`}>
+				<summary>{about} <code>{file}</code></summary>
+				<pre tabindex="0" />
+			</details>
+		))}
+	</div>
+	<p class="files">
+		Seed {seed} files: {files.map((file, i) => <Fragment>{i > 0 && ", "}<a href={`${base}${file}`} data-timeline={file === timeline ? seed : undefined}>{file}</a></Fragment>)}
+	</p>
+</div>
+
+<style>
+	.ran {
+		gap: 1.5rem;
+	}
+
+	dl {
+		margin: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+		gap: 0 2.5rem;
+	}
+
+	dl div {
+		padding: 0.6rem 0;
+		border-top: 1px solid var(--rule);
+		min-width: 0;
+	}
+
+	dt {
+		color: var(--soft);
+		font-size: 0.88rem;
+	}
+
+	dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.raw {
+		border-bottom: 1px solid var(--rule);
+	}
+
+	details {
+		border-top: 1px solid var(--rule);
+	}
+
+	summary {
+		padding: 0.7rem 0;
+		cursor: pointer;
+	}
+
+	summary code {
+		color: var(--soft);
+	}
+
+	pre {
+		margin: 0 0 1rem;
+		padding: 1rem;
+		max-height: 28rem;
+		overflow: auto;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+
+	.files {
+		max-width: none;
+		color: var(--soft);
+		font-size: 0.92rem;
+	}
+</style>
+
+<script>
+	import "@/scripts/raw";
+</script>

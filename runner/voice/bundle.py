@@ -7,13 +7,13 @@ import json
 import math
 from pathlib import Path
 
-from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
+from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, validate
 from .matrix import VOICE_SEEDS, VoiceCell, voice_matrix
 from .matrix import POLICY
 from runner.bundle import summarize
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
-            "report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4")
+            *EVIDENCE)
 
 
 def clean(report: dict) -> None:

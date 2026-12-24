@@ -1,0 +1,33 @@
+---
+// Says why a cell has no numbers.
+import { GAPS } from "@/lib/readout";
+
+interface Props {
+	cell: { status: keyof typeof GAPS; reason: string };
+}
+
+const { cell } = Astro.props;
+---
+
+<section class="void gap">
+	<h2><b>{GAPS[cell.status]}</b></h2>
+	<p>{cell.reason}</p>
+</section>
+
+<style>
+	.void {
+		padding: 2.5rem 1.5rem;
+		border-radius: 6px;
+	}
+
+	.void p {
+		justify-self: start;
+		background: var(--surface);
+		padding: 0.3rem 0.6rem;
+		border-radius: 3px;
+	}
+
+	.void h2 b {
+		font-size: inherit;
+	}
+</style>

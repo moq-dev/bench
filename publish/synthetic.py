@@ -86,8 +86,11 @@ def impairment(cell: Cell, seed: int, observed: dict) -> dict:
     profile = run.tomllib.loads(cell.profile(seed))
     queues = dict(qdiscs=[{}, dict(options=dict(seed=seed))])
     scheduled = 5000 + 1000 * POLICY["warmup_s"]
+    capacity = profile.get(cell.direction, {}).get("rate", {}).get("bits_per_second", 4_000_000)
+    crossed = dict(bytes=int((0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8
+                             * (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])))
     value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"], origin_ms=5000,
-                 up=dict(bytes=1_200_000), down=dict(bytes=1_200_000), snapshots=[dict(up=queues, down=queues)],
+                 up=crossed, down=crossed, snapshots=[dict(up=queues, down=queues)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])
     return value | dict(verdict=verify(cell, seed, observed, value, dict(origin_ms=5000)))
@@ -163,5 +166,5 @@ def site(output: Path, lay_out):
                                          (cells[-3], "failed", "SYNTHETIC: adapter exited early")):
                 gaps[cell] = dict(status=status, reason=reason)
                 del captures[cell]
-        lay_out(output, run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
+        lay_out(run, output, run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
                 {cell: root / cell.path for cell in captures})

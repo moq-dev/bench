@@ -1,0 +1,38 @@
+---
+import Reference from "@/components/Reference.astro";
+import Page from "@/layouts/Page.astro";
+import { latest } from "@/lib/data";
+import { GAPS } from "@/lib/readout";
+import Notes from "@/voice/components/Notes.astro";
+import { VOICE_DOCS } from "@/voice/lib/files";
+import { TABLES } from "@/voice/lib/run";
+
+const run = latest("voice");
+const tables = TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) })).filter((table) => table.keys.length);
+---
+
+<Page run={run} tab="data" title="Method & data · Voice AI · bench.moq.dev" description="How the Voice benchmark runs, what is not equal between stacks, what each metric means, and the JSON behind every number.">
+	<div class="lede">
+		<h1>How it works, and where the numbers are</h1>
+		<p>Every caller says the same sentence over the same line. One speech recognizer writes down what each agent received, and the agent answers with the same {run.reply.seconds} second reply.</p>
+	</div>
+
+	<section aria-labelledby="method">
+		<h2 id="method">Method</h2>
+		<ul class="rules">
+			<li><h3>Real stacks</h3><p>Each one carries speech with its own transport, repair and playout. Nothing is added for this test.</p></li>
+			<li><h3>Real packets</h3><p>Linux <code>tc netem</code> shapes a link between two network namespaces. A run is void unless the kernel saw the speech cross it.</p></li>
+			<li><h3>Three seeds</h3><p>Each cell runs {run.seeds.length} times with fixed random seeds. Tables show the median and the spread.</p></li>
+			<li><h3>A fast voice</h3><p>The agent makes its reply {run.reply.speed} times faster than it plays, as speech synthesizers do.</p></li>
+			<li><h3>Black box</h3><p>The shared harness records both ends, and one grader scores them all. No stack reports its own score.</p></li>
+			<li><h3>All or nothing</h3><p>A run is published only when every cell passes. A cell that did not reads <b>{GAPS.missing}</b>, <b>{GAPS.void}</b> or <b>{GAPS.failed}</b>.</p></li>
+		</ul>
+	</section>
+
+	<section aria-labelledby="unequal">
+		<h2 id="unequal">What is not equal</h2>
+		<Notes run={run} notes={run.notes} title="" />
+	</section>
+
+	<Reference run={run} tables={tables} docs={VOICE_DOCS} />
+</Page>

@@ -1,0 +1,116 @@
+---
+// How late each moment of the turn that the test drops arrived. The script draws it from the checked seed's raw timeline.
+import { rate } from "@/lib/views";
+import type { VoiceRun, VoiceScenario } from "@/voice/lib/run";
+
+interface Props {
+	run: VoiceRun;
+	scenario: VoiceScenario;
+}
+
+const { run, scenario } = Astro.props;
+const reply = scenario.direction === "down";
+const { seconds } = reply ? run.reply : run.caller;
+const { steps, ...link } = scenario.links[scenario.direction];
+const bands = steps.flatMap((step, i) => {
+	const to = steps[i + 1]?.at_s ?? null;
+	if (step.new_address) return [{ from: step.at_s, to: step.at_s, label: "New address" }];
+	if (step.loss_pct > link.loss_pct) return [{ from: step.at_s, to, label: step.loss_pct === 100 ? (reply ? "Made while the line was down" : "Line down") : `${step.loss_pct}% loss` }];
+	if (step.bits_per_second && step.bits_per_second !== link.bits_per_second) return [{ from: step.at_s, to, label: rate(step.bits_per_second) }];
+	return [];
+});
+---
+
+<div class="delay">
+	<script is:inline type="application/json" set:html={JSON.stringify({ seconds, bands, reply }).replaceAll("<", "\\u003c")} />
+	<h3>How late each moment arrived</h3>
+	<p>The line moves with the clip, and a click jumps to the moment something was said. If it was a second late, it plays a second later.{reply && " The delay is against a reply that plays at once, without a break."}</p>
+	<p class="status" role="status">Loading the timeline</p>
+	<noscript><p>The chart needs JavaScript. The same data is in {reply ? "reply-timeline.jsonl" : "voice-timeline.jsonl"} below.</p></noscript>
+	<div class="plot">
+		<div role="slider" tabindex="0" hidden aria-label={reply ? "Moment in the agent's reply" : "Moment in the caller's sentence"} aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+		<div class="tip" hidden aria-hidden="true"></div>
+	</div>
+	<details>
+		<summary>As a table</summary>
+		<div class="sheet twin" role="region" tabindex="0" aria-label="Delay as a table"></div>
+	</details>
+</div>
+
+<style is:global>
+	.delay {
+		display: grid;
+		gap: 0.6rem;
+		min-width: 0;
+	}
+
+	.delay .plot {
+		position: relative;
+		min-width: 0;
+	}
+
+	.delay [role="slider"] {
+		touch-action: pan-y;
+		cursor: crosshair;
+		overflow: hidden;
+	}
+
+	.delay svg {
+		display: block;
+	}
+
+	.delay .tip {
+		position: absolute;
+		top: 2.2rem;
+	}
+
+	.delay text {
+		fill: var(--soft);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.delay .strong {
+		fill: var(--ink);
+		font-weight: 600;
+	}
+
+	.delay .grid {
+		stroke: var(--rule);
+	}
+
+	.delay .axis {
+		stroke: var(--axis);
+	}
+
+	.delay .band {
+		fill: var(--gap);
+		opacity: 0.75;
+	}
+
+	.delay .series {
+		fill: none;
+		stroke: var(--pen);
+		stroke-width: 2.5;
+		stroke-linejoin: round;
+	}
+
+	.delay .lane {
+		fill: var(--surface);
+		stroke: var(--rule);
+	}
+
+	.delay .lost {
+		fill: var(--ink);
+	}
+
+	.delay .cross {
+		stroke: var(--ink);
+	}
+</style>
+
+<script>
+	import { delay } from "@/voice/scripts/delay";
+
+	for (const root of document.querySelectorAll<HTMLElement>(".delay")) delay(root);
+</script>
