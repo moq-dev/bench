@@ -125,7 +125,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
                    source, work, control]
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as supervisor:
             try:
-                monitor(supervisor, evidence / "host.jsonl")
+                monitor(supervisor, evidence / "host.jsonl", POLICY["min_idle_pct"])
             finally:
                 # Also reap both roles if startup or capture failed.
                 try:
