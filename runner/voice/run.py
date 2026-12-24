@@ -174,5 +174,6 @@ def main():
     parser.add_argument("--profile", choices=voice_profiles())
     parser.add_argument("--max-latency-ms", type=int, default=VOICE_DEFAULT_LATENCY_MS)
     args = parser.parse_args()
-    model_dir()  # Unpack once, before parallel graders share it.
+    with exclusive():
+        model_dir()  # Unpack once, before parallel graders share it.
     run_voice(args.output.resolve(), adapter=args.adapter, profile=args.profile, max_latency_ms=args.max_latency_ms)
