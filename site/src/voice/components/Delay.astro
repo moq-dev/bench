@@ -15,14 +15,14 @@ const { steps, ...link } = scenario.links[scenario.direction];
 const bands = steps.flatMap((step, i) => {
 	const to = steps[i + 1]?.at_s ?? null;
 	if (step.new_address) return [{ from: step.at_s, to: step.at_s, label: "New address" }];
-	if (step.loss_pct > link.loss_pct) return [{ from: step.at_s, to, label: step.loss_pct === 100 ? "Line down" : `${step.loss_pct}% loss` }];
+	if (step.loss_pct > link.loss_pct) return [{ from: step.at_s, to, label: step.loss_pct === 100 ? (reply ? "Made while the line was down" : "Line down") : `${step.loss_pct}% loss` }];
 	if (step.bits_per_second && step.bits_per_second !== link.bits_per_second) return [{ from: step.at_s, to, label: rate(step.bits_per_second) }];
 	return [];
 });
 ---
 
 <div class="delay">
-	<script is:inline type="application/json" set:html={JSON.stringify({ seconds, bands }).replaceAll("<", "\\u003c")} />
+	<script is:inline type="application/json" set:html={JSON.stringify({ seconds, bands, reply }).replaceAll("<", "\\u003c")} />
 	<h3>How late each moment arrived</h3>
 	<p>The line moves with the clip, and a click jumps to the moment something was said. If it was a second late, it plays a second later.{reply && " The delay is against a reply that plays at once, without a break."}</p>
 	<p class="status" role="status">Loading the timeline</p>

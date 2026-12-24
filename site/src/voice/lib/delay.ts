@@ -1,6 +1,15 @@
 // Reads one seed's voice-timeline.jsonl or reply-timeline.jsonl. Times are in seconds from the start of the turn.
 
 const TICK_S = 0.01;
+/** How much of the reply each hand-off in adapter.json carries. */
+const CHUNK_S = 0.02;
+
+/** A stretch of a turn that the test did something to. Without an end, it lasts as long as the turn. */
+export interface Band {
+	from: number;
+	to: number | null;
+	label: string;
+}
 
 /** 10 ms of a turn, and how late it arrived in milliseconds, or null if it never did. */
 export interface Tick {
@@ -24,6 +33,23 @@ export function parse(text: string, seconds: number | null): Tick[] {
 	const length = Math.round(seconds / TICK_S);
 	if (rows.length < length) throw new Error(`the timeline stops after ${rows.length} of ${length} rows`);
 	return rows.slice(0, length);
+}
+
+/**
+ * Move bands from the clock to the reply's own time, using when the agent handed over each chunk.
+ * Most agents make the reply faster than it plays, so half a second of outage can hit seconds of speech.
+ */
+export function made(bands: Band[], handoffs: number[], ticks: Tick[]): Band[] {
+	if (handoffs.length !== Math.ceil((ticks.length * TICK_S) / CHUNK_S - 1e-9))
+		throw new Error(`${handoffs.length} hand-offs do not match ${ticks.length} timeline rows`);
+	const chunk = (at: number) => {
+		const found = handoffs.findIndex((handoff) => handoff - handoffs[0] >= 1000 * at);
+		return found < 0 ? null : found * CHUNK_S;
+	};
+	return bands.flatMap(({ from, to, label }) => {
+		const start = chunk(from);
+		return start === null ? [] : [{ from: start, to: to === null ? null : chunk(to), label }];
+	});
 }
 
 /** Join neighbors that did or did not arrive. */
