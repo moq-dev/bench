@@ -20,6 +20,8 @@ stays on one rendition (Clean and `low-bw`).
   test, and the gap in `adapters/moq-native/README.md`.
 - Add a live test that switches rendition, then verify Clean, `low-bw` and
   `cellular-step` on 3 seeds through `python3 -m runner`.
+- An impaired sender may never send native 720p here. That is a result, not a
+  failed run.
 - Never classify a picture by the manifest's renditions, which can name one that
   showed nothing. Never pin one with `--video-name`: it turns the row's ABR off.
 
@@ -29,7 +31,7 @@ stays on one rendition (Clean and `low-bw`).
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525) lets `moq play --output-video` record across a rendition switch ([moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456)). Check that it is merged, and that its canvas counts renditions the catalog lists as `enabled: false`: [a constrained publisher otherwise gets a 320x180 file](https://github.com/moq-dev/moq/pull/13525#issuecomment-8024739652).
+- moq-dev/moq: [moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525) lets `moq play --output-video` record across a rendition switch ([moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456)). Check that it is merged. Its head `3405a1b` passed relay `cellular-step` captures in both directions with this adapter.
 - moq-dev/moq: [moq-dev/moq#13472](https://github.com/moq-dev/moq/issues/13472) stops a direct JS reader hanging after its caller reconnects, which fails `voice-moq-js` on any newer pin. Check that the issue is closed and the fix is on `main`.
 
 ## Related
