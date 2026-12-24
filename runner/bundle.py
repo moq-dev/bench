@@ -70,9 +70,12 @@ def clean(report, values):
             raise ValueError(f"Clean requires {key} >= {floor}")
     if values["audio.silence_pct"] > POLICY["max_silence_pct"]:
         raise ValueError("excessive Clean silence")
-    offset = values["av_sync.lip_sync_ms.p50"]
-    if offset is None or abs(offset) > 30:
-        raise ValueError("Clean lip sync outside ±30 ms")
+
+
+def clean_lip_sync(offsets):
+    """Gate the whole Clean cell, since one seed holds one display phase and one WebRTC sync error."""
+    if len(offsets) != len(SEEDS) or None in offsets or median(map(abs, offsets)) > 30:
+        raise ValueError(f"Clean lip sync outside ±30 ms in most seeds: {offsets}")
 
 
 def summarize(values):

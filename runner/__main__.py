@@ -9,7 +9,7 @@ from pathlib import Path
 
 from grader.grade import grade
 from grader.y4m import FPS, Video
-from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
+from .bundle import TRANSPORT, clean, clean_lip_sync, fingerprint, index, metrics, native_resolution
 from .host import exclusive
 from .matrix import GROUPS, POLICY, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
@@ -42,6 +42,7 @@ def run(output: Path, adapter=None, scenario=None):
                     raise ValueError("incomplete stamped input")
                 for file in source.iterdir():
                     file.chmod(0o444)
+            offsets = []
             for seed in SEEDS:
                 destination = bundle / cell.path / str(seed)
                 print(destination.relative_to(bundle), flush=True)
@@ -64,7 +65,10 @@ def run(output: Path, adapter=None, scenario=None):
                         native_resolution(timestamps, manifest.get("decoded_sizes"))
                     if cell.scenario == "clean":
                         clean(report, values)
+                        offsets.append(values["av_sync.lip_sync_ms.p50"])
                     completed[cell, seed] = fingerprint(destination)
+            if cell.scenario == "clean":
+                clean_lip_sync(offsets)
         if adapter is None and scenario is None:
             result = index(bundle, completed)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")

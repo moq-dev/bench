@@ -140,11 +140,18 @@ class Runner(unittest.TestCase):
             ("video", "frames_received_pct", 97.99), ("video", "vmaf", None),
             ("video", "vmaf", {"mean": 69.99, "p05": 0}), ("audio", "visqol_mos", 2.79),
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
-            ("av_sync", "lip_sync_ms", None), ("av_sync", "lip_sync_ms", {"p50": -31, "p95": 0}),
             ("av_sync", "within_45ms_pct", 79.99),
         ):
             with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError):
                 bundle.clean(good, bundle.metrics(good))
+
+    def test_clean_lip_sync(self):
+        for good in ([30, -30, 30], [5, 31, 4], [-44, 0, 30]):
+            bundle.clean_lip_sync(good)
+        # Opposite misses must not cancel out.
+        for bad in ([31, 31, 0], [-31, 0, 31], [0, 0, None], [0, 0]):
+            with self.subTest(offsets=bad), self.assertRaisesRegex(ValueError, "lip sync"):
+                bundle.clean_lip_sync(bad)
 
     def test_lock_and_contention(self):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():

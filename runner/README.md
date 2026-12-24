@@ -251,15 +251,22 @@ Take differences between monotonic samples for utilization. Sampling starts
 as the runner creates the namespaces, repeats every second and ends once both
 roles exit.
 
-The epoch-1 Clean gates apply to the scored window of every seed. Require
+The epoch-1 Clean gates apply to the scored window of every seed, except lip offset. Require
 native 1280×720 decoding in every frame, at least 29 effective fps and 98%
 frame coverage. All startup metrics must exist, with 720p reached within the
 warmup. Mean VMAF must reach 70 and ViSQOL
 MOS 2.8. These are sanity floors with room for software encoders
 and VoIP Opus. Require at least 98% audio coverage and at most
-2% silence so a short surviving fragment cannot pass. Median signed lip
-offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
-allowing initial convergence while checking drift. Two consecutive full
+2% silence so a short surviving fragment cannot pass. At least 80% of
+audio/video pairs must be within ±45 ms, allowing initial convergence while
+checking drift.
+
+One Clean gate covers the three seeds together: at least two must have a median
+lip offset within ±30 ms, on either side. One seed is one draw. Its frames keep
+one phase against the 60 Hz display, and WebRTC leaves any offset it measures
+below 30 ms uncorrected. The rule is the same for every row.
+
+Two consecutive full
 one-second intervals below 5% host idle invalidate a capture. I/O wait and
 steal count as busy. Offline stamping and grading are outside that window.
 
