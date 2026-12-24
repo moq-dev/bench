@@ -173,13 +173,13 @@ def ladder(final, catalog):
     )
 
 
-def send(args, stack, work, connection, *settings):
+def send(args, stack, work, connection):
     """Start the publisher, which holds frame 0 until the player subscribes."""
     if "--listen" not in connection:
         # Its media report is read here rather than across the impaired link.
         connection = (*connection, *listening("127.0.0.1"))
     return moq(stack, "publisher", work, connection, "import", "--linger", LINGER, "--report",
-               "raw", "--software", "--demand", *(LADDER if args.relay else ()), *settings,
+               "raw", "--software", "--demand", *(LADDER if args.relay else ()),
                "--video-file", args.input_video, "--audio-file", args.input_audio)
 
 

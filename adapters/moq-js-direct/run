@@ -20,8 +20,6 @@ from browser import browse, leave_together, parse, received, sent  # noqa: E402
 # The only place a listening publisher tells which send estimate its encoders follow.
 native.LOG += ",moq::inbound=trace"
 PAGE = Path(os.environ["BENCH_MOQ_JS_RELAY"])
-# The bitrate of the page's own Opus encoder.
-AUDIO = ("--audio-bitrate", "64000")
 # `moq` serves its certificate's hash over TCP on the port it was given, so `:0` would not
 # reveal it. Nothing else runs in this end's own network namespace.
 PORT = 4443
@@ -63,7 +61,7 @@ def server(args, work, stack):
     args.relay = False
     # The generated certificate must name the address that Chromium dials.
     connection = ("--listen", f"{args.local_ip}:{PORT}", "--listen-tls-generate", args.local_ip, "--auth-public", "")
-    process = (native.send(args, stack, work, connection, *AUDIO) if args.sending
+    process = (native.send(args, stack, work, connection) if args.sending
                else native.play(args, stack, work, connection))
     process.find(rf"listening addr=\S+:{PORT}\b")
     native.publish(args.control_dir / "server.json", {"port": PORT, "pin": pin(process, args.local_ip)})

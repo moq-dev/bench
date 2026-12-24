@@ -26,14 +26,15 @@ one as the mirror of the other. Clean runs in both modes for the same reason.
 
 ## Compared with the relay row
 
-The capture, 720p output file, Opus's 64 kbps, on-demand encoding, automatic
-playback delay and 6 s playout tail are the same. These differ:
+The capture, 720p output file, on-demand encoding, automatic playback delay and
+6 s playout tail are the same. These differ:
 
 | Difference | Why |
 | --- | --- |
 | One adaptive 720p encoder instead of three renditions | A ladder lets a relay choose per viewer. Here the encoder follows the only viewer's link |
 | `kodecs-h264` encodes and decodes at the peer | It is what the flake's `moq` runs without a GPU. `--software` keeps hosts with one the same |
 | `moq` encodes Constrained Baseline, the page Main | Each stack's own setting. Both pick about 4 Mbps on Clean by themselves |
+| Opus runs at 32 kbps mono from the page and 99 kbps stereo from `moq` | Each ships its own [bitrates](../../runner/README.md#bitrate-demand), and `moq` codes the mono clip as stereo |
 | The peer's timestamps are `moq play`'s hand-off times | It has no page. The runner adds the same display and speaker delay to every native player |
 | The certificate port is fixed at 4443 | `moq` serves its certificate hash on the TCP port it was given, and logs only the QUIC one |
 
