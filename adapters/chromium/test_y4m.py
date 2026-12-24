@@ -2,6 +2,7 @@
 
 import io
 from pathlib import Path
+import random
 import struct
 import tempfile
 import unittest
@@ -10,29 +11,48 @@ from grader.y4m import Video, barcode, decode
 from . import y4m
 
 
+def i420(width, height, luma):
+    """Wrap a luma plane as the worker posts it, over chroma of all U then all V."""
+    chroma = ((width + 1) // 2) * ((height + 1) // 2)
+    return struct.pack('<HH', width, height) + luma + b'U' * chroma + b'V' * chroma
+
+
 class TestCapture(unittest.TestCase):
-    def test_native_and_switching(self):
-        switching = [(320, 180), (1280, 720), (480, 270), (1280, 720), (320, 180)]
-        for sizes in ([(480, 270)], [(320, 180), (480, 270), (320, 180)], [(1280, 720)] * 2, switching):
-            with self.subTest(sizes=sizes), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "video.y4m"
-                output = path.open("w+b")
-                native = []
-                for i, (w, h) in enumerate(sizes):
-                    strip = barcode(i, w)[: w * round(h * 36 / 720)]
-                    pixels = strip.ljust(w * h, b'Y') + (b'U' * (w * h // 4)) + (b'V' * (w * h // 4))
-                    native.append(y4m.append(output, struct.pack('<HH', w, h) + pixels))
-                with output:
-                    histogram = y4m.finish(output, native)
-                self.assertEqual(histogram, {f"{w}x{h}": sizes.count((w, h)) for w, h in sizes})
-                video = Video(path)
-                self.assertEqual(native, sizes)
-                width, height = max(sizes)
-                self.assertEqual((video.width, video.height), (width, height))
-                self.assertEqual([decode(video, i) for i in range(len(video))], list(range(len(sizes))))
-                for frame in video:
-                    chroma = width * height // 4
-                    self.assertEqual(frame[width * height:].tobytes(), b'U' * chroma + b'V' * chroma)
+    def capture(self, frames):
+        """Write frames like an adapter, and return their histogram and what the grader reads."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "video.y4m"
+        with path.open("w+b") as output:
+            histogram = y4m.finish(output, [y4m.append(output, frame) for frame in frames])
+        video = Video(path)
+        self.assertEqual((video.width, video.height, len(video)), (1280, 720, len(frames)))
+        return histogram, video
+
+    def test_every_size_fills_the_canvas(self):
+        # An odd layer, one with another aspect and one under the reader's own minimum included.
+        sizes = [(320, 180), (1280, 720), (480, 270), (240, 135), (320, 176), (160, 90), (1280, 720), (320, 180)]
+        frames = [i420(w, h, barcode(i, w)[: w * round(h * 36 / 720)].ljust(w * h, b'Y')) for i, (w, h) in enumerate(sizes)]
+        histogram, video = self.capture(frames)
+        self.assertEqual(histogram, {f"{w}x{h}": sizes.count((w, h)) for w, h in sizes})
+        self.assertEqual([decode(video, i) for i in range(len(video))], list(range(len(sizes))))
+        chroma = 1280 * 720 // 4
+        for frame in video:
+            self.assertEqual(frame[1280 * 720:].tobytes(), b'U' * chroma + b'V' * chroma)
+        self.assertEqual(video[1].tobytes(), frames[1][4:])
+
+    def test_a_picture_scores_alike_whatever_else_was_captured(self):
+        # A capture that never reached 720p used to keep a small file, for the grader to enlarge.
+        low = i420(320, 180, random.Random(1).randbytes(320 * 180))
+        _, alone = self.capture([low])
+        _, beside = self.capture([low, i420(1280, 720, bytes(1280 * 720))])
+        self.assertEqual(alone[0].tobytes(), beside[0].tobytes())
+
+    def test_enlarges_like_a_screen(self):
+        # Linear sampling at pixel centers, as GPU textures define it. No overshoot past the source's 0 and 200.
+        _, video = self.capture([i420(320, 180, (bytes(160) + b'\xc8' * 160) * 180)])
+        row = video[0][360 * 1280 + 636 : 360 * 1280 + 644].tolist()
+        self.assertEqual(row, [0, 0, 25, 75, 125, 175, 200, 200])
 
     def test_bad_geometry_or_length(self):
         for w, h, count in [(321, 180, 86670), (320, 180, 86399), (0, 0, 0), (1282, 720, 1384560)]:
@@ -40,30 +60,4 @@ class TestCapture(unittest.TestCase):
                 y4m.append(io.BytesIO(), struct.pack('<HH', w, h) + bytes(count))
 
     def test_total_loss(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "empty.y4m"
-            with path.open("w+b") as output:
-                self.assertEqual(y4m.finish(output, []), {})
-            self.assertEqual(len(Video(path)), 0)
-
-    def test_below_grader_minimum(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "small.y4m"
-            with path.open("w+b") as output:
-                size = y4m.append(output, struct.pack('<HH', 160, 90) + bytes(160 * 90 * 3 // 2))
-                counts = y4m.finish(output, [size])
-            self.assertEqual(counts, {"160x90": 1})
-            video = Video(path)
-            self.assertEqual((video.width, video.height, len(video)), (320, 180, 1))
-
-    def test_odd_layer(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "odd.y4m"
-            pixels = b'Y' * (240 * 135) + b'U' * 8160 + b'V' * 8160
-            with path.open("w+b") as output:
-                size = y4m.append(output, struct.pack('<HH', 240, 135) + pixels)
-                counts = y4m.finish(output, [size])
-            self.assertEqual(counts, {"240x135": 1})
-            video = Video(path)
-            self.assertEqual((video.width, video.height), (240, 136))
-            self.assertEqual(video[0].tobytes(), b'Y' * (240 * 136) + b'U' * 8160 + b'V' * 8160)
+        self.assertEqual(self.capture([])[0], {})

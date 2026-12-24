@@ -470,6 +470,11 @@ fn round_trip_across_live_reconfiguration() {
             let n = encode_video(raw.as_mut_ptr(), pts as i64, rate, pts == 2, &mut packet);
             assert!(n > 0);
             let unit = std::slice::from_raw_parts(packet, n as usize);
+            // Slices per host core would multiply the packets each frame needs.
+            let slices = unit
+                .windows(4)
+                .filter(|w| w[..3] == [0, 0, 1] && matches!(w[3] & 31, 1 | 5));
+            assert_eq!(slices.count(), 1);
             assert_eq!(
                 unit.windows(4)
                     .any(|w| w[..3] == [0, 0, 1] && w[3] & 31 == 5),

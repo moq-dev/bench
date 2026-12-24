@@ -1,0 +1,37 @@
+---
+import Capacity from "@/components/Capacity.astro";
+import Numbers from "@/components/Numbers.astro";
+import Page from "@/layouts/Page.astro";
+import { latest, type Mode } from "@/lib/data";
+import { facts, MODES, media } from "@/lib/views";
+
+export function getStaticPaths() {
+	return Object.entries(latest().suites).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
+}
+
+const run = latest();
+const { suite, scenario: name } = Astro.params;
+const scenario = run.scenarios[`${suite}/${name}`];
+const link = media(scenario);
+const modes = (Object.keys(MODES) as Mode[]).filter((mode) => Object.keys(run.cells).some((path) => path.endsWith(`/${suite}/${name}/${mode}`)));
+---
+
+<Page run={run} tab={suite} title={`${scenario.label} · bench.moq.dev`} description={`${scenario.about} Every number for every stack.`}>
+	<div class="lede">
+		<p class="crumbs"><a href={suite === Object.keys(run.suites)[0] ? "/" : `/${suite}/`}>{run.suites[suite].label}</a></p>
+		<h1>{scenario.label}</h1>
+		<p>{scenario.about}</p>
+		<Capacity scenario={scenario} top={link.bits_per_second ? Math.max(link.bits_per_second, ...link.steps.map((step) => step.bits_per_second)) : 1} axis />
+		<ul class="facts">
+			{facts(link).map((fact) => <li>{fact}</li>)}
+			<li>{scenario.duration_s} s scored after a {run.warmup_s} s warmup</li>
+		</ul>
+	</div>
+	{modes.map((mode) => (
+		<section aria-labelledby={mode}>
+			<h2 id={mode}>{MODES[mode].label}</h2>
+			<p>{link.bits_per_second || link.delay_ms ? MODES[mode].about : "Nothing is impaired, so each stack runs once, except where its two ends differ."} Each dot is one seed.</p>
+			<Numbers run={run} suite={suite} scenario={name} mode={mode} />
+		</section>
+	))}
+</Page>

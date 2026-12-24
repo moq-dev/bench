@@ -18,6 +18,7 @@ The sender plays the stamped epoch-1 inputs from one clock. The initial
 and desired rates use the runner's upper calibration point of 4 Mbps for
 video and 64 kbps for mono Opus. The str0m TWCC estimate up to that demand,
 less the audio allocation, drives live x264 ABR and VBV reconfiguration.
+x264 runs one thread, since it otherwise cuts each frame into a slice per host core.
 str0m owns the packet queue, pacing and retransmissions. Both roles run
 video codecs on their own thread, so a slow frame cannot delay Opus packets.
 

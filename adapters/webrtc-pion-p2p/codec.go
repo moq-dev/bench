@@ -23,6 +23,9 @@ static x264_t *open_video(int width, int height, int fps, int kbps) {
     p.i_fps_den = 1;
     p.i_level_idc = 31;
     p.i_keyint_max = fps;
+    // The default is one slice per thread and a thread count from the host's cores. On 64
+    // cores that sent every frame in at least 11 packets, however small.
+    p.i_threads = 1;
     p.b_repeat_headers = p.b_annexb = 1;
     p.i_log_level = X264_LOG_WARNING;
     p.rc.i_rc_method = X264_RC_ABR;

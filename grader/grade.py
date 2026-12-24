@@ -72,6 +72,9 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
     """Score media after the warmup, emitting evidence only after all backends succeed."""
     ref = Video(reference / "video.y4m")
     cap = Video(capture / "video.y4m")
+    # Enlarging here as well would score a picture by who enlarged it.
+    if (cap.width, cap.height) != (1280, 720):
+        raise ValueError(f"expected a 1280x720 capture, got {cap.width}x{cap.height}")
     speech = audio.read_wav(reference / "audio.wav")
     pcm = audio.read_wav(capture / "audio.wav")
     if (
@@ -84,7 +87,6 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
     if type(warmup_s) is not int or not 0 <= warmup_s < len(ref) / FPS:
         raise ValueError("warmup must be whole seconds within the reference")
     shown, clock = clocks(capture / "timestamps.json", len(cap), len(pcm))
-    # The canvas holds the largest decoded frame, so a larger claim is false.
     if any(entry.width > cap.width or entry.height > cap.height for entry in shown):
         raise ValueError("native video size exceeds the captured canvas")
     output.parent.mkdir(parents=True, exist_ok=True)

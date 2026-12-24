@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Run one role of a MoQ JS broadcast through moq-relay, per the runner contract."""
+
+import argparse
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import wave
+from contextlib import nullcontext
+from pathlib import Path
+from urllib.request import urlopen
+
+from evidence import active, egress, encoded, estimates, offered
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from chromium import y4m  # noqa: E402
+
+PAGE, RELAY = (Path(os.environ[name]) for name in ("BENCH_MOQ_JS_RELAY", "BENCH_MOQ_NATIVE"))
+RATE = 48_000
+# The relay never logs this port. Nothing else shares the namespace, so it can be fixed.
+METRICS = "127.0.0.1:9101"
+
+
+def start_relay(ip):
+    """Serve QUIC to both ends, and return it with its port and certificate hash."""
+    # One listener covers the veth for the impaired role and loopback for this one.
+    relay = subprocess.Popen([RELAY / "bin/moq-relay", "--listen", "0.0.0.0:0", "--auth-public", "",
+                              "--listen-tls-generate", ip, "--web-http-listen", "127.0.0.1:0",
+                              "--internal-listen", METRICS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             # Plain logs keep the bind scrape independent of the caller's terminal.
+                             text=True, env=dict(os.environ, NO_COLOR="1"))
+    ports = {}
+    for line in relay.stdout:
+        print(line, file=sys.stderr, end="")
+        if match := re.search(r'listening addr=[\d.]+:(\d+) kind="(http|quic)"', line):
+            ports[match[2]] = int(match[1])
+        if len(ports) == 2:
+            break
+    else:
+        raise RuntimeError("relay failed to bind")
+    threading.Thread(target=lambda: sys.stderr.writelines(relay.stdout), daemon=True).start()
+    with urlopen(f"http://127.0.0.1:{ports['http']}/certificate.sha256") as response:
+        pin = response.read().decode().strip()
+    return relay, {"port": ports["quic"], "pin": pin}
+
+
+def browse(args, host, server, work):
+    """Run this role's browser to completion. Return what it observed, and decoded_sizes if it received."""
+    config = {key: str(value) for key, value in vars(args).items() if value}
+    config |= dict(endpoint=f"{host}:{server['port']}", pin=server["pin"], result=str(work / "result.json"))
+    if args.input_audio:
+        with wave.open(str(args.input_audio)) as wav:
+            if wav.getparams()[:3] != (1, 2, RATE):
+                raise ValueError("expected mono 48 kHz PCM16")
+            (work / "source.pcm").write_bytes(wav.readframes(wav.getnframes()))
+        config["input_pcm"] = str(work / "source.pcm")
+    else:
+        config["output_pcm"] = str(work / "pcm")
+    sizes, decoded = [], None
+    with (args.output_video.open("w+b") if args.output_video else nullcontext() as capture,
+          subprocess.Popen(["node", HERE / "driver.mjs"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as driver):
+        try:
+            driver.stdin.write(json.dumps(config).encode())
+            driver.stdin.close()
+            while header := driver.stdout.read(4):
+                sizes.append(y4m.append(capture, driver.stdout.read(*struct.unpack("<I", header))))
+            if driver.wait():
+                raise subprocess.CalledProcessError(driver.returncode, driver.args)
+        finally:
+            driver.kill()
+        if args.output_video:
+            decoded = y4m.finish(capture, sizes)
+    return json.loads((work / "result.json").read_text()), decoded
+
+
+def sent(args, observed):
+    """Describe the publisher's encoders."""
+    reports = observed["reports"]
+    manifest = {"encoder": observed["encoder"], "estimates": estimates(reports), "publisher_reports": reports,
+                "ladder": {"active_renditions": active(reports[-1])}}
+    return manifest | ({"encoded_bytes": {"up": encoded(reports[-1])}} if args.mode == "sender" else {})
+
+
+def received(args, observed, decoded, work):
+    """Write the capture and describe the subscriber."""
+    # The player renders at the speaker's rate. A pipe keeps FFmpeg's duration guesses out of the sample count.
+    rate, log = observed["sampleRate"], observed["timestamps"]
+    pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", work / "pcm",
+                          "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE).stdout
+    with wave.open(str(args.output_audio), "wb") as out:
+        out.setparams((1, 2, RATE, 0, "NONE", ""))
+        out.writeframes(pcm)
+    audio = [block | {"sample": round(block["sample"] * RATE / rate)} for block in log["audio"]]
+    args.timestamps_out.write_text(json.dumps(log | {"audio": audio}))
+    codecs = observed["codecs"]
+    return {"decoder": observed["decoder"], "audio_decoder": observed["audioDecoder"],
+            "video_codec": "h264" if codecs["video"].startswith(("avc1.", "avc3.")) else codecs["video"],
+            "audio_codec": codecs["audio"], "decoded_sizes": decoded,
+            "ladder": {"catalog_renditions": offered(observed["renditions"])},
+            "player": observed["player"], "receiver": {"presentation": observed["presentation"]}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--role", choices=("impaired", "peer"), required=True)
+    parser.add_argument("--mode", choices=("sender", "receiver"), required=True)
+    for name in ("local-ip", "peer-ip"):
+        parser.add_argument(f"--{name}", required=True)
+    for name in ("control-dir", "manifest-out"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    for name in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
+        parser.add_argument(f"--{name}", type=Path)
+    args = parser.parse_args()
+    # The runner hands the media files to the role that sends or receives them.
+    sending = (args.role == "impaired") == (args.mode == "sender")
+    inputs = args.input_video, args.input_audio
+    outputs = args.output_video, args.output_audio, args.timestamps_out
+    if not all(inputs if sending else outputs) or any(outputs if sending else inputs):
+        parser.error("wrong media paths for this role")
+
+    server = args.control_dir / "relay.json"
+    relay, versions, offered_bytes = None, {}, {}
+    # The page's PCM passes through here, so keep it beside the output instead of in tmpfs.
+    with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as directory:
+        work = Path(directory)
+        try:
+            if args.role == "peer":
+                relay, address = start_relay(args.local_ip)
+                server.with_suffix(".tmp").write_text(json.dumps(address))
+                server.with_suffix(".tmp").replace(server)
+                observed, decoded = browse(args, "127.0.0.1", address, work)
+                versions["moq-relay"] = (RELAY / "revision").read_text()
+                if args.mode == "receiver":
+                    # Count relay egress before downstream loss, never decoder input or QUIC retransmits.
+                    with urlopen(f"http://{METRICS}/metrics") as response:
+                        offered_bytes = {"encoded_bytes": {"down": egress(response.read().decode())}}
+            else:
+                while not server.exists():
+                    time.sleep(0.01)
+                observed, decoded = browse(args, args.peer_ip, json.loads(server.read_text()), work)
+        finally:
+            if relay:
+                # Every observation is in, and a graceful stop waits for the browsers' dead sessions.
+                relay.kill()
+                relay.wait()
+        manifest = sent(args, observed) if sending else received(args, observed, decoded, work)
+    manifest |= offered_bytes | {
+        "adapter": "moq-js-relay", "mode": args.mode, "topology": "relay",
+        "transport": observed["transport"], "hop": observed["hop"],
+        "connection": {args.role: {key: observed[key] for key in ("dials", "sessions")}},
+        "versions": versions | {"moq": (PAGE / "revision").read_text(), "chromium": observed["chromium"]}}
+    args.manifest_out.write_text(json.dumps(manifest, indent=2))
+    # The runner limits how long one role may outlive the other, and rescaling a long capture is slow.
+    written = args.control_dir / "written"
+    if not sending:
+        written.touch()
+    while not written.exists():
+        time.sleep(0.01)
+
+
+if __name__ == "__main__":
+    main()

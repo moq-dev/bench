@@ -204,6 +204,12 @@ class Golden(unittest.TestCase):
             with self.subTest(size=size), self.assertRaisesRegex(ValueError, error):
                 grade(self.ref, self.temp, self.temp / "result")
 
+    def test_small_canvas(self):
+        # The grader once enlarged these itself, about 10 VMAF points kinder than the capture does.
+        ffmpeg("-i", self.ref / "video.y4m", "-vf", "scale=320:180", self.temp / "video.y4m")
+        with self.assertRaisesRegex(ValueError, "1280x720 capture, got 320x180"):
+            grade(self.ref, self.temp, self.temp / "result")
+
     def test_lag_and_scaled_h264(self):
         compressed = self.temp / "low.mp4"
         ffmpeg(
@@ -221,7 +227,7 @@ class Golden(unittest.TestCase):
             "200k",
             compressed,
         )
-        ffmpeg("-i", compressed, self.temp / "video.y4m")
+        ffmpeg("-i", compressed, "-vf", "scale=1280:720:flags=bilinear", self.temp / "video.y4m")
         audio.write_wav(self.temp / "audio.wav", np.pad(self.speech, (24_000, 0)))
         log = {
             "origin_ms": 5000,
@@ -232,7 +238,7 @@ class Golden(unittest.TestCase):
         output = self.temp / "result"
         subprocess.run(["grader/grade", self.ref, self.temp, output], check=True)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 4)
+        self.assertEqual(report["schema_version"], 5)
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
         self.assertEqual(v["frames_received_pct"], 100)
