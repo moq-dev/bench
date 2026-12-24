@@ -1,3 +1,5 @@
+const median = (values) => values.toSorted((a, b) => a - b)[(values.length - 1) >> 1];
+
 // Turn processor blocks into contiguous PCM and the time each buffer played.
 //
 // No single block is trusted. Opening a device pulls several at once to fill
@@ -15,24 +17,32 @@ export function recording(blocks, origin) {
 	// Express each block as the time sample zero would have had. That only moves
 	// for good when a block is lost. A late block returns to it, so walk back from
 	// the end and let the earliest later block bound every one before it.
-	const runs = [];
-	const late = [];
+	const zeros = [];
 	let sample = pcm.length;
-	let start = Infinity;
+	let bound = Infinity;
 	for (let i = blocks.length - 1; i >= 0; --i) {
 		const block = blocks[i];
 		if (blocks[i + 1]?.timestamp < block.timestamp) offsets.pop();
 		sample -= block.pcm.length;
 		pcm.set(block.pcm, sample);
-		const zero = offsets.at(-1) + block.timestamp / 1000 - sample / 48;
-		// Round to whole blocks so jitter doesn't look like a lost one.
-		if (Math.round(((start - zero) * 48) / block.pcm.length) > 0) runs.unshift({ end: sample + block.pcm.length });
-		start = Math.min(start, zero);
-		Object.assign(runs[0], { sample, start });
-		late.push(block.time - start - sample / 48);
+		bound = Math.min(bound, offsets.at(-1) + block.timestamp / 1000 - sample / 48);
+		zeros[i] = bound;
 	}
-	// The earliest block bounds the clock but the typical one keeps it.
-	const typical = late.sort((a, b) => a - b)[(late.length - 1) >> 1];
+	// These bounds never fall. Round their rise since the run began to whole
+	// blocks, so jitter doesn't look like a lost one.
+	const runs = [];
+	for (const [i, { time, pcm }] of blocks.entries()) {
+		if (!i || Math.round(((zeros[i] - runs.at(-1).zeros[0]) * 48) / pcm.length) > 0)
+			runs.push({ sample, zeros: [], reads: [] });
+		const run = runs.at(-1);
+		run.zeros.push(zeros[i]);
+		run.reads.push(time - sample / 48);
+		run.end = sample += pcm.length;
+	}
+	// Late blocks can lead into a loss, so a run's middle block places it. The
+	// earliest block bounds that clock but the typical one keeps it.
+	for (const run of runs) run.start = median(run.zeros);
+	const typical = median(runs.flatMap(({ reads, start }) => reads.map((read) => read - start)));
 	// Delivery can start with silence before the sender connects. Cut everything
 	// from before the origin, wherever its reads landed.
 	const audio = [];

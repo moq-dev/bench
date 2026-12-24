@@ -90,12 +90,28 @@ test('a late callback is not a gap', () => {
 	near(recording(blocks, 0).audio, [[0, 1000]]);
 });
 
-test('a device that pulls unevenly keeps its typical schedule', () => {
-	// PulseAudio's period does not divide into 10 ms blocks.
-	const jitter = [-8, -4, 0, 4, 8];
-	const blocks = attached['a clean start'].map((b, i) =>
-		({ ...b, time: b.time + jitter[i % 5], timestamp: b.timestamp + jitter[i % 5] * 1000 }));
-	near(recording(blocks, 0).audio, [[0, 1000]]);
+// PulseAudio's period does not divide into 10 ms blocks. End on its earliest
+// phase, since no later block bounds the last few.
+const uneven = attached['a clean start'].map((b, i) => {
+	const jitter = [-4, 0, 4, 8, -8][i % 5];
+	return { ...b, time: b.time + jitter, timestamp: b.timestamp + jitter * 1000 };
+});
+
+test('a device that pulls unevenly keeps its typical schedule', () => near(recording(uneven, 0).audio, [[0, 1000]]));
+
+test('late blocks before a gap cannot hide it or move what follows', () => {
+	const late = attached['a clean start'].map((b, i) => {
+		const ms = { 98: 4, 99: 8 }[i] ?? 0;
+		return { ...b, time: b.time + ms, timestamp: b.timestamp + ms * 1000 };
+	});
+	for (const [blocks, lost] of [[late, 1], [uneven, 2]]) {
+		const { audio } = recording(blocks.filter((_, i) => i < 100 || i >= 100 + lost), 0);
+		assert.equal(audio.length, 2);
+		assert.equal(audio[0].capture_ms, 1000);
+		assert.equal(audio[1].capture_ms - audio[1].sample / 48, 1000 + lost * 10);
+		// The late blocks themselves are ambiguous, so the cut may include them.
+		assert.ok(audio[1].sample > 95 * 480 && audio[1].sample <= 100 * 480);
+	}
 });
 
 test('the receiver logs the native size of every frame', async () => {
