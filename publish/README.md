@@ -37,22 +37,20 @@ and pairing rules that `run.json` carries.
 ## The workflow
 
 [`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run`. With `deploy` it only rebuilds the
-site from the runs already published. Measuring runs third-party packages, so its machine is treated as hostile:
+site from the runs already published. Measuring runs third-party packages, so its machine is treated as hostile and shares
+nothing with the ones that hold a token:
 
-| Job | Runs | Secrets it can read |
-| --- | --- | --- |
-| `measure` | Every contender, with its npm, Go and Cargo dependencies | None |
-| `upload` | This publisher, on a wiped runner | The R2 token and the key that opens a sealed run |
-| `build` | The site's npm packages, on a wiped runner | None |
-| `deploy` | `wrangler`, on a wiped runner | The Cloudflare token |
+| Job | Machine | Runs | Secrets it can read |
+| --- | --- | --- | --- |
+| `measure` | Ours, the same for every run | Every contender, with its npm, Go and Cargo dependencies | None |
+| `upload` | GitHub's, new for each job | This publisher | The R2 token and the key that opens a sealed run |
+| `build` | GitHub's, new for each job | The site's npm packages | None |
+| `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
 
-- A wiped runner takes one job, then its home, work and Nix store are deleted. It shares none of them, and no cache, with
-  `measure`.
-- `measure` seals the run with a public key, because anyone can download the artifacts of a public repository. `upload`
-  opens it only if its SHA-256 is the one `measure` published as a job output, then checks every seed again.
-- This keeps a compromised contender away from the tokens, unless it can break out of its container through the kernel,
-  which the wiped runners share while they are on the host that measures. It can't make a compromised contender's numbers
-  true.
+- `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
+  that fails the checks in `upload` must never be seen. `upload` opens it and checks every seed again.
+- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over.
+- None of this can make a compromised contender's numbers true.
 
 ## One-time setup
 
@@ -74,11 +72,10 @@ The workflow needs these. All names are exact. Cloudflare items go in the accoun
    gh variable set BUNDLE_RECIPIENT -R moq-dev/bench --body "$(nix shell nixpkgs#age --command age-keygen -y bundle.key)"
    rm bundle.key
    ```
-7. Runners in the `moq-dev` organization, both limited to `bench.yml` on `main`:
-   - `public-async`, on the machine that measures. To measure elsewhere, change the label of `measure`.
-   - `deploy`, which takes one job, then deletes its home, work and Nix store. It shares none of them, and no cache, with
-     `measure`, and holds no credential for a private Nix cache. A container on the host that measures is enough, but
-     shares its kernel. Measuring on its own machine removes that.
+7. The runner that measures, in the `moq-dev` organization and limited to `bench.yml` on `main`. It doesn't exist yet.
+   [Issue 94](https://github.com/moq-dev/bench/issues/94) picks its host, which must stay quiet for a whole run: one
+   disturbed capture ends it, and nothing is recorded again. Put the runner's label on `measure` in `bench.yml`, the only
+   place that names it.
 
 ## By hand
 

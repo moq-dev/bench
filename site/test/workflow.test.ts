@@ -17,13 +17,15 @@ import { join } from "node:path";
 import { site } from "./fixture";
 
 interface Step {
+	id?: string;
 	name?: string;
 	uses?: string;
 	run?: string;
 	with?: Record<string, unknown>;
 }
 interface Job {
-	"runs-on": string[];
+	"runs-on": string | string[];
+	outputs?: Record<string, string>;
 	if?: string;
 	needs?: string;
 	environment?: string;
@@ -68,12 +70,28 @@ test("everything runs for main of this repository only", () => {
 	}
 });
 
-test("measuring shares no machine with any later job", () => {
-	expect(jobs.measure["runs-on"]).not.toContain("deploy");
+test("only measuring runs on our own machine", () => {
+	expect(jobs.measure["runs-on"]).toContain("self-hosted");
 	const { measure: _, ...later } = jobs;
 	expect(Object.keys(later)).toEqual(["upload", "build", "deploy"]);
-	for (const [name, job] of Object.entries(later)) {
-		expect([name, job["runs-on"]]).toEqual([name, ["self-hosted", "deploy"]]);
+	for (const [name, job] of Object.entries(later)) expect([name, job["runs-on"]]).toEqual([name, "ubuntu-24.04"]);
+});
+
+test("each job reads the very artifact that the job before it uploaded", () => {
+	const using = (job: string, action: string) =>
+		jobs[job].steps.filter((each) => each.uses?.startsWith(`actions/${action}-artifact@`));
+	for (const [from, to] of [
+		["measure", "upload"],
+		["upload", "build"],
+		["build", "deploy"],
+	]) {
+		const [sent, ...others] = using(from, "upload");
+		expect([from, others]).toEqual([from, []]);
+		expect(jobs[from].outputs?.artifact).toBe(`\${{ steps.${sent.id}.outputs.artifact-id }}`);
+		// A name could be taken over by a later artifact. An ID can't.
+		expect(using(to, "download").map((each) => each.with)).toEqual([
+			{ "artifact-ids": `\${{ needs.${from}.outputs.artifact }}`, path: expect.any(String) },
+		]);
 	}
 });
 
@@ -141,44 +159,39 @@ exec "$@"
 	return { ok: (await child.exited) === 0, output };
 }
 
-test("a run reaches the upload sealed, and only the one that was measured opens", async () => {
+test("a run reaches the upload sealed and whole", async () => {
 	const key = await Bun.$`age-keygen`.quiet().text();
 	const recipient = (await Bun.$`age-keygen -y < ${new Response(key)}`.text()).trim();
 	const RUN_ID = "2027-01-05T0312Z-adc5a46";
+	const measured = join(temp, "measured");
+	const sealed = join(measured, "temp/run.tar.age");
+	await Bun.write(join(measured, `bench-runs/${RUN_ID}/index.json`), "the real numbers");
+	await Bun.write(join(measured, "temp/host.json"), "{}");
 
-	async function seal(machine: string, body: string, run = RUN_ID) {
-		const root = join(temp, machine);
-		await Bun.write(join(root, `bench-runs/${RUN_ID}/index.json`), body);
-		await Bun.write(join(root, "temp/host.json"), "{}");
-		const env = { HOME: root, RUNNER_TEMP: join(root, "temp"), GITHUB_OUTPUT: join(root, "output") };
-		const { ok } = await step("measure", "Seal the run", root, { ...env, RUN_ID: run, BUNDLE_RECIPIENT: recipient });
-		const output = ok ? readFileSync(env.GITHUB_OUTPUT, "utf8") : "";
-		return { ok, file: join(root, "temp/run.tar.age"), sha256: output.match(/^sha256=([0-9a-f]{64})\n$/)?.[1] ?? "" };
-	}
-	async function open(machine: string, file: string, sha256: string) {
+	const seal = (run: string) =>
+		step("measure", "Seal the run", measured, {
+			HOME: measured,
+			RUNNER_TEMP: join(measured, "temp"),
+			RUN_ID: run,
+			BUNDLE_RECIPIENT: recipient,
+		});
+	async function open(machine: string) {
 		const root = join(temp, machine);
 		mkdirSync(root);
-		cpSync(file, join(root, "run.tar.age"));
-		const env = { RUNNER_TEMP: root, SHA256: sha256, BUNDLE_KEY: key };
-		const { ok } = await step("upload", "Open the run, if it is the one that was measured", root, env);
-		return { ok, files: readdirSync(root).sort(), index: join(root, "run", RUN_ID, "index.json") };
+		cpSync(sealed, join(root, "run.tar.age"));
+		const { ok } = await step("upload", "Open the run", root, { RUNNER_TEMP: root, BUNDLE_KEY: key });
+		return { ok, index: join(root, "run", RUN_ID, "index.json") };
 	}
 
-	const measured = await seal("measured", "the real numbers");
-	expect(measured.ok).toBeTrue();
-	expect(readFileSync(measured.file).includes("the real numbers")).toBeFalse();
-	const opened = await open("opened", measured.file, measured.sha256);
+	expect((await seal(RUN_ID)).ok).toBeTrue();
+	expect(readFileSync(sealed).includes("the real numbers")).toBeFalse();
+	const opened = await open("opened");
 	expect(opened.ok).toBeTrue();
 	expect(readFileSync(opened.index, "utf8")).toBe("the real numbers");
-
-	// Anyone can seal a run, since that key is public. The hash is what tells them apart.
-	const other = await seal("other", "better numbers");
-	expect(other.ok).toBeTrue();
-	expect(await open("swapped", other.file, measured.sha256)).toMatchObject({ ok: false, files: ["run.tar.age"] });
-	appendFileSync(measured.file, "x");
-	expect(await open("damaged", measured.file, measured.sha256)).toMatchObject({ ok: false, files: ["run.tar.age"] });
+	appendFileSync(sealed, "x");
+	expect((await open("damaged")).ok).toBeFalse();
 	// Half a pipe is no run.
-	expect((await seal("missing", "", "another-run")).ok).toBeFalse();
+	expect((await seal("another-run")).ok).toBeFalse();
 });
 
 test("a link in the built site stops the deploy", async () => {

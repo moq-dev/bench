@@ -1,3 +1,4 @@
+# Any label, so bench.yml is the only place that names the runner that measures.
 self-hosted-runner:
-  labels: [public-async, azure-x64, deploy]
+  labels: ["*"]
 config-variables: [BUNDLE_RECIPIENT]
