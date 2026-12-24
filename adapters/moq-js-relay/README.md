@@ -39,8 +39,7 @@ Both ends use the shared [track source and capture](../chromium/).
   `WebTransport.getStats()` estimate. Opus targets 64 kbps.
 - **Watch.** The player keeps its automatic delay and rendition choice. Each
   picture goes to the capture the moment the player paints it, at the size the
-  decoder produced. The file is always 720p, with smaller pictures scaled up to
-  it, as the native relay row does. Its speaker samples go too, silence included,
+  decoder produced. Its speaker samples go too, silence included,
   at the rate of Chromium's fake speaker. `run` resamples them to 48 kHz.
 
 ## Evidence

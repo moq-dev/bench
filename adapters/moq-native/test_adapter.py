@@ -134,6 +134,14 @@ class Live(unittest.TestCase):
                 sizes = {entry[1:] for entry in shown}
                 self.assertGreater(len(sizes), 1)
                 self.assertLessEqual(sizes, rungs)
+                self.assertIn((320, 180), sizes)
+                video = Video(self.root / f"moq-native-relay-cellular-step-{mode}" / "video.y4m")
+                for index, entry in enumerate(shown):
+                    if entry[1:] == (320, 180):
+                        # The grader requires bilinear: a straight line across the 4 pixels between 2 decoded ones.
+                        luma = video[index][:1280 * 720].reshape(720, 1280)[48:, 2:-2].reshape(672, 319, 4)
+                        # Rounding once per axis bends it by up to 4. Bicubic bends this source far more.
+                        self.assertLessEqual(np.abs(np.diff(luma.astype(int), 2)).max(), 4)
 
 
 if __name__ == "__main__":
