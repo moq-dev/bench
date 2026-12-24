@@ -162,12 +162,13 @@ def main():
     suite = SUITES.get(getattr(args, "suite", None))
     if args.command in ("check", "upload"):
         run_id = args.bundle.resolve().name
-        commit = measured(run_id)
         if args.command == "check":
             host = run.machine()
-            verify(suite, args.bundle, run_id, commit, host)
-            print(json.dumps(host))
+            # First, because a run that a fixed publisher would accept still needs it, and only this host can tell.
+            print(json.dumps(host), flush=True)
+            verify(suite, args.bundle, run_id, measured(run_id), host)
         else:
+            commit = measured(run_id)
             publish(suite, args.bundle, Bucket(), run_id, commit, run.handed_over(args.host.read_text()))
     elif args.command == "pull":
         pull(Bucket(), args.output)

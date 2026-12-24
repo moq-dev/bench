@@ -1,5 +1,5 @@
 name: bench
-run-name: ${{ inputs.action }} ${{ inputs.action == 'run' && inputs.suite || '' }}
+run-name: ${{ inputs.action }} ${{ inputs.action != 'deploy' && inputs.suite || '' }}
 
 # Each launch adds its suite's monthly schedule here and names it in SUITE and run-name, since a schedule has no inputs
 # (quest/m1/site-and-schedule.md, quest/m2/voice-site-and-schedule.md):
@@ -14,10 +14,13 @@ on:
         options: [av, voice]
         default: av
       action:
-        description: Measure and publish a new run, or only rebuild the site from published runs
+        description: Measure and publish a new run, publish one that is already measured, or only rebuild the site
         type: choice
-        options: [run, deploy]
+        options: [run, publish, deploy]
         default: run
+      measured:
+        description: For publish, the ID of the workflow run that measured
+        type: string
 
 permissions:
   contents: read
@@ -43,12 +46,11 @@ defaults:
 jobs:
   # The runner's labels go here and nowhere else (publish/README.md).
   measure:
-    if: github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main' && inputs.action != 'deploy'
+    if: github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main' && inputs.action != 'publish' && inputs.action != 'deploy'
     runs-on: [self-hosted, public-bench, nixos]
     # GitHub's limit for a self-hosted job. The default six hours is shorter than one full run.
     timeout-minutes: 7200
     outputs:
-      run_id: ${{ steps.name.outputs.run_id }}
       artifact: ${{ steps.resealed.outputs.artifact-id || steps.sealed.outputs.artifact-id }}
     env:
       # A public key. BUNDLE_KEY opens what it seals.
@@ -80,6 +82,7 @@ jobs:
       - name: Check that this host can shape traffic
         run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
       - name: Measure every cell
+        id: measured
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: |
@@ -95,7 +98,10 @@ jobs:
           nix develop --command
           python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > "$RUNNER_TEMP/host.json"
       # Anyone can download the artifacts of a public repository, and nothing is published yet.
+      # This machine is wiped after the job, so a run that fails the check is kept too. `publish` can still take it.
       - name: Seal the run
+        id: seal
+        if: "!cancelled() && steps.measured.outcome == 'success'"
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: |
@@ -103,6 +109,7 @@ jobs:
             nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/run.tar.age"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: sealed
+        if: "!cancelled() && steps.seal.outcome == 'success'"
         continue-on-error: true
         with: &sealed
           name: run
@@ -112,26 +119,33 @@ jobs:
           # As long as GitHub can re-run the job that reads it.
           retention-days: 30
           overwrite: true
-      # This machine is wiped after the job, so a dropped connection would cost the whole run.
+      # A dropped connection must not cost the whole run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: resealed
-        if: steps.sealed.outcome == 'failure'
+        if: "!cancelled() && steps.sealed.outcome == 'failure'"
         with: *sealed
 
-  # Uploads all of a run or nothing. Re-run this job alone if an upload was interrupted.
+  # Uploads all of a run or nothing. Re-run this job alone if an upload was interrupted. If the publisher itself was at
+  # fault, a re-run would use the old commit, so land the fix and dispatch `publish`.
   upload:
     needs: measure
     if: >-
       !cancelled() && github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
-      && (needs.measure.result == 'success' || inputs.action == 'deploy')
+      && (needs.measure.result == 'success' || inputs.action == 'publish' || inputs.action == 'deploy')
     runs-on: ubuntu-24.04
     environment: publish
+    permissions:
+      contents: read
+      # For the artifact of an earlier workflow run.
+      actions: read
     outputs:
       artifact: ${{ steps.data.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The publisher checks that main contains the commit that was measured, which may be an older one.
+          fetch-depth: 0
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # By ID, which no later artifact can take over.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -139,8 +153,23 @@ jobs:
         with:
           artifact-ids: ${{ needs.measure.outputs.artifact }}
           path: ${{ runner.temp }}
+      - name: Accept only what this workflow measured on main
+        if: inputs.action == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEASURED: ${{ inputs.measured }}
+        run: |
+          from=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MEASURED" --jq '"\(.path) \(.head_branch) \(.head_repository.full_name)"')
+          [ "$from" = ".github/workflows/bench.yml main $GITHUB_REPOSITORY" ]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.action == 'publish'
+        with:
+          name: run
+          run-id: ${{ inputs.measured }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
       - name: Open the run
-        if: needs.measure.result == 'success'
+        if: inputs.action != 'deploy'
         env:
           BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
         run: |
@@ -148,14 +177,14 @@ jobs:
           nix develop .#publish --command age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
             tar -x -C "$RUNNER_TEMP/run"
       - name: Validate it again, upload it, then point its suite's latest at it
-        if: needs.measure.result == 'success'
+        if: inputs.action != 'deploy'
         env:
-          RUN_ID: ${{ needs.measure.outputs.run_id }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        # Its only folder is the run, named after its ID.
         run: >-
           nix develop .#publish --command
-          python3 -m publish upload --suite "$SUITE" "$RUNNER_TEMP/run/$RUN_ID" "$RUNNER_TEMP/run/host.json"
+          python3 -m publish upload --suite "$SUITE" "$RUNNER_TEMP"/run/*/ "$RUNNER_TEMP/run/host.json"
       - name: Fetch every published run for the site
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

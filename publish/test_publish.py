@@ -235,8 +235,11 @@ class Cases:
                 self.assertEqual(self.held(self.suite.LATEST)["runs"][0]["run_id"], RUN)
 
     def test_check_refuses_what_upload_would(self):
+        printed = io.StringIO()
+
         def command(name, *arguments, commit=COMMIT):
-            printed = io.StringIO()
+            printed.seek(0)
+            printed.truncate()
             with (patch("sys.argv", ["publish", name, "--suite", self.suite.SUITE, *map(str, arguments)]), patch.object(main, "measured", return_value=commit),
                   patch.object(main, "Bucket", return_value=self.bucket), contextlib.redirect_stdout(printed)):
                 main.main()
@@ -250,6 +253,8 @@ class Cases:
         self.assertEqual(json.loads(check(named)), run.machine())
         with self.assertRaisesRegex(ValueError, "not measured at commit"):
             check(named, NEXT_COMMIT)
+        # A fixed publisher may accept the run later, and then needs this.
+        self.assertEqual(json.loads(printed.getvalue()), run.machine())
         # The host that uploads may be another one, so it needs the measuring host's own description.
         host = self.root / "host.json"
         for text in ("{}", "[]", json.dumps(HOST | dict(cores="8")), json.dumps(HOST | dict(name="extra")),

@@ -65,8 +65,9 @@ The cell pages show it as the stack's own count, and never rank by it.
 
 ## The workflow
 
-[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. With `deploy` it only
-rebuilds the site from the runs already published, or says that there are none yet. Runs of both suites wait for each other,
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. With `publish` it
+starts from a run that is [already measured](#when-publishing-fails). With `deploy` it only rebuilds the site from the runs
+already published, or says that there are none yet. Runs of both suites wait for each other,
 because they share a machine and a site. Measuring runs third-party packages, so its machine is treated as hostile and
 shares nothing with the ones that hold a token:
 
@@ -107,25 +108,17 @@ Cloudflare items go in the account that owns `moq.dev`.
    is a VM with cores that nothing else on its host may use, since one disturbed capture ends a run and nothing is
    recorded again ([issue 94](https://github.com/moq-dev/bench/issues/94)). Only `measure` in `bench.yml` names its labels.
 
-## By hand
+## When publishing fails
 
-For a run measured outside the workflow. Never put a token on the machine that measured, since it ran every contender's
-packages. Only check the run there:
+`measure` seals and uploads a finished run even if its check fails, because its machine is wiped after the job. The run
+stays sealed on GitHub for 30 days, and nothing has to be measured again:
 
-```bash
-nix develop --command python3 -m publish check <run-id> > <run-id>.json
-```
+- **An upload was interrupted:** re-run the `upload` job.
+- **The publisher has a bug:** land the fix on `main`, then dispatch `publish` with the suite and the ID of the workflow run
+  that measured:
 
-Do the rest on a machine you trust. Add `--suite voice` to `check` and `upload` for a Voice run. `upload` and `pull` read the R2 token from `R2_ACCESS_KEY_ID` and
-`R2_SECRET_ACCESS_KEY`, and `wrangler` reads `CLOUDFLARE_API_TOKEN`:
+  ```bash
+  gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<workflow run ID>
+  ```
 
-```bash
-mkdir -p .tmp
-rsync -a <machine>:<folder>/<run-id> <machine>:<folder>/<run-id>.json .tmp/
-nix develop --command python3 -m publish upload .tmp/<run-id> .tmp/<run-id>.json
-nix develop --command python3 -m publish pull .tmp/live
-nix develop --command bun install --cwd site --frozen-lockfile
-cd site
-BENCH_PUBLIC=1 BENCH_DATA=../.tmp/live nix develop .. --command bun run build
-nix develop .. --command bun wrangler deploy --env live
-```
+The fix can't change what counts as a passing run: a run measured under another `SCHEMA_VERSION` is refused.
