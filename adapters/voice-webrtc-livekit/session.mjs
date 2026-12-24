@@ -330,8 +330,9 @@ async function caller() {
 	} else {
 		audio = (await page.call('record', page.toPage(began))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
 	}
-	await Promise.race([page.failed, post('/finish', origin)]);
+	// The agent takes the SFU down once it finishes, so observe the session first.
 	await report(page, 'downlink_timestamps', { origin_ms: began, audio }, { connect_ms, versions: { chromium: page.version } });
+	await Promise.race([page.failed, post('/finish', origin)]);
 	await page.close();
 	signal.close();
 }
