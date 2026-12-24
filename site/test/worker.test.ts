@@ -87,7 +87,6 @@ test("saves a transfer when nothing changed", async () => {
 test("answers a missing file as JSON, and a missing page as a page", async () => {
 	const file = await ask("runs/1/nope/run.json");
 	expect([file.status, await file.json()]).toEqual([404, { error: "runs/1/nope/run.json does not exist" }]);
-	// Voice publishes beside this suite (quest/m2/voice-site.md).
 	expect((await ask("voice-latest.json")).headers.get("content-type")).toStartWith("application/json");
 	const page = await ask("nope");
 	expect(page.status).toBe(404);

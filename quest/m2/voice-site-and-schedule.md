@@ -19,20 +19,26 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
 Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux. If it slipped, wait.
-- Run the full `voice-epoch-1` matrix through the Voice workflow. Publish only a
+- Reread the notes in `publish/voice.json`, which the site prints beside the
+  numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
+  setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
+- Run the full `voice-epoch-1` matrix (10 adapters × 39 scenarios, less 5 echo
+  cells without a browser, × 3 seeds: 1155 captures) by dispatching
+  `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
   complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
-  playable side-by-side conversation clips, then turn on the monthly cron.
-- If the A/V views have not launched, show only the Voice view, with no empty
-  tabs.
+  playable conversation clips. Without a published A/V run, the site shows only
+  the Voice view, and nothing needs changing for that.
+- Turn on the monthly cron in `bench.yml`, set `SUITE` for it, since a schedule
+  has no inputs, and allow `schedule` in `site/test/workflow.test.ts`.
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev/voice`
   from the Voice AI blog posts and ask the maintainer to try and promote it.
 
 ## Waiting
 
 - Maintainer (action): approve the runner that measures, which the
-  [A/V launch](/quest/m1/site-and-schedule.md) waits for too. Verify that it is
-  online and also admits the Voice workflow on `main`.
+  [A/V launch](/quest/m1/site-and-schedule.md) waits for too. Both suites use
+  `bench.yml`, so nothing more needs admitting. Verify that it is online.
 
 ## Scheduled
 
@@ -40,7 +46,6 @@ Steps:
 
 ## Required
 
-- [Build the bench.moq.dev/voice view and Voice run workflow](/quest/m2/voice-site.md) - the view and workflow this launches
 - [Verify all 0.22.x voice-epoch-1 contenders end-to-end](/quest/m2/voice-harness/epoch-1-verify.md) - verified `0.22.x` `voice-epoch-1` bundle (launches without waiting on `0.23` barge-in or `0.24` Wasm AEC)
 
 ## Closes

@@ -28,7 +28,7 @@ Steps:
   three publishing jobs, and `bench.moq.dev` must then say that no results are
   published yet.
 - Run the full `(9 adapters × dual 1:1 scenarios × 3 seeds)` matrix, 516
-  captures, by dispatching `.github/workflows/bench.yml` with `run`. It
+  captures, by dispatching `.github/workflows/bench.yml` with `run` and `av`. It
   publishes only a complete run. This first publication locks epoch 1.
 - If a capture is voided for contention, the run ends and can't resume. Fix the
   host, never the check, and start again.
