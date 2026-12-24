@@ -392,7 +392,9 @@ adds the speaker's delay:
 | `browser` | When Chromium says the buffer is heard, with `presentation: {"audio_output_ms": 30}` in the manifest | Changes nothing, and refuses a browser on any other device |
 
 - `timestamps.json` from the agent holds hand-off times on every row, Chromium agents
-  included. An agent manifest that reports a `presentation` voids the run.
+  included. An agent manifest that reports a `presentation` voids the run. With no start buffer,
+  a packet later than every one before it leaves a small gap, and the 10 ms step across that
+  gap counts as lost. On-time delivery of `caller-turn-01` then scores about 99.4%, not 100%.
 - Read `audio_output_ms` from a running `AudioContext`'s `outputLatency`. Chromium rounds
   it to 3 ms for a page with microphone permission and to 8 ms without, so grant it.
 - Both captures are required, and every block must fall inside the run on `CLOCK_MONOTONIC`.
