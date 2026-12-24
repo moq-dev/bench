@@ -8,7 +8,8 @@ test("reads a run it knows", () => {
 test("refuses formats, epochs, schemas and kinds it does not know", () => {
 	expect(() => accept({ ...raw(), format: 2 })).toThrow("unknown format");
 	expect(() => accept({ ...raw(), epoch: 2 })).toThrow("unknown epoch 2");
-	expect(() => accept({ ...raw(), schema_version: 6 })).toThrow("schema version 6");
+	const next = raw().schema_version + 1;
+	expect(() => accept({ ...raw(), schema_version: next })).toThrow(`schema version ${next}`);
 	expect(() => accept({ ...raw(), kind: "draft" })).toThrow("unknown kind");
 });
 
@@ -53,12 +54,13 @@ test("refuses a Voice cell without what its own test scores", () => {
 });
 
 test("the build stops on an unknown schema version", async () => {
-	const { code, text } = await build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: 6 } }) });
+	const next = raw().schema_version + 1;
+	const { code, text } = await build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: next } }) });
 	expect(code).not.toBe(0);
-	expect(text).toContain("unknown epoch 1, schema version 6");
-	const voice = await build({ BENCH_DATA: folder({ voice: { ...rawVoice(), schema_version: 10 } }) });
+	expect(text).toContain(`unknown epoch 1, schema version ${next}`);
+	const voice = await build({ BENCH_DATA: folder({ voice: { ...rawVoice(), schema_version: 11 } }) });
 	expect(voice.code).not.toBe(0);
-	expect(voice.text).toContain("unknown epoch 1, schema version 10");
+	expect(voice.text).toContain("unknown epoch 1, schema version 11");
 }, 30_000);
 
 test("a public build stops on data that was not published", async () => {

@@ -48,7 +48,7 @@ func TestOpusPlayout(t *testing.T) {
 	if r.clock.ms(sink.videoAt(9000)) != 600 || r.clock.ms(sink.videoAt(12600)) != 620 {
 		t.Fatalf("later loss moved queued audio: %v, %v", r.clock.ms(sink.videoAt(9000)), r.clock.ms(sink.videoAt(12600)))
 	}
-	if err := sink.finish(out); err != nil {
+	if err := sink.finish(&r); err != nil {
 		t.Fatal(err)
 	}
 	wav, err := os.ReadFile(out.Name())

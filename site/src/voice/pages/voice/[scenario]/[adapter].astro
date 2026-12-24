@@ -28,6 +28,12 @@ const group = groupOf(run, name);
 const base = `${run.base}${cell(id, name)}/`;
 const others = rows(run).flatMap((each) => each.adapters).filter((row) => run.cells[cell(row.id, name)]);
 const siblings = run.groups[group].scenarios.filter((each) => run.cells[cell(id, each)]);
+// The turn that the test drops comes first, with the chart.
+const turns = scenario.direction === "down" ? (["reply", "caller"] as const) : (["caller", "reply"] as const);
+const TURNS = {
+	caller: { title: "What the agent heard", clip: "conversation.wav", timeline: "voice-timeline.jsonl" },
+	reply: { title: "What the caller heard back", clip: "reply.wav", timeline: "reply-timeline.jsonl" },
+};
 const kb = (bytes: number) => `${(bytes / 1e3).toFixed(1)} kB`;
 const FEATURES = { red: "RED", inband_fec: "Opus FEC", dred: "DRED", audio_nack: "NACK" } as const;
 const CAPTURED = {
@@ -62,24 +68,27 @@ const raw = [
 		<Gap cell={found} />
 	) : (
 		<Fragment>
-			<section aria-labelledby="listen">
-				<div class="bar">
-					<h2 id="listen">What the agent heard</h2>
-					<div class="bar"><Channels /><SeedPicker seeds={run.seeds} /></div>
-				</div>
-				{scenario.direction === "down" && <p>This test drops the reply, but the clip and the chart hold only the caller's turn. The reply is in the numbers below.</p>}
-				{run.seeds.map((seed) => (
-					<div class={`s take s-${seed}`}>
-						<Words run={run} errors={found.seeds[seed].errors} />
-						<audio controls preload="none" src={`${base}${seed}/conversation.wav`} aria-label={`Seed ${seed}`} />
-						<dl>
-							<div><dt>Said</dt><dd>{run.caller.text}</dd></div>
-							<div><dt>Heard</dt><dd>{found.seeds[seed].heard || "Nothing"}</dd></div>
-						</dl>
+			{turns.map((turn, i) => (
+				<section aria-labelledby={turn}>
+					<div class="bar">
+						<h2 id={turn}>{TURNS[turn].title}</h2>
+						{i === 0 && <div class="bar"><Channels /><SeedPicker seeds={run.seeds} /></div>}
 					</div>
-				))}
-				<Delay run={run} scenario={scenario} />
-			</section>
+					{run.seeds.map((seed) => (
+						<div class={`s take s-${seed}`}>
+							{turn === "caller" && <Words run={run} errors={found.seeds[seed].errors} />}
+							<audio controls preload="none" src={`${base}${seed}/${TURNS[turn].clip}`} aria-label={`${TURNS[turn].title}, seed ${seed}`} data-chart={i === 0 ? "" : undefined} />
+							{turn === "caller" && (
+								<dl>
+									<div><dt>Said</dt><dd>{run.caller.text}</dd></div>
+									<div><dt>Heard</dt><dd>{found.seeds[seed].heard || "Nothing"}</dd></div>
+								</dl>
+							)}
+						</div>
+					))}
+					{i === 0 && <Delay run={run} scenario={scenario} />}
+				</section>
+			))}
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
@@ -114,7 +123,7 @@ const raw = [
 							versions={adapter.versions}
 							raw={raw}
 							files={Object.keys(VOICE_DOCS.evidence)}
-							timeline="voice-timeline.jsonl"
+							timeline={TURNS[turns[0]].timeline}
 						/>
 					);
 				})}

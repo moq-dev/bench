@@ -21,7 +21,8 @@ from runner.transport import verify
 FORMAT = 1
 SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
-KEYS = [f"{section}.{path}" for section, paths in METRICS.items() for path in paths]
+BITRATE = "link.bitrate_bps"
+KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE]
 # Why a cell has no numbers. A published run has none of these.
 GAPS = ("missing", "void", "failed")
 # What a description of the machine that measured holds.
@@ -59,6 +60,8 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
         values = metrics(report)
         if cell.scenario == "clean":
             clean(report, values)
+        # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
+        values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError(f"{cell.path}/{seed}: {error}") from error
     return hashes, dict(

@@ -84,10 +84,18 @@ def manifest(cell: Cell, marked: bool) -> dict:
 def impairment(cell: Cell, seed: int, observed: dict) -> dict:
     """Fill in the kernel counters and steps, then take the runner's own verdict on them."""
     profile = run.tomllib.loads(cell.profile(seed))
-    queues = dict(qdiscs=[{}, dict(options=dict(seed=seed))])
     scheduled = 5000 + 1000 * POLICY["warmup_s"]
+    capacity = profile.get(cell.direction, {}).get("rate", {}).get("bits_per_second", 4_000_000)
+    per_ms = (0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8000
+
+    def reading(ms):
+        queues = dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0), dict(options=dict(seed=seed))])
+        return dict(time_ms=5000 + ms, up=queues, down=queues)
+
+    warmup, whole = 1000 * POLICY["warmup_s"], 1000 * (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])
+    crossed = dict(bytes=int(per_ms * whole))
     value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"], origin_ms=5000,
-                 up=dict(bytes=1_200_000), down=dict(bytes=1_200_000), snapshots=[dict(up=queues, down=queues)],
+                 up=crossed, down=crossed, snapshots=[reading(whole)], scored=[reading(warmup), reading(whole)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])
     return value | dict(verdict=verify(cell, seed, observed, value, dict(origin_ms=5000)))

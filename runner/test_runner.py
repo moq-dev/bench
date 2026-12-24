@@ -56,7 +56,14 @@ class Runner(unittest.TestCase):
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR)
         queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
-                             snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999))
+                             snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
+                             scored=self.scored("low-bw"))
+
+    def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5)):
+        """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
+        begin = 5000 + 1000 * POLICY["warmup_s"]
+        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(zip(("bytes", "backlog"), read))]) for way in ("up", "down")}}
+                for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
 
     def verify(self, cell=SENDER, origin=5000):
         return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
@@ -101,12 +108,29 @@ class Runner(unittest.TestCase):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         steps = [dict(direction="up", at_ms=at, bits_per_second=rate, scheduled_ms=35000 + at, applied_ms=35001 + at)
                  for at, rate in ((10000, 500_000), (20000, 2_000_000))]
-        self.impaired.update(profile="cellular-step", steps=steps)
+        self.impaired.update(profile="cellular-step", steps=steps, scored=self.scored("cellular-step"))
         self.verify(cell)
         for bad in (steps[:1], steps[::-1], [steps[0], {**steps[1], "bits_per_second": 1}],
                     [steps[0], {**steps[1], "applied_ms": 54999}], [steps[0], {**steps[1], "applied_ms": 56000}]):
             with self.subTest(steps=bad), patch.dict(self.impaired, steps=bad), self.assertRaisesRegex(ValueError, "step"):
                 self.verify(cell)
+
+    def test_scored_bytes(self):
+        """A queue counts for the seconds that filled it, whenever it drains."""
+        for before, after, want in (((700, 0), (1700, 0), 1000), ((700, 300), (1700, 0), 700), ((700, 0), (1700, 300), 1300),
+                                    ((700, 300), (1700, 300), 1000)):
+            with self.subTest(before=before, after=after):
+                verdict = self.verify_scored(before=before, after=after)
+                self.assertEqual((verdict["scored_bytes"], verdict["scored_ms"]), (want, 10_002))
+        # A late reading voids the capture, like a late step, and so does a link nothing entered.
+        for reason, bend in (("off schedule", dict(late=(1000, 5))), ("off schedule", dict(late=(3, 1000))),
+                             ("off schedule", dict(late=(-1, 5))), ("no up traffic", dict(before=(700, 1000)))):
+            with self.subTest(bend=bend), self.assertRaisesRegex(ValueError, reason):
+                self.verify_scored(**bend)
+
+    def verify_scored(self, **read):
+        with patch.dict(self.impaired, scored=self.scored("low-bw", **read)):
+            return self.verify()
 
     def test_merge(self):
         near = dict(mode="sender", encoder="x264", versions=dict(chromium="1.2.3"), ice_pair=PAIR)
@@ -165,8 +189,11 @@ class Runner(unittest.TestCase):
 
     def test_matrix(self):
         cells = list(matrix())
-        self.assertEqual(len(set(cells)), 9 * 19 + 1)
-        self.assertEqual(len(ROWS), 9)
+        # Clean once per row and once more for JS Direct. Seven limited networks, in both modes where they differ.
+        self.assertEqual(len(set(cells)), 12 + 7 * (6 + 2 * 5))
+        both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
+        self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
+        self.assertEqual(len(ROWS), 11)
         self.assertEqual(len(set(SEEDS)), 3)
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
@@ -245,7 +272,7 @@ class Runner(unittest.TestCase):
 
     def test_every_row_shares_the_plane(self):
         cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
-        self.assertEqual(len(cells), 2 * len(ROWS))
+        self.assertEqual(len(cells), 6 + 2 * 5)
         sources = Counter()
         for cell in cells:
             with self.subTest(adapter=cell.adapter, mode=cell.mode):
@@ -267,7 +294,7 @@ class Runner(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=9, browser=9))
+        self.assertEqual(sources, dict(runner=8, browser=8))
 
     def test_reference_display(self):
         cell = Cell("webrtc-str0m-p2p", SENDER.group, SENDER.scenario, SENDER.mode)
@@ -597,7 +624,7 @@ while os.read(0, 1):
 class Netns(unittest.TestCase):
     """Run the fixture roles, or raw datagrams, over the kernel's own queues."""
 
-    def capture(self, cell=SENDER, seed=1, profile=None, **bend):
+    def capture(self, cell=SENDER, seed=1, profile=None, scored_s=0.1, **bend):
         """Capture with one bent observation. Return the evidence folder and supervisor log."""
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -611,7 +638,7 @@ class Netns(unittest.TestCase):
         self.log = root / "log"
         with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
               # Fixture runs publish no scores, so they do not need an idle host.
-              patch.dict(POLICY, warmup_s=0.5, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
+              patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
               self.log.open("w") as log,
               patch.object(transport.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
                            popen(*args, stderr=log, **options)),
@@ -633,6 +660,11 @@ class Netns(unittest.TestCase):
                 for direction in ("up", "down"):
                     queue = actual["snapshots"][-1][direction]["qdiscs"][1]
                     self.assertEqual((queue["options"]["seed"], queue["options"]["delay"]["delay"]), (seed, 0.04))
+                first, last = actual["scored"]
+                for reading, due in ((first, 100), (last, 200)):
+                    self.assertGreaterEqual(reading["time_ms"], actual["origin_ms"] + due)
+                self.assertEqual(actual["verdict"]["scored_ms"], last["time_ms"] - first["time_ms"])
+                self.assertLess(actual["verdict"]["scored_bytes"], actual[cell.direction]["bytes"])
 
     def test_one_plane(self):
         """Hand-off times reach the grader delayed exactly once, and a browser's untouched."""
@@ -662,20 +694,21 @@ class Netns(unittest.TestCase):
     def test_anchored_steps(self):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         profile = cell.profile(1).replace('"10s"', '"300ms"').replace('"20s"', '"600ms"')
-        actual = self.capture(cell, profile=profile, seconds=1.4)
+        actual = self.capture(cell, profile=profile, scored_s=0.9, seconds=1.1)
         for step, at, rate in zip(actual["steps"], (300, 600), (500_000, 2_000_000), strict=True):
             self.assertEqual((step["at_ms"], step["bits_per_second"]), (at, rate))
-            self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 500 + at)
+            self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 100 + at)
             self.assertGreaterEqual(step["applied_ms"], step["scheduled_ms"])
         rates = [snap["up"]["qdiscs"][2]["options"]["rate"] * 8 for snap in actual["snapshots"]]
         self.assertEqual(rates, [2_000_000, 500_000, 2_000_000, 2_000_000])
-        for reason, bend in (("before 2 impairment steps", dict(seconds=0.2)),
-                             ("before 1 impairment steps", dict(seconds=0.95)),
-                             ("no traffic after the last impairment step", dict(seconds=0.95, until_bps=3_000_000))):
+        for reason, bend in (("before 3 steps or readings", dict(seconds=0.2)),
+                             ("before 2 steps or readings", dict(seconds=0.55)),
+                             ("before 1 steps or readings", dict(seconds=0.55, until_bps=3_000_000)),
+                             ("no traffic after the last impairment step", dict(seconds=0.55, idle_until=1.1))):
             with self.subTest(reason=reason):
                 with self.assertRaises(subprocess.CalledProcessError):
                     # A last rate of its own tells the fixture when that step has landed.
-                    self.capture(cell, profile=profile.replace("= 2000000 }", "= 3000000 }"), **bend)
+                    self.capture(cell, profile=profile.replace("= 2000000 }", "= 3000000 }"), scored_s=0.9, **bend)
                 self.assertIn(reason, self.log.read_text())
 
     def test_unsupported_profiles(self):
@@ -696,7 +729,7 @@ class Netns(unittest.TestCase):
                                          env={**os.environ, "PYTHONPATH": str(FIXTURES.parents[1])})
         actual = json.loads(output)
         for cell in matrix():
-            if cell.adapter != SENDER.adapter or cell.scenario == "clean":
+            if cell.adapter != "webrtc-livekit-sfu" or cell.scenario == "clean":
                 continue
             with self.subTest(cell=cell):
                 config = tomllib.loads(cell.profile(3))[cell.direction]
@@ -709,19 +742,17 @@ class Netns(unittest.TestCase):
                     self.assertEqual(options.get("delay", {}).get("jitter", 0), netns.duration(config.get("jitter", "0s")))
                     self.assertAlmostEqual(options.get("loss-random", {}).get("loss", 0), config.get("loss", 0), 6)
                     held = bottleneck["options"]
-                    if "batch" in config:
-                        self.assertEqual(held["rate"]["rate"] * 8, rate["bits_per_second"])
-                        self.assertEqual((held["slot"]["packets"], held["slot"]["min-delay"], held["slot"]["max-delay"]),
-                                         (5, 0.02, 0.02))
-                    else:
-                        self.assertEqual(held["rate"] * 8, rate["bits_per_second"])
-                        # tc reports the queue without the one frame in the bucket.
-                        frame = netns.FRAME * 8 / rate["bits_per_second"]
-                        self.assertAlmostEqual(held["lat"] / 1e6 + frame, netns.duration(config["rate"]["queue"]), 3)
+                    self.assertEqual(held["rate"] * 8, rate["bits_per_second"])
+                    # tc reports the queue without the one frame in the bucket.
+                    frame = netns.FRAME * 8 / rate["bits_per_second"]
+                    self.assertAlmostEqual(held["lat"] / 1e6 + frame, netns.duration(config["rate"]["queue"]), 3)
         for name in ("tbf", "batch"):
             with self.subTest(step=name):
                 self.assertGreater(actual[name]["held"], 40)
                 self.assertEqual(actual[name]["order"], list(range(80)))
+        grants = actual["batch"]["options"]
+        self.assertEqual(grants["rate"]["rate"] * 8, 1_000_000)
+        self.assertEqual((grants["slot"]["packets"], grants["slot"]["min-delay"], grants["slot"]["max-delay"]), (5, 0.02, 0.02))
         # The token bucket drains its backlog of 1042-byte frames at the new 1 Mbit/s.
         self.assertAlmostEqual(actual["tbf"]["last_s"], actual["tbf"]["held"] * 1042 * 8 / 1e6, delta=0.05)
         # Full 1514-byte frames pass, and the backlog behind the first waits at most 100 ms.
@@ -735,6 +766,11 @@ class Netns(unittest.TestCase):
         self.assertEqual(first, again)
         self.assertNotEqual(first, other)
         self.assertEqual(actual["gso"], first)
+        # Bytes that left plus bytes still queued are what entered, however the sender batched them.
+        held, left = actual["accounting"]
+        self.assertGreater(held[1], 30 * 1042)
+        self.assertEqual(left, [40 * 1042, 0])
+        self.assertEqual(sum(held), sum(left))
 
 
 if __name__ == "__main__":

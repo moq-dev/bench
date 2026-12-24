@@ -26,7 +26,7 @@ from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
-from grader.voice.report import SCHEMA_VERSION
+from grader.voice.report import EVIDENCE, SCHEMA_VERSION
 
 # How a browser caller reports the device that played the reply.
 SPEAKER = {"audio_output_ms": 30}
@@ -55,7 +55,7 @@ def fixture_grade(source, work, destination):
         raise AssertionError("endpoints share a network namespace")
     destination.mkdir(parents=True)
     (destination / "report.json").write_text(json.dumps(good_report()))
-    for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
+    for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")
 
 

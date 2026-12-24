@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Run one role of a call between Chromium and the stock `moq` server, per the runner contract."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent / name) for name in ("moq-js-relay", "moq-native")]
+import adapter as native  # noqa: E402
+from browser import browse, leave_together, parse, received, sent  # noqa: E402
+
+# The only place a listening publisher tells which send estimate its encoders follow.
+native.LOG += ",moq::inbound=trace"
+PAGE = Path(os.environ["BENCH_MOQ_JS_RELAY"])
+# `moq` serves its certificate's hash over TCP on the port it was given, so `:0` would not
+# reveal it. Nothing else runs in this end's own network namespace.
+PORT = 4443
+# How long the page plays on after the clip.
+TAIL_S = 6
+
+
+def browser(args, work):
+    """The impaired role: Chromium, dialing the server across the veth."""
+    server = native.await_file(args.control_dir / "server.json")
+    observed, decoded = browse(args, args.peer_ip, server, work, ladder=False)
+    native.publish(args.control_dir / "left", {})
+    seen = native.await_file(args.control_dir / "accepted.json")
+    if seen != {"remote": observed["hop"]["local"], "local": observed["hop"]["remote"]}:
+        raise ValueError(f"Chromium dialed {observed['hop']}, but the server saw {seen}")
+    manifest = sent(args, observed) if args.sending else received(args, observed, decoded, work)
+    return manifest | {
+        "transport": observed["transport"], "hop": observed["hop"],
+        "connection": {args.role: {key: observed[key] for key in ("dials", "sessions")}},
+        "versions": {"moq": (PAGE / "revision").read_text(), "chromium": observed["chromium"]},
+        "ends": {args.role: f"browser: Chromium {observed['chromium']}"}}
+
+
+def pin(process, address):
+    """Fetch the generated certificate's hash, which `moq` serves shortly after it listens."""
+    while True:
+        try:
+            with urlopen(f"http://{address}:{PORT}/certificate.sha256") as response:
+                return response.read().decode().strip()
+        except URLError:
+            if process.child.poll() is not None:
+                raise
+            time.sleep(0.005)
+
+
+def server(args, work, stack):
+    """The peer role: one stock `moq` process that listens, with no relay and no browser."""
+    clocks = [native.now()]
+    args.relay = False
+    # The generated certificate must name the address that Chromium dials.
+    connection = ("--listen", f"{args.local_ip}:{PORT}", "--listen-tls-generate", args.local_ip, "--auth-public", "")
+    process = (native.send(args, stack, work, connection) if args.sending
+               else native.play(args, stack, work, connection))
+    process.find(rf"listening addr=\S+:{PORT}\b")
+    native.publish(args.control_dir / "server.json", {"port": PORT, "pin": pin(process, args.local_ip)})
+    native.accept(args, process, PORT)
+    # WebTransport runs over HTTP/3, while another `moq` would dial raw QUIC.
+    process.find(r"accepted host=.* alpn=h3$")
+    if args.sending:
+        native.start(args, process)
+        reader = native.report(stack, work, process)
+        reader.wait()
+        native.publish(args.control_dir / "sent", {})
+        manifest, final = native.sent(args, process, reader)
+        manifest["estimates"] = native.estimates(process.path.read_text())
+        manifest["encoded_bytes"] = {"down": sum(entry.get("bytes", 0) for entry in final["renditions"].values())}
+    else:
+        # Frame 0 plays once this end is listening for the sound, as the page's own receiver does.
+        process.find(r"subscriber: subscribe started .* track=audio")
+        native.publish(args.control_dir / "recording", {})
+        native.await_file(args.control_dir / "sent")
+        time.sleep(TAIL_S)
+        # The page takes its last report while this end still answers.
+        native.publish(args.control_dir / "received", {})
+        native.await_file(args.control_dir / "left")
+        process.child.send_signal(native.signal.SIGINT)
+        manifest = native.received(args, process, work, clocks, restamped=True)
+    version = subprocess.check_output([native.TOOLS / "bin/moq", "--version"], text=True).strip()
+    return manifest | {"topology": "direct-browser-server", "ends": {args.role: f"server: {version}"},
+                       "versions": {"moq": (native.TOOLS / "revision").read_text()}}
+
+
+def main():
+    args = parse(__doc__)
+    # The media passes through here, so keep it beside the output instead of in tmpfs.
+    with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as directory, ExitStack() as stack:
+        work = Path(directory)
+        manifest = browser(args, work) if args.role == "impaired" else server(args, work, stack)
+    args.manifest_out.write_text(json.dumps(manifest | {"adapter": "moq-js-direct", "mode": args.mode}, indent=2))
+    leave_together(args)
+
+
+if __name__ == "__main__":
+    main()

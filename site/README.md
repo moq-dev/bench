@@ -20,7 +20,8 @@ Rules the code holds you to:
 - `src/lib/data.ts` alone reads `run.json`. A new epoch or schema version stops the build until `KNOWN` lists it, so
   check what changed first.
 - `src/lib/readout.ts` alone turns a metric into text, and returns the metrics it must be shown with. VMAF and ViSQOL
-  never appear without coverage and freezes or silence, and words wrong never without how late the turn ended.
+  never appear without coverage and freezes or silence, VMAF never without the bitrate it cost, and words wrong never
+  without how late the turn ended.
 - `src/lib/trend.ts` breaks lines where the epoch or schema version changes.
 - Stacks are listed alphabetically and share one color. Heat shows distance from perfect.
 - Missing, void and failed cells say so.

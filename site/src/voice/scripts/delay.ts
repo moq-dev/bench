@@ -1,18 +1,20 @@
-// Draws how late each moment of the caller's sentence reached the agent, or that it never did.
+// Draws how late each moment of a turn reached the other end, or that it never did.
 
 import { drawing, fill, ms, nice, node, say } from "@/scripts/svg";
-import { parse, parts, spans, type Tick } from "@/voice/lib/delay";
+import { type Band, made, parse, parts, spans, type Tick } from "@/voice/lib/delay";
 
 interface Config {
-	/** How long the caller's sentence lasts, if anything measured it. */
+	/** How long the turn lasts, if anything measured it. */
 	seconds: number | null;
-	/** What the test does to the caller's line, and when. */
-	bands: { from: number; to: number | null; label: string }[];
+	/** What the test does to the line that carries the turn, and when. */
+	bands: Band[];
+	/** Whether the turn is the agent's reply, which most agents send faster than it plays. */
+	reply: boolean;
 }
 
 const [LEFT, RIGHT, TOP, PLOT, LANE] = [52, 10, 22, 190, 14];
 
-function draw(chart: HTMLElement, ticks: Tick[], { bands }: Config) {
+function draw(chart: HTMLElement, ticks: Tick[], bands: Band[]) {
 	const width = Math.max(300, chart.clientWidth);
 	const end = ticks.length / 100;
 	const x = (at: number) => LEFT + (at / end) * (width - LEFT - RIGHT);
@@ -75,6 +77,22 @@ function table(ticks: Tick[]): HTMLTableElement {
 	return made;
 }
 
+async function get(url: string | URL): Promise<Response> {
+	const response = await fetch(url);
+	if (!response.ok) throw new Error(`HTTP ${response.status}`);
+	return response;
+}
+
+/** Read one seed's timeline, and which part of the turn each band hit. */
+async function read(href: string, { seconds, bands, reply }: Config) {
+	const [log, adapter] = await Promise.all([
+		get(href).then((response) => response.text()),
+		reply ? get(new URL("adapter.json", href)).then((response) => response.json()) : null,
+	]);
+	const ticks = parse(log, seconds);
+	return { ticks, bands: adapter ? made(bands, adapter.agent.tts_handoff_ms, ticks) : bands };
+}
+
 /** Keep one chart and the visible seed's player in step. */
 export function delay(root: HTMLElement) {
 	const config: Config = JSON.parse(root.querySelector("script")?.textContent ?? "");
@@ -82,16 +100,14 @@ export function delay(root: HTMLElement) {
 		root.querySelector<HTMLElement>(name),
 	);
 	if (!chart || !tip || !status || !twin) throw new Error("the delay markup changed");
-	const cache = new Map<string, Promise<Tick[]>>();
+	const cache = new Map<string, ReturnType<typeof read>>();
 	let ticks: Tick[] = [];
+	let bands: Band[] = [];
 	let view: ReturnType<typeof draw> | undefined;
 	let index = 0;
 	let wanted = "";
-	// Only the caller's side of a clip keeps the chart's time. The other side can leave out waits.
 	const player = () =>
-		document.querySelector("input[name=side][value=heard]:checked")
-			? undefined
-			: [...document.querySelectorAll("audio")].find((audio) => audio.offsetParent !== null);
+		[...document.querySelectorAll<HTMLAudioElement>("audio[data-chart]")].find((audio) => audio.offsetParent !== null);
 
 	function point(to: number, tipped: boolean) {
 		if (!view || !ticks.length || !chart || !tip) return;
@@ -99,7 +115,7 @@ export function delay(root: HTMLElement) {
 		const { at, delay } = ticks[index];
 		view.cross.setAttribute("transform", `translate(${view.x(at)} 0)`);
 		view.cross.setAttribute("visibility", "visible");
-		const band = config.bands.find(({ from, to: until }) => at >= from && at < (until ?? view?.end ?? 0));
+		const band = bands.find(({ from, to: until }) => at >= from && at < (until ?? view?.end ?? 0));
 		const said = [
 			delay === null ? "Never arrived" : `${ms(delay)} late`,
 			`Said at ${at.toFixed(2)} s`,
@@ -116,7 +132,7 @@ export function delay(root: HTMLElement) {
 
 	function render() {
 		if (!chart || !ticks.length) return;
-		view = draw(chart, ticks, config);
+		view = draw(chart, ticks, bands);
 		chart.replaceChildren(view.svg);
 		chart.setAttribute("aria-valuemax", view.end.toFixed(2));
 	}
@@ -129,16 +145,11 @@ export function delay(root: HTMLElement) {
 		const link = document.querySelector<HTMLAnchorElement>(`a[data-timeline="${seed}"]`);
 		try {
 			if (!link) throw new Error(`no timeline for seed ${seed}`);
-			const found =
-				cache.get(seed) ??
-				fetch(link.href).then(async (response) => {
-					if (!response.ok) throw new Error(`HTTP ${response.status}`);
-					return parse(await response.text(), config.seconds);
-				});
+			const found = cache.get(seed) ?? read(link.href, config);
 			cache.set(seed, found);
 			const loaded = await found;
 			if (wanted !== seed) return;
-			ticks = loaded;
+			({ ticks, bands } = loaded);
 			index = 0;
 			status.hidden = true;
 			chart.hidden = false;
@@ -192,7 +203,11 @@ export function delay(root: HTMLElement) {
 		"timeupdate",
 		(event) => {
 			const audio = event.target as HTMLAudioElement;
-			if (audio === player() && !audio.paused) point(Math.round(100 * audio.currentTime), false);
+			if (audio !== player() || audio.paused) return;
+			const now = Math.round(100 * audio.currentTime);
+			point(now, false);
+			// Late speech plays on after the last moment was said.
+			if (now >= ticks.length) view?.cross.setAttribute("visibility", "hidden");
 		},
 		{ capture: true },
 	);

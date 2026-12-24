@@ -44,6 +44,15 @@ class Ladder(unittest.TestCase):
         self.assertEqual(observed["active_renditions"], [dict(name="video/low", frames_sent=3, bytes_sent=9)])
 
 
+class Estimates(unittest.TestCase):
+    def test_reads_the_listeners_own_rates(self):
+        log = ("TRACE moq::inbound: inbound send estimate session=0 rate=None\n"
+               "TRACE moq::inbound: inbound send estimate session=0 rate=Some(Rate(700000))\n")
+        self.assertEqual(adapter.estimates(log), [700000])
+        with self.assertRaisesRegex(ValueError, "no send estimate"):
+            adapter.estimates(log.splitlines()[0])
+
+
 class Decoded(unittest.TestCase):
     def frames(self, *sizes):
         return [dict(index=index, width=width, height=height) for index, (width, height) in enumerate(sizes)]
@@ -83,7 +92,10 @@ class Live(unittest.TestCase):
     def capture(self, row, scenario, mode, source="source"):
         work = self.root / f"{row}-{scenario}-{mode}"
         work.mkdir()
-        capture(Cell(row, GROUPS[scenario], scenario, mode), 1, self.root / source, work)
+        # These clips are shorter than a scored one, and the runner reads its counters as they end.
+        seconds = len(Video(self.root / source / "video.y4m")) / 30
+        with patch.dict(POLICY, duration_s={scenario: seconds}):
+            capture(Cell(row, GROUPS[scenario], scenario, mode), 1, self.root / source, work)
         video, audio = Video(work / "video.y4m"), read_wav(work / "audio.wav")
         shown, _ = clocks(work / "timestamps.json", len(video), len(audio))
         # The adapter logs hand-off. Only the runner adds the display and speaker.

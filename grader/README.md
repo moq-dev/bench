@@ -89,14 +89,15 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 5` and
+scoring and rendering. `report.json` contains `schema_version: 7` and
 `epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
 metrics. Change the schema version before changing these formulas, and the
 epoch too after the first public publication. Version 4 moved the native rows to
 the user's screen and speaker, so their latency and lip sync do not compare with
 version 3. Version 5 fixed the [picture size](#picture-size), so VMAF does not compare with version 4 for a
-capture that never reached 720p.
+capture that never reached 720p. Versions 6 and 7 changed no formula here. Since 6, bundles also count the bytes sent
+during the scored seconds. 7 dropped tests from the A/V matrix.
 
 `--warmup <seconds>` leaves that much leading reference media unscored. It
 defaults to zero and the runner always passes the epoch's `warmup_s`. Video,
@@ -128,6 +129,8 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   contiguous playback, RMS of at least 32 and normalized PCM correlation
   of at least 0.5. The highest total correlation in non-overlapping playback
   order resolves repeats. Each match contributes latency and source coverage.
+  A player that makes up missing speech closely enough gets credit for it, in every row
+  ([measured for NetEq](../adapters/webrtc-str0m-p2p/README.md#made-up-audio)).
   Voice references may end in a partial 100 ms block. Its 10 ms intervals also
   search within 100 ms of the nearest known offsets and pass the same checks.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
@@ -176,6 +179,10 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 10 changed no score. `conversation.wav` and `comparison.mp4` place what the agent received on the
+caller's clock, so waits stay in and late speech sounds late for every stack. `reply.wav` and
+`reply-timeline.jsonl` show the agent's reply the same way, counted from its first hand-off. The report
+hides the reply's delay in `aec`, so that timeline has a null `latency_ms` there. `comparison.mp4` is `yuv420p`.
 Version 9 times every reply at the user's speaker and every turn at the agent's hand-off, as the
 [runner](../runner/README.md#voice-timing) describes. `ttfa_ms`, `latency_ms` and `end_of_turn_ms`
 from earlier versions are not comparable. In `aec`, `ttfa_ms` and the downlink `latency_ms` are null.

@@ -1,8 +1,9 @@
 module github.com/moq-dev/bench/adapters/webrtc-pion-p2p
 
-go 1.25.0
+go 1.26
 
 require (
+	github.com/livekit/media-sdk v0.1.2
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtcp v1.2.21
 	github.com/pion/rtp v1.10.6
@@ -11,6 +12,8 @@ require (
 )
 
 require (
+	github.com/frostbyte73/core v0.1.1 // indirect
+	github.com/gammazero/deque v1.2.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect

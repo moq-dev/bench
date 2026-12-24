@@ -1,5 +1,5 @@
 ---
-// How late each moment of the caller's sentence arrived. The script draws it from the checked seed's raw timeline.
+// How late each moment of the turn that the test drops arrived. The script draws it from the checked seed's raw timeline.
 import { rate } from "@/lib/views";
 import type { VoiceRun, VoiceScenario } from "@/voice/lib/run";
 
@@ -9,25 +9,26 @@ interface Props {
 }
 
 const { run, scenario } = Astro.props;
-// The clip and the timeline hold only the caller's turn, so a test of the reply changes nothing here.
-const { steps, ...link } = scenario.links.up;
-const bands = (scenario.direction === "up" ? steps : []).flatMap((step, i) => {
+const reply = scenario.direction === "down";
+const { seconds } = reply ? run.reply : run.caller;
+const { steps, ...link } = scenario.links[scenario.direction];
+const bands = steps.flatMap((step, i) => {
 	const to = steps[i + 1]?.at_s ?? null;
 	if (step.new_address) return [{ from: step.at_s, to: step.at_s, label: "New address" }];
-	if (step.loss_pct > link.loss_pct) return [{ from: step.at_s, to, label: step.loss_pct === 100 ? "Line down" : `${step.loss_pct}% loss` }];
+	if (step.loss_pct > link.loss_pct) return [{ from: step.at_s, to, label: step.loss_pct === 100 ? (reply ? "Made while the line was down" : "Line down") : `${step.loss_pct}% loss` }];
 	if (step.bits_per_second && step.bits_per_second !== link.bits_per_second) return [{ from: step.at_s, to, label: rate(step.bits_per_second) }];
 	return [];
 });
 ---
 
 <div class="delay">
-	<script is:inline type="application/json" set:html={JSON.stringify({ seconds: run.caller.seconds, bands }).replaceAll("<", "\\u003c")} />
+	<script is:inline type="application/json" set:html={JSON.stringify({ seconds, bands, reply }).replaceAll("<", "\\u003c")} />
 	<h3>How late each moment arrived</h3>
-	<p>The clip of what arrived can leave out the waits, so go by this chart for time. With “What was said” on, the two move together, and a click here jumps to that moment.</p>
+	<p>The line moves with the clip, and a click jumps to the moment something was said. If it was a second late, it plays a second later.{reply && " The delay is against a reply that plays at once, without a break."}</p>
 	<p class="status" role="status">Loading the timeline</p>
-	<noscript><p>The chart needs JavaScript. The same data is in voice-timeline.jsonl below.</p></noscript>
+	<noscript><p>The chart needs JavaScript. The same data is in {reply ? "reply-timeline.jsonl" : "voice-timeline.jsonl"} below.</p></noscript>
 	<div class="plot">
-		<div role="slider" tabindex="0" hidden aria-label="Moment in the caller's sentence" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+		<div role="slider" tabindex="0" hidden aria-label={reply ? "Moment in the agent's reply" : "Moment in the caller's sentence"} aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
 		<div class="tip" hidden aria-hidden="true"></div>
 	</div>
 	<details>
