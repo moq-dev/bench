@@ -33,7 +33,11 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
 
+## Waiting
+
+- moq-dev/bench: the harness fixes that would make this run stale must land first: one speaker plane for every Voice row ([moq-dev/bench#81](https://github.com/moq-dev/bench/pull/81)), voiding CPU-starved captures ([moq-dev/bench#85](https://github.com/moq-dev/bench/pull/85)), and stock Chromium 161 for every browser row. Check: both PRs are merged, and the dev shell's Chromium reports version 161.
+
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
-- [Publish Voice AI shootout view (bench.moq.dev/voice), R2 bundles, and monthly schedule](/quest/m2/voice-site-and-schedule.md) - unblocked once `voice-epoch-1` verification passes
+- [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - unblocked once `voice-epoch-1` verification passes
