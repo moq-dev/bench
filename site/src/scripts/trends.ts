@@ -7,6 +7,8 @@ import { type History, lanes, type Mark, type Point, segments, strokes } from "@
 const SVG = "http://www.w3.org/2000/svg";
 const WIDTH = 380;
 const LEFT = 54;
+// Room for the title above the highest grid line and its label.
+const HEAD = 28;
 const RIGHT = 16;
 
 const root = document.querySelector<HTMLElement>(".trends");
@@ -74,7 +76,7 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 		const metric = config.metrics[key];
 		const height = lane ? 34 : 96;
 		const [low, high] = domains[lane];
-		const at = (value: number) => y + 22 + height - ((value - low) / (high - low)) * height;
+		const at = (value: number) => y + HEAD + height - ((value - low) / (high - low)) * height;
 		const newest = points.at(-1);
 		node(svg, "text", { x: 0, y: y + 12 }, metric.label);
 		node(
@@ -108,16 +110,16 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 			}
 		}
 		for (const point of points.filter((found) => !found.values[key])) {
-			const [cx, cy] = [x(point), y + 22 + height / 2];
+			const [cx, cy] = [x(point), y + HEAD + height / 2];
 			node(svg, "path", { class: "lost", d: `M${cx - 4} ${cy - 4}l8 8m0 -8l-8 8` });
 		}
-		y += height + 34;
+		y += HEAD + height + 12;
 	});
 	const bottom = y - 6;
 	for (const [i, segment] of split.entries()) {
 		if (!i) continue;
 		const middle = (x(split[i - 1].at(-1) as Point) + x(segment[0])) / 2;
-		node(svg, "path", { class: "edge", d: `M${middle} 22V${bottom + 18}` });
+		node(svg, "path", { class: "edge", d: `M${middle} ${HEAD + 6}V${bottom + 18}` });
 		node(
 			svg,
 			"text",

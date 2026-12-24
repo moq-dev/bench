@@ -64,7 +64,7 @@ const start = first[1].scenarios.find((name) => name !== "clean");
 							<td>{each.epoch}</td>
 							<td>{each.schema_version}</td>
 							<td><a href={`https://github.com/moq-dev/bench/commit/${each.commit}`}><code>{each.commit.slice(0, 7)}</code></a></td>
-							<td>{each.host.cpu}, {each.host.cores} cores, Linux {each.host.kernel}</td>
+							<td class="host">{each.host.cpu}, {each.host.cores} cores, Linux {each.host.kernel}</td>
 							<td><a href={`${each.base}run.json`}>JSON</a></td>
 						</tr>
 					))}
@@ -115,6 +115,10 @@ const start = first[1].scenarios.find((name) => name !== "clean");
 
 	.trends figcaption {
 		font-weight: 600;
+	}
+
+	.numbers .host {
+		white-space: nowrap;
 	}
 
 	.trends svg {
