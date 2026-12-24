@@ -23,7 +23,7 @@ PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 STARTUP_MS = 40_000
 # The other role must finish draining within the bind allowance too.
 DRAIN_MS = 20_000
-# host.monitor cannot vouch for the CPU at a finer grain than its 1 s samples.
+# Coarse, because host.monitor already voids a supervisor that waited for the CPU.
 STEP_LATE_MS = 1000
 
 

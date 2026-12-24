@@ -65,8 +65,10 @@ class Waits:
 
     @staticmethod
     def _clock():
+        """Return the time and the host's CPU ns, leaving out what this monitor itself used."""
         times = psutil.cpu_times()
-        return time.monotonic_ns(), 1e9 * (times.user + times.nice + times.system + times.irq + times.softirq + times.steal)
+        busy = times.user + times.nice + times.system + times.irq + times.softirq + times.steal
+        return time.monotonic_ns(), 1e9 * busy - time.process_time_ns()
 
     def _read(self):
         """Yield (pid, tid, CPU ns, wait ns) from the kernel for every live thread."""
