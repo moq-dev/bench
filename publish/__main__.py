@@ -31,10 +31,15 @@ def folder(run_id: str) -> str:
     return f"runs/{EPOCH}/{run_id}"
 
 
+def verify(root: Path, run_id: str, commit: str) -> tuple[dict, dict[str, str]]:
+    """Return a complete run's description and every file's hash, or refuse it."""
+    captures, hashes = run.check(root)
+    return run.describe(captures, {}, run_id, commit, "published"), hashes
+
+
 def publish(root: Path, bucket: Bucket, run_id: str, commit: str):
     """Upload a run that passes every check, then point latest.json at it. Safe to repeat."""
-    captures, hashes = run.check(root)
-    description = run.describe(captures, {}, run_id, commit, "published")
+    description, hashes = verify(root, run_id, commit)
     held, version = bucket.read(LATEST)
     latest = pointer(description, held)
     prefix = folder(run_id)
@@ -130,7 +135,7 @@ def main():
     commands.add_parser("synthetic", help="lay out made-up runs for tests and hosted previews").add_argument("output", type=Path)
     args = parser.parse_args()
     if args.command == "check":
-        run.check(args.bundle)
+        verify(args.bundle, args.bundle.resolve().name, head())
     elif args.command == "upload":
         publish(args.bundle, Bucket(), args.bundle.resolve().name, head())
     elif args.command == "pull":

@@ -19,9 +19,10 @@
   "r2_buckets": [{ "binding": "RUNS", "bucket_name": "bench-moq-dev-local" }],
 
   "env": {
+    // bench.moq.dev is attached to this Worker once, by hand. Naming it here would make every
+    // deploy need a token that can edit the zone.
     "live": {
       "name": "bench-moq-dev",
-      "route": { "pattern": "bench.moq.dev", "custom_domain": true },
       "r2_buckets": [{ "binding": "RUNS", "bucket_name": "bench-moq-dev" }],
       "observability": { "enabled": true }
     }

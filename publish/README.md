@@ -28,8 +28,8 @@ runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence
 The site's [Method & data](../site/src/pages/data.astro) page documents the fields. `catalog.json` holds the labels, units
 and pairing rules that `run.json` carries.
 
-- Every write is conditional (`If-None-Match: *`), so nothing published is ever replaced. Repeating an interrupted upload
-  skips identical files and stops on a different one.
+- Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.
+  Repeating an interrupted upload skips identical files and stops on a different one.
 - `latest.json` is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
 - `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The publisher asserts the last two, so
   publish from the machine and checkout that measured.
@@ -39,11 +39,12 @@ and pairing rules that `run.json` carries.
 [`bench.yml`](../.github/workflows/bench.yml) needs these. All names are exact. Cloudflare items go in the account that
 owns `moq.dev`.
 
-1. R2 bucket `bench-moq-dev`, with public access off. The Worker serves it.
-2. Worker `bench-moq-dev` with the custom domain `bench.moq.dev`. An empty placeholder is enough, and it creates the DNS
-   record. The workflow's token can update the Worker but not add a domain.
+1. R2 bucket `bench-moq-dev`, with public access off, since the Worker serves it. Lock the prefix `runs/` indefinitely
+   (bucket Settings, Bucket lock rules), so not even the workflow's token can change a published run.
+2. Worker `bench-moq-dev`, with the custom domain `bench.moq.dev`. An empty placeholder is enough. Adding the domain
+   creates the DNS record, and deploys leave it alone.
 3. R2 API token: Object Read & Write, on `bench-moq-dev` only.
-4. API token: Workers Scripts Edit and Account Settings Read on the account, Workers Routes Edit on the `moq.dev` zone.
+4. API token: Workers Scripts Edit and Account Settings Read on the account, and nothing on any zone.
 5. GitHub environment `publish` on `moq-dev/bench`, with deployment branches limited to `main`, and these secrets:
    `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` from step 3, and `CLOUDFLARE_API_TOKEN` from step 4.
 6. Runner access: `"bench/.github/workflows/bench.yml@refs/heads/main"` in the `public-async.moq-dev` runner allowlist.

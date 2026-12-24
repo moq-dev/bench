@@ -74,7 +74,7 @@ function parse(header: string | null): { offset: number; length?: number } | { s
 		if (!last) return { offset };
 		return Number(last) >= offset ? { offset, length: Number(last) - offset + 1 } : undefined;
 	}
-	return last ? { suffix: Number(last) } : undefined;
+	return Number(last) > 0 ? { suffix: Number(last) } : undefined;
 }
 
 function missing(key: string, headers: Headers): Response {

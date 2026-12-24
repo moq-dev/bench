@@ -21,7 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Runs every third-party stack, so it gets no secret.
+  # Runs every third-party stack, so it gets no secret. That is not a sandbox: the later jobs
+  # share this runner's home, so treat a compromised dependency as a compromised token.
   measure:
     if: github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main' && inputs.action != 'deploy'
     runs-on: [self-hosted, public-async, azure-x64]

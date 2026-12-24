@@ -65,6 +65,7 @@ test.each([
 	["bytes=900-5000", 206, "bytes 900-999/1000", 900, 1000],
 	["bytes=-50", 206, "bytes 950-999/1000", 950, 1000],
 	["bytes=-5000", 206, "bytes 0-999/1000", 0, 1000],
+	["bytes=-0", 200, null, 0, 1000],
 	["bytes=9-1", 200, null, 0, 1000],
 	["bytes=0-1,5-6", 200, null, 0, 1000],
 ])("answers %s", async (range, status, header, from, to) => {

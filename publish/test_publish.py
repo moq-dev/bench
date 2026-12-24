@@ -73,6 +73,8 @@ class S3(BaseHTTPRequestHandler):
             # Only a conditional write can prove that nothing was overwritten.
             if not none and not match:
                 return self.reply(400, b"<Error><Code>Unconditional</Code></Error>")
+            if self.server.locked and held is not None and self.path.startswith("/test/runs/"):
+                return self.reply(409, b"<Error><Code>ObjectLockedByBucketPolicy</Code></Error>")
             if (none == "*" and held is not None) or (match and (held is None or match != tag(held))):
                 return self.reply(412, b"<Error><Code>PreconditionFailed</Code></Error>")
             self.server.objects[self.path] = body
@@ -126,7 +128,7 @@ class Publish(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         server = ThreadingHTTPServer(("127.0.0.1", 0), S3)
-        server.objects, server.log, server.lock, server.outage = {}, [], threading.Lock(), None
+        server.objects, server.log, server.lock, server.outage, server.locked = {}, [], threading.Lock(), None, False
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
@@ -204,11 +206,13 @@ class Publish(unittest.TestCase):
         before = dict(self.server.objects)
         other = self.root / "other"
         synthetic.bundle(other, salt="other", marked=False)
-        with self.assertRaisesRegex(FileExistsError, "already published"):
-            publish(other, self.bucket, RUN, COMMIT)
-        self.assertEqual(self.server.objects, before)
+        for self.server.locked in (False, True):
+            with self.subTest(locked=self.server.locked), self.assertRaisesRegex(FileExistsError, "already published"):
+                publish(other, self.bucket, RUN, COMMIT)
+            self.assertEqual(self.server.objects, before)
 
     def test_an_interrupted_upload_is_not_a_run(self):
+        self.server.locked = True
         for outage in ("comparison.mp4", "index.json", "run.json", LATEST):
             with self.subTest(outage=outage):
                 self.server.objects.clear()
@@ -220,6 +224,22 @@ class Publish(unittest.TestCase):
                 self.server.outage = None
                 publish(self.good, self.bucket, RUN, COMMIT)
                 self.assertEqual(self.held(LATEST)["runs"][0]["run_id"], RUN)
+
+    def test_check_refuses_what_upload_would(self):
+        def check(root, commit=COMMIT):
+            with patch("sys.argv", ["publish", "check", str(root)]), patch.object(main, "head", return_value=commit):
+                main.main()
+
+        named = self.root / RUN
+        shutil.copytree(self.good, named, copy_function=os.link)
+        check(named)
+        with self.assertRaisesRegex(ValueError, "not measured at commit"):
+            check(named, NEXT_COMMIT)
+        shutil.rmtree(named)
+        synthetic.bundle(named)
+        with self.assertRaisesRegex(ValueError, "synthetic"):
+            check(named)
+        self.assertEqual(self.server.log, [])
 
     def test_a_racing_publisher_keeps_its_run(self):
         read = self.bucket.read

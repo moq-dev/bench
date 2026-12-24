@@ -40,7 +40,8 @@ class Bucket:
         try:
             self._put(key, body, IMMUTABLE, IfNoneMatch="*")
         except ClientError as error:
-            if status(error) != 412:
+            # A bucket lock refuses first, before R2 looks at the condition.
+            if status(error) != 412 and error.response["Error"]["Code"] != "ObjectLockedByBucketPolicy":
                 raise
             held = self.client.head_object(Bucket=self.name, Key=key)["ETag"].strip('"')
             if held != hashlib.md5(body).hexdigest():
