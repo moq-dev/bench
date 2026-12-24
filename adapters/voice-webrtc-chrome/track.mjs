@@ -14,14 +14,19 @@ async function send(writable) {
 		if (clip && clip.origin === undefined) {
 			clip.origin = due;
 			clip.block = block + 1;
-			postMessage({ origin: due });
 		}
+		const at = clip ? (block - clip.block) * 480 : -480;
+		const live = at >= 0 && at < clip.pcm.length;
 		const data = new Int16Array(480);
-		if (clip && block >= clip.block) data.set(clip.pcm.subarray((block - clip.block) * 480, (block - clip.block + 1) * 480));
+		if (live) data.set(clip.pcm.subarray(at, at + 480));
 		const frame = new AudioData({
 			format: 's16', sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480,
 			timestamp: Math.round((due - 10) * 1000), data,
 		});
+		// Two blocks carry each 20 ms chunk. Stamp it as it enters the track.
+		if (live && at % 960 === 0) clip.handoffs.push(now());
+		if (at === 0) postMessage({ started: { origin: clip.origin, handoff: clip.handoffs[0] } });
+		if (live && at + 480 >= clip.pcm.length) postMessage({ handoffs: clip.handoffs });
 		try {
 			await writer.write(frame);
 		} finally {
@@ -51,7 +56,7 @@ async function receive(readable) {
 }
 
 self.onmessage = ({ data }) => {
-	if (data.pcm) clip = { pcm: data.pcm };
+	if (data.pcm) clip = { pcm: data.pcm, handoffs: [] };
 	const run = data.writable ? send(data.writable) : data.readable && receive(data.readable);
 	run?.catch((error) => postMessage({ error: error.stack ?? String(error) }));
 };

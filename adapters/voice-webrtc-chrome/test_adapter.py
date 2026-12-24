@@ -18,9 +18,9 @@ from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.score import _alignment, _clock
 from runner.test_voice import idle_sample
 from runner.voice import run
-from runner.voice.contract import VoiceAdapter, merge_roles, verify_adapter
+from runner.voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from runner.voice.impairment import verify_impairment
-from runner.voice.matrix import AEC, AEC_KEYS, POLICY, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
+from runner.voice.matrix import AEC, AEC_KEYS, POLICY, TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("voice_chrome_manifest", HERE / "manifest.py")
@@ -48,14 +48,14 @@ def observation(tuned=True, **changes):
                  "codec": {"send": codec, "receive": codec}},
         "features": {"red": tuned, "inband_fec": True, "dred": False, "audio_nack": tuned, "opus_fmtp": {}},
         "pairs": [{"monotonic_ms": 1, "pair": pair}], "local": [pair["local"]],
-        "applied": 750 if tuned else None, "playout_delay_ms": [30, 60], "restarts": 0, "renegotiated": False,
+        "applied": 750 if tuned else None, "buffer_wait_ms": [30, 60], "tts_handoff_ms": [1], "restarts": 0, "renegotiated": False,
         "states": [], "trace": [], "clock_rtt_ms": 0.1, "settle_ms": 1000, "connect_ms": {}, **changes}
 
 
 class Manifest(unittest.TestCase):
     def build(self, row="tuned", role="caller", **changes):
         result = copy.deepcopy(observation(row == "tuned", **changes))
-        return manifest.build(f"webrtc-chrome-{row}", role, 750, ENDPOINT, "veth-c", "1.2.3.4", result)
+        return manifest.build(f"webrtc-chrome-{row}", role, ENDPOINT, "veth-c", "1.2.3.4", result)
 
     def test_rows_report_live_features(self):
         self.assertEqual(self.build()["sdp_features"], dict(red=True, inband_fec=True, dred=False, audio_nack=True))
@@ -75,13 +75,12 @@ class Manifest(unittest.TestCase):
             self.build(live=live)
 
     def test_latency_is_what_the_receiver_did(self):
+        self.assertEqual(self.build()["max_latency_ms"], 750)
+        self.assertIsNone(self.build("default")["max_latency_ms"])
         # Chromium that ignored the applied target cannot claim it.
         live = observation()["live"]
         live["received"]["jitterBufferTargetDelay"] = 40
         self.assertEqual(self.build(live=live)["max_latency_ms"], 40)
-        for row in ("default", "tuned"):
-            data = self.build(row, playout_delay_ms=[30, 900])
-            self.assertEqual((data["max_latency_ms"], data["max_playout_delay_ms"], data["over_budget_intervals"]), (750, 900, 1))
 
     def test_route_must_match(self):
         stray = [{"pair": {"local": "10.231.0.1:6000", "remote": "10.231.0.2:1"}}]
@@ -140,6 +139,7 @@ class Live(unittest.TestCase):
         report = json.loads((work / "backend.json").read_text())
         merge_roles(work, report["target"])
         run._validate_role_assets(work)
+        verify_synthesis(work, transport=row.transport, reply_ms=cls.SECONDS["downlink_asset_id"] * 1000, speed=TTS_SPEED)
         observed = verify_adapter(work / "adapter.json", row, mode="sender", max_latency_ms=latency,
                                   expected_remote=report["endpoint"], expected_interface="veth-c")
         verify_impairment(work / "backend.json", direction="up", encoded_bytes=observed.encoded_bytes["up"],

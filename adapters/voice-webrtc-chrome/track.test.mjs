@@ -41,7 +41,9 @@ test('a clip starts after it is requested and each block follows its last sample
 	self.onmessage({ data: { writable } });
 	await done.promise;
 
-	assert.deepEqual(posted.map(({ origin }) => Math.round(origin)), [30]);
+	const [{ started }, { handoffs }] = posted;
+	assert.deepEqual([started.origin, started.handoff, ...handoffs].map(Math.round), [30, 40, 40]);
+	assert.equal(posted.length, 2);
 	const block = (at, value) => ({ at, timestamp: (at - 10) * 1000, first: value, last: value });
 	assert.deepEqual(written, [
 		block(0, 0), block(10, 0), block(20, 0), block(30, 0), block(40, 1234), block(50, 5678), block(60, 0),

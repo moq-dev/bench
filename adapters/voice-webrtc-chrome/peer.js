@@ -1,6 +1,6 @@
 import { recording } from './audio.mjs';
 import { features, requestNack, route } from './sdp.mjs';
-import { observe, playoutDelays, sample, selected, settled } from './stats.mjs';
+import { bufferWaits, observe, sample, selected, settled } from './stats.mjs';
 
 const TAIL_MS = 1000;
 const SETTLE_MS = 8000;
@@ -41,15 +41,16 @@ function worker(handlers) {
 // A live track that stays silent until its clip plays.
 function source() {
 	const track = new MediaStreamTrackGenerator({ kind: 'audio' });
-	const handlers = { origin: Promise.withResolvers() };
+	const handlers = { started: Promise.withResolvers(), handoffs: Promise.withResolvers() };
 	const thread = worker(handlers);
 	thread.postMessage({ writable: track.writable }, [track.writable]);
 	return {
 		track,
 		play(pcm) {
 			thread.postMessage({ pcm });
-			return handlers.origin.promise;
+			return handlers.started.promise;
 		},
+		handoffs: handlers.handoffs.promise,
 	};
 }
 
@@ -131,7 +132,7 @@ async function run() {
 
 	let spoken;
 	async function speak() {
-		spoken = await input.play(pcm);
+		({ origin: spoken } = await input.play(pcm));
 		await post('utterance', { origin_ms: stamp(spoken) });
 	}
 
@@ -247,7 +248,8 @@ async function run() {
 		if (rebind) follow().catch(fail);
 		await post('listening');
 		await wait('turn');
-		await post('reply', { origin_ms: stamp(await input.play(pcm)) });
+		const reply = await input.play(pcm);
+		await post('reply', { origin_ms: stamp(reply.origin), handoff_ms: stamp(reply.handoff) });
 		origin = (await wait('utterance')).origin_ms - clock.offset;
 		await wait('finish');
 	}
@@ -268,7 +270,8 @@ async function run() {
 		live, local, pairs, trace, states, restarts, applied, settings,
 		features: agreed,
 		renegotiated: JSON.stringify(final) !== JSON.stringify(agreed),
-		playout_delay_ms: playoutDelays(trace),
+		buffer_wait_ms: bufferWaits(trace),
+		tts_handoff_ms: caller ? undefined : (await input.handoffs).map(stamp),
 		clock_rtt_ms: clock.rtt, settle_ms, audio_output_ms,
 		connect_ms: caller ? {
 			ice: timing.ice - timing.start,

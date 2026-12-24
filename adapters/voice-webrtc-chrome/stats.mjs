@@ -65,7 +65,7 @@ function wait(a, b) {
 	return { delay: mean('jitterBufferDelay'), target: mean('jitterBufferTargetDelay') };
 }
 
-export function playoutDelays(trace) {
+export function bufferWaits(trace) {
 	return trace.map((point, i) => wait(trace[i - 1], point)?.delay).filter((delay) => delay !== undefined);
 }
 

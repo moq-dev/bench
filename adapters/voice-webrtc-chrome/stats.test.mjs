@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playoutDelays, sample, selected, settled } from './stats.mjs';
+import { bufferWaits, sample, selected, settled } from './stats.mjs';
 
 const report = (...rows) => new Map(rows.map((row) => [row.id, row]));
 const transport = { id: 't', type: 'transport', selectedCandidatePairId: 'p' };
@@ -29,7 +29,7 @@ const trace = (waits, target) => {
 };
 
 test('playout delay is per interval, not a lifetime mean', () => {
-	assert.deepEqual(playoutDelays(trace([20, 80, 20], 20)).map(Math.round), [20, 80, 20]);
+	assert.deepEqual(bufferWaits(trace([20, 80, 20], 20)).map(Math.round), [20, 80, 20]);
 });
 
 test('playout settles once a full second runs at its target', () => {

@@ -38,6 +38,8 @@ def arguments():
     parser.add_argument("--role", choices=("caller", "agent"), required=True)
     parser.add_argument("--scenario", choices=tuple(POLICY["scenarios"]), required=True)
     parser.add_argument("--max-latency-ms", type=int, required=True)
+    # A live track takes the reply only as fast as it plays, whatever the synthesizer's speed.
+    parser.add_argument("--tts-speed", type=float, required=True)
     for name in ("bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
         parser.add_argument("--" + name, required=True)
     for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
@@ -71,7 +73,7 @@ class Call:
         if name == "utterance":
             self.event("utterance_started", json.loads(data)["origin_ms"])
         if name == "reply":
-            self.event("first_audio", json.loads(data)["origin_ms"])
+            self.event("first_audio", json.loads(data)["handoff_ms"])
         if name == "turn" and self.room:
             self.room.armed.set()
             self.room.speaking.wait()
@@ -237,7 +239,7 @@ def main():
     names = ("downlink.wav", "downlink_timestamps.json") if caller else ("audio.wav", "timestamps.json")
     write_wav(args.output_dir / names[0], samples)
     (args.output_dir / names[1]).write_text(json.dumps(log))
-    manifest = build(args.adapter, args.role, args.max_latency_ms, args.impairment_endpoint, interface, version, result)
+    manifest = build(args.adapter, args.role, args.impairment_endpoint, interface, version, result)
     if room:
         manifest["room"] = {"gain": room.gain, "loop_error": room.error, "render_tap_ms": len(samples) * 1000 / RATE}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))

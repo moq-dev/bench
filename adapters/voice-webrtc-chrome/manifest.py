@@ -9,17 +9,7 @@ def codec(observed):
     return name
 
 
-def max_latency(result, budget, target):
-    """Return the budget the live receiver ran at.
-
-    WebRTC has no playout cap, so late audio plays late and is scored that way.
-    A tuned receiver reports the target its jitter buffer really aimed for over
-    the call. Stock Chromium takes no budget and only accepts the scenario's.
-    """
-    return budget if result["applied"] is None else round(target)
-
-
-def build(adapter, role, budget, endpoint, interface, version, result):
+def build(adapter, role, endpoint, interface, version, result):
     live, pairs = result["live"], [item["pair"] for item in result["pairs"]]
     caller = role == "caller"
     sent, received = live["sent"], live["received"]
@@ -35,7 +25,6 @@ def build(adapter, role, budget, endpoint, interface, version, result):
     if adapter == "webrtc-chrome-tuned" and not (features["red"] and features["inband_fec"]):
         raise ValueError("Chromium did not send RED with in-band FEC")
     target = 1000 * received["jitterBufferTargetDelay"] / received["jitterBufferEmittedCount"]
-    waits = result["playout_delay_ms"]
     data = {
         "adapter": adapter,
         "mode": "sender" if caller else "agent",
@@ -46,12 +35,12 @@ def build(adapter, role, budget, endpoint, interface, version, result):
         "sample_rate_hz": live["codec"]["send"]["clockRate"],
         # Capture rejects any decoded block that is not mono.
         "channels": 1,
-        "max_latency_ms": max_latency(result, budget, target),
+        # Tuned reports the target its buffer really aimed for over the call. Stock
+        # Chromium takes no budget. Neither caps the wait, so both report it.
+        "max_latency_ms": None if result["applied"] is None else round(target),
         "jitter_buffer_target_ms": result["applied"],
         "jitter_buffer_target_delay_ms": target,
-        "playout_delay_ms": waits,
-        "max_playout_delay_ms": max(waits),
-        "over_budget_intervals": sum(wait > budget for wait in waits),
+        "buffer_wait_ms": result["buffer_wait_ms"],
         "bitrate_bps": round(sent["targetBitrate"]),
         "encoder_backend": "libwebrtc " + live["codec"]["send"]["mimeType"],
         "decoder_backend": "libwebrtc " + live["codec"]["receive"]["mimeType"],
@@ -80,6 +69,7 @@ def build(adapter, role, budget, endpoint, interface, version, result):
     else:
         # Every ICE restart binds a fresh agent socket. The first is the target.
         data["local"] = result["local"][0]
+        data["tts_handoff_ms"] = result["tts_handoff_ms"]
         if pairs[0]["local"] != data["local"]:
             raise ValueError(f"ICE left the announced socket: {pairs[0]}")
         peers = [pair["remote"] for pair in pairs]
