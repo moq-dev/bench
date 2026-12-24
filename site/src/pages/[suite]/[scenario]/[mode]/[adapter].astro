@@ -115,7 +115,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 						>
 							{layers.length > 0 && (
 								<table class="layers">
-									<caption>{at.mode === "sender" ? "Each size the client sent" : "Each size the other end sent to the server"}, by its own count</caption>
+									<caption>{at.mode === "sender" ? "Each size the client sent" : "Each size the other end sent to the server"}, averaged over the call by its own count</caption>
 									<tbody>
 										{layers.map((layer, i) => (
 											<tr>

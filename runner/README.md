@@ -182,7 +182,9 @@ Opus. Below that, the stack's congestion control decides.
 | MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
 
 On a fast link, part of a row's picture and audio quality is therefore the
-bitrate its stack ships, not its transport. Read them beside `encoded_bytes`.
+bitrate its stack ships, not its transport. Read them beside the kernel's byte
+counts in `impairment.report.json`, which the site shows as `link.bitrate_bps`.
+Each stack's `encoded_bytes` [counts different things](../publish/README.md#bitrate).
 
 ## Impairment
 

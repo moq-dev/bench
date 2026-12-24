@@ -46,7 +46,9 @@ beside the numbers it touches. Reread it whenever an adapter changes.
 A picture score never appears without `link.bitrate_bps`, which `run.py` works out from evidence already recorded:
 `impaired_bytes` of `impairment.report.json` over the call's length, warmup included. The kernel counts those bytes as they
 leave the impaired link, so they mean the same for every stack: video, sound, headers, resends, probing and every size
-sent. Packets the link dropped are not in them.
+sent. Packets the link dropped are not in them. The warmup is, though no score covers it, so a stack that ramps up slowly
+used more than this while it was scored. [Issue 126](https://github.com/moq-dev/bench/issues/126) asks the runner for the
+count that would leave it out.
 
 `encoded_bytes` can't be that number. Each stack fills it from its own counters, always for the whole call and with Opus,
 but they count different things:
