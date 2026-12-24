@@ -6,43 +6,42 @@ import json
 import subprocess
 from pathlib import Path
 
-from grader.report import EPOCH
-from runner.matrix import SEEDS, Cell, matrix
-from . import run, synthetic
+from . import run, synthetic, synthetic_voice, voice
 from .store import Bucket, encode
 
-LATEST = "latest.json"
+# Each suite has its own matrix, folder and pointer, so neither can hold up or change the other's results.
+SUITES = {suite.SUITE: suite for suite in (run, voice)}
 
 
-def pointer(description: dict, held: dict | None) -> dict | None:
-    """Put a run at the front of the history, or return None if it is already there."""
+def pointer(suite, description: dict, held: dict | None) -> dict | None:
+    """Put a run at the front of its suite's history, or return None if it is already there."""
     entry = {key: description[key] for key in ("run_id", "started_at", "epoch", "schema_version", "commit")}
-    entry["run"] = f"{folder(description['run_id'])}/run.json"
+    entry["run"] = f"{suite.FOLDER}/{description['run_id']}/run.json"
     history = held["runs"] if held else []
     if entry in history:
         return None
     if history and entry["started_at"] <= history[0]["started_at"]:
         raise ValueError(f"{entry['run_id']} is not newer than the latest run, {history[0]['run_id']}")
-    return dict(format=run.FORMAT, suite="av", kind=description["kind"], runs=[entry, *history])
+    return dict(format=run.FORMAT, suite=suite.SUITE, kind=description["kind"], runs=[entry, *history])
 
 
-def folder(run_id: str) -> str:
-    """Name the immutable folder of a run."""
-    return f"runs/{EPOCH}/{run_id}"
+def nothing(suite) -> dict:
+    """Point at no runs, which is what the site gets before a suite's first."""
+    return dict(format=run.FORMAT, suite=suite.SUITE, kind="published", runs=[])
 
 
-def verify(root: Path, run_id: str, commit: str, host: dict) -> tuple[dict, dict[str, str]]:
+def verify(suite, root: Path, run_id: str, commit: str, host: dict) -> tuple[dict, dict[str, str]]:
     """Return a complete run's description and every file's hash, or refuse it."""
-    captures, hashes = run.check(root)
-    return run.describe(captures, {}, run_id, commit, "published", host), hashes
+    captures, hashes = suite.check(root)
+    return suite.describe(captures, {}, run_id, commit, "published", host), hashes
 
 
-def publish(root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
-    """Upload a run that passes every check, then point latest.json at it. Safe to repeat."""
-    description, hashes = verify(root, run_id, commit, host)
-    held, version = bucket.read(LATEST)
-    latest = pointer(description, held)
-    prefix = folder(run_id)
+def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
+    """Upload a run that passes every check, then point its suite's latest at it. Safe to repeat."""
+    description, hashes = verify(suite, root, run_id, commit, host)
+    held, version = bucket.read(suite.LATEST)
+    latest = pointer(suite, description, held)
+    prefix = f"{suite.FOLDER}/{run_id}"
     index = (root / "index.json").read_bytes()
     described = encode(description)
     listing = {name: dict(sha256=value, bytes=(root / name).stat().st_size) for name, value in hashes.items()}
@@ -54,45 +53,50 @@ def publish(root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
     # A run exists once run.json does, so an interrupted upload never looks finished.
     bucket.create(f"{prefix}/run.json", described)
     if latest:
-        bucket.replace(LATEST, latest, version)
+        bucket.replace(suite.LATEST, latest, version)
 
 
 def pull(bucket: Bucket, output: Path):
-    """Download what the site builds from: the pointer and each run's description. Before the first run, list none."""
-    held, _ = bucket.read(LATEST)
-    held = held or dict(format=run.FORMAT, suite="av", kind="published", runs=[])
-    for entry in held["runs"]:
-        description, _ = bucket.read(entry["run"])
-        if not description:
-            raise ValueError(f"missing {entry['run']}")
-        write(output / entry["run"], description)
-    write(output / LATEST, held)
+    """Download what the site builds from: every suite's pointer, and each run's description."""
+    for suite in SUITES.values():
+        held, _ = bucket.read(suite.LATEST)
+        held = held or nothing(suite)
+        for entry in held["runs"]:
+            description, _ = bucket.read(entry["run"])
+            if not description:
+                raise ValueError(f"missing {entry['run']}")
+            write(output / entry["run"], description)
+        write(output / suite.LATEST, held)
 
 
-def preview(output: Path, bundles: list[Path], gaps: dict[Cell, dict], run_id: str, commit: str):
+def preview(suite, output: Path, bundles: list[Path], gaps: dict, run_id: str, commit: str, seeds: list[int] | None = None):
     """Combine diagnostic bundles for a local look. The result can never be published."""
-    captures, sources = {}, {}
+    captures, sources, seeds = {}, {}, seeds or suite.SEEDS
     for bundle in bundles:
-        for cell in matrix():
-            if all((bundle / cell.path / str(seed)).is_dir() for seed in SEEDS):
-                captures[cell] = {seed: run.capture(bundle, cell, seed)[1] for seed in SEEDS}
+        for cell in suite.matrix():
+            if all((bundle / cell.path / str(seed)).is_dir() for seed in seeds):
+                captures[cell] = {seed: suite.capture(bundle, cell, seed)[1] for seed in seeds}
                 sources[cell] = bundle / cell.path
-    gaps = {cell: dict(status="missing", reason="Not in this run") for cell in matrix() if cell not in captures} | gaps
-    lay_out(output, run.describe(captures, gaps, run_id, commit, "preview", run.machine()), sources)
+    gaps = {cell: dict(status="missing", reason="Not in this run") for cell in suite.matrix() if cell not in captures} | gaps
+    lay_out(suite, output, suite.describe(captures, gaps, run_id, commit, "preview", run.machine(), seeds), sources)
 
 
-def lay_out(output: Path, description: dict, sources: dict[Cell, Path]):
+def lay_out(suite, output: Path, description: dict, sources: dict):
     """Write the published layout on disk, linking to the evidence instead of copying it."""
-    held = json.loads((output / LATEST).read_text()) if (output / LATEST).exists() else None
-    latest = pointer(description, held)
+    held = json.loads((output / suite.LATEST).read_text()) if (output / suite.LATEST).exists() else None
+    # An empty list has no kind of its own.
+    latest = pointer(suite, description, held if held and held["runs"] else None)
     if not latest:
         raise FileExistsError(description["run_id"])
-    root = output / folder(description["run_id"])
+    root = output / suite.FOLDER / description["run_id"]
     for cell, source in sources.items():
         (root / cell.path).parent.mkdir(parents=True, exist_ok=True)
         (root / cell.path).symlink_to(source.resolve())
     write(root / "run.json", description)
-    write(output / LATEST, latest)
+    write(output / suite.LATEST, latest)
+    for other in SUITES.values():
+        if not (output / other.LATEST).exists():
+            write(output / other.LATEST, nothing(other))
 
 
 def write(path: Path, value: dict):
@@ -101,13 +105,13 @@ def write(path: Path, value: dict):
     path.write_bytes(encode(value))
 
 
-def gap(text: str) -> tuple[Cell, dict]:
+def gap(suite, text: str) -> tuple:
     """Parse <cell>=<status>:<reason>."""
     path, _, state = text.partition("=")
     status, _, reason = state.partition(":")
-    cell = next((cell for cell in matrix() if str(cell.path) == path), None)
+    cell = next((cell for cell in suite.matrix() if str(cell.path) == path), None)
     if not cell or status not in run.GAPS or not reason:
-        raise argparse.ArgumentTypeError(f"expected <cell>={'|'.join(run.GAPS)}:<reason>, got {text!r}")
+        raise ValueError(f"expected <cell>={'|'.join(run.GAPS)}:<reason>, got {text!r}")
     return cell, dict(status=status, reason=reason)
 
 
@@ -134,34 +138,45 @@ def measured(run_id: str) -> str:
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m publish", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, text in (("check", "verify a finished run on the host that measured it, and describe that host"),
-                       ("upload", "verify a finished run, upload it, and point latest.json at it")):
+
+    def add(name, text, *, suite=True):
         command = commands.add_parser(name, help=text)
+        if suite:
+            command.add_argument("--suite", choices=SUITES, default="av", help="what the bundle measured (default: %(default)s)")
+        return command
+
+    for name, text in (("check", "verify a finished run on the host that measured it, and describe that host"),
+                       ("upload", "verify a finished run, upload it, and point its suite's latest at it")):
+        command = add(name, text)
         command.add_argument("bundle", type=Path, help="runner output, in a folder named after its run ID")
     command.add_argument("host", type=Path, help="what `check` printed on the host that measured")
-    commands.add_parser("pull", help="download what the site builds from").add_argument("output", type=Path)
-    command = commands.add_parser("preview", help="lay out diagnostic bundles for a local site")
+    add("pull", "download what the site builds from", suite=False).add_argument("output", type=Path)
+    command = add("preview", "lay out diagnostic bundles for a local site")
     command.add_argument("output", type=Path)
     command.add_argument("bundles", type=Path, nargs="+")
     command.add_argument("--run-id", required=True)
-    command.add_argument("--gap", type=gap, action="append", default=[], metavar="CELL=STATUS:REASON")
-    commands.add_parser("synthetic", help="lay out made-up runs for tests and hosted previews").add_argument("output", type=Path)
+    command.add_argument("--seed", type=int, action="append", help="show only this seed. Repeat for more (default: all)")
+    command.add_argument("--gap", action="append", default=[], metavar="CELL=STATUS:REASON")
+    add("synthetic", "lay out made-up runs for tests and hosted previews", suite=False).add_argument("output", type=Path)
     args = parser.parse_args()
+    suite = SUITES.get(getattr(args, "suite", None))
     if args.command in ("check", "upload"):
         run_id = args.bundle.resolve().name
         commit = measured(run_id)
         if args.command == "check":
             host = run.machine()
-            verify(args.bundle, run_id, commit, host)
+            verify(suite, args.bundle, run_id, commit, host)
             print(json.dumps(host))
         else:
-            publish(args.bundle, Bucket(), run_id, commit, run.handed_over(args.host.read_text()))
+            publish(suite, args.bundle, Bucket(), run_id, commit, run.handed_over(args.host.read_text()))
     elif args.command == "pull":
         pull(Bucket(), args.output)
     elif args.command == "preview":
-        preview(args.output, args.bundles, dict(args.gap), args.run_id, named(args.run_id))
+        gaps = dict(gap(suite, text) for text in args.gap)
+        preview(suite, args.output, args.bundles, gaps, args.run_id, named(args.run_id), args.seed)
     else:
-        synthetic.site(args.output, lay_out)
+        for made_up in (synthetic, synthetic_voice):
+            made_up.site(args.output, lay_out)
 
 
 if __name__ == "__main__":
