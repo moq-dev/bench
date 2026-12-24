@@ -4,6 +4,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,7 +13,7 @@ import numpy as np
 from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
 from .voice import align, calibrate, model
-from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
+from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
@@ -169,8 +170,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (9, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (10, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -597,7 +598,7 @@ class VoiceCorpus(CorpusFixture):
         (first / "corpus.json").write_text(json.dumps(dict(corpus, manifest_sha256="0" * 64)))
         with self.assertRaisesRegex(ValueError, "stamp it again"):
             grade(first, capture, self.root / "stale")
-        self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
+        self.assertEqual({path.name for path in output.iterdir()}, {name for name in EVIDENCE if not name.startswith("reply")})
 
     def conversation(self, *, partial=False, timed=False, overlap_only=False):
         self.capture = self.root / "capture"
@@ -656,6 +657,42 @@ class VoiceCorpus(CorpusFixture):
             oracle.assert_called_once()
         rows = [json.loads(line) for line in (output / "voice-timeline.jsonl").read_text().splitlines()]
         return json.loads((output / "report.json").read_text()), rows
+
+    def clip(self, name):
+        """Return the two channels of a clip that run_grade wrote."""
+        with wave.open(str(self.root / "result" / name)) as file:
+            return np.frombuffer(file.readframes(file.getnframes()), "<i2").reshape(-1, 2).T
+
+    def test_clips_keep_the_waits_and_both_turns(self):
+        self.conversation()
+        self.meta["scenario"] = "tts-blackout-500"
+        # Neither end records while it waits. The last 300 ms of each turn come 2 s after the rest.
+        half = 300 * 48
+        self.clock("timestamps.json", 1000, [(0, 1080), (300, 3380)])
+        self.clock("downlink_timestamps.json", 990, [(0, 1040), (300, 3340)])
+        write_wav(self.capture / "downlink.wav", self.render)
+        self.run_grade(self.mic, lead_in=0)
+        for name, sent, transit in (("conversation.wav", self.mic, 80), ("reply.wav", self.render, 50)):
+            said, heard = self.clip(name)
+            first, second = transit * 48, (transit + 2300) * 48
+            np.testing.assert_array_equal(said[:len(sent)], sent)
+            np.testing.assert_array_equal(heard[first:first + half], sent[:half])
+            np.testing.assert_array_equal(heard[second:], sent[half:])
+            self.assertFalse(heard[:first].any() or heard[first + half:second].any())
+        reply = [json.loads(line) for line in (self.root / "result/reply-timeline.jsonl").read_text().splitlines()]
+        self.assertEqual([row["sample_10ms"] for row in reply], list(range(60)))
+        self.assertEqual({round(row["latency_ms"]) for row in reply if row["matched"]}, {50, 2050})
+        probe = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0"]
+        self.assertEqual(subprocess.check_output([*probe, self.root / "result/comparison.mp4"], text=True).strip(), "yuv420p")
+
+    def test_aec_clip_keeps_transit_and_reply_hides_its_delay(self):
+        self.conversation()
+        self.run_grade(self.mic)
+        # Capture starts 50 ms before the caller, and 130 ms of silence leads in.
+        np.testing.assert_array_equal(self.clip("conversation.wav")[1][80 * 48:], self.mic)
+        reply = [json.loads(line) for line in (self.root / "result/reply-timeline.jsonl").read_text().splitlines()]
+        self.assertEqual({row["latency_ms"] for row in reply}, {None})
+        self.assertTrue(reply[5]["matched"])
 
     def test_stamped_aec_pass_through(self):
         self.conversation()

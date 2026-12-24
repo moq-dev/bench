@@ -5,10 +5,12 @@ import math
 
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
-SCHEMA_VERSION = 9
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+SCHEMA_VERSION = 10
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 EPOCH = 1
 SUITE = "voice"
+# Every file a graded cell holds.
+EVIDENCE = ("report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4", "reply-timeline.jsonl", "reply.wav")
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")
 
 

@@ -178,6 +178,10 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 10 changed no score. `conversation.wav` and `comparison.mp4` place what the agent received on the
+caller's clock, so waits stay in and late speech sounds late for every stack. `reply.wav` and
+`reply-timeline.jsonl` show the agent's reply the same way, counted from its first hand-off. The report
+hides the reply's delay in `aec`, so that timeline has a null `latency_ms` there. `comparison.mp4` is `yuv420p`.
 Version 9 times every reply at the user's speaker and every turn at the agent's hand-off, as the
 [runner](../runner/README.md#voice-timing) describes. `ttfa_ms`, `latency_ms` and `end_of_turn_ms`
 from earlier versions are not comparable. In `aec`, `ttfa_ms` and the downlink `latency_ms` are null.

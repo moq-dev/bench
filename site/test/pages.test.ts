@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { ref } from "@/lib/data";
 import { beside, GAPS, readout } from "@/lib/readout";
+import { copies } from "@/lib/views";
 import { data, dead, read, run, site, texts } from "./fixture";
 
 const dist = join(site, "dist");
@@ -19,7 +20,7 @@ const gaps = Object.entries(run.cells).flatMap(([path, cell]) =>
 );
 const suite = (name: string) => page(name === Object.keys(run.suites)[0] ? "/" : `/${name}/`);
 
-test("the matrix shows VMAF and ViSQOL only beside coverage and freezes or silence", () => {
+test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence, and VMAF beside its bitrate", () => {
 	for (const { at, cell } of measured) {
 		for (const [view, key] of [
 			["picture", "video.vmaf.mean"],
@@ -29,6 +30,7 @@ test("the matrix shows VMAF and ViSQOL only beside coverage and freezes or silen
 			const found = readout(run, cell, key);
 			expect(text).toStartWith(found.text);
 			for (const pair of found.paired) expect(text).toContain(beside(pair));
+			if (view === "picture") for (const part of copies(cell, at.mode)) expect(text).toContain(part);
 		}
 	}
 });
@@ -59,6 +61,16 @@ test("every other table does the same, for each seed", () => {
 			}
 		}
 	}
+});
+
+test("every page with a picture score says once that each stack picks its own bitrate", () => {
+	const said = "Each stack keeps the bitrates it ships";
+	for (const [path, source] of html) {
+		const scored = texts(source, ".v-picture, .numbers thead, .seeds tbody").some((text) => text.includes("VMAF"));
+		// The data page has it among the rules for quoting a score.
+		expect([path, source.split(said).length - 1]).toEqual([path, scored || path === "/data/" ? 1 : 0]);
+	}
+	expect(measured.some(({ at, cell }) => copies(cell, at.mode).length > 0)).toBe(true);
 });
 
 test("gaps say what they are, everywhere", () => {
