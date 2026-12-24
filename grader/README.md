@@ -149,6 +149,20 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
   speaks. The reply must lead the caller by the policy's `far_lead_ms`, within 100 ms, and
   the microphone recording must span every scored step.
 
+## Voice corpus
+
+`grader/voice-stamp` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
+objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
+version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
+a fixture stamped from another manifest.
+
+- `word_timestamps_ms` holds one onset per normalized word, from the pinned recognizer's
+  token times on the original recordings.
+- `caller-turn-02` is the first LibriTTS `test-clean` clip, in path order, that met a
+  [filter posted before any recognition](https://github.com/moq-dev/bench/pull/70#issuecomment-8015479536)
+  and that `v2-int8` and `v2-fp16` both transcribed perfectly: raw, Clean, 24 kHz PCM16, and
+  Opus `audio` and `voip` at 32, 48 and 64 kbps. The previous prompt's "Van" was heard as "Fan".
+
 ## Voice calibration
 
 `grader/voice-calibrate` checks the Voice graders without any contender adapter.
@@ -161,11 +175,11 @@ nix develop --command grader/voice-calibrate --compare-checkpoints
 ```
 
 - `--verify` grades the whole pinned corpus with the active recognizer: Clean twice,
-  Opus `audio` at 32, 48 and 64 kbps, Opus `voip` at 24, 32 and 48 kbps, 24 kHz PCM16,
+  Opus `audio` at 32, 48 and 64 kbps, Opus `voip` at 24, 32, 48 and 64 kbps, 24 kHz PCM16,
   pilot cancellation, and impairments that must lower the scores. It also requires
   jitter-buffer time stretch to keep its coverage and reply quality, and Opus concealment, repeats, noise,
-  silence and splices to fail Clean. `caller-turn-02` currently fails because the
-  recognizer hears "Fan" for "Van".
+  silence and splices to fail Clean. `just voice-verify` runs it through `quest test`, and
+  the nightly tier runs it when the Voice graders or corpus pins change.
 - `--compare-checkpoints` runs each pinned recognizer in processes that receive only
   numbered audio clips, then scores the transcripts. It downloads about 2 GB once.
 

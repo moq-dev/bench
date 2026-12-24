@@ -83,7 +83,7 @@ async function run() {
 	const trace = [];
 	const start = performance.now();
 	const timer = setInterval(() => trace.push(sample(pc, performance.now() - start)), 500);
-	const timestamps = await (sending ? send(input, offset) : receive(offset));
+	const captured = await (sending ? send(input, offset) : receive(offset));
 	clearInterval(timer);
 
 	// This Chromium build redacts codec implementations without an active
@@ -96,9 +96,9 @@ async function run() {
 		sending
 			? { encoder: backend, encoded_bytes: { [offering ? 'up' : 'down']: bytes } }
 			: { decoder: backend, received_bytes: bytes },
-		{ [sending ? 'sender' : 'receiver']: { ...raw, trace: await Promise.all(trace) } },
+		{ [sending ? 'sender' : 'receiver']: { ...raw, trace: await Promise.all(trace), presentation: captured?.presentation } },
 	);
-	await request('done', { method: 'POST', body: JSON.stringify({ manifest: observed, timestamps }) });
+	await request('done', { method: 'POST', body: JSON.stringify({ manifest: observed, timestamps: captured?.timestamps }) });
 }
 
 const fail = (error) => request('error', { method: 'POST', body: error?.stack ?? String(error) });

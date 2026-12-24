@@ -15,6 +15,7 @@ import numpy as np
 
 from .. import audio
 from ..report import percentiles
+from ..stamp import VOICE_MANIFEST
 from .align import locate
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned
@@ -622,6 +623,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
     reference_dir, capture_dir, output = map(Path, (reference_dir, capture_dir, output))
     output.parent.mkdir(parents=True, exist_ok=True)
     corpus = json.loads((reference_dir / "corpus.json").read_text())
+    if corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
+        raise ValueError("voice fixture was not stamped from the pinned corpus manifest, so stamp it again")
     metadata_path = capture_dir / "metadata.json"
     metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
     if not isinstance(metadata, dict):
@@ -649,7 +652,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             metadata=metadata,
             cache=cache,
         )
-        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256)
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=corpus["manifest_sha256"])
         report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
                       scenario=metadata.get("scenario", "clean"), uplink=uplink,
                       entities=uplink_asset.get("entities", []), **provenance)

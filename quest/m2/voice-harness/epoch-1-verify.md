@@ -12,8 +12,8 @@ waiting on `0.23` barge-in or `0.24` Wasm AEC.
 
 ## Plan
 
-Once all `0.22.x` contender adapters and `quest/m2/voice-grader/` land, run an
-end-to-end verification sweep across every `voice-epoch-1` row and scenario
+Once all `0.22.x` contender adapters land, run an end-to-end verification
+sweep across every `voice-epoch-1` row and scenario
 (Clean, uplink bursts + bounded `max_latency` Pareto points, downlink TTS
 burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
@@ -31,9 +31,7 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 ## Required
 
-- [Verify all Voice AI graders end-to-end against pinned corpus](/quest/m2/voice-grader/README.md) - verified `voice-epoch-1` black-box graders and pinned corpus
 - [Voice AI LiveKit SFU and Go Pion WebRTC adapters](/quest/m2/voice-harness/livekit-and-pion.md) - LiveKit SFU and Go Pion WebRTC rows
-- [Voice AI WebSocket TCP (ws-opus and ws-pcm16) adapters over Linux netem](/quest/m2/voice-harness/websocket-tcp.md) - WebSocket TCP `ws-opus` and `ws-pcm16` rows
 
 ## Related
 

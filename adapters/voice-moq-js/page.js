@@ -150,6 +150,7 @@ async function converse(options, watch) {
 				// The tap runs ahead of the speaker. Report the sample once it is audible.
 				void wait(first - performance.now()).then(() => window.report("first_audio", first));
 			}
+			speaker.end = data.time + data.samples.length / context.sampleRate;
 			if (started) speaker.missing += data.missing;
 			samples += data.samples.length;
 			speaker.blocks.push(Int16Array.from(data.samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
@@ -232,11 +233,12 @@ async function converse(options, watch) {
 		await wait(origin - performance.now());
 		window.report("utterance_started", origin);
 		// The player keeps playing comfort noise. Keep the microphone open for the last reflection of
-		// whatever the speaker recording holds, plus the frame being filled.
+		// whatever the speaker recording holds, plus the frame being filled. The sound card plays the
+		// recording's end well after the tap sees it.
 		hangup = async () => {
 			await wait(100);
 			speaker.closed = true;
-			await wait(options.echo.delay_ms + impulse.duration * 1000 + 40);
+			await wait(heard(speaker.end) + options.echo.delay_ms + impulse.duration * 1000 + 40 - performance.now());
 			mic.port.onmessage = null;
 			await hush();
 		};
