@@ -36,6 +36,10 @@ beforeEach(() => {
 			}
 		},
 		MediaStream: class {},
+		Audio: class {
+			async play() {}
+			pause() {}
+		},
 	};
 	for (const [name, value] of Object.entries(stubs)) {
 		saved[name] = globalThis[name];
@@ -183,12 +187,8 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 		async close() {}
 	};
 	let present;
-	const playout = {
-		requestVideoFrameCallback: (callback) => (present = callback),
-		async play() {},
-		pause() {},
-	};
-	globalThis.document = { createElement: () => playout, body: { append() {} } };
+	const screen = { requestVideoFrameCallback: (callback) => (present = callback) };
+	globalThis.document = { createElement: () => screen, body: { append() {} } };
 	let refreshes = 0;
 	let calls = 0;
 	// Most callbacks are late and skip a refresh.
@@ -200,7 +200,12 @@ async function record({ rtpTimestamp, timestamp, mediaTime, latency = 0.03, feed
 	const uploads = [];
 	replies = (path) => uploads.push(path) && { ok: true };
 	clock = 70;
-	const output = await capture({ getTracks: () => [{ kind: 'video' }, { kind: 'audio' }] });
+	const tracks = [{ kind: 'video' }, { kind: 'audio' }];
+	const output = await capture({
+		getTracks: () => tracks,
+		getVideoTracks: () => tracks.slice(0, 1),
+		getAudioTracks: () => tracks.slice(1),
+	});
 	while (!uploads.includes('frame')) await new Promise(setImmediate);
 	const frame = { rtpTimestamp, mediaTime };
 	// A frame displayed before capture attached matches nothing.

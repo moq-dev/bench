@@ -17,7 +17,7 @@ control origin. The workers resolve the following endpoints relative to
    worker has validated the Y4M header and read frame zero.
 2. Await `capture(incomingStream)` once the subscriber has one track of
    each kind. Allow autoplay so Chromium pulls remote audio. Capture reads
-   the processor tracks directly. It also plays the stream in a `<video>` it
+   the processor tracks directly. It also plays the video in an element it
    appends to the page, so call it from a visible page with a body. It first
    measures the display for half a second, so await it before media flows.
 3. Await `monotonic()` in each browser before playback. It returns the one

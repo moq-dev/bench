@@ -122,20 +122,25 @@ export async function capture(stream) {
 	}
 	if (!tracks.video || !tracks.audio) throw Error('expected audio and video');
 	const refresh_ms = await refreshInterval();
-	// Chromium pulls remote audio only during active playout, and reports when
-	// it expects to display each frame of a rendered video element.
-	const playout = document.createElement('video');
-	playout.srcObject = stream;
-	document.body.append(playout);
+	// Chromium pulls remote audio only during active playout. Keep it apart from
+	// the video element, which waits for a first frame before playing anything.
+	const playout = new Audio();
+	playout.srcObject = new MediaStream(stream.getAudioTracks());
+	void playout.play();
+	// Chromium reports when it expects to display each frame of a rendered video.
+	const screen = document.createElement('video');
+	screen.autoplay = true;
+	screen.muted = true;
+	screen.srcObject = new MediaStream(stream.getVideoTracks());
+	document.body.append(screen);
 	const shown = new Map();
 	const feedback = [];
-	playout.requestVideoFrameCallback(function observe(_, frame) {
+	screen.requestVideoFrameCallback(function observe(_, frame) {
 		const id = frameId(frame.rtpTimestamp, frame.mediaTime * 1e6);
 		if (!shown.has(id)) shown.set(id, performance.timeOrigin + frame.expectedDisplayTime);
 		feedback.push(frame.expectedDisplayTime - frame.presentationTime);
-		playout.requestVideoFrameCallback(observe);
+		screen.requestVideoFrameCallback(observe);
 	});
-	void playout.play();
 	// The processor taps audio as Chromium fills the output device's buffers.
 	// A context on the same default device reports how long they take to play.
 	const device = new AudioContext();
