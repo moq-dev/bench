@@ -4,11 +4,11 @@ A run reaches [bench.moq.dev](https://bench.moq.dev) whole or not at all. `pytho
 every cell with the runner's own verdicts, uploads the evidence, and only then points `latest.json` at it.
 
 ```bash
-nix develop --command python3 -m publish check <bundle>      # verify a finished run, upload nothing
-nix develop --command python3 -m publish upload <bundle>     # verify, upload, then update latest.json
-nix develop --command python3 -m publish pull <out>          # fetch what the site builds from
+nix develop --command python3 -m publish check <bundle> > host.json   # verify where it was measured, describe that host
+nix develop --command python3 -m publish upload <bundle> host.json    # verify, upload, then update latest.json
+nix develop --command python3 -m publish pull <out>                   # fetch what the site builds from
 nix develop --command python3 -m publish preview <out> <bundle>... --run-id 2027-01-05T0312Z-adc5a46
-nix develop --command python3 -m publish synthetic <out>     # made-up runs for tests and hosted previews
+nix develop --command python3 -m publish synthetic <out>              # made-up runs for tests and hosted previews
 ```
 
 Name a bundle's folder after its run ID: the UTC start and the commit it measured. `preview` combines partial runs for
@@ -32,24 +32,68 @@ and pairing rules that `run.json` carries.
   Repeating an interrupted upload skips identical files and stops on a different one.
 - `latest.json` is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
 - `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The commit comes from the run ID, and the
-  host is the machine that publishes, so publish from the one that measured.
+  host is what `check` printed on the machine that measured.
+
+## The workflow
+
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run`. With `deploy` it only rebuilds the
+site from the runs already published, or says that there are none yet. Measuring runs third-party packages, so its machine
+is treated as hostile and shares nothing with the ones that hold a token:
+
+| Job | Machine | Runs | Secrets it can read |
+| --- | --- | --- | --- |
+| `measure` | Ours, the same for every run | Every contender, with its npm, Go and Cargo dependencies | None |
+| `upload` | GitHub's, new for each job | This publisher | The R2 token and the key that opens a sealed run |
+| `build` | GitHub's, new for each job | The site's npm packages | None |
+| `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
+
+- `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
+  that fails the checks in `upload` must never be seen. `upload` opens it and checks every seed again.
+- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over.
+- None of this can make a compromised contender's numbers true.
 
 ## One-time setup
 
-Publishing needs these. All names are exact, and everything goes in the Cloudflare account that owns `moq.dev`.
+The workflow needs these, and all but the runner in step 7 have existed since 2026-12-24. All names are exact.
+Cloudflare items go in the account that owns `moq.dev`.
 
 1. R2 bucket `bench-moq-dev`, with public access off, since the Worker serves it. Lock the prefix `runs/` indefinitely
    (bucket Settings, Bucket lock rules), so not even a token that can write may change a published run.
 2. Worker `bench-moq-dev`, with the custom domain `bench.moq.dev`. An empty placeholder is enough. Adding the domain
    creates the DNS record, and deploys leave it alone.
-3. R2 API token: Object Read & Write, on `bench-moq-dev` only. `upload` and `pull` read it from `R2_ACCESS_KEY_ID` and
-   `R2_SECRET_ACCESS_KEY`.
-4. API token: Workers Scripts Edit and Account Settings Read on the account, and nothing on any zone. `wrangler` reads it
-   from `CLOUDFLARE_API_TOKEN`.
+3. R2 API token: Object Read & Write, on `bench-moq-dev` only.
+4. API token: Workers Scripts Edit and Account Settings Read on the account, and nothing on any zone.
+5. GitHub environment `publish` on `moq-dev/bench`, with deployment branches limited to `main`, and these secrets:
+   `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` from step 3, and `CLOUDFLARE_API_TOKEN` from step 4.
+6. The key pair that seals a run:
 
-After an upload, rebuild the site from every published run and deploy it:
+   ```bash
+   nix shell nixpkgs#age --command age-keygen -o bundle.key
+   gh secret set BUNDLE_KEY -R moq-dev/bench --env publish < bundle.key
+   gh variable set BUNDLE_RECIPIENT -R moq-dev/bench --body "$(nix shell nixpkgs#age --command age-keygen -y bundle.key)"
+   rm bundle.key
+   ```
+7. The runner that measures, in the `moq-dev` organization and limited to `bench.yml` on `main`. It doesn't exist yet.
+   [Issue 94](https://github.com/moq-dev/bench/issues/94) picks its host, which must stay quiet for a whole run: one
+   disturbed capture ends it, and nothing is recorded again. Put the runner's label on `measure` in `bench.yml`, the only
+   place that names it.
+
+## By hand
+
+The machine that measured keeps its runs in `~/bench-runs` for a month. Never put a token on it, since it ran every
+contender's packages. Only check the run there:
 
 ```bash
+nix develop --command python3 -m publish check ~/bench-runs/<run-id> > ~/bench-runs/<run-id>.json
+```
+
+Do the rest on a machine you trust. `upload` and `pull` read the R2 token from `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY`, and `wrangler` reads `CLOUDFLARE_API_TOKEN`:
+
+```bash
+mkdir -p .tmp
+rsync -a <machine>:bench-runs/<run-id> <machine>:bench-runs/<run-id>.json .tmp/
+nix develop --command python3 -m publish upload .tmp/<run-id> .tmp/<run-id>.json
 nix develop --command python3 -m publish pull .tmp/live
 nix develop --command bun install --cwd site --frozen-lockfile
 cd site

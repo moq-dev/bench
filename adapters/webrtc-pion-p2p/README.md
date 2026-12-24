@@ -20,8 +20,12 @@ addresses. The sender also publishes its randomized starting RTP timestamps
 there, as RTSP does in RTP-Info.
 The sender uses Pion GCC and its default pacer. The initial 2.5 Mbit/s
 video and 64 kbit/s Opus settings come from the [runner calibration](../../runner/README.md#calibration-and-host-evidence).
-The same x264 encoder consumes the live GCC estimate minus the audio budget
-for every frame. It runs one thread, because x264 otherwise cuts each frame into a
+GCC's estimate covers RTP headers and resent packets, and Pion leaves dividing it
+to the application. For every frame the x264 encoder gets that estimate less the
+last second's header rate, the share of payload that was resent (at most half) and
+the audio budget, as in
+[libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/video_coding/fec_controller_default.cc).
+It runs one thread, because x264 otherwise cuts each frame into a
 slice per host core and the packet count grows with the machine. Pion's GCC
 remembers only its last 250 packets, so that made it lose track of a full queue
 ([#105](https://github.com/moq-dev/bench/issues/105)). The manifest includes the final encoder setting, GCC

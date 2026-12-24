@@ -123,21 +123,19 @@ export function load(root: string): Run[] {
 	const latest = read("latest.json");
 	if (latest.format !== FORMAT || latest.suite !== "av")
 		throw new Error(`latest.json: unknown format ${latest.format}`);
-	const runs = (latest.runs as { run: string }[]).map((entry) => parse(read(entry.run), `/${entry.run}`));
-	if (!runs.length) throw new Error("latest.json lists no run");
-	return runs;
+	return (latest.runs as { run: string }[]).map((entry) => parse(read(entry.run), `/${entry.run}`));
 }
 
 let cached: Run[] | undefined;
 
-/** The runs this build shows. A public build accepts only published ones. */
+/** The runs this build shows, or none before the first. A public build accepts only published ones. */
 export function runs(): Run[] {
 	if (cached) return cached;
 	const root = process.env.BENCH_DATA;
 	if (!root) throw new Error("set BENCH_DATA to a folder from `python3 -m publish pull`, `preview` or `synthetic`");
 	const found = load(root);
 	const kinds = [...new Set(found.map((run) => run.kind))];
-	if (process.env.BENCH_PUBLIC === "1" && kinds.join() !== "published") {
+	if (process.env.BENCH_PUBLIC === "1" && kinds.some((kind) => kind !== "published")) {
 		throw new Error(`a public build cannot show ${kinds.join(" and ")} data`);
 	}
 	if (kinds.length > 1) throw new Error(`cannot mix ${kinds.join(" and ")} runs`);
