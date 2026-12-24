@@ -12,30 +12,56 @@ STRIP = 36
 CROP = 48
 
 
+def header(stream) -> tuple[int, int, str]:
+    """Read a Y4M header and return its width, height and frame rate."""
+    magic, *tags = stream.readline().decode("ascii").split()
+    fields = {tag[0]: tag[1:] for tag in tags}
+    w, h = int(fields["W"]), int(fields["H"])
+    if (
+        magic != "YUV4MPEG2"
+        or w % 2
+        or h % 2
+        or w < 192
+        or h < 120
+        or fields.get("C", "420") not in {"420", "420jpeg", "420mpeg2", "420paldv"}
+    ):
+        raise ValueError("expected even-sized 8-bit Y4M 4:2:0")
+    return w, h, fields["F"]
+
+
+def markers(stream):
+    """Yield after each frame's header, for the caller to read or skip the frame."""
+    while marker := stream.readline():
+        if not marker.endswith(b"\n") or marker.split()[0] != b"FRAME":
+            raise ValueError("invalid Y4M frame header")
+        yield
+
+
+class Stream:
+    """Y4M frames from a pipe, each read once and in order."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.width, self.height, self.rate = header(stream)
+
+    def __iter__(self):
+        size = self.width * self.height * 3 // 2
+        for _ in markers(self.stream):
+            frame = self.stream.read(size)
+            if len(frame) != size:
+                raise ValueError("truncated Y4M frame")
+            yield frame
+
+
 class Video:
     """Random access to Y4M frames without loading the full recording into RAM."""
 
     def __init__(self, path: Path):
         with path.open("rb") as stream:
-            magic, *tags = stream.readline().decode("ascii").split()
-            fields = {tag[0]: tag[1:] for tag in tags}
-            w, h = int(fields["W"]), int(fields["H"])
-            if (
-                magic != "YUV4MPEG2"
-                or w % 2
-                or h % 2
-                or w < 192
-                or h < 120
-                or fields.get("C", "420") not in {"420", "420jpeg", "420mpeg2", "420paldv"}
-            ):
-                raise ValueError("expected even-sized 8-bit Y4M 4:2:0")
-            self.width, self.height = w, h
-            self.rate = fields["F"]
-            self.size = w * h * 3 // 2
+            self.width, self.height, self.rate = header(stream)
+            self.size = self.width * self.height * 3 // 2
             self.offsets = []
-            while marker := stream.readline():
-                if not marker.endswith(b"\n") or marker.split()[0] != b"FRAME":
-                    raise ValueError("invalid Y4M frame header")
+            for _ in markers(stream):
                 self.offsets.append(stream.tell())
                 stream.seek(self.size, 1)
             if stream.tell() != path.stat().st_size:
