@@ -1,6 +1,7 @@
 // The browser half of one endpoint. LiveKit's client keeps its default options, except for the
 // bitrate every Opus row shares.
 import { recording } from './audio.mjs';
+import { bufferWait } from './stats.mjs';
 const { Room, RoomEvent, Track } = LivekitClient;
 const BITRATE = 32_000;
 const RATE = 48000;
@@ -8,10 +9,12 @@ const STEP = 480;
 
 // Observe the connections LiveKit creates. The namespace reaches no STUN server.
 const peers = [];
+const waits = [];
 globalThis.RTCPeerConnection = class extends RTCPeerConnection {
 	constructor(config) {
 		super({ ...config, iceServers: [] });
 		peers.push(this);
+		watch(this).catch(fail);
 	}
 	// The SDK requests stereo on its receive section even for mono tracks.
 	// It signals this same object, so both sides see the mono default.
@@ -20,6 +23,16 @@ globalThis.RTCPeerConnection = class extends RTCPeerConnection {
 		return super.setLocalDescription(description);
 	}
 };
+
+// Record how long decoded audio waited in the jitter buffer, over each 100 ms of the call.
+async function watch(peer) {
+	for (let last; peer.connectionState !== 'closed'; await new Promise((resolve) => setTimeout(resolve, 100))) {
+		const next = [...(await peer.getStats()).values()].find((s) => s.type === 'inbound-rtp');
+		const wait = bufferWait(last, next);
+		if (wait !== undefined) waits.push(wait);
+		last = next;
+	}
+}
 
 const blocks = [];
 const heard = Promise.withResolvers();
@@ -76,7 +89,7 @@ async function listen(track) {
 const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
 
 globalThis.voice = {
-	async join({ url, token, packets, device }) {
+	async join({ url, token, device }) {
 		room = new Room({ publishDefaults: { audioPreset: { maxBitrate: BITRATE } } });
 		room.on(RoomEvent.TrackSubscribed, (track) => listen(track).catch(fail));
 		// A resume restarts ICE. Reconnecting means a full rejoin.
@@ -87,7 +100,7 @@ globalThis.voice = {
 		const microphoneTrack = device ? undefined : new MediaStreamTrackGenerator({ kind: 'audio' });
 		if (microphoneTrack) microphone(microphoneTrack).catch(fail);
 		const dialed = performance.now();
-		await room.connect(url, token, { rtcConfig: { rtcAudioJitterBufferMaxPackets: packets } });
+		await room.connect(url, token);
 		if (device) {
 			await room.localParticipant.setMicrophoneEnabled(true);
 		} else {
@@ -112,14 +125,13 @@ globalThis.voice = {
 			const encodings = peer.getSenders().filter((s) => s.track?.kind === 'audio').map((s) => s.getParameters().encodings[0]);
 			reports.push({
 				stats: [...(await peer.getStats()).values()],
-				packets: peer.getConfiguration().rtcAudioJitterBufferMaxPackets,
 				local: peer.currentLocalDescription?.sdp,
 				remote: peer.currentRemoteDescription?.sdp,
 				encodings,
 			});
 		}
 		const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-		return { reports, restarts, formats: [...formats], settings: publication.track.mediaStreamTrack.getSettings() };
+		return { reports, waits, restarts, formats: [...formats], settings: publication.track.mediaStreamTrack.getSettings() };
 	},
 	async record(origin) {
 		const { audio, pcm } = recording(blocks, origin);

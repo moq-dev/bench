@@ -17,8 +17,10 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   its 48 kbit/s music default to the 32 kbit/s that every Opus row shares. The page removes
   the `stereo=1` that the SDK requests for mono tracks. The manifest reports the features
   found in both descriptions.
-- **Max latency:** Chromium's `rtcAudioJitterBufferMaxPackets` bounds NetEq at the
-  scenario's budget. The manifest reads it back from every connection.
+- **Max latency:** stock Chromium offers no cap on its jitter buffer, so nothing enforces the
+  scenario's budget and Chromium picks its own delay. The page measures the mean buffer wait
+  over every 100 ms (`buffer_wait_ms`). `max_latency_ms` reports the budget only if every wait
+  stayed within it, and the longest wait otherwise, which voids the run.
 - **Turn:** the caller speaks once each side has received the other's silent microphone.
   The agent replies once the turn ends and any rotated address has recovered. In `aec` the
   agent speaks first, and the caller interrupts `far_lead_ms` after the speaker plays the

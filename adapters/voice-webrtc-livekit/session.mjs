@@ -15,7 +15,6 @@ import { observations, peerHistory } from './stats.mjs';
 
 const HERE = import.meta.dirname;
 const HOST = '127.0.0.1';
-const FRAME_MS = 20;
 // The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
 const QUEUE_TAIL_MS = 2000;
 const monotonic = () => Number(process.hrtime.bigint()) / 1e6;
@@ -89,6 +88,7 @@ async function openPage(speech, capture, env = {}) {
 		'/': ['text/html', HERE + '/page.html'],
 		'/livekit.js': ['text/javascript', HERE + '/node_modules/livekit-client/dist/livekit-client.umd.js'],
 		'/page.mjs': ['text/javascript', HERE + '/page.mjs'],
+		'/stats.mjs': ['text/javascript', HERE + '/stats.mjs'],
 		'/audio.mjs': ['text/javascript', HERE + '/../chromium/audio.mjs'],
 		'/speech': ['audio/wav', speech],
 	};
@@ -114,8 +114,6 @@ async function openPage(speech, capture, env = {}) {
 			'--autoplay-policy=no-user-gesture-required',
 			'--use-fake-ui-for-media-stream',
 			'--disable-features=WebRtcHideLocalIpsWithMdns',
-			// Chromium's own NetEq bound, which carries the scenario's max latency.
-			'--enable-blink-features=RtcAudioJitterBufferMaxPackets',
 		],
 	});
 	const page = await browser.newPage();
@@ -172,10 +170,8 @@ function wavHeader(length) {
 	return header;
 }
 
-const packets = Math.floor(config.max_latency_ms / FRAME_MS);
-
 async function report(page, name, clock, extra) {
-	const { sent_bytes, received_bytes, ...seen } = observations(await page.call('observe'), { packets });
+	const { sent_bytes, received_bytes, ...seen } = observations(await page.call('observe'), config.max_latency_ms);
 	const backend = `chromium ${page.version} libwebrtc ${seen.negotiated_codec}`;
 	const mode = config.role === 'agent' ? 'agent' : 'sender';
 	writeFileSync(
@@ -184,7 +180,6 @@ async function report(page, name, clock, extra) {
 			adapter: config.adapter,
 			mode,
 			topology: 'sfu',
-			max_latency_ms: config.max_latency_ms,
 			encoder_backend: backend,
 			decoder_backend: backend,
 			media_interface: interfaceOf(seen.hop.local.split(':')[0]),
@@ -203,7 +198,7 @@ async function agent() {
 	const signal = await relay('signal.sock', { host: HOST, port: server.port });
 	const page = await openPage(config.downlink, config.output_dir + '/audio.wav');
 	const url = `ws://${HOST}:${server.port}`;
-	const joined = page.call('join', { url, token: token(server.key, 'agent'), packets });
+	const joined = page.call('join', { url, token: token(server.key, 'agent') });
 	const listening = Promise.withResolvers();
 	const replied = (async () => {
 		await joined;
@@ -290,7 +285,7 @@ async function caller() {
 	const env = device && { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.LIBPULSE };
 	const page = await openPage(config.uplink, config.output_dir + '/downlink.wav', env);
 	const url = `ws://${HOST}:${signal.address().port}`;
-	const options = { url, token: await post('/token'), packets, device: Boolean(device) };
+	const options = { url, token: await post('/token'), device: Boolean(device) };
 	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
 	let connect_ms;

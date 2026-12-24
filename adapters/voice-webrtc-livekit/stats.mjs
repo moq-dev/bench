@@ -20,7 +20,21 @@ function primary(stats, codec) {
 	return inner;
 }
 
-export function observations({ reports, restarts, formats, settings }, { packets }) {
+// Mean jitter buffer wait between two inbound-rtp snapshots, in ms.
+export function bufferWait(last, next) {
+	const emitted = next?.jitterBufferEmittedCount - last?.jitterBufferEmittedCount;
+	if (emitted > 0) return (1000 * (next.jitterBufferDelay - last.jitterBufferDelay)) / emitted;
+}
+
+// Stock Chromium has no latency bound to read back. A call that waited past the budget reports
+// its longest wait instead, which the runner rejects.
+export function maxLatency(waits, budget) {
+	if (!waits.length) throw Error('jitter buffer wait was not observed');
+	const longest = Math.max(...waits);
+	return longest <= budget ? budget : Math.ceil(longest);
+}
+
+export function observations({ reports, waits, restarts, formats, settings }, budget) {
 	const { stats, local, remote, encodings } = reports.at(-1);
 	const byId = new Map(stats.map((s) => [s.id, s]));
 	const [sent, ...extraSent] = find(stats, 'outbound-rtp');
@@ -41,8 +55,6 @@ export function observations({ reports, restarts, formats, settings }, { packets
 	const [format, ...others] = formats;
 	if (!format || others.length) throw Error('unstable capture format ' + formats);
 	const [hz, channels] = format.split('/').map(Number);
-	for (const report of reports)
-		if (report.packets !== packets) throw Error('jitter buffer limit was not applied: ' + report.packets);
 	return {
 		transport: 'webrtc-' + there.protocol,
 		negotiated_codec: name,
@@ -55,7 +67,8 @@ export function observations({ reports, restarts, formats, settings }, { packets
 		hop: { local: here.address + ':' + here.port, remote: there.address + ':' + there.port },
 		sent_bytes: reports.reduce((sum, r) => sum + find(r.stats, 'outbound-rtp').reduce((n, s) => n + s.bytesSent, 0), 0),
 		received_bytes: reports.reduce((sum, r) => sum + find(r.stats, 'inbound-rtp').reduce((n, s) => n + s.bytesReceived, 0), 0),
-		jitter_buffer_max_packets: packets,
+		max_latency_ms: maxLatency(waits, budget),
+		buffer_wait_ms: waits,
 		reconnects: restarts,
 		peer_connections: reports.length,
 		aec_mode: settings.echoCancellation ? 'browser-' + (settings.echoCancellation === true ? 'default' : settings.echoCancellation) : 'none',

@@ -64,6 +64,10 @@ run = "python3 -m unittest -v runner.test_voice"
 tier = "pr"
 run = "python3 -m unittest -v runner.test_voice_netem"
 
+[tests.shipping-chromium]
+tier = "pr"
+run = "python3 -m unittest -v adapters.test_shipping_chromium"
+
 [tests.voice-session]
 tier = "pr"
 run = "python3 -m unittest -v adapters.test_voice_session"
