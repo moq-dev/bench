@@ -61,8 +61,8 @@ async function send(input, offset) {
 }
 
 async function receive(offset) {
-	const incoming = new MediaStream(pc.getReceivers().map(({ track }) => track));
-	const output = await capture(incoming);
+	const output = await capture();
+	for (const { track } of pc.getReceivers()) output.attach(track);
 	await connected;
 	await publish('receiving', {});
 	await read('sent');

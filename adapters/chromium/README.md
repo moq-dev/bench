@@ -15,11 +15,12 @@ control origin. The workers resolve the following endpoints relative to
 
 1. Await `source()` before negotiating. Publish its `stream`. The sender
    worker has validated the Y4M header and read frame zero.
-2. Await `capture(incomingStream)` once the subscriber has one track of
-   each kind. Allow autoplay so Chromium pulls remote audio. Capture reads
-   the processor tracks directly. It also plays the video in an element it
-   appends to the page, so call it from a visible page with a body. It first
-   measures the display for half a second, so await it before media flows.
+2. Await `capture()` on the subscriber before media flows. It measures the
+   display for half a second. Call it from a visible page with a body and allow
+   autoplay, because it plays both tracks. Then call `output.attach(track)` for
+   each of the two tracks the moment it exists. Attaching is synchronous, so a
+   track that is already playing, as an SFU may announce it, is read at once.
+   Whatever it played before that is lost and never timed.
 3. Await `monotonic()` in each browser before playback. It returns the one
    offset from that browser's performance clock to `CLOCK_MONOTONIC`.
 4. Once both peers are connected, await `input.play()` on the source handle.
@@ -30,9 +31,8 @@ control origin. The workers resolve the following endpoints relative to
 5. Await `output.stop(origin_ms, offset)` on the capture handle with the
    number from `origin.json` and the receiver's own offset. Save its `timestamps` as
    [timestamps.json](../../grader/README.md#timestamp-contract). Each video
-   entry has the frame's native size and presentation time. Audio uses the
-   first post-origin block, the output latency and the 48 kHz sample clock,
-   with new anchors for missing processor blocks.
+   entry has the frame's native size and presentation time. Audio starts at the
+   first post-origin block and has a new entry after each lost one.
    Report its `presentation` delays in `adapter.json`.
 
 Both tracks carry Chromium's own schedule for reaching a user, because the
@@ -49,7 +49,12 @@ processor delivers them earlier.
   output reports none (`display_feedback_ms` near zero), so capture adds one
   refresh interval as `scanout_ms`. It measures `refresh_ms` before playing,
   because Chromium slows its compositor to the video's frame rate.
-- **Audio** adds `AudioContext.outputLatency` on the default device
+- **Audio** follows the 48 kHz sample clock, [placed](audio.mjs) by when the
+  processor typically delivers a block. One block cannot place it, because a
+  device that just opened pulls its first ones at once and any read can be late. A gap is a lasting step in processor timestamps against
+  that clock. Those timestamps also jump back when the worker takes over a stream
+  that already queued blocks, so each side of a jump is timed by its own reads.
+  To this clock, capture adds `AudioContext.outputLatency` on the default device
   (`audio_output_ms`). WebRTC's lip sync already plays audio early by the same
   delay. Chromium rounds it to 8 ms without microphone permission and 1 ms with it.
 
@@ -68,6 +73,4 @@ the writer uses at least 320×180. The runner matches these counts to
 the sizes in `timestamps.json`. Clean requires native 1280×720 after the warmup.
 
 Video uploads drain in order behind a two-second queue. Frames replaced within
-one refresh are ordered one microsecond apart. Audio gaps use processor
-timestamp deltas from the first retained block, independent of later callback
-jitter.
+one refresh are ordered one microsecond apart.

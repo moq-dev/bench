@@ -19,7 +19,7 @@ test('keep silence and repeats, trim pre-roll and preserve gaps without callback
 		100,
 	);
 	assert.deepEqual(audio, [
-		{ sample: 0, capture_ms: 100 },
+		{ sample: 0, capture_ms: 99.9 },
 		{ sample: 1440, capture_ms: 139.9 },
 	]);
 	assert.deepEqual(
@@ -34,10 +34,61 @@ test('a delayed first read cannot hide a lost block or overlap the next segment'
 		{ time: 115, timestamp: 0, pcm },
 		{ time: 120, timestamp: 20000, pcm },
 	], 100);
+	// The second read bounds both, since neither block was read before it existed.
 	assert.deepEqual(audio, [
-		{ sample: 0, capture_ms: 115 },
-		{ sample: 480, capture_ms: 135 },
+		{ sample: 0, capture_ms: 100 },
+		{ sample: 480, capture_ms: 120 },
 	]);
+});
+
+// One block per 10 ms from 1000 ms on. Chromium stamps those queued before the
+// stream reached its worker on another clock.
+function playing({ queued, read }) {
+	return Array.from({ length: 300 }, (_, i) => ({
+		time: read(1000 + i * 10, i),
+		timestamp: i * 10000 + (i < queued ? 17e6 : 0),
+		pcm: new Int16Array(480).fill(i),
+	}));
+}
+
+const attached = {
+	// Measured in Chromium 156 on a WebRTC track that was already playing.
+	'filling a device that just opened': playing({ queued: 2, read: (due, i) => [1014.5, 1015.4][i] ?? due }),
+	'a backlog of half a second': playing({ queued: 50, read: (due, i) => Math.max(due, 1504 + i / 2) }),
+	'one late first read': playing({ queued: 0, read: (due, i) => due + (i ? 0 : 7) }),
+	'a clean start': playing({ queued: 0, read: (due) => due }),
+};
+
+const near = (actual, expected) => {
+	assert.deepEqual(actual.map(({ sample }) => sample), expected.map(([sample]) => sample));
+	for (const [i, { capture_ms }] of actual.entries())
+		assert.ok(Math.abs(capture_ms - expected[i][1]) < 1e-6, capture_ms + ' is not ' + expected[i][1]);
+};
+
+for (const [name, blocks] of Object.entries(attached)) {
+	test(`${name} keeps the steady clock`, () => near(recording(blocks, 0).audio, [[0, 1000]]));
+
+	test(`${name} hides no later gap`, () => {
+		for (const lost of [1, 30]) {
+			const { audio, pcm } = recording(blocks.filter((_, i) => i < 60 || i >= 60 + lost), 0);
+			near(audio, [[0, 1000], [60 * 480, 1600 + lost * 10]]);
+			assert.equal(pcm.length, (300 - lost) * 480);
+		}
+	});
+}
+
+test('a late callback is not a gap', () => {
+	const blocks = attached['a clean start'].map((b, i) =>
+		i === 40 ? { ...b, time: b.time + 8, timestamp: b.timestamp + 8000 } : b);
+	near(recording(blocks, 0).audio, [[0, 1000]]);
+});
+
+test('a device that pulls unevenly keeps its typical schedule', () => {
+	// PulseAudio's period does not divide into 10 ms blocks.
+	const jitter = [-8, -4, 0, 4, 8];
+	const blocks = attached['a clean start'].map((b, i) =>
+		({ ...b, time: b.time + jitter[i % 5], timestamp: b.timestamp + jitter[i % 5] * 1000 }));
+	near(recording(blocks, 0).audio, [[0, 1000]]);
 });
 
 test('the receiver logs the native size of every frame', async () => {
@@ -76,8 +127,10 @@ test('the receiver logs the native size of every frame', async () => {
 		});
 		const ready = new Promise((resolve) => (waiting.ready = resolve));
 		const result = new Promise((resolve) => (waiting.result = resolve));
-		self.onmessage({ data: { job: 'receive', video, audio: new ReadableStream() } });
+		self.onmessage({ data: { job: 'receive' } });
 		await ready;
+		self.onmessage({ data: { command: 'attach', kind: 'video', stream: video } });
+		self.onmessage({ data: { command: 'attach', kind: 'audio', stream: new ReadableStream() } });
 		while (uploads.length < sizes.length) await new Promise(setImmediate);
 		self.onmessage({ data: { command: 'stop', origin: 0 } });
 		await result;
