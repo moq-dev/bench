@@ -1,6 +1,7 @@
 // Draws a seed's timeline: what the link could carry, and what reached the viewer.
 
 import { finish, holds, parse, type Row, seconds, sizes } from "@/lib/timeline";
+import { drawing, fill, ms, nice, node, say } from "./svg";
 
 interface Config {
 	warmup: number;
@@ -9,26 +10,9 @@ interface Config {
 	steps: { at: number; bits: number; label: string }[];
 }
 
-const SVG = "http://www.w3.org/2000/svg";
 const LEFT = 52;
 const RIGHT = 16;
 
-function node(parent: Element, name: string, attributes: Record<string, string | number>, text?: string) {
-	const made = document.createElementNS(SVG, name);
-	for (const [key, value] of Object.entries(attributes)) made.setAttribute(key, String(value));
-	if (text !== undefined) made.textContent = text;
-	parent.append(made);
-	return made;
-}
-
-/** Round up to a tick step that gives about three gridlines. */
-function nice(top: number): number {
-	const power = 10 ** Math.floor(Math.log10(top / 3));
-	return power * ([1, 2, 5, 10].find((step) => step * power >= top / 3) ?? 10);
-}
-
-const ms = (value: number | null) =>
-	value === null ? "none" : Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`;
 const signed = (value: number | null) =>
 	value === null ? "none" : `${Math.round(value) > 0 ? "+" : ""}${ms(value)}`.replace("-", "\u2212");
 const clock = (at: number) => `${at < 0 ? "\u2212" : ""}${Math.abs(at).toFixed(2)} s`;
@@ -41,8 +25,7 @@ function draw(chart: HTMLElement, rows: Row[], config: Config) {
 	const fresh = rows.filter((row) => row.fresh);
 	const still = holds(rows, start, end);
 
-	const svg = document.createElementNS(SVG, "svg");
-	svg.setAttribute("aria-hidden", "true");
+	const svg = drawing();
 	let y = 22;
 	node(svg, "text", { x: x(0) + 6, y: 13, class: "strong" }, "Scored");
 	node(svg, "text", { x: LEFT, y: 13 }, width < 520 ? "Warmup" : "Warmup, not scored");
@@ -170,19 +153,11 @@ function draw(chart: HTMLElement, rows: Row[], config: Config) {
 function table(rows: Row[], config: Config): HTMLTableElement {
 	const made = document.createElement("table");
 	made.className = "numbers";
-	const add = (cells: string[], tag: "th" | "td", section: HTMLTableSectionElement) => {
-		const row = section.insertRow();
-		cells.forEach((text, i) => {
-			const cell = document.createElement(i ? tag : "th");
-			cell.scope = tag === "th" ? "col" : "row";
-			cell.textContent = text;
-			row.append(cell);
-		});
-	};
-	add(["Second", "New frames", "Video delay", "Audio delay", "Lip sync", "Frozen", "Size"], "th", made.createTHead());
+	fill(made.createTHead(), ["Second", "New frames", "Video delay", "Audio delay", "Lip sync", "Frozen", "Size"], "th");
 	const body = made.createTBody();
 	for (const found of seconds(rows, -config.warmup, finish(rows, config.duration))) {
-		add(
+		fill(
+			body,
 			[
 				`${`${found.at}`.replace("-", "\u2212")}${found.at < 0 ? " (warmup)" : ""}`,
 				`${found.frames}`,
@@ -193,7 +168,6 @@ function table(rows: Row[], config: Config): HTMLTableElement {
 				found.size || "none",
 			],
 			"td",
-			body,
 		);
 	}
 	return made;
@@ -237,13 +211,7 @@ export function timeline(root: HTMLElement) {
 		chart.setAttribute("aria-valuetext", said.join(", "));
 		tip.hidden = !tipped;
 		if (!tipped) return;
-		tip.replaceChildren(
-			...said.map((text, i) => {
-				const line = document.createElement(i ? "span" : "strong");
-				line.textContent = text;
-				return line;
-			}),
-		);
+		say(tip, said);
 		const side = at + 14 + tip.offsetWidth < chart.clientWidth ? at + 14 : at - 14 - tip.offsetWidth;
 		tip.style.left = `${Math.max(0, side)}px`;
 	}

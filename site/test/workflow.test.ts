@@ -3,7 +3,9 @@
 import { afterAll, expect, test } from "bun:test";
 import {
 	appendFileSync,
+	chmodSync,
 	cpSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -14,6 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { KNOWN } from "@/lib/data";
 import { site } from "./fixture";
 
 interface Step {
@@ -21,6 +24,7 @@ interface Step {
 	name?: string;
 	uses?: string;
 	run?: string;
+	if?: string;
 	with?: Record<string, unknown>;
 }
 interface Job {
@@ -41,6 +45,7 @@ const workflows = await Promise.all(
 			on: Record<string, unknown>;
 			permissions: unknown;
 			defaults: unknown;
+			env?: unknown;
 			concurrency: unknown;
 			jobs: Record<string, Job>;
 		},
@@ -126,14 +131,14 @@ test("each job names only the secrets it needs, behind the publish environment",
 });
 
 test("a run is never cut short", () => {
-	expect(bench.concurrency).toEqual({ group: "bench", "cancel-in-progress": false });
+	expect(bench.concurrency).toEqual({ group: "bench", "cancel-in-progress": false, queue: "max" });
 });
 
 const temp = mkdtempSync(join(tmpdir(), "bench-workflow-"));
 afterAll(() => rmSync(temp, { recursive: true }));
 
-/** Run one step's own script as GitHub would, with the tools from this shell instead of a nested one. */
-async function step(job: string, name: string, cwd: string, env: Record<string, string>) {
+/** Run one step's own script as GitHub would, with the tools from this shell instead of a nested one, or from `bin`. */
+async function step(job: string, name: string, cwd: string, env: Record<string, string>, tools = "") {
 	const script = jobs[job].steps.find((each) => each.name === name)?.run;
 	if (!script) throw new Error(`${job} has no step named ${name}`);
 	// GitHub's meaning of this setting. Without it, a pipe hides a failure.
@@ -151,7 +156,7 @@ exec "$@"
 	);
 	const child = Bun.spawn(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
 		cwd,
-		env: { PATH: `${bin}:${process.env.PATH}`, ...env },
+		env: { PATH: `${tools}:${bin}:${process.env.PATH}`, ...env },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -201,4 +206,38 @@ test("a link in the built site stops the deploy", async () => {
 	expect((await step("deploy", name, root, {})).ok).toBeTrue();
 	symlinkSync("/etc/passwd", join(root, "site/dist/notes.txt"));
 	expect(await step("deploy", name, root, {})).toMatchObject({ ok: false, output: "site/dist/notes.txt\n" });
+});
+
+test("each suite is measured, checked and uploaded as itself", async () => {
+	const { suite } = (bench.on.workflow_dispatch as { inputs: Record<string, { options: string[] }> }).inputs;
+	expect(suite.options).toEqual(Object.keys(KNOWN));
+	expect(bench.env).toEqual({ SUITE: `\${{ inputs.suite }}` });
+	const root = join(temp, "suites");
+	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@"\n');
+	chmodSync(join(root, "bin/python3"), 0o755);
+	const say = async (job: string, name: string, SUITE: string) => {
+		const env = { SUITE, RUN_ID: "x", HOME: root, RUNNER_TEMP: root };
+		const { ok, output } = await step(job, name, root, env, join(root, "bin"));
+		expect(ok).toBeTrue();
+		return output;
+	};
+	for (const [suite, module] of Object.entries({ av: "runner", voice: "runner.voice" })) {
+		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/bench-runs/x\n`);
+		await say("measure", "Validate the run and describe this host", suite);
+		expect(readFileSync(join(root, "host.json"), "utf8")).toBe(
+			`-m publish check --suite ${suite} ${root}/bench-runs/x\n`,
+		);
+		expect(await say("upload", "Validate it again, upload it, then point its suite's latest at it", suite)).toBe(
+			`-m publish upload --suite ${suite} ${root}/run/x ${root}/run/host.json\n`,
+		);
+	}
+	// What each suite installs is there, and none of it is the other's.
+	const installs = jobs.measure.steps.filter((each) => each.if);
+	expect(installs.map((each) => each.if)).toEqual(suite.options.map((name) => `env.SUITE == '${name}'`));
+	installs.forEach(({ run = "" }, i) => {
+		for (const [, name] of run.matchAll(/ adapters\/([\w-]+)/g)) {
+			expect([name, name.startsWith("voice-")]).toEqual([name, suite.options[i] === "voice"]);
+			expect(existsSync(join(site, "../adapters", name))).toBeTrue();
+		}
+	});
 });

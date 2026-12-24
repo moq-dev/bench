@@ -1,11 +1,18 @@
 name: bench
+run-name: ${{ inputs.action }} ${{ inputs.action == 'run' && inputs.suite || '' }}
 
-# Launch adds the monthly schedule here (quest/m1/site-and-schedule.md):
+# Each launch adds its suite's monthly schedule here and names it in SUITE and run-name, since a schedule has no inputs
+# (quest/m1/site-and-schedule.md, quest/m2/voice-site-and-schedule.md):
 #   schedule:
 #     - cron: "0 8 1 * *"
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: What a run measures, video calls or Voice AI calls. Each publishes on its own
+        type: choice
+        options: [av, voice]
+        default: av
       action:
         description: Measure and publish a new run, or only rebuild the site from published runs
         type: choice
@@ -15,10 +22,14 @@ on:
 permissions:
   contents: read
 
-# One run at a time, and never kill one that is measuring.
+# One run at a time for both suites, which share a machine and a site. Never kill one that is measuring or drop one that waits.
 concurrency:
   group: bench
   cancel-in-progress: false
+  queue: max
+
+env:
+  SUITE: ${{ inputs.suite }}
 
 defaults:
   run:
@@ -52,12 +63,20 @@ jobs:
       - name: Check that a finished run can be sealed
         run: nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/nothing.age" /dev/null
       # A capture has no route for downloads and no time to compile.
-      - name: Build and install what four adapters need
+      - name: Build and install what the video adapters need
+        if: env.SUITE == 'av'
         run: |
           nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
           nix develop --command bun install --cwd adapters/webrtc-livekit-sfu --frozen-lockfile
           nix develop --command go build -C adapters/webrtc-pion-p2p -o /dev/null .
           nix develop --command cargo build --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml
+      - name: Build and install what the Voice adapters need
+        if: env.SUITE == 'voice'
+        run: |
+          nix develop --command bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile
+          nix develop --command go build -C adapters/voice-webrtc-pion -o /dev/null .
+          nix develop --command go build -C adapters/voice-websocket-tcp -o /dev/null .
+          nix develop --command cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml
       - name: Check that this host can shape traffic
         run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
       # The runs stay here for a month, so a failed upload never costs one.
@@ -67,11 +86,17 @@ jobs:
         run: |
           mkdir -p "$HOME/bench-runs"
           find "$HOME/bench-runs" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf {} +
-          nix develop --command python3 -m runner "$HOME/bench-runs/$RUN_ID"
+          case $SUITE in
+            av) module=runner ;;
+            voice) module=runner.voice ;;
+          esac
+          nix develop --command python3 -m "$module" "$HOME/bench-runs/$RUN_ID"
       - name: Validate the run and describe this host
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
-        run: nix develop --command python3 -m publish check "$HOME/bench-runs/$RUN_ID" > "$RUNNER_TEMP/host.json"
+        run: >-
+          nix develop --command
+          python3 -m publish check --suite "$SUITE" "$HOME/bench-runs/$RUN_ID" > "$RUNNER_TEMP/host.json"
       # Anyone can download the artifacts of a public repository, and nothing is published yet.
       - name: Seal the run
         env:
@@ -119,7 +144,7 @@ jobs:
           mkdir "$RUNNER_TEMP/run"
           nix develop .#publish --command age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
             tar -x -C "$RUNNER_TEMP/run"
-      - name: Validate it again, upload it, then point latest.json at it
+      - name: Validate it again, upload it, then point its suite's latest at it
         if: needs.measure.result == 'success'
         env:
           RUN_ID: ${{ needs.measure.outputs.run_id }}
@@ -127,7 +152,7 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: >-
           nix develop .#publish --command
-          python3 -m publish upload "$RUNNER_TEMP/run/$RUN_ID" "$RUNNER_TEMP/run/host.json"
+          python3 -m publish upload --suite "$SUITE" "$RUNNER_TEMP/run/$RUN_ID" "$RUNNER_TEMP/run/host.json"
       - name: Fetch every published run for the site
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

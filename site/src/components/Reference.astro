@@ -1,0 +1,107 @@
+---
+// What each metric means, and where the JSON behind every number is.
+import type { AnyRun } from "@/lib/data";
+import type { Docs } from "@/lib/files";
+
+interface Props {
+	run: Pick<AnyRun, "metrics">;
+	tables: { label: string; keys: string[] }[];
+	docs: Docs;
+}
+
+const { run, tables, docs } = Astro.props;
+const better = { lower: "Lower", higher: "Higher", zero: "Closest to zero" };
+/** Turn `code` into markup. */
+const parts = (text: string) => text.split("`");
+---
+
+<section aria-labelledby="metrics">
+	<h2 id="metrics">Metrics</h2>
+	<p>Some scores cover only what arrived. They always appear with the metrics that say how much did not.</p>
+	<div class="sheet" role="region" tabindex="0" aria-label="Metrics">
+		<table class="numbers">
+			<thead><tr><th scope="col">Metric</th><th scope="col">Meaning</th><th scope="col">Best</th><th scope="col">Always shown with</th><th scope="col">JSON key</th></tr></thead>
+			{tables.map((table) => (
+				<tbody>
+					<tr class="group"><th scope="rowgroup" colspan="5">{table.label}</th></tr>
+					{table.keys.map((key) => {
+						const metric = run.metrics[key];
+						return (
+							<tr>
+								<th scope="row">{metric.label}</th>
+								<td>{metric.about}</td>
+								<td>{better[metric.better]}</td>
+								<td>{(metric.with ?? []).map((other) => run.metrics[other].label).join(", ")}</td>
+								<td><code>{key}</code></td>
+							</tr>
+						);
+					})}
+				</tbody>
+			))}
+		</table>
+	</div>
+</section>
+
+<section aria-labelledby="json">
+	<h2 id="json">JSON</h2>
+	<p>No key needed, and any site may fetch it. <a href="/llms.txt">llms.txt</a> has the short version for agents.</p>
+	<pre tabindex="0"><code>{docs.example}</code></pre>
+	<dl>{docs.endpoints.map(({ path, about }) => <div><dt><code>{path}</code></dt><dd>{parts(about).map((part, i) => (i % 2 ? <code>{part}</code> : part))}</dd></div>)}</dl>
+	<h3>Inside run.json</h3>
+	<dl>{Object.entries(docs.fields).map(([field, about]) => <div><dt><code>{field}</code></dt><dd>{parts(about).map((part, i) => (i % 2 ? <code>{part}</code> : part))}</dd></div>)}</dl>
+	<h3>Evidence for each seed</h3>
+	<dl>{Object.entries(docs.evidence).map(([file, about]) => <div><dt><code>{file}</code></dt><dd>{about}</dd></div>)}</dl>
+	<h3>Using the numbers</h3>
+	<ul>{docs.rules.map((rule) => <li>{parts(rule).map((part, i) => (i % 2 ? <code>{part}</code> : part))}</li>)}</ul>
+</section>
+
+<style>
+	td {
+		min-width: 9rem;
+	}
+
+	pre {
+		margin: 0;
+		padding: 1rem;
+		overflow-x: auto;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+
+	dl {
+		margin: 0;
+	}
+
+	dl div {
+		display: grid;
+		grid-template-columns: minmax(0, 25rem) minmax(0, 1fr);
+		gap: 0.2rem 2rem;
+		padding: 0.6rem 0;
+		border-top: 1px solid var(--rule);
+	}
+
+	dt {
+		overflow-wrap: anywhere;
+	}
+
+	dd {
+		margin: 0;
+		color: var(--soft);
+	}
+
+	h3 {
+		margin-top: 1rem;
+	}
+
+	section > ul {
+		margin: 0;
+		padding-left: 1.2rem;
+	}
+
+	@media (max-width: 48rem) {
+		dl div {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>

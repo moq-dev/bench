@@ -19,6 +19,7 @@ from runner.netns import duration
 from runner.transport import verify
 
 FORMAT = 1
+SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 KEYS = [f"{section}.{path}" for section, paths in METRICS.items() for path in paths]
 # Why a cell has no numbers. A published run has none of these.
@@ -86,12 +87,17 @@ def layers(manifest: dict) -> list[dict] | None:
 
 def check(root: Path) -> tuple[dict[Cell, dict[int, dict]], dict[str, str]]:
     """Accept only a complete, passing matrix. Return every capture and every file's hash."""
+    return complete(root, matrix(), SEEDS, capture, index)
+
+
+def complete(root: Path, cells, seeds, capture, index) -> tuple[dict, dict[str, str]]:
+    """Require every seed of every cell to pass, and nothing else to be in the bundle. Works for any suite."""
     if not (root / "index.json").is_file():
         raise ValueError(f"{root} has no index.json, so the runner did not finish the full matrix")
     completed, captures, files = {}, {}, {}
-    for cell in matrix():
+    for cell in cells:
         captures[cell] = {}
-        for seed in SEEDS:
+        for seed in seeds:
             completed[cell, seed], captures[cell][seed] = capture(root, cell, seed)
             files.update({f"{cell.path}/{seed}/{name}": value for name, value in completed[cell, seed].items()})
     extra = {str(file.relative_to(root)) for file in root.rglob("*") if not file.is_dir()} - files.keys() - {"index.json"}
@@ -141,30 +147,41 @@ def handed_over(text: str) -> dict:
     return host
 
 
-def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_id: str, commit: str, kind: str, host: dict) -> dict:
-    """Build run.json, giving every cell of the matrix either numbers or the reason it has none."""
-    if not commit.startswith(run_id.rpartition("-")[2]):
-        raise ValueError(f"run {run_id} was not measured at commit {commit}")
+def tabulate(matrix, captures: dict, gaps: dict, kind: str) -> tuple[dict, dict]:
+    """Give every cell of a matrix its seeds and their spread, or the reason it has none. Return the rows' versions too."""
     versions, cells = {}, {}
-    for cell in matrix():
+    for cell in matrix:
         if cell in gaps:
             if cell in captures or gaps[cell]["status"] not in GAPS:
                 raise ValueError(f"contradictory state for {cell.path}")
             cells[str(cell.path)] = gaps[cell]
             continue
-        seeds = {str(seed): dict(captures[cell][seed]) for seed in SEEDS}
+        seeds = {str(seed): dict(found) for seed, found in captures[cell].items()}
         for seed in seeds.values():
             if seed.pop("synthetic") != (kind == "synthetic"):
                 raise ValueError(f"{cell.path}: synthetic and measured data cannot mix, nor be published")
             if versions.setdefault(cell.adapter, seed["versions"]) != seed.pop("versions"):
                 raise ValueError(f"changed versions for {cell.adapter}")
+        measured = [seed["metrics"] for seed in seeds.values()]
         cells[str(cell.path)] = dict(
-            status="ok", seeds=seeds,
-            summary={key: summarize([seed["metrics"][key] for seed in seeds.values()]) for key in KEYS})
+            status="ok", seeds=seeds, summary={key: summarize([values[key] for values in measured]) for key in measured[0]})
+    return cells, versions
+
+
+def header(run_id: str, commit: str) -> dict:
+    """Name a run, refusing an ID made for another commit."""
+    if not commit.startswith(run_id.rpartition("-")[2]):
+        raise ValueError(f"run {run_id} was not measured at commit {commit}")
+    return dict(format=FORMAT, run_id=run_id, started_at=started_at(run_id), commit=commit)
+
+
+def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_id: str, commit: str, kind: str,
+             host: dict, seeds: list[int] = SEEDS) -> dict:
+    """Build run.json, giving every cell of the matrix either numbers or the reason it has none."""
+    cells, versions = tabulate(matrix(), captures, gaps, kind)
     return dict(
-        format=FORMAT, suite="av", kind=kind, run_id=run_id, started_at=started_at(run_id), commit=commit,
-        epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, warmup_s=POLICY["warmup_s"], host=host,
-        metrics=CATALOG["metrics"],
+        header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds,
+        warmup_s=POLICY["warmup_s"], host=host, metrics=CATALOG["metrics"],
         suites={group: dict(CATALOG["suites"][group], scenarios=list(names)) for group, names in GROUPS.items()},
         scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},
         adapters={name: dict(CATALOG["adapters"][name], transport=row.transport, topology=row.topology,

@@ -18,8 +18,9 @@ One process runs per role. The impaired role offers, both exchange complete
 descriptions through the control directory, and stock ICE selects the `veth`
 addresses. The sender also publishes its randomized starting RTP timestamps
 there, as RTSP does in RTP-Info.
-The sender uses Pion GCC and its default pacer. The initial 2.5 Mbit/s
-video and 64 kbit/s Opus settings come from the [runner calibration](../../runner/README.md#calibration-and-host-evidence).
+The sender uses Pion GCC and its default pacer. Pion has no encoder,
+so x264 starts at and never exceeds the runner's [shared demand](../../runner/README.md#bitrate-demand)
+of 4 Mbit/s, beside 64 kbit/s Opus. GCC keeps its own limits.
 GCC's estimate covers RTP headers and resent packets, and Pion leaves dividing it
 to the application. For every frame the x264 encoder gets that estimate less the
 last second's header rate, the share of payload that was resent (at most half) and

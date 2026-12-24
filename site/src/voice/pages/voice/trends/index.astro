@@ -1,0 +1,21 @@
+---
+import Trends from "@/components/Trends.astro";
+import Page from "@/layouts/Page.astro";
+import { latest, runs } from "@/lib/data";
+import { TABLES } from "@/voice/lib/run";
+
+const run = latest("voice");
+const tables = TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) }));
+const networks = Object.values(run.groups).map(({ label, scenarios }) => ({
+	label,
+	options: scenarios.map((name) => ({ value: name, label: run.scenarios[name].label })),
+}));
+---
+
+<Page run={run} tab="trends" title="Trends · Voice AI · bench.moq.dev" description="How each voice stack changed from run to run.">
+	<div class="lede">
+		<h1>Run over run</h1>
+		<p>Each dot is the median of {run.seeds.length} seeds, and the band spans lowest to highest. A line stops wherever the rules changed.</p>
+	</div>
+	<Trends runs={runs("voice")} tables={tables} networks={networks} start="blackout-1500-mid" base="/voice/trends/" />
+</Page>

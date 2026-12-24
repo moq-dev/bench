@@ -1,34 +1,116 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { load, parse, type Run } from "@/lib/data";
+import { load, parse } from "@/lib/data";
 
 export const site = join(import.meta.dir, "..");
 export const data = process.env.BENCH_DATA ?? "";
 if (!data) throw new Error("set BENCH_DATA to `python3 -m publish synthetic` output, and build the site from it first");
 
 /** Every synthetic run, newest first. */
-export const runs = load(data);
+export const runs = load(data, "av");
 export const run = runs[0];
+export const voices = load(data, "voice");
+export const voice = voices[0];
 
-/** A fresh copy of the newest run's JSON, for a test to break. */
-export function raw() {
+/** A fresh copy of a run's JSON, for a test to break. */
+function bare<R extends { base: string }>(run: R) {
 	const { base: _, ...rest } = structuredClone(run);
-	return { format: 1, suite: "av", ...rest };
+	return { format: 1, ...rest };
+}
+export const raw = () => bare(run);
+export const rawVoice = () => bare(voice);
+
+export const accept = (value: unknown) => parse(value, "/runs/1/x/run.json", "av");
+export const acceptVoice = (value: unknown) => parse(value, "/runs/voice-epoch-1/x/run.json", "voice");
+
+/** The same run, as if every cell had passed. */
+export function whole<R extends ReturnType<typeof raw> | ReturnType<typeof rawVoice>>(value: R): R {
+	const scored = (name: string) => ("groups" in value ? value.scenarios[name.split("/")[1]].metrics.join() : "");
+	const cells = value.cells as Record<string, R["cells"][string]>;
+	for (const [name, cell] of Object.entries(cells)) {
+		if (cell.status === "ok") continue;
+		const like = Object.keys(cells).find((each) => cells[each].status === "ok" && scored(each) === scored(name));
+		if (!like) throw new Error(`no measured cell is like ${name}`);
+		cells[name] = cells[like];
+	}
+	return { ...value, kind: "published" };
 }
 
-export const accept = (value: unknown): Run => parse(value, "/runs/1/x/run.json");
-
-/** Write a data folder that holds one run, or none. */
-export function folder(value?: ReturnType<typeof raw>): string {
+/** Write a data folder that holds one run of each suite, or none. */
+export function folder(held: { av?: ReturnType<typeof raw>; voice?: ReturnType<typeof rawVoice> } = {}): string {
 	const root = mkdtempSync(join(tmpdir(), "bench-site-"));
-	const runs = value ? [{ run_id: value.run_id, started_at: value.started_at, run: "run.json" }] : [];
-	if (value) writeFileSync(join(root, "run.json"), JSON.stringify(value));
-	writeFileSync(join(root, "latest.json"), JSON.stringify({ format: 1, suite: "av", kind: "published", runs }));
+	for (const [suite, pointer] of [
+		["av", "latest.json"],
+		["voice", "voice-latest.json"],
+	] as const) {
+		const value = held[suite];
+		const run = `runs/${suite}/run.json`;
+		const runs = value ? [{ run_id: value.run_id, started_at: value.started_at, run }] : [];
+		if (value) {
+			mkdirSync(join(root, `runs/${suite}`), { recursive: true });
+			writeFileSync(join(root, run), JSON.stringify(value));
+		}
+		writeFileSync(join(root, pointer), JSON.stringify({ format: 1, suite, kind: "published", runs }));
+	}
 	return root;
 }
 
-/** Build the site into a scratch folder and report how it ended, with its pages and the home page. */
+/** Read a built site's pages by path. */
+export async function read(dist: string): Promise<Map<string, string>> {
+	const files = readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".html"));
+	const page = async (file: string) =>
+		[`/${file.replace(/index\.html$/, "")}`, await Bun.file(join(dist, file)).text()] as const;
+	return new Map(await Promise.all(files.sort().map(page)));
+}
+
+/** Collect the text of every element that matches, in document order, with a space between its parts. Matches must not nest. */
+export function texts(source: string, selector: string): string[] {
+	const found: string[] = [];
+	new HTMLRewriter()
+		.on(selector, {
+			element() {
+				found.push("");
+			},
+			text(chunk) {
+				found[found.length - 1] += chunk.text
+					.replaceAll("&lt;", "<")
+					.replaceAll("&#39;", "'")
+					.replaceAll("&nbsp;", "\u00a0");
+			},
+		})
+		.on(`${selector} *`, {
+			element(part) {
+				found[found.length - 1] += " ";
+				if (part.canHaveContent)
+					part.onEndTag(() => {
+						found[found.length - 1] += " ";
+					});
+			},
+		})
+		.transform(source);
+	return found.map((text) => text.replace(/[\n\t ]+/g, " ").trim());
+}
+
+/** Find links from any page to something that neither the site nor the bucket has. */
+export function dead(html: Map<string, string>, dist: string, bucket = ""): string[] {
+	const found: string[] = [];
+	for (const [path, source] of html) {
+		new HTMLRewriter()
+			.on("a[href], link[href], script[src], video[src], audio[src], [data-src], [data-clip]", {
+				element(element) {
+					const names = ["href", "src", "data-src", "data-clip"];
+					const [to] = (names.map((name) => element.getAttribute(name)).find(Boolean) ?? "").split("#");
+					if (!to.startsWith("/") || html.has(to)) return;
+					if (!existsSync(join(dist, to)) && !(bucket && existsSync(join(bucket, to)))) found.push(`${path} to ${to}`);
+				},
+			})
+			.transform(source);
+	}
+	return found;
+}
+
+/** Build the site into a scratch folder and report how it ended, with its pages, home page and dead links. */
 export async function build(environment: Record<string, string | undefined>) {
 	mkdirSync(join(site, ".astro"), { recursive: true });
 	const out = mkdtempSync(join(site, ".astro/test-"));
@@ -40,8 +122,9 @@ export async function build(environment: Record<string, string | undefined>) {
 	});
 	const text = (await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])).join("");
 	const code = await child.exited;
-	const pages = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".html"));
-	const home = code ? "" : await Bun.file(join(out, "index.html")).text();
+	const html = code ? new Map<string, string>() : await read(out);
+	// The copied run is not where its evidence is, so only links between pages count.
+	const broken = dead(html, out).filter((link) => !/ to \/(runs\/|(voice-)?latest\.json$)/.test(link));
 	rmSync(out, { recursive: true });
-	return { code, text, pages: pages.sort(), home };
+	return { code, text: code ? text : "", pages: [...html.keys()], home: html.get("/") ?? "", broken };
 }

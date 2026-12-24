@@ -1,4 +1,4 @@
-"""A run reaches latest.json only when every cell passed, and is never overwritten."""
+"""A run reaches its suite's latest only when every cell passed, and is never overwritten."""
 
 import base64
 import contextlib
@@ -15,30 +15,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from grader.report import EPOCH, SCHEMA_VERSION
-from runner.matrix import GROUPS, ROWS, SEEDS, matrix
 from runner import bundle
+from runner.matrix import GROUPS, ROWS
+from runner.voice import bundle as voice_bundle
+from runner.voice.matrix import VOICE_ADAPTERS, voice_profiles
 from . import __main__ as main
-from . import run, synthetic
-from .__main__ import LATEST, folder, gap, lay_out, preview, publish, pull
+from . import run, synthetic, synthetic_voice, voice
+from .__main__ import SUITES, gap, lay_out, preview, publish, pull
 from .store import Bucket
 
 RUN, COMMIT = "2020-01-01T0000Z-abcdef0", "abcdef0" + "0" * 33
 NEXT, NEXT_COMMIT = "2020-02-01T0000Z-abcdef1", "abcdef1" + "0" * 33
 HOST = dict(cpu="Test CPU", arch="x86_64", cores=8, kernel="7.0.0")
-FULL = list(matrix())
-# One of each topology on Clean and one impaired profile. Uploading all 210 cells per case would take minutes.
-CELLS = [cell for cell in FULL if cell.scenario in ("clean", "low-bw")
-         and cell.adapter in ("webrtc-chrome-p2p", "webrtc-livekit-sfu", "moq-native-relay")]
-IMPAIRED = next(cell for cell in CELLS if cell.scenario == "low-bw")
-
-
-def shrink(test):
-    """Make CELLS the whole matrix until the test ends."""
-    for module in (bundle, main, run, synthetic):
-        patcher = patch.object(module, "matrix", return_value=CELLS)
-        patcher.start()
-        test.addClassCleanup(patcher.stop)
+LATEST = sorted(suite.LATEST for suite in SUITES.values())
 
 
 class S3(BaseHTTPRequestHandler):
@@ -100,36 +89,44 @@ def tag(body):
 
 
 class FullMatrix(unittest.TestCase):
-    """The real matrix, checked without uploading."""
+    """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            synthetic.bundle(root, marked=False)
-            captures, files = run.check(root)
-            self.assertEqual((list(captures), len(files)), (FULL, len(FULL) * len(SEEDS) * 8))
-            self.assertEqual(len(run.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(FULL))
-            for cell in (FULL[0], FULL[-1], *(next(cell for cell in FULL if cell.adapter == name) for name in ROWS)):
-                path = root / cell.path / str(SEEDS[-1])
-                path.rename(root / "aside")
-                with self.subTest(cell=cell), self.assertRaisesRegex(ValueError, f"{cell.path}/3: missing evidence"):
-                    run.check(root)
-                (root / "aside").rename(path)
+        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 12)):
+            cells = list(suite.matrix())
+            with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                made_up.bundle(root, marked=False)
+                captures, hashes = suite.check(root)
+                self.assertEqual((list(captures), len(hashes)), (cells, len(cells) * len(suite.SEEDS) * files))
+                self.assertEqual(len(suite.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(cells))
+                rows = {cell.adapter: cell for cell in reversed(cells)}
+                for cell in {cells[0], cells[-1], *rows.values()}:
+                    path = root / cell.path / str(suite.SEEDS[-1])
+                    path.rename(root / "aside")
+                    with self.subTest(cell=cell), self.assertRaisesRegex(ValueError, f"{cell.path}/3: missing"):
+                        suite.check(root)
+                    (root / "aside").rename(path)
 
 
-class Publish(unittest.TestCase):
+class Cases:
+    """What the publisher must do for any suite."""
+
     @classmethod
     def setUpClass(cls):
-        shrink(cls)
+        for module, name in cls.modules:
+            patcher = patch.object(module, name, return_value=cls.cells)
+            patcher.start()
+            cls.addClassCleanup(patcher.stop)
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.good = Path(temp.name) / "good"
-        synthetic.bundle(cls.good, marked=False)
+        cls.made_up.bundle(cls.good, marked=False)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root, self.prefix = Path(temp.name), f"{self.suite.FOLDER}/{RUN}"
         server = ThreadingHTTPServer(("127.0.0.1", 0), S3)
         server.objects, server.log, server.lock, server.outage, server.locked = {}, [], threading.Lock(), None, False
         thread = threading.Thread(target=server.serve_forever)
@@ -141,7 +138,7 @@ class Publish(unittest.TestCase):
 
     def copy(self):
         """Hard link the good bundle, so a test must replace a file rather than edit it."""
-        root = self.root / "bundle"
+        root = Path(tempfile.mkdtemp(dir=self.root)) / "bundle"
         shutil.copytree(self.good, root, copy_function=os.link)
         return root
 
@@ -154,90 +151,93 @@ class Publish(unittest.TestCase):
 
     def reindex(self, root):
         """Let index.json agree with edited evidence, as if the runner had missed the problem."""
-        completed = {(cell, seed): run.fingerprint(root / cell.path / str(seed)) for cell in CELLS for seed in SEEDS}
+        completed = {(cell, seed): self.suite.fingerprint(root / cell.path / str(seed)) for cell in self.cells for seed in self.suite.SEEDS}
         (root / "index.json").unlink()
-        (root / "index.json").write_text(json.dumps(run.index(root, completed)))
+        (root / "index.json").write_text(json.dumps(self.suite.index(root, completed)))
+
+    def publish(self, root=None, run_id=RUN, commit=COMMIT):
+        publish(self.suite, root or self.good, self.bucket, run_id, commit, HOST)
 
     def held(self, key):
         return json.loads(self.server.objects[f"/test/{key}"])
 
-    def test_catalog_covers_the_matrix(self):
-        self.assertEqual(list(run.CATALOG["metrics"]), sorted(run.KEYS, key=list(run.CATALOG["metrics"]).index))
-        self.assertEqual(set(run.CATALOG["metrics"]), set(run.KEYS))
-        self.assertEqual(run.CATALOG["adapters"].keys(), ROWS.keys())
-        self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
-        self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
-        # Scores that only cover what arrived must name what did not.
-        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct"}),
-                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct"}),
-                           ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
-            self.assertLessEqual(needs, set(run.CATALOG["metrics"][key]["with"]))
-
     def test_publish_twice(self):
-        publish(self.good, self.bucket, RUN, COMMIT, HOST)
-        latest = self.held(LATEST)
+        self.publish()
+        latest = self.held(self.suite.LATEST)
         self.assertEqual([entry["run_id"] for entry in latest["runs"]], [RUN])
         description = self.held(latest["runs"][0]["run"])
-        self.assertEqual((description["epoch"], description["schema_version"], description["kind"]), (EPOCH, SCHEMA_VERSION, "published"))
-        self.assertEqual(Counter(cell["status"] for cell in description["cells"].values()), {"ok": len(CELLS)})
+        self.assertEqual((description["epoch"], description["schema_version"], description["kind"]), (self.suite.EPOCH, self.suite.SCHEMA_VERSION, "published"))
+        self.assertEqual(Counter(cell["status"] for cell in description["cells"].values()), {"ok": len(self.cells)})
         index = json.loads((self.good / "index.json").read_text())
-        self.assertEqual({path: cell["summary"] for path, cell in description["cells"].items()}, index["cells"])
+        self.assertEqual(description["cells"].keys(), index["cells"].keys())
+        for path, cell in description["cells"].items():
+            self.assertEqual(cell["summary"], cell["summary"] | index["cells"][path])
         # Every listed file is there with its hash, and nothing else is.
-        prefix = f"/test/{folder(RUN)}/"
-        listing = self.held(f"{folder(RUN)}/files.json")
-        self.assertEqual({prefix + name for name in listing} | {prefix + "files.json", f"/test/{LATEST}"}, self.server.objects.keys())
+        prefix = f"/test/{self.prefix}/"
+        listing = self.held(f"{self.prefix}/files.json")
+        self.assertEqual({prefix + name for name in listing} | {prefix + "files.json", f"/test/{self.suite.LATEST}"}, self.server.objects.keys())
         for name, entry in listing.items():
             body = self.server.objects[prefix + name]
             self.assertEqual((len(body), hashlib.sha256(body).hexdigest()), (entry["bytes"], entry["sha256"]))
 
         # A repeat changes nothing. A later run leaves the first one alone.
         before = dict(self.server.objects)
-        publish(self.good, self.bucket, RUN, COMMIT, HOST)
+        self.publish()
         self.assertEqual(self.server.objects, before)
-        publish(self.good, self.bucket, NEXT, NEXT_COMMIT, HOST)
-        self.assertEqual([entry["run_id"] for entry in self.held(LATEST)["runs"]], [NEXT, RUN])
-        self.assertEqual({key: self.server.objects[key] for key in before if key != f"/test/{LATEST}"},
-                         {key: value for key, value in before.items() if key != f"/test/{LATEST}"})
+        self.publish(None, NEXT, NEXT_COMMIT)
+        self.assertEqual([entry["run_id"] for entry in self.held(self.suite.LATEST)["runs"]], [NEXT, RUN])
+        self.assertEqual({key: self.server.objects[key] for key in before if key != f"/test/{self.suite.LATEST}"},
+                         {key: value for key, value in before.items() if key != f"/test/{self.suite.LATEST}"})
         with self.assertRaisesRegex(ValueError, "not newer"):
-            publish(self.good, self.bucket, "2020-01-15T0000Z-abcdef0", COMMIT, HOST)
+            self.publish(None, "2020-01-15T0000Z-abcdef0")
 
         pull(self.bucket, self.root / "site")
-        self.assertEqual(sorted(path.name for path in (self.root / "site").rglob("*.json")), [LATEST, "run.json", "run.json"])
+        self.assertEqual(sorted(path.name for path in (self.root / "site").rglob("*.json")), sorted([*LATEST, "run.json", "run.json"]))
 
     def test_before_the_first_run_the_site_gets_an_empty_list(self):
         pull(self.bucket, self.root / "site")
-        self.assertEqual([path.name for path in (self.root / "site").rglob("*.json")], [LATEST])
-        self.assertEqual(json.loads((self.root / "site" / LATEST).read_text())["runs"], [])
+        self.assertEqual(sorted(path.name for path in (self.root / "site").rglob("*.json")), LATEST)
+        for suite in SUITES.values():
+            latest = json.loads((self.root / "site" / suite.LATEST).read_text())
+            self.assertEqual((latest["suite"], latest["runs"]), (suite.SUITE, []))
         self.assertEqual(self.server.objects, {})
 
+    def test_the_other_suite_is_left_alone(self):
+        """Not even a broken pointer of another suite matters."""
+        others = {f"/test/{name}": b"not JSON" for name in LATEST if name != self.suite.LATEST}
+        self.server.objects.update(others)
+        self.publish()
+        self.assertEqual({key: self.server.objects[key] for key in others}, others)
+        self.assertFalse(others.keys() & set(self.server.log))
+
     def test_an_existing_run_is_never_overwritten(self):
-        publish(self.good, self.bucket, RUN, COMMIT, HOST)
+        self.publish()
         before = dict(self.server.objects)
         other = self.root / "other"
-        synthetic.bundle(other, salt="other", marked=False)
+        self.made_up.bundle(other, salt="other", marked=False)
         for self.server.locked in (False, True):
             with self.subTest(locked=self.server.locked), self.assertRaisesRegex(FileExistsError, "already published"):
-                publish(other, self.bucket, RUN, COMMIT, HOST)
+                self.publish(other)
             self.assertEqual(self.server.objects, before)
 
     def test_an_interrupted_upload_is_not_a_run(self):
         self.server.locked = True
-        for outage in ("comparison.mp4", "index.json", "run.json", LATEST):
+        for outage in ("comparison.mp4", "index.json", "run.json", self.suite.LATEST):
             with self.subTest(outage=outage):
                 self.server.objects.clear()
                 self.server.outage = outage
                 with self.assertRaises(Exception):
-                    publish(self.good, self.bucket, RUN, COMMIT, HOST)
-                self.assertNotIn(f"/test/{LATEST}", self.server.objects)
+                    self.publish()
+                self.assertNotIn(f"/test/{self.suite.LATEST}", self.server.objects)
                 # The same bundle finishes the job.
                 self.server.outage = None
-                publish(self.good, self.bucket, RUN, COMMIT, HOST)
-                self.assertEqual(self.held(LATEST)["runs"][0]["run_id"], RUN)
+                self.publish()
+                self.assertEqual(self.held(self.suite.LATEST)["runs"][0]["run_id"], RUN)
 
     def test_check_refuses_what_upload_would(self):
-        def command(*arguments, commit=COMMIT):
+        def command(name, *arguments, commit=COMMIT):
             printed = io.StringIO()
-            with (patch("sys.argv", ["publish", *map(str, arguments)]), patch.object(main, "measured", return_value=commit),
+            with (patch("sys.argv", ["publish", name, "--suite", self.suite.SUITE, *map(str, arguments)]), patch.object(main, "measured", return_value=commit),
                   patch.object(main, "Bucket", return_value=self.bucket), contextlib.redirect_stdout(printed)):
                 main.main()
             return printed.getvalue()
@@ -260,13 +260,213 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.server.log, [])
         host.write_text(json.dumps(HOST))
         command("upload", named, host)
-        self.assertEqual(self.held(f"{folder(RUN)}/run.json")["host"], HOST)
+        self.assertEqual(self.held(f"{self.prefix}/run.json")["host"], HOST)
         self.server.log.clear()
         shutil.rmtree(named)
-        synthetic.bundle(named)
+        self.made_up.bundle(named)
         with self.assertRaisesRegex(ValueError, "synthetic"):
             check(named)
         self.assertEqual(self.server.log, [])
+
+    def test_a_racing_publisher_keeps_its_run(self):
+        read = self.bucket.read
+
+        def race(key):
+            found = read(key)
+            self.server.objects[f"/test/{self.suite.LATEST}"] = b'{"runs":[]}'
+            return found
+
+        with patch.object(self.bucket, "read", race), self.assertRaisesRegex(Exception, "PreconditionFailed"):
+            self.publish()
+        self.assertEqual(self.held(self.suite.LATEST), dict(runs=[]))
+
+    def test_an_incomplete_run_never_updates_latest(self):
+        """Bend one cell per case. Each must stop the publisher before it sends a byte."""
+        cell = self.impaired.path / "2"
+        cases = {
+            "missing seed": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / cell)),
+            "missing cell": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.path)),
+            "missing file": ("missing (Voice )?evidence", lambda root: (root / cell / "comparison.mp4").unlink()),
+            "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
+            "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
+            "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update(extra="1.2.3"))),
+            "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
+            "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
+            "extra file in a cell": ("unexpected files", lambda root: (root / cell / "video.y4m").write_text("hello")),
+            "synthetic data": ("synthetic", lambda root: [self.rewrite(path, lambda value: value.update(synthetic=synthetic.NOTE)) for path in root.rglob("adapter.json")] and self.reindex(root)),
+        } | self.voided(cell, self.cells[0].path / "2")
+        self.publish()
+        for name, (reason, bend) in cases.items():
+            with self.subTest(case=name):
+                root = self.copy()
+                bend(root)
+                before, sent = dict(self.server.objects), len(self.server.log)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.publish(root, NEXT, NEXT_COMMIT)
+                self.assertEqual((self.server.objects, len(self.server.log)), (before, sent))
+                shutil.rmtree(root)
+
+    def edit(self, path, change):
+        """Change one JSON file, and let the index agree."""
+        return lambda root: (self.rewrite(root / path, change), self.reindex(root))
+
+    def test_preview_shows_every_gap(self):
+        diagnostic = self.root / "diagnostic"
+        ran = [cell for cell in self.cells if cell.adapter == self.impaired.adapter]
+        shutil.copytree(self.good / self.impaired.adapter, diagnostic / self.impaired.adapter)
+        cell, state = gap(self.suite, f"{ran[-1].path}=void:contended host")
+        shutil.rmtree(diagnostic / cell.path / "3")
+        preview(self.suite, self.root / "site", [diagnostic], {cell: state}, RUN, COMMIT)
+        description = json.loads((self.root / "site" / self.prefix / "run.json").read_text())
+        self.assertEqual(description["kind"], "preview")
+        self.assertEqual(Counter(value["status"] for value in description["cells"].values()),
+                         dict(ok=len(ran) - 1, void=1, missing=len(self.cells) - len(ran)))
+        self.assertEqual(description["cells"][str(cell.path)], state)
+        self.assertTrue((self.root / "site" / self.prefix / ran[0].path / "1/comparison.mp4").is_file())
+        with self.assertRaises(FileExistsError):
+            lay_out(self.suite, self.root / "site", description, {})
+
+
+class Video(Cases, unittest.TestCase):
+    suite, made_up = run, synthetic
+    # Every module that asks for the matrix. Uploading all of it per case would take minutes.
+    modules = ((bundle, "matrix"), (run, "matrix"), (synthetic, "matrix"))
+    # One of each topology on Clean and one impaired profile.
+    cells = [cell for cell in run.matrix() if cell.scenario in ("clean", "low-bw")
+             and cell.adapter in ("webrtc-chrome-p2p", "webrtc-livekit-sfu", "moq-native-relay")]
+    impaired = next(cell for cell in cells if cell.scenario == "low-bw")
+
+    def test_catalog_covers_the_matrix(self):
+        self.assertEqual(list(run.CATALOG["metrics"]), sorted(run.KEYS, key=list(run.CATALOG["metrics"]).index))
+        self.assertEqual(set(run.CATALOG["metrics"]), set(run.KEYS))
+        self.assertEqual(run.CATALOG["adapters"].keys(), ROWS.keys())
+        self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
+        self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
+        # Scores that only cover what arrived must name what did not.
+        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct"}),
+                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct"}),
+                           ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
+            self.assertLessEqual(needs, set(run.CATALOG["metrics"][key]["with"]))
+
+    def voided(self, cell, clean):
+        """Name what only A/V evidence can get wrong."""
+        def bypassed(manifest):
+            manifest["encoded_bytes"] = {self.impaired.direction: 3_000_000}
+
+        return {
+            "voided: media bypassed the link": ("bypassed", self.edit(cell / "adapter.json", bypassed)),
+            "voided: fallback transport": ("expected transport", self.edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
+            "voided: wrong seed": ("wrong impairment", self.edit(cell / "impairment.report.json", lambda value: value.update(seed=1))),
+            "voided: wrong presentation": ("wrong plane", self.edit(cell / "presentation.json", lambda value: value.update(plane="decoder"))),
+            "voided: no verdict": ("does not support", self.edit(cell / "impairment.report.json", lambda value: value.pop("verdict"))),
+            "failed: Clean picture": ("requires video.vmaf", self.edit(clean / "report.json", lambda value: value["video"].update(vmaf=dict(mean=69, p05=60)))),
+            "failed: Clean frames": ("frames_received", self.edit(clean / "report.json", lambda value: value["video"].update(frames_received_pct=97))),
+            "failed: Clean startup": ("time_to_720p", self.edit(clean / "report.json", lambda value: value["startup"].update(time_to_720p_ms=None))),
+            "edited index": ("does not match", lambda root: self.rewrite(root / "index.json", lambda value: value["cells"][str(self.impaired.path)]["video.freeze_pct"].update(median=0))),
+        }
+
+    def test_lip_sync_is_gated(self):
+        """Every seed is far out of sync, so no reading of the Clean lip sync gate may pass it."""
+        root = self.copy()
+        for seed in self.suite.SEEDS:
+            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
+        self.reindex(root)
+        with self.assertRaisesRegex(ValueError, "lip sync"):
+            self.publish(root)
+
+
+class Voice(Cases, unittest.TestCase):
+    suite, made_up = voice, synthetic_voice
+    modules = ((voice_bundle, "voice_matrix"), (voice, "matrix"), (synthetic_voice, "matrix"))
+    # One of each transport on Clean, then on one of them a dropout each way, a cold connect, a new address and echo.
+    cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "webrtc-chrome-default")
+             or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
+    impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
+
+    def test_catalog_covers_the_matrix(self):
+        catalog = voice.CATALOG
+        self.assertEqual(catalog["adapters"].keys(), VOICE_ADAPTERS.keys())
+        self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
+        described = {name: voice.scenario(name) for name in voice_profiles()}
+        self.assertEqual(sorted(name for group in voice.groups(described).values() for name in group["scenarios"]), sorted(described))
+        self.assertLessEqual(catalog["scenarios"].keys(), described.keys())
+        labels = Counter(text["label"] for text in described.values())
+        self.assertEqual(set(labels.values()), {1}, labels)
+        for note in catalog["notes"]:
+            self.assertLessEqual(set(note.get("groups", [])), catalog["groups"].keys())
+            self.assertLessEqual(set(note.get("adapters", [])), catalog["adapters"].keys())
+            self.assertLessEqual(set(note.get("metrics", [])), catalog["metrics"].keys())
+        # Words and lateness are one trade, so neither goes without the other, nor without what was heard.
+        for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
+                           ("uplink.entity_accuracy_pct", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
+                           ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct"}),
+                           ("uplink.rebind_wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
+                           ("downlink.latency_ms.p95", {"downlink.audio_coverage_pct"}),
+                           ("downlink.visqol_mos", {"downlink.audio_coverage_pct", "downlink.silence_pct"}),
+                           ("aec.erle_db", {"aec.speech_coverage_pct", "aec.double_talk_wer"})):
+            self.assertLessEqual(needs, set(catalog["metrics"][key]["with"]))
+        for metric in catalog["metrics"].values():
+            self.assertLessEqual(set(metric.get("with", [])), catalog["metrics"].keys())
+
+    def voided(self, cell, clean):
+        """Name what only Voice evidence can get wrong."""
+        edit = self.edit
+
+        def alone(path, change):
+            # The runner's index applies the Clean gates too, so it can't agree.
+            return lambda root: self.rewrite(root / path, change)
+
+        rebind = next(cell for cell in self.cells if cell.profile == "nat-rebind").path / "2"
+        reply = next(cell for cell in self.cells if cell.profile == "tts-blackout-500").path / "2"
+        return {
+            "voided: speech bypassed the link": ("byte floor", edit(cell / "adapter.json", lambda value: value["encoded_bytes"].update(up=3_000_000))),
+            "voided: fallback transport": ("expected runtime transport", edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
+            "voided: fell back": ("fallback", edit(cell / "adapter.json", lambda value: value.update(fallback=True))),
+            "voided: other budget": ("max_latency_ms", edit(cell / "adapter.json", lambda value: value.update(max_latency_ms=1500))),
+            "voided: wrong seed": ("wrong impairment", edit(cell / "backend.json", lambda value: value.update(seed=1))),
+            "voided: step applied late": ("off schedule", edit(cell / "backend.json", lambda value: value["phase_evidence"][0].update(timestamp_ms=9000))),
+            "voided: address never changed": ("rebind", edit(rebind / "backend.json", lambda value: value.update(rebinds=0))),
+            "voided: reply already sent": ("unsent", edit(reply / "backend.json", lambda value: value["blackout"].update(end_delivered=dict(bytes=0, packets=0), loss_end_offered=dict(bytes=100, packets=1)))),
+            "voided: edited verdict": ("does not support", edit(cell / "impairment.report.json", lambda value: value.update(impaired_bytes=1))),
+            "voided: wrong presentation": ("wrong plane", edit(cell / "presentation.json", lambda value: value["downlink"].update(plane="decoder"))),
+            "failed: Clean words": ("Clean failed wer", alone(clean / "report.json", lambda value: value["uplink"].update(wer=0.3))),
+            "failed: Clean speech": ("speech coverage", alone(clean / "report.json", lambda value: value["uplink"].update(speech_coverage_pct=97))),
+            "failed: Clean reply quality": ("visqol", alone(clean / "report.json", lambda value: value["downlink"].update(visqol_mos=4.3))),
+            "edited score": ("does not match transcript", edit(cell / "report.json", lambda value: value["uplink"].update(wer=0.0))),
+            "missing coverage": ("speech_coverage_pct", alone(cell / "report.json", lambda value: value["uplink"].pop("speech_coverage_pct"))),
+            "unlabelled score": ("no label for uplink.new", edit(cell / "report.json", lambda value: value["uplink"].update(new=1))),
+            "edited index": ("does not match", lambda root: self.rewrite(root / "index.json", lambda value: value["cells"][str(self.impaired.path)]["uplink.wer"].update(median=0))),
+        }
+
+    def test_setup_ends_with_the_first_sound_to_arrive(self):
+        rows = lambda *late: [dict(sample_10ms=at, latency_ms=value) for at, value in enumerate(late)]
+        # Queued speech arrives in a burst, and dropped speech never does. Both got through 640 ms in.
+        self.assertEqual(voice.first_heard(rows(640, 630, 625)), 640)
+        self.assertEqual(voice.first_heard(rows(None, None, 620, 610.5)), 640)
+        self.assertEqual(voice.first_heard(rows(None, 640, 620)), 640)
+        self.assertIsNone(voice.first_heard(rows(None, None)))
+        cold = next(cell for cell in self.cells if cell.profile == "cold-connect-200")
+        metrics = voice.capture(self.good, cold, 1)[1]["metrics"]
+        self.assertAlmostEqual(metrics["uplink.first_heard_ms"], 680)
+
+    def test_errors_match_a_known_alignment(self):
+        said = "it went into service august fifteenth".split()
+        for heard, wrong in ((said, []), ([], [dict(word=at, heard=None) for at in range(6)]),
+                             ("it went in service august fifteenth".split(), [dict(word=2, heard="in")]),
+                             ("it went into service fifteenth".split(), [dict(word=4, heard=None)]),
+                             ("so it went into service august fifteenth".split(), [dict(before=0, heard="so")])):
+            with self.subTest(heard=heard):
+                self.assertEqual(voice.errors(said, heard), wrong)
+
+
+class Runs(unittest.TestCase):
+    def test_run_ids(self):
+        self.assertEqual(run.started_at(RUN), "2020-01-01T00:00:00Z")
+        for bad in ("latest", "../x", "2020-01-01T0000Z", "2020-13-01T0000Z-abcdef0", f"{RUN}/.."):
+            with self.subTest(run_id=bad), self.assertRaises(ValueError):
+                run.started_at(bad)
+        with self.assertRaisesRegex(ValueError, "not measured at commit"):
+            run.header(RUN, NEXT_COMMIT)
 
     def test_a_kept_run_can_be_uploaded_by_a_later_fix(self):
         # A git hook sets GIT_DIR, which would send these commits to the real repository.
@@ -291,94 +491,6 @@ class Publish(unittest.TestCase):
             main.git("checkout", "-q", f"{measured}~1")
             with self.assertRaisesRegex(ValueError, "does not contain"):
                 main.measured(run_id)
-
-    def test_a_racing_publisher_keeps_its_run(self):
-        read = self.bucket.read
-
-        def race(key):
-            found = read(key)
-            self.server.objects[f"/test/{LATEST}"] = b'{"runs":[]}'
-            return found
-
-        with patch.object(self.bucket, "read", race), self.assertRaisesRegex(Exception, "PreconditionFailed"):
-            publish(self.good, self.bucket, RUN, COMMIT, HOST)
-        self.assertEqual(self.held(LATEST), dict(runs=[]))
-
-    def test_an_incomplete_run_never_updates_latest(self):
-        """Bend one cell per case. Each must stop the publisher before it sends a byte."""
-        cell, clean = IMPAIRED.path / "2", CELLS[0].path / "2"
-
-        def edit(path, change):
-            return lambda root: (self.rewrite(root / path, change), self.reindex(root))
-
-        def voided(manifest):
-            manifest["encoded_bytes"] = {IMPAIRED.direction: 3_000_000}
-
-        cases = {
-            "missing seed": ("missing evidence", lambda root: shutil.rmtree(root / cell)),
-            "missing cell": ("missing evidence", lambda root: shutil.rmtree(root / IMPAIRED.path)),
-            "missing file": ("missing evidence", lambda root: (root / cell / "comparison.mp4").unlink()),
-            "missing adapter": ("missing evidence", lambda root: shutil.rmtree(root / IMPAIRED.adapter)),
-            "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
-            "voided: media bypassed the link": ("bypassed", edit(cell / "adapter.json", voided)),
-            "voided: fallback transport": ("expected transport", edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
-            "voided: wrong seed": ("wrong impairment", edit(cell / "impairment.report.json", lambda value: value.update(seed=1))),
-            "voided: no verdict": ("does not support", edit(cell / "impairment.report.json", lambda value: value.pop("verdict"))),
-            "voided: changed version": ("changed versions", edit(cell / "adapter.json", lambda value: value["versions"].update(extra="1.2.3"))),
-            "voided: wrong presentation": ("wrong plane", edit(cell / "presentation.json", lambda value: value.update(plane="decoder"))),
-            "failed: Clean picture": ("requires video.vmaf", edit(clean / "report.json", lambda value: value["video"].update(vmaf=dict(mean=69, p05=60)))),
-            "failed: Clean frames": ("frames_received", edit(clean / "report.json", lambda value: value["video"].update(frames_received_pct=97))),
-            "failed: Clean startup": ("time_to_720p", edit(clean / "report.json", lambda value: value["startup"].update(time_to_720p_ms=None))),
-            "other schema": ("schema_version", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=SCHEMA_VERSION + 1))),
-            "edited index": ("does not match", lambda root: self.rewrite(root / "index.json", lambda value: value["cells"][str(IMPAIRED.path)]["video.freeze_pct"].update(median=0))),
-            "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
-            "extra file in a cell": ("unexpected files", lambda root: (root / cell / "video.y4m").write_text("hello")),
-            "synthetic data": ("synthetic", lambda root: [self.rewrite(path, lambda value: value.update(synthetic=synthetic.NOTE)) for path in root.rglob("adapter.json")] and self.reindex(root)),
-        }
-        publish(self.good, self.bucket, RUN, COMMIT, HOST)
-        for name, (reason, bend) in cases.items():
-            with self.subTest(case=name):
-                root = self.copy()
-                bend(root)
-                before, sent = dict(self.server.objects), len(self.server.log)
-                with self.assertRaisesRegex(ValueError, reason):
-                    publish(root, self.bucket, NEXT, NEXT_COMMIT, HOST)
-                self.assertEqual((self.server.objects, len(self.server.log)), (before, sent))
-                shutil.rmtree(root)
-
-    def test_lip_sync_is_gated(self):
-        """Every seed is far out of sync, so no reading of the Clean lip sync gate may pass it."""
-        root = self.copy()
-        for seed in SEEDS:
-            self.rewrite(root / CELLS[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
-        self.reindex(root)
-        with self.assertRaisesRegex(ValueError, "lip sync"):
-            publish(root, self.bucket, RUN, COMMIT, HOST)
-
-    def test_run_ids(self):
-        self.assertEqual(run.started_at(RUN), "2020-01-01T00:00:00Z")
-        for bad in ("latest", "../x", "2020-01-01T0000Z", "2020-13-01T0000Z-abcdef0", f"{RUN}/.."):
-            with self.subTest(run_id=bad), self.assertRaises(ValueError):
-                run.started_at(bad)
-        with self.assertRaisesRegex(ValueError, "not measured at commit"):
-            publish(self.good, self.bucket, RUN, NEXT_COMMIT, HOST)
-        self.assertEqual(self.server.objects, {})
-
-    def test_preview_shows_every_gap(self):
-        diagnostic = self.root / "diagnostic"
-        ran = [cell for cell in CELLS if cell.adapter == IMPAIRED.adapter]
-        shutil.copytree(self.good / IMPAIRED.adapter, diagnostic / IMPAIRED.adapter)
-        cell, state = gap(f"{ran[-1].path}=void:contended host")
-        shutil.rmtree(diagnostic / cell.path / "3")
-        preview(self.root / "site", [diagnostic], {cell: state}, RUN, COMMIT)
-        description = json.loads((self.root / "site" / folder(RUN) / "run.json").read_text())
-        self.assertEqual(description["kind"], "preview")
-        self.assertEqual(Counter(value["status"] for value in description["cells"].values()),
-                         dict(ok=len(ran) - 1, void=1, missing=len(CELLS) - len(ran)))
-        self.assertEqual(description["cells"][str(cell.path)], state)
-        self.assertTrue((self.root / "site" / folder(RUN) / ran[0].path / "1/comparison.mp4").is_file())
-        with self.assertRaises(FileExistsError):
-            lay_out(self.root / "site", description, {})
 
 
 if __name__ == "__main__":

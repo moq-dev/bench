@@ -3,7 +3,7 @@
 // All answers are in the page, and the picker only chooses which to show, so it needs no script.
 import { type CellRef, type Mode, type Run, ref } from "@/lib/data";
 import { LIGHT, scale } from "@/lib/heat";
-import { format, GAPS, readout } from "@/lib/readout";
+import { beside, format, GAPS, readout } from "@/lib/readout";
 import { MODES, media, rows, VIEWS } from "@/lib/views";
 import Capacity from "./Capacity.astro";
 
@@ -90,7 +90,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 														>
 															<b>{found.text}</b>
 															{found.range && <small>{found.range}</small>}
-															{also.map((other) => <small class="also">{other.text} {other.short}</small>)}
+															{also.map((other) => <small class="also">{beside(other)}</small>)}
 														</span>
 													);
 												})}

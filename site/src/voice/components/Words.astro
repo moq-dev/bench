@@ -1,0 +1,57 @@
+---
+// The caller's sentence as the agent's recognizer heard it. Gone words are hatched, and wrong ones say what was heard instead.
+import type { Slip, VoiceRun } from "@/voice/lib/run";
+
+interface Props {
+	run: VoiceRun;
+	errors?: Slip[];
+}
+
+const { run, errors = [] } = Astro.props;
+const { words, key } = run.caller;
+const slip = (at: number) => errors.find((error) => "word" in error && error.word === at);
+const extra = (at: number) => errors.flatMap((error) => ("before" in error && error.before === at ? [error.heard] : []));
+---
+
+<span class="words">
+	{[...words, ""].map((word, at) => {
+		const wrong = slip(at);
+		return (
+			<Fragment>
+				{extra(at).map((heard) => <Fragment><ins>{heard}</ins>{" "}</Fragment>)}
+				{word && (wrong ? <Fragment><del class:list={{ key: key.includes(at) }}>{word}</del>{wrong.heard !== null && <Fragment>{" "}<ins>{wrong.heard}</ins></Fragment>}</Fragment> : <span class:list={{ key: key.includes(at) }}>{word}</span>)}
+				{" "}
+			</Fragment>
+		);
+	})}
+</span>
+
+<style is:global>
+	.words {
+		line-height: 1.75;
+	}
+
+	.words .key {
+		text-decoration: underline;
+		text-decoration-color: var(--axis);
+		text-underline-offset: 0.25em;
+	}
+
+	.words del,
+	.words del.key {
+		padding: 0.1em 0.35em;
+		border-radius: 3px;
+		color: var(--gap-ink);
+		background: repeating-linear-gradient(135deg, var(--gap) 0 5px, transparent 5px 10px);
+		text-decoration: line-through;
+	}
+
+	.words ins {
+		padding: 0.1em 0.35em;
+		border-radius: 3px;
+		border: 1px solid var(--axis);
+		background: var(--surface);
+		text-decoration: none;
+		font-weight: 600;
+	}
+</style>
