@@ -31,7 +31,7 @@ run = "python3 -m unittest -v grader.test_voice"
 
 [tests.moq-js-relay]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.livekit-stats]
