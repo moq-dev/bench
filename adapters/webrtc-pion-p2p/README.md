@@ -44,3 +44,6 @@ Those starting timestamps give the tracks a common source origin even if a first
 own playback time so later losses cannot shift earlier pictures. Late
 pictures display immediately after decoding. The display holds its last
 picture across gaps.
+
+Both tracks are logged when they leave for the display and speaker. The
+[runner](../../runner/README.md#presentation) adds the delay of both.
