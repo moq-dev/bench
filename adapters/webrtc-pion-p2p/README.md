@@ -20,8 +20,12 @@ addresses. The sender also publishes its randomized starting RTP timestamps
 there, as RTSP does in RTP-Info.
 The sender uses Pion GCC and its default pacer. The initial 2.5 Mbit/s
 video and 64 kbit/s Opus settings come from the [runner calibration](../../runner/README.md#calibration-and-host-evidence).
-The same x264 encoder consumes the live GCC estimate minus the audio budget
-for every frame. The manifest includes the final encoder setting, GCC
+GCC's estimate covers RTP headers and resent packets, and Pion leaves dividing it
+to the application. For every frame the x264 encoder gets that estimate less the
+last second's header rate, the share of payload that was resent (at most half) and
+the audio budget, as in
+[libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/video_coding/fec_controller_default.cc).
+The manifest includes the final encoder setting, GCC
 statistics, TWCC report count and received RTP payload bytes.
 
 Lost video is resent over RTX, as with Pion's default codecs. Without it, SRTP

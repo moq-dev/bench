@@ -53,4 +53,33 @@ func TestRetransmission(t *testing.T) {
 			t.Fatalf("the pacer dropped SSRC %d", want)
 		}
 	}
+	if got := bwe.sent.packets; len(got) != 2 || got[0].resent || !got[1].resent {
+		t.Fatalf("recorded %+v", got)
+	}
+}
+
+// Headers and resent packets share the estimate with the encoder's output.
+func TestMediaBitrate(t *testing.T) {
+	start := time.Now()
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	for _, c := range []struct {
+		name string
+		sent []spend
+		now  int
+		want int
+	}{
+		{"nothing sent", nil, 0, 1000000},
+		{"headers", []spend{{at(0), 25, 1000, false}, {at(500), 25, 1000, false}}, 1000, 999600},
+		{"a quarter resent", []spend{{at(0), 0, 750, false}, {at(500), 0, 250, true}}, 1000, 750000},
+		{"mostly resent", []spend{{at(0), 0, 100, false}, {at(500), 0, 900, true}}, 1000, 500000},
+		{"resent over a second ago", []spend{{at(0), 0, 900, true}, {at(500), 0, 100, false}}, 1001, 1000000},
+	} {
+		var l ledger
+		for _, s := range c.sent {
+			l.add(s)
+		}
+		if got := l.left(1000000, at(c.now)); got != c.want {
+			t.Errorf("%s: %d bps left, want %d", c.name, got, c.want)
+		}
+	}
 }

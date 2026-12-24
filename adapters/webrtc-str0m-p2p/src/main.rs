@@ -1,6 +1,8 @@
+mod budget;
 mod control;
 mod media;
 use anyhow::{bail, ensure, Context, Result};
+use budget::Sent;
 use clap::{Parser, ValueEnum};
 use control::{Clock, Control, POLL};
 use media::{Sink, Source};
@@ -147,6 +149,7 @@ fn main() -> Result<()> {
     let mut end = None;
     let mut keyframe_requests = 0;
     let mut estimates = Vec::new();
+    let mut resends = Sent::default();
     let mut buffer = [0; 65536];
     loop {
         let now = Instant::now();
@@ -167,6 +170,8 @@ fn main() -> Result<()> {
                 let [Some(audio), Some(video)] = mids else {
                     bail!("missing negotiated media");
                 };
+                let estimate = estimates.last().copied().unwrap_or(INITIAL);
+                source.rate = (resends.left(estimate, now) - 64).max(1);
                 source.send(&mut rtc, [audio, video], origin.at)?;
                 if let Some(next) = source.next() {
                     wake = origin.at + duration(next);
@@ -205,6 +210,9 @@ fn main() -> Result<()> {
                 Output::Transmit(tx) => {
                     ensure!(tx.proto == Protocol::Udp && tx.destination.ip() == args.peer_ip);
                     socket.send_to(&tx.contents, tx.destination)?;
+                    let params = rtc.codec_config().params();
+                    let resend = |pt| params.iter().any(|p| p.resend().is_some_and(|r| *r == pt));
+                    resends.add(Instant::now(), &tx.contents, resend);
                 }
                 Output::Event(Event::Connected) => {
                     connected = true;
@@ -243,7 +251,7 @@ fn main() -> Result<()> {
                 }
                 Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. })) => {
                     let kbps = (estimate.as_u64() / 1000).min(INITIAL as u64) as i32;
-                    source.as_mut().context("estimate on receiver")?.rate = (kbps - 64).max(1);
+                    ensure!(sending, "estimate on receiver");
                     estimates.push(kbps);
                 }
                 Output::Event(_) => {}
