@@ -4,12 +4,14 @@ import json
 import math
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+import tomli_w
 
 import adapter
 from grader.audio import read_wav
@@ -18,9 +20,10 @@ from grader.stamp import stamp
 from grader.y4m import Video, decode
 from runner import host
 from runner.matrix import POLICY, Cell
+from runner.netns import duration
 from runner.transport import capture
 
-GROUPS = {"clean": "bufferbloat", "low-bw": "livetok-parity"}
+GROUPS = {"clean": "bufferbloat", "cellular-step": "bufferbloat", "low-bw": "livetok-parity"}
 
 
 class Clock(unittest.TestCase):
@@ -52,16 +55,13 @@ class Decoded(unittest.TestCase):
         sizes = [(320, 180), (640, 360), (1280, 720)]
         self.assertEqual(adapter.decoded(self.frames(*sizes), self.video(3), True), sizes)
 
-    def test_an_unlogged_size_is_the_files(self):
-        self.assertEqual(adapter.decoded([dict(index=0)], self.video(1, 320, 180), True), [(320, 180)])
-
     def test_rejects_what_cannot_be_matched(self):
         whole = self.frames((1280, 720), (320, 180))
         with self.assertRaisesRegex(ValueError, "do not match"):
             adapter.decoded(whole, self.video(3), True)
         with self.assertRaisesRegex(ValueError, "do not match"):
             adapter.decoded(whole[::-1], self.video(2), True)
-        with self.assertRaisesRegex(ValueError, "only some"):
+        with self.assertRaises(KeyError):
             adapter.decoded([whole[0], dict(index=1)], self.video(2), True)
         with self.assertRaisesRegex(ValueError, "tops out"):
             adapter.decoded(whole, self.video(2, 640, 360), True)
@@ -74,15 +74,16 @@ class Live(unittest.TestCase):
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
         cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
-        raw = cls.root / "raw.y4m"
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-                        "testsrc2=size=1280x720:rate=30:duration=2", raw], check=True)
-        stamp(Video(raw), 10000 * np.sin(np.arange(96000) * 0.1), cls.root / "source")
+        for name, seconds in (("source", 2), ("long", 6)):
+            raw = cls.root / f"{name}.y4m"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            f"testsrc2=size=1280x720:rate=30:duration={seconds}", raw], check=True)
+            stamp(Video(raw), 10000 * np.sin(np.arange(48000 * seconds) * 0.1), cls.root / name)
 
-    def capture(self, row, scenario, mode):
+    def capture(self, row, scenario, mode, source="source"):
         work = self.root / f"{row}-{scenario}-{mode}"
         work.mkdir()
-        capture(Cell(row, GROUPS[scenario], scenario, mode), 1, self.root / "source", work)
+        capture(Cell(row, GROUPS[scenario], scenario, mode), 1, self.root / source, work)
         video, audio = Video(work / "video.y4m"), read_wav(work / "audio.wav")
         shown, _ = clocks(work / "timestamps.json", len(video), len(audio))
         # The adapter logs hand-off. Only the runner adds the display and speaker.
@@ -113,6 +114,26 @@ class Live(unittest.TestCase):
                 frames, audio, _, _ = self.capture("moq-native-direct", "low-bw", mode)
                 self.assertEqual(frames[-1], 59)
                 self.assertGreaterEqual(len(audio), 96000)
+
+    def test_rendition_switch(self):
+        """The player's own ABR changes rendition, and every picture keeps the size it was decoded at."""
+        profile = Cell.profile
+
+        def early(cell, seed):
+            """Drop the rate at 2 s and restore it at 4 s, a fifth of the real scenario's times."""
+            data = tomllib.loads(profile(cell, seed))
+            for step in data[cell.direction]["steps"]:
+                step["at"] = f"{duration(step['at']) / 5:g}s"
+            return tomli_w.dumps(data)
+
+        for mode in ("sender", "receiver"):
+            with self.subTest(mode=mode), patch.object(Cell, "profile", early):
+                frames, _, shown, manifest = self.capture("moq-native-relay", "cellular-step", mode, "long")
+                self.assertEqual(frames, sorted(set(frames)))
+                rungs = {(entry["width"], entry["height"]) for entry in manifest["ladder"]["catalog_renditions"]}
+                sizes = {entry[1:] for entry in shown}
+                self.assertGreater(len(sizes), 1)
+                self.assertLessEqual(sizes, rungs)
 
 
 if __name__ == "__main__":

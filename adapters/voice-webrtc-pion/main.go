@@ -180,7 +180,6 @@ func (c *config) agent(ctx context.Context) error {
 	}
 	defer p.Close()
 
-	var began time.Time
 	var handoffs []float64
 	replied := make(chan error, 1)
 	listening := make(chan error, 1)
@@ -227,9 +226,8 @@ func (c *config) agent(ctx context.Context) error {
 		return p.describe(answer)
 	})
 	handle("/reply", func([]byte) (any, error) {
-		began = time.Now()
 		go func() {
-			replied <- p.send(ctx, began, frames(reply, false), func(at time.Time) error {
+			replied <- p.send(ctx, time.Now(), frames(reply, false), func(at time.Time) error {
 				handoffs = append(handoffs, monotonicMS(at))
 				if len(handoffs) > 1 {
 					return nil
@@ -270,7 +268,7 @@ func (c *config) agent(ctx context.Context) error {
 			return nil, err
 		}
 		close(finished)
-		return monotonicMS(began), nil
+		return handoffs[0], nil
 	})
 	listener, err := net.Listen("unix", socket)
 	if err != nil {

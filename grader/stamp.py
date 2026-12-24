@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import RATE, read_wav, write_wav
-from .y4m import FPS, Video, barcode
+from .y4m import FPS, Stream, Video, barcode
 
 VIDEO = (
     "https://corpus.moq.dev/sintel-face.mkv",
@@ -149,13 +149,14 @@ def fetch(cache: Path, asset: tuple[str, str]) -> Path:
     return path
 
 
-def stamp(video: Video, speech: np.ndarray, output: Path):
+def stamp(video: Video | Stream, speech: np.ndarray, output: Path):
     """Assign IDs after frame-rate conversion and mix a unique pilot into speech."""
-    if (video.width, video.height, video.rate) != (1280, 720, "30:1") or not len(video):
+    if (video.width, video.height, video.rate) != (1280, 720, "30:1"):
         raise ValueError("expected a nonempty 720p30 fixture")
     if not len(speech):
         raise ValueError("missing speech")
     output.mkdir(parents=True, exist_ok=True)
+    frames = 0
     with (output / "video.y4m").open("wb") as out:
         out.write(b"YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n")
         for index, frame in enumerate(video):
@@ -163,7 +164,10 @@ def stamp(video: Video, speech: np.ndarray, output: Path):
             out.write(b"FRAME\n")
             out.write(strip)
             out.write(frame[len(strip) :])
-    count = len(video) * RATE // FPS
+            frames += 1
+    if not frames:
+        raise ValueError("expected a nonempty 720p30 fixture")
+    count = frames * RATE // FPS
     # A non-repeating 6 kchip/s pilot disambiguates loops and quiet passages.
     pilot = np.random.default_rng(1).choice([-400, 400], count // 8).repeat(8)
     write_wav(output / "audio.wav", np.resize(speech, count) * 0.98 + pilot)
@@ -187,27 +191,28 @@ def main():
             parser.error("duration must fit positive playback and 16-bit frame IDs")
         loop = ["-stream_loop", "-1"]
         length = ["-frames:v", str(args.duration * FPS)]
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
-        raw = Path(temp) / "source.y4m"
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                *loop,
-                "-i",
-                fetch(args.cache, VIDEO),
-                *length,
-                "-vf",
-                "fps=30",
-                "-pix_fmt",
-                "yuv420p",
-                raw,
-            ],
-            check=True,
-        )
-        stamp(Video(raw), read_wav(fetch(args.cache, SPEECH)), args.output)
+    command = [
+        "ffmpeg",
+        "-v",
+        "error",
+        *loop,
+        "-i",
+        fetch(args.cache, VIDEO),
+        *length,
+        "-vf",
+        "fps=30",
+        "-pix_fmt",
+        "yuv420p",
+        "-f",
+        "yuv4mpegpipe",
+        "-",
+    ]
+    speech = read_wav(fetch(args.cache, SPEECH))
+    # Raw 720p is 41 MB/s, so stamp it as it is decoded instead of storing it twice.
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as decoder:
+        stamp(Stream(decoder.stdout), speech, args.output)
+    if decoder.returncode:
+        raise subprocess.CalledProcessError(decoder.returncode, command)
 
 
 if __name__ == "__main__":

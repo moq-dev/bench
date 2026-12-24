@@ -22,7 +22,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-from evidence import FRAME, RATE, Hops, Peers, bound, echo_gain, playout  # noqa: E402
+from evidence import RATE, Hops, Peers, bound, echo_gain, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from grader.stamp import pilot  # noqa: E402
 from runner.voice.matrix import AEC_KEYS, scenario_policy  # noqa: E402
@@ -162,7 +162,7 @@ def agent(args, policy, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "moq_versions": sorted({session["version"] for session in observed["sessions"]}),
         # The playout clock hides how promptly a stalled turn's end arrived.
-        "end_receipt_lag_ms": observed["arrivals"][-1] - spoken - len(observed["arrivals"]) * 1000 * FRAME / RATE,
+        "end_receipt_lag_ms": receipt_lag(observed["arrivals"], observed["timestamps"]),
         "sessions": len(observed["sessions"]), "subscriptions": observed["subscriptions"], "gaps": observed["gaps"],
         "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
         "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
@@ -239,7 +239,7 @@ def caller(args, policy, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
-        "clock_error_ms": observed["clock_error_ms"],
+        "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
     return manifest, metadata | {"scenario": args.scenario, "scenario_kind": policy["kind"]}

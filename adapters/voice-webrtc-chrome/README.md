@@ -69,8 +69,9 @@ tap, not the decoded track.
   reads the offer.
 - **`trace`**: both directions' RTP, loss, NACK, FEC and jitter buffer counters
   every 100 ms.
-- **`audio_output_ms`**: `AudioContext.outputLatency`, added to every capture
-  timestamp because the track is tapped before the output device plays it. The
-  echo room taps the device itself, so its render needs none.
+- **`presentation`**: `audio_output_ms` is `AudioContext.outputLatency`, added to
+  the caller's timestamps because the track is tapped before the output device plays
+  it. The echo room taps the device itself, so `aec` reports `device: "room"` and adds
+  nothing. The agent has no speaker and logs [hand-off times](../../runner/README.md#voice-timing).
 - **Clocks**: each page maps itself to `CLOCK_MONOTONIC` over loopback and
   reports the round trip as `clock_rtt_ms`.

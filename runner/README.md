@@ -331,7 +331,7 @@ transitions. The backend enforces a directional 50% byte floor against encoded
 media. The orchestrator samples the dedicated media veth counters to
 `wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
 contains three deterministic seeds for every adapter/profile cell, Clean sanity
-passes, raw impairment and adapter reports, transcript and timeline JSONL, and
+passes, raw impairment, adapter and presentation reports, transcript and timeline JSONL, and
 playable conversation evidence. Any missing cell or changed evidence aborts the
 atomic publication.
 
@@ -404,3 +404,55 @@ whole TCP or QUIC batch. `gso_max_segs 1` stops TCP batches at the sender, and a
 one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs also use the
 `tc netem seed` option, so the runner fails before capture unless the Linux
 kernel and iproute2 are both version 6.7 or newer.
+
+### Opus mode
+
+Every Opus row runs the speech setting its own stack offers, which is libopus's `voip`
+application. The one exception is the MoQ JS reply, in `audio` mode:
+
+| Row | Caller to agent | Agent to caller |
+| --- | --- | --- |
+| `webrtc-chrome-*`, `webrtc-livekit-sfu` | `voip`, libwebrtc's fixed choice for mono | same |
+| `webrtc-pion-p2p`, `ws-opus` | `voip` | same |
+| `moq-native-*` | `voip`, from `Kind::Voice` | same |
+| `moq-js-*` | `voip`, from `kind: "voice"` | `audio`, because `@moq/browser`'s libav.js encoder [ignores `opus.application`](https://github.com/moq-dev/moq/issues/13582) |
+
+`voip` filters out speech below about 100 Hz and `audio` keeps it, so a capture shows which one ran.
+On this corpus at 32 kbps the mode alone is worth 0.04 ViSQOL MOS on a clean reply and
+0.05 across the `tts-blackout-*` losses, in favor of `audio`. It moves neither WER nor entity accuracy.
+The two MoQ speech settings also stop sending when a talker is silent. The grader's pilot fills this
+corpus's pauses, so the recorded MoQ calls still sent every packet.
+Read a gap that small between `moq-js-*` and another row's reply as the mode, not the transport.
+
+### Voice timing
+
+A reply counts from when the caller hears it, on the same 30 ms speaker as the
+[A/V rows](#presentation). A turn counts from when the agent's application takes the
+audio, with no device delay, because an agent feeds a recognizer and has no speaker.
+[`voice/presentation.py`](voice/presentation.py) applies this to every cell after the
+capture and before the grader. The last column of [the matrix](voice/matrix.py) says who
+adds the speaker's delay:
+
+| Value | `downlink_timestamps.json` from the caller | The runner |
+| --- | --- | --- |
+| `runner` | When the player hands each buffer to its output | Adds 30 ms |
+| `browser` | When Chromium says the buffer is heard, with `presentation: {"audio_output_ms": 30}` in the manifest | Changes nothing, and refuses a browser on any other device |
+
+- `timestamps.json` from the agent holds hand-off times on every row, Chromium agents
+  included. An agent manifest that reports a `presentation` voids the run. With no start buffer,
+  a packet later than every one before it leaves a small gap, and the 10 ms step across that
+  gap counts as lost. On-time delivery of `caller-turn-01` then scores about 99.4%, not 100%.
+- Read `audio_output_ms` from a running `AudioContext`'s `outputLatency`. Chromium rounds
+  it to 3 ms for a page with microphone permission and to 8 ms without, so grant it.
+- Both captures are required, and every block must fall inside the run on `CLOCK_MONOTONIC`.
+  A capture may start before `origin_ms`.
+- In `aec` a caller may play into a room device instead and report
+  `presentation: {"device": "room"}`. The microphone hears that device, so the runner moves
+  nothing and the echo keeps its timing. That device's delay is its own, so every `aec`
+  report has a null `ttfa_ms` and downlink `latency_ms`.
+- `first_audio`, `tts_handoff_ms` and `burst_origin_ms` mark the synthesizer's hand-off,
+  before any playout, so no device delay applies. `origin_ms` in
+  `downlink_timestamps.json` must be the first hand-off too.
+
+`presentation.json` records both planes, the caller's own hand-off times with the delay
+applied, or what the browser reported.

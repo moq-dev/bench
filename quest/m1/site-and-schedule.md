@@ -49,7 +49,6 @@ Steps:
 
 - [Add the bench.moq.dev run workflow](/quest/m1/site.md) - the workflow that measures, publishes and deploys
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
-- [Verify all 5 v1 WebRTC adapters end-to-end](/quest/m0/adapters-webrtc/README.md) - all 5 WebRTC rows validated through `runner/`
 
 ## Closes
 

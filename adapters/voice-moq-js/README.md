@@ -25,7 +25,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/smoke --adapter mo
 Media uses WebTransport only. The client disables the WebSocket fallback, and the
 driver voids the capture if Chromium opens a WebSocket or dials another host.
 
-- **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The agent
+- **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The source declares
+  `kind: "voice"`, as `Publish.Source.Microphone` does, so silence is not sent. The agent
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
 - **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
@@ -42,16 +43,18 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   `max_latency_ms` of speech for its first subscriber and drops what is older.
 - **Address change.** The client redials with its stock backoff. A dial that takes over
   500 ms is hedged with a second one, so `dials` may list a loser.
-- **Agent playout.** Uplink audio is dated on a 48 kHz device that buffers one 20 ms
-  period whenever it starts or runs dry, and never speeds up. `agent.end_receipt_lag_ms`
-  shows how late the last packet really arrived.
+- **Caller playout.** The reply is dated by `getOutputTimestamp()`, when the speaker plays it.
+  `presentation.audio_output_ms` is the delay that includes, from the player's own context.
+- **Agent hand-off.** Uplink audio is dated when the agent can hand it to its recognizer: on
+  arrival, or once everything before it has played at 48 kHz. `agent.end_receipt_lag_ms`
+  shows how much longer the last packet took than the promptest one.
 - **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.
   Nothing cancels it, so these rows score as the uncancelled baseline, which `aec_mode: "browser-baseline"` records.
 
 ## Known limits
 
-- Chromium 156's network service crashes when an address goes away while a page opens
+- Chromium 161's network service still crashes when an address goes away while a page opens
   WebTransport streams. It also happens without MoQ. The redial after the crash is
   part of the `nat-rebind` score.
 - After an address change, the relay passes the last words on at once but holds the

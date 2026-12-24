@@ -74,7 +74,7 @@ class Call:
         if name == "utterance":
             self.event("utterance_started", json.loads(data)["origin_ms"])
         if name == "reply":
-            self.event("first_audio", json.loads(data)["handoff_ms"])
+            self.event("first_audio", json.loads(data)["origin_ms"])
         if name == "turn" and self.room:
             self.room.armed.set()
             self.room.speaking.wait()
@@ -238,6 +238,7 @@ def main():
     (args.output_dir / names[1]).write_text(json.dumps(log))
     manifest = build(args.adapter, args.role, args.impairment_endpoint, interface, version, result)
     if room:
+        manifest["presentation"] = {"device": "room"}
         manifest["room"] = {"gain": room.gain, "loop_error": room.error, "render_tap_ms": len(samples) * 1000 / RATE}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))

@@ -43,7 +43,8 @@ pub fn read_wav(path: &Path) -> anyhow::Result<Vec<i16>> {
     Ok(reader.samples().collect::<Result<_, _>>()?)
 }
 
-/// Received audio, each sample placed at the time it became audible.
+/// Received audio, each sample placed at the time it was handed to its output. The runner adds the
+/// output device's delay.
 #[derive(Default)]
 pub struct Capture {
     samples: Vec<i16>,
@@ -52,7 +53,7 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// Append samples available at `at_ms`. They sound then, or once everything before them has,
+    /// Append samples available at `at_ms`. They play then, or once everything before them has,
     /// so only a real gap in delivery starts a new block.
     pub fn push(&mut self, at_ms: f64, samples: &[i16]) {
         if samples.is_empty() {
@@ -94,13 +95,11 @@ impl Capture {
     }
 }
 
-/// How both directions encode speech: moq's default Opus, mono, at the rate the Voice rows share.
-///
-/// `Kind::Voice` stays off. Its VoIP mode and silence suppression discard the grader's pilot, which
-/// was calibrated on neutral Opus.
+/// How both directions encode speech: moq's voice Opus, mono, at the rate the Voice rows share.
 pub fn speech() -> encode::Options {
     let mut options = encode::Options::default();
     options.config = encode::Config::new(RATE, Layout::Mono);
+    options.config.kind = Some(encode::Kind::Voice);
     options.config.bitrate = Some(moq_net::bandwidth::Rate::from_bps(32_000));
     options
 }

@@ -12,7 +12,7 @@ from .matrix import VOICE_SEEDS, VoiceCell, voice_matrix
 from .matrix import POLICY
 from runner.bundle import summarize
 
-REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "wire_bytes_series.jsonl", "host.jsonl",
+REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
             "report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4")
 
 

@@ -19,6 +19,13 @@
     # shares build scripts, proc-macros, and the crates built on them across repositories.
     nixpkgs.follows = "quest/nixpkgs";
     flake-utils.follows = "moq/flake-utils";
+    # Playwright 1.66.1 with Chromium 161, whose WebTransport.getStats() needs no flag, from
+    # https://github.com/NixOS/nixpkgs/pull/604659. Delete this input and its overlay once the
+    # pinned nixpkgs has playwright-driver 1.66.1 or newer.
+    nixpkgs-playwright = {
+      url = "github:NixOS/nixpkgs/b3b4dd148aaef7e5ce69bcd0e38550c4d5ce8f85";
+      flake = false;
+    };
 
     quest = {
       url = "github:kixel-ai/quest";
@@ -30,6 +37,7 @@
   outputs =
     {
       nixpkgs,
+      nixpkgs-playwright,
       flake-utils,
       moq,
       ...
@@ -37,7 +45,16 @@
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
       system:
       let
-        pkgs = import nixpkgs { inherit system; };
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [
+            (final: _: {
+              playwright-driver =
+                (final.callPackage "${nixpkgs-playwright}/pkgs/development/web/playwright/driver.nix" { })
+                .playwright-core;
+            })
+          ];
+        };
         PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers.override {
           withFirefox = false;
           withWebkit = false;

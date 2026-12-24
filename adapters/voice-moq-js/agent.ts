@@ -183,7 +183,7 @@ async function listen(subscribed: () => void) {
 	const budget = Duration.millis(config.max_latency_ms);
 	const delay: Container.Delay = { min: budget, max: budget };
 	const following = uplink.follow(Moq.Path.from("caller.hang"));
-	const packets: { at: number; payload: Uint8Array }[] = [];
+	const packets: { at: number; timestamp: number; payload: Uint8Array }[] = [];
 	const gaps: { after: number; ms: number }[] = [];
 	let last = Number.NEGATIVE_INFINITY;
 	let subscriptions = 0;
@@ -229,7 +229,7 @@ async function listen(subscribed: () => void) {
 				// A resubscription after a roam replays what the budget still covers.
 				if (timestamp <= last) continue;
 				last = timestamp;
-				packets.push({ at: monotonic(), payload: next.frame.payload.slice() });
+				packets.push({ at: monotonic(), timestamp, payload: next.frame.payload.slice() });
 			}
 			// A track that broke off instead of finishing throws from next().
 			finished = true;
@@ -282,6 +282,7 @@ writeFileSync(
 	config.result,
 	JSON.stringify({
 		arrivals: heard.packets.map(({ at }) => at),
+		timestamps: heard.packets.map(({ timestamp }) => timestamp),
 		uplink_bytes: heard.packets.reduce((sum, { payload }) => sum + payload.byteLength, 0),
 		gaps: heard.gaps,
 		subscriptions: heard.subscriptions,
