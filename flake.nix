@@ -60,10 +60,24 @@
           withWebkit = false;
           withChromiumHeadlessShell = false;
         }}";
+        # Upstream's own opt-in feature. Its default build has no software H.264 encoder for GPU-less hosts.
+        moq-cli = moq.packages.${system}.moq.override {
+          features = [
+            "default"
+            "jemalloc"
+            "kodecs-h264-encode"
+          ];
+        };
+        moq-native = pkgs.runCommand "moq-native" { } ''
+          mkdir -p $out/bin
+          ln -s ${moq-cli}/bin/moq ${moq.packages.${system}.moq-relay}/bin/moq-relay $out/bin/
+          printf %s ${moq.rev or "unpinned"} > $out/revision
+        '';
       in
       {
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
+          BENCH_MOQ_NATIVE = moq-native;
           # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
           BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
           BENCH_VOICE_MOQ_JS = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
@@ -118,8 +132,7 @@
             libopus
             pulseaudio
             ffmpeg-full.dev
-            moq.packages.${system}.moq
-            moq.packages.${system}.moq-relay
+            moq-native
           ];
         };
 
