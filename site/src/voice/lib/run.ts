@@ -16,7 +16,7 @@ export interface VoiceSeed {
 	codec: { name: string; sample_rate_hz: number; bits_per_second: number };
 	encoder: string;
 	decoder: string;
-	/** How long the stack waits for late speech, or null when it has no such setting. */
+	/** How long the stack may wait for late speech, or null when it has no such setting. */
 	budget_ms: number | null;
 	webrtc: Record<"red" | "inband_fec" | "dred" | "audio_nack", boolean> | null;
 	/** The echo canceller that ran, as its row names it. */
@@ -49,6 +49,8 @@ export interface VoiceScenario {
 
 export interface VoiceAdapter extends Adapter {
 	codec: string;
+	/** Whether the stack has a latency budget to set. One without is not in the tests that change it. */
+	budgeted: boolean;
 	/** What the stack does with the budget. */
 	budget: string;
 }
@@ -131,6 +133,10 @@ export function canceller(mode: string): string {
 /** Say a short time the way people do. */
 export const time = (ms: number) => (ms < 1000 ? `${ms} ms` : `${ms / 1000} s`);
 
+/** Say how long a test's dropout is and where in the sentence it falls, short enough for a phone. */
+export const dropout = ({ blackout_ms = 0, placement = "mid" }: VoiceScenario) =>
+	`${time(blackout_ms)}, ${{ early: "start", mid: "middle", end: "end" }[placement]}`;
+
 /** What sets tests of one kind apart. */
 const AXES: { label: string; of: (scenario: VoiceScenario) => string | undefined }[] = [
 	{ label: "Dropout", of: ({ blackout_ms: gone }) => (gone ? time(gone) : undefined) },
@@ -187,7 +193,7 @@ export function notes(run: VoiceRun, group: string, shown: string[], adapter?: s
 	);
 }
 
-/** The group a test belongs to. */
+/** The group a test belongs to. A dropout that the budget chart also shows belongs with the dropouts, which come first. */
 export function groupOf(run: VoiceRun, scenario: string): string {
 	const found = Object.entries(run.groups).find(([, group]) => group.scenarios.includes(scenario));
 	if (!found) throw new Error(`${scenario} is in no group`);

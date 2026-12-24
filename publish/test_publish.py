@@ -388,7 +388,15 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ADAPTERS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
-        self.assertEqual(sorted(name for group in voice.groups(described).values() for name in group["scenarios"]), sorted(described))
+        grouped = {name: group["scenarios"] for name, group in voice.groups(described).items()}
+        # The sweep borrows its default budget from the dropout tests. Nothing else is in two groups.
+        borrowed = ["blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"]
+        self.assertEqual(sorted(sum(grouped.values(), [])), sorted([*described, *borrowed]))
+        budgets = {}
+        for name in grouped["budget"]:
+            budgets.setdefault((described[name]["blackout_ms"], described[name]["placement"]), []).append(described[name]["budget_ms"])
+        self.assertEqual(budgets, {(500, "mid"): [150, 350, 750, 1500, 3000], (1500, "mid"): [150, 350, 750, 1500, 3000], (1500, "end"): [750, 1500]})
+        self.assertLessEqual(set(borrowed), set(grouped["budget"]))
         self.assertLessEqual(catalog["scenarios"].keys(), described.keys())
         labels = Counter(text["label"] for text in described.values())
         self.assertEqual(set(labels.values()), {1}, labels)

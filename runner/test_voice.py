@@ -129,13 +129,29 @@ class VoiceRunner(Isolated):
         self.assertIn("pareto-500-150", {cell.profile for cell in cells})
         for cell in cells:
             self.assertIn("seed = 3", cell.profile_text(3))
-        # Every placement runs at the default and one tuned budget.
+        # Every placement runs at the default budget, and the sweep changes only the budget.
         for length in (200, 500, 1500):
             for placement in ("early", "mid", "end"):
-                name = f"blackout-{length}-{placement}"
-                self.assertEqual([latency_budget(scenario_policy(item)) for item in (name, f"{name}-tuned")], [750, 1500])
-                default, tuned = [VoiceCell("ws-opus", item).profile_text(1) for item in (name, f"{name}-tuned")]
-                self.assertEqual(tuned, default.replace(name, f"{name}-tuned"))
+                self.assertEqual(latency_budget(scenario_policy(f"blackout-{length}-{placement}")), 750)
+        sweep = {f"pareto-{length}-{budget}": (f"blackout-{length}-mid", budget) for length in (500, 1500) for budget in (150, 350, 1500, 3000)}
+        sweep["pareto-1500-1500-end"] = ("blackout-1500-end", 1500)
+        self.assertEqual(sweep.keys(), {cell.profile for cell in cells if scenario_policy(cell.profile)["kind"] == "uplink-pareto"})
+        for name, (default, budget) in sweep.items():
+            self.assertEqual(scenario_policy(name), {**scenario_policy(default), "kind": "uplink-pareto", "max_latency_ms": budget})
+            self.assertEqual(VoiceCell("moq-js-direct", name).profile_text(1), VoiceCell("moq-js-direct", default).profile_text(1).replace(default, name))
+
+    def test_nothing_is_measured_twice(self):
+        # A stack that ignores the budget would repeat its default cell at every other one.
+        rows = {}
+        for cell in voice_matrix():
+            rows.setdefault(cell.adapter, set()).add(cell.profile)
+        swept = {name for name in matrix.voice_profiles() if scenario_policy(name)["kind"] == "uplink-pareto"}
+        for name, profiles in rows.items():
+            self.assertEqual(profiles & swept, set() if name in matrix.UNBUDGETED else swept, name)
+            self.assertLessEqual({"blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"}, profiles)
+        copy = {**matrix.POLICY["scenarios"], "pareto-500-350": {**scenario_policy("pareto-500-350"), "max_latency_ms": 750}}
+        with patch.dict(matrix.POLICY, scenarios=copy), self.assertRaisesRegex(ValueError, "repeats another: pareto-500-350"):
+            matrix.validate_profiles()
 
     def test_clean_and_publication(self):
         clean(good_report())
@@ -361,8 +377,10 @@ class VoiceRunner(Isolated):
         rows = {"webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "moq-js-direct", "moq-js-relay"}
         cells = set(voice_matrix())
         self.assertEqual({cell.adapter for cell in cells if cell.profile == "aec"}, rows)
-        # Every other pair of row and profile stays.
-        self.assertEqual(len(cells), len(matrix.VOICE_ADAPTERS) * (len(matrix.voice_profiles()) - 1) + len(rows))
+        # Every other pair of row and profile stays, but for the budgets that a row has none of.
+        others = [name for name in matrix.voice_profiles() if name != "aec"]
+        swept = sum(scenario_policy(name)["kind"] == "uplink-pareto" for name in others)
+        self.assertEqual(len(cells), len(matrix.VOICE_ADAPTERS) * len(others) - len(matrix.UNBUDGETED) * swept + len(rows))
         for name in matrix.VOICE_ADAPTERS.keys() - rows:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "no Voice cell"):
                 run.run_voice(self.root / name, adapter=name, profile="aec")

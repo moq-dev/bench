@@ -15,7 +15,7 @@ from runner.voice.bundle import clean, fingerprint, index
 from runner.voice.contract import VoiceAdapter, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    POLICY, TTS_SPEED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix, voice_profiles)
+    POLICY, TTS_SPEED, UNBUDGETED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix, voice_profiles)
 from . import run
 
 SUITE, LATEST, FOLDER, SEEDS = "voice", "voice-latest.json", f"runs/voice-epoch-{EPOCH}", list(VOICE_SEEDS)
@@ -144,7 +144,7 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
     return hashes, dict(
         metrics=values, heard=transcript["hypothesis"], errors=wrong, hop=manifest.hop,
         codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"]),
-        encoder=raw["encoder_backend"], decoder=raw["decoder_backend"], budget_ms=manifest.max_latency_ms,
+        encoder=raw["encoder_backend"], decoder=raw["decoder_backend"], budget_ms=None if cell.adapter in UNBUDGETED else manifest.max_latency_ms,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
         caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
@@ -176,10 +176,10 @@ def scenario(name: str) -> dict:
     kind, budget = policy["kind"], latency_budget(policy)
     profile = tomllib.loads(VoiceCell(next(iter(VOICE_ADAPTERS)), name).profile_text(SEEDS[0]))
     if kind in ("uplink-blackout", "uplink-pareto"):
-        gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy.get("placement", "mid")]
-        text = dict(label=f"{gone} dropout {place}" if kind == "uplink-blackout" else f"{gone} dropout",
+        gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy["placement"]]
+        text = dict(label=f"{gone} dropout {place}",
                     about=f"Everything the caller sends is lost for {gone}, {place} of the sentence.")
-        if kind == "uplink-pareto" or name.endswith("-tuned"):
+        if kind == "uplink-pareto":
             text["label"] += f", {seconds(budget)} budget"
     elif kind == "downlink-blackout":
         gone = seconds(policy["blackout_ms"])
@@ -197,8 +197,14 @@ def groups(scenarios: dict) -> dict:
     """Sort the scenarios into the catalog's groups, leaving out a group this epoch has no scenario for."""
     order = lambda name: [scenarios[name].get(key) or 0 for key in ("blackout_ms", "rtt_ms", "start_ms", "budget_ms")]
     found = {name: [] for name in CATALOG["groups"]}
+    drop = lambda each: (each.get("blackout_ms"), each.get("start_ms"))
+    swept = {drop(each) for each in scenarios.values() if each["kind"] == "uplink-pareto"}
     for name in sorted(scenarios, key=order):
-        found[KINDS[scenarios[name]["kind"]]].append(name)
+        each = scenarios[name]
+        found[KINDS[each["kind"]]].append(name)
+        # A dropout test is also the default budget's point in the sweep of that dropout.
+        if each["kind"] == "uplink-blackout" and drop(each) in swept:
+            found[KINDS["uplink-pareto"]].append(name)
     return {name: dict(label=group["label"], about=group["about"], scenarios=found[name])
             for name, group in CATALOG["groups"].items() if found[name]}
 
@@ -227,7 +233,7 @@ def describe(captures: dict[VoiceCell, dict[int, dict]], gaps: dict[VoiceCell, d
         run.header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds, host=host,
         caller=dict(caller or {}, seconds=lengths["caller"]), reply=dict(seconds=lengths["reply"], speed=TTS_SPEED),
         metrics=metrics, groups=present, scenarios=scenarios,
-        adapters={name: dict(CATALOG["adapters"][name], transport=transport, codec=codec, topology=topology, versions=versions.get(name))
+        adapters={name: dict(CATALOG["adapters"][name], budgeted=name not in UNBUDGETED, transport=transport, codec=codec, topology=topology, versions=versions.get(name))
                   for name, (transport, codec, topology, _) in VOICE_ADAPTERS.items()},
         notes=[note for note in CATALOG["notes"]
                if set(note.get("groups", present)) & present.keys() and set(note.get("metrics", metrics)) & metrics.keys()],

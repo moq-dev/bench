@@ -56,9 +56,9 @@ test("the build stops on an unknown schema version", async () => {
 	const { code, text } = await build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: 6 } }) });
 	expect(code).not.toBe(0);
 	expect(text).toContain("unknown epoch 1, schema version 6");
-	const voice = await build({ BENCH_DATA: folder({ voice: { ...rawVoice(), schema_version: 11 } }) });
+	const voice = await build({ BENCH_DATA: folder({ voice: { ...rawVoice(), schema_version: 12 } }) });
 	expect(voice.code).not.toBe(0);
-	expect(voice.text).toContain("unknown epoch 1, schema version 11");
+	expect(voice.text).toContain("unknown epoch 1, schema version 12");
 }, 30_000);
 
 test("a public build stops on data that was not published", async () => {

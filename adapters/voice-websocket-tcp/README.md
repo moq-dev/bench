@@ -25,7 +25,8 @@ or frame dropping of its own. The agent rejects an upgrade with another codec or
 travels through `--control-dir`. Turns are framed by small JSON text messages.
 
 - **Latency budget.** TCP delivers every byte in order, so nothing can be skipped
-  to meet `max_latency_ms`. Late audio plays late, and the Pareto sweep is flat.
+  to meet `max_latency_ms`. Late audio plays late. The budget
+  sweep would only repeat itself here, so the matrix leaves these rows out of it.
 - **Uplink.** Frames leave as the microphone completes them. A call is already
   connected when speech starts, except in `cold-connect-*`, where the caller
   is already talking and frames queue until the upgrade completes.

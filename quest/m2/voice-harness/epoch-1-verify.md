@@ -18,10 +18,12 @@ none failed. Their descriptions have the tables.
   runs them, and `cellular-deep` on all but `moq-js-relay` and `webrtc-pion-p2p`. Its MoQ
   rows predate the current pin.
 - [moq-dev/bench#106](https://github.com/moq-dev/bench/pull/106) covers `cellular-step`,
-  `blackout-*` with their `-tuned` twins, and `pareto-*`, on the current pin
+  `blackout-*` and `pareto-*`, on the current pin
   ([moq-dev/moq#13555](https://github.com/moq-dev/moq/pull/13555) included). It has them
   whole for `moq-native-direct`, `moq-js-direct`, `webrtc-chrome-default` and
-  `webrtc-livekit-sfu`, all but `pareto-500-*` for `webrtc-pion-p2p`, and four for `ws-opus`.
+  `webrtc-livekit-sfu`, all but `pareto-500-*` for `webrtc-pion-p2p`, and two for `ws-opus`.
+  Nobody has `pareto-1500-1500-end` under that name. Of its 144 cells, 72 are still in the
+  matrix since it was trimmed to 249.
 
 What remains:
 
@@ -38,9 +40,9 @@ What remains:
   [moq-dev/moq#13636](https://github.com/moq-dev/moq/issues/13636): the JS caller plays
   each reply a round trip late.
 
-A capture takes about 19 s, so one seed is two hours on a quiet host. On a shared one,
-contention can void more than half the captures
-([moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94)).
+A capture takes about 18 s and its grading 5 s more before the next one starts, so one seed is an
+hour and a half on a quiet host. On a shared one, contention can void more than half the
+captures ([moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94)).
 
 ## Hosts
 
