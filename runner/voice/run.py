@@ -15,7 +15,7 @@ from ..host import exclusive, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import AEC, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
+from .matrix import AEC, AEC_KEYS, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
 
 
 def executable(name):
@@ -34,8 +34,9 @@ def capture(row, latency, source, work):
     program = executable(row.name)
     if not program.is_file() or not os.access(program, os.X_OK):
         raise FileNotFoundError(program)
-    # A private PID namespace reaps the entire endpoint tree on setup failure.
-    command = ["unshare", "-Urmn", "--pid", "--fork", "--kill-child", sys.executable,
+    # A private PID namespace reaps the entire endpoint tree on setup failure. Its own /proc keeps
+    # Chromium's crash handler from hanging 5 s on PIDs it cannot find.
+    command = ["unshare", "-Urmn", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable,
                "-m", "runner.voice.network", program, row.name, str(latency), source, work]
     host_log = work / "host.jsonl"
     before = {f: f.stat().st_ctime_ns for f in source.rglob("*")}
@@ -130,7 +131,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     if metadata.get(key) != expected_asset:
                         raise ValueError(f"Voice metadata {key} does not match the epoch policy")
                 if policy["kind"] == "aec":
-                    expected_aec = {key: AEC[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
+                    expected_aec = {key: AEC[key] for key in AEC_KEYS}
                     if any(metadata.get(key) != value for key, value in expected_aec.items()):
                         raise ValueError("AEC metadata does not match the epoch policy")
                     metadata.update(expected_aec)

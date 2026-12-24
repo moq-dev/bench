@@ -10,7 +10,7 @@ import numpy as np
 from grader.audio import read_wav
 from grader.stamp import pilot
 from grader.voice.rir import convolve_rir, synthesize_echo
-from runner.voice.matrix import scenario_policy
+from runner.voice.matrix import AEC_KEYS, scenario_policy
 
 
 def impulse(uplink, downlink, rir, delay_ms, enr_db):
@@ -51,7 +51,7 @@ def configure():
     if args.role == "caller":
         config["metadata"].update(scenario=args.scenario, scenario_kind=kind)
         if kind == "aec":
-            aec = {key: profile[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
+            aec = {key: profile[key] for key in AEC_KEYS}
             config["metadata"].update(aec)
             clips = (read_wav(args.input_dir / assets[key]["path"])
                      for key in (args.uplink_asset, args.downlink_asset, aec["rir_asset_id"]))

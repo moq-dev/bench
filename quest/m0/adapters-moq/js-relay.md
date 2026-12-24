@@ -19,6 +19,10 @@ catalog ladder observations).
 - Emit `adapter.json` from live session/catalog/feedback stats (actual `webtransport` session and `10.231.0.2` hop, negotiated H.264 + Opus renditions, runtime `ladder` catalog and active renditions, `moq` git SHA, and layer diagnostic metrics for attribution).
 - Verify uniform steady-state Clean baseline gate, startup metrics, and sender/receiver impaired runs pass two-netns `tc netem` anti-bypass checks (`impairment.report.json`).
 
+## Waiting
+
+- Chrome: stable Chrome 159 ships `WebTransport.getStats()` send-rate estimates in `nixpkgs` `playwright-driver` (same upstream browser dependency as `moq-dev/moq`'s parked `browser-send-estimate.md`, so `@moq/publish` adapts on sender-impaired uplinks without experimental Chromium flags). Check: stock Chromium in `nix develop` reports non-empty send-rate `estimates` in `adapter.json` without `--enable-features=WebTransportStats`.
+
 ## Related
 
 - [moq-dev/bench#4](https://github.com/moq-dev/bench/issues/4) - parent MoQ adapters issue

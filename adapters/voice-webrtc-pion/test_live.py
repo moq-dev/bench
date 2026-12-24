@@ -4,13 +4,14 @@ import subprocess
 import unittest
 
 from adapters.voice_live import Live
+from runner.voice.matrix import POLICY
 
 
 class Pion(Live):
     def test_clean_and_rebind(self):
         cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind")
         for way in ("uplink", "downlink"):
-            self.assertGreaterEqual(self.coverage(cells["clean"], way), 98)
+            self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["sdp_features"], {"red": False, "inband_fec": False, "dred": False, "audio_nack": False})
         self.assertEqual(manifest["ice_restarts"], 0)

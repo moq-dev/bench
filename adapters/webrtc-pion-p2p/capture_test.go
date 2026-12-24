@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -10,9 +11,9 @@ import (
 )
 
 func TestOpusPlayout(t *testing.T) {
-	r := run{origin: time.Unix(0, 0)}
+	r := run{clock: clock{at: time.Unix(0, 0)}}
 	defer r.c.close()
-	if err := r.c.open(2500); err != nil {
+	if err := errors.Join(r.c.openEncoders(2500), r.c.openDecoders()); err != nil {
 		t.Fatal(err)
 	}
 	out, err := os.CreateTemp(t.TempDir(), "audio.wav")
@@ -20,8 +21,8 @@ func TestOpusPlayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	r.audio.output, r.audio.count = out, 8
-	if _, err = out.Write(wavHeader(r.audio.count * samples * 2)); err != nil {
+	r.audio.output = out
+	if _, err = out.Write(wavHeader(0)); err != nil {
 		t.Fatal(err)
 	}
 	data, err := r.c.encodeAudio(make([]byte, samples*2), 0)
@@ -35,17 +36,17 @@ func TestOpusPlayout(t *testing.T) {
 	// releases slots 4, 5 and 7 together. All three must be audible, in order.
 	for _, p := range []struct{ slot, ms int }{{1, 20}, {3, 60}, {3, 61}, {2, 62}, {4, 580}, {5, 581}, {7, 582}} {
 		packet := &rtp.Packet{Header: rtp.Header{Timestamp: first + uint32(p.slot*samples)}, Payload: data}
-		if err := sink.play(&r, packet, func() time.Time { return r.origin.Add(time.Duration(p.ms) * time.Millisecond) }); err != nil {
+		if err := sink.play(&r, packet, func() time.Time { return r.clock.at.Add(time.Duration(p.ms) * time.Millisecond) }); err != nil {
 			t.Fatal(err)
 		}
-		if r.ms(sink.videoAt(1800)) != 20 {
+		if r.clock.ms(sink.videoAt(1800)) != 20 {
 			t.Fatal("initial loss shifted video")
 		}
 	}
 	// Source 120 ms was lost while 80 and 100 ms were still queued. The
 	// 100 ms picture belongs at 600 ms even after the 140 ms packet arrives.
-	if r.ms(sink.videoAt(9000)) != 600 || r.ms(sink.videoAt(12600)) != 620 {
-		t.Fatalf("later loss moved queued audio: %v, %v", r.ms(sink.videoAt(9000)), r.ms(sink.videoAt(12600)))
+	if r.clock.ms(sink.videoAt(9000)) != 600 || r.clock.ms(sink.videoAt(12600)) != 620 {
+		t.Fatalf("later loss moved queued audio: %v, %v", r.clock.ms(sink.videoAt(9000)), r.clock.ms(sink.videoAt(12600)))
 	}
 	if err := sink.finish(out); err != nil {
 		t.Fatal(err)
@@ -55,7 +56,7 @@ func TestOpusPlayout(t *testing.T) {
 		t.Fatalf("incorrect capture length: %d %v", len(wav), err)
 	}
 	b := r.times.Audio
-	if len(b) != 3 || b[0] != (block{0, 20}) || b[1] != (block{samples, 60}) || b[2] != (block{2 * samples, 580}) || r.ms(sink.end) != 640 {
+	if len(b) != 3 || b[0] != (block{0, 20}) || b[1] != (block{samples, 60}) || b[2] != (block{2 * samples, 580}) || r.clock.ms(sink.end) != 640 {
 		t.Fatalf("unexpected playout %v, end %v", b, sink.end)
 	}
 }

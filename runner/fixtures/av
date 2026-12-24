@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Unscored A/V roles over UDP. Only the test suite selects this executable."""
+
+import argparse
+import json
+import os
+import socket
+import time
+from pathlib import Path
+
+PACKET = bytes(1000)
+
+
+def publish(path, value):
+    """Rename into place so the other role never reads a partial file."""
+    partial = path.with_suffix(".tmp")
+    partial.write_text(json.dumps(value))
+    partial.rename(path)
+
+
+def wait(path):
+    """Block until the other role publishes the file."""
+    while not path.exists():
+        time.sleep(0.002)
+    return json.loads(path.read_text())
+
+
+def loopback_is_private(role, control):
+    """Fail if a listener on the other role's loopback is reachable."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        publish(control / f"{role}.loopback", server.getsockname()[1])
+        port = wait(control / f"{({'impaired', 'peer'} - {role}).pop()}.loopback")
+        if port != server.getsockname()[1]:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1)
+            except ConnectionRefusedError:
+                pass
+            else:
+                raise ValueError("loopback crossed the namespaces")
+        publish(control / f"{role}.checked", True)
+        wait(control / f"{({'impaired', 'peer'} - {role}).pop()}.checked")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for flag in ("role", "mode", "local-ip", "peer-ip"):
+        parser.add_argument(f"--{flag}", required=True)
+    for flag in ("control-dir", "manifest-out"):
+        parser.add_argument(f"--{flag}", type=Path, required=True)
+    for flag in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
+        parser.add_argument(f"--{flag}", type=Path)
+    args = parser.parse_args()
+    # Each test bends one honest observation.
+    bend = json.loads(os.environ.get("AV_FIXTURE", "{}"))
+    control = args.control_dir
+    sending = (args.role == "impaired") == (args.mode == "sender")
+    if sending != bool(args.input_video and args.input_audio) or sending == bool(args.output_video and args.output_audio):
+        raise ValueError("wrong media paths")
+    names = {name for _, name in socket.if_nameindex()}
+    if len(names) != 2 or "lo" not in names:
+        raise ValueError(f"extra interfaces: {names}")
+    loopback_is_private(args.role, control)
+
+    sock = socket.socket(type=socket.SOCK_DGRAM)
+    sock.bind((args.local_ip, 0))
+    sock.settimeout(5)
+    publish(control / args.role, sock.getsockname())
+    sock.connect(tuple(wait(control / ("peer" if args.role == "impaired" else "impaired"))))
+    local, remote = ("%s:%d" % pair for pair in (sock.getsockname(), sock.getpeername()))
+    manifest = {"adapter": "webrtc-chrome-p2p", "mode": args.mode, "transport": "webrtc-udp", "topology": "p2p",
+                "versions": {"chromium": "145.0.0.1"},
+                "ice_pair": {"local": local, "remote": bend.get("remote", remote)}}
+    direction = "up" if args.mode == "sender" else "down"
+    if sending:
+        origin = time.monotonic_ns() / 1e6
+        publish(control / "origin.json", {"origin_ms": bend.get("origin_ms", origin)})
+        sent = 0
+        while time.monotonic_ns() / 1e6 < origin + 1000 * bend.get("seconds", 0.2):
+            sent += sock.send(PACKET)
+            sock.recv(100)
+            time.sleep(0.01)
+        sock.send(b"end")
+        manifest.update(encoder="fixture", encoded_bytes={direction: int(sent * bend.get("inflate", 1))})
+    else:
+        while (data := sock.recv(2000)) != b"end":
+            sock.send(data[:10])
+        time.sleep(bend.get("linger", 0))
+        for path in (args.output_video, args.output_audio):
+            path.write_bytes(b"")
+        origin = wait(control / "origin.json")["origin_ms"]
+        args.timestamps_out.write_text(json.dumps({"origin_ms": origin + bend.get("skew", 0)}))
+        manifest.update(decoder="fixture", video_codec="h264", audio_codec="opus")
+    args.manifest_out.write_text(json.dumps(manifest))
+
+
+if __name__ == "__main__":
+    main()

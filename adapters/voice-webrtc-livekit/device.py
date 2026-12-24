@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from grader.audio import read_wav, write_wav
+from grader.voice.rir import VAD_RMS
 
 STEP = 480
 PERIOD_NS = 10_000_000
@@ -87,6 +88,7 @@ def run(config, near, room, speaker, microphone, daemon):
     echo = np.zeros(STEP)
     queued = b""
     playing = False
+    armed = False
     spoken = None
     while daemon.poll() is None:
         now = start + len(rendered) * PERIOD_NS
@@ -114,17 +116,23 @@ def run(config, near, room, speaker, microphone, daemon):
             if spoken is not None:
                 raise RuntimeError("the speaker ran dry")
             playing = False
+        if armed and spoken is None and np.sqrt(np.mean(block.astype(float) ** 2)) >= VAD_RMS:
+            # The caller talks over the reply after the epoch's locked lead.
+            spoken = len(rendered) + config["metadata"]["far_lead_ms"] * 1_000_000 // PERIOD_NS
+            reply(origin=(start + spoken * PERIOD_NS) / 1e6)
         rendered.append(block)
         echo = room.render(block)
         if not select.select([sys.stdin], [], [], 0)[0]:
             continue
         command = sys.stdin.readline().strip()
-        if command == "speak":
-            spoken = len(rendered)
-            reply(origin=(start + spoken * PERIOD_NS) / 1e6)
+        if command == "interrupt":
+            armed = True
         elif command == "stop":
             write_wav(Path(config["output_dir"]) / "downlink.wav", np.concatenate(rendered))
+            # The room keeps feeding the microphone until the caller hangs up, which may starve the speaker.
+            armed, spoken = False, None
             reply(audio=[{"sample": 0, "capture_ms": start / 1e6}])
+        elif not command:
             return
         else:
             raise ValueError(f"unknown command {command!r}")

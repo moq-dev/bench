@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
-import { appendFileSync, createReadStream, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -204,10 +204,12 @@ async function agent() {
 	const page = await openPage(config.downlink, config.output_dir + '/audio.wav');
 	const url = `ws://${HOST}:${server.port}`;
 	const joined = page.call('join', { url, token: token(server.key, 'agent'), packets });
-	// The turn is full duplex: answer as soon as the caller is audible.
+	const listening = Promise.withResolvers();
+	// The turn is full duplex: answer as soon as the caller is audible. In aec
+	// the reply comes first, so that the caller can interrupt it.
 	const replied = (async () => {
 		await joined;
-		await page.call('audible');
+		await (config.scenario_kind === 'aec' ? listening.promise : page.call('audible'));
 		const { origin, sent } = await page.call('speak');
 		emit('first_audio', page.toHost(sent));
 		await page.call('spoken');
@@ -217,16 +219,19 @@ async function agent() {
 	const routes = {
 		'/token': () => token(server.key, 'caller'),
 		'/heard': () => page.call('heard'),
-		'/finish': async (origin) => {
+		'/reply': () => listening.resolve(),
+		'/drain': async () => {
 			const began = await replied;
 			await sleep(QUEUE_TAIL_MS + config.max_latency_ms);
+			return began;
+		},
+		'/finish': async (origin) => {
 			const audio = (await page.call('record', page.toPage(origin))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
 			await report(page, 'timestamps', { origin_ms: origin, audio }, {
 				local: `${config.bind_ip}:${server.udp}`,
 				peer_history: peerHistory(server.logs),
 				versions: { livekit: server.version, chromium: page.version },
 			});
-			return began;
 		},
 	};
 	const control = http.createServer(async (request, response) => {
@@ -291,7 +296,9 @@ async function caller() {
 	await Promise.all([page.call('heard'), post('/heard')]);
 	let origin;
 	if (device) {
-		({ origin } = await device.command('speak'));
+		const interrupted = device.command('interrupt');
+		await post('/reply');
+		({ origin } = await interrupted);
 		await sleep(Math.max(0, origin - monotonic()));
 	} else {
 		origin = page.toHost((await page.call('speak')).origin);
@@ -301,14 +308,17 @@ async function caller() {
 	await sleep(Math.max(0, origin + Math.max(turn, config.min_duration_ms) - monotonic()));
 	// A rotated address must carry live media before the call ends.
 	while (!interfaceOf(await page.call('route'))) await sleep(50);
-	const began = await Promise.race([page.failed, post('/finish', origin)]);
+	const began = await Promise.race([page.failed, post('/drain')]);
 	let audio;
 	if (device) {
 		({ audio } = await device.command('stop'));
 		config.metadata.render_tap = true;
+		// The agent must hear the room's last reflection of the recorded speaker.
+		await sleep(statSync(config.impulse).size / 192 + config.max_latency_ms);
 	} else {
 		audio = (await page.call('record', page.toPage(began))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
 	}
+	await Promise.race([page.failed, post('/finish', origin)]);
 	await report(page, 'downlink_timestamps', { origin_ms: began, audio }, { connect_ms, versions: { chromium: page.version } });
 	await page.close();
 	signal.close();

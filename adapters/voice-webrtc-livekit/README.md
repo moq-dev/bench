@@ -20,6 +20,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   scenario's budget. The manifest reads it back from every connection.
 - **Turn:** full duplex. The caller speaks once each side has received the other's
   silent microphone. The agent replies as soon as it hears speech.
+  In `aec` the agent speaks first and the caller interrupts `far_lead_ms` after the
+  speaker plays the reply.
 - **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the
   caller's address history.
 

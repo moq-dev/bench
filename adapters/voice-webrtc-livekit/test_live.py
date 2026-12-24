@@ -1,16 +1,22 @@
 """Run two Chromium pages and the SFU across two real network namespaces."""
 
+import json
 import unittest
 
+import numpy as np
+
 from adapters.voice_live import Live
+from grader.audio import read_wav
+from grader.voice.rir import VAD_RMS, window_power
+from grader.voice.score import _clock
+from runner.voice.matrix import AEC, AEC_KEYS, POLICY
 
 
 class LiveKit(Live):
     def test_clean_rebind_and_aec(self):
         cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "aec")
         for way in ("uplink", "downlink"):
-            # NetEq may stretch a few steps while it settles.
-            self.assertGreaterEqual(self.coverage(cells["clean"], way), 95)
+            self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
@@ -19,7 +25,21 @@ class LiveKit(Live):
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
         self.assertEqual(self.manifest(cells["aec"])["aec_mode"], "browser-default")
         # A torn speaker tap would feed the canceller an echo it never played.
-        self.assertGreaterEqual(self.coverage(cells["aec"], "downlink"), 95)
+        self.assertGreaterEqual(self.coverage(cells["aec"], "downlink"), POLICY["min_speech_coverage_pct"])
+        self.assert_interrupted(cells["aec"])
+
+    def assert_interrupted(self, folder):
+        """The caller talks over the reply on time, and the microphone outlasts the echo."""
+        metadata = json.loads((folder / "metadata.json").read_text())
+        self.assertEqual({key: metadata[key] for key in AEC_KEYS}, {key: AEC[key] for key in AEC_KEYS})
+        speaker = read_wav(folder / "downlink.wav")
+        played, reply_ms = _clock(folder / "downlink_timestamps.json", len(speaker))
+        heard, origin_ms = _clock(folder / "timestamps.json", len(read_wav(folder / "audio.wav")))
+        onset = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[0] * 480
+        self.assertAlmostEqual(origin_ms - reply_ms - played[onset], AEC["far_lead_ms"], delta=1)
+        room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / "rir.wav")) / 48
+        self.assertLess(heard[0], 10)
+        self.assertGreater(origin_ms + heard[-1], reply_ms + played[-1] + room_ms)
 
 
 if __name__ == "__main__":

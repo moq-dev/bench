@@ -11,7 +11,7 @@ from statistics import median, quantiles
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from .matrix import POLICY, SEEDS, Cell, matrix
 
-TRANSPORT = ("profile.toml", "adapter.json", "shaper.report.json", "host.jsonl")
+TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "host.jsonl")
 
 METRICS = {
     "startup": STARTUP,

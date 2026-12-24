@@ -12,9 +12,9 @@ from unittest.mock import patch
 
 import numpy as np
 
-from grader import audio
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import pilot
+from grader.voice.score import _active_steps, _activity, _alignment, _clock, _speech_coverage
 from runner.test_voice import Isolated, good_report
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell
@@ -70,24 +70,18 @@ class Live(Isolated):
         return json.loads((folder / "adapter.json").read_text())
 
     def coverage(self, folder, capture):
-        """Return the percentage of 10 ms source steps found in a capture."""
+        """Return the speech coverage the Clean gate scores."""
         name, asset, clock = {
             "uplink": ("audio.wav", POLICY["uplink_asset_id"], "timestamps.json"),
             "downlink": ("downlink.wav", POLICY["downlink_asset_id"], "downlink_timestamps.json"),
         }[capture]
         reference, captured = read_wav(folder / "source" / f"{asset}.wav"), read_wav(folder / name)
-        times = json.loads((folder / clock).read_text())
-        starts = np.array([block["sample"] for block in times["audio"]])
-        at = np.array([block["capture_ms"] for block in times["audio"]]) - times["origin_ms"]
-        index = np.searchsorted(starts, np.arange(len(captured)), "right") - 1
-        played = at[index] + (np.arange(len(captured)) - starts[index]) / 48
-        self.assertTrue((np.diff(played) > 0).all())
-        matches = audio.locate(reference, captured, played)
-        latency = [played[position] - sample / 48 for sample, position in matches.items()]
+        _, latency = _alignment(reference, captured, _clock(folder / clock, len(captured))[0], {})
+        matched = [value for value in latency if value is not None]
         # Shared clocks put every match after its source and within the drain.
-        self.assertGreater(min(latency), 0)
-        self.assertLess(max(latency), 2000)
-        return 100 * len(matches) / (len(reference) // audio.STEP)
+        self.assertGreater(min(matched), 0)
+        self.assertLess(max(matched), 2000)
+        return _speech_coverage(_active_steps(_activity(reference)), latency)
 
     def assert_rebound(self, folder):
         report = json.loads((folder / "impairment.report.json").read_text())

@@ -1,9 +1,10 @@
 # A/V runner
 
-Run from the repository root on a dedicated benchmark host. The full command
-requires all nine executables listed in [the registry](matrix.py). They ship
-in the adapter quests. The host must support distinct loopback binds on
-127.0.0.1 and 127.0.0.2. Linux has these by default.
+Run from the repository root on a dedicated Linux benchmark host. The full
+command requires all nine executables listed in [the registry](matrix.py).
+They ship in the adapter quests. The host must allow unprivileged user
+namespaces. The runner checks that its kernel and iproute2 are both 6.7 or
+newer, the first with a seeded `tc netem`.
 
 ```sh
 quest gate nix develop --command python3 -m runner runs/1/new-run
@@ -17,39 +18,44 @@ invocation. Start over with a fresh matrix.
 
 ## Adapter contract
 
-Install an executable at `adapters/<row>/run`. The runner invokes it once
-per seed with the following arguments. All file paths are absolute.
+Install an executable at `adapters/<row>/run`. The runner starts it twice per
+seed, once per role, in two network namespaces joined by a single `veth`. Each
+namespace has its own loopback and no other route, so every packet between the
+roles crosses the impaired link. All file paths are absolute.
 
 | Argument | Contract |
 | --- | --- |
-| `--mode sender\|receiver` | Which peer connects to the shaper |
-| `--input-video`, `--input-audio` | Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
-| `--output-video`, `--output-audio`, `--timestamps-out` | Presentations, including gaps and repeats, per the [grader contract](../grader/README.md) |
-| `--shaper-addr -` | Read the only remote IP:port for the shaped peer from stdin after announcing the target |
-| `--manifest-out` | Write the JSON observations below |
+| `--role impaired\|peer` | The end of the link this process holds. `impaired` is the client. `peer` hosts the other peer, or the SFU or relay plus its unimpaired peer |
+| `--mode sender\|receiver` | Whether the impaired role sends or receives media |
+| `--local-ip`, `--peer-ip` | `10.231.0.1` and `10.231.0.2` for `impaired`, swapped for `peer` |
+| `--control-dir` | Empty directory shared by both roles for signaling files, Unix sockets and `origin.json` |
+| `--input-video`, `--input-audio` | Sending role only. Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
+| `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md) |
+| `--manifest-out` | Write this role's JSON observations below |
 
-1. Bind the target (other peer, SFU or relay) to an ephemeral UDP port
-   on 127.0.0.1. Within the upstream audio-quality driver's 20-second
-   startup allowance, write its actual `127.0.0.1:port` followed by LF to
-   stdout and flush. The runner closes this pipe after that line. Direct
-   all logs and child output to stderr.
-2. Read one line from stdin. The runner starts the shaper only after
-   target readiness and returns the shaper's bound `127.0.0.2:port`.
-3. Connect from an ephemeral port on 127.0.0.1. For ICE, advertise only
-   the shaper to the initiating peer and withhold the initiator's direct
-   candidates from the target so it learns a peer-reflexive address.
+1. Signal through `--control-dir`, never across the link unless the protocol
+   itself requires it. Publish files with an atomic rename. Bind an SFU or
+   relay on `10.231.0.2` and connect its unimpaired peer over `127.0.0.1`.
+2. The impaired role connects in both modes. Stock ICE gathers and selects
+   the two `veth` addresses. Never rewrite candidates.
+3. As frame 0 starts playing, the sending role writes
+   `{"origin_ms": <CLOCK_MONOTONIC in ms>}` to `origin.json`. This must
+   happen within 40 seconds of launch. The receiving role copies that number
+   into `timestamps.json` and logs every capture time on the same clock.
+   Browsers must convert their `performance` clock first.
+4. Drain the capture and exit zero within 20 seconds of the other role.
 
-Disable fallback paths and reject renegotiations that leave this contract.
-For a relay the other leg connects directly. For receiver mode, the receiver
-initiates the connection and media flows back through the shaper. Start
-promptly since steps run from shaper bind. Exit zero only after closing
-the capture and all child processes. Clean uses sender mode except that
+Both roles start at once, so build steps in `run` need a lock. Neither learns
+the warmup, scenario or profile. Disable fallback paths and reject
+renegotiations that leave this contract. Clean uses sender mode except that
 MoQ JS Direct also runs receiver mode to test its reversed media pipeline.
 
-Populate `adapter.json` from session metrics or selected ICE stats. An
-example of the shape for a browser P2P run follows. All values, including
-the remote socket, must reflect the actual run. Copying command arguments
-into a manifest cannot establish the selected path.
+Each role reports what it observed in session metrics or selected ICE stats.
+The runner merges both into `adapter.json`, rejecting any disagreement, and
+keeps the peer's own report under `peer`. The merged shape for a browser P2P
+run follows. All values, including the remote socket, must reflect the actual
+run. Copying command arguments into a manifest cannot establish the selected
+path.
 
 ```json
 {
@@ -57,19 +63,21 @@ into a manifest cannot establish the selected path.
   "topology": "p2p", "transport": "webrtc-udp",
   "video_codec": "h264", "audio_codec": "opus",
   "encoder": "VideoToolbox", "decoder": "VideoToolbox",
-  "ice_pair": {"local": "127.0.0.1:43127", "remote": "127.0.0.2:48430"},
+  "ice_pair": {"local": "10.231.0.1:43127", "remote": "10.231.0.2:48430"},
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224}
 }
 ```
 
-MoQ uses `hop` in place of `ice_pair`. Only WebTransport may omit
-`hop.local` because the browser API does not expose the local socket.
+The hop comes from the impaired role. Both P2P roles report their `ice_pair`,
+and the two must mirror each other. MoQ uses `hop` in place of `ice_pair`.
+Only WebTransport may omit `hop.local` because the browser API does not
+expose the local socket.
 Supply exact component versions or full git revisions for the registry's
 components. Both MoQ components must match the flake lock. Versions must
 remain constant across all seeds and scenarios for a row. Additional
 diagnostics are preserved. The runner can check consistency with independent
-shaper counters and grader measurements. Adapter reviews must still verify
+kernel counters and grader measurements. Adapter reviews must still verify
 the origin of runtime observations.
 
 Chromium WebRTC adapters must include the native `decoded_sizes` histogram
@@ -121,9 +129,40 @@ rendition and impaired runs require at least one.
 
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
-transmitted layers. Reject missing counters. The shaper must exit successfully
-and observe traffic both ways, with at least half the encoded bytes in the
-media direction. Reverse traffic cannot make up the difference.
+transmitted layers. Reject missing counters.
+
+## Impairment
+
+[`netns.py`](netns.py) builds the namespaces and one egress queue per
+direction, `up` on the impaired end and `down` on the peer's. Each queue is
+a stack of up to three kernel stages.
+
+| Stage | Applies |
+| --- | --- |
+| `tbf` at line rate | Splits UDP GSO buffers, so each datagram gets its own loss draw |
+| `netem` | `loss`, `delay` and gaussian `jitter` drawn from the cell's `seed`. A line-rate `rate` keeps jitter from reordering |
+| `tbf`, or `netem` with a `batch` | `rate`. The queue holds the bytes that take `queue` to send at the current rate |
+
+Rates count whole Ethernet frames. `batch` releases at most `count` datagrams
+per `window`, which also caps the packet rate. Only `netem` can release grants
+behind a rate, and it bounds the queue by 1200-byte packets. The runner refuses
+a profile field it cannot apply.
+
+Steps change the last stage in place, so nothing queued is dropped. `tbf`
+drains the backlog at the new rate. `netem` keeps the departure times of
+packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
+
+`impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
+from the start, every step and the end, plus bytes per direction and scheduled
+and applied step times. The runner requires:
+
+- traffic both ways, with at least half the encoded bytes sent in the media
+  direction. Reverse traffic cannot make up the difference.
+- the cell's profile name, and its seed as the kernel reports it.
+- every step in order, less than one second late, with media flowing before
+  and after it.
+- media endpoints on `10.231.0.1` and `10.231.0.2`, and one `origin_ms`
+  across both roles.
 
 ## Profiles and publication
 
@@ -132,7 +171,7 @@ near-zero profiles and its audio-quality A/V profiles from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
 way. LiveTok-parity applies the cap and loss on the media path with equal
-propagation delays each way and the shaper's default 1500-byte burst and
+propagation delays each way and moq-shaper's default 1500-byte burst and
 100 ms queue. The bandwidth drop starts at 10 s into the scored window, like cellular-step, and
 recovers at 30 s. Every output includes the exact seeded TOML.
 
@@ -144,8 +183,7 @@ covers stock Chromium P2P, which needs 24.25 s to reach 720p. Adapters receive
 one continuous clip and no hint of the boundary.
 
 Profile steps count from the end of the warmup and always follow a 10-second
-scored baseline. The runner adds the warmup to each `at` in the seeded TOML
-because the shaper counts from its own start. The upstream `av-bloat` and
+scored baseline. The upstream `av-bloat` and
 `av-staircase` profiles had a 30-second lead-in. It is now the shared warmup
 plus the 10-second baseline.
 
@@ -156,7 +194,7 @@ Epoch 1 has never been published, so these profiles changed in place with a
 schema bump. After the first publication, change profiles or policy only in
 a new epoch.
 
-Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw shaper and
+Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw impairment and
 adapter reports, resource samples, grader report, timeline and comparison
 MP4. The final index pairs quality, coverage and interruption metrics. Each
 summary spans seeds 1, 2 and 3 with median, inclusive IQR, minimum and
@@ -178,8 +216,8 @@ matrix.
 The runner logs cumulative host CPU and idle seconds, used memory and
 per-process CPU seconds and RSS for its process tree to `host.jsonl`.
 Take differences between monotonic samples for utilization. Sampling starts
-when the runner sends the bound shaper address to the adapter, repeats
-every second and ends at adapter exit.
+as the runner creates the namespaces, repeats every second and ends once both
+roles exit.
 
 The epoch-1 Clean gates apply to the scored window of every seed. Require
 native 1280×720 decoding in every frame, at least 29 effective fps and 98%
@@ -225,8 +263,10 @@ and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. The epoch policy
 pins `uplink_asset_id = "caller-turn-01"` and `downlink_asset_id =
-"downlink-reply-01"`, and both role metadata files must report those IDs. Shared
-metadata fields must agree. The runner merges the observations before grading.
+"downlink-reply-01"`, and both role metadata files must report those IDs. In `aec`, the
+caller interrupts the reply `far_lead_ms` after it starts playing and echoes the
+profile's `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms` and `enr_db` in its
+metadata. Shared metadata fields must agree. The runner merges the observations before grading.
 
 Voice cells emit `impairment.report.json`. Every transport uses the unprivileged
 two-network-namespace Linux `veth` and `tc netem` harness, with the same

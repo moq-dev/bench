@@ -23,6 +23,8 @@ const (
 	opusRate = 32000
 )
 
+// Speech uses the voip application, like github.com/pion/mediadevices, LiveKit's Go SDK
+// and libwebrtc for mono tracks.
 type codec struct {
 	enc      *C.OpusEncoder
 	dec      *C.OpusDecoder
@@ -31,7 +33,7 @@ type codec struct {
 
 func newCodec() (*codec, error) {
 	c := &codec{
-		enc: C.opus_encoder_create(rate, 1, C.OPUS_APPLICATION_AUDIO, nil),
+		enc: C.opus_encoder_create(rate, 1, C.OPUS_APPLICATION_VOIP, nil),
 		dec: C.opus_decoder_create(rate, 1, nil),
 	}
 	if c.enc == nil || c.dec == nil || C.set_bitrate(c.enc, opusRate) != C.OPUS_OK {
