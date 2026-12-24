@@ -21,6 +21,8 @@ class LiveKit(Live):
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
         self.assertIsNone(manifest["max_latency_ms"])
+        self.assertGreater(manifest["audio_output_ms"], 0)
+        self.assertGreater(manifest["agent"]["audio_output_ms"], 0)
         self.assertEqual(manifest["bitrate_bps"], 32_000)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
         self.assert_cold(cells["cold-connect-200"], 200)
@@ -45,7 +47,7 @@ class LiveKit(Live):
         onset = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[0] * 480
         self.assertAlmostEqual(origin_ms - reply_ms - played[onset], AEC["far_lead_ms"], delta=1)
         room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / "rir.wav")) / 48
-        self.assertLess(heard[0], 10)
+        self.assertLess(heard[0] - self.manifest(folder)["agent"]["audio_output_ms"], 10)
         self.assertGreater(origin_ms + heard[-1], reply_ms + played[-1] + room_ms)
 
 

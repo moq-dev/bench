@@ -21,6 +21,9 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   scenario's budget and Chromium picks its own delay. The manifest reports `max_latency_ms` as
   `null`, beside the mean wait in the buffer over every 100 ms (`buffer_wait_ms`). The
   `-tuned` twins and the Pareto sweep are therefore expected to stay flat.
+- **Output delay:** the track is tapped before the output device plays it, so every capture
+  timestamp adds `AudioContext.outputLatency` (`audio_output_ms`). The `aec` speaker tap needs
+  none. Outside `aec`, the pages cannot reach the host's sound card.
 - **Turn:** the caller speaks once each side has received the other's silent microphone.
   The agent replies once the turn ends and any rotated address has recovered. In `aec` the
   agent speaks first, and the caller interrupts `far_lead_ms` after the speaker plays the

@@ -83,7 +83,10 @@ async function startServer() {
 	return { key, port, udp, logs, version: await started.promise, kill: () => server.kill('SIGKILL') };
 }
 
-async function openPage(speech, capture, env = {}) {
+// Without a device of its own, a page must not reach the host's sound card.
+const NO_SOUND_CARD = { ALSA_CONFIG_PATH: '/dev/null', PULSE_SERVER: 'unix:/dev/null' };
+
+async function openPage(speech, capture, env = NO_SOUND_CARD) {
 	const files = {
 		'/': ['text/html', HERE + '/page.html'],
 		'/livekit.js': ['text/javascript', HERE + '/node_modules/livekit-client/dist/livekit-client.umd.js'],
@@ -221,10 +224,13 @@ async function agent() {
 		},
 		'/finish': async (origin) => {
 			const audio = (await page.call('record', page.toPage(origin))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
+			const { handoffs } = await replied;
+			// Reply latency counts from the first synthesized chunk.
+			config.metadata.burst_origin_ms = handoffs[0];
 			await report(page, 'timestamps', { origin_ms: origin, audio }, {
 				local: `${config.bind_ip}:${server.udp}`,
 				peer_history: peerHistory(server.logs),
-				tts_handoff_ms: (await replied).handoffs,
+				tts_handoff_ms: handoffs,
 				versions: { livekit: server.version, chromium: page.version },
 			});
 		},
@@ -283,7 +289,7 @@ async function caller() {
 	const signal = await relay({ host: HOST, port: 0 }, { path: 'signal.sock' });
 	const device = config.impulse && (await openDevice());
 	// Nix's Chromium links only ALSA, so point its loader at libpulse.
-	const env = device && { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.BENCH_PULSE_LIB };
+	const env = device ? { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.BENCH_PULSE_LIB } : undefined;
 	const page = await openPage(config.uplink, config.output_dir + '/downlink.wav', env);
 	const url = `ws://${HOST}:${signal.address().port}`;
 	const options = { url, token: await post('/token'), device: Boolean(device) };

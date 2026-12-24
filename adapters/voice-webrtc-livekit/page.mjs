@@ -38,6 +38,9 @@ const blocks = [];
 const heard = Promise.withResolvers();
 const formats = new Set();
 let room;
+// Reports how long the output device takes to play what the track processor taps.
+let output;
+let audio_output_ms = null;
 let restarts = 0;
 let speech;
 let spoken;
@@ -92,6 +95,8 @@ const fail = (error) => reportError(error instanceof Error ? error : Error(Strin
 
 globalThis.voice = {
 	async join({ url, token, device }) {
+		// The room's speaker tap already hears the device itself.
+		if (!device) output = new AudioContext();
 		room = new Room({ publishDefaults: { audioPreset: { maxBitrate: BITRATE } } });
 		room.on(RoomEvent.TrackSubscribed, (track) => listen(track).catch(fail));
 		// A resume restarts ICE. Reconnecting means a full rejoin.
@@ -134,12 +139,14 @@ globalThis.voice = {
 			});
 		}
 		const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-		return { reports, waits, restarts, formats: [...formats], settings: publication.track.mediaStreamTrack.getSettings() };
+		return { reports, waits, audio_output_ms, restarts, formats: [...formats], settings: publication.track.mediaStreamTrack.getSettings() };
 	},
 	async record(origin) {
+		audio_output_ms = output.outputLatency * 1000;
+		if (output.state !== 'running' || !(audio_output_ms > 0)) throw Error('unknown audio output latency');
 		const { audio, pcm } = recording(blocks, origin);
 		const response = await fetch('capture', { method: 'POST', body: pcm });
 		if (!response.ok) throw Error('capture upload failed');
-		return audio;
+		return audio.map((block) => ({ ...block, capture_ms: block.capture_ms + audio_output_ms }));
 	},
 };

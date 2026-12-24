@@ -26,7 +26,7 @@ export function bufferWait(last, next) {
 	if (emitted > 0) return (1000 * (next.jitterBufferDelay - last.jitterBufferDelay)) / emitted;
 }
 
-export function observations({ reports, waits, restarts, formats, settings }) {
+export function observations({ reports, waits, audio_output_ms, restarts, formats, settings }) {
 	const { stats, local, remote, encodings } = reports.at(-1);
 	const byId = new Map(stats.map((s) => [s.id, s]));
 	const [sent, ...extraSent] = find(stats, 'outbound-rtp');
@@ -63,6 +63,7 @@ export function observations({ reports, waits, restarts, formats, settings }) {
 		// Stock Chromium has no latency cap to read back, only the wait it chose.
 		max_latency_ms: null,
 		buffer_wait_ms: waits,
+		audio_output_ms,
 		reconnects: restarts,
 		peer_connections: reports.length,
 		aec_mode: settings.echoCancellation ? 'browser-' + (settings.echoCancellation === true ? 'default' : settings.echoCancellation) : 'none',

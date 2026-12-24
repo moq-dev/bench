@@ -261,6 +261,8 @@ func (c *config) agent(ctx context.Context) error {
 		}
 		sent := p.sent
 		p.Unlock()
+		// Reply latency counts from the first synthesized chunk.
+		c.Metadata["burst_origin_ms"] = handoffs[0]
 		if err := c.report(p, "audio", origin, map[string]any{
 			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
 			"encoded_bytes": map[string]int{"down": sent}, "tts_handoff_ms": handoffs,
