@@ -9,19 +9,19 @@ stays on one rendition (Clean and `low-bw`).
 
 ## Plan
 
-- `moq play --output-video` exits when ABR switches rendition, because a Y4M
-  file holds one picture size. Relay `cellular-step` fails on it in every seed,
-  in both directions.
-- Once upstream scales onto one canvas and logs each picture's decoded size,
-  bump the `moq` input in `flake.nix`, and the matching `rev`s in
-  `adapters/voice-moq-native/Cargo.toml`.
-- In `received()` of `adapters/moq-native/adapter.py`, take each frame's `width`
-  and `height` in `timestamps.json`, and the `decoded_sizes` histogram, from the
-  logged decoded size. The Y4M header would then report a scaled 180p picture as
-  native 720p.
-- Add a live test that switches rendition, then verify `cellular-step` in both
-  directions on 3 seeds through `python3 -m runner`.
-- Never pin a rendition with `--video-name`: it turns the row's ABR off.
+- `moq play --output-video` in the pinned `moq` exits when ABR switches
+  rendition. Relay `cellular-step` fails on it in every seed, in both directions.
+- The upstream fix scales every picture onto one 1280x720 canvas and logs the
+  size each was decoded at. `decoded()` in `adapters/moq-native/adapter.py`
+  already reads both, so a scaled picture never counts as native 720p.
+- Once both waits below clear, bump the `moq` input in `flake.nix`, and the
+  matching `rev`s in `adapters/voice-moq-native/Cargo.toml`.
+- Then delete the branch in `decoded()` for a player that logs no size, with its
+  test, and the gap in `adapters/moq-native/README.md`.
+- Add a live test that switches rendition, then verify Clean, `low-bw` and
+  `cellular-step` on 3 seeds through `python3 -m runner`.
+- Never classify a picture by the manifest's renditions, which can name one that
+  showed nothing. Never pin one with `--video-name`: it turns the row's ABR off.
 
 ## Hosts
 
@@ -29,7 +29,8 @@ stays on one rendition (Clean and `low-bw`).
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456) lets `moq play --output-video` record across a rendition switch. Check that the issue is closed and the fix is on `main`.
+- moq-dev/moq: [moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525) lets `moq play --output-video` record across a rendition switch ([moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456)). Check that it is merged.
+- moq-dev/moq: [moq-dev/moq#13472](https://github.com/moq-dev/moq/issues/13472) stops a direct JS reader hanging after its caller reconnects, which fails `voice-moq-js` on any newer pin. Check that the issue is closed and the fix is on `main`.
 
 ## Related
 

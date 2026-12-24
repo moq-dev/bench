@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -36,6 +37,32 @@ class Ladder(unittest.TestCase):
         observed = adapter.ladder(final, catalog)
         self.assertEqual([entry["name"] for entry in observed["catalog_renditions"]], ["video/low", "0.avc3"])
         self.assertEqual(observed["active_renditions"], [dict(name="video/low", frames_sent=3, bytes_sent=9)])
+
+
+class Decoded(unittest.TestCase):
+    def frames(self, *sizes):
+        return [dict(index=index, width=width, height=height) for index, (width, height) in enumerate(sizes)]
+
+    def video(self, frames, width=1280, height=720):
+        return type("Y4M", (SimpleNamespace,), {"__len__": lambda self: frames})(width=width, height=height)
+
+    def test_scaled_pictures_keep_their_decoded_size(self):
+        sizes = [(320, 180), (640, 360), (1280, 720)]
+        self.assertEqual(adapter.decoded(self.frames(*sizes), self.video(3), True), sizes)
+
+    def test_an_unlogged_size_is_the_files(self):
+        self.assertEqual(adapter.decoded([dict(index=0)], self.video(1, 320, 180), True), [(320, 180)])
+
+    def test_rejects_what_cannot_be_matched(self):
+        whole = self.frames((1280, 720), (320, 180))
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            adapter.decoded(whole, self.video(3), True)
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            adapter.decoded(whole[::-1], self.video(2), True)
+        with self.assertRaisesRegex(ValueError, "only some"):
+            adapter.decoded([whole[0], dict(index=1)], self.video(2), True)
+        with self.assertRaisesRegex(ValueError, "tops out"):
+            adapter.decoded(whole, self.video(2, 640, 360), True)
 
 
 class Live(unittest.TestCase):

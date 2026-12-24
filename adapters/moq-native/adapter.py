@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import wave
+from collections import Counter
 from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
@@ -204,6 +205,21 @@ def sent(args, publisher, reader):
     return dict(encoder=encoder, publisher_reports=timeline), timeline[-1]
 
 
+def decoded(shown, video, relay):
+    """The size each picture was decoded at, before the player scaled it to the file's."""
+    if [frame["index"] for frame in shown] != list(range(len(video))):
+        raise ValueError("captured frames do not match the player's metrics")
+    logged = [("width" in frame, "height" in frame) for frame in shown]
+    if not any(map(any, logged)):
+        # Before moq#13525 the player logs no size, and exits rather than write a second one.
+        return [(video.width, video.height)] * len(shown)
+    if not all(map(all, logged)):
+        raise ValueError("the player logged only some decoded sizes")
+    if relay and (video.width, video.height) != (1280, 720):
+        raise ValueError(f"the relay's ladder tops out at 1280x720, but the file is {video.width}x{video.height}")
+    return [(frame["width"], frame["height"]) for frame in shown]
+
+
 def play(args, stack, work, connection):
     return moq(stack, "player", work, connection, "play", "--output-video", args.output_video,
                "--output-audio", work / "stereo.wav", "--metrics", work / "metrics.ndjson")
@@ -218,10 +234,7 @@ def received(args, player, work, clocks):
     origin = await_file(args.control_dir / "origin.json")["origin_ms"]
 
     video = Video(args.output_video)
-    if len(video) != len(shown):
-        raise ValueError("captured frames do not match the player's metrics")
-    # The player fails rather than write a picture of another size, so the header describes each one.
-    size = dict(width=video.width, height=video.height)
+    sizes = decoded(shown, video, args.relay)
     # Both ends must agree on when frame 0 was captured, whichever frames arrived.
     grid = 1000 / FPS
     ages = monotonic([(played["clock"] + frame["pts"]) / 1000 for frame in shown], clocks) - origin
@@ -243,8 +256,8 @@ def received(args, player, work, clocks):
 
     args.timestamps_out.write_text(json.dumps(dict(
         origin_ms=origin,
-        video=[dict(capture_ms=float(at), **size)
-               for at in monotonic([frame["wall"] / 1000 for frame in shown], clocks)],
+        video=[dict(capture_ms=float(at), width=width, height=height) for at, (width, height)
+               in zip(monotonic([frame["wall"] / 1000 for frame in shown], clocks), sizes, strict=True)],
         audio=[dict(sample=0, capture_ms=begun + early * 1000 / RATE)] if len(pcm) > early else [],
     )))
     codec = played["video"]["codec"]
@@ -252,7 +265,7 @@ def received(args, player, work, clocks):
         video_codec="h264" if codec.startswith(("avc1.", "avc3.")) else codec,
         audio_codec=played["audio"]["codec"],
         decoder=played["video"]["decoder"], audio_decoder=played["audio"]["decoder"],
-        decoded_sizes={f"{video.width}x{video.height}": len(video)},
+        decoded_sizes=dict(Counter(f"{width}x{height}" for width, height in sizes)),
         player=played,
     )
 
