@@ -4,7 +4,7 @@
 export const EVIDENCE = {
 	"report.json": "The grader's metrics for this seed",
 	"timeline.jsonl": "One line per captured frame: delay, lip sync, freeze, size, warmup or scored",
-	"comparison.mp4": "Source and received video side by side. Picture: Sintel, \u00a9 Blender Foundation, CC BY 3.0",
+	"comparison.mp4": "Source and received video side by side. Measured runs show Sintel, \u00a9 Blender Foundation, CC BY 3.0",
 	"adapter.json": "Transport, codecs, route, layers and versions, as observed while running",
 	"impairment.report.json": "Kernel counters that prove the media crossed the impaired link",
 	"presentation.json": "How frames were captured on screen",

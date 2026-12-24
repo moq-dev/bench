@@ -31,8 +31,8 @@ and pairing rules that `run.json` carries.
 - Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.
   Repeating an interrupted upload skips identical files and stops on a different one.
 - `latest.json` is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
-- `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The publisher asserts the last two, so
-  publish from the machine and checkout that measured.
+- `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The commit comes from the run ID, and the
+  host is the machine that publishes, so publish from the one that measured.
 
 ## One-time setup
 

@@ -112,11 +112,24 @@ def gap(text: str) -> tuple[Cell, dict]:
     return cell, dict(status=status, reason=reason)
 
 
-def head() -> str:
-    """Return the checked-out commit, refusing local edits that the commit would not describe."""
-    if subprocess.check_output(["git", "status", "--porcelain"], text=True).strip():
+def git(*command: str) -> str:
+    return subprocess.check_output(["git", *command], text=True).strip()
+
+
+def named(run_id: str) -> str:
+    """Return the full commit that a run ID names."""
+    run.started_at(run_id)
+    return git("rev-parse", "--verify", f"{run_id.rpartition('-')[2]}^{{commit}}")
+
+
+def measured(run_id: str) -> str:
+    """Return the commit a run measured. Its checkout may have moved on, say to fix an upload, but not aside."""
+    if git("status", "--porcelain"):
         raise ValueError("the checkout has local changes")
-    return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    commit = named(run_id)
+    if git("merge-base", commit, "HEAD") != commit:
+        raise ValueError(f"the checkout does not contain {commit}, which run {run_id} measured")
+    return commit
 
 
 def main():
@@ -134,15 +147,17 @@ def main():
     command.add_argument("--gap", type=gap, action="append", default=[], metavar="CELL=STATUS:REASON")
     commands.add_parser("synthetic", help="lay out made-up runs for tests and hosted previews").add_argument("output", type=Path)
     args = parser.parse_args()
-    if args.command == "check":
-        verify(args.bundle, args.bundle.resolve().name, head())
-    elif args.command == "upload":
-        publish(args.bundle, Bucket(), args.bundle.resolve().name, head())
+    if args.command in ("check", "upload"):
+        run_id = args.bundle.resolve().name
+        commit = measured(run_id)
+        if args.command == "check":
+            verify(args.bundle, run_id, commit)
+        else:
+            publish(args.bundle, Bucket(), run_id, commit)
     elif args.command == "pull":
         pull(Bucket(), args.output)
     elif args.command == "preview":
-        commit = subprocess.check_output(["git", "rev-parse", args.run_id.rpartition("-")[2]], text=True).strip()
-        preview(args.output, args.bundles, dict(args.gap), args.run_id, commit)
+        preview(args.output, args.bundles, dict(args.gap), args.run_id, named(args.run_id))
     else:
         synthetic.site(args.output, lay_out)
 

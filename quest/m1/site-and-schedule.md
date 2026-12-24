@@ -28,8 +28,10 @@ Steps:
   `azure-x64`. If whole runs keep voiding, fix that in the runner or the host
   before launch, never by loosening the check.
 - Watch the first `upload` job, since conditional writes and the bucket lock
-  have only met a stub. If R2 answers with an unexpected code, handle it in
-  `publish/store.py`. Re-running `upload` alone is safe and keeps the run.
+  have only met a stub. If R2 answers with an unexpected code, the run stays in
+  the runner's `~/bench-runs`. Land a fix for `publish/store.py`, then run
+  `python3 -m publish upload` there from the new `main`, since re-running the
+  job would use the old commit.
 - Verify the run on `bench.moq.dev` with working side-by-side video playback,
   then turn on the monthly cron, which `bench.yml` marks, and allow `schedule`
   in `site/test/workflow.test.ts`.

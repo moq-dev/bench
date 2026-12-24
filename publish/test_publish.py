@@ -1,6 +1,7 @@
 """A run reaches latest.json only when every cell passed, and is never overwritten."""
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -227,7 +228,7 @@ class Publish(unittest.TestCase):
 
     def test_check_refuses_what_upload_would(self):
         def check(root, commit=COMMIT):
-            with patch("sys.argv", ["publish", "check", str(root)]), patch.object(main, "head", return_value=commit):
+            with patch("sys.argv", ["publish", "check", str(root)]), patch.object(main, "measured", return_value=commit):
                 main.main()
 
         named = self.root / RUN
@@ -240,6 +241,30 @@ class Publish(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "synthetic"):
             check(named)
         self.assertEqual(self.server.log, [])
+
+    def test_a_kept_run_can_be_uploaded_by_a_later_fix(self):
+        # A git hook sets GIT_DIR, which would send these commits to the real repository.
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        with (tempfile.TemporaryDirectory() as temp, contextlib.chdir(temp), patch.dict(os.environ, environment, clear=True)):
+            def commit(*options):
+                main.git("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                         "commit", "-q", "--no-verify", "--allow-empty", "-m", "test", *options)
+                return main.git("rev-parse", "HEAD")
+
+            main.git("init", "-q")
+            commit()
+            measured = commit()
+            run_id = f"2020-01-01T0000Z-{measured[:7]}"
+            self.assertEqual(main.measured(run_id), measured)
+            commit()
+            self.assertEqual(main.measured(run_id), measured)
+            Path("edited").touch()
+            with self.assertRaisesRegex(ValueError, "local changes"):
+                main.measured(run_id)
+            Path("edited").unlink()
+            main.git("checkout", "-q", f"{measured}~1")
+            with self.assertRaisesRegex(ValueError, "does not contain"):
+                main.measured(run_id)
 
     def test_a_racing_publisher_keeps_its_run(self):
         read = self.bucket.read
