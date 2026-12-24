@@ -1,0 +1,28 @@
+"""Run the Pion caller and agent across two real network namespaces."""
+
+import subprocess
+import unittest
+
+from adapters.voice_live import Live
+from runner.voice.matrix import POLICY
+
+
+class Pion(Live):
+    def test_clean_cold_and_rebind(self):
+        cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
+        for way in ("uplink", "downlink"):
+            self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
+        manifest = self.manifest(cells["clean"])
+        self.assertEqual(manifest["sdp_features"], {"red": False, "inband_fec": False, "dred": False, "audio_nack": False})
+        self.assertEqual(manifest["ice_restarts"], 0)
+        self.assert_cold(cells["cold-connect-200"], 200)
+        self.assert_rebound(cells["nat-rebind"])
+        self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["ice_restarts"], 1)
+
+    def test_aec_is_rejected(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_cells("webrtc-pion-p2p", "aec")
+
+
+if __name__ == "__main__":
+    unittest.main()
