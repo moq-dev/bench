@@ -1,12 +1,12 @@
-// Draws how late each moment of the caller's sentence reached the agent, or that it never did.
+// Draws how late each moment of a turn reached the other end, or that it never did.
 
 import { drawing, fill, ms, nice, node, say } from "@/scripts/svg";
 import { parse, parts, spans, type Tick } from "@/voice/lib/delay";
 
 interface Config {
-	/** How long the caller's sentence lasts, if anything measured it. */
+	/** How long the turn lasts, if anything measured it. */
 	seconds: number | null;
-	/** What the test does to the caller's line, and when. */
+	/** What the test does to the line that carries the turn, and when. */
 	bands: { from: number; to: number | null; label: string }[];
 }
 
@@ -87,11 +87,8 @@ export function delay(root: HTMLElement) {
 	let view: ReturnType<typeof draw> | undefined;
 	let index = 0;
 	let wanted = "";
-	// Only the caller's side of a clip keeps the chart's time. The other side can leave out waits.
 	const player = () =>
-		document.querySelector("input[name=side][value=heard]:checked")
-			? undefined
-			: [...document.querySelectorAll("audio")].find((audio) => audio.offsetParent !== null);
+		[...document.querySelectorAll<HTMLAudioElement>("audio[data-chart]")].find((audio) => audio.offsetParent !== null);
 
 	function point(to: number, tipped: boolean) {
 		if (!view || !ticks.length || !chart || !tip) return;
@@ -192,7 +189,11 @@ export function delay(root: HTMLElement) {
 		"timeupdate",
 		(event) => {
 			const audio = event.target as HTMLAudioElement;
-			if (audio === player() && !audio.paused) point(Math.round(100 * audio.currentTime), false);
+			if (audio !== player() || audio.paused) return;
+			const now = Math.round(100 * audio.currentTime);
+			point(now, false);
+			// Late speech plays on after the last moment was said.
+			if (now >= ticks.length) view?.cross.setAttribute("visibility", "hidden");
 		},
 		{ capture: true },
 	);

@@ -12,8 +12,11 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"transcript.json": "What the caller said and what the agent's speech recognizer heard",
 		"voice-timeline.jsonl": "One line per 10 ms of the caller's sentence: how late it arrived, or that it never did",
 		"conversation.wav":
-			"The caller on the left channel and what the agent received on the right. The right can leave out waits, so its timing means nothing",
+			"The caller on the left channel and what the agent received on the right, on one clock. Late speech plays late",
 		"comparison.mp4": "The same sound as two waveforms, with the scores",
+		"reply-timeline.jsonl":
+			"The same as voice-timeline.jsonl for the agent's reply. In `aec` it says what arrived, but not when",
+		"reply.wav": "The reply as synthesized on the left channel and what the caller heard on the right, on one clock",
 		"adapter.json": "Transport, codec, route, repair features and versions, as observed while running",
 		"backend.json": "Raw kernel counters for the link, and when each step was applied",
 		"impairment.report.json": "The verdict that the speech crossed the impaired link",
@@ -60,7 +63,6 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Waiting buys words with time.",
 		"Never quote ViSQOL, word error rate or a delay without the metrics in its `with` list. They cover only what arrived.",
 		"Never compare runs whose `epoch` or `schema_version` differ.",
-		"Take timing from `voice-timeline.jsonl`, never from `conversation.wav`. Its right channel can leave out waits.",
 		"Report the spread across seeds, not just the median.",
 		"Null means nothing was measured. It is not zero.",
 		"Read `notes` first. Some rows are not set up the same way.",

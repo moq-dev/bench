@@ -165,6 +165,26 @@ test("a page's transcript is the one the grader scored", () => {
 	}
 });
 
+test("both turns can be heard, and the chart follows the one the test drops", () => {
+	const seen = new Set<string>();
+	for (const { href, adapter, scenario } of measured) {
+		const { direction } = run.scenarios[scenario];
+		seen.add(direction);
+		const clips = direction === "down" ? ["reply.wav", "conversation.wav"] : ["conversation.wav", "reply.wav"];
+		const log = direction === "down" ? "reply-timeline.jsonl" : "voice-timeline.jsonl";
+		const source = at(href);
+		const players = [...source.matchAll(/<audio [^>]*>/g)].map(([tag]) => tag);
+		const file = (tag: string) => tag.match(/src="[^"]*\/([^"/]+)"/)?.[1];
+		expect([href, players.map(file)]).toEqual([href, clips.flatMap((clip) => run.seeds.map(() => clip))]);
+		expect(players.filter((tag) => tag.includes("data-chart")).map(file)).toEqual(run.seeds.map(() => clips[0]));
+		const charted = [...source.matchAll(/<a [^>]*data-timeline="\d+"[^>]*>([^<]*)</g)].map(([, name]) => name);
+		expect([href, charted]).toEqual([href, run.seeds.map(() => log)]);
+		for (const seed of run.seeds)
+			expect(at(page(scenario))).toContain(`${adapter}/${scenario}/sender/${seed}/${clips[0]}"`);
+	}
+	expect([...seen].sort()).toEqual(["down", "up"]);
+});
+
 test("what is not equal is said beside the numbers it touches", () => {
 	const all = at("/voice/data/");
 	const plain = (text: string) => text.replace(/[^\w ]/g, "");

@@ -352,8 +352,8 @@ transitions. The backend enforces a directional 50% byte floor against encoded
 media. The orchestrator samples the dedicated media veth counters to
 `wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
 contains three deterministic seeds for every adapter/profile cell, Clean sanity
-passes, raw impairment, adapter and presentation reports, transcript and timeline JSONL, and
-playable conversation evidence. Any missing cell or changed evidence aborts the
+passes, raw impairment, adapter and presentation reports, a transcript, and a playable clip and
+timeline JSONL of both turns. Any missing cell or changed evidence aborts the
 atomic publication.
 
 Every agent speaks its reply on one synthesis schedule, `tts_speed` in the epoch
