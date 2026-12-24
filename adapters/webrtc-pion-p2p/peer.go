@@ -108,12 +108,7 @@ func (l *ledger) left(estimate int, now time.Time) int {
 }
 
 func newEstimator() (*estimator, error) {
-	// Start at the runner's middle 720p calibration point.
-	// H.264 Annex A, Table A-1 caps Baseline Level 3.1 at 14 Mbit/s.
-	bwe, err := gcc.NewSendSideBWE(
-		gcc.SendSideBWEInitialBitrate(2500000+opusRate),
-		gcc.SendSideBWEMaxBitrate(14000000+opusRate),
-	)
+	bwe, err := gcc.NewSendSideBWE(gcc.SendSideBWEInitialBitrate(videoRate + opusRate))
 	return &estimator{SendSideBWE: bwe}, err
 }
 
