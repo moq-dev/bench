@@ -27,6 +27,10 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   MoQ looks better (rejected: waiting for
   [moq-dev/moq#13628](https://github.com/moq-dev/moq/issues/13628), or for every
   MoQ issue this benchmark filed).
+- ✅ If [moq-dev/moq#13684](https://github.com/moq-dev/moq/issues/13684) isn't in our
+  `moq` pin by 2027-01-05, launch without `moq-js-direct`. The site names the row as
+  left out because it failed the lip sync gate, with a link to the bug, and a later run
+  adds it (rejected: waiting for the fix, or loosening the gate).
 
 Steps:
 
