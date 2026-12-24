@@ -12,7 +12,7 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner.bundle import summarize
 from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import TTS_CHUNK_MS, VoiceAdapter, verify_adapter
+from runner.voice.contract import VoiceAdapter, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     POLICY, TTS_SPEED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix, voice_profiles)
@@ -129,6 +129,7 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         if report["schema_version"] != SCHEMA_VERSION or report["scenario"] != cell.profile:
             raise ValueError("report.json has another schema_version or scenario")
         rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
+        reply = (path / "reply-timeline.jsonl").read_text().splitlines()
         values = scores(report, kind, rows)
         if kind == "clean":
             clean(report)
@@ -147,7 +148,7 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
         caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
-        reply_seconds=len(raw["agent"]["tts_handoff_ms"]) * TTS_CHUNK_MS / 1000, synthetic="synthetic" in raw)
+        reply_seconds=len(reply) / 100, synthetic="synthetic" in raw)
 
 
 def check(root: Path) -> tuple[dict[VoiceCell, dict[int, dict]], dict[str, str]]:

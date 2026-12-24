@@ -14,6 +14,7 @@ import numpy as np
 
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.rir import convolve_rir
+from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
 from runner.test_voice import blame_host, good_report, idle_sample
 from runner.voice import run
@@ -78,7 +79,7 @@ def grade(source, work, destination):
         room_ms = metadata["acoustic_delay_ms"] + len(read_wav(source / "room.wav")) / 48
         evidence["mic_margin_ms"] = spoke_at + heard - (origin + spoke + room_ms)
     (destination / "evidence.json").write_text(json.dumps(evidence))
-    for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
+    for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")
 
 

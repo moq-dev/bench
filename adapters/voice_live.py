@@ -17,6 +17,7 @@ import numpy as np
 
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import pilot
+from grader.voice.report import EVIDENCE
 from grader.voice.score import _active_steps, _activity, _alignment, _clock, _speech_coverage
 from runner.test_voice import Isolated, blame_host, good_report
 from runner.voice import run
@@ -50,7 +51,7 @@ def keep_capture(source, work, destination):
     shutil.copytree(source, destination / "source")
     report = {**good_report(), "scenario": json.loads((work / "metadata.json").read_text())["scenario"]}
     (destination / "report.json").write_text(json.dumps(report))
-    for name in ("voice-timeline.jsonl", "transcript.json", "conversation.wav", "comparison.mp4"):
+    for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")
     # The runner moves its own evidence in after grading.
     for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):

@@ -31,7 +31,12 @@ for (const pick of picks)
 	pick.addEventListener("change", () => {
 		for (const connect of routed.values()) connect();
 	});
-for (const audio of document.querySelectorAll("audio")) audio.addEventListener("play", () => route(audio));
+const players = document.querySelectorAll("audio");
+for (const audio of players)
+	audio.addEventListener("play", () => {
+		for (const other of players) if (other !== audio) other.pause();
+		route(audio);
+	});
 
 const shared = new Audio();
 let playing: HTMLButtonElement | undefined;
