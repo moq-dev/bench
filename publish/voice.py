@@ -158,7 +158,7 @@ def link(config: dict) -> dict:
 
 def seconds(ms: int) -> str:
     """Say a budget or a dropout the way people do."""
-    return f"{ms} ms" if ms < 500 else f"{ms / 1000:g} s"
+    return f"{ms} ms" if ms < 1000 else f"{ms / 1000:g} s"
 
 
 def scenario(name: str) -> dict:
@@ -167,9 +167,9 @@ def scenario(name: str) -> dict:
     kind, budget = policy["kind"], latency_budget(policy)
     profile = tomllib.loads(VoiceCell(next(iter(VOICE_ADAPTERS)), name).profile_text(SEEDS[0]))
     if kind in ("uplink-blackout", "uplink-pareto"):
-        gone, place = seconds(policy["blackout_ms"]), {"early": "the start", "mid": "the middle", "end": "the end"}[policy.get("placement", "mid")]
-        text = dict(label=f"{gone} dropout at {place}" if kind == "uplink-blackout" else f"{gone} dropout",
-                    about=f"Everything the caller sends is lost for {gone}, near {place} of the sentence.")
+        gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy.get("placement", "mid")]
+        text = dict(label=f"{gone} dropout {place}" if kind == "uplink-blackout" else f"{gone} dropout",
+                    about=f"Everything the caller sends is lost for {gone}, {place} of the sentence.")
         if kind == "uplink-pareto" or name.endswith("-tuned"):
             text["label"] += f", {seconds(budget)} budget"
     elif kind == "downlink-blackout":
@@ -220,5 +220,6 @@ def describe(captures: dict[VoiceCell, dict[int, dict]], gaps: dict[VoiceCell, d
         metrics=metrics, groups=present, scenarios=scenarios,
         adapters={name: dict(CATALOG["adapters"][name], transport=transport, codec=codec, topology=topology, versions=versions.get(name))
                   for name, (transport, codec, topology, _) in VOICE_ADAPTERS.items()},
-        notes=[note for note in CATALOG["notes"] if "groups" not in note or set(note["groups"]) & present.keys()],
+        notes=[note for note in CATALOG["notes"]
+               if set(note.get("groups", present)) & present.keys() and set(note.get("metrics", metrics)) & metrics.keys()],
         cells=cells)
