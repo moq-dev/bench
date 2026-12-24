@@ -41,17 +41,21 @@ pacing stay Pion's own.
 Pion also never learns that RTX filled a gap
 ([pion/interceptor#320](https://github.com/pion/interceptor/issues/320)), and by
 default repeats each request until the packet leaves its history, up to 14 times
-at 5% loss. The adapter sets Pion's `GeneratorMaxNacksPerPacket` option to 3. Pion
-asks every 100 ms, so a fourth request could not beat the 250 ms deadline below.
+at 5% loss. The adapter sets Pion's `GeneratorMaxNacksPerPacket` option to 3, because
+each further request costs another copy of a packet that mostly arrived.
 
 The receiver plays Opus on arrival. It serializes bursts at 48 kHz and
 logs a new timestamp block when the audio device runs dry. Missing audio
-leaves a gap. A deep queue can leave a backlog even after the link recovers.
+leaves a gap. A deep queue can leave a backlog even after the link recovers
+([#110](https://github.com/moq-dev/bench/issues/110)).
 
 Video uses Pion's H.264 depacketizer. The RTP marker closes a picture
-without waiting for the next frame. A sequence gap allows up to 250 ms for
-repair, covering Pion's 100 ms NACK interval plus 150 ms for the longest
-baseline round trip in epoch 1. A repair releases the gap immediately.
+without waiting for the next frame. Pion ships no video jitter buffer, so how long
+a sequence gap waits is the adapter's choice, and both native WebRTC rows follow
+one rule: wait only while a repair can still come. Pion's three requests are 100 ms
+apart, so a gap waits 300 ms plus the round trip ICE last measured. That is less
+than `moq play`'s 2 s, because QUIC keeps resending and Pion has stopped asking. A
+repair releases the gap immediately.
 Retransmissions that arrive after the receiver moves on are stale.
 
 The str0m adapter presents video on decode. Pion’s shared FIFO pacer can

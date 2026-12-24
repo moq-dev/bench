@@ -127,9 +127,15 @@ func (a *speaker) finish(out *os.File) error {
 	return err
 }
 
-// Only gaps wait for repair. Bound the wait at one Pion NACK interval
-// plus 150 ms, the longest baseline round trip in epoch 1 (3g).
-const reorder = 100*time.Millisecond + 2*75*time.Millisecond
+// Pion asks for a missing packet every 100 ms, by default.
+const (
+	nackInterval = 100 * time.Millisecond
+	maxNacks     = 3
+)
+
+// Only gaps wait, and only while a repair can still come: until the answer to
+// Pion's last request has had one round trip to arrive.
+func patience(rtt time.Duration) time.Duration { return maxNacks*nackInterval + rtt }
 
 type fragment struct {
 	*rtp.Packet
@@ -161,7 +167,7 @@ func (v *pictures) push(p *rtp.Packet, now time.Time) {
 // RFC 6184 section 5.1 marks the last packet in an access unit. Pion
 // SampleBuilder normally waits for the following timestamp to infer duration,
 // which would add a frame of delay even when every fragment is present.
-func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wait <-chan time.Time, err error) {
+func (v *pictures) pop(now time.Time, sink *speaker, patience time.Duration) (data []byte, lost bool, wait <-chan time.Time, err error) {
 	if len(v.queue) == 0 {
 		return
 	}
@@ -171,7 +177,15 @@ func (v *pictures) pop(now time.Time, sink *speaker) (data []byte, lost bool, wa
 		// also becomes apparent when the timestamp changes.
 		changed := f.Timestamp != first.Timestamp
 		if f.SequenceNumber != v.next+uint16(i) || changed {
-			if left := f.arrived.Add(reorder).Sub(now); left > 0 && len(v.queue) < 512 {
+			// A partial repair can come before the packets that revealed the gap. It does not
+			// restart the wait.
+			seen := f.arrived
+			for _, later := range v.queue[i+1:] {
+				if later.arrived.Before(seen) {
+					seen = later.arrived
+				}
+			}
+			if left := seen.Add(patience).Sub(now); left > 0 && len(v.queue) < 512 {
 				return nil, false, time.After(left), nil
 			}
 			if i > 0 {
@@ -233,10 +247,16 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 	var wake, tail <-chan time.Time
 	finished := false
 	drained := false
+	var rtt time.Duration
+	var measured time.Time
 	for {
+		// ICE measures the round trip only every few seconds.
+		if time.Since(measured) >= time.Second {
+			rtt, measured = r.roundTrip(), time.Now()
+		}
 		// Allow the deepest epoch queue and propagation after the last packet.
 		if finished && tail == nil && !drained {
-			tail = time.After(2*time.Second + reorder)
+			tail = time.After(2*time.Second + patience(rtt))
 		}
 		select {
 		case err := <-sent:
@@ -275,7 +295,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 			tail = nil
 		}
 		for {
-			data, lost, wait, err := video.pop(time.Now(), &sink)
+			data, lost, wait, err := video.pop(time.Now(), &sink, patience(rtt))
 			if err != nil {
 				return err
 			}
@@ -287,7 +307,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 			if err != nil {
 				return err
 			}
-			if (!decoded || lost) && time.Since(lastPLI) >= reorder {
+			if (!decoded || lost) && time.Since(lastPLI) >= 250*time.Millisecond {
 				if err = r.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}}); err != nil {
 					return err
 				}

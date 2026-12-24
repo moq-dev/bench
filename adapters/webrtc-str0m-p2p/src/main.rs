@@ -116,6 +116,9 @@ fn main() -> Result<()> {
         .clear_codecs()
         .enable_opus(true, false)
         .enable_h264(true)
+        // Nothing resends Opus, so holding later packets behind a lost one only delays them.
+        // Zero would also play late packets out of order.
+        .set_reordering_size_audio(1)
         .enable_bwe(sending.then_some(desired))
         .build(start);
     if sending {
