@@ -61,7 +61,8 @@ processor delivers them earlier.
   WebRTC's lip sync already plays audio early by the same delay. Chromium rounds
   it to 8 ms without microphone permission and 1 ms with it.
 
-Launch Chromium with the shared [`SWITCHES`](browser.py). They turn off the
+Launch Chromium with the shared [`SWITCHES`](browser.py), or through Playwright,
+which passes `--disable-field-trial-config` itself. Either way turns off the
 [field trial testing config](https://chromium.googlesource.com/chromium/src/+/main/testing/variations/README.md),
 hundreds of experiments that developer builds enable and Chrome does not. Its
 documentation tells other builds to do so. The sender streams its clip uncached,
