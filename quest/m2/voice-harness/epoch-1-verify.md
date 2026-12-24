@@ -33,7 +33,6 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 - [Voice AI Chrome WebRTC P2P Default and Tuned adapters](/quest/m2/voice-harness/chrome-webrtc.md) - Chrome WebRTC Default and Tuned rows
 - [Voice AI LiveKit SFU and Go Pion WebRTC adapters](/quest/m2/voice-harness/livekit-and-pion.md) - LiveKit SFU and Go Pion WebRTC rows
-- [Voice AI WebSocket TCP (ws-opus and ws-pcm16) adapters over Linux netem](/quest/m2/voice-harness/websocket-tcp.md) - WebSocket TCP `ws-opus` and `ws-pcm16` rows
 
 ## Related
 
