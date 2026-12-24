@@ -263,8 +263,10 @@ and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. The epoch policy
 pins `uplink_asset_id = "caller-turn-01"` and `downlink_asset_id =
-"downlink-reply-01"`, and both role metadata files must report those IDs. Shared
-metadata fields must agree. The runner merges the observations before grading.
+"downlink-reply-01"`, and both role metadata files must report those IDs. In `aec`, the
+caller interrupts the reply `far_lead_ms` after it starts playing and echoes the
+profile's `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms` and `enr_db` in its
+metadata. Shared metadata fields must agree. The runner merges the observations before grading.
 
 Voice cells emit `impairment.report.json`. Every transport uses the unprivileged
 two-network-namespace Linux `veth` and `tc netem` harness, with the same

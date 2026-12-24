@@ -15,7 +15,7 @@ from ..host import exclusive, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import AEC, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
+from .matrix import AEC, AEC_KEYS, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
 
 
 def executable(name):
@@ -131,7 +131,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     if metadata.get(key) != expected_asset:
                         raise ValueError(f"Voice metadata {key} does not match the epoch policy")
                 if policy["kind"] == "aec":
-                    expected_aec = {key: AEC[key] for key in ("rir_asset_id", "acoustic_delay_ms", "enr_db")}
+                    expected_aec = {key: AEC[key] for key in AEC_KEYS}
                     if any(metadata.get(key) != value for key, value in expected_aec.items()):
                         raise ValueError("AEC metadata does not match the epoch policy")
                     metadata.update(expected_aec)

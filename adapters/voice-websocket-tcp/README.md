@@ -1,0 +1,46 @@
+# Voice AI over WebSocket and TCP
+
+One Go executable serves both rows of the [Voice runner](../../runner/README.md#voice-ai-epoch-1-harness).
+
+| Row | Subprotocol | Binary message |
+| --- | --- | --- |
+| `ws-opus` | `voice.opus.48000` | One 20 ms Opus packet, 48 kHz mono, 32 kbps |
+| `ws-pcm16` | `voice.pcm16.24000` | 20 ms of raw little-endian 24 kHz mono PCM16, 384 kbps |
+
+Run from the repository root. The namespaces have no network, so the first
+command also fetches modules and warms the build cache.
+
+```sh
+quest gate nix develop --command go test -C adapters/voice-websocket-tcp ./...
+quest gate nix develop --command python3 -m unittest discover -v -s adapters/voice-websocket-tcp
+quest gate nix develop --command python3 -m runner.voice .tmp/smoke --adapter ws-opus --profile nat-rebind
+```
+
+## Session
+
+The caller opens `wss://` from its veth address to the agent's. The stack is
+stock `coder/websocket`, Go TLS 1.3 and kernel TCP, with no pacing, rate control
+or frame dropping of its own. The agent rejects an upgrade with another codec or
+`max_latency_ms`, and echoes the budget it accepted. Its self-signed certificate
+travels through `--control-dir`. Turns are framed by small JSON text messages.
+
+- **Latency budget.** TCP delivers every byte in order, so nothing can be skipped
+  to meet `max_latency_ms`. Late audio plays late, and the Pareto sweep is flat.
+- **Uplink.** Frames leave as the microphone completes them. A call is already
+  connected when speech starts, except in `cold-connect-*`, where the caller
+  is already talking and frames queue until the upgrade completes.
+- **Downlink.** The agent writes the whole reply as fast as TCP accepts it, once
+  the caller's turn ends.
+- **Address change.** The caller watches netlink, as browsers do, and
+  reconnects from the new address. Frames TCP accepted but never delivered are
+  lost. Frames spoken while reconnecting are sent afterwards.
+- **Playout.** Both ends record a 48 kHz output device that buffers one 20 ms
+  period whenever it starts or ran dry. It never speeds up, so a stall delays
+  the rest of the turn. `end_receipt_lag_ms` in the agent's manifest shows how
+  late the end of the turn actually arrived.
+
+`adapter.json` reports the negotiated session, `TCP_INFO` counters, congestion
+control, and the TCP, TLS and upgrade time of every connection. The first
+packet of a connection also waits for ARP, which adds a round trip to `tcp_ms`.
+
+The `aec` scenario is rejected because neither row has an echo canceller.

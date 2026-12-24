@@ -1,4 +1,5 @@
 import { recording } from './audio.mjs';
+import { frameId } from './media.mjs';
 const now = () => performance.timeOrigin + performance.now();
 const header = 'YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n';
 const decoder = new TextDecoder();
@@ -81,7 +82,7 @@ async function send({ video, audio }) {
 async function receive({ video, audio }) {
 	const picture = video.getReader();
 	const sound = audio.getReader();
-	const shown = [];
+	const decoded = [];
 	const blocks = [];
 	// Keep observing delivery while a loopback POST stalls. Bound copied
 	// frames by the same two seconds as the processor and drain on stop.
@@ -90,6 +91,7 @@ async function receive({ video, audio }) {
 			const { value: frame, done } = await picture.read();
 			if (done) return controller.close();
 			const time = now();
+			const id = frameId(frame.metadata().rtpTimestamp, frame.timestamp);
 			const { width, height } = frame.visibleRect;
 			let data;
 			try {
@@ -100,9 +102,7 @@ async function receive({ video, audio }) {
 			} finally {
 				frame.close();
 			}
-			// Distinguish frames delivered in one coarsened clock tick.
-			const capture_ms = Math.max(time, (shown.at(-1)?.capture_ms ?? 0) + 0.001);
-			shown.push({ capture_ms, width, height });
+			decoded.push({ time, id, width, height });
 			controller.enqueue(data);
 		},
 	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
@@ -132,7 +132,7 @@ async function receive({ video, audio }) {
 	const [, , origin] = await Promise.all([pictures, samples(), stop]);
 	const { audio: log, pcm } = recording(blocks, origin);
 	await transfer('pcm', pcm);
-	return { video: shown, audio: log };
+	return { video: decoded, audio: log };
 }
 
 function command(name) {

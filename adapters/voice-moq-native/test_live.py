@@ -90,7 +90,7 @@ class Live(unittest.TestCase):
     def test_clean(self):
         def check(manifest, report, heard):
             for way in ("up", "down"):
-                self.assertGreaterEqual(heard[way], POLICY["min_audio_coverage_pct"])
+                self.assertGreaterEqual(heard[way], POLICY["min_speech_coverage_pct"])
                 # QUIC framing only adds to the audio that crossed netem.
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             self.assertEqual((manifest["transport"], manifest["negotiated_codec"]), ("quic", "opus"))
@@ -102,7 +102,7 @@ class Live(unittest.TestCase):
 
     def test_burst_plays_through_a_blackout(self):
         def check(manifest, _, heard):
-            self.assertGreaterEqual(heard["down"], POLICY["min_audio_coverage_pct"])
+            self.assertGreaterEqual(heard["down"], POLICY["min_speech_coverage_pct"])
             self.assertEqual((manifest["skips"], manifest["trimmed_ms"]), (0, 0))
 
         self.each("tts-blackout-2000", check)
@@ -114,7 +114,7 @@ class Live(unittest.TestCase):
         for hop in ("direct", "relay"):
             # The small budget gives up most of the 1.5 s blackout, and the large one recovers it.
             self.assertLess(lost[hop], 90)
-            self.assertGreaterEqual(kept[hop], POLICY["min_audio_coverage_pct"])
+            self.assertGreaterEqual(kept[hop], POLICY["min_speech_coverage_pct"])
 
     def test_cold_connect(self):
         # The caller is already talking, so only the handshake's worth of speech may be missing.
@@ -128,7 +128,7 @@ class Live(unittest.TestCase):
             self.assertTrue(first.startswith("10.231.0.1:") and second.startswith("10.231.0.3:"))
             self.assertEqual(manifest["hop"]["local"], second)
             # The new connection resumes the broadcast, so no speech is lost.
-            self.assertGreaterEqual(heard["up"], POLICY["min_audio_coverage_pct"])
+            self.assertGreaterEqual(heard["up"], POLICY["min_speech_coverage_pct"])
 
         self.each("nat-rebind", check)
 
