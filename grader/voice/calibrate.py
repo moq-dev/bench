@@ -19,10 +19,9 @@ from typing import NamedTuple
 import numpy as np
 
 from .. import audio
-from ..stamp import VOICE_ASSETS, fetch, stamp_voice_from_cache
+from ..stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice_from_cache
 from .align import PERIOD, REPEATS, SPLICE_STEPS
 from .model import ASR_MODEL_SHA256
-from .normalize import normalize
 from .report import validate
 from .rir import synthesize_echo
 from .score import _activity, _active_steps, _alignment, _entity_accuracy, _reference_text, _resample, _turn_intelligibility, _unstamp, score_uplink, word_error_rate
@@ -31,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION = 1
 MS = audio.RATE // 1000
 OPUS_KBPS = (32, 48, 64)
-VOIP_KBPS = (24, 32, 48)
+VOIP_KBPS = (24, 32, 48, 64)
 FRAME = 20 * MS
 EVIDENCE = ("report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4")
 CALLERS = tuple(f"caller-turn-{i:02}" for i in range(1, 5))
@@ -79,8 +78,8 @@ class Corruption(NamedTuple):
 
 # Spans index the SHA-256-pinned recordings.
 CORRUPTIONS = {
-    "name: Van -> Percy": Corruption("caller-turn-02", (2720, 3120), (1740, 2340), "van"),
-    "name: Van -> silence": Corruption("caller-turn-02", (2720, 3120), None, "van"),
+    "name: Gilchrist -> servant": Corruption("caller-turn-02", (1160, 1650), (5560, 6050), "gilchrist"),
+    "name: Gilchrist -> silence": Corruption("caller-turn-02", (1160, 1650), None, "gilchrist"),
     "number: nineteen -> twenty three": Corruption("caller-turn-04", (3500, 4060), (5270, 6000), "nineteen"),
     "number: thirty six -> silence": Corruption("caller-turn-03", (400, 2700), None, "thirty"),
 }
@@ -249,11 +248,6 @@ def _spawn(command):
     subprocess.run([sys.executable, "-m", "grader.voice.calibrate", "--recognize", *map(str, command)], cwd=ROOT, env=env, check=True)
 
 
-def name_heard(text):
-    """Classify how the disputed caller-turn-02 name was transcribed."""
-    return "/".join(name for name in ("van", "fan") if name in normalize(text)).title() or "neither"
-
-
 def comparison_clips(raw, stamped, assets):
     """Return (condition, caller, 48 kHz samples) for every blind recognition."""
     clips = [("raw", caller, raw[caller]) for caller in CALLERS]
@@ -284,8 +278,6 @@ def score_checkpoint(checkpoint, clips, passes, assets):
             controls.append(row)
         else:
             row["intelligible"] = _turn_intelligibility(asset, text) == 100
-            if caller == "caller-turn-02":
-                row["name_heard"] = name_heard(text)
             results.append(row)
     return dict(
         url=checkpoint.url, sha256=checkpoint.sha256, active_pin=checkpoint.sha256 == ASR_MODEL_SHA256,
@@ -337,14 +329,13 @@ def comparison_table(report):
             by_condition.setdefault(row["condition"], []).append(row)
         for condition, rows in by_condition.items():
             cells = [f"{100 * row['wer']:.2f}% / {row['entity_accuracy_pct']:.2f}%" for row in rows]
-            heard = next(row["name_heard"] for row in rows if "name_heard" in row)
-            main.append([name, condition, *cells, heard, "yes" if all(row["repeat_identical"] for row in rows) else "NO"])
+            main.append([name, condition, *cells, "yes" if all(row["repeat_identical"] for row in rows) else "NO"])
         controls += [[name, row["condition"], f"{100 * row['wer']:.2f}%", f"{row['entity_accuracy_pct']:.2f}%",
                       "rejected" if row["rejected"] else "ACCEPTED", row["hypothesis"]] for row in item["controls"]]
         cost.append([name + (" (active)" if item["active_pin"] else ""), "yes" if item["all_intelligible"] else "no",
                      *(" / ".join(f"{value:.1f}" for value in item[key]) for key in ("load_s", "decode_s")), f"{item['peak_rss_mib']:.0f}"])
     return "\n\n".join((
-        _table(["checkpoint", "audio", *(f"{caller[-2:]} WER / entities" for caller in CALLERS), "02 name", "repeat identical"], main),
+        _table(["checkpoint", "audio", *(f"{caller[-2:]} WER / entities" for caller in CALLERS), "repeat identical"], main),
         _table(["checkpoint", "wrong audio", "WER", "entities", "verdict", "heard"], controls),
         _table(["checkpoint", "all prompts intelligible", "load s (2 runs)", "decode s (2 runs)", "peak RSS MiB"], cost),
         f"Each run decodes {report['audio_s']:.0f} s of audio on one thread, {report['concurrent_recognizers']} recognizers at a time.",
@@ -634,7 +625,7 @@ def verify(cache, work):
         failures += missed
         controls[name] = dict(passed=not missed, metrics={
             metric: [report[metric.split(".")[0]][metric.split(".")[1]] for report in (reports[before], reports[after])] for metric in expected})
-    return dict(asr_model_sha256=ASR_MODEL_SHA256, pilot=pilot, alignment=alignment, clean=clean, controls=controls, failures=failures)
+    return dict(asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1], pilot=pilot, alignment=alignment, clean=clean, controls=controls, failures=failures)
 
 
 def _number(value):

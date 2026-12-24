@@ -12,6 +12,10 @@ check *args:
 ci *args:
 	quest test --tier gate --all {{args}}
 
+# Grade the full pinned Voice corpus with the live recognizer.
+voice-verify *args:
+	quest test --only voice-corpus-live {{args}}
+
 # Auto-format Nix files.
 fix:
 	nix fmt

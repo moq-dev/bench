@@ -1,5 +1,5 @@
 epoch = 1
-schema_version = 6
+schema_version = 7
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
