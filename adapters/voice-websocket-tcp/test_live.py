@@ -94,6 +94,8 @@ class Live(unittest.TestCase):
                 self.assertGreaterEqual(self.coverage(latency[way]), POLICY["min_speech_coverage_pct"])
                 # TLS and TCP framing only add to the payload that crossed netem.
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
+            # Counters read before the reply drains would miss most of it.
+            self.assertGreater(manifest["agent"]["tcp"]["bytes_sent"], manifest["encoded_bytes"]["down"])
             opus = manifest["negotiated_codec"] == "opus"
             self.assertEqual(manifest["sample_rate_hz"], 48_000 if opus else 24_000)
             self.assertAlmostEqual(manifest["payload_bitrate_bps"], 32_000 if opus else 384_000,

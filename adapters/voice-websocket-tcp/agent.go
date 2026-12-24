@@ -120,7 +120,7 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 	for {
 		data, m, err := hear(ctx, ws)
 		if err != nil {
-			if a.burst != 0 && websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+			if a.tcp != nil && websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 				return nil
 			}
 			return err
@@ -140,6 +140,8 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 			if err := a.speak(ctx, ws); err != nil {
 				return err
 			}
+		case m.Type == "heard" && a.burst != 0 && a.tcp == nil:
+			// Until now the end of the reply may have been waiting in the send buffer.
 			if a.tcp, err = tcpStats(conn); err != nil {
 				return err
 			}
@@ -149,8 +151,9 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 	}
 }
 
-// speak sends the whole reply as fast as TCP accepts it. Speech synthesis outpaces
-// real time, so a voice server writes each frame once it exists and never paces.
+// speak sends the whole reply as fast as TCP accepts it. The scripted reply already
+// exists, so nothing models how fast a synthesizer would produce it.
+// https://github.com/moq-dev/bench/issues/59 tracks one shared schedule for every row.
 func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 	a.burst = now()
 	if err := say(ctx, ws, "reply", a.burst); err != nil {

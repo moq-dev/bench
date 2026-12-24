@@ -269,6 +269,9 @@ func runCaller(ctx context.Context, o options) error {
 			return fmt.Errorf("unexpected %q message", m.Type)
 		}
 	}
+	if err := say(ctx, c.current.ws, "heard", now()); err != nil {
+		return err
+	}
 	// The call stays up until the reply has played out.
 	sleepUntil(player.end)
 	stats, err := tcpStats(c.current.tls)

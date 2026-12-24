@@ -30,7 +30,8 @@ var protocols = map[string]string{"ws-opus": opusProtocol, "ws-pcm16": pcmProtoc
 
 // message is a text frame. Audio always travels as bare binary frames.
 type message struct {
-	// start opens the caller's turn, end closes it, reply opens the agent's, done closes it.
+	// start opens the caller's turn, end closes it, reply opens the agent's, done closes it,
+	// and heard confirms the caller has all of it.
 	Type string `json:"type"`
 	// At is the sender's monotonic clock: the turn's origin, or its end.
 	At float64 `json:"at_ms"`
