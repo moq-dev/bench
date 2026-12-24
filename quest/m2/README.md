@@ -16,5 +16,6 @@ bespoke adapter rate control, verified uniform Linux `tc netem` anti-bypass
 byte floors, runtime-observed `adapter.json`, Voice AI Clean baseline gates, 3
 fixed deterministic seeds with exclusive host lock, epoch-locked profiles and
 formulas, and coverage-paired raw metrics with playable audio/video evidence).
-`voice-epoch-1` launches `bench.moq.dev/voice` as soon as the `0.22.x`
-contenders verify, without waiting on `0.23` barge-in or `0.24` Wasm AEC.
+`voice-epoch-1` launches `bench.moq.dev/voice` once the `0.22.x` contenders
+verify and Chrome 160 is stable, without waiting on `0.23` barge-in or `0.24`
+Wasm AEC.

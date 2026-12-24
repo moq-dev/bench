@@ -8,5 +8,5 @@ and a monthly + on-demand `azure-x64` scheduled run, and link it from `moq.dev`.
 
 ## Plan
 
-Runs once `m0` delivers the verified grader, anti-tamper orchestrator, and all
-9 v1 adapters.
+The site and its pipeline build against local runs while `m0` finishes. The
+launch waits for all 9 verified v1 adapters and for Chrome 160 to be stable.

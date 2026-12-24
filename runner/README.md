@@ -67,7 +67,7 @@ path.
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224},
   "receiver": {"presentation": {
-    "refresh_ms": 16.6, "display_feedback_ms": -0.2, "scanout_ms": 16.6, "audio_output_ms": 30,
+    "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "display_feedback_ms": -0.2, "scanout_ms": 16.6, "audio_output_ms": 30,
     "decoded_frames": 1200, "presented_frames": 1180, "estimated_frames": 20
   }}
 }
@@ -183,6 +183,8 @@ a profile field it cannot apply.
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
+Both runners keep one `tc` open per link end, so no queue change waits for a new
+process to get a CPU.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
@@ -246,10 +248,31 @@ zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
 The runner logs cumulative host CPU and idle seconds, used memory and
-per-process CPU seconds and RSS for its process tree to `host.jsonl`.
-Take differences between monotonic samples for utilization. Sampling starts
-as the runner creates the namespaces, repeats every second and ends once both
-roles exit.
+per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
+to `host.jsonl`. Take differences between monotonic samples for utilization.
+Sampling starts as the runner creates the namespaces, repeats every second and
+ends once both roles exit. A/V and Voice share this monitor,
+[`host.py`](host.py).
+
+Two rules void a capture on a contended host, from launch to exit:
+
+- **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
+  wait and steal count as busy.
+- **Wait.** Any adapter thread spent more than 20 ms of a 100 ms window ready
+  to run without getting a core, per the kernel's `schedstat`. That is one Opus
+  packet, the media period every row shares. `max_wait` in each sample holds
+  the longest wait since the last one that counts against the host.
+
+An adapter that starves itself keeps its result. The wait rule ignores:
+
+- a thread that narrowed its own CPU affinity or lowered its own priority.
+- a wait during which the adapter used over 95% of the host by itself.
+- a wait longer than everything else on the host ran meanwhile, unless the
+  runner itself was denied some cores.
+
+One case stays ambiguous. When an adapter's own threads queue behind each other
+while other work also runs, the wait counts as contention. Rerun on a quiet
+host, where the last rule keeps the result.
 
 The epoch-1 Clean gates apply to the scored window of every seed. Require
 native 1280×720 decoding in every frame, at least 29 effective fps and 98%
@@ -259,9 +282,8 @@ MOS 2.8. These are sanity floors with room for software encoders
 and VoIP Opus. Require at least 98% audio coverage and at most
 2% silence so a short surviving fragment cannot pass. Median signed lip
 offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
-allowing initial convergence while checking drift. Two consecutive full
-one-second intervals below 5% host idle invalidate a capture. I/O wait and
-steal count as busy. Offline stamping and grading are outside that window.
+allowing initial convergence while checking drift. Offline stamping and
+grading are outside the monitored window.
 
 ## Voice AI epoch-1 harness
 
@@ -351,6 +373,10 @@ Chrome and LiveKit rows cancel its echo with libwebrtc's AEC3. MoQ JS cancels
 nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-baseline"`).
 A run that asks for `aec` on another row is refused, and a full run without `aec`
 on a listed row cannot publish.
+
+Each step records when it was due and when it applied, and the runner voids a cell with a step
+a second or more late, as on the A/V side. A blackout's end is due from its start, so this also
+bounds how long one lasts.
 
 Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 `monotonic_ms` read from the host's `CLOCK_MONOTONIC`, written once the event has

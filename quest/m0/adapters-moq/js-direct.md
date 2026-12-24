@@ -20,6 +20,12 @@ Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
   `js-relay.md` and Chrome 160 `WebTransport.getStats()` send-rate
   estimates (preserving shipping-Chrome parity with WebRTC).
 
+Decided 2026-12-24 (maintainer, `/quest-yolo`): ✅ use stock Chromium 161 for
+every browser row instead of waiting for Chrome 159, which shipped with
+`WebTransport.getStats()` still experimental. It is on by default from Chrome
+160. Results stay unpublished until Chrome 160 is stable (planned for
+2027-01-05).
+
 Implementation steps:
 
 - Reuse the shared Chromium `@moq/publish`/`@moq/watch` capture harness from

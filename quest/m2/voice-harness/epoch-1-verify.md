@@ -21,6 +21,12 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
   bundle with paired raw metrics, unified `impairment.report.json`,
   `adapter.json`, `voice-timeline.jsonl`, `transcript.json`, and playable
   `conversation.wav` / `comparison.mp4` evidence.
+- Check that every Opus row is compared fairly: `webrtc-pion-p2p` and the
+  Chrome and LiveKit WebRTC rows encode in libopus `voip` mode, while the native
+  MoQ rows and `ws-opus` use `audio` mode at the same 32 kbps. Check which mode
+  the MoQ JS rows use in each direction (WebCodecs up, libav.js down). Measure
+  what the mode alone is worth, then settle with `quest advise` whether to align
+  or disclose it.
 - File upstream issues on `moq-dev/moq` for any genuine MoQ adaptation,
   connection-migration, or `lookahead` gaps uncovered (never hiding gaps by
   tweaking profiles or adapters).
@@ -29,7 +35,11 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
 
+## Waiting
+
+- moq-dev/bench: one speaker plane for every Voice row ([moq-dev/bench#81](https://github.com/moq-dev/bench/pull/81)) must land first, or this run would go stale. Check: that PR is merged.
+
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
-- [Publish Voice AI shootout view (bench.moq.dev/voice), R2 bundles, and monthly schedule](/quest/m2/voice-site-and-schedule.md) - unblocked once `voice-epoch-1` verification passes
+- [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - unblocked once `voice-epoch-1` verification passes

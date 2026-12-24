@@ -88,8 +88,7 @@ export function presented(frames, shown) {
 
 const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 
-// Measure the display's refresh interval. Playing video lowers the callback
-// rate to its own, so measure first. Late callbacks skip whole refreshes.
+// Measure the display's refresh interval. Late callbacks skip whole refreshes.
 async function refreshInterval() {
 	const frame = () => new Promise(requestAnimationFrame);
 	let previous = await frame();
@@ -125,8 +124,12 @@ export async function capture() {
 	document.body.append(screen);
 	const shown = new Map();
 	const feedback = [];
+	// Chromium can slow the whole display while only video plays, so keep timing it.
+	const refreshes = [];
 	let presented_frames = 0;
 	screen.requestVideoFrameCallback(function observe(_, frame) {
+		if (feedback.length % 30 === 0)
+			requestAnimationFrame((first) => requestAnimationFrame((second) => refreshes.push(second - first)));
 		const id = frameId(frame.rtpTimestamp, frame.mediaTime * 1e6);
 		if (!shown.has(id)) shown.set(id, performance.timeOrigin + frame.expectedDisplayTime);
 		presented_frames = frame.presentedFrames;
@@ -176,6 +179,7 @@ export async function capture() {
 				},
 				presentation: {
 					audio_output_ms, refresh_ms, display_feedback_ms, scanout_ms,
+					playing_refresh_ms: median(refreshes) ?? null,
 					decoded_frames: video.length,
 					presented_frames,
 					estimated_frames: video.filter(({ id }) => !shown.has(id)).length,
