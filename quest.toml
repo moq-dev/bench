@@ -80,8 +80,10 @@ run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v ada
 tier = "pr"
 run = "node --test adapters/voice-webrtc-livekit/stats.test.mjs"
 
+# Chromium plays audio in real time here too, like voice-moq-js below.
 [tests.voice-webrtc-livekit-live]
 tier = "gate"
+phase = "fast"
 run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-websocket-tcp]
