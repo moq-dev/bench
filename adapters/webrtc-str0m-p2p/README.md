@@ -30,7 +30,8 @@ video codecs on their own thread, so a slow frame cannot delay Opus packets.
 
 On a video gap the receiver requests a keyframe over RTCP unless the new
 frame already is one. The sender serves PLI or FIR with an IDR on the next
-input frame. 
+input frame.
+
 str0m ships no player, so the adapter supplies the same small playout buffer as the
 [Pion row](../webrtc-pion-p2p/), with the same rule and test cases. Pictures follow it too.
 Both tracks are logged at hand-off. The [runner](../../runner/README.md#presentation) adds the
