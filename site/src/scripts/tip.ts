@@ -22,7 +22,7 @@ function show(link: HTMLElement | SVGElement) {
 	const value = [...link.querySelectorAll<HTMLElement>(".v")].find((found) => found.offsetParent !== null);
 	if (value) {
 		const { label = "", seeds = "", iqr } = value.dataset;
-		lines.push(line("strong", `${value.querySelector("b")?.textContent} ${label.toLowerCase()}`));
+		lines.push(line("strong", `${label}: ${value.querySelector("b")?.textContent}`));
 		seeds.split("|").forEach((seed, i) => {
 			lines.push(line("span", `Seed ${i + 1}: ${seed}`));
 		});

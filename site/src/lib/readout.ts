@@ -26,11 +26,11 @@ export interface Readout extends Value {
 const MINUS = "\u2212";
 
 /** Format one number with its unit, keeping enough digits to tell seeds apart. */
-export function format(value: number, metric: Pick<Metric, "unit" | "better">, unit = true): string {
+export function format(value: number, metric: Pick<Metric, "unit" | "better" | "scale">, unit = true): string {
 	let [number, suffix] = [value, metric.unit];
 	if (suffix === "ms" && Math.abs(value) >= 1000) [number, suffix] = [value / 1000, "s"];
 	const digits =
-		suffix === "ms" || (suffix === "" && Number.isInteger(number))
+		suffix === "ms" || (!metric.unit && !metric.scale && Number.isInteger(number))
 			? 0
 			: suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
 				? 2

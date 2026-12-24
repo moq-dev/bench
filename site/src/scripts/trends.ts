@@ -117,11 +117,11 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 	for (const [i, segment] of split.entries()) {
 		if (!i) continue;
 		const middle = (x(split[i - 1].at(-1) as Point) + x(segment[0])) / 2;
-		node(svg, "path", { class: "edge", d: `M${middle} 22V${bottom}` });
+		node(svg, "path", { class: "edge", d: `M${middle} 22V${bottom + 18}` });
 		node(
 			svg,
 			"text",
-			{ x: middle + 4, y: bottom - 2 },
+			{ x: middle, y: bottom + 30, "text-anchor": "middle" },
 			`epoch ${segment[0].epoch}, schema ${segment[0].schema_version}`,
 		);
 	}
@@ -152,7 +152,7 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 			date(point.at),
 		);
 	});
-	svg.setAttribute("viewBox", `0 0 ${WIDTH} ${bottom + 20}`);
+	svg.setAttribute("viewBox", `0 0 ${WIDTH} ${bottom + (split.length > 1 ? 36 : 20)}`);
 	svg.setAttribute("aria-hidden", "true");
 	return svg;
 }

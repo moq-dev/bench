@@ -1,0 +1,51 @@
+# Publishing runs
+
+A run reaches [bench.moq.dev](https://bench.moq.dev) whole or not at all. `python3 -m publish` re-checks every seed of
+every cell with the runner's own verdicts, uploads the evidence, and only then points `latest.json` at it.
+
+```bash
+nix develop --command python3 -m publish check <bundle>      # verify a finished run, upload nothing
+nix develop --command python3 -m publish upload <bundle>     # verify, upload, then update latest.json
+nix develop --command python3 -m publish pull <out>          # fetch what the site builds from
+nix develop --command python3 -m publish preview <out> <bundle>... --run-id 2027-01-05T0312Z-adc5a46
+nix develop --command python3 -m publish synthetic <out>     # made-up runs for tests and hosted previews
+```
+
+Name a bundle's folder after its run ID: the UTC start and the commit it measured. `preview` combines partial runs for
+a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<reason>` explains one). Its output, like
+`synthetic`'s, can never be uploaded, and the public site build refuses it.
+
+## Layout
+
+```text
+latest.json                                  every published run, newest first
+runs/<epoch>/<run-id>/run.json               what the site and agents read
+runs/<epoch>/<run-id>/index.json             the runner's own index, unchanged
+runs/<epoch>/<run-id>/files.json             SHA-256 and size of every file
+runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence
+```
+
+The site's [Method & data](../site/src/pages/data.astro) page documents the fields. `catalog.json` holds the labels, units
+and pairing rules that `run.json` carries.
+
+- Every write is conditional (`If-None-Match: *`), so nothing published is ever replaced. Repeating an interrupted upload
+  skips identical files and stops on a different one.
+- `latest.json` is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
+- `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The publisher asserts the last two, so
+  publish from the machine and checkout that measured.
+
+## One-time setup
+
+[`bench.yml`](../.github/workflows/bench.yml) needs these. All names are exact. Cloudflare items go in the account that
+owns `moq.dev`.
+
+1. R2 bucket `bench-moq-dev`, with public access off. The Worker serves it.
+2. Worker `bench-moq-dev` with the custom domain `bench.moq.dev`. An empty placeholder is enough, and it creates the DNS
+   record. The workflow's token can update the Worker but not add a domain.
+3. R2 API token: Object Read & Write, on `bench-moq-dev` only.
+4. API token: Workers Scripts Edit and Account Settings Read on the account, Workers Routes Edit on the `moq.dev` zone.
+5. GitHub environment `publish` on `moq-dev/bench`, with deployment branches limited to `main`, and these secrets:
+   `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` from step 3, and `CLOUDFLARE_API_TOKEN` from step 4.
+6. Runner access: `"bench/.github/workflows/bench.yml@refs/heads/main"` in the `public-async.moq-dev` runner allowlist.
+
+Then dispatch the workflow with `run`. `deploy` rebuilds the site from the runs already published.

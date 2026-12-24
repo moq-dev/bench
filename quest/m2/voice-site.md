@@ -78,10 +78,6 @@ Implementation steps:
     so Voice AI never blocks conferencing updates).
   - Leave the cron off until launch.
 
-## Required
-
-- [Build the bench.moq.dev site, R2 upload pipeline and run workflow](/quest/m1/site.md) - shared Astro site shell, R2 deployment pipeline, and `azure-x64` runner setup
-
 ## Related
 
 - [moq-dev/bench#10](https://github.com/moq-dev/bench/issues/10) - parent Voice site issue
