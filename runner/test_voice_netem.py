@@ -93,8 +93,8 @@ class VoiceNetem(Isolated):
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
     def test_unfair_replies_void_the_run(self):
-        # 80 payloads outweigh the 2 s of echo the blackout still catches.
-        for name, change, reason in (("moq-native-direct", {"FIXTURE_BURST": "80"}, "unsent when the downlink blackout began"),
+        # With 50 payloads sent up front, less than half of the reply is left for the loss.
+        for name, change, reason in (("moq-native-direct", {"FIXTURE_BURST": "50"}, "unsent when the downlink blackout began"),
                                      ("moq-native-direct", {"FIXTURE_TTS_SPEED": "1000"}, "outran the shared schedule"),
                                      ("ws-opus", {"FIXTURE_TTS_SPEED": "1"}, "fell behind the shared schedule")):
             cell = VoiceCell(name, "tts-blackout-2000")
