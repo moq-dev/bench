@@ -17,7 +17,7 @@ Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
 
 - ✅ Split `js-direct.md` from `native.md` so pure-Rust MoQ Native Direct +
   Relay proceed immediately while `moq-js-direct` keeps its dependencies on
-  `js-relay.md` and stable Chrome 159 `WebTransport.getStats()` send-rate
+  `js-relay.md` and Chrome 160 `WebTransport.getStats()` send-rate
   estimates (preserving shipping-Chrome parity with WebRTC).
 
 Decided 2026-12-24 (maintainer, `/quest-yolo`): ✅ use stock Chromium 161 for
