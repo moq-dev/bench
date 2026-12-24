@@ -1,6 +1,6 @@
 // Chromium exposes the track interfaces on Window. Transfer their streams
 // so neither media loop shares an event loop with signaling or getStats().
-function worker(job, streams) {
+function worker(job, streams = {}) {
 	const thread = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
 	const ready = Promise.withResolvers();
 	const started = Promise.withResolvers();
@@ -110,28 +110,18 @@ export function scanout(feedback_ms, refresh_ms) {
 	return feedback_ms < refresh_ms / 2 ? refresh_ms : 0;
 }
 
-// Attach to both incoming tracks before playback. Stop after draining playout.
-export async function capture(stream) {
-	const tracks = {};
-	for (const track of stream.getTracks()) {
-		if (tracks[track.kind]) throw Error('duplicate ' + track.kind);
-		// The one-frame video default loses bursts while the previous frame
-		// uploads. Allow up to epoch 1's longest queue (cellular-deep, 2 s).
-		const maxBufferSize = 2 * (track.kind === 'video' ? 30 : 100);
-		tracks[track.kind] = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
-	}
-	if (!tracks.video || !tracks.audio) throw Error('expected audio and video');
+// Prepare to capture one video and one audio track. Preparing takes half a
+// second, so finish it before media flows, then attach each track as it arrives.
+export async function capture() {
 	const refresh_ms = await refreshInterval();
+	const output = worker('receive');
 	// Chromium pulls remote audio only during active playout. Keep it apart from
 	// the video element, which waits for a first frame before playing anything.
 	const playout = new Audio();
-	playout.srcObject = new MediaStream(stream.getAudioTracks());
-	void playout.play();
 	// Chromium reports when it expects to display each frame of a rendered video.
 	const screen = document.createElement('video');
 	screen.autoplay = true;
 	screen.muted = true;
-	screen.srcObject = new MediaStream(stream.getVideoTracks());
 	document.body.append(screen);
 	const shown = new Map();
 	const feedback = [];
@@ -146,12 +136,28 @@ export async function capture(stream) {
 	// The processor taps audio as Chromium fills the output device's buffers.
 	// A context on the same default device reports how long they take to play.
 	const device = new AudioContext();
-	const output = worker('receive', tracks);
 	await output.ready;
+	const attached = new Set();
 	return {
+		// Everything before this call is lost, so attach the moment a track
+		// arrives. Nothing here waits, or the track would play on unread.
+		attach(track) {
+			const { kind } = track;
+			if (attached.has(kind)) throw Error('duplicate ' + kind);
+			attached.add(kind);
+			// The one-frame video default loses bursts while the previous frame
+			// uploads. Allow up to epoch 1's longest queue (cellular-deep, 2 s).
+			const maxBufferSize = 2 * (kind === 'video' ? 30 : 100);
+			const stream = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
+			output.thread.postMessage({ command: 'attach', kind, stream }, [stream]);
+			const element = kind === 'video' ? screen : playout;
+			element.srcObject = new MediaStream([track]);
+			if (kind === 'audio') void playout.play();
+		},
 		// The origin and every timestamp are CLOCK_MONOTONIC. The offset from
 		// monotonic() converts them for this browser.
 		async stop(origin_ms, offset) {
+			if (attached.size !== 2) throw Error('expected audio and video');
 			const audio_output_ms = device.outputLatency * 1000;
 			if (device.state !== 'running' || !(audio_output_ms > 0)) throw Error('unknown audio output latency');
 			playout.pause();

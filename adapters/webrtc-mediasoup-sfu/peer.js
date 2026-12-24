@@ -70,10 +70,9 @@ async function send(device, options, offset) {
 async function receive(device, options, offset) {
 	const transport = device.createRecvTransport(options);
 	const connected = wire(transport);
-	const incoming = new MediaStream();
+	const output = await capture();
 	for (const subscription of await call('consume', { role, rtpCapabilities: device.recvRtpCapabilities }))
-		incoming.addTrack((await transport.consume({ ...subscription, streamId: 'bench' })).track);
-	const output = await capture(incoming);
+		output.attach((await transport.consume({ ...subscription, streamId: 'bench' })).track);
 	await connected;
 	await call('resume', {});
 	await publish('receiving', {});
