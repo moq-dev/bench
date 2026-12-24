@@ -1,7 +1,7 @@
 name: bench
 run-name: ${{ inputs.action }} ${{ inputs.action == 'run' && inputs.suite || '' }}
 
-# Each launch adds its suite's monthly schedule here and names the suite in SUITE, since a schedule has no inputs
+# Each launch adds its suite's monthly schedule here and names it in SUITE and run-name, since a schedule has no inputs
 # (quest/m1/site-and-schedule.md, quest/m2/voice-site-and-schedule.md):
 #   schedule:
 #     - cron: "0 8 1 * *"

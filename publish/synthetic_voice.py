@@ -59,6 +59,15 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
     return value
 
 
+def aec_mode(cell: VoiceCell) -> str:
+    """Name the echo canceller the way each real row does."""
+    if scenario_policy(cell.profile)["kind"] != "aec":
+        return "none"
+    if cell.adapter.startswith("moq-js"):
+        return "browser-baseline"
+    return "browser-default" if cell.adapter == "webrtc-livekit-sfu" else "libwebrtc-aec3 echoCancellation"
+
+
 def manifest(cell: VoiceCell, marked: bool) -> dict:
     """Fill in the runtime observations the runner demands of this row."""
     transport, codec, topology, _ = VOICE_ADAPTERS[cell.adapter]
@@ -67,7 +76,7 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         adapter=cell.adapter, mode=cell.mode, transport=transport, codec=codec, negotiated_codec=codec, topology=topology,
         sample_rate_hz=24_000 if codec == "pcm16" else 48_000, channels=1, bitrate_bps=384_000 if codec == "pcm16" else 32_000,
         max_latency_ms=None if uncapped else latency_budget(policy), encoded_bytes=dict(up=ENCODED, down=ENCODED),
-        encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode="none", media_interface="veth-c",
+        encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
         versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
         hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=list(range(REPLY_CHUNKS))))
     if uncapped:
@@ -153,7 +162,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             shared[path.name, key] = path
 
     for cell in matrix():
-        policy, source, profile = scenario_policy(cell.profile), VOICE_ADAPTERS[cell.adapter][3], cell.profile
+        policy, profile = scenario_policy(cell.profile), cell.profile
+        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", VOICE_ADAPTERS[cell.adapter][3])
         for seed in voice.SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
@@ -163,7 +173,7 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
                 require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
-            write(path / "presentation.json", source, lambda: dict(uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane="user", source=source)))
+            write(path / "presentation.json", source, lambda: dict(uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source)))
             write(path / "report.json", (cell, seed), lambda: scores)
             write(path / "transcript.json", (cell, seed), lambda: dict(
                 reference=SENTENCE, hypothesis=scores["uplink"]["hypothesis"], entities=ENTITIES, text_normalizer_version=TEXT_NORMALIZER_VERSION))

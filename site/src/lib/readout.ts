@@ -67,7 +67,8 @@ export function absent(key: string): string {
 
 /** Say a value in a few words beside another one, or one of its seeds. Nothing that never came was "never late". */
 export function beside({ text, short }: Value, one = text): string {
-	return `${one} ${one.endsWith("never") ? "arrived" : short}`.trim();
+	const words = one.endsWith("never") ? "arrived" : one === "1" ? short.replace(/s$/, "") : short;
+	return `${one} ${words}`.trim();
 }
 
 function value(run: Labels, cell: Scored, key: string): Value {

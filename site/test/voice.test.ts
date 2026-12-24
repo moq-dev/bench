@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { parse, parts, spans } from "@/voice/lib/delay";
-import { groupOf, notes, page, shown, TABLES } from "@/voice/lib/run";
+import { canceller, groupOf, notes, page, shown, TABLES } from "@/voice/lib/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
@@ -98,6 +98,25 @@ test("the results page has a row for every stack in every test it charts", () =>
 		);
 		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)}`);
 		expect([label, scenario, inChart || inTable]).toEqual([label, scenario, true]);
+	}
+});
+
+test("echo rows say what removes the echo and where the reply was captured", () => {
+	const names = {
+		"libwebrtc-aec3 echoCancellation+noiseSuppression": "Chromium AEC3",
+		"browser-default": "Chromium AEC3",
+		"browser-baseline": "no canceller",
+		off: "no canceller",
+		none: "no canceller",
+		"sonora 1.2": "sonora 1.2",
+	};
+	for (const [mode, name] of Object.entries(names)) expect(canceller(mode)).toBe(name);
+	const echo = measured.filter(({ scenario }) => scenario === "aec");
+	expect(echo.length).toBeGreaterThan(0);
+	const stacks = texts(at("/voice/"), "main .numbers tbody th");
+	for (const { adapter, label, href } of echo) {
+		expect(stacks).toContain(`${label} ${adapter.startsWith("moq-") ? "no canceller" : "Chromium AEC3"}`);
+		expect(texts(at(href), "main dd")).toContain("In the simulated room, where the microphone hears it too");
 	}
 });
 

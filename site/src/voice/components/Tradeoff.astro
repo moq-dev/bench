@@ -15,6 +15,8 @@ interface Props {
 	scenarios: string[];
 	start?: string;
 	late?: string;
+	/** A shorter name for `late`, which shares a phone's width with the other side's. */
+	title?: string;
 	/** What is lost. With `rest`, it is what a percentage falls short of 100 by. */
 	lost?: string;
 	rest?: string;
@@ -30,6 +32,7 @@ const {
 	scenarios,
 	start = scenarios[0],
 	late = "uplink.end_of_turn_ms",
+	title = run.metrics[late].label,
 	lost = "uplink.wer",
 	rest,
 	also = ["uplink.speech_coverage_pct"],
@@ -75,11 +78,11 @@ const panels = scenarios.map((name) => ({
 	{panels.map(({ name, groups }, panel) => (
 		<div class={`panel ${id}-${panel}`}>
 			<div class="sheet">
-				<table class="trade" aria-label={run.scenarios[name].label}>
+				<table class:list={["trade", { wide: also.length > 1 }]} aria-label={run.scenarios[name].label}>
 					<thead>
 						<tr>
 							<th scope="col" class="who">Stack</th>
-							<th scope="col" class="late"><small aria-hidden="true">{tick(ends.late, run.metrics[late])}</small>{run.metrics[late].label}</th>
+							<th scope="col" class="late"><small aria-hidden="true">{tick(ends.late, run.metrics[late])}</small>{title}</th>
 							<th scope="col" class="lost">{rest ?? loss.label}<small aria-hidden="true">{tick(ends.lost, loss)}</small></th>
 						</tr>
 					</thead>
@@ -118,7 +121,7 @@ const panels = scenarios.map((name) => ({
 												{right.span && <u style={`left:${right.from};width:${right.span}`} />}
 											</span>
 											<b>{said}</b>
-											{others.map((each) => <small>{beside(each)}</small>)}
+											<small>{others.map((each, i) => <span>{`${i ? ", " : ""}${beside(each)}`}</span>)}</small>
 										</td>
 									</tr>
 								);
@@ -149,8 +152,14 @@ const panels = scenarios.map((name) => ({
 	.trade {
 		--value: 4.4rem;
 		--words: 9.5rem;
+		--late: calc(50% - 7.5rem);
 		display: block;
 		padding: 0.6rem 0 0.5rem;
+	}
+
+	.trade.wide {
+		--words: 16.5rem;
+		--late: calc(50% - 11rem);
 	}
 
 	.trade thead,
@@ -161,7 +170,7 @@ const panels = scenarios.map((name) => ({
 	.trade tr {
 		position: relative;
 		display: grid;
-		grid-template-columns: 12rem minmax(0, calc(50% - 7.5rem)) minmax(0, 1fr);
+		grid-template-columns: 12rem minmax(0, var(--late)) minmax(0, 1fr);
 		align-items: center;
 		padding: 0 0.9rem;
 	}
@@ -311,7 +320,8 @@ const panels = scenarios.map((name) => ({
 	}
 
 	@media (max-width: 48rem) {
-		.trade {
+		.trade,
+		.trade.wide {
 			--value: 3.3rem;
 			--words: 3.1rem;
 		}
@@ -360,12 +370,19 @@ const panels = scenarios.map((name) => ({
 			top: 0.3rem;
 		}
 
-		.trade td.lost small + small {
+		.trade td.lost span + span {
 			display: none;
 		}
 
 		.trade td.gap {
 			grid-column: 1 / -1;
+		}
+	}
+
+	/* The smallest screens have room for the headings alone. */
+	@media (max-width: 21rem) {
+		.trade thead small {
+			display: none;
 		}
 	}
 </style>

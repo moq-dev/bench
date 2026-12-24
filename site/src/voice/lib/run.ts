@@ -19,9 +19,10 @@ export interface VoiceSeed {
 	/** How long the stack waits for late speech, or null when it has no such setting. */
 	budget_ms: number | null;
 	webrtc: Record<"red" | "inband_fec" | "dred" | "audio_nack", boolean> | null;
-	/** The echo canceller that ran. */
+	/** The echo canceller that ran, as its row names it. */
 	canceller: string;
-	presentation: Seed["presentation"];
+	/** Where the reply was captured. `room` is the simulated one that echo tests play into. */
+	presentation: Seed["presentation"] | "room";
 	encoded_bytes: { up: number; down: number };
 	impaired_bytes: number;
 }
@@ -118,6 +119,12 @@ export function tables(scored: string[]) {
 	return TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => scored.includes(key)) })).filter(
 		(table) => table.keys.length,
 	);
+}
+
+/** Name an echo canceller. Rows without one say so in different ways. */
+export function canceller(mode: string): string {
+	if (["none", "off", "browser-baseline"].includes(mode)) return "no canceller";
+	return mode === "browser-default" || mode.startsWith("libwebrtc-aec3 ") ? "Chromium AEC3" : mode;
 }
 
 /** Say a short time the way people do. */

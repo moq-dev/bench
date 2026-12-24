@@ -65,11 +65,14 @@ const css = Object.entries(choices)
 
 	.pickers fieldset > div {
 		display: flex;
-		flex-wrap: wrap;
 	}
 
+	/* Options stay in one row, and a long name takes two lines on a phone. */
 	.pickers label {
 		position: relative;
+		display: grid;
+		align-items: stretch;
+		text-align: center;
 		cursor: pointer;
 	}
 
@@ -119,5 +122,12 @@ const css = Object.entries(choices)
 		outline-offset: 2px;
 		position: relative;
 		z-index: 1;
+	}
+
+	@media (max-width: 48rem) {
+		.pickers label span {
+			padding: 0.4rem 0.6rem;
+			font-size: 0.9rem;
+		}
 	}
 </style>

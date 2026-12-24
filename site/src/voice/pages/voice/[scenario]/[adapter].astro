@@ -12,7 +12,7 @@ import Delay from "@/voice/components/Delay.astro";
 import Notes from "@/voice/components/Notes.astro";
 import Words from "@/voice/components/Words.astro";
 import { VOICE_DOCS } from "@/voice/lib/files";
-import { cell, conditions, groupOf, notes, page, tables, time } from "@/voice/lib/run";
+import { canceller, cell, conditions, groupOf, notes, page, tables, time } from "@/voice/lib/run";
 
 export function getStaticPaths() {
 	return Object.keys(latest("voice").cells).map((path) => {
@@ -30,6 +30,11 @@ const others = rows(run).flatMap((each) => each.adapters).filter((row) => run.ce
 const siblings = run.groups[group].scenarios.filter((each) => run.cells[cell(id, each)]);
 const kb = (bytes: number) => `${(bytes / 1e3).toFixed(1)} kB`;
 const FEATURES = { red: "RED", inband_fec: "Opus FEC", dred: "DRED", audio_nack: "NACK" } as const;
+const CAPTURED = {
+	browser: "At the browser's speaker",
+	runner: "After decoding, plus a fixed speaker delay",
+	room: "In the simulated room, where the microphone hears it too",
+};
 const raw = [
 	{ file: "adapter.json", about: "What the stack negotiated" },
 	{ file: "impairment.report.json", about: "What the kernel did to the link" },
@@ -98,11 +103,11 @@ const raw = [
 								...(seen.webrtc
 									? Object.entries(FEATURES).map(([key, label]): [string, string] => [label, seen.webrtc?.[key as keyof typeof FEATURES] ? "negotiated" : "off"])
 									: []),
-								["Echo canceller", seen.canceller === "none" ? "None" : seen.canceller],
+								["Echo canceller", canceller(seen.canceller).replace(/^no .*/, "None")],
 								["Encoder", seen.encoder],
 								["Decoder", seen.decoder],
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
-								["Reply captured", seen.presentation === "browser" ? "At the browser's speaker" : "After decoding, plus a fixed speaker delay"],
+								["Reply captured", CAPTURED[seen.presentation]],
 								["Speech encoded", `${kb(seen.encoded_bytes.up)} up, ${kb(seen.encoded_bytes.down)} down`],
 								["Crossed the impaired link", kb(seen.impaired_bytes)],
 							]}

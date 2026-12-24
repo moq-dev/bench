@@ -29,8 +29,8 @@ Steps:
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
   playable conversation clips. Without a published A/V run, the site shows only
   the Voice view, and nothing needs changing for that.
-- Turn on the monthly cron in `bench.yml`, set `SUITE` for it, since a schedule
-  has no inputs, and allow `schedule` in `site/test/workflow.test.ts`.
+- Turn on the monthly cron in `bench.yml`, set `SUITE` and `run-name` for
+  it, since a schedule has no inputs, and allow `schedule` in `site/test/workflow.test.ts`.
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev/voice`
   from the Voice AI blog posts and ask the maintainer to try and promote it.
 

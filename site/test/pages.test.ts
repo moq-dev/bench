@@ -92,7 +92,7 @@ test("no page shows a blank, a NaN or an undefined value", () => {
 
 test("every cell has a page and every link leads somewhere", () => {
 	for (const path of Object.keys(run.cells)) expect(html.has(ref(path).href)).toBe(true);
-	expect(dead(html, dist, data)).toEqual([]);
+	expect(dead(html, dist, data).slice(0, 20)).toEqual([]);
 });
 
 test("synthetic pages say so and stay out of search", () => {
