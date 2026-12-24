@@ -283,6 +283,7 @@ class Runner(unittest.TestCase):
 
     def test_browser_on_another_device(self):
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": 16.4, "scanout_ms": 0})
+        self.present(SENDER, observed={**BROWSER, "display_feedback_ms": -3})
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": None, "scanout_ms": 0, "decoded_frames": 0}, video=())
         for bad in (dict(refresh_ms=8.3), dict(refresh_ms=None), dict(audio_output_ms=10), dict(audio_output_ms=32),
                     dict(decoded_frames=3), dict(scanout_ms=0), dict(display_feedback_ms=16.4), dict(scanout_ms=16),

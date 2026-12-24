@@ -23,8 +23,7 @@ def check(observed, frames):
     if not isinstance(observed, dict):
         raise ValueError("missing the browser's receiver.presentation delays")
     refresh, scanout, feedback = (observed.get(key) for key in ("refresh_ms", "scanout_ms", "display_feedback_ms"))
-    tolerance = DEVICE["refresh_tolerance_ms"]
-    if not near(refresh, REFRESH_MS, tolerance):
+    if not near(refresh, REFRESH_MS, DEVICE["refresh_tolerance_ms"]):
         raise ValueError(f"expected a {REFRESH_MS:.2f} ms refresh, got {refresh}")
     if not near(observed.get("audio_output_ms"), DEVICE["audio_output_ms"], DEVICE["audio_tolerance_ms"]):
         raise ValueError(f"expected {DEVICE['audio_output_ms']} ms of audio output, got {observed.get('audio_output_ms')}")
@@ -34,8 +33,9 @@ def check(observed, frames):
         # Without any video there is no display feedback to complete.
         if frames or scanout != 0:
             raise ValueError("missing display feedback")
-    elif scanout not in (0, refresh) or not near(feedback, REFRESH_MS - scanout, tolerance):
-        # A real display reports the scanout itself. Headless output has it added.
+    elif scanout not in (0, refresh) or not near(feedback, refresh - scanout, refresh / 2):
+        # A real display reports the scanout itself. Headless output has it added. Feedback is
+        # noisy and moves no timestamp, so it only has to name the right refresh.
         raise ValueError(f"expected one refresh of scanout, got {feedback} ms reported plus {scanout} ms added")
 
 
