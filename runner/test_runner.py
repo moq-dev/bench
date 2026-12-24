@@ -348,16 +348,17 @@ class RunQueue(unittest.TestCase):
         # It waited far past the limit all the same.
         self.assertGreater(max(proc["wait_s"] for row in rows for proc in row["processes"]), 10 * host.MAX_WAIT_MS / 1000)
 
-    def scan(self, *windows, busy_ms=6400):
+    def scan(self, *windows, busy_ms=(6400,) * 4):
         """Feed one thread's cumulative (CPU, wait) in ms through 100 ms windows of a 64-core host."""
-        clock = iter([(i * 10**8, i * busy_ms * 10**6) for i in range(len(windows) + 1)])
+        clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
+        reading = iter([[]] + [[(1, 1, *(ms * 10**6 for ms in window))] if window else [] for window in windows])
+        # Pid 1 stands for a live thread nobody restricted.
         with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
+              patch.object(host.Waits, "_read", lambda _: next(reading)),
               patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
-            waits, peaks = host.Waits(os.getpid(), 5), []
-            for window in windows:
-                reading = [(os.getpid(), os.getpid(), *(ms * 10**6 for ms in window))] if window else []
-                with patch.object(host.Waits, "_read", return_value=reading):
-                    waits.scan()
+            waits, peaks = host.Waits(1, 5), []
+            for _ in windows:
+                waits.scan()
                 peaks.append(waits.take()["wait_ms"])
         return peaks
 
@@ -366,8 +367,10 @@ class RunQueue(unittest.TestCase):
         self.assertEqual(self.scan((10, 3), (20, 17), (30, 42)), [3, 14, 25])
         # A scan can miss a thread. A smaller reading is a new thread with a reused ID.
         self.assertEqual(self.scan((10, 50), None, (20, 51), (1, 2)), [50, 0, 1, 2])
-        # Others ran for 5 ms, so they cannot explain a 30 ms wait.
-        self.assertEqual(self.scan((40, 30), busy_ms=45), [0])
+        # Others ran for 10 ms in all, so they cannot explain a 30 ms wait.
+        self.assertEqual(self.scan((40, 0), (80, 30), busy_ms=(45, 45)), [0, 0])
+        # Others filled the host in the window where the wait began, then stopped.
+        self.assertEqual(self.scan((10, 0), (20, 50), busy_ms=(6400, 10)), [0, 50])
         # The capture filled the host by itself.
         self.assertEqual(self.scan((6100, 30)), [0])
         with patch.object(os, "getpriority", side_effect=[0, 10]):

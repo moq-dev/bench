@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import time
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -56,10 +57,11 @@ class Waits:
     def __init__(self, root: int, min_idle_pct: float):
         self.root, self.min_idle_pct = root, min_idle_pct
         self.cpus, self.nice = os.sched_getaffinity(0), os.getpriority(os.PRIO_PROCESS, 0)
-        self.threads, self.wait_ns = {}, {root: 0}
-        self.live = []
-        self.worst = dict(wait_ms=0)
-        self.previous = self._clock()
+        Path("/proc/self/schedstat").read_text()  # Fail here on a kernel without it.
+        self.wait_ns, self.tree_ns, self.worst = {}, 0, dict(wait_ms=0)
+        self.threads = {tid: (ran, waited) for _, tid, ran, waited in self._read()}
+        # Host and capture CPU at each scan, to look back over a wait of several seconds.
+        self.history = deque([(*self._clock(), 0)], maxlen=64)
 
     @staticmethod
     def _clock():
@@ -88,28 +90,31 @@ class Waits:
 
     def scan(self):
         """Close one window. The kernel books a wait once it ends, so none is split."""
-        tree_ns, waits = 0, []
+        waits = []
         for pid, tid, ran, waited in self._read():
             # A thread missed by one scan keeps its last reading. A reused ID starts over.
             before = self.threads.get(tid, (0, 0))
             if ran < before[0] or waited < before[1]:
                 before = (0, 0)
             self.threads[tid] = (ran, waited)
-            tree_ns += ran - before[0]
+            self.tree_ns += ran - before[0]
             waits.append((waited - before[1], pid, tid))
             self.wait_ns[pid] = self.wait_ns.get(pid, 0) + waited - before[1]
-        now = self._clock()
-        elapsed_ns, busy_ns = (after - before for after, before in zip(now, self.previous))
-        self.previous = now
+        opened = self.history[-1][0]
+        now = (*self._clock(), self.tree_ns)
         cores = os.cpu_count()
         for wait_ns, pid, tid in sorted(waits, reverse=True):
             if wait_ns <= 1e6 * self.worst["wait_ms"]:
                 break
+            # A wait that ended in this window may have begun that long before it.
+            start = next((past for past in reversed(self.history) if past[0] <= opened - wait_ns), self.history[0])
+            elapsed_ns, busy_ns, tree_ns = (after - before for after, before in zip(now, start))
             if (outside(wait_ns, tree_ns, busy_ns, elapsed_ns, cores, len(self.cpus) < cores, self.min_idle_pct)
                     and not own_choice(pid, tid, self.cpus, self.nice)):
-                self.worst = dict(wait_ms=wait_ns / 1e6, pid=pid, tid=tid, window_ms=elapsed_ns / 1e6,
+                self.worst = dict(wait_ms=wait_ns / 1e6, pid=pid, tid=tid, span_ms=elapsed_ns / 1e6,
                                   tree_cpu_ms=tree_ns / 1e6, host_cpu_ms=busy_ns / 1e6)
                 break
+        self.history.append(now)
 
     def take(self):
         """Return the worst window since the last call."""
@@ -143,7 +148,6 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
     saturated = False
     with path.open("x") as log:
         while True:
-            waits.scan()
             current = sample(waits)
             print(json.dumps(current), file=log, flush=True)
             worst = current["max_wait"]
@@ -168,6 +172,8 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
             for _ in range(round(1 / WINDOW_S)):
                 try:
                     capture.wait(timeout=WINDOW_S)
-                    break
                 except subprocess.TimeoutExpired:
-                    waits.scan()
+                    pass
+                waits.scan()
+                if capture.returncode is not None:
+                    break

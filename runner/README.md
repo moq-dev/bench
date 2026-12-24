@@ -264,13 +264,13 @@ Two rules void a capture on a contended host, from launch to exit:
 An adapter that starves itself keeps its result. The wait rule ignores:
 
 - a thread that narrowed its own CPU affinity or lowered its own priority.
-- a window in which the adapter used over 95% of the host by itself.
-- a wait longer than everything else on the host ran in that window, unless
-  the runner itself was denied some cores.
+- a wait during which the adapter used over 95% of the host by itself.
+- a wait longer than everything else on the host ran meanwhile, unless the
+  runner itself was denied some cores.
 
-A capture is not cleared of self-inflicted waits shorter than that. Threads that
-all wake at once can queue behind each other while other work also runs, and
-such a wait counts as contention.
+One case stays ambiguous. When an adapter's own threads queue behind each other
+while other work also runs, the wait counts as contention. Rerun on a quiet
+host, where the last rule keeps the result.
 
 The epoch-1 Clean gates apply to the scored window of every seed. Require
 native 1280×720 decoding in every frame, at least 29 effective fps and 98%
