@@ -49,7 +49,8 @@ export function recording(blocks, origin) {
 	let cut;
 	for (const run of runs) {
 		const played = run.start + typical;
-		const first = Math.max(run.sample, Math.round((origin - played) * 48));
+		// Allow for float error on a block that plays exactly at the origin.
+		const first = Math.max(run.sample, Math.ceil((origin - played) * 48 - 1e-6));
 		if (first >= run.end) continue;
 		cut ??= first;
 		audio.push({ sample: first - cut, capture_ms: played + first / 48 });
