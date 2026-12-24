@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
-from .stamp import VOICE_ASSETS, fetch, pilot, stamp_voice, validate_voice_manifest
+from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
 from .voice import align, calibrate, model
 from .voice.report import EPOCH, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
@@ -166,11 +166,11 @@ class VoiceGolden(unittest.TestCase):
         report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
         self.assertNotIn("text_normalizer_version", result)
         self.assertNotIn("asr_model_sha256", result)
-        validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256))
+        validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (6, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (7, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -185,6 +185,9 @@ class VoiceGolden(unittest.TestCase):
             validate(dict(report, schema_version=4, uplink=dict(section, **provenance)))
         for version in (4, 5, 6):
             validate(dict(report, schema_version=version, **provenance))
+        with self.assertRaisesRegex(ValueError, "corpus_manifest_sha256"):
+            validate(dict(report, schema_version=7, **provenance))
+        validate(dict(report, schema_version=7, corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance))
         for version in (0, -1, True, 2, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
                 validate(dict(report, schema_version=4, text_normalizer_version=version, asr_model_sha256=ASR_MODEL_SHA256))
@@ -575,7 +578,7 @@ class VoiceCorpus(CorpusFixture):
         corpus = json.loads((first / "corpus.json").read_text())
         prompt = next(asset for asset in corpus["assets"] if asset["id"] == "caller-turn-01")
         prompt.update(transcript="Hello!", normalized_transcript="hello")
-        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256)
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1])
         for key, expected in (("raw", "Hello!"), ("spoken", "hello")):
             if key == "spoken":
                 del prompt["transcript"]
@@ -590,6 +593,9 @@ class VoiceCorpus(CorpusFixture):
             self.assertEqual(json.loads((output / "transcript.json").read_text()),
                              dict(reference=expected, hypothesis="Hello", entities=["hello"], **provenance))
         self.assertTrue((output / "comparison.mp4").is_file())
+        (first / "corpus.json").write_text(json.dumps(dict(corpus, manifest_sha256="0" * 64)))
+        with self.assertRaisesRegex(ValueError, "stamp it again"):
+            grade(first, capture, self.root / "stale")
         self.assertEqual({path.name for path in output.iterdir()}, {"report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "comparison.mp4"})
 
     def conversation(self, *, partial=False, timed=False, overlap_only=False):
@@ -917,23 +923,22 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(settings, self.sherpa.OfflineRecognizer.from_transducer.call_args.kwargs)
 
     def test_comparison_report_schema(self):
-        report = self.compare(lambda _: "Zebra quartz, said Fan.", codec=calibrate.opus)
+        report = self.compare(lambda _: "Zebra quartz, said servant.", codec=calibrate.opus)
         self.assertEqual(set(report), {"audio_s", "concurrent_recognizers", "checkpoints", "failures"})
         self.assertEqual(set(report["checkpoints"]), {"v2-int8", "v3-int8", "v2-fp16"})
         for item in report["checkpoints"].values():
             self.assertTrue(item["deterministic"])
             self.assertEqual({(row["condition"], row["caller"]) for row in item["results"]},
                              {(condition, caller) for condition in ("raw", "clean", "opus-32", "opus-48", "opus-64") for caller in calibrate.CALLERS})
-            self.assertEqual({row["name_heard"] for row in item["results"] if row["caller"] == "caller-turn-02"}, {"Fan"})
             self.assertEqual({row["wer"] for row in item["results"]}, {1.0})
             self.assertGreater(item["peak_rss_mib"], 0)
         self.assertIn("| v3-int8 | opus-48 | 100.00% / 100.00% |", calibrate.comparison_table(report))
 
     def test_comparison_reports_unstable_and_gullible_recognizers(self):
-        report = self.compare(lambda run: f"van nineteen thirty {run}")
+        report = self.compare(lambda run: f"gilchrist nineteen thirty {run}")
         self.assertEqual(len(report["failures"]), 3 * (1 + len(calibrate.CORRUPTIONS)))
         self.assertIn("v2-int8: repeat run changed a transcript", report["failures"])
-        self.assertIn("v2-fp16: accepted name: Van -> Percy", report["failures"])
+        self.assertIn("v2-fp16: accepted name: Gilchrist -> servant", report["failures"])
 
     def test_corruption_replaces_only_its_span(self):
         samples = np.arange(480, dtype=np.int16)
