@@ -1,0 +1,25 @@
+{
+  "name": "bench.moq.dev",
+  "type": "module",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "build": "astro build",
+    "check": "biome ci && tsc --noEmit --runExternalCode && tsc --noEmit -p worker",
+    "fix": "biome check --write"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^5.3.1",
+    "astro": "^7.5.3"
+  },
+  "devDependencies": {
+    "@astrojs/ts-content-mapper": "^0.2.1",
+    "@biomejs/biome": "^2.6.12",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/bun": "^1.4.3",
+    "@types/node": "^26.6.5",
+    "typescript": "7.1.2",
+    "wrangler": "^4.177.0"
+  },
+  "trustedDependencies": []
+}

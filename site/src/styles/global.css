@@ -1,0 +1,448 @@
+/* A strip chart recorder: ruled paper, one blue pen, one orange pen, and heat for trouble. */
+
+:root {
+	color-scheme: light dark;
+	--paper: #eef2eb;
+	--surface: #fbfdfa;
+	--ink: #141d18;
+	--soft: #536059;
+	--rule: #d3ddd2;
+	--axis: #a3b2a7;
+	--pen: #1f5fd6;
+	--pen-2: #c2570c;
+	--wash: #1f5fd614;
+	--gap: #dfe5dd;
+	--gap-ink: #46524b;
+	--layer-0: #8fb0ee;
+	--layer-1: #5b86dd;
+	--layer-2: #1f4fae;
+	--gutter: clamp(1rem, 4vw, 3rem);
+	--numbers: 84%;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--paper: #0f1512;
+		--surface: #151d19;
+		--ink: #e8efea;
+		--soft: #9fada5;
+		--rule: #27322c;
+		--axis: #4a5a51;
+		--pen: #6fa0f5;
+		--pen-2: #dc7a35;
+		--wash: #6fa0f51f;
+		--gap: #242d28;
+		--gap-ink: #b4c0b9;
+		--layer-0: #2f55a0;
+		--layer-1: #5b86dd;
+		--layer-2: #a9c4f7;
+	}
+}
+
+*,
+::before,
+::after {
+	box-sizing: border-box;
+}
+
+html {
+	scroll-padding-top: 1rem;
+	-webkit-text-size-adjust: 100%;
+}
+
+body {
+	margin: 0;
+	background: var(--paper);
+	color: var(--ink);
+	font:
+		400 1rem / 1.5 "Archivo Variable",
+		system-ui,
+		sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+	margin: 0;
+	line-height: 1.1;
+	text-wrap: balance;
+	font-stretch: 112%;
+	font-weight: 680;
+	letter-spacing: -0.015em;
+}
+
+h1 {
+	font-size: clamp(1.85rem, 1.2rem + 2.6vw, 3.1rem);
+	max-width: 22ch;
+}
+
+h2 {
+	font-size: clamp(1.25rem, 1.1rem + 0.7vw, 1.6rem);
+}
+
+h3 {
+	font-size: 1.05rem;
+}
+
+p {
+	margin: 0;
+	max-width: 65ch;
+	text-wrap: pretty;
+}
+
+a {
+	color: inherit;
+	text-decoration-color: var(--axis);
+	text-underline-offset: 0.2em;
+}
+
+a:hover {
+	text-decoration-color: currentcolor;
+}
+
+:focus-visible {
+	outline: 2.5px solid var(--pen);
+	outline-offset: 2px;
+	border-radius: 3px;
+}
+
+code,
+pre {
+	font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	font-size: 0.88em;
+}
+
+.skip {
+	position: absolute;
+	left: -99rem;
+	z-index: 20;
+	background: var(--ink);
+	color: var(--paper);
+	padding: 0.6rem 1rem;
+}
+
+.skip:focus {
+	left: 0.5rem;
+	top: 0.5rem;
+}
+
+.warning {
+	max-width: none;
+	padding: 0.5rem var(--gutter);
+	background: var(--ink);
+	color: var(--paper);
+	font-size: 0.9rem;
+}
+
+.masthead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.5rem 2.5rem;
+	padding: 1.1rem var(--gutter) 0;
+	border-bottom: 1px solid var(--axis);
+}
+
+.mark {
+	font-weight: 800;
+	font-stretch: 122%;
+	font-size: 1.15rem;
+	letter-spacing: -0.02em;
+	text-decoration: none;
+}
+
+.mark span {
+	font-weight: 450;
+	color: var(--soft);
+}
+
+.masthead nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 0.25rem;
+	margin: 0 0 -1px -0.8rem;
+}
+
+.masthead nav a {
+	padding: 0.55rem 0.8rem 0.7rem;
+	white-space: nowrap;
+	text-decoration: none;
+	color: var(--soft);
+	border-bottom: 3px solid transparent;
+}
+
+@media (max-width: 48rem) {
+	.masthead nav a {
+		padding-block: 0.5rem 0.45rem;
+		font-size: 0.95rem;
+	}
+}
+
+.masthead nav a:hover {
+	color: var(--ink);
+}
+
+.masthead nav a[aria-current] {
+	color: var(--ink);
+	font-weight: 620;
+	border-color: var(--ink);
+}
+
+.masthead nav a:focus-visible {
+	outline-offset: -3px;
+}
+
+main {
+	padding: clamp(1.5rem, 4vw, 3rem) var(--gutter) 4rem;
+	max-width: 92rem;
+	margin: 0 auto;
+	display: grid;
+	gap: clamp(2rem, 5vw, 3.5rem);
+}
+
+main > * {
+	min-width: 0;
+}
+
+.lede {
+	display: grid;
+	gap: 0.8rem;
+}
+
+.lede p {
+	font-size: 1.1rem;
+	color: var(--soft);
+}
+
+section {
+	display: grid;
+	gap: 1rem;
+	min-width: 0;
+}
+
+footer {
+	border-top: 1px solid var(--axis);
+	padding: 1.5rem var(--gutter) 3rem;
+	color: var(--soft);
+	font-size: 0.9rem;
+	display: grid;
+	gap: 0.4rem;
+}
+
+/* Sheets hold wide tables. They scroll on their own so the page never does. */
+.sheet {
+	overflow-x: auto;
+	background: var(--surface);
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	overscroll-behavior-x: contain;
+}
+
+table {
+	border-collapse: separate;
+	border-spacing: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+th {
+	text-align: left;
+	font-weight: 560;
+}
+
+/* Rows of three seeds: a value, then where each seed fell. */
+.numbers {
+	width: 100%;
+	font-size: 0.95rem;
+}
+
+.numbers th,
+.numbers td {
+	padding: 0.5rem 0.7rem;
+	border-bottom: 1px solid var(--rule);
+	vertical-align: top;
+}
+
+.numbers thead th {
+	vertical-align: bottom;
+	font-size: 0.85rem;
+	line-height: 1.25;
+	min-width: 6.4rem;
+}
+
+.numbers thead small {
+	display: flex;
+	justify-content: space-between;
+	color: var(--soft);
+	font-weight: 400;
+	margin-top: 0.3rem;
+	font-stretch: var(--numbers);
+}
+
+.numbers th:first-child,
+.matrix th:first-child {
+	position: sticky;
+	left: 0;
+	z-index: 2;
+	background: var(--surface);
+}
+
+.numbers th:first-child {
+	min-width: 10.5rem;
+}
+
+.numbers tr:last-child > * {
+	border-bottom: 0;
+}
+
+.numbers .group th,
+.matrix .group th {
+	color: var(--soft);
+	font-size: 0.82rem;
+	font-weight: 450;
+	padding-top: 1rem;
+	padding-bottom: 0.3rem;
+}
+
+.numbers td b {
+	font-weight: 600;
+	font-stretch: var(--numbers);
+	white-space: nowrap;
+}
+
+.numbers td small {
+	display: block;
+	color: var(--soft);
+	font-size: 0.8rem;
+	line-height: 1.3;
+	font-stretch: var(--numbers);
+	white-space: nowrap;
+}
+
+.strip {
+	display: block;
+	position: relative;
+	height: 14px;
+	margin: 0.15rem 5px 0.2rem;
+	background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat;
+}
+
+.strip i {
+	position: absolute;
+	top: 2px;
+	width: 10px;
+	height: 10px;
+	margin-left: -5px;
+	border-radius: 50%;
+	background: var(--pen);
+	border: 1.5px solid var(--surface);
+}
+
+.strip.zero::before {
+	content: "";
+	position: absolute;
+	left: 50%;
+	top: 0;
+	height: 100%;
+	border-left: 1px solid var(--axis);
+}
+
+.gap {
+	color: var(--gap-ink);
+	background: repeating-linear-gradient(135deg, var(--gap) 0 5px, transparent 5px 10px);
+}
+
+section.gap b,
+.sheet .gap b {
+	background: var(--surface);
+	padding: 0.1rem 0.4rem;
+	border-radius: 3px;
+	border: 1px solid var(--axis);
+	font-weight: 600;
+	font-size: 0.85rem;
+}
+
+.facts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.2rem 1.2rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	color: var(--soft);
+	font-size: 0.95rem;
+}
+
+.crumbs {
+	color: var(--soft);
+	font-size: 0.95rem;
+}
+
+.crumbs a + a::before {
+	content: "/";
+	display: inline-block;
+	margin: 0 0.5rem;
+	color: var(--axis);
+}
+
+button,
+select {
+	font: inherit;
+	color: inherit;
+	background: var(--surface);
+	border: 1px solid var(--axis);
+	border-radius: 5px;
+	padding: 0.45rem 0.8rem;
+	min-height: 2.6rem;
+}
+
+button {
+	cursor: pointer;
+}
+
+button[aria-pressed="true"] {
+	background: var(--ink);
+	color: var(--paper);
+	border-color: var(--ink);
+}
+
+.tip {
+	position: fixed;
+	z-index: 30;
+	max-width: min(19rem, calc(100vw - 1rem));
+	padding: 0.7rem 0.85rem;
+	background: var(--ink);
+	color: var(--paper);
+	border-radius: 6px;
+	font-size: 0.88rem;
+	line-height: 1.4;
+	pointer-events: none;
+	box-shadow: 0 6px 24px #0004;
+	font-variant-numeric: tabular-nums;
+}
+
+.tip[hidden] {
+	display: none;
+}
+
+.tip strong {
+	display: block;
+	font-size: 1.05rem;
+}
+
+.tip span {
+	display: block;
+	opacity: 0.82;
+}
+
+@media (forced-colors: active) {
+	.strip i {
+		background: CanvasText;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	html {
+		scroll-behavior: smooth;
+	}
+}

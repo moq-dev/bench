@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test";
+import type { Metric } from "@/lib/data";
+import { contrast, DARK, ink, LIGHT, scale } from "@/lib/heat";
+import { between, format, readout } from "@/lib/readout";
+import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
+import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
+import { rows, TABLES, VIEWS } from "@/lib/views";
+import { run, runs } from "./fixture";
+
+const percent = { unit: "%", better: "higher" } as Metric;
+
+test("formats without hiding a shortfall or a trace", () => {
+	expect(format(99.97, percent)).toBe("99.9%");
+	expect(format(100, percent)).toBe("100%");
+	expect(format(0.02, percent)).toBe("<0.1%");
+	expect(format(0, percent)).toBe("0%");
+	expect(format(1234, { unit: "ms", better: "lower" })).toBe("1.23\u00a0s");
+	expect(format(-12.4, { unit: "ms", better: "zero" })).toBe("\u221212\u00a0ms");
+	expect(format(12.4, { unit: "ms", better: "zero" })).toBe("+12\u00a0ms");
+	expect(between(850, 1230, { unit: "ms", better: "lower" })).toBe("850\u00a0ms to 1.23\u00a0s");
+	expect(between(1050, 1230, { unit: "ms", better: "lower" })).toBe("1.05 to 1.23\u00a0s");
+	expect(format(2, { unit: "", better: "lower" })).toBe("2");
+});
+
+test("VMAF and ViSQOL always come with what they do not cover", () => {
+	for (const [name, cell] of Object.entries(run.cells)) {
+		if (cell.status !== "ok") continue;
+		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
+			expect([name, ...readout(run, cell, key).paired.map((value) => value.key)]).toEqual([
+				name,
+				"video.frames_received_pct",
+				"video.freeze_pct",
+			]);
+			expect(lanes(run.metrics, key)).toEqual([key, "video.frames_received_pct", "video.freeze_pct"]);
+		}
+		expect(readout(run, cell, "audio.visqol_mos").paired.map((value) => value.key)).toEqual([
+			"audio.audio_coverage_pct",
+			"audio.silence_pct",
+		]);
+	}
+	expect(lanes(run.metrics, "audio.visqol_mos")).toEqual([
+		"audio.visqol_mos",
+		"audio.audio_coverage_pct",
+		"audio.silence_pct",
+	]);
+});
+
+test("a seed that measured nothing never becomes a number", () => {
+	const cell = Object.values(run.cells).find(
+		(found) => found.status === "ok" && found.summary["video.vmaf.mean"] === null,
+	);
+	if (cell?.status !== "ok") throw new Error("the synthetic run lost its dead cell");
+	expect(readout(run, cell, "video.vmaf.mean")).toMatchObject({
+		text: "none",
+		range: "",
+		iqr: "",
+		seeds: ["none", "none", "none"],
+		spread: null,
+	});
+	const late = structuredClone(cell);
+	late.summary["startup.time_to_720p_ms"] = null;
+	late.seeds["1"].metrics["startup.time_to_720p_ms"] = null;
+	late.seeds["2"].metrics["startup.time_to_720p_ms"] = 9000;
+	late.seeds["3"].metrics["startup.time_to_720p_ms"] = null;
+	expect(readout(run, late, "startup.time_to_720p_ms").text).toBe("2 of 3 never");
+});
+
+test("every metric is in a table and every view colors a real metric", () => {
+	expect(TABLES.flatMap((table) => table.keys).sort()).toEqual(Object.keys(run.metrics).sort());
+	for (const view of VIEWS) for (const key of [view.key, ...view.also]) expect(run.metrics[key]).toBeDefined();
+	for (const view of VIEWS)
+		for (const key of view.also) expect(run.metrics[key].with ?? []).not.toContain("video.freeze_pct");
+});
+
+test("rows are alphabetical within each path shape, whoever made them", () => {
+	const groups = rows(run);
+	expect(groups.flatMap((group) => group.adapters)).toHaveLength(Object.keys(run.adapters).length);
+	for (const { adapters } of groups) {
+		const labels = adapters.map((adapter) => adapter.label);
+		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
+	}
+});
+
+test("heat text is readable on every step", () => {
+	for (const step of [...LIGHT, ...DARK]) expect([step, contrast(step, ink(step)) >= 4.5]).toEqual([step, true]);
+});
+
+test("heat follows distance from perfect, and nothing measured is the worst", () => {
+	const spread = (median: number) => ({ median, iqr: 0, min: median, max: median });
+	const quality = scale(run, "bufferbloat", "video.vmaf.mean");
+	expect(quality.step(spread(100))).toBe(0);
+	expect(quality.step(spread(95))).toBeLessThan(quality.step(spread(60)));
+	expect(quality.step(null)).toBe(LIGHT.length - 1);
+	const sync = scale(run, "bufferbloat", "av_sync.lip_sync_ms.p50");
+	expect(sync.step(spread(-30))).toBe(sync.step(spread(30)));
+});
+
+const point = (id: number, epoch: number, schema_version: number, value: number | null = 1): Point => ({
+	run_id: `${id}`,
+	at: `2020-0${id}-01T00:00:00Z`,
+	epoch,
+	schema_version,
+	gap: null,
+	values: { x: value === null ? null : [value, value, value] },
+});
+
+test("a line never crosses an epoch or a schema version", () => {
+	const points = [point(1, 1, 4), point(2, 1, 4), point(3, 1, 5), point(4, 2, 5), point(5, 2, 5)];
+	expect(segments(points).map((segment) => segment.map((found) => found.run_id))).toEqual([
+		["1", "2"],
+		["3"],
+		["4", "5"],
+	]);
+	// Going back to an old pair of versions is still a new line.
+	expect(segments([point(1, 1, 4), point(2, 1, 5), point(3, 1, 4)])).toHaveLength(3);
+});
+
+test("a line breaks where nothing was measured", () => {
+	const lost = { ...point(3, 1, 4), gap: "void" as const, values: {} };
+	const found = strokes([point(1, 1, 4), point(2, 1, 4), lost, point(4, 1, 4), point(5, 1, 4, null)], "x");
+	expect(found.map((stroke) => stroke.map(({ point: at }) => at.run_id))).toEqual([["1", "2"], ["4"]]);
+});
+
+test("history keeps gaps and orders runs oldest first", () => {
+	const [name, cell] = Object.entries(run.cells).find(([, found]) => found.status === "void") ?? [];
+	const [adapter, suite, scenario, mode] = (name ?? "").split("/");
+	const points = history(runs, suite, scenario)[mode as "sender"][adapter];
+	expect(points.map((found) => found.run_id)).toEqual(runs.map((found) => found.run_id).reverse());
+	expect(points.at(-1)).toMatchObject({ gap: cell?.status, values: {} });
+});
+
+const row = (capture_ms: number, extra = {}) =>
+	JSON.stringify({ capture_ms, latency_ms: 100, lip_sync_ms: 20, fresh: true, width: 1280, height: 720, ...extra });
+
+test("the timeline counts frozen time as the grader does", () => {
+	const text = [row(1000), row(1033.4), row(1066.8, { fresh: false }), row(1500, { width: 640, height: 360 })].join(
+		"\n",
+	);
+	const found = parse(text, 1);
+	expect(found[0]).toMatchObject({ at: 0, video: 100, audio: 120, sync: 20, size: "1280\u00d7720" });
+	const still = holds(found, 0, 0.5);
+	expect(still.reduce((sum, { from, to }) => sum + to - from, 0)).toBeCloseTo(0.4332, 3);
+	expect(sizes(found, 0.6).map(({ size }) => size)).toEqual(["1280\u00d7720", "640\u00d7360"]);
+	expect(seconds(found, 0, 1)[0]).toMatchObject({ frames: 3, video: 100, audio: 120 });
+});
+
+test("a missing end counts as frozen, however late the last picture came", () => {
+	// Three seconds, whose last picture was sent at 1.5 s and shown 2 s late. A repeat follows.
+	const found = parse([row(3500, { latency_ms: 2000 }), row(4600, { fresh: false })].join("\n"), 0);
+	const end = finish(found, 3);
+	expect(end).toBe(5);
+	expect(holds(found, 3.5, end).at(-1)?.to).toBe(5);
+	expect(seconds(found, 0, end).map(({ frozen }) => Number(frozen.toFixed(2)))).toEqual([1, 1, 1, 0.97, 1]);
+	expect(finish([], 3)).toBe(3);
+});
+
+test("the timeline refuses rows it does not know", () => {
+	expect(() => parse(JSON.stringify({ frame: 1 }), 0)).toThrow("unknown shape");
+	expect(parse(row(5, { latency_ms: null, lip_sync_ms: null, fresh: false }), 0)[0]).toMatchObject({
+		video: null,
+		audio: null,
+	});
+	expect(parse("", 0)).toEqual([]);
+});

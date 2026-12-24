@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { capture, monotonic, presented, scanout, source } from './media.mjs';
+import { capture, composited, monotonic, presented, scanout, source } from './media.mjs';
 
 const saved = {};
 let clock;
@@ -166,7 +166,7 @@ test('coalesced frames keep one ordered time each, between their neighbors', () 
 // Play one frame and one audio block through capture's real worker. Both tracks
 // already play before capture starts.
 // They are attached at 70 ms.
-async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, playing = 16, only }) {
+async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, playing = 16, only, rate = 48000, named }) {
 	const close = () => {};
 	const frames = {
 		video: {
@@ -178,7 +178,7 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 			async copyTo() {},
 			close,
 		},
-		audio: { sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480, timestamp: 0, copyTo() {}, close },
+		audio: { sampleRate: rate, numberOfChannels: 1, numberOfFrames: 480, timestamp: 0, copyTo() {}, close },
 	};
 	globalThis.MediaStreamTrackProcessor = class {
 		constructor({ track }) {
@@ -228,7 +228,8 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 		output.attach(tracks.find(({ kind }) => kind === only));
 		return output.stop(0, 0);
 	}
-	for (const track of tracks) output.attach(track);
+	output.attach(tracks[0]);
+	output.attach(tracks[1], named);
 	// A track that waits for anything here would play on unread and unheard.
 	assert.deepEqual([screen.srcObject.tracks, ...played], [[tracks[0]], [tracks[1]]]);
 	assert.throws(() => output.attach({ kind: 'audio' }), /duplicate audio/);
@@ -242,17 +243,19 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 	return output.stop(20000.1, 20000 - performance.timeOrigin);
 }
 
-for (const [name, frame] of Object.entries({
-	'a WebRTC': { rtpTimestamp: 9000, timestamp: 36008286000, mediaTime: 0.017 },
-	'any other': { timestamp: 230800, mediaTime: 0.2308 },
-})) {
+for (const [name, shown_ms, frame] of [
+	['a WebRTC', 20108, { rtpTimestamp: 9000, timestamp: 36008286000, mediaTime: 0.017 }],
+	// Handed over at 92, composited at 95. Callbacks round its media time either way.
+	['a page-fed', 20111, { timestamp: 230833, mediaTime: 0.2308 }],
+	['a page-fed, rounded up,', 20111, { timestamp: 230833, mediaTime: 0.2309 }],
+]) {
 	test(`capture times ${name} track at display and audible playout on the host clock`, async () => {
 		const { timestamps, presentation } = await record(frame);
 		const { origin_ms, video, audio } = timestamps;
 		assert.equal(origin_ms, 20000.1);
 		assert.deepEqual([video.length, audio.length], [1, 1]);
 		// Headless output reports no scanout, so the next refresh shows the frame.
-		assert.ok(Math.abs(video[0].capture_ms - 20108) < 0.01);
+		assert.ok(Math.abs(video[0].capture_ms - shown_ms) < 0.01);
 		assert.ok(Math.abs(audio[0].capture_ms - 20100) < 0.01);
 		assert.deepEqual(presentation, {
 			audio_output_ms: 30, refresh_ms: 16, playing_refresh_ms: 16, display_feedback_ms: 0, scanout_ms: 16,
@@ -262,10 +265,37 @@ for (const [name, frame] of Object.entries({
 }
 
 test('a display that reports its scanout is not delayed twice', async () => {
-	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, feedback: 15 });
+	const { timestamps, presentation } = await record({ rtpTimestamp: 9000, timestamp: 0, mediaTime: 0, feedback: 15 });
 	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20092) < 0.01);
 	assert.equal(presentation.scanout_ms, 0);
 	assert.deepEqual([scanout(-0.3, 16.7), scanout(16.3, 16.7)], [16.7, 0]);
+});
+
+test('a page-fed frame takes the next refresh, whatever Chromium expects', () => {
+	const at = (refresh, presentationTime) =>
+		composited(refresh, { presentationTime, expectedDisplayTime: 5000 }, 16);
+	assert.deepEqual(at(160, 150), { at: 160, feedback: 0 });
+	assert.deepEqual(at(160, 159.9), { at: 160, feedback: 0 });
+	assert.deepEqual(at(160, 160.1), { at: 160, feedback: 0 });
+	// The callback of a frame handed over just after a refresh can still name that refresh.
+	assert.deepEqual(at(160, 163), { at: 176, feedback: 0 });
+	// One handed over well after a refresh never snaps back to it.
+	assert.deepEqual(at(176, 160.25), { at: 176, feedback: 0 });
+	// A callback that coalesced two refreshes late.
+	assert.deepEqual(at(192, 150), { at: 160, feedback: 32 });
+	assert.deepEqual(composited(192, { rtpTimestamp: 1, presentationTime: 150, expectedDisplayTime: 151 }, 16), { at: 151, feedback: 1 });
+});
+
+test('a page-fed frame always scans out, and a late compositor stays visible', async () => {
+	// The runner refuses a refresh of feedback beside a refresh of scanout.
+	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, feedback: 20 });
+	assert.deepEqual([presentation.scanout_ms, presentation.display_feedback_ms], [16, 16]);
+	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20095) < 0.01);
+});
+
+test('audio named at another rate is accepted', async () => {
+	const { timestamps } = await record({ timestamp: 0, mediaTime: 0, rate: 44100, named: 44100 });
+	assert.equal(timestamps.audio.length, 1);
 });
 
 test('a display that slows down once video plays is reported', async () => {

@@ -11,7 +11,7 @@ control origin. The workers resolve the following endpoints relative to
 | GET clock | The host's `CLOCK_MONOTONIC` in milliseconds, as decimal text. Resolved relative to the page |
 | GET pcm | Samples from the matching WAV, signed little-endian 16-bit mono at 48 kHz |
 | POST frame | Little-endian uint16 width and height, followed by tightly packed I420 in Y, U, V order |
-| POST pcm | Captured samples in the same PCM format, ready for a WAV header |
+| POST pcm | Captured samples, signed little-endian 16-bit mono at the attached track's rate |
 
 1. Await `source()` before negotiating. Publish its `stream`. The sender
    worker has validated the Y4M header and read frame zero.
@@ -20,7 +20,10 @@ control origin. The workers resolve the following endpoints relative to
    autoplay, because it plays both tracks. Then call `output.attach(track)` for
    each of the two tracks the moment it exists. Attaching is synchronous, so a
    track that is already playing, as an SFU may announce it, is read at once.
-   Whatever it played before that is lost and never timed.
+   Whatever it played before that is lost and never timed. WebAudio renders at
+   the device's rate, 44.1 kHz for the fake speaker. Name it, as in
+   `output.attach(track, context.sampleRate)`, and resample the PCM and the
+   `sample` counts to 48 kHz before grading. Any rate not named fails.
 3. Await `monotonic()` in each browser before playback. It returns the one
    offset from that browser's performance clock to `CLOCK_MONOTONIC`.
 4. Once both peers are connected, await `input.play()` on the source handle.
@@ -40,7 +43,7 @@ processor delivers them earlier.
 
 - **Video** uses `expectedDisplayTime` from `requestVideoFrameCallback`,
   matched by `rtpTimestamp` for WebRTC and by the frame timestamp for any other
-  track. Those callbacks coalesce, so a decoded frame without one is kept. It
+  track, which the callback rounds to 100 µs. Those callbacks coalesce, so a decoded frame without one is kept. It
   takes the last observed delay after its delivery, no later than the next
   observed frame. `estimated_frames` counts these among `decoded_frames`, and
   `presented_frames` is Chromium's own count of frames composited.
@@ -51,7 +54,14 @@ processor delivers them earlier.
   `playing_refresh_ms` once a second during it, because an experiment can halve
   the display's rate while a lone video plays. The runner refuses either one off
   60 Hz.
-- **Audio** follows the 48 kHz sample clock, [placed](audio.mjs) by when the
+- **Page-fed video**, as from a player that paints a canvas, has no such schedule:
+  `expectedDisplayTime` wanders by whole refreshes. Capture takes the next refresh
+  after `presentationTime`, when the page handed the frame over, and adds the same
+  scanout. In a screencast of Chromium's own output, that is when a canvas painted at
+  the same moment appears. `display_feedback_ms` is then how much later than that
+  refresh Chromium composited the frame. A callback that runs just ahead of that refresh
+  counts as zero, because the screencast shows its frame no sooner or later.
+- **Audio** follows the track's sample clock, [placed](audio.mjs) by when the
   processor typically delivers a block. One block cannot place it, because a
   device that just opened pulls its first ones at once and any read can be late.
   A gap is a lasting step in processor timestamps against that clock. Those
@@ -78,14 +88,11 @@ output latency or no refresh interval.
 
 Acknowledge each frame in order. Append each native size returned by
 `y4m.append(output, payload)` to a list, where `output` is the output video opened with
-`w+b`, so that each 720p frame is written once. The epoch-1 Y4M reader requires
-even dimensions. Round the canvas up to even dimensions and preserve the
-native I420 chroma planes with rounded-up half width and height. Pass the output file and sizes to
-`y4m.finish`. Save its returned histogram as `adapter.json`'s `decoded_sizes`.
-The writer uses the largest received geometry for the single Y4M header
-and bilinear scaling per I420 plane for smaller frames. Total loss produces
-only a 720p header and empty counts. Below the grader’s 192×120 minimum
-the writer uses at least 320×180. The runner matches these counts to
+`w+b`, so that each 720p frame is written once. Chroma planes of an odd size round up.
+Pass the output file and sizes to `y4m.finish`, and save its returned histogram as
+`adapter.json`'s `decoded_sizes`. It enlarges every smaller frame to 1280×720 as the
+[grader](../../grader/README.md#picture-size) requires, whatever else the capture holds. Total loss
+produces only a header and empty counts. The runner matches these counts to
 the sizes in `timestamps.json`. Clean requires native 1280×720 after the warmup.
 
 Video uploads drain in order behind a two-second queue. Frames replaced within

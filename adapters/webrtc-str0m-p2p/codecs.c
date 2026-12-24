@@ -27,6 +27,9 @@ bool start_encoders(int kbps) {
     p.i_fps_num = 30;
     p.i_fps_den = 1;
     p.i_keyint_max = 30;
+    // The default is one slice per thread and a thread count from the host's cores. On 64
+    // cores that sent every frame in at least 11 packets, however small.
+    p.i_threads = 1;
     p.b_repeat_headers = 1;
     p.b_annexb = 1;
     p.rc.i_rc_method = X264_RC_ABR;

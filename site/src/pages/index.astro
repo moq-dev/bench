@@ -1,0 +1,6 @@
+---
+import Suite from "@/components/Suite.astro";
+import { latest } from "@/lib/data";
+---
+
+<Suite suite={Object.keys(latest().suites)[0]} />

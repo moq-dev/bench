@@ -25,7 +25,10 @@ to the application. For every frame the x264 encoder gets that estimate less the
 last second's header rate, the share of payload that was resent (at most half) and
 the audio budget, as in
 [libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/video_coding/fec_controller_default.cc).
-The manifest includes the final encoder setting, GCC
+It runs one thread, because x264 otherwise cuts each frame into a
+slice per host core and the packet count grows with the machine. Pion's GCC
+remembers only its last 250 packets, so that made it lose track of a full queue
+([#105](https://github.com/moq-dev/bench/issues/105)). The manifest includes the final encoder setting, GCC
 statistics, TWCC report count and received RTP payload bytes.
 
 Lost video is resent over RTX, as with Pion's default codecs. Without it, SRTP

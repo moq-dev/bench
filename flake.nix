@@ -68,6 +68,10 @@
             "kodecs-h264-encode"
           ];
         };
+        voice-moq-js = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
+          inherit moq;
+          inherit (moq.packages.${system}) moq-libav;
+        };
         moq-native = pkgs.runCommand "moq-native" { } ''
           mkdir -p $out/bin
           ln -s ${moq-cli}/bin/moq ${moq.packages.${system}.moq-relay}/bin/moq-relay $out/bin/
@@ -80,9 +84,11 @@
           BENCH_MOQ_NATIVE = moq-native;
           # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
           BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
-          BENCH_VOICE_MOQ_JS = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
+          BENCH_VOICE_MOQ_JS = voice-moq-js;
+          BENCH_MOQ_JS_RELAY = pkgs.callPackage ./adapters/moq-js-relay/package.nix {
             inherit moq;
             inherit (moq.packages.${system}) moq-libav;
+            inherit (voice-moq-js) workspace modules;
           };
           GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
           shellHook = ''
@@ -102,6 +108,9 @@
               unset QUEST_DEV_SHELL
             fi
           '';
+          MEDIASOUP_WORKER_BIN = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${
+            pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/worker.nix { }
+          }/bin/mediasoup-worker";
           packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux (
             pkgs.callPackage ./adapters/webrtc-livekit-sfu/server.nix { }
           );
@@ -115,6 +124,7 @@
             iproute2
             util-linux
             (python3.withPackages (ps: [
+              ps.boto3
               ps.numpy
               ps.pillow
               ps.psutil

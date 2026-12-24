@@ -24,6 +24,7 @@ packets come out of it too, so the encoder gets the share of the last second's
 payload that was not resent, and never less than half, as in
 [libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/video_coding/fec_controller_default.cc).
 str0m sends padding and probes as RTX, so they count as resent.
+x264 runs one thread, since it otherwise cuts each frame into a slice per host core.
 str0m owns the packet queue, pacing and retransmissions. Both roles run
 video codecs on their own thread, so a slow frame cannot delay Opus packets.
 
