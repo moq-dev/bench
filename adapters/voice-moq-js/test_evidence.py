@@ -14,16 +14,17 @@ def packet(sender, port, protocol=socket.IPPROTO_UDP, options=b""):
 
 
 class Playout(unittest.TestCase):
-    def test_jitter_within_a_period_is_inaudible(self):
-        arrivals = [1000 + 20 * i + jitter for i, jitter in enumerate((0, 15, -5, 19.9, 0))]
-        self.assertEqual(playout(arrivals), [{"sample": 0, "capture_ms": 1020}])
+    def test_packets_are_dated_at_hand_off(self):
+        arrivals = [1000 + 20 * i + jitter for i, jitter in enumerate((0, -5, 0.005, 3, 0))]
+        self.assertEqual(playout(arrivals), [
+            {"sample": 0, "capture_ms": 1000}, {"sample": 3 * FRAME, "capture_ms": 1063}])
 
     def test_a_stall_delays_the_rest_of_the_turn(self):
         # Three packets land together after 500 ms. They still take 60 ms to play.
-        self.assertEqual(playout([0, 500, 500, 500, 570, 700]), [
-            {"sample": 0, "capture_ms": 20},
-            {"sample": FRAME, "capture_ms": 520},
-            {"sample": 5 * FRAME, "capture_ms": 720},
+        self.assertEqual(playout([0, 500, 500, 500, 555, 700]), [
+            {"sample": 0, "capture_ms": 0},
+            {"sample": FRAME, "capture_ms": 500},
+            {"sample": 5 * FRAME, "capture_ms": 700},
         ])
 
 

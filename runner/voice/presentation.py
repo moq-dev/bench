@@ -1,0 +1,52 @@
+"""Time every reply at the user's speaker, and every turn where the agent takes the audio."""
+
+import json
+from pathlib import Path
+
+from grader.audio import read_wav
+from grader.voice.score import _clock
+from ..presentation import DEVICE, check_speaker, speaker
+from .contract import VoiceAdapter
+
+SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}
+
+
+def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> dict:
+    """Read one endpoint's own capture times, rejecting a bad clock before a delay could hide it."""
+    for name in (capture, stamps):
+        if not (work / name).is_file():
+            raise ValueError(f"missing Voice capture {name}")
+    _clock(work / stamps, len(read_wav(work / capture)))
+    log = json.loads((work / stamps).read_text())
+    if any(not window[0] <= block["capture_ms"] <= window[1] for block in log["audio"]):
+        raise ValueError(f"{stamps} is not on the capture's monotonic clock")
+    return log
+
+
+def present(row: VoiceAdapter, kind: str, manifest: dict, work: Path) -> None:
+    """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
+    first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
+    window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]
+    _log(work, "audio.wav", "timestamps.json", window)
+    reply = _log(work, "downlink.wav", "downlink_timestamps.json", window)
+    # The agent feeds a recognizer. It has no speaker to wait for.
+    if manifest["agent"].get("presentation") is not None:
+        raise ValueError("an agent must log hand-off times, because it has no output device")
+    observed = manifest.get("presentation")
+    downlink = dict(plane="user", source=row.presentation, device=SPEAKER)
+    if row.presentation == "browser":
+        if kind == "aec" and observed == {"device": "room"}:
+            # The microphone hears this device, so moving the reply alone would break the echo's timing.
+            downlink = dict(plane="room", source="room")
+        else:
+            check_speaker(observed)
+        downlink["observed"] = observed
+    elif observed is not None:
+        raise ValueError("a native row must log hand-off times and leave output delay to the runner")
+    else:
+        downlink.update(applied=dict(audio_output_ms=DEVICE["audio_output_ms"]), raw_timestamps=reply)
+    # Presenting twice would delay the reply twice, so the evidence can only be written once.
+    with (work / "presentation.json").open("x") as evidence:
+        json.dump(dict(uplink=dict(plane="agent", source="hand-off"), downlink=downlink), evidence)
+    if "applied" in downlink:
+        (work / "downlink_timestamps.json").write_text(json.dumps({**reply, "audio": speaker(reply["audio"])}))

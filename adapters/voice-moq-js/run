@@ -239,7 +239,7 @@ def caller(args, policy, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
-        "clock_error_ms": observed["clock_error_ms"],
+        "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
     return manifest, metadata | {"scenario": args.scenario, "scenario_kind": policy["kind"]}

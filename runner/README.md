@@ -307,7 +307,7 @@ transitions. The backend enforces a directional 50% byte floor against encoded
 media. The orchestrator samples the dedicated media veth counters to
 `wire_bytes_series.jsonl` at 10 ms monotonic intervals. A complete publication
 contains three deterministic seeds for every adapter/profile cell, Clean sanity
-passes, raw impairment and adapter reports, transcript and timeline JSONL, and
+passes, raw impairment, adapter and presentation reports, transcript and timeline JSONL, and
 playable conversation evidence. Any missing cell or changed evidence aborts the
 atomic publication.
 
@@ -371,3 +371,33 @@ whole TCP or QUIC batch. `gso_max_segs 1` stops TCP batches at the sender, and a
 one 1514-byte Ethernet frame and TCP sees a blackout as wire loss. Voice runs also use the
 `tc netem seed` option, so the runner fails before capture unless the Linux
 kernel and iproute2 are both version 6.7 or newer.
+
+### Voice timing
+
+A reply counts from when the caller hears it, on the same 30 ms speaker as the
+[A/V rows](#presentation). A turn counts from when the agent's application takes the
+audio, with no device delay, because an agent feeds a recognizer and has no speaker.
+[`voice/presentation.py`](voice/presentation.py) applies this to every cell after the
+capture and before the grader. The last column of [the matrix](voice/matrix.py) says who
+adds the speaker's delay:
+
+| Value | `downlink_timestamps.json` from the caller | The runner |
+| --- | --- | --- |
+| `runner` | When the player hands each buffer to its output | Adds 30 ms |
+| `browser` | When Chromium says the buffer is heard, with `presentation: {"audio_output_ms": 30}` in the manifest | Changes nothing, and refuses a browser on any other device |
+
+- `timestamps.json` from the agent holds hand-off times on every row, Chromium agents
+  included. An agent manifest that reports a `presentation` voids the run.
+- Read `audio_output_ms` from a running `AudioContext`'s `outputLatency`. Chromium rounds
+  it to 3 ms for a page with microphone permission and to 8 ms without, so grant it.
+- Both captures are required, and every block must fall inside the run on `CLOCK_MONOTONIC`.
+  A capture may start before `origin_ms`.
+- In `aec` a caller may play into a room device instead and report
+  `presentation: {"device": "room"}`. The microphone hears that device, so the runner moves
+  nothing and the echo keeps its timing. That device's delay is its own, so every `aec`
+  report has a null `ttfa_ms` and downlink `latency_ms`.
+- `first_audio`, `tts_handoff_ms` and `burst_origin_ms` mark the synthesizer's hand-off,
+  before any playout. No device delay applies.
+
+`presentation.json` records both planes, the caller's own hand-off times with the delay
+applied, or what the browser reported.
