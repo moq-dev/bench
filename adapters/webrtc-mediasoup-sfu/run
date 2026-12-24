@@ -199,17 +199,17 @@ def main():
                 if manifest["ice_pair"][end].rpartition(":")[0] != ip:
                     raise ValueError(f"unexpected ICE route {manifest['ice_pair']}")
             if not sending:
+                # Chromium forgets each rung's size about 5 s after its last frame, so let the
+                # sender read its stats before writing out the capture.
+                publish(args.control_dir / "received.json", b"{}")
                 if sizes != [(frame["width"], frame["height"]) for frame in result["timestamps"]["video"]]:
                     raise ValueError("capture frames do not match timestamps")
                 with args.output_video.open("wb") as output:
                     manifest["decoded_sizes"] = y4m.finish(spool, sizes, output)
                 args.timestamps_out.write_text(json.dumps(result["timestamps"]))
-            if sending:
-                publish(args.control_dir / "observed.json", b"{}")
-            else:
-                publish(args.control_dir / "received.json", b"{}")
-                # Stay connected until the sender has read its selected pair.
-                wait(args.control_dir / "observed.json")
+            # Stay connected until the other role has read its selected pair, and exit together.
+            publish(args.control_dir / f"finished-{args.role}.json", b"{}")
+            wait(args.control_dir / f"finished-{'peer' if args.role == 'impaired' else 'impaired'}.json")
             if sfu:
                 publish(args.control_dir / "report.json", b"{}")
                 observe(manifest, json.loads(wait(args.control_dir / "report-reply.json")))

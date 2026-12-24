@@ -64,13 +64,21 @@ async function consume({ role, rtpCapabilities }) {
 	const subscriptions = [];
 	for (const kind of ['audio', 'video']) {
 		const { id: producerId } = await producers[kind].promise;
-		const consumer = await transports[role].consume({ producerId, rtpCapabilities, paused: true });
-		let last;
+		const consumer = await transports[role].consume({
+			producerId,
+			rtpCapabilities,
+			// Repair Opus as well as video, like the mediasoup demo.
+			enableRtx: true,
+			paused: true,
+		});
+		const counted = new Set();
 		consumer.on('trace', (event) => {
-			// mediasoup 3.34.1 emits each trace object twice (Consumer.js).
-			if (event === last) return;
-			last = event;
-			if (!event.info.isRtx) offered[kind] += event.info.rtpPacket.payloadSize;
+			const { isRtx, rtpPacket } = event.info;
+			// Opus repairs repeat the original packet, and mediasoup 3.34.1 emits every trace twice.
+			const packet = rtpPacket.timestamp * 2 ** 16 + rtpPacket.sequenceNumber;
+			if (isRtx || counted.has(packet)) return;
+			counted.add(packet);
+			offered[kind] += rtpPacket.payloadSize;
 		});
 		// CLOCK_MONOTONIC, like origin.json, to line up with the profile steps.
 		consumer.on('layerschange', (layer) => layers.push({ time_ms: Number(process.hrtime.bigint()) / 1e6, ...layer }));

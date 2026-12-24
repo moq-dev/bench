@@ -40,25 +40,19 @@ async function send(device, options, offset) {
 	});
 	let video;
 	for (const track of input.stream.getTracks()) {
-		// The ladder and codec options of the mediasoup demo's RoomClient.
-		const producer = await transport.produce({
-			track,
-			streamId: 'bench',
-			codecOptions: {
-				opusStereo: false,
-				opusDtx: true,
-				opusFec: true,
-				opusNack: true,
-				videoGoogleStartBitrate: 1000,
-			},
-			...(track.kind === 'video' && {
-				encodings: [
-					{ scaleResolutionDownBy: 4, maxBitrate: 500000, scalabilityMode: 'L1T3' },
-					{ scaleResolutionDownBy: 2, maxBitrate: 1000000, scalabilityMode: 'L1T3' },
-					{ scaleResolutionDownBy: 1, maxBitrate: 5000000, scalabilityMode: 'L1T3' },
-				],
-			}),
-		});
+		// The ladder and Opus options of the mediasoup demo's RoomClient. Its start
+		// bitrate is left out, so Chromium ramps up from its own estimate.
+		const options =
+			track.kind === 'audio'
+				? { codecOptions: { opusStereo: false, opusDtx: true, opusFec: true, opusNack: true } }
+				: {
+						encodings: [
+							{ scaleResolutionDownBy: 4, maxBitrate: 500000, scalabilityMode: 'L1T3' },
+							{ scaleResolutionDownBy: 2, maxBitrate: 1000000, scalabilityMode: 'L1T3' },
+							{ scaleResolutionDownBy: 1, maxBitrate: 5000000, scalabilityMode: 'L1T3' },
+						],
+					};
+		const producer = await transport.produce({ track, streamId: 'bench', ...options });
 		if (track.kind === 'video') video = producer.rtpSender;
 	}
 	await connected;
