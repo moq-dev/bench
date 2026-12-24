@@ -163,10 +163,10 @@ class Runner(unittest.TestCase):
     def test_matrix(self):
         cells = list(matrix())
         # Clean once per row and once more for JS Direct. Seven limited networks, in both modes where they differ.
-        self.assertEqual(len(set(cells)), 10 + 7 * (4 + 2 * 5))
+        self.assertEqual(len(set(cells)), 12 + 7 * (6 + 2 * 5))
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
-        self.assertEqual(len(ROWS), 9)
+        self.assertEqual(len(ROWS), 11)
         self.assertEqual(len(set(SEEDS)), 3)
         self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
@@ -245,7 +245,7 @@ class Runner(unittest.TestCase):
 
     def test_every_row_shares_the_plane(self):
         cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
-        self.assertEqual(len(cells), 4 + 2 * 5)
+        self.assertEqual(len(cells), 6 + 2 * 5)
         sources = Counter()
         for cell in cells:
             with self.subTest(adapter=cell.adapter, mode=cell.mode):
@@ -267,7 +267,7 @@ class Runner(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=6, browser=8))
+        self.assertEqual(sources, dict(runner=8, browser=8))
 
     def test_reference_display(self):
         cell = Cell("webrtc-str0m-p2p", SENDER.group, SENDER.scenario, SENDER.mode)

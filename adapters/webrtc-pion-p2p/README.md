@@ -45,10 +45,28 @@ default repeats each request until the packet leaves its history, up to 14 times
 at 5% loss. The adapter sets Pion's `GeneratorMaxNacksPerPacket` option to 3, because
 each further request costs another copy of a packet that mostly arrived.
 
-The receiver plays Opus on arrival. It serializes bursts at 48 kHz and
-logs a new timestamp block when the audio device runs dry. Missing audio
-leaves a gap. A deep queue can leave a backlog even after the link recovers
-([#110](https://github.com/moq-dev/bench/issues/110)).
+## Audio playout
+
+Pion ships no player, so two rows run this program. `--adapter` picks one, and nothing
+else differs between them.
+
+- **`webrtc-pion-p2p`** has no playout buffer. It plays Opus on arrival, serializes
+  bursts at 48 kHz, and logs a new timestamp block when the audio device runs dry.
+  Jitter and missing audio leave gaps. A deep queue leaves a backlog that lasts after
+  the link recovers.
+- **`webrtc-pion-mediasdk-p2p`** plays through the mixer of LiveKit's
+  [media-sdk](https://github.com/livekit/media-sdk/blob/v0.1.2/mixer/mixer.go), which
+  LiveKit SIP uses, unmodified and at its defaults. It starts with three 20 ms frames
+  waiting, keeps the newest five, drops the oldest beyond that, and waits for three again
+  after running dry. It plays silence when it has nothing, closes up over lost packets,
+  and never stretches or makes up sound.
+
+The mixer has its own 20 ms clock and returns audio without a source time. Its public
+counters say which frame it just played, and the adapter checks the samples against the
+frame it fed in, so a wrong time fails the run. The silence it plays is logged as audio
+but has no source time. `playout` in the manifest counts played, dropped and silent frames.
+
+## Video
 
 Video uses Pion's H.264 depacketizer. The RTP marker closes a picture
 without waiting for the next frame. Pion ships no video jitter buffer, so how long
@@ -59,7 +77,7 @@ than `moq play`'s 2 s, because QUIC keeps resending and Pion has stopped asking.
 repair releases the gap immediately.
 Retransmissions that arrive after the receiver moves on are stale.
 
-The str0m adapter presents video on decode. Pion’s shared FIFO pacer can
+The bare str0m row presents video on decode. Pion’s shared FIFO pacer can
 hold Opus behind a keyframe, and the audio device plays queued PCM at
 48 kHz. Immediate display then lets video run ahead of the audio even on
 Clean. Here early pictures wait for their audio buffer's playback time.

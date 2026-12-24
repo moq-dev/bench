@@ -64,7 +64,9 @@ ROWS = {
     "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser"),
     "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser"),
     "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner"),
+    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner"),
     "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner"),
+    "webrtc-str0m-neteq-p2p": Row("webrtc-udp", "p2p", ("str0m", "neteq"), "runner"),
     "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser"),
     "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser"),
 }
