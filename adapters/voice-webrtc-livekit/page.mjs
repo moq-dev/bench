@@ -54,16 +54,18 @@ async function microphone(track) {
 		const data = new Int16Array(STEP);
 		if (speech) {
 			speech.origin ??= at;
+			// Two blocks make one 20 ms synthesized chunk.
+			if (speech.sent % (2 * STEP) === 0) speech.handoffs.push(performance.now());
 			data.set(speech.pcm.subarray(speech.sent, (speech.sent += STEP)));
 		}
 		await writer.write(
 			new AudioData({ format: 's16', sampleRate: RATE, numberOfChannels: 1, numberOfFrames: STEP, timestamp: Math.round(at * 1000), data }),
 		);
 		if (!speech) continue;
-		if (speech.sent === STEP) speech.began.resolve({ origin: speech.origin, sent: performance.now() });
+		if (speech.sent === STEP) speech.began.resolve({ origin: speech.origin, sent: speech.handoffs[0] });
 		if (speech.sent >= speech.pcm.length) {
+			spoken.resolve(speech.handoffs);
 			speech = undefined;
-			spoken.resolve();
 		}
 	}
 }
@@ -111,13 +113,14 @@ globalThis.voice = {
 		return connected;
 	},
 	heard: () => heard.promise,
-	// Resolves once the first block is written.
+	// Resolves once the first block is written, with when it entered the track.
 	async speak() {
 		const pcm = new Int16Array((await (await fetch('speech')).arrayBuffer()).slice(44));
 		spoken = Promise.withResolvers();
-		speech = { pcm, sent: 0, began: Promise.withResolvers() };
+		speech = { pcm, sent: 0, handoffs: [], began: Promise.withResolvers() };
 		return speech.began.promise;
 	},
+	// Resolves with the time each synthesized chunk entered the track.
 	spoken: () => spoken.promise,
 	async observe() {
 		const reports = [];

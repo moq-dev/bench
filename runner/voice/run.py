@@ -9,13 +9,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from grader.stamp import stamp_voice_from_cache
+from grader.audio import RATE, read_wav
+from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
 from grader.voice.score import grade
 from ..host import exclusive, sample
 from .bundle import clean, fingerprint, index
-from .contract import VoiceAdapter, merge_roles, verify_adapter
+from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
-from .matrix import AEC, AEC_KEYS, POLICY, ROOT, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
+from .matrix import AEC, AEC_KEYS, POLICY, ROOT, TTS_SPEED, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
 
 
 def executable(name):
@@ -95,15 +96,18 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         raise ValueError("full Voice publication uses the epoch default max latency")
     if profile is not None:
         scenario_policy(profile)
-    cells = [cell for cell in voice_matrix() if (adapter is None or cell.adapter == adapter)
-             and (profile is None or cell.profile in ("clean", profile))]
+    cells = [cell for cell in voice_matrix() if adapter is None or cell.adapter == adapter]
+    if profile is not None:
+        rows = {cell.adapter for cell in cells if cell.profile == profile}
+        cells = [cell for cell in cells if cell.adapter in rows and cell.profile in ("clean", profile)]
     if not cells:
-        raise ValueError("empty Voice matrix")
+        raise ValueError(f"no Voice cell for adapter={adapter} profile={profile}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
         stage = Path(directory)
         source, bundle = stage / "voice-input", stage / "bundle"
         stamp_voice_from_cache(Path.home() / ".cache/moq-bench", source)
+        reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
         completed = {}
         for cell in cells:
             row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
@@ -124,6 +128,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     raise ValueError("unexpected Voice impairment backend")
                 merge_roles(work, report["target"])
                 _validate_role_assets(work)
+                verify_synthesis(work, transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
                 metadata_path = work / "metadata.json"
                 metadata = json.loads(metadata_path.read_text())
                 for key in ("uplink_asset_id", "downlink_asset_id"):
@@ -152,7 +157,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                     expected_remote=report["endpoint"], expected_interface="veth-c")
                 verified = verify_impairment(
                     backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-                    profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind")
+                    profile=cell.profile, seed=seed, require_rebind=cell.profile == "nat-rebind",
+                    require_live_reply=policy["kind"] == "downlink-blackout")
                 write_impairment_report(work / "impairment.report.json", verified)
                 metadata = json.loads(metadata_path.read_text())
                 if metadata.get("scenario") != cell.profile or metadata.get("scenario_kind") != policy["kind"] or not metadata.get("uplink_asset_id"):

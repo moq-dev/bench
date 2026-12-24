@@ -36,6 +36,8 @@ def configure():
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--role", choices=("caller", "agent"), required=True)
     parser.add_argument("--max-latency-ms", type=int, required=True)
+    # A WebRTC track takes the reply as it plays, slower than the synthesizer hands it over.
+    parser.add_argument("--tts-speed", type=float, required=True)
     args = parser.parse_args()
     config = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
     assets = {asset["id"]: asset for asset in json.loads((args.input_dir / "corpus.json").read_text())["assets"]}

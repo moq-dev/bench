@@ -25,6 +25,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   The agent replies once the turn ends and any rotated address has recovered. In `aec` the
   agent speaks first, and the caller interrupts `far_lead_ms` after the speaker plays the
   reply.
+- **Reply:** the track takes each 20 ms chunk in real time, as it plays, so the synthesizer
+  never runs ahead. `tts_handoff_ms` stamps each chunk as it enters the track.
 - **Cold connect:** the caller speaks as it joins. The SDK sends nothing before its
   connection is up, so those words are lost.
 - **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the

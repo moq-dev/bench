@@ -28,9 +28,10 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The agent
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
-- **Downlink.** The agent encodes the reply at 5 times real time and dates it in
-  the future. The player's 10 s `lookahead` holds the whole reply, so a blackout
-  after it arrives is inaudible.
+- **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
+  schedule hands it over, and dates it in the future. `synthesizer.ts` keeps that schedule in its
+  own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
+  whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
 - **Turns.** The agent replies when the caller's track finishes. While a call is
   down the microphone stays open, so the end of the turn waits for the reconnect.
 - **Cold connect.** The caller speaks as it dials. `@moq/publish` keeps
@@ -42,7 +43,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   shows how late the last packet really arrived.
 - **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.
-  Nothing cancels it, which `aec_mode: "browser-baseline"` records.
+  Nothing cancels it, so these rows score as the uncancelled baseline, which `aec_mode: "browser-baseline"` records.
 
 ## Known limits
 

@@ -181,6 +181,7 @@ func (c *config) agent(ctx context.Context) error {
 	defer p.Close()
 
 	var began time.Time
+	var handoffs []float64
 	replied := make(chan error, 1)
 	listening := make(chan error, 1)
 	capture, silence := context.WithCancel(ctx)
@@ -228,10 +229,12 @@ func (c *config) agent(ctx context.Context) error {
 	handle("/reply", func([]byte) (any, error) {
 		began = time.Now()
 		go func() {
-			replied <- p.send(ctx, began, frames(reply, false), func() {
-				if err := c.emit("first_audio", time.Now()); err != nil {
-					p.fail(err)
+			replied <- p.send(ctx, began, frames(reply, false), func(at time.Time) error {
+				handoffs = append(handoffs, monotonicMS(at))
+				if len(handoffs) > 1 {
+					return nil
 				}
+				return c.emit("first_audio", at)
 			})
 		}()
 		return nil, nil
@@ -260,7 +263,7 @@ func (c *config) agent(ctx context.Context) error {
 		p.Unlock()
 		if err := c.report(p, "audio", origin, map[string]any{
 			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
-			"encoded_bytes": map[string]int{"down": sent},
+			"encoded_bytes": map[string]int{"down": sent}, "tts_handoff_ms": handoffs,
 		}); err != nil {
 			return nil, err
 		}

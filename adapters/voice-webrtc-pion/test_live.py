@@ -9,7 +9,7 @@ from runner.voice.matrix import POLICY
 
 class Pion(Live):
     def test_clean_cold_and_rebind(self):
-        cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200")
+        cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
         for way in ("uplink", "downlink"):
             self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
         manifest = self.manifest(cells["clean"])

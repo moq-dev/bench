@@ -186,8 +186,8 @@ func (p *peer) describe(d webrtc.SessionDescription) (*webrtc.SessionDescription
 type source func(index int) []int16
 
 // send encodes each frame once its last sample has been captured. It returns
-// when the source ends. Callers learn the first write through began.
-func (p *peer) send(ctx context.Context, origin time.Time, next source, began func()) error {
+// when the source ends. Callers learn when each frame enters the track through wrote.
+func (p *peer) send(ctx context.Context, origin time.Time, next source, wrote func(at time.Time) error) error {
 	for i := 0; ; i++ {
 		select {
 		case <-ctx.Done():
@@ -202,15 +202,17 @@ func (p *peer) send(ctx context.Context, origin time.Time, next source, began fu
 		if err != nil {
 			return err
 		}
+		if wrote != nil {
+			if err := wrote(time.Now()); err != nil {
+				return err
+			}
+		}
 		if err := p.track.WriteSample(media.Sample{Data: data, Duration: period}); err != nil {
 			return err
 		}
 		p.Lock()
 		p.sent += len(data)
 		p.Unlock()
-		if i == 0 && began != nil {
-			began()
-		}
 	}
 }
 

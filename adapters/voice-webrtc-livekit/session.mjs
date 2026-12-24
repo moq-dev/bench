@@ -205,8 +205,8 @@ async function agent() {
 		await listening.promise;
 		const { origin, sent } = await page.call('speak');
 		emit('first_audio', page.toHost(sent));
-		await page.call('spoken');
-		return page.toHost(origin);
+		const handoffs = (await page.call('spoken')).map(page.toHost);
+		return { began: page.toHost(origin), handoffs };
 	})();
 	const finished = Promise.withResolvers();
 	const routes = {
@@ -215,7 +215,7 @@ async function agent() {
 		'/route': () => peerHistory(server.logs).at(-1).split(':')[0],
 		'/reply': () => listening.resolve(),
 		'/drain': async () => {
-			const began = await replied;
+			const { began } = await replied;
 			await sleep(QUEUE_TAIL_MS + config.max_latency_ms);
 			return began;
 		},
@@ -224,6 +224,7 @@ async function agent() {
 			await report(page, 'timestamps', { origin_ms: origin, audio }, {
 				local: `${config.bind_ip}:${server.udp}`,
 				peer_history: peerHistory(server.logs),
+				tts_handoff_ms: (await replied).handoffs,
 				versions: { livekit: server.version, chromium: page.version },
 			});
 		},

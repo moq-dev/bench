@@ -10,10 +10,10 @@ bits_per_second = 1000000
 burst = 1500
 queue = "500ms"
 [[down.steps]]
-at = "1.5s"
+at = "0.5s"
 bits_per_second = 1000000
 loss = 1.0
 [[down.steps]]
-at = "2s"
+at = "1s"
 bits_per_second = 1000000
 loss = 0.0
