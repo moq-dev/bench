@@ -37,10 +37,11 @@ Both ends use the shared [track source and capture](../chromium/).
   and microphone. Three on-demand H.264 renditions follow the SFU rows' halving
   ladder. MoQ chooses each bitrate and what to send, from Chromium's own
   `WebTransport.getStats()` estimate. Opus targets 64 kbps.
-- **Watch.** The player keeps its automatic delay and rendition choice. Each picture
-  goes to the capture the moment the player paints it, at the size the decoder
-  produced. The file is always 720p, with smaller pictures scaled up to it, as the native relay row does. Its speaker samples go too, silence included, at the rate of Chromium's
-  fake speaker. `run` resamples them to 48 kHz.
+- **Watch.** The player keeps its automatic delay and rendition choice. Each
+  picture goes to the capture the moment the player paints it, at the size the
+  decoder produced. The file is always 720p, with smaller pictures scaled up to
+  it, as the native relay row does. Its speaker samples go too, silence included,
+  at the rate of Chromium's fake speaker. `run` resamples them to 48 kHz.
 
 ## Evidence
 
