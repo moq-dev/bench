@@ -83,7 +83,6 @@ Implementation steps:
 ## Required
 
 - [Public interactive index site (bench.moq.dev), R2 artifacts, and monthly azure-x64 schedule](/quest/m1/site-and-schedule.md) - shared Astro site shell, R2 deployment pipeline, and `azure-x64` runner setup
-- [Verify all Voice AI graders end-to-end against pinned corpus](/quest/m2/voice-grader/README.md) - verified `voice-epoch-1` report schema, transcripts, and playable clips
 - [Verify all 0.22.x voice-epoch-1 contenders end-to-end](/quest/m2/voice-harness/epoch-1-verify.md) - verified `0.22.x` `voice-epoch-1` bundle (launches without waiting on `0.23` barge-in or `0.24` Wasm AEC)
 
 ## Closes
