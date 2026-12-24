@@ -1,0 +1,66 @@
+---
+// A suite's page: the matrix, then its scenarios.
+
+import Page from "@/layouts/Page.astro";
+import { latest } from "@/lib/data";
+import { facts, media } from "@/lib/views";
+import Capacity from "./Capacity.astro";
+import Matrix from "./Matrix.astro";
+
+interface Props {
+	suite: string;
+}
+
+const run = latest();
+const { suite } = Astro.props;
+const { label, about, scenarios } = run.suites[suite];
+const count = Object.keys(run.adapters).length;
+const words = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+const top = Math.max(...scenarios.map((name) => media(run.scenarios[`${suite}/${name}`]).bits_per_second ?? 0));
+---
+
+<Page run={run} tab={suite} title={`${label} · bench.moq.dev`} description={`${words[count] ?? count} live video stacks on the same impaired links. ${about}`}>
+	<div class="lede">
+		<h1>{words[count] ?? count} ways to send live video, on the same bad networks</h1>
+		<p>{about} The more orange a cell, the worse it did.</p>
+	</div>
+	<Matrix run={run} suite={suite} />
+	<section aria-labelledby="scenarios">
+		<h2 id="scenarios">The networks</h2>
+		<ul class="links">
+			{scenarios.map((name) => {
+				const scenario = run.scenarios[`${suite}/${name}`];
+				return (
+					<li>
+						<Capacity scenario={scenario} top={top} />
+						<div>
+							<h3><a href={`/${suite}/${name}/`}>{scenario.label}</a></h3>
+							<p>{scenario.about}</p>
+							<ul class="facts">{facts(media(scenario)).map((fact) => <li>{fact}</li>)}</ul>
+						</div>
+					</li>
+				);
+			})}
+		</ul>
+	</section>
+</Page>
+
+<style>
+	.links {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr));
+		gap: 0 3rem;
+	}
+
+	.links > li {
+		display: grid;
+		grid-template-columns: 7.5rem 1fr;
+		gap: 1.25rem;
+		align-items: start;
+		padding: 1.1rem 0;
+		border-top: 1px solid var(--rule);
+	}
+</style>

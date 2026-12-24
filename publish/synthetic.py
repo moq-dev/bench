@@ -93,32 +93,39 @@ def impairment(cell: Cell, seed: int, observed: dict) -> dict:
     return value | dict(verdict=verify(cell, seed, observed, value, dict(origin_ms=5000)))
 
 
-def timeline(cell: Cell, seed: int, salt: str) -> str:
-    """Make up five frames a second whose delay wanders, with one layer switch."""
-    wobble, warmup = draw(cell, seed, salt), POLICY["warmup_s"]
-    delay, rows = 60.0, []
-    for index_ in range(5 * (warmup + POLICY["duration_s"][cell.scenario])):
-        at = index_ * 200
-        delay = max(40.0, delay + wobble.uniform(-30, 31))
-        width, height = SIZES[2] if at > 9000 else SIZES[1]
+@cache
+def timeline(seconds: int, warmup: int) -> bytes:
+    """Make up one story: a 720p start, a queue that builds, a stall, then a smaller picture."""
+    wobble, rows, shown, changed = random.Random(NOTE), [], -1, None
+    stall = 1000 * (warmup + seconds / 2)
+    for index_ in range(30 * (warmup + seconds)):
+        at = index_ * 1000 / 30
+        delay = 60 + 400 * max(0, 1 - abs(at - stall) / 4000) + wobble.uniform(0, 12)
+        fresh = not stall <= at < stall + 700
+        shown = index_ if fresh else shown
+        shift = wobble.uniform(-12, 12) + delay / 20
+        if fresh:
+            changed = at + delay
+        width, height = SIZES[1] if at < 4000 or stall <= at < stall + 5000 else SIZES[2]
         rows.append(json.dumps(dict(
-            capture_index=index_, phase="steady" if at >= 1000 * warmup else "warmup", frame_id=index_ * 6, capture_ms=at + delay,
-            latency_ms=delay, lip_sync_ms=wobble.uniform(-30, 30), fresh=True, freeze_ms=0, width=width, height=height)))
-    return "\n".join(rows) + "\n"
+            capture_index=index_, phase="steady" if shown >= 30 * warmup else "warmup", frame_id=shown, capture_ms=round(at + delay, 3),
+            latency_ms=round(at + delay - shown * 1000 / 30, 3), lip_sync_ms=round(shift, 3), fresh=fresh,
+            freeze_ms=0 if fresh else round(max(0, at + delay - changed - 1000 / 30), 3), width=width, height=height)))
+    return ("\n".join(rows) + "\n").encode()
 
 
 @cache
-def clip() -> bytes:
-    """Render a one second placeholder that says what it is."""
-    text = "drawtext=text='SYNTHETIC DATA':fontcolor=white:fontsize=64:x=(w-tw)/2:y=(h-th)/2"
+def clip(seconds: int) -> bytes:
+    """Render a placeholder that says what it is and what time it is."""
+    text = "drawtext=text='SYNTHETIC DATA %{pts} s':fontcolor=white:fontsize=48:x=(w-tw)/2:y=(h-th)/2"
     return subprocess.check_output([
-        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x333333:s=1280x360:r=5:d=1", "-vf", text, "-c:v", "libx264",
-        "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"])
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x333333:s=1280x360:r=5:d={seconds}", "-vf", text, "-c:v", "libx264",
+        "-g", "5", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"])
 
 
 def bundle(root: Path, salt: str = "", marked: bool = True):
     """Write a full matrix that passes every check, except that marked data can never be published."""
-    completed = {}
+    completed, shared = {}, {}
     for cell in matrix():
         observed = manifest(cell, marked)
         for seed in SEEDS:
@@ -130,8 +137,14 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                 (path / name).write_text(json.dumps(value))
             (path / "profile.toml").write_text(cell.profile(seed))
             (path / "host.jsonl").write_text(json.dumps(dict(note=NOTE)) + "\n")
-            (path / "timeline.jsonl").write_text(timeline(cell, seed, salt))
-            (path / "comparison.mp4").write_bytes(clip())
+            warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
+            for name, make in (("timeline.jsonl", lambda: timeline(seconds, warmup)), ("comparison.mp4", lambda: clip(warmup + seconds))):
+                # Every cell tells the same story, so keep one copy.
+                if first := shared.get((name, seconds)):
+                    (path / name).hardlink_to(first)
+                else:
+                    (path / name).write_bytes(make())
+                    shared[name, seconds] = path / name
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 

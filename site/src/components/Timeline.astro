@@ -1,0 +1,194 @@
+---
+// One seed over time. The script draws it from the raw timeline of the checked seed.
+import type { Run, Scenario } from "@/lib/data";
+import { media, rate } from "@/lib/views";
+
+interface Props {
+	run: Run;
+	scenario: Scenario;
+}
+
+const { run, scenario } = Astro.props;
+const link = media(scenario);
+const steps = link.bits_per_second ? [{ at_s: 0, bits_per_second: link.bits_per_second }, ...link.steps] : [];
+const config = {
+	warmup: run.warmup_s,
+	duration: scenario.duration_s,
+	steps: steps.map((step) => ({ at: step.at_s, bits: step.bits_per_second, label: rate(step.bits_per_second) })),
+};
+---
+
+<div class="timeline">
+	<script is:inline type="application/json" set:html={JSON.stringify(config).replaceAll("<", "\\u003c")} />
+	<ul class="legend">
+		<li><i class="video"></i>Video</li>
+		<li><i class="audio"></i>Audio</li>
+		<li><i class="ok"></i>Within 45 ms, hard to notice</li>
+	</ul>
+	<p class="status" role="status">Loading the timeline</p>
+	<noscript><p>The chart needs JavaScript. The same data is in timeline.jsonl below.</p></noscript>
+	<div class="plot">
+		<div role="slider" tabindex="0" hidden aria-label="Position in the timeline" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+		<div class="tip" hidden aria-hidden="true"></div>
+	</div>
+	<details>
+		<summary>As a table, second by second</summary>
+		<div class="sheet twin" role="region" tabindex="0" aria-label="Timeline as a table"></div>
+	</details>
+</div>
+
+<style is:global>
+	.timeline {
+		display: grid;
+		gap: 0.6rem;
+		min-width: 0;
+	}
+
+	.timeline .plot {
+		position: relative;
+		min-width: 0;
+	}
+
+	.timeline [role="slider"] {
+		touch-action: pan-y;
+		cursor: crosshair;
+		overflow: hidden;
+	}
+
+	.timeline svg {
+		display: block;
+	}
+
+	.timeline .tip {
+		position: absolute;
+		top: 2.2rem;
+	}
+
+	.timeline .legend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 1.4rem;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		font-size: 0.92rem;
+	}
+
+	.timeline .legend i {
+		display: inline-block;
+		width: 1.4rem;
+		height: 0;
+		border-top: 2.5px solid var(--pen);
+		vertical-align: middle;
+		margin-right: 0.5rem;
+	}
+
+	.timeline .legend .audio {
+		border-color: var(--pen-2);
+	}
+
+	.timeline .legend .ok {
+		height: 0.8rem;
+		border: 0;
+		background: var(--wash);
+		outline: 1px solid var(--rule);
+	}
+
+	.timeline text {
+		fill: var(--soft);
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.timeline text.strong {
+		fill: var(--ink);
+		font-weight: 600;
+		font-size: 13px;
+	}
+
+	.timeline .warmup {
+		fill: var(--gap);
+		opacity: 0.5;
+	}
+
+	.timeline .start,
+	.timeline .cross {
+		stroke: var(--ink);
+	}
+
+	.timeline .grid {
+		stroke: var(--rule);
+	}
+
+	.timeline .axis {
+		stroke: var(--axis);
+	}
+
+	.timeline .series {
+		fill: none;
+		stroke: var(--pen);
+		stroke-width: 2;
+		stroke-linejoin: round;
+		stroke-linecap: round;
+	}
+
+	.timeline .series.audio {
+		stroke: var(--pen-2);
+	}
+
+	.timeline .capacity-fill,
+	.timeline .band {
+		fill: var(--wash);
+	}
+
+	.timeline .capacity-line {
+		fill: none;
+		stroke: var(--soft);
+		stroke-width: 1.5;
+	}
+
+	.timeline .lane {
+		fill: var(--surface);
+		stroke: var(--rule);
+	}
+
+	.timeline .frozen {
+		fill: var(--ink);
+	}
+
+	.timeline .size-0 {
+		fill: var(--layer-0);
+	}
+
+	.timeline .size-1 {
+		fill: var(--layer-1);
+	}
+
+	.timeline .size-2 {
+		fill: var(--layer-2);
+	}
+
+	.timeline .on-0,
+	.timeline .on-1,
+	.timeline .on-2 {
+		fill: #0b120e;
+	}
+
+	@media (prefers-color-scheme: light) {
+		.timeline .on-2 {
+			fill: #fff;
+		}
+	}
+
+	@media (prefers-color-scheme: dark) {
+		.timeline .on-0 {
+			fill: #fff;
+		}
+	}
+</style>
+
+<script>
+	import { timeline } from "@/scripts/timeline";
+
+	for (const root of document.querySelectorAll<HTMLElement>(".timeline")) timeline(root);
+</script>

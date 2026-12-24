@@ -1,0 +1,13 @@
+---
+import Suite from "@/components/Suite.astro";
+import { latest } from "@/lib/data";
+
+export function getStaticPaths() {
+	// The first suite is the home page.
+	return Object.keys(latest().suites)
+		.slice(1)
+		.map((suite) => ({ params: { suite } }));
+}
+---
+
+<Suite suite={Astro.params.suite} />

@@ -1,0 +1,29 @@
+{
+  // JSON so the editor can check it.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+
+  // Local development. Nothing here has a public address.
+  "name": "bench-moq-dev-local",
+  "compatibility_date": "2026-12-01",
+  "account_id": "dd618f5dbd5da77b8296f1613c301f5c",
+  "main": "worker/index.ts",
+  "workers_dev": false,
+  "preview_urls": false,
+
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "none"
+  },
+
+  "r2_buckets": [{ "binding": "RUNS", "bucket_name": "bench-moq-dev-local" }],
+
+  "env": {
+    "live": {
+      "name": "bench-moq-dev",
+      "route": { "pattern": "bench.moq.dev", "custom_domain": true },
+      "r2_buckets": [{ "binding": "RUNS", "bucket_name": "bench-moq-dev" }],
+      "observability": { "enabled": true }
+    }
+  }
+}

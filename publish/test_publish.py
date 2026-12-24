@@ -46,6 +46,12 @@ class S3(BaseHTTPRequestHandler):
     wbufsize = -1
     disable_nagle_algorithm = True
 
+    def handle_expect_100(self):
+        # boto3 holds the body back until this arrives.
+        super().handle_expect_100()
+        self.wfile.flush()
+        return True
+
     def reply(self, status, body=b"", **headers):
         self.send_response(status)
         for name, value in {"Content-Length": len(body), **headers}.items():

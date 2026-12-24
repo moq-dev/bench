@@ -1,0 +1,18 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "include": ["**/*"],
+  "exclude": ["dist", "node_modules", ".wrangler", "worker"],
+  "compilerOptions": {
+    "erasableSyntaxOnly": true,
+    "types": ["bun", "astro/client"],
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "contentMappers": [
+    {
+      "package": "@astrojs/ts-content-mapper",
+      "extensions": [".astro"]
+    }
+  ]
+}
