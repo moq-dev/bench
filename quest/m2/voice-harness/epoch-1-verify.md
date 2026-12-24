@@ -40,8 +40,8 @@ What remains:
   [moq-dev/moq#13636](https://github.com/moq-dev/moq/issues/13636): the JS caller plays
   each reply a round trip late.
 
-A capture takes about 18 s and its grading 5 s more before the next one starts, so one seed is an
-hour and a half on a quiet host. On a shared one, contention can void more than half the
+A capture takes about 18 s, and 8 of them are then graded in 10 s on 8 cores, so one seed is
+80 minutes on a quiet host. On a shared one, contention can void more than half the
 captures ([moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94)).
 
 ## Hosts

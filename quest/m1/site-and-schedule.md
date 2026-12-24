@@ -32,8 +32,8 @@ Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
   Chromium exposes the estimates with no feature flag. If it slipped, wait.
-- Run the full matrix, 124 cells × 3 seeds = 372 captures and about 5½ hours
-  before grading, by dispatching `.github/workflows/bench.yml` with `run` and
+- Run the full matrix, 124 cells × 3 seeds = 372 captures and about 6½ hours,
+  one of them for grading on 8 cores, by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.
 - If a capture is voided for contention, the run ends and can't resume. Fix the
   host, never the check, and start again.
