@@ -65,8 +65,7 @@ def browse(args, host, server, work, ladder):
         finally:
             driver.kill()
         if args.output_video:
-            # Scale to the ladder's top even if playback never reached it, as `moq play` does.
-            decoded = y4m.finish(capture, sizes, y4m.LARGEST)
+            decoded = y4m.finish(capture, sizes)
     return json.loads((work / "result.json").read_text()), decoded
 
 

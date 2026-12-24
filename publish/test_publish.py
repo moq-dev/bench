@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -24,6 +25,7 @@ from .store import Bucket
 
 RUN, COMMIT = "2020-01-01T0000Z-abcdef0", "abcdef0" + "0" * 33
 NEXT, NEXT_COMMIT = "2020-02-01T0000Z-abcdef1", "abcdef1" + "0" * 33
+HOST = dict(cpu="Test CPU", arch="x86_64", cores=8, kernel="7.0.0")
 FULL = list(matrix())
 # One of each topology on Clean and one impaired profile. Uploading all 172 cells per case would take minutes.
 CELLS = [cell for cell in FULL if cell.scenario in ("clean", "low-bw")
@@ -106,7 +108,7 @@ class FullMatrix(unittest.TestCase):
             synthetic.bundle(root, marked=False)
             captures, files = run.check(root)
             self.assertEqual((list(captures), len(files)), (FULL, len(FULL) * len(SEEDS) * 8))
-            self.assertEqual(len(run.describe(captures, {}, RUN, COMMIT, "published")["cells"]), len(FULL))
+            self.assertEqual(len(run.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(FULL))
             for cell in (FULL[0], FULL[-1], *(next(cell for cell in FULL if cell.adapter == name) for name in ROWS)):
                 path = root / cell.path / str(SEEDS[-1])
                 path.rename(root / "aside")
@@ -172,7 +174,7 @@ class Publish(unittest.TestCase):
             self.assertLessEqual(needs, set(run.CATALOG["metrics"][key]["with"]))
 
     def test_publish_twice(self):
-        publish(self.good, self.bucket, RUN, COMMIT)
+        publish(self.good, self.bucket, RUN, COMMIT, HOST)
         latest = self.held(LATEST)
         self.assertEqual([entry["run_id"] for entry in latest["runs"]], [RUN])
         description = self.held(latest["runs"][0]["run"])
@@ -190,26 +192,32 @@ class Publish(unittest.TestCase):
 
         # A repeat changes nothing. A later run leaves the first one alone.
         before = dict(self.server.objects)
-        publish(self.good, self.bucket, RUN, COMMIT)
+        publish(self.good, self.bucket, RUN, COMMIT, HOST)
         self.assertEqual(self.server.objects, before)
-        publish(self.good, self.bucket, NEXT, NEXT_COMMIT)
+        publish(self.good, self.bucket, NEXT, NEXT_COMMIT, HOST)
         self.assertEqual([entry["run_id"] for entry in self.held(LATEST)["runs"]], [NEXT, RUN])
         self.assertEqual({key: self.server.objects[key] for key in before if key != f"/test/{LATEST}"},
                          {key: value for key, value in before.items() if key != f"/test/{LATEST}"})
         with self.assertRaisesRegex(ValueError, "not newer"):
-            publish(self.good, self.bucket, "2020-01-15T0000Z-abcdef0", COMMIT)
+            publish(self.good, self.bucket, "2020-01-15T0000Z-abcdef0", COMMIT, HOST)
 
         pull(self.bucket, self.root / "site")
         self.assertEqual(sorted(path.name for path in (self.root / "site").rglob("*.json")), [LATEST, "run.json", "run.json"])
 
+    def test_before_the_first_run_the_site_gets_an_empty_list(self):
+        pull(self.bucket, self.root / "site")
+        self.assertEqual([path.name for path in (self.root / "site").rglob("*.json")], [LATEST])
+        self.assertEqual(json.loads((self.root / "site" / LATEST).read_text())["runs"], [])
+        self.assertEqual(self.server.objects, {})
+
     def test_an_existing_run_is_never_overwritten(self):
-        publish(self.good, self.bucket, RUN, COMMIT)
+        publish(self.good, self.bucket, RUN, COMMIT, HOST)
         before = dict(self.server.objects)
         other = self.root / "other"
         synthetic.bundle(other, salt="other", marked=False)
         for self.server.locked in (False, True):
             with self.subTest(locked=self.server.locked), self.assertRaisesRegex(FileExistsError, "already published"):
-                publish(other, self.bucket, RUN, COMMIT)
+                publish(other, self.bucket, RUN, COMMIT, HOST)
             self.assertEqual(self.server.objects, before)
 
     def test_an_interrupted_upload_is_not_a_run(self):
@@ -219,23 +227,41 @@ class Publish(unittest.TestCase):
                 self.server.objects.clear()
                 self.server.outage = outage
                 with self.assertRaises(Exception):
-                    publish(self.good, self.bucket, RUN, COMMIT)
+                    publish(self.good, self.bucket, RUN, COMMIT, HOST)
                 self.assertNotIn(f"/test/{LATEST}", self.server.objects)
                 # The same bundle finishes the job.
                 self.server.outage = None
-                publish(self.good, self.bucket, RUN, COMMIT)
+                publish(self.good, self.bucket, RUN, COMMIT, HOST)
                 self.assertEqual(self.held(LATEST)["runs"][0]["run_id"], RUN)
 
     def test_check_refuses_what_upload_would(self):
-        def check(root, commit=COMMIT):
-            with patch("sys.argv", ["publish", "check", str(root)]), patch.object(main, "measured", return_value=commit):
+        def command(*arguments, commit=COMMIT):
+            printed = io.StringIO()
+            with (patch("sys.argv", ["publish", *map(str, arguments)]), patch.object(main, "measured", return_value=commit),
+                  patch.object(main, "Bucket", return_value=self.bucket), contextlib.redirect_stdout(printed)):
                 main.main()
+            return printed.getvalue()
+
+        def check(root, commit=COMMIT):
+            return command("check", root, commit=commit)
 
         named = self.root / RUN
         shutil.copytree(self.good, named, copy_function=os.link)
-        check(named)
+        self.assertEqual(json.loads(check(named)), run.machine())
         with self.assertRaisesRegex(ValueError, "not measured at commit"):
             check(named, NEXT_COMMIT)
+        # The host that uploads may be another one, so it needs the measuring host's own description.
+        host = self.root / "host.json"
+        for text in ("{}", "[]", json.dumps(HOST | dict(cores="8")), json.dumps(HOST | dict(name="extra")),
+                     json.dumps(HOST | dict(cpu="x" * 101)), json.dumps(HOST | dict(cpu="two\nlines"))):
+            host.write_text(text)
+            with self.subTest(host=text), self.assertRaisesRegex(ValueError, "of the host that measured"):
+                command("upload", named, host)
+        self.assertEqual(self.server.log, [])
+        host.write_text(json.dumps(HOST))
+        command("upload", named, host)
+        self.assertEqual(self.held(f"{folder(RUN)}/run.json")["host"], HOST)
+        self.server.log.clear()
         shutil.rmtree(named)
         synthetic.bundle(named)
         with self.assertRaisesRegex(ValueError, "synthetic"):
@@ -275,7 +301,7 @@ class Publish(unittest.TestCase):
             return found
 
         with patch.object(self.bucket, "read", race), self.assertRaisesRegex(Exception, "PreconditionFailed"):
-            publish(self.good, self.bucket, RUN, COMMIT)
+            publish(self.good, self.bucket, RUN, COMMIT, HOST)
         self.assertEqual(self.held(LATEST), dict(runs=[]))
 
     def test_an_incomplete_run_never_updates_latest(self):
@@ -309,14 +335,14 @@ class Publish(unittest.TestCase):
             "extra file in a cell": ("unexpected files", lambda root: (root / cell / "video.y4m").write_text("hello")),
             "synthetic data": ("synthetic", lambda root: [self.rewrite(path, lambda value: value.update(synthetic=synthetic.NOTE)) for path in root.rglob("adapter.json")] and self.reindex(root)),
         }
-        publish(self.good, self.bucket, RUN, COMMIT)
+        publish(self.good, self.bucket, RUN, COMMIT, HOST)
         for name, (reason, bend) in cases.items():
             with self.subTest(case=name):
                 root = self.copy()
                 bend(root)
                 before, sent = dict(self.server.objects), len(self.server.log)
                 with self.assertRaisesRegex(ValueError, reason):
-                    publish(root, self.bucket, NEXT, NEXT_COMMIT)
+                    publish(root, self.bucket, NEXT, NEXT_COMMIT, HOST)
                 self.assertEqual((self.server.objects, len(self.server.log)), (before, sent))
                 shutil.rmtree(root)
 
@@ -327,7 +353,7 @@ class Publish(unittest.TestCase):
             self.rewrite(root / CELLS[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
         self.reindex(root)
         with self.assertRaisesRegex(ValueError, "lip sync"):
-            publish(root, self.bucket, RUN, COMMIT)
+            publish(root, self.bucket, RUN, COMMIT, HOST)
 
     def test_run_ids(self):
         self.assertEqual(run.started_at(RUN), "2020-01-01T00:00:00Z")
@@ -335,7 +361,7 @@ class Publish(unittest.TestCase):
             with self.subTest(run_id=bad), self.assertRaises(ValueError):
                 run.started_at(bad)
         with self.assertRaisesRegex(ValueError, "not measured at commit"):
-            publish(self.good, self.bucket, RUN, NEXT_COMMIT)
+            publish(self.good, self.bucket, RUN, NEXT_COMMIT, HOST)
         self.assertEqual(self.server.objects, {})
 
     def test_preview_shows_every_gap(self):

@@ -12,9 +12,22 @@ nix develop --command grader/grade .tmp/source .tmp/capture .tmp/result --warmup
 
 Both directories contain `video.y4m` (8-bit planar 4:2:0) and `audio.wav`
 (mono signed 16-bit PCM at 48 kHz). Record the receiver at presentation,
-including repeats and silence. The Y4M header gives one canvas for
-the entire stream. Scale smaller layers up to it and log each frame's decoded
-size in `timestamps.json`.
+including repeats and silence.
+
+### Picture size
+
+Every capture is 1280×720. The receiver enlarges a smaller picture with a **bilinear** filter, each
+plane on its own, and logs the size it decoded in `timestamps.json`. The grader never scales, and
+refuses any other size.
+
+VMAF depends on that filter: bicubic scores a 180p picture about 10 points higher. Its authors
+[say](https://netflixtechblog.com/vmaf-the-journey-continues-44b51ee9ed12) to match the display's own
+scaler, and to fall back to bicubic only when that is unknown. Here it is known:
+
+- Chromium's compositor [samples video linearly](https://chromium.googlesource.com/chromium/src/+/main/components/viz/service/display/skia_renderer.cc).
+  A screenshot of a 180p `<video>` or `<canvas>` enlarged by the pinned build is within 3 of 255 levels of
+  this filter, and up to 28 from bicubic.
+- `moq play` samples linearly in its window and enlarges its `--output-video` with the same filter.
 
 ## Timestamp contract
 
@@ -76,13 +89,14 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 4` and
+scoring and rendering. `report.json` contains `schema_version: 5` and
 `epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
 metrics. Change the schema version before changing these formulas, and the
 epoch too after the first public publication. Version 4 moved the native rows to
 the user's screen and speaker, so their latency and lip sync do not compare with
-version 3.
+version 3. Version 5 fixed the [picture size](#picture-size), so VMAF does not compare with version 4 for a
+capture that never reached 720p.
 
 `--warmup <seconds>` leaves that much leading reference media unscored. It
 defaults to zero and the runner always passes the epoch's `warmup_s`. Video,
@@ -105,7 +119,7 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   A stall that began earlier counts from there, even if its backlog arrives
   in a burst. With no earlier frame, a missing prefix is also a freeze.
   The resolution histogram counts the native size of every scored frame. libvmaf compares
-  matched pairs in presentation order after bicubic scaling to 720p and
+  matched pairs in presentation order after
   removing 48 top rows from both images for the barcode and filter bleed.
   Report mean and p05 alongside frame coverage, freeze percentage and maximum.
 - **Audio** uses normalized cross-correlation of 100 ms anchors at 6 kHz

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load, parse, type Run } from "@/lib/data";
@@ -19,16 +19,16 @@ export function raw() {
 
 export const accept = (value: unknown): Run => parse(value, "/runs/1/x/run.json");
 
-/** Write a data folder that holds one run. */
-export function folder(value: ReturnType<typeof raw>): string {
+/** Write a data folder that holds one run, or none. */
+export function folder(value?: ReturnType<typeof raw>): string {
 	const root = mkdtempSync(join(tmpdir(), "bench-site-"));
-	const entry = { run_id: value.run_id, started_at: value.started_at, run: "run.json" };
-	writeFileSync(join(root, "run.json"), JSON.stringify(value));
-	writeFileSync(join(root, "latest.json"), JSON.stringify({ format: 1, suite: "av", kind: value.kind, runs: [entry] }));
+	const runs = value ? [{ run_id: value.run_id, started_at: value.started_at, run: "run.json" }] : [];
+	if (value) writeFileSync(join(root, "run.json"), JSON.stringify(value));
+	writeFileSync(join(root, "latest.json"), JSON.stringify({ format: 1, suite: "av", kind: "published", runs }));
 	return root;
 }
 
-/** Build the site into a scratch folder and report how it ended, with the home page. */
+/** Build the site into a scratch folder and report how it ended, with its pages and the home page. */
 export async function build(environment: Record<string, string | undefined>) {
 	mkdirSync(join(site, ".astro"), { recursive: true });
 	const out = mkdtempSync(join(site, ".astro/test-"));
@@ -40,7 +40,8 @@ export async function build(environment: Record<string, string | undefined>) {
 	});
 	const text = (await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])).join("");
 	const code = await child.exited;
+	const pages = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".html"));
 	const home = code ? "" : await Bun.file(join(out, "index.html")).text();
 	rmSync(out, { recursive: true });
-	return { code, text, home };
+	return { code, text, pages: pages.sort(), home };
 }

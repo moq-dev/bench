@@ -1,0 +1,4 @@
+# Any label, so bench.yml is the only place that names the runner that measures.
+self-hosted-runner:
+  labels: ["*"]
+config-variables: [BUNDLE_RECIPIENT]

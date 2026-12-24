@@ -22,6 +22,7 @@ Rules the code holds you to:
 - `src/lib/trend.ts` breaks lines where the epoch or schema version changes.
 - Stacks are listed alphabetically and share one color. Heat shows distance from perfect.
 - Missing, void and failed cells say so.
+- Before the first published run, `src/empty/` is the whole site, and it says that there are no results.
 
 A new suite in `run.json` gets its own tab. Another kind of benchmark, such as Voice, adds its reader beside `data.ts` and
 a tab in `src/layouts/Page.astro`, and its publisher writes `<kind>-latest.json` beside `latest.json`.

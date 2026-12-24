@@ -108,10 +108,14 @@
               unset QUEST_DEV_SHELL
             fi
           '';
+          MEDIASOUP_WORKER_BIN = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${
+            pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/worker.nix { }
+          }/bin/mediasoup-worker";
           packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux (
             pkgs.callPackage ./adapters/webrtc-livekit-sfu/server.nix { }
           );
           nativeBuildInputs = with pkgs; [
+            age
             bun
             go
             nodejs_24
@@ -140,6 +144,22 @@
             pulseaudio
             ffmpeg-full.dev
             moq-native
+          ];
+        };
+
+        # Only what a job with a write token runs, for a machine that starts empty each time.
+        devShells.publish = pkgs.mkShellNoCC {
+          packages = with pkgs; [
+            age
+            bun
+            nodejs_24
+            git
+            (python3.withPackages (ps: [
+              ps.boto3
+              ps.numpy
+              ps.psutil
+              ps.tomli-w
+            ]))
           ];
         };
 

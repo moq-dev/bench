@@ -20,5 +20,6 @@
     "@types/node": "^26.6.5",
     "typescript": "7.1.2",
     "wrangler": "^4.177.0"
-  }
+  },
+  "trustedDependencies": []
 }
