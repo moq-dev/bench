@@ -51,6 +51,7 @@ After an upload, rebuild the site from every published run and deploy it:
 
 ```bash
 nix develop --command python3 -m publish pull .tmp/live
+nix develop --command bun install --cwd site --frozen-lockfile
 cd site
 BENCH_PUBLIC=1 BENCH_DATA=../.tmp/live nix develop .. --command bun run build
 nix develop .. --command bun wrangler deploy --env live
