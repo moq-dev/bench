@@ -171,7 +171,7 @@ fn main() -> Result<()> {
                     bail!("missing negotiated media");
                 };
                 let estimate = estimates.last().copied().unwrap_or(INITIAL);
-                source.rate = (resends.left(estimate, now) - 64).max(1);
+                source.rate = (resends.left(estimate, now).min(INITIAL) - 64).max(1);
                 source.send(&mut rtc, [audio, video], origin.at)?;
                 if let Some(next) = source.next() {
                     wake = origin.at + duration(next);
@@ -250,9 +250,8 @@ fn main() -> Result<()> {
                     source.as_mut().context("request to receiver")?.force_idr = true;
                 }
                 Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. })) => {
-                    let kbps = (estimate.as_u64() / 1000).min(INITIAL as u64) as i32;
                     ensure!(sending, "estimate on receiver");
-                    estimates.push(kbps);
+                    estimates.push(i32::try_from(estimate.as_u64() / 1000)?);
                 }
                 Output::Event(_) => {}
             }
