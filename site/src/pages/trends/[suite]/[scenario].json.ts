@@ -10,4 +10,4 @@ export function getStaticPaths() {
 }
 
 export const GET: APIRoute = ({ params }) =>
-	new Response(JSON.stringify(history(runs(), params.suite ?? "", params.scenario ?? "")));
+	new Response(JSON.stringify(history(runs(), `${params.suite}/${params.scenario}`)));

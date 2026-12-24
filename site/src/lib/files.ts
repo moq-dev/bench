@@ -1,7 +1,18 @@
 // What the published data is. The data page and llms.txt both say it from here.
 
-/** Files every measured seed has. */
-export const EVIDENCE = {
+import type { Adapter, AnyRun } from "./data";
+
+export interface Docs {
+	/** How to ask for a number from a shell. */
+	example: string;
+	/** Files every measured seed has. */
+	evidence: Record<string, string>;
+	endpoints: { path: string; about: string }[];
+	fields: Record<string, string>;
+	rules: string[];
+}
+
+const EVIDENCE = {
 	"report.json": "The grader's metrics for this seed",
 	"timeline.jsonl": "One line per captured frame: delay, lip sync, freeze, size, warmup or scored",
 	"comparison.mp4":
@@ -11,9 +22,9 @@ export const EVIDENCE = {
 	"presentation.json": "How frames were captured on screen",
 	"profile.toml": "The network profile and its seed",
 	"host.jsonl": "Host CPU and memory while it ran",
-} as const;
+};
 
-export const ENDPOINTS = [
+const ENDPOINTS = [
 	{
 		path: "/latest.json",
 		about:
@@ -27,7 +38,7 @@ export const ENDPOINTS = [
 	{ path: "/runs/<epoch>/<run_id>/<cell>/<seed>/<file>", about: "Raw evidence for one seed of one cell." },
 ];
 
-export const FIELDS = {
+const FIELDS = {
 	'cells["<adapter>/<suite>/<scenario>/<mode>"]':
 		"`mode` is `sender` when the impaired client sends, `receiver` when it receives.",
 	"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
@@ -39,9 +50,55 @@ export const FIELDS = {
 	"epoch, schema_version": "Compare runs only when both match.",
 };
 
-export const RULES = [
+const RULES = [
 	"Never quote VMAF or ViSQOL without the metrics in its `with` list. They score only what arrived.",
 	"Never compare runs whose `epoch` or `schema_version` differ.",
 	"Report the spread across seeds, not just the median.",
 	"Null means nothing was measured. It is not zero.",
 ];
+
+export const DOCS: Docs = {
+	example: `run=$(curl -s https://bench.moq.dev/latest.json | jq -r '.runs[0].run')
+curl -s "https://bench.moq.dev/$run" | jq '.cells
+  | map_values(.summary["video.freeze_pct"].median)'`,
+	evidence: EVIDENCE,
+	endpoints: ENDPOINTS,
+	fields: FIELDS,
+	rules: RULES,
+};
+
+const list = (entries: [string, string][]) => entries.map(([name, about]) => `- \`${name}\`: ${about}`).join("\n");
+
+/** Write a suite's part of llms.txt. */
+export function markdown(
+	docs: Docs,
+	run: Pick<AnyRun, "kind"> & { adapters: Record<string, Adapter> },
+	groups: Record<string, { label: string; scenarios: string[] }>,
+): string {
+	return `${run.kind === "published" ? "" : `This copy holds ${run.kind} data. Do not quote its numbers.\n\n`}### Rules for using the numbers
+
+${docs.rules.map((rule) => `- ${rule}`).join("\n")}
+
+### Endpoints
+
+${list(docs.endpoints.map(({ path, about }) => [path, about]))}
+
+### Inside run.json
+
+${list(Object.entries(docs.fields))}
+
+### Evidence for each seed
+
+${list(Object.entries(docs.evidence))}
+
+### Tests
+
+${Object.entries(groups)
+	.map(([id, group]) => `- \`${id}\` (${group.label}): ${group.scenarios.map((name) => `\`${name}\``).join(", ")}`)
+	.join("\n")}
+
+### Stacks
+
+${list(Object.entries(run.adapters).map(([id, adapter]) => [id, `${adapter.label}. ${adapter.stack}.`]))}
+`;
+}

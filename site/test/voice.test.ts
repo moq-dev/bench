@@ -1,0 +1,245 @@
+// Checks the built Voice pages in dist/ against the run they were built from.
+
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { beside, between, GAPS, readout } from "@/lib/readout";
+import { history, lanes } from "@/lib/trend";
+import { parse, parts, spans } from "@/voice/lib/delay";
+import { canceller, groupOf, notes, page, shown, TABLES } from "@/voice/lib/run";
+import { read, voice as run, site, texts, voices } from "./fixture";
+
+const dist = join(site, "dist");
+const html = await read(dist);
+const at = (path: string) => html.get(path) ?? "";
+const cells = Object.entries(run.cells).map(([path, cell]) => {
+	const [adapter, scenario] = path.split("/");
+	return { adapter, scenario, cell, href: page(scenario, adapter), label: run.adapters[adapter].label };
+});
+const measured = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [{ ...rest, cell }] : []));
+const gaps = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [] : [{ ...rest, cell }]));
+const [LATE, WRONG, HEARD] = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
+
+test("words, lateness and quality always come with what they cost or do not cover", () => {
+	const pairs = {
+		[WRONG]: [HEARD, LATE],
+		"uplink.entity_accuracy_pct": [HEARD, LATE],
+		[LATE]: [WRONG, HEARD],
+		"downlink.visqol_mos": ["downlink.audio_coverage_pct", "downlink.silence_pct"],
+		"downlink.latency_ms.p95": ["downlink.audio_coverage_pct"],
+		"downlink.ttfa_ms": ["downlink.speech_coverage_pct"],
+		"aec.erle_db": ["aec.speech_coverage_pct", "aec.double_talk_wer"],
+	};
+	for (const [key, want] of Object.entries(pairs)) {
+		expect([key, ...lanes(run.metrics, key)]).toEqual([key, key, ...want]);
+		// A pair without a short name would print as a bare number.
+		for (const other of want) expect([other, run.metrics[other].short]).not.toEqual([other, undefined]);
+	}
+});
+
+test("speech that never came is never on time", () => {
+	const dead = measured.find(({ cell }) => cell.summary[LATE] === null);
+	if (!dead) throw new Error("the synthetic run lost its dead cell");
+	const late = readout(run, dead.cell, LATE);
+	expect([late.text, beside(late)]).toEqual(["1 of 3 never", "1 of 3 never arrived"]);
+	expect(at(page(dead.scenario))).toContain("never arrived");
+	for (const [path, source] of html) expect([path, /(never|none) late/.test(source)]).toEqual([path, false]);
+});
+
+/** Every place a chart or table shows these values on one page, as text. */
+const rows = (source: string) => [
+	...texts(source, ".trade tr[data-tip]"),
+	...texts(source, ".pareto td"),
+	...texts(source, ".numbers td"),
+];
+
+test("every chart and table shows the time and the words together", () => {
+	for (const { scenario, adapter, label, cell } of measured) {
+		if (cell.summary[WRONG] === undefined) continue;
+		const [late, wrong, heard] = [LATE, WRONG, HEARD].map((key) => readout(run, cell, key));
+		const has = (text: string, parts: string[]) => parts.every((part) => text.includes(part));
+		const where = [scenario, adapter];
+		const own = rows(at(page(scenario)));
+		if (run.scenarios[scenario].direction === "up")
+			expect([
+				...where,
+				own.some((text) => text.startsWith(label) && has(text, [late.text, wrong.text, beside(heard)])),
+			]).toEqual([...where, true]);
+		for (const [value, others] of [
+			[late, [wrong, heard]],
+			[wrong, [heard, late]],
+		] as const)
+			expect([
+				...where,
+				own.some(
+					(text) =>
+						text.startsWith(value.text) &&
+						has(
+							text,
+							others.map((other) => beside(other)),
+						),
+				),
+			]).toEqual([...where, true]);
+		const seeds =
+			texts(at(page(scenario, adapter)), ".seeds tbody tr").find((text) => text.startsWith(wrong.label)) ?? "";
+		wrong.seeds.forEach((_, i) => {
+			expect(seeds).toContain(`${wrong.seeds[i]} ${beside(heard, heard.seeds[i])} ${beside(late, late.seeds[i])}`);
+		});
+	}
+});
+
+test("the results page has a row for every stack in every test it charts", () => {
+	const home = at("/voice/");
+	const found = rows(home);
+	for (const { label, cell, scenario } of measured) {
+		if (!shown(run, groupOf(run, scenario)).includes(WRONG)) continue;
+		const [late, wrong, heard] = [LATE, WRONG, HEARD].map((key) => readout(run, cell, key));
+		const inChart = found.some(
+			(text) => text.startsWith(label) && [late.text, wrong.text, beside(heard)].every((part) => text.includes(part)),
+		);
+		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)}`);
+		expect([label, scenario, inChart || inTable]).toEqual([label, scenario, true]);
+	}
+});
+
+test("echo rows say what removes the echo and where the reply was captured", () => {
+	const names = {
+		"libwebrtc-aec3 echoCancellation+noiseSuppression": "Chromium AEC3",
+		"browser-default": "Chromium AEC3",
+		"browser-baseline": "no canceller",
+		off: "no canceller",
+		none: "no canceller",
+		"sonora 1.2": "sonora 1.2",
+	};
+	for (const [mode, name] of Object.entries(names)) expect(canceller(mode)).toBe(name);
+	const echo = measured.filter(({ scenario }) => scenario === "aec");
+	expect(echo.length).toBeGreaterThan(0);
+	const stacks = texts(at("/voice/"), "main .numbers tbody th");
+	for (const { adapter, label, href } of echo) {
+		expect(stacks).toContain(`${label} ${adapter.startsWith("moq-") ? "no canceller" : "Chromium AEC3"}`);
+		expect(texts(at(href), "main dd")).toContain("In the simulated room, where the microphone hears it too");
+	}
+});
+
+test("only questions with tests get a section", () => {
+	expect(texts(at("/voice/"), "main h2")).toEqual(Object.values(run.groups).map((group) => group.label));
+	for (const [name, group] of Object.entries(run.groups)) {
+		expect([name, group.scenarios.length > 0]).toEqual([name, true]);
+		expect(group.scenarios.some((scenario) => cells.some((cell) => cell.scenario === scenario))).toBe(true);
+	}
+	// This epoch has no interruptions, so nothing may promise them.
+	expect(at("/voice/")).not.toContain("Interrupting the agent");
+});
+
+test("gaps say what they are, everywhere", () => {
+	expect(gaps.map(({ cell }) => cell.status).sort()).toEqual(["failed", "missing", "void"]);
+	for (const { scenario, adapter, label, cell } of gaps) {
+		const text = GAPS[cell.status];
+		expect(texts(at(page(scenario)), ".trade tr").concat(texts(at(page(scenario)), ".numbers tr"))).toContain(
+			`${label} ${text} ${cell.reason}`,
+		);
+		const [said] = texts(at(page(scenario, adapter)), "main .gap");
+		expect(said).toStartWith(text);
+		expect(said).toEndWith(cell.reason);
+	}
+});
+
+test("a page's transcript is the one the grader scored", () => {
+	const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+	for (const { href, cell, scenario } of measured) {
+		const source = at(href);
+		const found = texts(source, ".take .words");
+		const [cut, added] = [texts(source, ".take .words del"), texts(source, ".take .words ins")];
+		expect([href, found.length]).toEqual([href, run.seeds.length]);
+		const slips = Object.values(cell.seeds).flatMap((seed) => seed.errors);
+		expect(cut).toEqual(slips.flatMap((slip) => ("word" in slip ? [run.caller.words[slip.word]] : [])));
+		expect(added).toEqual(slips.flatMap((slip) => slip.heard ?? []));
+		run.seeds.forEach((seed, i) => {
+			const errors = cell.seeds[seed].errors;
+			if (!errors.length) expect(found[i]).toBe(plain(run.caller.words.join(" ")));
+			// The error rate is these errors over the caller's words, wherever the score covers the same speech.
+			const wer = cell.seeds[seed].metrics[WRONG];
+			if (wer !== undefined)
+				expect([href, errors.length / run.caller.words.length]).toEqual([href, expect.closeTo(wer ?? -1, 6)]);
+		});
+		expect(scenario in run.scenarios).toBe(true);
+	}
+});
+
+test("what is not equal is said beside the numbers it touches", () => {
+	const all = at("/voice/data/");
+	const plain = (text: string) => text.replace(/[^\w ]/g, "");
+	for (const note of run.notes) {
+		expect(plain(texts(all, "main .notes li").join(" "))).toContain(plain(note.about));
+		for (const [id, group] of Object.entries(run.groups)) {
+			if (notes(run, id, shown(run, id)).includes(note))
+				expect(plain(texts(at("/voice/"), "main .notes li").join(" "))).toContain(plain(note.about));
+			for (const scenario of group.scenarios) {
+				const here = plain(texts(at(page(scenario)), "main .notes li").join(" "));
+				if (notes(run, id, run.scenarios[scenario].metrics).includes(note)) expect(here).toContain(plain(note.about));
+			}
+		}
+	}
+	// The MoQ encoder's head start is said wherever the score it helps is.
+	const opus = run.notes.find((note) => note.url?.endsWith("/13582"));
+	if (!opus) throw new Error("the Opus note is gone");
+	for (const { href, adapter, cell } of measured)
+		if (adapter.startsWith("moq-js") && cell.summary["downlink.visqol_mos"] !== undefined)
+			expect([href, at(href).includes(opus.url ?? "")]).toEqual([href, true]);
+});
+
+test("every metric has a place, and lateness comes before words", () => {
+	const placed = TABLES.flatMap((table) => table.keys);
+	for (const key of Object.keys(run.metrics)) expect(placed).toContain(key);
+	expect(placed.indexOf(LATE)).toBeLessThan(placed.indexOf(WRONG));
+	// Trends opens on the first metric, so the test it opens on must measure that.
+	const [metric, scenario] = [/<option value="([^"]+)"/, /<option value="([^"]+)" selected/].map(
+		(start) => at("/voice/trends/").match(start)?.[1] ?? "",
+	);
+	expect([metric, run.scenarios[scenario]?.metrics.includes(metric)]).toEqual([LATE, true]);
+});
+
+test("trends have every test, with gaps where a run had them", async () => {
+	for (const scenario of Object.keys(run.scenarios)) {
+		const served = await Bun.file(join(dist, `voice/trends/${scenario}.json`)).json();
+		expect(served).toEqual(JSON.parse(JSON.stringify(history(voices, scenario))));
+	}
+	const [{ adapter, scenario, cell }] = gaps;
+	expect(
+		history(voices, scenario)
+			.sender[adapter].map((point) => point.gap)
+			.at(-1),
+	).toBe(cell.status);
+});
+
+const ticks = (...delays: (number | null)[]) =>
+	delays
+		.map((latency_ms, sample_10ms) => JSON.stringify({ sample_10ms, latency_ms, matched: latency_ms !== null }))
+		.join("\n");
+
+test("the delay chart keeps what was lost apart from what was late", () => {
+	// The seventh row is past the sentence, as when an echo test's reply runs on.
+	const found = parse(ticks(80, 90, null, null, 1500, null, null), 0.06);
+	expect(found.map(({ delay }) => delay)).toEqual([80, 90, null, null, 1500, null]);
+	const near = (list: { from: number; to: number }[]) => list.map(({ from, to }) => [from.toFixed(2), to.toFixed(2)]);
+	expect(near(spans(found, true))).toEqual([
+		["0.02", "0.04"],
+		["0.05", "0.06"],
+	]);
+	expect(near(spans(found, false))).toEqual([
+		["0.00", "0.02"],
+		["0.04", "0.05"],
+	]);
+	expect(parts(found, 0.03)).toEqual([
+		{ at: 0, arrived: 2 / 3, low: 80, high: 90 },
+		{ at: 0.03, arrived: 1 / 3, low: 1500, high: 1500 },
+	]);
+	expect(parts(parse(ticks(null), 0.01), 0.03)).toEqual([{ at: 0, arrived: 0, low: null, high: null }]);
+});
+
+test("the delay chart refuses rows it does not know", () => {
+	expect(() => parse(ticks(80).replace("sample_10ms", "sample_20ms"), 0.01)).toThrow("unknown shape");
+	expect(() => parse(`${ticks(80)}\n${ticks(80)}`, 0.02)).toThrow("row 1 has an unknown shape");
+	expect(() => parse(ticks(80).replace("80", '"80"'), 0.01)).toThrow("unknown shape");
+	expect(() => parse(ticks(80), 0.02)).toThrow("stops after 1 of 2 rows");
+	expect(between(850, 1230, run.metrics[LATE])).toBe("850\u00a0ms to 1.23\u00a0s");
+});

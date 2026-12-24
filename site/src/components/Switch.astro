@@ -1,0 +1,61 @@
+---
+// Links to pages that differ from this one in one thing.
+interface Props {
+	label: string;
+	groups: { label: string; href: string; here: boolean }[][];
+}
+
+const { label, groups } = Astro.props;
+---
+
+<nav class="switch" aria-label={label}>
+	{groups.filter((links) => links.length > 1).map((links) => (
+		<div>{links.map((link) => <a href={link.href} aria-current={link.here ? "page" : undefined}>{link.label}</a>)}</div>
+	))}
+</nav>
+
+<style>
+	.switch {
+		display: grid;
+		gap: 0.5rem;
+		margin-top: -1rem;
+	}
+
+	.switch div {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+	}
+
+	.switch a {
+		padding: 0.35rem 0.7rem;
+		border: 1px solid var(--rule);
+		border-radius: 5px;
+		font-size: 0.9rem;
+		text-decoration: none;
+	}
+
+	.switch a:hover {
+		border-color: var(--ink);
+	}
+
+	.switch a[aria-current] {
+		border-color: var(--ink);
+		box-shadow: inset 0 0 0 1px var(--ink);
+		font-weight: 600;
+	}
+
+	@media (max-width: 48rem) {
+		.switch div:last-child {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			margin-inline: calc(-1 * var(--gutter));
+			padding-inline: var(--gutter);
+		}
+
+		.switch a {
+			white-space: nowrap;
+			padding: 0.5rem 0.8rem;
+		}
+	}
+</style>

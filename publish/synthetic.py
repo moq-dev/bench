@@ -163,5 +163,5 @@ def site(output: Path, lay_out):
                                          (cells[-3], "failed", "SYNTHETIC: adapter exited early")):
                 gaps[cell] = dict(status=status, reason=reason)
                 del captures[cell]
-        lay_out(output, run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
+        lay_out(run, output, run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
                 {cell: root / cell.path for cell in captures})

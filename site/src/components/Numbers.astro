@@ -1,27 +1,32 @@
 ---
 // Every stack on one link, as numbers and as a dot per seed on a scale the whole column shares.
-import { type Mode, type Run, ref } from "@/lib/data";
-import { format, GAPS, readout } from "@/lib/readout";
-import { MODES, rows, TABLES } from "@/lib/views";
+import type { AnyRun, Cell, Seed } from "@/lib/data";
+import { beside, format, GAPS, readout } from "@/lib/readout";
+import { rows } from "@/lib/views";
 
 interface Props {
-	run: Run;
-	suite: string;
-	scenario: string;
-	mode: Mode;
+	run: AnyRun;
+	tables: { label: string; keys: string[] }[];
+	/** Names the cells beside the table's own label. */
+	about: string;
+	/** Where a stack's cell is, in `run.cells` and on this site. */
+	at: (adapter: string) => { path: string; href: string };
+	/** A few words under a stack's name. */
+	aside?: (adapter: string) => string | undefined;
+	/** The keys of every cell that shares the scale. */
+	scale: string[];
 }
 
-const { run, suite, scenario, mode } = Astro.props;
-const path = (adapter: string, side: Mode = mode) => `${adapter}/${suite}/${scenario}/${side}`;
+const { run, tables, about, at, aside, scale } = Astro.props;
 const groups = rows(run)
-	.map((group) => ({ ...group, adapters: group.adapters.filter((adapter) => run.cells[path(adapter.id)]) }))
+	.map((group) => ({ ...group, adapters: group.adapters.filter((adapter) => run.cells[at(adapter.id).path]) }))
 	.filter((group) => group.adapters.length);
 
-/** Both modes share a scale, so the two halves of the page compare too. Without a value there is none. */
+/** The ends of a column's scale. Without a value there is none. */
 function domain(key: string): [number, number] | null {
 	const metric = run.metrics[key];
-	const seen = Object.keys(run.adapters)
-		.flatMap((adapter) => (Object.keys(MODES) as Mode[]).map((side) => run.cells[path(adapter, side)]))
+	const seen = scale
+		.map((path): Cell<Pick<Seed, "metrics">> | undefined => run.cells[path])
 		.flatMap((cell) => (cell?.status === "ok" ? Object.values(cell.seeds).map((seed) => seed.metrics[key]) : []))
 		.filter((value) => value !== null);
 	if (!seen.length) return null;
@@ -36,10 +41,10 @@ function domain(key: string): [number, number] | null {
 }
 ---
 
-{TABLES.map((table) => {
+{tables.map((table) => {
 	const domains = table.keys.map(domain);
 	return (
-		<div class="sheet" role="region" tabindex="0" aria-label={`${table.label}, ${MODES[mode].label.toLowerCase()}`}>
+		<div class="sheet" role="region" tabindex="0" aria-label={`${table.label}, ${about}`}>
 			<table class="numbers">
 				<thead>
 					<tr>
@@ -56,11 +61,11 @@ function domain(key: string): [number, number] | null {
 					<tbody>
 						<tr class="group"><th scope="rowgroup" colspan={1 + table.keys.length}>{group.label}</th></tr>
 						{group.adapters.map((adapter) => {
-							const at = ref(path(adapter.id));
-							const cell = run.cells[at.path];
+							const { path, href } = at(adapter.id);
+							const cell = run.cells[path];
 							return (
 								<tr>
-									<th scope="row"><a href={at.href}>{adapter.label}</a></th>
+									<th scope="row"><a href={href}>{adapter.label}</a>{aside?.(adapter.id) && <small>{aside(adapter.id)}</small>}</th>
 									{cell.status === "ok" ? (
 										table.keys.map((key, i) => {
 											const found = readout(run, cell, key);
@@ -74,7 +79,7 @@ function domain(key: string): [number, number] | null {
 														))}
 													</span>
 													<small>{found.range || found.seeds.join(", ")}</small>
-													{found.paired.map((other) => <small>{other.text} {other.short}</small>)}
+													{found.paired.map((other) => <small>{beside(other)}</small>)}
 												</td>
 											);
 										})

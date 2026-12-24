@@ -1,7 +1,7 @@
 ---
 import "@fontsource-variable/archivo/standard.css";
 import "@/styles/global.css";
-import type { Run } from "@/lib/data";
+import { type AnyRun, runs } from "@/lib/data";
 import { DARK, LIGHT, variables } from "@/lib/heat";
 import { day } from "@/lib/views";
 
@@ -9,17 +9,23 @@ interface Props {
 	title: string;
 	description: string;
 	/** The newest run, which sets the tabs, the stamp and the warnings. Before the first run there is none. */
-	run?: Run;
+	run?: AnyRun;
 	/** The open tab. */
 	tab?: string;
+	/** Where search engines should look, if not here. */
+	canonical?: string;
 }
 
-const { title, description, run, tab } = Astro.props;
+const { title, description, run, tab, canonical = Astro.url.pathname } = Astro.props;
+const root = run?.suite === "voice" ? "/voice/" : "/";
 const tabs = run && [
-	...Object.entries(run.suites).map(([id, suite], i) => ({ id, href: i ? `/${id}/` : "/", label: suite.label })),
-	{ id: "trends", href: "/trends/", label: "Trends" },
-	{ id: "data", href: "/data/", label: "Method & data" },
+	...("suites" in run
+		? Object.entries(run.suites as Record<string, { label: string }>).map(([id, suite], i) => ({ id, href: i ? `/${id}/` : "/", label: suite.label }))
+		: [{ id: "results", href: root, label: "Results" }]),
+	{ id: "trends", href: `${root}trends/`, label: "Trends" },
+	{ id: "data", href: `${root}data/`, label: "Method & data" },
 ];
+const kinds = runs().length && runs("voice").length ? ([["av", "/", "Video calls"], ["voice", "/voice/", "Voice AI"]] as const) : [];
 const warnings = {
 	published: "",
 	preview: "Local preview. Partial, unpublished measurements. Do not share.",
@@ -38,9 +44,9 @@ const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root
 		{run?.kind !== "published" && <meta name="robots" content="noindex, nofollow" />}
 		<meta property="og:title" content={title} />
 		<meta property="og:description" content={description} />
-		<link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+		<link rel="canonical" href={new URL(canonical, Astro.site)} />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-		{run && <link rel="alternate" type="application/json" href="/latest.json" title="Latest run" />}
+		{run && <link rel="alternate" type="application/json" href={run.suite === "voice" ? "/voice-latest.json" : "/latest.json"} title="Latest run" />}
 		<meta name="color-scheme" content="light dark" />
 		<meta name="theme-color" content="#eef2eb" media="(prefers-color-scheme: light)" />
 		<meta name="theme-color" content="#0f1512" media="(prefers-color-scheme: dark)" />
@@ -51,8 +57,13 @@ const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root
 		{run && warnings[run.kind] && <p class={`warning ${run.kind}`}><strong>{warnings[run.kind]}</strong></p>}
 		<header class="masthead">
 			<a class="mark" href="/">bench<span>.moq.dev</span></a>
+			{kinds.length > 0 && (
+				<nav class="kinds" aria-label="Benchmark">
+					{kinds.map(([suite, href, label]) => <a href={href} aria-current={suite === run?.suite ? "true" : undefined}>{label}</a>)}
+				</nav>
+			)}
 			{tabs && (
-				<nav aria-label="Main">
+				<nav class="tabs" aria-label="Main">
 					{tabs.map((item) => <a href={item.href} aria-current={item.id === tab ? "page" : undefined}>{item.label}</a>)}
 				</nav>
 			)}

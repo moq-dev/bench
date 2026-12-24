@@ -161,14 +161,14 @@ pre {
 	color: var(--soft);
 }
 
-.masthead nav {
+.tabs {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0 0.25rem;
 	margin: 0 0 -1px -0.8rem;
 }
 
-.masthead nav a {
+.tabs a {
 	padding: 0.55rem 0.8rem 0.7rem;
 	white-space: nowrap;
 	text-decoration: none;
@@ -177,23 +177,46 @@ pre {
 }
 
 @media (max-width: 48rem) {
-	.masthead nav a {
+	.tabs a {
 		padding-block: 0.5rem 0.45rem;
 		font-size: 0.95rem;
 	}
 }
 
-.masthead nav a:hover {
+.kinds {
+	display: flex;
+	align-self: center;
+	border: 1px solid var(--axis);
+	border-radius: 5px;
+	font-size: 0.92rem;
+	margin-bottom: 0.45rem;
+}
+
+.kinds a {
+	padding: 0.25rem 0.7rem;
+	border-radius: 4px;
+	color: var(--soft);
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.kinds a:hover,
+.tabs a:hover {
 	color: var(--ink);
 }
 
-.masthead nav a[aria-current] {
+.kinds a[aria-current] {
+	background: var(--ink);
+	color: var(--paper);
+}
+
+.tabs a[aria-current] {
 	color: var(--ink);
 	font-weight: 620;
 	border-color: var(--ink);
 }
 
-.masthead nav a:focus-visible {
+.tabs a:focus-visible {
 	outline-offset: -3px;
 }
 
@@ -323,6 +346,12 @@ th {
 	white-space: nowrap;
 }
 
+.numbers th[scope="row"] small {
+	display: block;
+	color: var(--soft);
+	font-weight: 400;
+}
+
 .strip {
 	display: block;
 	position: relative;
@@ -449,4 +478,25 @@ button[aria-pressed="true"] {
 	html {
 		scroll-behavior: smooth;
 	}
+}
+
+.rules {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+	gap: 1.5rem 2.5rem;
+}
+
+.rules h3 {
+	margin-bottom: 0.3rem;
+}
+
+.bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
 }

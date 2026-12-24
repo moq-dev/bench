@@ -1,0 +1,157 @@
+---
+import Evidence from "@/components/Evidence.astro";
+import Gap from "@/components/Gap.astro";
+import SeedPicker from "@/components/SeedPicker.astro";
+import Seeds from "@/components/Seeds.astro";
+import Switch from "@/components/Switch.astro";
+import Page from "@/layouts/Page.astro";
+import { latest } from "@/lib/data";
+import { rate, rows } from "@/lib/views";
+import Channels from "@/voice/components/Channels.astro";
+import Delay from "@/voice/components/Delay.astro";
+import Notes from "@/voice/components/Notes.astro";
+import Words from "@/voice/components/Words.astro";
+import { VOICE_DOCS } from "@/voice/lib/files";
+import { canceller, cell, conditions, groupOf, notes, page, tables, time } from "@/voice/lib/run";
+
+export function getStaticPaths() {
+	return Object.keys(latest("voice").cells).map((path) => {
+		const [adapter, scenario] = path.split("/");
+		return { params: { adapter, scenario } };
+	});
+}
+
+const run = latest("voice");
+const { scenario: name, adapter: id } = Astro.params;
+const [scenario, adapter, found] = [run.scenarios[name], run.adapters[id], run.cells[cell(id, name)]];
+const group = groupOf(run, name);
+const base = `${run.base}${cell(id, name)}/`;
+const others = rows(run).flatMap((each) => each.adapters).filter((row) => run.cells[cell(row.id, name)]);
+const siblings = run.groups[group].scenarios.filter((each) => run.cells[cell(id, each)]);
+const kb = (bytes: number) => `${(bytes / 1e3).toFixed(1)} kB`;
+const FEATURES = { red: "RED", inband_fec: "Opus FEC", dred: "DRED", audio_nack: "NACK" } as const;
+const CAPTURED = {
+	browser: "At the browser's speaker",
+	runner: "After decoding, plus a fixed speaker delay",
+	room: "In the simulated room, where the microphone hears it too",
+};
+const raw = [
+	{ file: "adapter.json", about: "What the stack negotiated" },
+	{ file: "impairment.report.json", about: "What the kernel did to the link" },
+	{ file: "presentation.json", about: "Where the reply was captured" },
+];
+---
+
+<Page run={run} tab="results" title={`${adapter.label}, ${scenario.label} · Voice AI · bench.moq.dev`} description={`${adapter.label} on ${scenario.label}. The clip, the transcript, how late each moment arrived, and every seed.`}>
+	<div class="lede">
+		<p class="crumbs"><a href={`/voice/#${group}`}>{run.groups[group].label}</a><a href={page(name)}>{scenario.label}</a></p>
+		<h1>{adapter.label}</h1>
+		<p>{scenario.about}</p>
+		<ul class="facts">{conditions(scenario).map((fact) => <li>{fact}</li>)}</ul>
+	</div>
+
+	<Switch
+		label="Same call"
+		groups={[
+			siblings.length <= 5 ? siblings.map((each) => ({ label: run.scenarios[each].label, href: page(each, id), here: each === name })) : [],
+			others.map((row) => ({ label: row.label, href: page(name, row.id), here: row.id === id })),
+		]}
+	/>
+
+	{found.status !== "ok" ? (
+		<Gap cell={found} />
+	) : (
+		<Fragment>
+			<section aria-labelledby="listen">
+				<div class="bar">
+					<h2 id="listen">What the agent heard</h2>
+					<div class="bar"><Channels /><SeedPicker seeds={run.seeds} /></div>
+				</div>
+				{scenario.direction === "down" && <p>This test drops the reply, but the clip and the chart hold only the caller's turn. The reply is in the numbers below.</p>}
+				{run.seeds.map((seed) => (
+					<div class={`s take s-${seed}`}>
+						<Words run={run} errors={found.seeds[seed].errors} />
+						<audio controls preload="none" src={`${base}${seed}/conversation.wav`} aria-label={`Seed ${seed}`} />
+						<dl>
+							<div><dt>Said</dt><dd>{run.caller.text}</dd></div>
+							<div><dt>Heard</dt><dd>{found.seeds[seed].heard || "Nothing"}</dd></div>
+						</dl>
+					</div>
+				))}
+				<Delay run={run} scenario={scenario} />
+			</section>
+
+			<section aria-labelledby="numbers">
+				<h2 id="numbers">Every seed</h2>
+				<Seeds run={run} cell={found} tables={tables(scenario.metrics)} />
+				<Notes run={run} notes={notes(run, group, scenario.metrics, id)} bare />
+			</section>
+
+			<section aria-labelledby="ran">
+				<h2 id="ran">What ran</h2>
+				{run.seeds.map((seed) => {
+					const seen = found.seeds[seed];
+					return (
+						<Evidence
+							seed={seed}
+							folder={base}
+							facts={[
+								["Stack", adapter.stack],
+								["Transport", `${adapter.transport}, ${adapter.topology}`],
+								["Codec", `${seen.codec.name}, ${seen.codec.sample_rate_hz / 1000} kHz, ${rate(seen.codec.bits_per_second)}`],
+								["Latency budget", seen.budget_ms === null ? `None. ${adapter.budget}` : `${time(seen.budget_ms)}. ${adapter.budget}`],
+								...(seen.webrtc
+									? Object.entries(FEATURES).map(([key, label]): [string, string] => [label, seen.webrtc?.[key as keyof typeof FEATURES] ? "negotiated" : "off"])
+									: []),
+								["Echo canceller", canceller(seen.canceller).replace(/^no .*/, "None")],
+								["Encoder", seen.encoder],
+								["Decoder", seen.decoder],
+								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
+								["Reply captured", CAPTURED[seen.presentation]],
+								["Speech encoded", `${kb(seen.encoded_bytes.up)} up, ${kb(seen.encoded_bytes.down)} down`],
+								["Crossed the impaired link", kb(seen.impaired_bytes)],
+							]}
+							versions={adapter.versions}
+							raw={raw}
+							files={Object.keys(VOICE_DOCS.evidence)}
+							timeline="voice-timeline.jsonl"
+						/>
+					);
+				})}
+			</section>
+		</Fragment>
+	)}
+</Page>
+
+<style>
+	.take {
+		gap: 1rem;
+	}
+
+	.take :global(.words) {
+		font-size: clamp(1.1rem, 1rem + 0.5vw, 1.35rem);
+	}
+
+	audio {
+		width: min(100%, 44rem);
+	}
+
+	dl {
+		margin: 0;
+		display: grid;
+		gap: 0.3rem;
+	}
+
+	dl div {
+		display: grid;
+		grid-template-columns: 3.5rem minmax(0, 1fr);
+	}
+
+	dt {
+		color: var(--soft);
+	}
+
+	dd {
+		margin: 0;
+	}
+</style>

@@ -33,7 +33,7 @@ Steps:
   playout) and [#117](https://github.com/moq-dev/bench/issues/117) (bitrate limits)
   before measuring, because this publication locks epoch 1.
 - Run the full `(9 adapters × dual 1:1 scenarios × 3 seeds)` matrix, 516
-  captures, by dispatching `.github/workflows/bench.yml` with `run`. It
+  captures, by dispatching `.github/workflows/bench.yml` with `run` and `av`. It
   publishes only a complete run. This first publication locks epoch 1.
 - If a capture is voided for contention, the run ends and can't resume. Fix the
   host, never the check, and start again.

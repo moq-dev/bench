@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Metric } from "@/lib/data";
 import { contrast, DARK, ink, LIGHT, scale } from "@/lib/heat";
-import { between, format, readout } from "@/lib/readout";
+import { beside, between, format, readout, type Value } from "@/lib/readout";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
 import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
 import { rows, TABLES, VIEWS } from "@/lib/views";
@@ -20,6 +20,8 @@ test("formats without hiding a shortfall or a trace", () => {
 	expect(between(850, 1230, { unit: "ms", better: "lower" })).toBe("850\u00a0ms to 1.23\u00a0s");
 	expect(between(1050, 1230, { unit: "ms", better: "lower" })).toBe("1.05 to 1.23\u00a0s");
 	expect(format(2, { unit: "", better: "lower" })).toBe("2");
+	const gaps = { ...({} as Value), short: "gaps" };
+	expect(["0", "1", "2"].map((count) => beside(gaps, count))).toEqual(["0 gaps", "1 gap", "2 gaps"]);
 });
 
 test("VMAF and ViSQOL always come with what they do not cover", () => {
@@ -124,7 +126,7 @@ test("a line breaks where nothing was measured", () => {
 test("history keeps gaps and orders runs oldest first", () => {
 	const [name, cell] = Object.entries(run.cells).find(([, found]) => found.status === "void") ?? [];
 	const [adapter, suite, scenario, mode] = (name ?? "").split("/");
-	const points = history(runs, suite, scenario)[mode as "sender"][adapter];
+	const points = history(runs, `${suite}/${scenario}`)[mode as "sender"][adapter];
 	expect(points.map((found) => found.run_id)).toEqual(runs.map((found) => found.run_id).reverse());
 	expect(points.at(-1)).toMatchObject({ gap: cell?.status, values: {} });
 });
