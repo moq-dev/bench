@@ -21,12 +21,15 @@ Steps:
 - Confirm that Chrome 160 or later is stable on Linux. If it slipped, wait.
 - Reread the notes in `publish/voice.json`, which the site prints beside the
   numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
-  setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
+  setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)), and the relay
+  holding a turn's end ([moq-dev/moq#13385](https://github.com/moq-dev/moq/issues/13385), now closed).
 - Run the full `voice-epoch-1` matrix (10 adapters × 29 scenarios, less 5 echo
   cells without a browser and 36 budget cells on the 4 rows with no budget to set, × 3 seeds:
   747 captures, about 4 hours with grading on 8 cores) by dispatching
   `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
-  complete run. This first publication locks `voice-epoch-1`.
+  complete run. This first publication locks `voice-epoch-1`. A rehearsal on 2026-12-24
+  recorded all 249 cells at seed 1 and Clean at seeds 2 and 3. No cell failed, and the
+  packager accepted the result. Contention voided 30 of the 269 on a shared host, and one void ends a run.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
   playable conversation clips. Without a published A/V run, the site shows only
   the Voice view, and nothing needs changing for that.
@@ -37,6 +40,9 @@ Steps:
 
 ## Waiting
 
+- Maintainer: decide [moq-dev/bench#136](https://github.com/moq-dev/bench/issues/136) before the
+  run. The grader counts intact sound as lost when its packet is a fraction of a millisecond
+  late, which can end a run on Clean's 98% floor. Changing that changes a formula.
 - Maintainer (action): approve the runner that measures, which the
   [A/V launch](/quest/m1/site-and-schedule.md) waits for too. Both suites use
   `bench.yml`, so nothing more needs admitting. Verify that it is online.
@@ -44,10 +50,6 @@ Steps:
 ## Scheduled
 
 - 2027-01-05 - Chrome 160 is planned to become stable
-
-## Required
-
-- [Verify all 0.22.x voice-epoch-1 contenders end-to-end](/quest/m2/voice-harness/epoch-1-verify.md) - verified `0.22.x` `voice-epoch-1` bundle (launches without waiting on `0.23` barge-in or `0.24` Wasm AEC)
 
 ## Closes
 

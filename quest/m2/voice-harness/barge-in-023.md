@@ -50,10 +50,6 @@ Implementation steps:
 
 - moq-dev/moq: declarative `moq-hang-05` rendition `start`/`end` windows (`quest/0.23/hang-rendition-window.md`) and conversational agent packages `rs/moq-agent` / `@moq/agent` (`quest/0.23/agent/`) landed on `moq-dev/moq` `main`. Check: `moq-dev/moq` `main` removes `quest/0.23/hang-rendition-window.md` and `quest/0.23/agent/` and exports `moq-agent` / `@moq/agent` with rendition `end` truncation.
 
-## Required
-
-- [Verify all 0.22.x voice-epoch-1 contenders end-to-end](/quest/m2/voice-harness/epoch-1-verify.md) - builds `voice-epoch-2` on top of verified `voice-epoch-1` contenders and grader
-
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
