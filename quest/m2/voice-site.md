@@ -76,11 +76,10 @@ Implementation steps:
     `(adapter, scenario, seed)` cell passed Clean gates and anti-bypass
     verification (all-or-nothing per suite, independent of `m1`'s `latest.json`
     so Voice AI never blocks conferencing updates).
+  - Keep measuring apart from the write tokens the way `bench.yml` does: a
+    sealed run, wiped runners, and only the secrets each job needs
+    ([publish/README.md](/publish/README.md), The workflow).
   - Leave the cron off until launch.
-
-## Required
-
-- [Add the bench.moq.dev run workflow](/quest/m1/site.md) - settles how measuring stays apart from the write tokens, which the Voice workflow reuses
 
 ## Related
 
