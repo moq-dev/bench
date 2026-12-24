@@ -133,6 +133,7 @@ type options struct {
 	manifest, events              string
 	uplink, downlink              string
 	latency                       int
+	speed                         float64
 }
 
 func (o options) event(name string, at float64) error {
