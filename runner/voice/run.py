@@ -12,7 +12,7 @@ from pathlib import Path
 from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
 from grader.voice.score import grade
-from ..host import exclusive, sample
+from ..host import exclusive, monitor, sample
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
@@ -43,31 +43,7 @@ def capture(row, latency, source, work):
     before = {f: f.stat().st_ctime_ns for f in source.rglob("*")}
     with subprocess.Popen(command, start_new_session=True) as process:
         try:
-            with host_log.open("x") as stream:
-                previous = None
-                saturated = False
-                while True:
-                    current = sample()
-                    if previous is not None and current["time_ns"] <= previous[0]:
-                        raise ValueError("host monitor clock regressed")
-                    stream.write(json.dumps(current) + "\n")
-                    stream.flush()
-                    if previous is not None and current["time_ns"] - previous[0] >= 1_000_000_000:
-                        idle = current["idle_s"] - previous[1]
-                        busy = current["cpu_s"] - previous[2]
-                        low = 100 * idle < POLICY["min_idle_pct"] * (idle + busy)
-                        if low and saturated:
-                            raise ValueError("contended host: sustained CPU saturation")
-                        saturated = low
-                    if process.poll() is not None:
-                        break
-                    previous = (current["time_ns"], current["idle_s"], current["cpu_s"])
-                    try:
-                        process.wait(timeout=1)
-                    except subprocess.TimeoutExpired:
-                        pass
-            if process.returncode != 0:
-                raise subprocess.CalledProcessError(process.returncode, command)
+            monitor(process, host_log, POLICY["min_idle_pct"], sample)
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
