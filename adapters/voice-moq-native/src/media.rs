@@ -95,13 +95,11 @@ impl Capture {
     }
 }
 
-/// How both directions encode speech: moq's default Opus, mono, at the rate the Voice rows share.
-///
-/// `Kind::Voice` stays off. Its VoIP mode and silence suppression discard the grader's pilot, which
-/// was calibrated on neutral Opus.
+/// How both directions encode speech: moq's voice Opus, mono, at the rate the Voice rows share.
 pub fn speech() -> encode::Options {
     let mut options = encode::Options::default();
     options.config = encode::Config::new(RATE, Layout::Mono);
+    options.config.kind = Some(encode::Kind::Voice);
     options.config.bitrate = Some(moq_net::bandwidth::Rate::from_bps(32_000));
     options
 }
