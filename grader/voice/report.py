@@ -5,8 +5,8 @@ import math
 
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
-SCHEMA_VERSION = 6
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6)
+SCHEMA_VERSION = 7
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
 EPOCH = 1
 SUITE = "voice"
 PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns")
@@ -39,9 +39,10 @@ def validate(report):
         normalizer_version = report.get("text_normalizer_version")
         if type(normalizer_version) is not int or normalizer_version not in SUPPORTED_TEXT_NORMALIZER_VERSIONS:
             raise ValueError("missing or invalid voice provenance text_normalizer_version")
-        digest = report.get("asr_model_sha256")
-        if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
-            raise ValueError("missing or invalid voice provenance asr_model_sha256")
+        for key in ("asr_model_sha256", *(("corpus_manifest_sha256",) if version >= 7 else ())):
+            digest = report.get(key)
+            if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+                raise ValueError(f"missing or invalid voice provenance {key}")
     aec = report.get("aec")
     if aec is not None:
         if not isinstance(aec, dict):

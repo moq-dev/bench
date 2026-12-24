@@ -47,6 +47,11 @@ run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs"
 tier = "pr"
 run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
+[tests.voice-corpus-live]
+tier = "nightly"
+paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]
+run = "grader/voice-calibrate --verify"
+
 [tests.voice-runner]
 tier = "pr"
 run = "python3 -m unittest -v runner.test_voice"
