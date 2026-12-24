@@ -31,15 +31,15 @@ def folder(run_id: str) -> str:
     return f"runs/{EPOCH}/{run_id}"
 
 
-def verify(root: Path, run_id: str, commit: str) -> tuple[dict, dict[str, str]]:
+def verify(root: Path, run_id: str, commit: str, host: dict) -> tuple[dict, dict[str, str]]:
     """Return a complete run's description and every file's hash, or refuse it."""
     captures, hashes = run.check(root)
-    return run.describe(captures, {}, run_id, commit, "published"), hashes
+    return run.describe(captures, {}, run_id, commit, "published", host), hashes
 
 
-def publish(root: Path, bucket: Bucket, run_id: str, commit: str):
+def publish(root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
     """Upload a run that passes every check, then point latest.json at it. Safe to repeat."""
-    description, hashes = verify(root, run_id, commit)
+    description, hashes = verify(root, run_id, commit, host)
     held, version = bucket.read(LATEST)
     latest = pointer(description, held)
     prefix = folder(run_id)
@@ -79,7 +79,7 @@ def preview(output: Path, bundles: list[Path], gaps: dict[Cell, dict], run_id: s
                 captures[cell] = {seed: run.capture(bundle, cell, seed)[1] for seed in SEEDS}
                 sources[cell] = bundle / cell.path
     gaps = {cell: dict(status="missing", reason="Not in this run") for cell in matrix() if cell not in captures} | gaps
-    lay_out(output, run.describe(captures, gaps, run_id, commit, "preview"), sources)
+    lay_out(output, run.describe(captures, gaps, run_id, commit, "preview", run.machine()), sources)
 
 
 def lay_out(output: Path, description: dict, sources: dict[Cell, Path]):
@@ -135,10 +135,11 @@ def measured(run_id: str) -> str:
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m publish", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, text in (("check", "verify a finished run without uploading it"),
+    for name, text in (("check", "verify a finished run on the host that measured it, and describe that host"),
                        ("upload", "verify a finished run, upload it, and point latest.json at it")):
         command = commands.add_parser(name, help=text)
         command.add_argument("bundle", type=Path, help="runner output, in a folder named after its run ID")
+    command.add_argument("host", type=Path, help="what `check` printed on the host that measured")
     commands.add_parser("pull", help="download what the site builds from").add_argument("output", type=Path)
     command = commands.add_parser("preview", help="lay out diagnostic bundles for a local site")
     command.add_argument("output", type=Path)
@@ -151,9 +152,11 @@ def main():
         run_id = args.bundle.resolve().name
         commit = measured(run_id)
         if args.command == "check":
-            verify(args.bundle, run_id, commit)
+            host = run.machine()
+            verify(args.bundle, run_id, commit, host)
+            print(json.dumps(host))
         else:
-            publish(args.bundle, Bucket(), run_id, commit)
+            publish(args.bundle, Bucket(), run_id, commit, run.handed_over(args.host.read_text()))
     elif args.command == "pull":
         pull(Bucket(), args.output)
     elif args.command == "preview":

@@ -1,0 +1,205 @@
+name: bench
+
+# Launch adds the monthly schedule here (quest/m1/site-and-schedule.md):
+#   schedule:
+#     - cron: "0 8 1 * *"
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Measure and publish a new run, or only rebuild the site from published runs
+        type: choice
+        options: [run, deploy]
+        default: run
+
+permissions:
+  contents: read
+
+# One run at a time, and never kill one that is measuring.
+concurrency:
+  group: bench
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Unlike the default, this fails a pipe when any part of it fails.
+    shell: bash
+
+# Measuring runs the npm, Go and Cargo dependencies of every contender, so treat its machine as hostile:
+# - Every later job gets a `deploy` runner. It takes one job, then its home, work and Nix store are deleted.
+# - GitHub sends a job only the secrets it names, and anything the job runs can read them. So the jobs with
+#   the R2 token and the site's packages are apart, and so are the site's build and the Cloudflare token.
+jobs:
+  # To measure on another machine, change this label and nothing else.
+  measure:
+    if: github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main' && inputs.action != 'deploy'
+    runs-on: [self-hosted, public-async, azure-x64]
+    # GitHub's limit for a self-hosted job. The default six hours is shorter than one full run.
+    timeout-minutes: 7200
+    outputs:
+      run_id: ${{ steps.name.outputs.run_id }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      # A public key. BUNDLE_KEY opens what it seals.
+      BUNDLE_RECIPIENT: ${{ vars.BUNDLE_RECIPIENT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Name the run after its start and commit
+        id: name
+        run: echo "run_id=$(date -u +%Y-%m-%dT%H%MZ)-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check that a finished run can be sealed
+        run: nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/nothing.age" /dev/null
+      # A capture has no route for downloads and no time to compile.
+      - name: Build and install what four adapters need
+        run: |
+          nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
+          nix develop --command bun install --cwd adapters/webrtc-livekit-sfu --frozen-lockfile
+          nix develop --command go build -C adapters/webrtc-pion-p2p -o /dev/null .
+          nix develop --command cargo build --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml
+      - name: Check that this host can shape traffic
+        run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
+      # The runs stay here for a month, so a failed upload never costs one.
+      - name: Measure every cell
+        env:
+          RUN_ID: ${{ steps.name.outputs.run_id }}
+        run: |
+          mkdir -p "$HOME/bench-runs"
+          find "$HOME/bench-runs" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf {} +
+          nix develop --command python3 -m runner "$HOME/bench-runs/$RUN_ID"
+      - name: Validate the run and describe this host
+        env:
+          RUN_ID: ${{ steps.name.outputs.run_id }}
+        run: nix develop --command python3 -m publish check "$HOME/bench-runs/$RUN_ID" > "$RUNNER_TEMP/host.json"
+      # Anyone can download the artifacts of a public repository, and nothing is published yet.
+      - name: Seal the run
+        id: pack
+        env:
+          RUN_ID: ${{ steps.name.outputs.run_id }}
+        run: |
+          tar -c -C "$RUNNER_TEMP" host.json -C "$HOME/bench-runs" "$RUN_ID" |
+            nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/run.tar.age"
+          echo "sha256=$(sha256sum < "$RUNNER_TEMP/run.tar.age" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: run
+          path: ${{ runner.temp }}/run.tar.age
+          if-no-files-found: error
+          compression-level: 0
+          # As long as GitHub can re-run the job that reads it.
+          retention-days: 30
+          overwrite: true
+
+  # Uploads all of a run or nothing. Re-run this job alone if an upload was interrupted.
+  upload:
+    needs: measure
+    if: >-
+      !cancelled() && github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
+      && (needs.measure.result == 'success' || inputs.action == 'deploy')
+    runs-on: [self-hosted, deploy]
+    timeout-minutes: 360
+    environment: publish
+    outputs:
+      artifact: ${{ steps.data.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.measure.result == 'success'
+        with:
+          name: run
+          path: ${{ runner.temp }}
+      - name: Open the run, if it is the one that was measured
+        id: open
+        if: needs.measure.result == 'success'
+        env:
+          SHA256: ${{ needs.measure.outputs.sha256 }}
+          BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
+        run: |
+          echo "$SHA256  $RUNNER_TEMP/run.tar.age" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/run"
+          nix develop .#publish --command age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
+            tar -x -C "$RUNNER_TEMP/run"
+      - name: Validate it again, upload it, then point latest.json at it
+        if: needs.measure.result == 'success'
+        env:
+          RUN_ID: ${{ needs.measure.outputs.run_id }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: >-
+          nix develop .#publish --command
+          python3 -m publish upload "$RUNNER_TEMP/run/$RUN_ID" "$RUNNER_TEMP/run/host.json"
+      - name: Fetch every published run for the site
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: nix develop .#publish --command python3 -m publish pull "$RUNNER_TEMP/data"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: data
+        with:
+          name: data
+          path: ${{ runner.temp }}/data
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  build:
+    needs: upload
+    if: "!cancelled() && needs.upload.result == 'success'"
+    runs-on: [self-hosted, deploy]
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.site.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # By ID, which no later artifact can take over.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.upload.outputs.artifact }}
+          path: ${{ runner.temp }}/data
+      - name: Build the site, refusing anything unpublished
+        env:
+          BENCH_PUBLIC: "1"
+        run: |
+          nix develop .#publish --command bun install --cwd site --frozen-lockfile
+          BENCH_DATA="$RUNNER_TEMP/data" nix develop .#publish --command bun run --cwd site build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: site
+        with:
+          name: site
+          path: site/dist
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+          overwrite: true
+
+  deploy:
+    needs: build
+    if: "!cancelled() && needs.build.result == 'success'"
+    runs-on: [self-hosted, deploy]
+    timeout-minutes: 30
+    environment: publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: site/dist
+      # wrangler follows links, so one could publish a file of this machine.
+      - name: Refuse links in the built site
+        run: |
+          links=$(find site/dist ! -type f ! -type d)
+          [ -z "$links" ] || { echo "$links"; exit 1; }
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          nix develop .#publish --command bun install --cwd site --frozen-lockfile
+          cd site
+          nix develop ..#publish --command bun wrangler deploy --env live

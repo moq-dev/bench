@@ -1,0 +1,3 @@
+self-hosted-runner:
+  labels: [public-async, azure-x64, deploy]
+config-variables: [BUNDLE_RECIPIENT]

@@ -23,6 +23,8 @@ CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 KEYS = [f"{section}.{path}" for section, paths in METRICS.items() for path in paths]
 # Why a cell has no numbers. A published run has none of these.
 GAPS = ("missing", "void", "failed")
+# What a description of the machine that measured holds.
+HOST = dict(cpu=str, arch=str, cores=int, kernel=str)
 RUN_ID = re.compile(r"(\d{4}-\d\d-\d\dT\d{4}Z)-([0-9a-f]{7})")
 
 
@@ -123,13 +125,22 @@ def scenario(group: str, name: str) -> dict:
 
 
 def machine() -> dict:
-    """Describe the host. It stays the same when an upload is retried."""
+    """Describe this host. The answer stays the same when asked again."""
     cpus = re.findall(r"^model name\s*:\s*(.+)$", Path("/proc/cpuinfo").read_text(), re.M)
     return dict(cpu=cpus[0] if cpus else platform.machine(), arch=platform.machine(), cores=os.cpu_count(),
                 kernel=platform.release().split("-")[0])
 
 
-def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_id: str, commit: str, kind: str) -> dict:
+def handed_over(text: str) -> dict:
+    """Read what machine() said on the host that measured, trusting nothing about its text."""
+    host = json.loads(text)
+    if (type(host) is not dict or {key: type(value) for key, value in host.items()} != HOST
+            or not all(str(value).isprintable() and len(str(value)) <= 100 for value in host.values())):
+        raise ValueError(f"expected {', '.join(HOST)} of the host that measured, got {text[:200]!r}")
+    return host
+
+
+def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_id: str, commit: str, kind: str, host: dict) -> dict:
     """Build run.json, giving every cell of the matrix either numbers or the reason it has none."""
     if not commit.startswith(run_id.rpartition("-")[2]):
         raise ValueError(f"run {run_id} was not measured at commit {commit}")
@@ -151,7 +162,7 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
             summary={key: summarize([seed["metrics"][key] for seed in seeds.values()]) for key in KEYS})
     return dict(
         format=FORMAT, suite="av", kind=kind, run_id=run_id, started_at=started_at(run_id), commit=commit,
-        epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, warmup_s=POLICY["warmup_s"], host=machine(),
+        epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, warmup_s=POLICY["warmup_s"], host=host,
         metrics=CATALOG["metrics"],
         suites={group: dict(CATALOG["suites"][group], scenarios=list(names)) for group, names in GROUPS.items()},
         scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},
