@@ -455,10 +455,11 @@ class Netns(unittest.TestCase):
         self.assertEqual(rates, [2_000_000, 500_000, 2_000_000, 2_000_000])
         for reason, bend in (("before 2 impairment steps", dict(seconds=0.2)),
                              ("before 1 impairment steps", dict(seconds=0.95)),
-                             ("no traffic after the last impairment step", dict(seconds=0.95, linger=0.5))):
+                             ("no traffic after the last impairment step", dict(seconds=0.95, until_bps=3_000_000))):
             with self.subTest(reason=reason):
                 with self.assertRaises(subprocess.CalledProcessError):
-                    self.capture(cell, profile=profile, **bend)
+                    # A last rate of its own tells the fixture when that step has landed.
+                    self.capture(cell, profile=profile.replace("= 2000000 }", "= 3000000 }"), **bend)
                 self.assertIn(reason, self.log.read_text())
 
     def test_unsupported_profiles(self):
