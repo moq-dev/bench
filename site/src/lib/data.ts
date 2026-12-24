@@ -7,7 +7,7 @@ import type { VoiceRun } from "@/voice/lib/run";
 
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
-export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [5] }, voice: { 1: [10] } };
+export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [7] }, voice: { 1: [10] } };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 

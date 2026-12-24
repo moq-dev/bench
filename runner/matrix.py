@@ -13,7 +13,7 @@ POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
 GROUPS = {
-    "bufferbloat": ("clean", "cellular-step", "cellular-bursty", "cellular-deep", "av-bloat", "av-staircase"),
+    "bufferbloat": ("clean", "cellular-step", "cellular-deep", "av-bloat"),
     "livetok-parity": ("3g", "lossy-wifi", "low-bw", "bw-drop"),
 }
 
@@ -21,6 +21,7 @@ GROUPS = {
 # Who adds the display and speaker delay to timestamps.json. A native player logs when it hands
 # media off, so the runner adds the reference device's. A browser times its own output.
 Presentation = Literal["runner", "browser"]
+Mode = Literal["sender", "receiver"]
 
 
 class ByMode(NamedTuple):
@@ -38,6 +39,21 @@ class Row:
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     components: tuple[str, ...]
     presentation: Presentation | ByMode
+
+    def modes(self, scenario: str) -> tuple[Mode, ...]:
+        """Which end holds the impaired link.
+
+        The bottleneck always follows the media, so the mode matters only where it moves
+        the impaired leg across a server, or swaps two ends that run different programs.
+        """
+        match self.topology:
+            case "direct" | "p2p":
+                return ("sender",)
+            case "relay" | "sfu":
+                return ("sender",) if scenario == "clean" else ("sender", "receiver")
+            case "direct-browser-server":
+                return ("sender", "receiver")
+        raise ValueError(f"unknown topology: {self.topology}")
 
 
 ROWS = {
@@ -63,7 +79,7 @@ class Cell:
     adapter: str
     group: str
     scenario: str
-    mode: Literal["sender", "receiver"]
+    mode: Mode
 
     @property
     def direction(self):
@@ -92,7 +108,6 @@ def matrix():
     """Gate all rows before impairment, including both browser/server roles."""
     for group, scenarios in GROUPS.items():
         for scenario in scenarios:
-            for adapter in ROWS:
-                yield Cell(adapter, group, scenario, "sender")
-                if scenario != "clean" or adapter == "moq-js-direct":
-                    yield Cell(adapter, group, scenario, "receiver")
+            for adapter, row in ROWS.items():
+                for mode in row.modes(scenario):
+                    yield Cell(adapter, group, scenario, mode)

@@ -65,7 +65,7 @@ def profiles(path):
     """Install every epoch profile and read back what the kernel holds."""
     result = {}
     for cell in matrix():
-        if cell.adapter != "webrtc-chrome-p2p" or cell.scenario == "clean":
+        if cell.adapter != "webrtc-livekit-sfu" or cell.scenario == "clean":
             continue
         profile = tomllib.loads(cell.profile(3))
         path.impair(profile[cell.direction], 3)
@@ -88,7 +88,7 @@ def rate_step(path, batch):
     queues, = LINK.batch()
     held = queues[-1]["qlen"]
     got = path.receive()
-    return dict(held=held, order=[index for index, _ in got], last_s=got[-1][1] - changed)
+    return dict(held=held, options=queues[-1]["options"], order=[index for index, _ in got], last_s=got[-1][1] - changed)
 
 
 def losses(path, seed, segments=1):
@@ -99,6 +99,18 @@ def losses(path, seed, segments=1):
         path.near.send(b"".join(index.to_bytes(4) + bytes(996) for index in range(start, start + segments)))
     path.near.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, 0)
     return sorted(set(range(400)) - {index for index, _ in path.receive()})
+
+
+def accounting(path):
+    """Read the outermost bytes and backlog while one batched send is queued, and once it left."""
+    path.impair({"delay": "20ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "500ms"}})
+    path.near.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, 1000)
+    path.near.send(bytes(40_000))
+    path.near.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, 0)
+    (held, *_), = LINK.batch()
+    path.receive()
+    (left, *_), = LINK.batch()
+    return [[queue["bytes"], queue["backlog"]] for queue in (held, left)]
 
 
 def main():
@@ -121,6 +133,7 @@ def main():
     result["jitter"] = [index for index, _ in path.receive()]
     result["losses"] = [losses(path, 1), losses(path, 1), losses(path, 2)]
     result["gso"] = losses(path, 1, segments=10)
+    result["accounting"] = accounting(path)
     # The peer only listened, so anything it sent came from the kernel.
     result["unsolicited"] = netns.Link("veth-b", "peer").counters()["link"]["stats64"]["tx"]["bytes"]
     json.dump(result, sys.stdout)
