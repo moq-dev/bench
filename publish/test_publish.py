@@ -348,15 +348,20 @@ class Video(Cases, unittest.TestCase):
                            ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
             self.assertLessEqual(needs, set(run.CATALOG["metrics"][key]["with"]))
 
-    def test_bitrate_is_what_the_kernel_saw_cross(self):
-        """Neither the stack's own count nor a configured cap can stand in for it."""
+    def test_bitrate_is_what_the_kernel_counted(self):
+        """It comes from the raw counters around the scored seconds, and no derived field can stand in for them."""
         root = self.copy()
-        seconds = POLICY["warmup_s"] + POLICY["duration_s"][self.impaired.scenario]
+        path = root / self.impaired.path / "2/impairment.report.json"
+        seconds = POLICY["duration_s"][self.impaired.scenario]
 
-        def cross(report):
-            report[self.impaired.direction]["bytes"] = report["verdict"]["impaired_bytes"] = 125_000 * seconds
+        def count(report):
+            first, last = (reading[self.impaired.direction]["qdiscs"][0] for reading in report["scored"])
+            last.update(bytes=first["bytes"] + 124_000 * seconds, backlog=first["backlog"] + 1000 * seconds)
 
-        self.rewrite(root / self.impaired.path / "2/impairment.report.json", cross)
+        self.rewrite(path, count)
+        with self.assertRaisesRegex(ValueError, "does not support its verdict"):
+            run.capture(root, self.impaired, 2)
+        self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds))
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual(measured["metrics"]["link.bitrate_bps"], 1_000_000)
 

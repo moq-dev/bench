@@ -20,8 +20,10 @@ Open-source, reproducible end-to-end A/V media transport benchmark suite and pub
 
 ## Scenario Suites (1:1, reported separately)
 
-1. **Bufferbloat & dynamic-rate** (queuing until tail-drop via Linux `tc netem`): `clean`, `cellular-step`, `cellular-bursty`, `cellular-deep`, `av-bloat`, `av-staircase` (sender & receiver impaired).
-2. **LiveTok-parity lossy & capped** (apples-to-apples comparison): `3g` (1.5 Mbps, 75 ms, 0.5% loss), `lossy-wifi` (8 Mbps, 60 ms, 5% loss), `low-bw` (700 kbps, 40 ms), `bw-drop` (4 Mbps → 700 kbps for 20 s → 4 Mbps), each on sender & receiver.
+1. **Bufferbloat & dynamic-rate** (queuing until tail-drop via Linux `tc netem`): `clean`, `cellular-step`, `cellular-deep`, `av-bloat`.
+2. **LiveTok-parity lossy & capped** (apples-to-apples comparison): `3g` (1.5 Mbps, 75 ms, 0.5% loss), `lossy-wifi` (8 Mbps, 60 ms, 5% loss), `low-bw` (700 kbps, 40 ms), `bw-drop` (4 Mbps → 700 kbps for 20 s → 4 Mbps).
+
+Relay and SFU rows run every limited scenario twice, with the sender and then the receiver behind the limited link. So does MoQ JS Direct, whose two ends differ. The other direct rows run the same program at both ends, and the limited direction always carries the media, so they run once.
 
 ## Black-Box Measurement & Anti-Tamper Guarantees
 

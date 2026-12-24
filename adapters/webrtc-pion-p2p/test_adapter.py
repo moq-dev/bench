@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -14,13 +15,15 @@ from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
 from runner.host import exclusive
-from runner.matrix import ROWS, Cell
+from runner.matrix import POLICY, ROWS, Cell
 from runner.transport import capture
 
 
 class Pion(unittest.TestCase):
     def test_capture(self):
-        with exclusive(), tempfile.TemporaryDirectory() as directory:
+        # A one-second clip with no warmup. The runner reads its counters as the clip ends.
+        with (exclusive(), tempfile.TemporaryDirectory() as directory,
+              patch.dict(POLICY, warmup_s=0, duration_s=dict(clean=1))):
             root = Path(directory)
             raw = root / "raw.y4m"
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
