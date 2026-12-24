@@ -1,58 +1,50 @@
-# [L] Build the bench.moq.dev site, R2 upload pipeline and run workflow
+# [M] Add the bench.moq.dev run workflow
 
 ## Goal
 
-Build everything `bench.moq.dev` needs for its first A/V publication, so that
-launching is one validated run: the static site with both A/V views, the upload
-of immutable run bundles to R2, and the monthly + `workflow_dispatch`
-`azure-x64` workflow. Build it against real bundles from local runs.
-
-No benchmark number goes public here. Preview deployments that carry results
-must not be publicly reachable or indexed.
+One manually dispatched workflow measures the full A/V matrix, publishes it and
+deploys the site, so that launching is one validated run.
 
 ## Plan
 
-Decided 2026-12-24 (afk, `/quest-afk`, after the maintainer answered "you can
-launch whenever" to splitting this work): build the site now and
-[launch it](/quest/m1/site-and-schedule.md) as its own quest (alternative:
-start only once all nine A/V rows are verified).
-
 Decided 2026-12-17 (maintainer, `/quest-plan`): ✅ deploy `bench.moq.dev`
-directly from `moq-dev/bench` (static Astro/HTML + R2 artifacts, linked from
-`moq.dev`), refreshed monthly + on-demand on `azure-x64`, keeping Bufferbloat
-and LiveTok-parity suites in separate views and surfacing transparent raw
-metrics paired with coverage rather than an opaque magic composite.
+directly from `moq-dev/bench`, refreshed monthly + on-demand on `azure-x64`.
 
-- **Static site (`site/`):**
-  - Build a fast static Astro/HTML site for Cloudflare Pages/Workers, with a
-    shell the [Voice view](/quest/m2/voice-site.md) can extend.
-  - Separate top-level tabs for **Bufferbloat & dynamic-rate** vs
-    **LiveTok-parity lossy & capped** suites.
-  - Primary tables show raw steady-state metrics alongside first-class startup
-    metrics with median + IQR across the 3 seeds: VMAF + `frames_received_pct`,
-    ViSQOL v3 + `audio_coverage_pct` + `silence_pct`, audio & video latency
-    (p50/p95), freeze % / max freeze, effective FPS, lip-sync offset (ms +
-    ITU-R BT.1359 pass %), and startup (`time_to_first_frame_ms`,
-    `time_to_720p_ms`, `time_to_first_audio_ms`).
-  - Per-cell drill-down modal/page displays exact commit SHAs/versions,
-    `adapter.json`, `presentation.json`, `impairment.report.json`, per-frame
-    latency/sync timeline charts (showing warmup vs scored steady-state phases),
-    layer attribution, and an embedded side-by-side MP4 player.
-  - Historical trend view across monthly runs (strictly partitioned by
-    `epoch` / `schema_version`, never mixing incompatible epochs).
-  - Show results as measured, including every cell where MoQ loses.
-- **R2 publishing & monthly `azure-x64` workflow (`.github/workflows/bench.yml`):**
-  - Monthly cron + `workflow_dispatch` workflow running on `azure-x64` (never
-    on GitHub-hosted runners or pull requests). Leave the cron off until launch.
-  - Runs the full A/V matrix under the exclusive benchmark lock.
-  - Uploads immutable `runs/<epoch>/<run-id>/...` bundles to R2 and updates
-    `latest.json` ONLY when every single required cell succeeded and passed
-    anti-tamper verification (all-or-nothing).
-  - Write secrets live only in a protected-branch environment.
-- **Verify:** render a bundle from a real local run, prove that a bundle with a
-  missing or failed cell cannot update `latest.json`, and check the site in a
-  browser on desktop and phone sizes.
+Decided 2026-12-24 (afk, `/quest-afk`, advisor ruling: split): the site and
+publisher land first, and the run workflow stays in this quest. It uses write
+tokens on a self-hosted runner, which only the maintainer can approve, while the
+rest holds no secret. The host stays `azure-x64`, and measuring may move to
+another machine by its runner label (alternative: hold the finished site until
+that approval).
+
+The site (`site/`), the publisher (`publish/`) and their tests landed in
+[moq-dev/bench#92](https://github.com/moq-dev/bench/pull/92). A first draft of
+the workflow and its test is in that PR's commit
+[bb506d5](https://github.com/moq-dev/bench/commit/bb506d528e02a89b3249e325f06a43e77fdafe7a).
+
+- **Workflow (`.github/workflows/bench.yml`):**
+  - Monthly cron + `workflow_dispatch` on `azure-x64`, never on GitHub-hosted
+    runners or pull requests. Leave the cron off until
+    [launch](/quest/m1/site-and-schedule.md).
+  - Runs the full A/V matrix under the exclusive benchmark lock, uploads it with
+    `python3 -m publish`, then rebuilds and deploys the site.
+  - Installs the mediasoup and LiveKit packages and builds Pion (Go) and str0m
+    (Cargo) before measuring, since a capture has no route for downloads.
+  - `GITHUB_TOKEN` is read-only, and write secrets live only in a
+    protected-branch environment.
+- **Isolation:** measuring runs npm, Go and Cargo dependencies of every
+  contender, so treat that job as hostile to the jobs that hold tokens. Compare
+  separate users, separate machines and a bundle hash passed between jobs, and
+  give the maintainer the cost of each. Let measuring move to another machine by
+  its runner label, since [a quiet host](https://github.com/moq-dev/bench/issues/94)
+  may mean a rented one. `publish/run.py` describes the machine it runs on, so
+  measuring elsewhere must hand that description over too.
+- **Setup:** add the GitHub environment, secrets and runner access to
+  [publish/README.md](/publish/README.md) and to the launch's `## Waiting`.
+- **Verify:** lint with `actionlint` and `zizmor`, and hold the workflow to these
+  rules with a test in the `site` suite.
 
 ## Related
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6) - parent site issue
+- [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) - a quiet host for measuring

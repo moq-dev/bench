@@ -8,4 +8,6 @@ result-*
 *.log
 
 .direnv/
+.astro/
+.wrangler/
 __pycache__/

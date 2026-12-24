@@ -33,6 +33,8 @@ Open-source, reproducible end-to-end A/V media transport benchmark suite and pub
 
 [Run the A/V matrix](runner/README.md) or check a single adapter against the epoch-1 profiles.
 
+[Publish a run](publish/README.md) to `bench.moq.dev`, or [work on the site](site/README.md) with synthetic data.
+
 Install [`quest`](https://github.com/kixel-ai/quest/blob/main/SETUP.md) on the host before running checks (the Nix dev shell does not bundle it):
 
 ```bash

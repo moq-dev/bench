@@ -1,5 +1,6 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
-# Only quest-check reads quest/, so the other tests exclude it and a plan edit keeps their passes.
+# Only quest-check reads quest/, only the publish and site tests read site/ and publish/, and none reads
+# .github/, so the other tests exclude them and an edit there keeps their passes.
 
 [repo]
 shell = ["adapters/webrtc-livekit-sfu/server.nix", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/voice-moq-js/caller.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js"]
@@ -10,22 +11,22 @@ run = "quest check"
 
 [tests.grader]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v grader.test_golden"
 
 [tests.runner]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v runner.test_runner"
 
 [tests.simulcast]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v runner.test_simulcast"
 
 [tests.voice-corpus]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v grader.test_voice"
 
 [tests.moq-js-relay]
@@ -35,31 +36,32 @@ run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.livekit-stats]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/webrtc-livekit-sfu/stats.test.js"
 
 [tests.webrtc-pion-p2p]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/webrtc-pion-p2p ./..."
 
 [tests.moq-native]
 tier = "pr"
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/moq-native"
 
 [tests.str0m]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"
 
 [tests.chromium-audio]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/chromium/audio.test.mjs"
 
 [tests.chromium-media]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/chromium/media.test.mjs"
 
 [tests.chromium-webtransport]
@@ -68,17 +70,17 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 
 [tests.webrtc-mediasoup-sfu]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/webrtc-mediasoup-sfu/stats.test.js"
 
 [tests.webrtc-chrome-p2p]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs"
 
 [tests.chromium-y4m]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
 [tests.voice-corpus-live]
@@ -88,85 +90,95 @@ run = "grader/voice-calibrate --verify"
 
 [tests.voice-runner]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v runner.test_voice"
 
 [tests.voice-netem]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v runner.test_voice_netem"
 
 [tests.shipping-chromium]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v adapters.test_shipping_chromium"
 
 [tests.voice-session]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v adapters.test_voice_session"
 
 [tests.voice-webrtc-pion]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
 tier = "gate"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
 
 [tests.voice-webrtc-livekit]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/voice-webrtc-livekit/stats.test.mjs"
 
 # Chromium plays audio in real time here too, like voice-moq-js below.
 [tests.voice-webrtc-livekit-live]
 tier = "gate"
 phase = "fast"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/voice-webrtc-chrome/sdp.test.mjs adapters/voice-webrtc-chrome/stats.test.mjs adapters/voice-webrtc-chrome/track.test.mjs"
 
 [tests.voice-websocket-tcp]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/voice-websocket-tcp ./..."
 
 [tests.voice-websocket-tcp-netem]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/voice-websocket-tcp"
 
 [tests.voice-moq-js-page]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/voice-moq-js/speaker.test.mjs"
 
 # Browsers play audio in real time here, so run before the builds that would starve them.
 [tests.voice-moq-js]
 tier = "pr"
 phase = "fast"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-js"
 
 [tests.voice-webrtc-chrome]
 tier = "pr"
 phase = "fast"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v adapters.voice-webrtc-chrome.test_adapter"
 
 [tests.voice-moq-native]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml"
 
 [tests.voice-moq-native-netem]
 tier = "pr"
-exclude = ["quest/"]
+exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
+
+[tests.publish]
+tier = "pr"
+paths = ["publish/**", "runner/*.py", "grader/*.py", "profiles/**", "flake.nix", "flake.lock"]
+run = "python3 -m unittest -v publish.test_publish"
+
+[tests.site]
+tier = "pr"
+paths = ["site/**", "publish/**", "runner/*.py", "grader/*.py", "profiles/**", "flake.nix", "flake.lock"]
+run = "site/test/run"
