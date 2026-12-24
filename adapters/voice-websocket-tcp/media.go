@@ -49,11 +49,13 @@ func readWAV(path string) ([]int16, error) {
 
 // utterance encodes a WAV into 20 ms messages. The zero padding completes the
 // last frame and flushes the codec's algorithmic delay.
-func utterance(c codec, pcm []int16, emit func(index int, data []byte) error) error {
+// It calls wait before encoding each one, until the audio exists.
+func utterance(c codec, pcm []int16, wait func(), emit func(index int, data []byte) error) error {
 	count := (len(pcm) + c.describe().Delay + samples - 1) / samples
 	padded := make([]int16, count*samples)
 	copy(padded, pcm)
 	for i := range count {
+		wait()
 		data, err := c.encode(padded[i*samples : (i+1)*samples])
 		if err != nil {
 			return err

@@ -101,7 +101,8 @@ class Live(unittest.TestCase):
         self.each("clean", check)
 
     def test_burst_plays_through_a_blackout(self):
-        def check(manifest, _, heard):
+        def check(manifest, report, heard):
+            self.assertGreaterEqual(report["unsent_share"], 0.5)
             self.assertGreaterEqual(heard["down"], POLICY["min_speech_coverage_pct"])
             self.assertEqual((manifest["skips"], manifest["trimmed_ms"]), (0, 0))
 

@@ -20,6 +20,7 @@ class ImpairmentReport:
     byte_floor: bool
     rebinds: int = 0
     raw: dict | None = None
+    unsent_share: float | None = None
 
     def as_dict(self) -> dict:
         result = {
@@ -28,6 +29,8 @@ class ImpairmentReport:
             "media_bytes": self.media_bytes, "impaired_bytes": self.impaired_bytes,
             "byte_floor": self.byte_floor, "rebinds": self.rebinds,
         }
+        if self.unsent_share is not None:
+            result["unsent_share"] = self.unsent_share
         if self.raw is not None:
             result["raw"] = self.raw
         return result
@@ -40,8 +43,40 @@ def _counter(report: dict, direction: str) -> int:
     return value
 
 
+# Every wire packet spends at least this on Ethernet, IPv4 and UDP headers.
+HEADERS = 42
+
+
+def unsent_share(blackout: dict, encoded_bytes: int) -> float:
+    """Return the reply still sent after a downlink blackout began, per encoded byte.
+
+    Each audio frame leaves in its own packet until the loss and many share one after it, so
+    the bytes sent before cannot be compared. What followed must carry half of the reply.
+    """
+    try:
+        lost, restored, drained, end = (
+            [blackout[key]["bytes"], blackout[key]["packets"]]
+            for key in ("loss_start_offered", "loss_end_offered", "loss_end_delivered", "end_delivered"))
+        drops = blackout["drops"]
+    except (KeyError, TypeError) as error:
+        raise ValueError("missing kernel counters around the downlink blackout") from error
+    if any(type(value) is not int or value < 0 for value in (*lost, *restored, *drained, *end, drops)):
+        raise ValueError("invalid kernel counters around the downlink blackout")
+    if restored[0] <= lost[0] or drops <= 0:
+        raise ValueError("the downlink blackout hit an idle link")
+    # Bytes still queued when the loss began escaped it, however late they arrive.
+    escaped = [max(pair) for pair in zip(drained, lost)]
+    during, after = (late[0] - early[0] - HEADERS * (late[1] - early[1])
+                     for late, early in ((restored, lost), (end, escaped)))
+    # Dropped bytes are offered again once retransmitted, so count only the larger side.
+    share = max(during, after) / encoded_bytes
+    if share < 0.5:
+        raise ValueError(f"only {max(share, 0):.0%} of the reply was unsent when the downlink blackout began")
+    return share
+
+
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,
-                      seed: int, require_rebind: bool = False) -> ImpairmentReport:
+                      seed: int, require_rebind: bool = False, require_live_reply: bool = False) -> ImpairmentReport:
     """Verify netem counters and enforce the directional byte floor."""
     report = json.loads(Path(path).read_text())
     backend = report.get("backend")
@@ -79,7 +114,8 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     rebinds = report.get("rebinds", 0)
     if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
         raise ValueError("missing live rebind transition")
-    return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report)
+    share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
+    return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
 
 
 def write_impairment_report(path: Path, report: ImpairmentReport) -> None:

@@ -6,8 +6,10 @@ import json
 import os
 import select
 import socket
+import threading
 import time
 import tomllib
+import wave
 from pathlib import Path
 
 POLICY = tomllib.loads((Path(__file__).parents[2] / "profiles/voice-epoch-1/policy.toml").read_text())
@@ -19,12 +21,27 @@ def address(pair):
     return "%s:%d" % pair
 
 
+def now():
+    return time.monotonic_ns() / 1e6
+
+
 def emit(path, event):
+    at = now()
     with path.open("a") as events:
-        print(json.dumps({"event": event, "monotonic_ms": time.monotonic_ns() / 1e6}), file=events)
+        print(json.dumps({"event": event, "monotonic_ms": at}), file=events)
+    return at
 
 
-def echo(sock, tcp, done, events):
+def synthesize(start, chunks, speed, handoffs):
+    """Stamp each 20 ms reply chunk on the runner's schedule."""
+    handoffs.append(start)
+    for index in range(1, chunks):
+        while (left := start + index * 20 / speed - now()) > 0:
+            time.sleep(left / 1000)
+        handoffs.append(now())
+
+
+def echo(sock, tcp, done, events, synthesis):
     """Echo until the caller signals completion, following it across addresses."""
     peers, sent, conn = [], 0, None
     if tcp:
@@ -47,8 +64,12 @@ def echo(sock, tcp, done, events):
             if peer and peers[-1:] != [address(peer)]:
                 peers.append(address(peer))
             if not sent:
-                emit(events, "first_audio")
-            item.sendall(data) if tcp else item.sendto(data, peer)
+                threading.Thread(target=synthesis, args=(emit(events, "first_audio"),)).start()
+                # Whole payloads keep the echoed pattern intact.
+                data += PAYLOAD * int(os.environ.get("FIXTURE_BURST", 0))
+            for start in range(0, len(data), 1024):
+                part = data[start:start + 1024]
+                item.sendall(part) if tcp else item.sendto(part, peer)
             sent += len(data)
 
 
@@ -109,6 +130,7 @@ def main():
     for flag in ("control-dir", "output-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--max-latency-ms", type=int, required=True)
+    parser.add_argument("--tts-speed", type=float, required=True)
     args = parser.parse_args()
     host, port = args.impairment_endpoint.split(":")
     target = host, int(port)
@@ -134,8 +156,13 @@ def main():
             sock.bind(target)
             local = address(sock.getsockname())
             print(json.dumps({"ready": local}), flush=True)
-            peers, sent = echo(sock, tcp, done, args.events_out)
-        manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent}}
+            with wave.open(str(Path(args.input_dir, f"{args.downlink_asset}.wav"))) as reply:
+                chunks = -(-reply.getnframes() // 960)
+            speed = float(os.environ.get("FIXTURE_TTS_SPEED", args.tts_speed))
+            handoffs = []
+            peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs))
+        manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
+                    "tts_handoff_ms": handoffs}
     else:
         sock, sent, received = stream(args.bind_ip, target, tcp, last + 1, rebind, args.events_out)
         with sock:
