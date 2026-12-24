@@ -61,6 +61,8 @@
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
           BENCH_MOQ_NATIVE = moq-native;
+          # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
+          BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
           BENCH_VOICE_MOQ_JS = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
             inherit moq;
             inherit (moq.packages.${system}) moq-libav;
@@ -108,6 +110,7 @@
             pkg-config
             x264
             libopus
+            pulseaudio
             ffmpeg-full.dev
             moq-native
           ];

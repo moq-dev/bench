@@ -359,6 +359,11 @@ Every adapter runs a scenario at the same `max_latency` budget. Blackout placeme
 run at the 750 ms default, and their `-tuned` twins repeat the identical impairment
 at 1500 ms. The `pareto-*` scenarios sweep the full 150 to 3000 ms grid mid-utterance.
 
+A manifest's `max_latency_ms` is the limit the live receiver applied. Shipping Chromium has no
+such limit, so `webrtc-livekit-sfu` and `webrtc-chrome-default` report `null` and each endpoint
+lists its measured jitter buffer waits in `buffer_wait_ms`. Their `-tuned` twins and `pareto-*`
+sweep are expected to stay flat.
+
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 
 ```sh
