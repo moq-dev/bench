@@ -61,50 +61,6 @@ func TestOpusPlayout(t *testing.T) {
 	}
 }
 
-// A backlog past 200 ms is dropped down to the newest buffer, not played late for good.
-func TestAudioBacklog(t *testing.T) {
-	r := run{clock: clock{at: time.Unix(0, 0)}}
-	defer r.c.close()
-	if err := errors.Join(r.c.openEncoders(2500), r.c.openDecoders()); err != nil {
-		t.Fatal(err)
-	}
-	out, err := os.CreateTemp(t.TempDir(), "audio.wav")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer out.Close()
-	r.audio.output = out
-	data, err := r.c.encodeAudio(make([]byte, samples*2), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sink speaker
-	play := func(slot, ms int) {
-		packet := &rtp.Packet{Header: rtp.Header{Timestamp: uint32(slot * samples)}, Payload: data}
-		if err := sink.play(&r, packet, func() time.Time { return r.clock.at.Add(time.Duration(ms) * time.Millisecond) }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Eleven buffers at once queue 200 ms behind the one playing. That is still allowed.
-	for slot := range 11 {
-		play(slot, 1000)
-	}
-	if got := r.clock.ms(sink.end); got != 1220 {
-		t.Fatalf("queue ends at %v ms", got)
-	}
-	// The twelfth drops the ten that wait and plays right after the first.
-	play(11, 1000)
-	if got := r.clock.ms(sink.end); got != 1040 || len(sink.timeline) != 2 || r.clock.ms(sink.videoAt(11*1800)) != 1020 {
-		t.Fatalf("queue ends at %v ms with %d buffers", got, len(sink.timeline))
-	}
-	if err := sink.finish(out); err != nil {
-		t.Fatal(err)
-	}
-	if size, err := out.Seek(0, 2); err != nil || size != 2*samples*2 || len(r.times.Audio) != 1 {
-		t.Fatalf("captured %d bytes in %v: %v", size, r.times.Audio, err)
-	}
-}
-
 // The runner delays every native row, so a stamp must be the hand-off itself.
 func TestPictureHandOff(t *testing.T) {
 	r := run{clock: clock{at: time.Unix(0, 0)}}

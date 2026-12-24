@@ -42,8 +42,8 @@ each further request costs another copy of a packet that mostly arrived.
 
 The receiver plays Opus on arrival. It serializes bursts at 48 kHz and
 logs a new timestamp block when the audio device runs dry. Missing audio
-leaves a gap. When a queue drains and more than 200 ms of audio is waiting, it
-drops down to the newest buffer, as `moq play` does past its default stretch.
+leaves a gap. A deep queue can leave a backlog even after the link recovers
+([#110](https://github.com/moq-dev/bench/issues/110)).
 
 Video uses Pion's H.264 depacketizer. The RTP marker closes a picture
 without waiting for the next frame. Pion ships no video jitter buffer, so how long

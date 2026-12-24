@@ -67,17 +67,12 @@ func (s *stream) observe(p packet) error {
 
 const audioPeriod = time.Second * samples / rate
 
-// A live receiver drops a longer backlog instead of playing late for the rest of the call.
-// `moq play` skips at the same 200 ms, its default stretch.
-const maxBacklog = 200 * time.Millisecond
-
 // Serialize decoded PCM at 48 kHz. A late packet starts another block if
 // the device ran dry. A burst waits for the already queued samples to play.
 type speaker struct {
 	timeline []audioBuffer
-	// The end of the timeline, which the device has not started yet.
-	queued [][]byte
-	end    time.Time
+	end      time.Time
+	pcm      [samples * 2]byte
 }
 
 type audioBuffer struct {
@@ -91,41 +86,22 @@ func (a *speaker) play(r *run, p *rtp.Packet, clock func() time.Time) error {
 		return errors.New("Opus timestamp outside source buffers")
 	}
 	source := time.Duration(ticks) * time.Second / rate
-	if n := len(a.timeline); n > 0 && source <= a.timeline[n-1].source {
+	n := len(a.timeline)
+	if n > 0 && source <= a.timeline[n-1].source {
 		return nil
 	}
-	pcm := make([]byte, samples*2)
-	if err := r.c.decodeAudio(p.Payload, pcm); err != nil {
+	if err := r.c.decodeAudio(p.Payload, a.pcm[:]); err != nil {
 		return err
 	}
 	now := clock()
-	if err := a.start(r.audio.output, now); err != nil {
-		return err
-	}
 	if now.After(a.end) {
-		r.times.Audio = append(r.times.Audio, block{len(a.timeline) * samples, r.clock.ms(now)})
+		r.times.Audio = append(r.times.Audio, block{n * samples, r.clock.ms(now)})
 		a.end = now
 	}
-	if a.end.Sub(now) > maxBacklog {
-		a.timeline = a.timeline[:len(a.timeline)-len(a.queued)]
-		a.end = a.end.Add(-audioPeriod * time.Duration(len(a.queued)))
-		a.queued = nil
-	}
 	a.timeline = append(a.timeline, audioBuffer{source, a.end})
-	a.queued = append(a.queued, pcm)
 	a.end = a.end.Add(audioPeriod)
-	return nil
-}
-
-// Write the buffers the device has started by now.
-func (a *speaker) start(out *os.File, now time.Time) error {
-	for len(a.queued) > 0 && !a.timeline[len(a.timeline)-len(a.queued)].at.After(now) {
-		if _, err := out.Write(a.queued[0]); err != nil {
-			return err
-		}
-		a.queued = a.queued[1:]
-	}
-	return nil
+	_, err := r.audio.output.Write(a.pcm[:])
+	return err
 }
 
 // Use the buffer covering the picture's source time. Projecting backwards
@@ -147,9 +123,6 @@ func (a *speaker) videoAt(ticks uint32) time.Time {
 }
 
 func (a *speaker) finish(out *os.File) error {
-	if err := a.start(out, a.end); err != nil {
-		return err
-	}
 	_, err := out.WriteAt(wavHeader(len(a.timeline)*samples*2), 0)
 	return err
 }
