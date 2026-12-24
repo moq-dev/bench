@@ -96,6 +96,13 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
             raise ValueError("runtime WebRTC SDP features are required")
         if expected.name == "webrtc-chrome-tuned" and (not sdp["red"] or not sdp["inband_fec"]):
             raise ValueError("tuned Chrome WebRTC requires negotiated RED and in-band FEC")
+    if expected.transport == "webtransport":
+        withdrawn = data.get("playout", {}).get("speaker_withdrawn_ms")
+        if type(withdrawn) not in (int, float) or not 0 <= withdrawn < math.inf:
+            raise ValueError("a browser player must report its speaker clock")
+        # Chromium played silence for what its late audio thread rendered, which the capture holds as speech.
+        if withdrawn:
+            raise ValueError(f"the caller's audio thread fell {withdrawn:.0f} ms behind its speaker")
     if "aec_mode" not in data or not isinstance(data["aec_mode"], str) or not data["aec_mode"]:
         raise ValueError("runtime AEC mode is required")
     versions = data.get("versions")

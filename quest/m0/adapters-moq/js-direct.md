@@ -20,6 +20,12 @@ Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
   `js-relay.md` and stable Chrome 159 `WebTransport.getStats()` send-rate
   estimates (preserving shipping-Chrome parity with WebRTC).
 
+Decided 2026-12-24 (maintainer, `/quest-yolo`): ✅ use stock Chromium 161 for
+every browser row instead of waiting for Chrome 159, which shipped with
+`WebTransport.getStats()` still experimental. It is on by default from Chrome
+160. Results stay unpublished until Chrome 160 is stable (planned for
+2027-01-05).
+
 Implementation steps:
 
 - Reuse the shared Chromium `@moq/publish`/`@moq/watch` capture harness from
@@ -45,10 +51,6 @@ Implementation steps:
 
 - [MoQ JS Relay adapter (@moq/publish -> moq-relay -> @moq/watch)](/quest/m0/adapters-moq/js-relay.md) - shared Chromium `@moq/publish` and `@moq/watch` capture harnesses
 - [MoQ Native Direct and MoQ Native Relay adapters](/quest/m0/adapters-moq/native.md) - shared headless `moq` CLI A/V I/O conventions
-
-## Waiting
-
-- Chrome: stable Chrome 159 ships `WebTransport.getStats()` send-rate estimates in `nixpkgs` `playwright-driver` (same upstream browser dependency as `js-relay.md` and `moq-dev/moq`'s parked `browser-send-estimate.md`, so `@moq/publish` adapts on sender-impaired uplinks without experimental Chromium flags). Check: stock Chromium in `nix develop` reports non-empty send-rate `estimates` in `adapter.json` without `--enable-features=WebTransportStats`.
 
 ## Related
 
