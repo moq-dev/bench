@@ -162,8 +162,8 @@ class Live(unittest.TestCase):
             # Nothing can arrive before its 40 ms propagation delay.
             self.assertGreater(min(heard), 40)
             if key == "uplink_asset_id":
-                # The caller talks through ICE and DTLS, so those words are gone.
-                self.assertLess(covered, 1 - 160 / 2000)
+                # The caller talks while dialing, and ICE alone costs it a round trip of speech.
+                self.assertLess(covered, 1 - 80 / 2000)
 
     def test_tuned_row_restarts_ice_after_a_rebind(self):
         _, data = self.results["rebind"]
