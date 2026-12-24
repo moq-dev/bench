@@ -42,5 +42,12 @@ class Pion(unittest.TestCase):
                     self.assertEqual({entry[1:] for entry in shown}, {(1280, 720)})
                     self.assertGreaterEqual(shown[-1].capture_ms, 29 * 1000 / 30)
                     self.assertGreaterEqual(clock[-1], 1000)
+                    # The adapter logs hand-off. Only the runner adds the display and speaker.
+                    raw = json.loads((work / "evidence/presentation.json").read_text())["raw_timestamps"]
+                    graded = json.loads((work / "timestamps.json").read_text())
+                    for before, after in zip(raw["audio"], graded["audio"], strict=True):
+                        self.assertAlmostEqual(after["capture_ms"] - before["capture_ms"], 30, 5)
+                    for before, after in zip(raw["video"], graded["video"], strict=True):
+                        self.assertGreater(after["capture_ms"] - before["capture_ms"], 1000 / 60 - 0.01)
                     manifest = json.loads((work / "evidence/adapter.json").read_text())
                     self.assertGreater(manifest["twcc_reports"], 0)

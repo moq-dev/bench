@@ -61,6 +61,26 @@ func TestOpusPlayout(t *testing.T) {
 	}
 }
 
+// The runner delays every native row, so a stamp must be the hand-off itself.
+func TestPictureHandOff(t *testing.T) {
+	r := run{clock: clock{at: time.Unix(0, 0)}}
+	defer r.c.close()
+	if err := r.c.openDecoders(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if r.video.output, err = os.CreateTemp(t.TempDir(), "video.y4m"); err != nil {
+		t.Fatal(err)
+	}
+	defer r.video.output.Close()
+	if err = r.show([]byte{1, 2}, func() time.Time { return r.clock.at.Add(70 * time.Millisecond) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.times.Video) != 1 || r.times.Video[0].At != 70 {
+		t.Fatalf("expected the hand-off time, got %v", r.times.Video)
+	}
+}
+
 func TestMarkerAndNACK(t *testing.T) {
 	var v pictures
 	var sink speaker

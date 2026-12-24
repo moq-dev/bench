@@ -53,6 +53,11 @@ processor delivers them earlier.
   (`audio_output_ms`). WebRTC's lip sync already plays audio early by the same
   delay. Chromium rounds it to 8 ms without microphone permission and 1 ms with it.
 
+The runner requires these delays to match its
+[reference device](../../runner/README.md#presentation), a 60 Hz display and a 30 ms
+speaker, because the native rows get exactly that. Grant microphone permission first, or
+8 ms rounding can miss it.
+
 Capture fails if Chromium reports no displayed frame for received video, no
 output latency or no refresh interval.
 
