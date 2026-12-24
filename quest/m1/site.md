@@ -10,6 +10,13 @@ deploys the site, so that launching is one validated run.
 Decided 2026-12-17 (maintainer, `/quest-plan`): ✅ deploy `bench.moq.dev`
 directly from `moq-dev/bench`, refreshed monthly + on-demand on `azure-x64`.
 
+Decided 2026-12-24 (afk, `/quest-afk`, advisor ruling: split): the site and
+publisher land first, and the run workflow stays in this quest. It uses write
+tokens on a self-hosted runner, which only the maintainer can approve, while the
+rest holds no secret. The host stays `azure-x64`, and measuring may move to
+another machine by its runner label (alternative: hold the finished site until
+that approval).
+
 The site (`site/`), the publisher (`publish/`) and their tests landed in
 [moq-dev/bench#92](https://github.com/moq-dev/bench/pull/92). A first draft of
 the workflow and its test is in that PR's commit
