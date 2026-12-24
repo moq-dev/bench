@@ -29,7 +29,7 @@ stays on one rendition (Clean and `low-bw`).
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525) lets `moq play --output-video` record across a rendition switch ([moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456)). Check that it is merged.
+- moq-dev/moq: [moq-dev/moq#13525](https://github.com/moq-dev/moq/pull/13525) lets `moq play --output-video` record across a rendition switch ([moq-dev/moq#13456](https://github.com/moq-dev/moq/issues/13456)). Check that it is merged, and that its canvas counts renditions the catalog lists as `enabled: false`: [a constrained publisher otherwise gets a 320x180 file](https://github.com/moq-dev/moq/pull/13525#issuecomment-8024739652).
 - moq-dev/moq: [moq-dev/moq#13472](https://github.com/moq-dev/moq/issues/13472) stops a direct JS reader hanging after its caller reconnects, which fails `voice-moq-js` on any newer pin. Check that the issue is closed and the fix is on `main`.
 
 ## Related
