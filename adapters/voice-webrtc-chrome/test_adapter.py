@@ -128,6 +128,7 @@ class Live(unittest.TestCase):
             cls.results = dict(zip(cells, pool.map(cls.capture, cells.values())))
 
     @classmethod
+    @blame_host()
     def capture(cls, cell):
         work = cls.root / cell.path
         work.mkdir(parents=True)
@@ -135,8 +136,7 @@ class Live(unittest.TestCase):
         policy = scenario_policy(cell.profile)
         row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
         latency = latency_budget(policy)
-        with blame_host():
-            run.capture(row, latency, cls.source, work)
+        run.capture(row, latency, cls.source, work)
         report = json.loads((work / "backend.json").read_text())
         merge_roles(work, report["target"])
         run._validate_role_assets(work)

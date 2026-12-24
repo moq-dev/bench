@@ -159,7 +159,7 @@ class VoiceRunner(Isolated):
     @patch.object(run, "grade", fixture_grade)
     def test_run_voice_media_paths(self):
         for name in ("ws-opus", "moq-native-direct", "moq-js-direct"):
-            with self.subTest(name=name):
+            with self.subTest(name=name), blame_host():
                 output = self.root / name
                 run.run_voice(output, adapter=name, profile="clean")
                 self.assertFalse((output / "index.json").exists())
@@ -236,6 +236,7 @@ class VoiceRunner(Isolated):
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
+    @blame_host()
     def test_aec_runs_require_the_locked_lead(self):
         graded = []
 
