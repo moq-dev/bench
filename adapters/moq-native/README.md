@@ -41,5 +41,5 @@ Timestamps are `moq play`'s own hand-off times. The runner adds the
 [display and speaker delay](../../runner/README.md#presentation).
 
 `moq play` writes one file size, the ladder's 1280x720, and scales smaller
-renditions up to it. Its metrics log the size each picture was decoded at, which
+renditions up to it, [bilinear](../../grader/README.md#picture-size) as in its window. Its metrics log the size each picture was decoded at, which
 is what the row reports, so a scaled picture never counts as native 720p.

@@ -76,8 +76,7 @@ def browse(args, host, server, work):
         finally:
             driver.kill()
         if args.output_video:
-            # Scale to the ladder's top even if playback never reached it, as the native relay's player does.
-            decoded = y4m.finish(capture, sizes, y4m.LARGEST)
+            decoded = y4m.finish(capture, sizes)
     return json.loads((work / "result.json").read_text()), decoded
 
 

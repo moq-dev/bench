@@ -8,7 +8,7 @@ test("reads a run it knows", () => {
 test("refuses formats, epochs, schemas and kinds it does not know", () => {
 	expect(() => accept({ ...raw(), format: 2 })).toThrow("unknown format");
 	expect(() => accept({ ...raw(), epoch: 2 })).toThrow("unknown epoch 2");
-	expect(() => accept({ ...raw(), schema_version: 5 })).toThrow("schema version 5");
+	expect(() => accept({ ...raw(), schema_version: 6 })).toThrow("schema version 6");
 	expect(() => accept({ ...raw(), kind: "draft" })).toThrow("unknown kind");
 });
 
@@ -33,9 +33,9 @@ test("refuses a cell without a metric, a reason, or a score's required pair", ()
 });
 
 test("the build stops on an unknown schema version", async () => {
-	const { code, text } = await build({ BENCH_DATA: folder({ ...raw(), schema_version: 5 }) });
+	const { code, text } = await build({ BENCH_DATA: folder({ ...raw(), schema_version: 6 }) });
 	expect(code).not.toBe(0);
-	expect(text).toContain("unknown epoch 1, schema version 5");
+	expect(text).toContain("unknown epoch 1, schema version 6");
 }, 30_000);
 
 test("a public build stops on data that was not published", async () => {
