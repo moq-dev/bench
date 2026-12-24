@@ -18,7 +18,7 @@ Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
 
 - ✅ Split pure-Rust MoQ Native Direct + Relay out of the former
   `native-and-js-direct.md` quest so they do not wait on `js-relay.md` or
-  Chrome 159 `WebTransport.getStats()` send-rate estimates (rejected: keeping
+  Chrome 160 `WebTransport.getStats()` send-rate estimates (rejected: keeping
   pure-Rust QUIC rows coupled to browser WebTransport). Both `moq import raw`
   and `moq play --output-video/--output-audio` are already present in the
   pinned `moq` binary on `main`.

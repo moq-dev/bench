@@ -17,7 +17,7 @@ Decided 2026-12-23 (maintainer, `/quest-run`, following `/quest-advice`):
 
 - ✅ Split `js-direct.md` from `native.md` so pure-Rust MoQ Native Direct +
   Relay proceed immediately while `moq-js-direct` keeps its dependencies on
-  `js-relay.md` and stable Chrome 159 `WebTransport.getStats()` send-rate
+  `js-relay.md` and Chrome 160 `WebTransport.getStats()` send-rate
   estimates (preserving shipping-Chrome parity with WebRTC).
 
 Implementation steps:
@@ -45,10 +45,6 @@ Implementation steps:
 
 - [MoQ JS Relay adapter (@moq/publish -> moq-relay -> @moq/watch)](/quest/m0/adapters-moq/js-relay.md) - shared Chromium `@moq/publish` and `@moq/watch` capture harnesses
 - [MoQ Native Direct and MoQ Native Relay adapters](/quest/m0/adapters-moq/native.md) - shared headless `moq` CLI A/V I/O conventions
-
-## Waiting
-
-- Chrome: stable Chrome 159 ships `WebTransport.getStats()` send-rate estimates in `nixpkgs` `playwright-driver` (same upstream browser dependency as `js-relay.md` and `moq-dev/moq`'s parked `browser-send-estimate.md`, so `@moq/publish` adapts on sender-impaired uplinks without experimental Chromium flags). Check: stock Chromium in `nix develop` reports non-empty send-rate `estimates` in `adapter.json` without `--enable-features=WebTransportStats`.
 
 ## Related
 
