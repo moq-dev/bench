@@ -37,7 +37,7 @@ burst, mid-utterance IP-rebind, cold connect, and baseline browser RIR-AEC):
 
 ## Waiting
 
-- moq-dev/bench: the harness fixes that would make this run stale must land first: one speaker plane for every Voice row ([moq-dev/bench#81](https://github.com/moq-dev/bench/pull/81)), voiding CPU-starved captures ([moq-dev/bench#85](https://github.com/moq-dev/bench/pull/85)), and stock Chromium 161 for every browser row, finished on the local branch `chore/chromium-161` and waiting for [moq-dev/bench#83](https://github.com/moq-dev/bench/pull/83). Check: all three PRs are merged, and the dev shell's Chromium reports version 161.
+- moq-dev/bench: one speaker plane for every Voice row ([moq-dev/bench#81](https://github.com/moq-dev/bench/pull/81)) must land first, or this run would go stale. Check: that PR is merged.
 
 ## Related
 
