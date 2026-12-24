@@ -72,7 +72,7 @@ shares nothing with the ones that hold a token:
 
 | Job | Machine | Runs | Secrets it can read |
 | --- | --- | --- | --- |
-| `measure` | Ours, the same for every run | Every contender, with its npm, Go and Cargo dependencies | None |
+| `measure` | Ours, the same for every run, wiped after each job | Every contender, with its npm, Go and Cargo dependencies | None |
 | `upload` | GitHub's, new for each job | This publisher | The R2 token and the key that opens a sealed run |
 | `build` | GitHub's, new for each job | The site's npm packages | None |
 | `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
@@ -103,18 +103,17 @@ Cloudflare items go in the account that owns `moq.dev`.
    gh variable set BUNDLE_RECIPIENT -R moq-dev/bench --body "$(nix shell nixpkgs#age --command age-keygen -y bundle.key)"
    rm bundle.key
    ```
-7. The runner that measures, in the `moq-dev` organization and limited to `bench.yml` on `main`. It doesn't exist yet.
-   [Issue 94](https://github.com/moq-dev/bench/issues/94) picks its host, which must stay quiet for a whole run: one
-   disturbed capture ends it, and nothing is recorded again. Put the runner's label on `measure` in `bench.yml`, the only
-   place that names it.
+7. The runner that measures, in the `moq-dev` organization's group `public-bench`, limited to `bench.yml` on `main`. It
+   is a VM with cores that nothing else on its host may use, since one disturbed capture ends a run and nothing is
+   recorded again ([issue 94](https://github.com/moq-dev/bench/issues/94)). Only `measure` in `bench.yml` names its labels.
 
 ## By hand
 
-The machine that measured keeps its runs in `~/bench-runs` for a month. Never put a token on it, since it ran every
-contender's packages. Only check the run there:
+For a run measured outside the workflow. Never put a token on the machine that measured, since it ran every contender's
+packages. Only check the run there:
 
 ```bash
-nix develop --command python3 -m publish check ~/bench-runs/<run-id> > ~/bench-runs/<run-id>.json
+nix develop --command python3 -m publish check <run-id> > <run-id>.json
 ```
 
 Do the rest on a machine you trust. Add `--suite voice` to `check` and `upload` for a Voice run. `upload` and `pull` read the R2 token from `R2_ACCESS_KEY_ID` and
@@ -122,7 +121,7 @@ Do the rest on a machine you trust. Add `--suite voice` to `check` and `upload` 
 
 ```bash
 mkdir -p .tmp
-rsync -a <machine>:bench-runs/<run-id> <machine>:bench-runs/<run-id>.json .tmp/
+rsync -a <machine>:<folder>/<run-id> <machine>:<folder>/<run-id>.json .tmp/
 nix develop --command python3 -m publish upload .tmp/<run-id> .tmp/<run-id>.json
 nix develop --command python3 -m publish pull .tmp/live
 nix develop --command bun install --cwd site --frozen-lockfile

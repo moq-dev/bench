@@ -41,15 +41,15 @@ defaults:
 # - GitHub sends a job only the secrets it names, and anything the job runs can read them. So the jobs with
 #   the R2 token and the site's packages are apart, and so are the site's build and the Cloudflare token.
 jobs:
-  # A placeholder until the runner that measures is set up (publish/README.md). Its label goes here and nowhere else.
+  # The runner's labels go here and nowhere else (publish/README.md).
   measure:
     if: github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main' && inputs.action != 'deploy'
-    runs-on: [self-hosted, public-async, azure-x64]
+    runs-on: [self-hosted, public-bench, nixos]
     # GitHub's limit for a self-hosted job. The default six hours is shorter than one full run.
     timeout-minutes: 7200
     outputs:
       run_id: ${{ steps.name.outputs.run_id }}
-      artifact: ${{ steps.sealed.outputs.artifact-id }}
+      artifact: ${{ steps.resealed.outputs.artifact-id || steps.sealed.outputs.artifact-id }}
     env:
       # A public key. BUNDLE_KEY opens what it seals.
       BUNDLE_RECIPIENT: ${{ vars.BUNDLE_RECIPIENT }}
@@ -79,34 +79,32 @@ jobs:
           nix develop --command cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml
       - name: Check that this host can shape traffic
         run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
-      # The runs stay here for a month, so a failed upload never costs one.
       - name: Measure every cell
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: |
-          mkdir -p "$HOME/bench-runs"
-          find "$HOME/bench-runs" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf {} +
           case $SUITE in
             av) module=runner ;;
             voice) module=runner.voice ;;
           esac
-          nix develop --command python3 -m "$module" "$HOME/bench-runs/$RUN_ID"
+          nix develop --command python3 -m "$module" "$RUNNER_TEMP/$RUN_ID"
       - name: Validate the run and describe this host
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: >-
           nix develop --command
-          python3 -m publish check --suite "$SUITE" "$HOME/bench-runs/$RUN_ID" > "$RUNNER_TEMP/host.json"
+          python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > "$RUNNER_TEMP/host.json"
       # Anyone can download the artifacts of a public repository, and nothing is published yet.
       - name: Seal the run
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: |
-          tar -c -C "$RUNNER_TEMP" host.json -C "$HOME/bench-runs" "$RUN_ID" |
+          tar -c -C "$RUNNER_TEMP" host.json "$RUN_ID" |
             nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/run.tar.age"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: sealed
-        with:
+        continue-on-error: true
+        with: &sealed
           name: run
           path: ${{ runner.temp }}/run.tar.age
           if-no-files-found: error
@@ -114,6 +112,11 @@ jobs:
           # As long as GitHub can re-run the job that reads it.
           retention-days: 30
           overwrite: true
+      # This machine is wiped after the job, so a dropped connection would cost the whole run.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: resealed
+        if: steps.sealed.outcome == 'failure'
+        with: *sealed
 
   # Uploads all of a run or nothing. Re-run this job alone if an upload was interrupted.
   upload:

@@ -26,6 +26,7 @@ interface Step {
 	run?: string;
 	if?: string;
 	with?: Record<string, unknown>;
+	"continue-on-error"?: boolean;
 }
 interface Job {
 	"runs-on": string | string[];
@@ -90,9 +91,14 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 		["upload", "build"],
 		["build", "deploy"],
 	]) {
-		const [sent, ...others] = using(from, "upload");
-		expect([from, others]).toEqual([from, []]);
-		expect(jobs[from].outputs?.artifact).toBe(`\${{ steps.${sent.id}.outputs.artifact-id }}`);
+		const [sent, ...again] = using(from, "upload");
+		// Only the machine that measures is wiped with the run on it, so it sends the same file again if that failed.
+		const { "continue-on-error": tolerated, id, ...upload } = sent;
+		expect([from, tolerated ?? false]).toEqual([from, from === "measure"]);
+		expect(again).toEqual(tolerated ? [{ ...upload, id: "resealed", if: `steps.${id}.outcome == 'failure'` }] : []);
+		expect(jobs[from].outputs?.artifact).toBe(
+			`\${{ ${[...again, sent].map((each) => `steps.${each.id}.outputs.artifact-id`).join(" || ")} }}`,
+		);
 		// A name could be taken over by a later artifact. An ID can't.
 		expect(using(to, "download").map((each) => each.with)).toEqual([
 			{ "artifact-ids": `\${{ needs.${from}.outputs.artifact }}`, path: expect.any(String) },
@@ -170,12 +176,11 @@ test("a run reaches the upload sealed and whole", async () => {
 	const RUN_ID = "2027-01-05T0312Z-adc5a46";
 	const measured = join(temp, "measured");
 	const sealed = join(measured, "temp/run.tar.age");
-	await Bun.write(join(measured, `bench-runs/${RUN_ID}/index.json`), "the real numbers");
+	await Bun.write(join(measured, `temp/${RUN_ID}/index.json`), "the real numbers");
 	await Bun.write(join(measured, "temp/host.json"), "{}");
 
 	const seal = (run: string) =>
 		step("measure", "Seal the run", measured, {
-			HOME: measured,
 			RUNNER_TEMP: join(measured, "temp"),
 			RUN_ID: run,
 			BUNDLE_RECIPIENT: recipient,
@@ -216,17 +221,15 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@"\n');
 	chmodSync(join(root, "bin/python3"), 0o755);
 	const say = async (job: string, name: string, SUITE: string) => {
-		const env = { SUITE, RUN_ID: "x", HOME: root, RUNNER_TEMP: root };
+		const env = { SUITE, RUN_ID: "x", RUNNER_TEMP: root };
 		const { ok, output } = await step(job, name, root, env, join(root, "bin"));
 		expect(ok).toBeTrue();
 		return output;
 	};
 	for (const [suite, module] of Object.entries({ av: "runner", voice: "runner.voice" })) {
-		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/bench-runs/x\n`);
+		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/x\n`);
 		await say("measure", "Validate the run and describe this host", suite);
-		expect(readFileSync(join(root, "host.json"), "utf8")).toBe(
-			`-m publish check --suite ${suite} ${root}/bench-runs/x\n`,
-		);
+		expect(readFileSync(join(root, "host.json"), "utf8")).toBe(`-m publish check --suite ${suite} ${root}/x\n`);
 		expect(await say("upload", "Validate it again, upload it, then point its suite's latest at it", suite)).toBe(
 			`-m publish upload --suite ${suite} ${root}/run/x ${root}/run/host.json\n`,
 		);
