@@ -65,7 +65,7 @@ run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
 tier = "gate"
-run = "python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
+run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
 
 [tests.voice-webrtc-livekit]
 tier = "pr"

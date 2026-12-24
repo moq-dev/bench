@@ -22,6 +22,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   silent microphone. The agent replies as soon as it hears speech.
   In `aec` the agent speaks first and the caller interrupts `far_lead_ms` after the
   speaker plays the reply.
+- **Cold connect:** the caller speaks as it joins. The SDK sends nothing before its
+  connection is up, so those words are lost.
 - **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the
   caller's address history.
 

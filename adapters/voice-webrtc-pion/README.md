@@ -1,9 +1,11 @@
 # Pion Voice AI
 
 The `webrtc-pion-p2p` Voice row: a native Pion caller and a single-port Pion agent.
-Run from the repository root.
+Run from the repository root. Warm the Go caches first: the namespaces have no route for
+downloads, and compilation counts against the runner's startup window.
 
 ```sh
+quest gate nix develop --command go test -C adapters/voice-webrtc-pion ./...
 quest gate nix develop --command python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py
 quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter webrtc-pion-p2p --profile nat-rebind
 ```
@@ -17,6 +19,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
   at 32 kbit/s (RFC 7587 section 3.1.1). The manifest reports the negotiated SDP features.
 - **Turn:** full duplex. The agent replies as soon as it hears the caller. The caller's
   microphone sends silence after its turn until both directions drain.
+- **Cold connect:** the caller speaks as it dials. Pion sends nothing before DTLS
+  connects, so those words are lost.
 - **Playout:** a 48 kHz device plays packets in order, on arrival when its queue is empty.
   The queue drops its oldest packet beyond `max_latency`.
 - **Rebind:** Pion reports a disconnect after its stock 5 s timeout. The caller then

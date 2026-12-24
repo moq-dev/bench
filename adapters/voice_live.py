@@ -69,8 +69,8 @@ class Live(Isolated):
     def manifest(self, folder):
         return json.loads((folder / "adapter.json").read_text())
 
-    def coverage(self, folder, capture):
-        """Return the speech coverage the Clean gate scores."""
+    def track(self, folder, capture):
+        """Return which 10 ms source steps are speech, and each step's latency or None."""
         name, asset, clock = {
             "uplink": ("audio.wav", POLICY["uplink_asset_id"], "timestamps.json"),
             "downlink": ("downlink.wav", POLICY["downlink_asset_id"], "downlink_timestamps.json"),
@@ -81,7 +81,19 @@ class Live(Isolated):
         # Shared clocks put every match after its source and within the drain.
         self.assertGreater(min(matched), 0)
         self.assertLess(max(matched), 2000)
-        return _speech_coverage(_active_steps(_activity(reference)), latency)
+        return _active_steps(_activity(reference)), latency
+
+    def coverage(self, folder, capture):
+        """Return the speech coverage the Clean gate scores."""
+        return _speech_coverage(*self.track(folder, capture))
+
+    def assert_cold(self, folder, rtt_ms):
+        """The caller talks through the handshake, and only those words are lost."""
+        steps, latency = self.track(folder, "uplink")
+        first = next(index for index, value in enumerate(latency) if value is not None)
+        # ICE and DTLS each wait a round trip before media may leave.
+        self.assertGreaterEqual(first * 10, 2 * rtt_ms)
+        self.assertGreaterEqual(_speech_coverage(steps[first:], latency[first:]), POLICY["min_speech_coverage_pct"])
 
     def assert_rebound(self, folder):
         report = json.loads((folder / "impairment.report.json").read_text())

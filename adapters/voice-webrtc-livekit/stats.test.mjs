@@ -5,7 +5,7 @@ import { observations, peerHistory } from './stats.mjs';
 function sample() {
 	const stats = [
 		{ id: 'T', type: 'transport', selectedCandidatePairId: 'P' },
-		{ id: 'P', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'L', remoteCandidateId: 'R' },
+		{ id: 'P', type: 'candidate-pair', state: 'in-progress', nominated: true, localCandidateId: 'L', remoteCandidateId: 'R' },
 		{ id: 'L', type: 'local-candidate', address: '10.231.0.1', port: 4000, protocol: 'udp' },
 		{ id: 'R', type: 'remote-candidate', address: '10.231.0.2', port: 5000, protocol: 'udp' },
 		{ id: 'red', type: 'codec', mimeType: 'audio/red', payloadType: 63, sdpFmtpLine: '111/111', transportId: 'T' },
@@ -37,7 +37,7 @@ test('bytes from a connection replaced by a full reconnect still count', () => {
 test('reject anything the runner must void', () => {
 	const changes = {
 		'ICE protocol': (s) => (s.find('R').protocol = 'tcp'),
-		'selected ICE pair': (s) => (s.find('P').state = 'failed'),
+		'selected ICE pair': (s) => (s.find('P').nominated = false),
 		'codec mismatch': (s) => {
 			s.reports[0].stats.push({ id: 'pcmu', type: 'codec', mimeType: 'audio/PCMU' });
 			s.find('I').codecId = 'pcmu';

@@ -85,14 +85,15 @@ globalThis.voice = {
 		for (const event of [RoomEvent.SignalReconnecting, RoomEvent.Reconnecting]) room.on(event, () => restarts++);
 		room.on(RoomEvent.Disconnected, (reason) => fail('room disconnected: ' + reason));
 		const subscribed = new Promise((resolve) => room.once(RoomEvent.LocalTrackSubscribed, resolve));
+		// The microphone is open before the call, so that a cold caller can talk through the join.
+		const microphoneTrack = device ? undefined : new MediaStreamTrackGenerator({ kind: 'audio' });
+		if (microphoneTrack) microphone(microphoneTrack).catch(fail);
 		const dialed = performance.now();
 		await room.connect(url, token, { rtcConfig: { rtcAudioJitterBufferMaxPackets: packets } });
 		if (device) {
 			await room.localParticipant.setMicrophoneEnabled(true);
 		} else {
-			const track = new MediaStreamTrackGenerator({ kind: 'audio' });
-			microphone(track).catch(fail);
-			await room.localParticipant.publishTrack(track, { source: Track.Source.Microphone });
+			await room.localParticipant.publishTrack(microphoneTrack, { source: Track.Source.Microphone });
 		}
 		const connected = performance.now() - dialed;
 		await subscribed;

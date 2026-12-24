@@ -8,13 +8,14 @@ from runner.voice.matrix import POLICY
 
 
 class Pion(Live):
-    def test_clean_and_rebind(self):
-        cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind")
+    def test_clean_cold_and_rebind(self):
+        cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200")
         for way in ("uplink", "downlink"):
             self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["sdp_features"], {"red": False, "inband_fec": False, "dred": False, "audio_nack": False})
         self.assertEqual(manifest["ice_restarts"], 0)
+        self.assert_cold(cells["cold-connect-200"], 200)
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["ice_restarts"], 1)
 

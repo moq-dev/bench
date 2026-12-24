@@ -291,17 +291,25 @@ async function caller() {
 	const env = device && { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.LIBPULSE };
 	const page = await openPage(config.uplink, config.output_dir + '/downlink.wav', env);
 	const url = `ws://${HOST}:${signal.address().port}`;
-	const connect_ms = await page.call('join', { url, token: await post('/token'), packets, device: Boolean(device) });
-	// The caller speaks once both microphones reach the other side.
-	await Promise.all([page.call('heard'), post('/heard')]);
+	const options = { url, token: await post('/token'), packets, device: Boolean(device) };
+	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
+	let connect_ms;
+	if (config.scenario_kind === 'cold-connect') {
+		// The caller is already talking when it dials.
+		[origin, connect_ms] = await Promise.all([speak(), page.call('join', options)]);
+	} else {
+		connect_ms = await page.call('join', options);
+		// The caller speaks once both microphones reach the other side.
+		await Promise.all([page.call('heard'), post('/heard')]);
+	}
 	if (device) {
 		const interrupted = device.command('interrupt');
 		await post('/reply');
 		({ origin } = await interrupted);
 		await sleep(Math.max(0, origin - monotonic()));
 	} else {
-		origin = page.toHost((await page.call('speak')).origin);
+		origin ??= await speak();
 	}
 	emit('utterance_started', origin);
 	const turn = (readFileSync(config.uplink).length - 44) / 96;

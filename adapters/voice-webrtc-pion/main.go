@@ -364,7 +364,36 @@ func (c *config) caller(ctx context.Context) error {
 			}
 		}()
 	})
+	failures := make(chan error, 3)
+	var workers sync.WaitGroup
+	live, hangup := context.WithCancel(ctx)
+	defer hangup()
+	var origin time.Time
+	talk := func(at time.Time) error {
+		origin = at
+		workers.Add(2)
+		go func() {
+			defer workers.Done()
+			if err := p.send(live, at, frames(turn, true), nil); err != nil {
+				failures <- err
+			}
+		}()
+		go func() {
+			defer workers.Done()
+			if err := p.listen(live, func([]int16) {}); err != nil {
+				failures <- err
+			}
+		}()
+		return c.emit("utterance_started", at)
+	}
 	dialed := time.Now()
+	// A cold caller is already talking. Pion drops what a track writes before it connects.
+	cold := c.ScenarioKind == "cold-connect"
+	if cold {
+		if err := talk(dialed); err != nil {
+			return err
+		}
+	}
 	if err := p.negotiate(nil); err != nil {
 		return err
 	}
@@ -375,28 +404,12 @@ func (c *config) caller(ctx context.Context) error {
 	case <-time.After(20 * time.Second):
 		return errors.New("WebRTC startup timed out")
 	}
-	origin := time.Now()
-	connect := float64(origin.Sub(dialed)) / float64(time.Millisecond)
-	if err := c.emit("utterance_started", origin); err != nil {
-		return err
+	connect := float64(time.Since(dialed)) / float64(time.Millisecond)
+	if !cold {
+		if err := talk(time.Now()); err != nil {
+			return err
+		}
 	}
-	failures := make(chan error, 3)
-	var workers sync.WaitGroup
-	live, hangup := context.WithCancel(ctx)
-	defer hangup()
-	workers.Add(2)
-	go func() {
-		defer workers.Done()
-		if err := p.send(live, origin, frames(turn, true), nil); err != nil {
-			failures <- err
-		}
-	}()
-	go func() {
-		defer workers.Done()
-		if err := p.listen(live, func([]int16) {}); err != nil {
-			failures <- err
-		}
-	}()
 	var began float64
 	go func() {
 		seconds := max(float64(len(turn))/rate, c.MinDurationMS/1000)

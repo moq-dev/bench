@@ -30,7 +30,8 @@ export function observations({ reports, restarts, formats, settings }, { packets
 	const transport = byId.get(sent.transportId);
 	if (!transport || received.transportId !== transport.id) throw Error('media is not bundled');
 	const pair = byId.get(transport.selectedCandidatePairId);
-	if (pair?.state !== 'succeeded') throw Error('no selected ICE pair');
+	// A selected pair's state drops to in-progress during every consent check.
+	if (!pair?.nominated) throw Error('no selected ICE pair');
 	const [here, there] = [pair.localCandidateId, pair.remoteCandidateId].map((id) => byId.get(id));
 	if (here.protocol !== 'udp' || there.protocol !== 'udp') throw Error('unexpected ICE protocol ' + here.protocol + '/' + there.protocol);
 	const codecs = [sent, received].map((s) => byId.get(s.codecId));

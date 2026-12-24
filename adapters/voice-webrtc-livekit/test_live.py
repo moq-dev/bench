@@ -13,14 +13,15 @@ from runner.voice.matrix import AEC, AEC_KEYS, POLICY
 
 
 class LiveKit(Live):
-    def test_clean_rebind_and_aec(self):
-        cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "aec")
+    def test_clean_cold_rebind_and_aec(self):
+        cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "aec", "cold-connect-200")
         for way in ("uplink", "downlink"):
             self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
+        self.assert_cold(cells["cold-connect-200"], 200)
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
         self.assertEqual(self.manifest(cells["aec"])["aec_mode"], "browser-default")
