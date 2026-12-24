@@ -30,7 +30,7 @@ roles crosses the impaired link. All file paths are absolute.
 | `--local-ip`, `--peer-ip` | `10.231.0.1` and `10.231.0.2` for `impaired`, swapped for `peer` |
 | `--control-dir` | Empty directory shared by both roles for signaling files, Unix sockets and `origin.json` |
 | `--input-video`, `--input-audio` | Sending role only. Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
-| `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md) |
+| `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md), timed as [below](#presentation) |
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
@@ -86,6 +86,34 @@ returned by [the track writer](../adapters/chromium/), for example
 They must match the per-frame sizes in `timestamps.json` for each resolution,
 warmup included. The runner applies the same check to any adapter that
 reports the histogram.
+
+### Presentation
+
+Every graded time is when media reaches the user's screen and speaker. `presentation`
+in [the registry](matrix.py) says who adds the last delay, per mode where the receiving
+end differs. A row cannot omit it.
+
+| Value | `timestamps.json` from the adapter | The runner |
+| --- | --- | --- |
+| `runner` | When the player hands each picture and each buffer to its output. Never add a display or speaker delay | Adds the reference device's delay |
+| `browser` | Chromium's own schedule for reaching the user, with the delays in `receiver.presentation` | Changes nothing, and refuses a browser on any other device |
+
+The reference device is `[presentation]` in the [policy](../profiles/epoch-1/policy.toml),
+what headless Chromium and its fake speaker report. [`presentation.py`](presentation.py)
+applies it:
+
+- **Display.** A picture waits for the next 60 Hz refresh, then takes one refresh to scan
+  out. Pictures that share a refresh stay in order, a microsecond apart, as in the
+  [Chromium capture](../adapters/chromium/). 30 fps meets the refresh at the same point for
+  a whole run, so seeds 1, 2 and 3 start it 0, 1/3 and 2/3 of a refresh after the origin.
+- **Speaker.** Every buffer sounds 30 ms after its hand-off.
+
+The runner validates the adapter's own times first. `presentation.json` records them for
+native rows with the delays applied, or the delays the browser reported. Epoch 1 changes
+the device only with a schema bump, and never for one row.
+
+A browser player that cannot use the [shared capture](../adapters/chromium/) must still time
+both tracks at the user and report the same `receiver.presentation` fields.
 
 ### Simulcast and ABR ladders
 
@@ -194,8 +222,8 @@ Epoch 1 has never been published, so these profiles changed in place with a
 schema bump. After the first publication, change profiles or policy only in
 a new epoch.
 
-Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw impairment and
-adapter reports, resource samples, grader report, timeline and comparison
+Each `<adapter>/<group>/<scenario>/<mode>/<seed>/` contains raw impairment,
+adapter and presentation reports, resource samples, grader report, timeline and comparison
 MP4. The final index pairs quality, coverage and interruption metrics. Each
 summary spans seeds 1, 2 and 3 with median, inclusive IQR, minimum and
 maximum. A missing measurement in any seed yields a null summary. The runner

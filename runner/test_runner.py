@@ -7,16 +7,22 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from . import bundle, host, netns, transport
+import numpy as np
+
+from grader.audio import write_wav
+from . import bundle, host, netns, presentation, transport
 from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+# What headless Chromium reports for two frames.
+BROWSER = dict(refresh_ms=16.6, scanout_ms=16.6, display_feedback_ms=-0.2, audio_output_ms=30, decoded_frames=2)
 PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
 
 
@@ -217,6 +223,73 @@ class Runner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected media endpoint"):
             self.verify(cell)
 
+    def present(self, cell, seed=1, observed=None, video=(5, 40), audio=(7,)):
+        """Present a capture whose times count from the origin. Return its evidence and graded times."""
+        size = dict(width=192, height=120)
+        (self.root / "video.y4m").write_bytes(
+            b"YUV4MPEG2 W192 H120 F30:1\n" + (b"FRAME\n" + bytes(192 * 120 * 3 // 2)) * len(video))
+        write_wav(self.root / "audio.wav", np.zeros(960 * len(audio)))
+        path = self.root / "timestamps.json"
+        raw = dict(origin_ms=5000, video=[dict(capture_ms=5000 + at, **size) for at in video],
+                   audio=[dict(sample=960 * i, capture_ms=5000 + at) for i, at in enumerate(audio)])
+        path.write_text(json.dumps(raw))
+        evidence = presentation.present(cell, seed, dict(receiver=dict(presentation=observed)) if observed else {}, self.root)
+        log = json.loads(path.read_text())
+        self.assertEqual(evidence.get("raw_timestamps", raw), raw)
+        self.assertEqual([entry.keys() for entry in log["video"]], [entry.keys() for entry in raw["video"]])
+        return evidence, [[entry["capture_ms"] - 5000 for entry in log[key]] for key in ("video", "audio")]
+
+    def test_every_row_shares_the_plane(self):
+        cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
+        self.assertEqual(len(cells), 2 * len(ROWS))
+        sources = Counter()
+        for cell in cells:
+            with self.subTest(adapter=cell.adapter, mode=cell.mode):
+                native = cell.adapter.startswith("moq-native") or cell.adapter.split("-")[1] in ("pion", "str0m") or (
+                    cell.adapter, cell.mode) == ("moq-js-direct", "sender")
+                sources[cell.presentation] += 1
+                if native:
+                    evidence, (video, audio) = self.present(cell)
+                    np.testing.assert_allclose(video, [200 / 6, 400 / 6], atol=1e-6)
+                    self.assertEqual(audio, [37])
+                    self.assertEqual(evidence["applied"]["audio_output_ms"], 30)
+                    # A row that already delayed its media would be delayed twice.
+                    with self.assertRaisesRegex(ValueError, "hand-off"):
+                        self.present(cell, observed=BROWSER)
+                else:
+                    evidence, shown = self.present(cell, observed=BROWSER)
+                    self.assertEqual(shown, [[5, 40], [7]])
+                    self.assertEqual(evidence["observed"], BROWSER)
+                    with self.assertRaisesRegex(ValueError, "missing the browser's"):
+                        self.present(cell)
+                self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
+        self.assertEqual(sources, dict(runner=9, browser=9))
+
+    def test_reference_display(self):
+        cell = Cell("webrtc-str0m-p2p", SENDER.group, SENDER.scenario, SENDER.mode)
+        tick = 50 / 3
+        # A frame on a refresh takes it. One just after waits for the next. Frames sharing one stay ordered.
+        _, (video, audio) = self.present(cell, video=(0, tick, tick + 0.1, 40, 41), audio=(3, 100))
+        np.testing.assert_allclose(video, [tick, 2 * tick, 3 * tick, 4 * tick, 4 * tick + 0.001], atol=1e-6)
+        self.assertEqual(audio, [33, 130])
+        # Each seed meets the refresh at another point, a third of an interval apart.
+        waits = [self.present(cell, seed, video=(0,))[1][0][0] - tick for seed in SEEDS]
+        np.testing.assert_allclose(waits, [0, tick / 3, 2 * tick / 3], atol=1e-6)
+        self.assertEqual(self.present(cell, video=(), audio=())[1], [[], []])
+        # A delay would otherwise hide stamps from before the origin, or out of order.
+        for bad in (dict(video=(-1, 40)), dict(video=(40, 40)), dict(audio=(-1,)), dict(audio=(7, 8))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.present(cell, **bad)
+
+    def test_browser_on_another_device(self):
+        self.present(SENDER, observed={**BROWSER, "display_feedback_ms": 16.4, "scanout_ms": 0})
+        self.present(SENDER, observed={**BROWSER, "display_feedback_ms": None, "scanout_ms": 0, "decoded_frames": 0}, video=())
+        for bad in (dict(refresh_ms=8.3), dict(refresh_ms=None), dict(audio_output_ms=10), dict(audio_output_ms=32),
+                    dict(decoded_frames=3), dict(scanout_ms=0), dict(display_feedback_ms=16.4), dict(scanout_ms=16),
+                    dict(display_feedback_ms=None, scanout_ms=0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.present(SENDER, observed={**BROWSER, **bad})
+
     def test_ladder_evidence_is_required(self):
         cell = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
         self.manifest.update(adapter=cell.adapter, topology="sfu", versions={"chromium": "1.2.3", "livekit": "1.2.3"})
@@ -247,7 +320,9 @@ class Netns(unittest.TestCase):
                            popen(*args, stderr=log, **options)),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
             pins = transport.capture(cell, seed, source, work)
-        self.assertEqual(pins, {"chromium": "145.0.0.1"})
+        self.assertEqual(list(pins.values()), ["145.0.0.1"])
+        self.timestamps, self.presentation = (json.loads((work / name).read_text())
+                                              for name in ("timestamps.json", "evidence/presentation.json"))
         return json.loads((work / "evidence/impairment.report.json").read_text())
 
     def test_both_modes(self):
@@ -261,6 +336,21 @@ class Netns(unittest.TestCase):
                 for direction in ("up", "down"):
                     queue = actual["snapshots"][-1][direction]["qdiscs"][1]
                     self.assertEqual((queue["options"]["seed"], queue["options"]["delay"]["delay"]), (seed, 0.04))
+
+    def test_one_plane(self):
+        """Hand-off times reach the grader delayed exactly once, and a browser's untouched."""
+        for adapter in ("webrtc-chrome-p2p", "webrtc-pion-p2p", "webrtc-str0m-p2p"):
+            with self.subTest(adapter=adapter):
+                self.capture(Cell(adapter, SENDER.group, SENDER.scenario, "sender"), adapter=adapter)
+                origin = self.timestamps["origin_ms"]
+                shown = [entry["capture_ms"] - origin for key in ("video", "audio") for entry in self.timestamps[key]]
+                native = self.presentation["source"] == "runner"
+                self.assertEqual(native, adapter != "webrtc-chrome-p2p")
+                for actual, expected in zip(shown, (200 / 6, 400 / 6, 37) if native else (5, 40, 7), strict=True):
+                    self.assertAlmostEqual(actual, expected, 5)
+        with self.assertRaisesRegex(ValueError, "invalid presentation time"):
+            self.capture(Cell("webrtc-pion-p2p", *(SENDER.group, SENDER.scenario), "sender"),
+                         adapter="webrtc-pion-p2p", shown=[-5, 40])
 
     def test_bent_observations(self):
         for reason, bend in (("bypassed", dict(inflate=2.5)), ("different ICE pairs", dict(remote="127.0.0.1:9")),

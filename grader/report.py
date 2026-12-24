@@ -1,13 +1,13 @@
-"""Schema v3 summaries shared by the grader and timeline."""
+"""Schema v4 summaries shared by the grader and timeline."""
 
 import json
 import math
 
 import numpy as np
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 EPOCH = 1
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, SCHEMA_VERSION)
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, SCHEMA_VERSION)
 STARTUP = ("time_to_first_frame_ms", "time_to_720p_ms", "time_to_first_audio_ms")
 
 
