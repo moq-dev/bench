@@ -179,6 +179,9 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 11 changed no score either. The matrix dropped cells that repeat another one, so its
+`pareto-*` scenarios no longer include the default budget, `pareto-1500-1500-end` replaces
+`blackout-1500-end-tuned`, and the other `-tuned` scenarios are gone.
 Version 10 changed no score. `conversation.wav` and `comparison.mp4` place what the agent received on the
 caller's clock, so waits stay in and late speech sounds late for every stack. `reply.wav` and
 `reply-timeline.jsonl` show the agent's reply the same way, counted from its first hand-off. The report

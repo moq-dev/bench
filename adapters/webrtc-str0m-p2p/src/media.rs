@@ -225,7 +225,11 @@ pub struct Speaker {
 impl Speaker {
     pub fn create(path: &Path, clock: Clock) -> Result<Self> {
         Ok(Self {
-            audio: hound::WavWriter::create(path, SPEC)?,
+            // Room for any clip, so the disk never holds up the network thread.
+            audio: hound::WavWriter::new(
+                BufWriter::with_capacity(16 << 20, File::create(path)?),
+                SPEC,
+            )?,
             blocks: vec![],
             end: 0.,
             clock,
@@ -262,6 +266,39 @@ enum Audio {
     NetEq(Player),
 }
 
+/// Writes the harness's copy of each picture on its own thread, so a slow disk never delays
+/// the next picture. The queue holds at most the clip.
+struct Recorder {
+    pictures: Sender<Vec<u8>>,
+    writer: JoinHandle<Result<()>>,
+}
+impl Recorder {
+    fn create(path: &Path) -> Result<Self> {
+        let mut file = File::create(path)?;
+        let (pictures, queued) = channel::<Vec<u8>>();
+        let writer = thread::spawn(move || {
+            file.write_all(HEADER.as_bytes())?;
+            for raw in queued {
+                file.write_all(b"FRAME\n")?;
+                file.write_all(&raw)?;
+            }
+            Ok(())
+        });
+        Ok(Self { pictures, writer })
+    }
+    /// Queue a copy without waiting for the disk. `finish` reports a failed write.
+    fn write(&self, raw: &[u8]) {
+        self.pictures.send(raw.to_vec()).ok();
+    }
+    fn finish(self) -> Result<()> {
+        drop(self.pictures);
+        match self.writer.join() {
+            Ok(written) => written,
+            Err(_) => bail!("video writer panicked"),
+        }
+    }
+}
+
 /// One access unit, and when its picture was taken.
 struct Unit {
     source_ms: f64,
@@ -281,8 +318,7 @@ pub struct Sink {
 }
 impl Sink {
     pub fn create(video: &Path, audio: &Path, neteq: bool) -> Result<Self> {
-        let mut video = BufWriter::new(File::create(video)?);
-        video.write_all(HEADER.as_bytes())?;
+        let recorder = Recorder::create(video)?;
         let name = unsafe { start_decoders() };
         ensure!(!name.is_null(), "decoder setup failed");
         let decoder = unsafe { CStr::from_ptr(name) }.to_str()?.to_owned();
@@ -307,11 +343,10 @@ impl Sink {
                         playing.wait(unit.source_ms, &clock);
                     }
                     shown.push(json!({"capture_ms":clock.elapsed(),"width":width,"height":height}));
-                    video.write_all(b"FRAME\n")?;
-                    video.write_all(&raw)?;
+                    recorder.write(&raw);
                 }
             }
-            video.flush()?;
+            recorder.finish()?;
             Ok(shown)
         });
         Ok(Self {
@@ -405,6 +440,30 @@ fn decode(unit: &[u8], raw: &mut [u8]) -> Result<Option<[i32; 2]>> {
 /// The codecs are process globals, so one test holds them at a time.
 #[cfg(test)]
 pub static CODECS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Nothing reads the pipe until every picture is queued, so a write that waited would hang.
+#[test]
+fn a_stuck_disk_does_not_hold_up_pictures() {
+    let path = std::env::temp_dir().join(format!("str0m-stuck-disk-{}", std::process::id()));
+    let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    // SAFETY: `name` is a valid C string.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let mut pipe = File::options().read(true).write(true).open(&path).unwrap();
+    let recorder = Recorder::create(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    for i in 0..3 {
+        recorder.write(&vec![i; FRAME]);
+    }
+    let mut header = vec![0; HEADER.len()];
+    pipe.read_exact(&mut header).unwrap();
+    assert_eq!(header, HEADER.as_bytes());
+    for i in 0..3 {
+        let mut frame = vec![0; 6 + FRAME];
+        pipe.read_exact(&mut frame).unwrap();
+        assert!(frame[..6] == *b"FRAME\n" && frame[6..].iter().all(|b| *b == i));
+    }
+    recorder.finish().unwrap();
+}
 
 /// The runner delays every native row, so a stamp must be the hand-off itself.
 #[test]

@@ -9,7 +9,7 @@ import Channels from "@/voice/components/Channels.astro";
 import Notes from "@/voice/components/Notes.astro";
 import Tradeoff from "@/voice/components/Tradeoff.astro";
 import Words from "@/voice/components/Words.astro";
-import { cell, conditions, groupOf, notes, page, tables, time } from "@/voice/lib/run";
+import { cell, conditions, dropout, groupOf, notes, page, tables, time } from "@/voice/lib/run";
 
 export function getStaticPaths() {
 	return Object.keys(latest("voice").scenarios).map((scenario) => ({ params: { scenario } }));
@@ -24,6 +24,9 @@ const stacks = rows(run).flatMap((each) => each.adapters).flatMap((adapter) => {
 	return found ? [{ adapter, found }] : [];
 });
 const down = scenario.direction === "down";
+/** The stacks this test can't change, and the same dropout where each has its one result. */
+const fixed = group === "budget" ? rows(run).flatMap((each) => each.adapters).filter(({ id }) => !run.adapters[id].budgeted) : [];
+const once = run.groups[group].scenarios.find((each) => groupOf(run, each) !== group && dropout(run.scenarios[each]) === dropout(scenario));
 const clip = down ? "reply.wav" : "conversation.wav";
 const PRICE = down
 	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
@@ -45,6 +48,7 @@ const PRICE = down
 		<section aria-labelledby="price">
 			<h2 id="price">Late, or lost</h2>
 			<Tradeoff run={run} id="t" scenarios={[name]} more={false} />
+			{once && fixed.length > 0 && <p class="fixed">No budget to set: {fixed.map(({ label }) => label).join(", ")}. They are in the <a href={page(once)}>{run.scenarios[once].label}</a> test.</p>}
 		</section>
 	)}
 

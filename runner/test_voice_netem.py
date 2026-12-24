@@ -61,14 +61,15 @@ class VoiceNetem(Isolated):
             (destination / "report.json").write_text(json.dumps(report))
 
         for name, profile, key in (("moq-native-direct", "blackout-1500-early", "up_bytes"),
-                                   ("ws-opus", "blackout-1500-early-tuned", "up_bytes"),
+                                   ("ws-opus", "blackout-1500-mid", "up_bytes"),
+                                   ("moq-native-direct", "pareto-1500-1500", "up_bytes"),
                                    ("ws-opus", "tts-blackout-2000", "down_bytes")):
             with self.subTest(name=name, profile=profile), blame_host():
                 output = self.root / f"{name}-{profile}"
                 cell = VoiceCell(name, profile)
 
                 def capture(row, latency, source, work, capture=run.capture):
-                    self.assertEqual(latency, 1500 if profile.endswith("-tuned") else 750)
+                    self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
                     capture(row, latency, source, work)
 
                 with (patch.object(run, "voice_matrix", return_value=[cell]), patch.object(run, "grade", grade),

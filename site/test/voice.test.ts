@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/voice/lib/delay";
-import { canceller, groupOf, notes, page, shown, TABLES } from "@/voice/lib/run";
+import { canceller, cell as cellOf, dropout, groupOf, notes, page, shown, TABLES } from "@/voice/lib/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
@@ -99,6 +99,41 @@ test("the results page has a row for every stack in every test it charts", () =>
 		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)}`);
 		expect([label, scenario, inChart || inTable]).toEqual([label, scenario, true]);
 	}
+});
+
+test("a stack without a budget has one result per dropout, and says so", () => {
+	const sweep = run.groups.budget.scenarios;
+	const drops = new Set(sweep.map((name) => dropout(run.scenarios[name]))).size;
+	const charts = at("/voice/").match(/<svg[^>]*aria-label="[^"]*">[\s\S]*?<\/svg>/g) ?? [];
+	const table = texts(at("/voice/"), ".pareto tbody tr");
+	const seen = new Set<boolean>();
+	for (const [id, { label, budgeted }] of Object.entries(run.adapters)) {
+		seen.add(budgeted);
+		const own = sweep.filter((name) => run.cells[cellOf(id, name)]);
+		expect([id, own.length]).toEqual([id, budgeted ? sweep.length : drops]);
+		// One panel per dropout and score.
+		const dots = charts
+			.filter((chart) => chart.includes(`aria-label="${label}: `))
+			.map((chart) => chart.split('class="dot"').length - 1);
+		expect([id, dots.length]).toEqual([id, 2 * drops]);
+		const said = table.filter((text) => text.startsWith(`${label} `) && text.includes("no budget to set"));
+		expect([id, said.length]).toEqual([id, budgeted ? 0 : 2 * drops]);
+		if (!budgeted) expect([id, Math.max(...dots)]).toEqual([id, 1]);
+	}
+	expect(seen.size).toBe(2);
+	// A dropout that ran at two budgets can't speak for all five.
+	const few = charts.filter((chart) => !/[" ;](150|350) ms budget/.test(chart) && chart.includes("1.5 s budget"));
+	expect(few.length).toBeGreaterThan(0);
+	for (const chart of few) expect(chart).not.toContain("any budget");
+	for (const name of sweep.filter((name) => groupOf(run, name) === "budget"))
+		for (const { label, budgeted } of Object.values(run.adapters))
+			expect([
+				name,
+				label,
+				texts(at(page(name)), ".fixed")
+					.join()
+					.includes(label),
+			]).toEqual([name, label, !budgeted]);
 });
 
 test("echo rows say what removes the echo and where the reply was captured", () => {
