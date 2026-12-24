@@ -1,0 +1,58 @@
+{
+  "suites": {
+    "bufferbloat": {
+      "label": "Bufferbloat & dynamic rate",
+      "about": "A deep queue on a link whose capacity moves. Delay piles up until something drops."
+    },
+    "livetok-parity": {
+      "label": "LiveTok parity",
+      "about": "Loss, caps and a sudden drop, all behind a short queue."
+    }
+  },
+  "scenarios": {
+    "bufferbloat/clean": { "label": "Clean", "about": "No impairment. The control for every other scenario." },
+    "bufferbloat/cellular-step": { "label": "Cellular step", "about": "Capacity falls to a quarter, then returns." },
+    "bufferbloat/cellular-bursty": { "label": "Cellular bursty", "about": "Capacity halves, and packets leave in scheduler grants." },
+    "bufferbloat/cellular-deep": { "label": "Cellular deep", "about": "A slow link with a two second queue." },
+    "bufferbloat/av-bloat": { "label": "A/V bloat", "about": "Capacity collapses behind a one second queue." },
+    "bufferbloat/av-staircase": { "label": "A/V staircase", "about": "Capacity walks down in stairs and back up." },
+    "livetok-parity/3g": { "label": "3G", "about": "A slow, laggy link with light loss." },
+    "livetok-parity/lossy-wifi": { "label": "Lossy Wi-Fi", "about": "Plenty of capacity, one packet in twenty lost." },
+    "livetok-parity/low-bw": { "label": "Low bandwidth", "about": "A tight cap and a short queue." },
+    "livetok-parity/bw-drop": { "label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds." }
+  },
+  "adapters": {
+    "moq-native-direct": { "label": "MoQ Native Direct", "stack": "Rust moq to Rust moq" },
+    "moq-native-relay": { "label": "MoQ Native Relay", "stack": "Rust moq, moq-relay, Rust moq" },
+    "moq-js-direct": { "label": "MoQ JS Direct", "stack": "Chromium and a Rust moq server" },
+    "moq-js-relay": { "label": "MoQ JS Relay", "stack": "Chromium, moq-relay, Chromium" },
+    "webrtc-chrome-p2p": { "label": "Chrome WebRTC P2P", "stack": "Chromium to Chromium" },
+    "webrtc-pion-p2p": { "label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion" },
+    "webrtc-str0m-p2p": { "label": "str0m WebRTC P2P", "stack": "Rust str0m to Rust str0m" },
+    "webrtc-livekit-sfu": { "label": "LiveKit SFU", "stack": "Chromium, LiveKit, Chromium" },
+    "webrtc-mediasoup-sfu": { "label": "mediasoup SFU", "stack": "Chromium, mediasoup, Chromium" }
+  },
+  "metrics": {
+    "video.freeze_pct": { "label": "Picture frozen", "unit": "%", "better": "lower", "about": "Share of the scored window with no new picture when one was due." },
+    "video.max_freeze_ms": { "label": "Longest freeze", "unit": "ms", "better": "lower", "about": "Longest wait past the next frame's due time." },
+    "video.frames_received_pct": { "label": "Frames received", "unit": "%", "better": "higher", "about": "Source frames that reached the screen in order." },
+    "video.effective_fps": { "label": "Frame rate", "unit": "fps", "better": "higher", "about": "New pictures per second. The source is 30." },
+    "video.latency_ms.p50": { "label": "Video delay, median", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived.", "with": ["video.frames_received_pct"] },
+    "video.latency_ms.p95": { "label": "Video delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived.", "with": ["video.frames_received_pct"] },
+    "video.vmaf.mean": { "label": "Picture quality (VMAF)", "unit": "", "better": "higher", "scale": [0, 100], "about": "Netflix VMAF of the frames that arrived. It says nothing about missing ones.", "with": ["video.frames_received_pct", "video.freeze_pct"] },
+    "video.vmaf.p05": { "label": "VMAF, worst 5%", "unit": "", "better": "higher", "scale": [0, 100], "about": "The 5th percentile frame of those that arrived.", "with": ["video.frames_received_pct", "video.freeze_pct"] },
+    "audio.audio_coverage_pct": { "label": "Sound received", "unit": "%", "better": "higher", "about": "Source audio matched in the output." },
+    "audio.silence_pct": { "label": "Silence", "unit": "%", "better": "lower", "about": "Share of playback with no sound." },
+    "audio.underruns": { "label": "Audio gaps", "unit": "", "better": "lower", "about": "Separate quiet stretches." },
+    "audio.latency_ms.p50": { "label": "Audio delay, median", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct"] },
+    "audio.latency_ms.p95": { "label": "Audio delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct"] },
+    "audio.visqol_mos": { "label": "Voice quality (ViSQOL)", "unit": "MOS", "better": "higher", "scale": [1, 5], "about": "Google ViSQOL of the audio that arrived. It says nothing about missing audio.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"] },
+    "av_sync.lip_sync_ms.p50": { "label": "Lip sync offset", "unit": "ms", "better": "zero", "about": "Median audio delay minus video delay. Positive means late audio." },
+    "av_sync.lip_sync_ms.p95": { "label": "Lip sync offset, 95th percentile", "unit": "ms", "better": "zero", "about": "Signed 95th percentile. Positive means late audio." },
+    "av_sync.within_10ms_pct": { "label": "In sync within ±10 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within 10 ms." },
+    "av_sync.within_45ms_pct": { "label": "In sync within ±45 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within 45 ms, where ITU-R BT.1359 puts detection of early sound." },
+    "startup.time_to_first_frame_ms": { "label": "First picture", "unit": "ms", "better": "lower", "about": "From the start of the clip." },
+    "startup.time_to_720p_ms": { "label": "First 720p picture", "unit": "ms", "better": "lower", "about": "From the start of the clip, under the same impairment." },
+    "startup.time_to_first_audio_ms": { "label": "First sound", "unit": "ms", "better": "lower", "about": "From the start of the clip." }
+  }
+}
