@@ -293,7 +293,7 @@ scored about 3.21, 3.59 and 3.72 ViSQOL MOS, each with 100% audio coverage,
 zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
-The runner logs cumulative host CPU and idle seconds, used memory and
+The runner logs cumulative host CPU, idle and steal seconds, used memory and
 per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
 to `host.jsonl`. Take differences between monotonic samples for utilization.
 Sampling starts as the runner creates the namespaces, repeats every second and
@@ -304,10 +304,17 @@ Two rules void a capture on a contended host, from launch to exit:
 
 - **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
   wait and steal count as busy.
-- **Wait.** Any adapter thread spent more than 20 ms of a 100 ms window ready
-  to run without getting a core, per the kernel's `schedstat`. That is one Opus
-  packet, the media period every row shares. `max_wait` in each sample holds
-  the longest wait since the last one that counts against the host.
+- **Wait.** Any adapter thread spent more than 20 ms of any 100 ms ready to run
+  without getting a core. That is one Opus packet, the media period every row
+  shares. `max_wait` in each sample holds the longest wait since the last one
+  that counts against the host.
+
+Waits come from each thread's `schedstat`, read every 10 ms along with whether
+the thread sleeps. Linux 6.12 and later can book a sleep as a wait
+([proposed fix](https://ratatoskr.run/lkml/2026/09/17538628)). A sleeping thread
+waits for no core, so only the part of a wait after the thread was last seen
+asleep counts, in `max_wait` and `wait_s` alike. A thread never seen asleep has
+its whole wait counted.
 
 An adapter that starves itself keeps its result. The wait rule ignores:
 

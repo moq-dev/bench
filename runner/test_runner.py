@@ -3,10 +3,14 @@
 import json
 import math
 import os
+import resource
+import select
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from collections import Counter
@@ -178,10 +182,9 @@ class Runner(unittest.TestCase):
                 self.fail("two concurrent runs")
         samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
         adapter = Mock(returncode=None, pid=os.getpid())
-        adapter.wait.side_effect = subprocess.TimeoutExpired("adapter", 1)
         with self.assertRaisesRegex(host.ContendedHost, "saturation"):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
-        adapter.wait.side_effect = lambda **kwargs: setattr(adapter, "returncode", 0)
+        adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
 
     def test_matrix(self):
@@ -372,21 +375,199 @@ class RunQueue(unittest.TestCase):
         self.monitor("taskset", "-c", str(min(self.cpus)))
         rows = self.rows()
         self.assertTrue(all(row["max_wait"]["wait_ms"] == 0 for row in rows))
+        self.assertTrue(all(row["steal_s"] >= 0 for row in rows))
         # It waited far past the limit all the same.
         self.assertGreater(max(proc["wait_s"] for row in rows for proc in row["processes"]), 10 * host.MAX_WAIT_MS / 1000)
+
+    def python(self, script, *args):
+        """Run a script until the test ends, or for 20 s if this process dies first."""
+        script = "import os, signal, sys, time\nsignal.alarm(20)\n" + script
+        process = subprocess.Popen([sys.executable, "-c", script, *map(str, args)], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, bufsize=0)
+        self.addCleanup(process.__exit__, None, None, None)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.read(1), b"0")
+        return process
+
+    def asleep(self, process):
+        return Path(f"/proc/{process.pid}/stat").read_text().rpartition(")")[2].split()[0] != "R"
+
+    def hog(self, core):
+        """Keep one core busy, and this process off it."""
+        if len(self.cpus) == 1:
+            self.skipTest("requires a second core")
+        os.sched_setaffinity(0, self.cpus - {core})
+        self.python("os.sched_setaffinity(0, {int(sys.argv[1])}); os.write(1, b'0')\nwhile True: pass", core)
+
+    def test_sleep_booked_as_a_wait(self):
+        """Linux 6.12 and later book a sleep as a wait if the thread changes cores early in it."""
+        busy = min(self.cpus)
+        self.hog(busy)
+        other = min(self.cpus - {busy})
+        child = self.python("""
+os.write(1, b"0")
+while os.read(0, 1):
+    os.sched_setaffinity(0, {int(sys.argv[1])})
+    end = time.thread_time() + 0.0015
+    while time.thread_time() < end: pass
+    os.write(1, b"1")
+    os.read(0, 1)
+    os.write(1, b"2")
+""", busy)
+        made_up = 0
+        with host.Waits(child.pid, 5) as waits:
+            thread = waits.threads[child.pid]
+            for i in range(80):
+                child.stdin.write(b"1")
+                self.assertEqual(child.stdout.read(1), b"1")
+                while not self.asleep(child):
+                    pass
+                os.sched_setaffinity(child.pid, {other})
+                time.sleep(0.03 + i % 8 / 2000)  # It depends on where in a 4 ms tick each round falls.
+                began = time.monotonic_ns()
+                waits.scan()
+                booked, counted = thread.waited, waits.wait_ns.get(child.pid, 0)
+                child.stdin.write(b"2")
+                self.assertEqual(child.stdout.read(1), b"2")
+                waits.scan()
+                # The thread still slept at `began`, and has answered by now. It cannot have waited longer.
+                possible = time.monotonic_ns() - began
+                booked, counted = thread.waited - booked, waits.wait_ns[child.pid] - counted
+                self.assertLessEqual(counted, possible)
+                if booked > 1e6 * host.MAX_WAIT_MS + possible:
+                    made_up += 1
+                    self.assertIn(child.pid, waits.watched)
+                if made_up == 3:
+                    return
+        self.skipTest("this kernel books no sleep as a wait")
+
+    def test_wait_after_a_sleep(self):
+        """The monitor counts at least what a thread that times its own waits saw."""
+        core = min(self.cpus)
+        self.hog(core)
+        # Low priority, so that the other process holds it up for long.
+        child = self.python("""
+import struct
+os.sched_setaffinity(0, {int(sys.argv[1])}); os.nice(19); os.write(1, b"0")
+while os.read(0, 1):
+    began = time.monotonic() + 0.03
+    time.sleep(0.03)
+    ran = time.thread_time()
+    while time.thread_time() < ran + 0.005: pass
+    os.write(1, struct.pack("d", time.monotonic() - began - (time.thread_time() - ran)))
+""", core)
+        real = []
+        with host.Waits(child.pid, 5) as waits:
+            while len(real) < 3:
+                while not self.asleep(child):  # Until it waits for its cue.
+                    pass
+                waits.scan()
+                counted = -waits.wait_ns.get(child.pid, 0)
+                child.stdin.write(b"1")
+                while not select.select([child.stdout], [], [], host.SCAN_S)[0]:
+                    waits.scan()
+                waits.scan()
+                counted += waits.wait_ns[child.pid]
+                real += struct.unpack("d", child.stdout.read(8))
+                self.assertGreater(counted / 1e9, real[-1] - 0.001)
+        self.assertGreater(1000 * max(real), host.MAX_WAIT_MS)
+
+    def test_exit_while_listed(self):
+        """The capture lives on when one of its processes exits between two steps of a scan."""
+        for step in ("listdir", "open", "pread"):
+            with self.subTest(step=step):
+                child = self.python("os.write(1, b'0'); time.sleep(60)")
+                original = getattr(os, step)
+
+                def exits(path, *args, **kwargs):
+                    if child.returncode is None:
+                        # The kernel has found the process, but not yet what was asked of it.
+                        if step == "listdir":
+                            found = os.open(os.path.dirname(path), os.O_RDONLY)
+                            self.addCleanup(os.close, found)
+                        child.kill()
+                        child.wait()
+                        if step == "listdir":
+                            return os.open("task", os.O_RDONLY, dir_fd=found)
+                    return original(path, *args, **kwargs)
+                waits = host.Waits(child.pid, 5)
+                with patch.object(os, step, exits), waits:
+                    self.assertIsNotNone(child.returncode)
+                    waits.walk()
+                    self.assertEqual(waits.threads, {})
+                    waits.scan()
+                    waits.judge()
+                    host.sample(waits)
+
+    def test_file_limit(self):
+        """Adapters start with the limit they always had, even next to another capture."""
+        limit = lambda: resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        before, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (before, hard))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (1024, hard))
+        first, second = host.Waits(os.getpid(), 5), host.Waits(os.getpid(), 5)
+        with second:
+            with first:
+                raised = limit()
+            self.assertEqual(limit(), raised)
+        self.assertGreater(raised, 1024)
+        self.assertEqual(limit(), 1024)
+
+    def test_scans_keep_pace(self):
+        """Slow work between scans must not add to the 10 ms between them."""
+        now, scans, rows = 0, [], []
+
+        def spend(seconds):
+            nonlocal now
+            now += seconds
+
+        def scan(_, threads=None):
+            if threads == {}:
+                return
+            scans.append(now)
+            spend(0.003)
+
+        def sample(_):
+            rows.append(now)
+            spend(0.015)
+            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), max_wait=dict(wait_ms=0))
+        capture = Mock(returncode=None, pid=os.getpid())
+        capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
+        with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
+              patch.object(host.Waits, "scan", scan), patch.object(host.Waits, "walk", lambda _: spend(0.004)),
+              patch.object(host.Waits, "judge", lambda _: None)):
+            host.monitor(capture, self.log, 5, sample)
+        gaps = [after - before for before, after in zip(scans[1:], scans[2:])]
+        self.assertLess(max(gaps), 0.0181)  # One scan and sample in a row.
+        self.assertLess(sorted(gaps)[len(gaps) * 9 // 10], 0.0101)
+        # A thread whose waits the kernel made up is read more often in between.
+        waits = host.Waits(os.getpid(), 5)
+        waits.watched, now, scans[:] = {1: None}, 0, []
+        with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend)),
+              patch.object(waits, "scan", lambda threads: scans.append((now, threads)))):
+            waits.sleep(0.0099)
+        self.assertEqual([round(at, 4) for at, _ in scans], [0.0025, 0.005, 0.0075])
+        self.assertTrue(all(threads is waits.watched for _, threads in scans))
+        # Each full row spans the second that the idle rule needs.
+        self.assertTrue(all(1 <= after - before < 1.05 for before, after in zip(rows, rows[1:-1])))
 
     def scan(self, *windows, busy_ms=(6400,) * 4):
         """Feed one thread's cumulative (CPU, wait) in ms through 100 ms windows of a 64-core host."""
         clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
-        reading = iter([[]] + [[(1, 1, *(ms * 10**6 for ms in window))] if window else [] for window in windows])
-        # Pid 1 stands for a live thread nobody restricted.
+        # This process stands for a live thread nobody restricted.
+        thread = host.Thread(os.getpid(), os.getpid())
+        updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else (0, 0)
+                   for i, window in enumerate([None, *windows]))
         with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
-              patch.object(host.Waits, "_read", lambda _: next(reading)),
+              patch.object(host.Waits, "walk", lambda waits: waits.threads.update({thread.tid: thread})),
+              patch.object(thread, "scan", lambda: next(updates)),
               patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
-            waits, peaks = host.Waits(1, 5), []
-            for _ in windows:
-                waits.scan()
-                peaks.append(waits.take()["wait_ms"])
+            peaks = []
+            with host.Waits(1, 5) as waits:
+                for _ in windows:
+                    waits.scan()
+                    waits.judge()
+                    peaks.append(waits.take()["wait_ms"])
         return peaks
 
     def test_attribution(self):
@@ -402,6 +583,41 @@ class RunQueue(unittest.TestCase):
         self.assertEqual(self.scan((6100, 30)), [0])
         with patch.object(os, "getpriority", side_effect=[0, 10]):
             self.assertEqual(self.scan((10, 30)), [0])
+
+    def longest(self, *readings):
+        """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart."""
+        thread, waits = host.Thread(os.getpid(), os.getpid()), host.Waits(os.getpid(), 5)
+        self.addCleanup(thread.close)
+        for i, (asleep, waited) in enumerate(readings, 1):
+            if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)[1]):
+                waits.note(thread, wait)
+        return waits.longest[thread.tid][0] / 1e6
+
+    def test_suspect_waits(self):
+        thread = host.Thread(os.getpid(), os.getpid())
+        self.addCleanup(thread.close)
+        thread.update(10**7, True, 10**7, 0, 0)
+        thread.update(2 * 10**7, True, 2 * 10**7, 0, 10**6)
+        self.assertIsNone(thread.suspect_ns)
+        # A whole sleep between two scans, booked as a wait.
+        thread.update(3 * 10**7, True, 3 * 10**7, 0, 10 * 10**6)
+        self.assertEqual(thread.suspect_ns, 3 * 10**7)
+
+    def test_only_waits_count(self):
+        asleep, ready = True, False
+        # The kernel booked 45 ms, but the thread slept until at least the last scan.
+        self.assertEqual(self.longest(*[(asleep, 0)] * 4, (ready, 45)), 10)
+        # It woke early in the wait, and has been ready since.
+        self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 3, (ready, 45)), 40)
+        # Never seen asleep, so all of it may be real.
+        self.assertEqual(self.longest(*[(ready, 0)] * 4, (ready, 45)), 45)
+        # Seen asleep only after the wait ended.
+        self.assertEqual(self.longest(*[(ready, 0)] * 4, (asleep, 45)), 45)
+        # A move between cores books a wait in parts.
+        self.assertEqual(self.longest((asleep, 0), (ready, 0), (ready, 12), (ready, 12), (ready, 24)), 24)
+        # The parts count together wherever they fall, but not once 100 ms have passed.
+        self.assertEqual(self.longest(*[(ready, 0)] * 8, (ready, 12), (ready, 12), (ready, 24)), 24)
+        self.assertEqual(self.longest((ready, 12), *[(ready, 12)] * 9, (ready, 24)), 12)
 
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
