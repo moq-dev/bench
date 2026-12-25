@@ -15,7 +15,7 @@ import numpy as np
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
-from runner.test_voice import blame_host, good_report, graded_by, idle_sample
+from runner.test_voice import blame_host, compilers, good_report, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import POLICY, VoiceCell
 
@@ -77,8 +77,6 @@ class Live(unittest.TestCase):
                 voice_matrix=lambda: [thread.cell])):
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        # Build before the cells race to, and outside the namespaces, which have no network.
-        run.subprocess.run([run.executable(ROWS[0]), "--help"], check=True, capture_output=True)
         with ThreadPoolExecutor(len(cells)) as pool:
             list(pool.map(run_cell, cells))
 
@@ -89,6 +87,7 @@ class Live(unittest.TestCase):
         for row in ROWS:
             folder = self.folder(row, scenario)
             with self.subTest(row=row), blame_host([folder]):
+                self.assertEqual(compilers(folder), set())
                 check(*(json.loads((folder / name).read_text())
                         for name in ("adapter.json", "impairment.report.json", "coverage.json")))
 
