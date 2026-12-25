@@ -53,7 +53,7 @@ but they count different things:
 
 | Row | Sending | Receiving |
 | --- | --- | --- |
-| Pion, str0m, MoQ direct | What the encoder made, sent or not | The same |
+| MoQ direct | What the encoder made, sent or not | The same |
 | MoQ relay | What the encoder made in every size, sent or not | What the viewer acknowledged, with the catalog and framing |
 | Chrome P2P | RTP payload without resends | The same |
 | mediasoup | RTP payload of every size, without resends | RTP payload the SFU sent the viewer, without resends |

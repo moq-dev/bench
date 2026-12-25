@@ -19,7 +19,7 @@ from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
 PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
-# MoQ audio-quality's 20 s bind allowance, then Pion's 20 s connection deadline.
+# MoQ audio-quality's 20 s bind allowance, then a 20 s connection deadline.
 STARTUP_MS = 40_000
 # The other role must finish draining within the bind allowance too.
 DRAIN_MS = 20_000

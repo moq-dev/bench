@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from grader.voice.normalize import word_errors
 from runner import bundle
 from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle
@@ -92,7 +93,7 @@ class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 14)):
+        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 13)):
             cells = list(suite.matrix())
             with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -222,7 +223,7 @@ class Cases:
 
     def test_an_interrupted_upload_is_not_a_run(self):
         self.server.locked = True
-        for outage in ("comparison.mp4", "index.json", "run.json", self.suite.LATEST):
+        for outage in ("adapter.json", "index.json", "run.json", self.suite.LATEST):
             with self.subTest(outage=outage):
                 self.server.objects.clear()
                 self.server.outage = outage
@@ -286,7 +287,7 @@ class Cases:
         cases = {
             "missing seed": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / cell)),
             "missing cell": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.path)),
-            "missing file": ("missing (Voice )?evidence", lambda root: (root / cell / "comparison.mp4").unlink()),
+            "missing file": ("missing (Voice )?evidence", lambda root: (root / cell / "adapter.json").unlink()),
             "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
             "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update(extra="1.2.3"))),
@@ -322,7 +323,7 @@ class Cases:
         self.assertEqual(Counter(value["status"] for value in description["cells"].values()),
                          dict(ok=len(ran) - 1, void=1, missing=len(self.cells) - len(ran)))
         self.assertEqual(description["cells"][str(cell.path)], state)
-        self.assertTrue((self.root / "site" / self.prefix / ran[0].path / "1/comparison.mp4").is_file())
+        self.assertTrue((self.root / "site" / self.prefix / ran[0].path / "1/adapter.json").is_file())
         with self.assertRaises(FileExistsError):
             lay_out(self.suite, self.root / "site", description, {})
 
@@ -486,7 +487,7 @@ class Voice(Cases, unittest.TestCase):
                              ("it went into service fifteenth".split(), [dict(word=4, heard=None)]),
                              ("so it went into service august fifteenth".split(), [dict(before=0, heard="so")])):
             with self.subTest(heard=heard):
-                self.assertEqual(voice.errors(said, heard), wrong)
+                self.assertEqual(word_errors(said, heard), wrong)
 
 
 class Runs(unittest.TestCase):

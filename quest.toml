@@ -63,20 +63,10 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v adapters.chromium.test_room"
 
-[tests.webrtc-pion-p2p]
-tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "go test -C adapters/webrtc-pion-p2p ./..."
-
 [tests.moq-native]
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/moq-native"
-
-[tests.str0m]
-tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "cargo test --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml"
 
 [tests.chromium-audio]
 tier = "pr"

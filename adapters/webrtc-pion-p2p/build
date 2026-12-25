@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")"
-mkdir -p ../../.tmp
-flock ../../.tmp/webrtc-pion-p2p.lock go build -o ../../.tmp/webrtc-pion-p2p .

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from contextlib import contextmanager, nullcontext
 from functools import wraps
@@ -62,12 +63,6 @@ def fixture_grade(source, work, destination):
 def graded_by(grade):
     """Grade in this process instead."""
     return patch.object(batch, "grade", lambda grader, captures: [grade(*capture) for capture in captures])
-
-
-def compilers(folder):
-    """Return the build tools that ran during a recorded call."""
-    return {process["name"] for line in (folder / "host.jsonl").read_text().splitlines()
-            for process in json.loads(line)["processes"]} & {"cargo", "mbx", "rustc", "go", "compile", "link"}
 
 
 # The longest wait of the call each thread is recording.
@@ -150,6 +145,22 @@ class VoiceRunner(Isolated):
         for name, (default, budget) in sweep.items():
             self.assertEqual(scenario_policy(name), {**scenario_policy(default), "kind": "uplink-pareto", "max_latency_ms": budget})
             self.assertEqual(VoiceCell("moq-js-direct", name).profile_text(1), VoiceCell("moq-js-direct", default).profile_text(1).replace(default, name))
+
+    def test_profiles_time_their_steps_from_the_policy(self):
+        def steps(name, way="up"):
+            return tomllib.loads(VoiceCell("ws-opus", name).profile_text(2))[way].get("steps", [])
+
+        dropout = lambda start, end: [dict(at=start, bits_per_second=1_000_000, loss=1.0), dict(at=end, bits_per_second=1_000_000, loss=0.0)]
+        self.assertEqual(steps("blackout-200-end"), dropout("5.8s", "6s"))
+        self.assertEqual(steps("tts-blackout-2000", "down"), dropout("0.5s", "2.5s"))
+        self.assertEqual(steps("tts-blackout-2000"), [])
+        self.assertEqual(steps("nat-rebind"), [dict(at="5s", rebind=True)])
+        self.assertEqual(steps("cellular-deep"), [dict(at="2s", bits_per_second=300_000), dict(at="4s", bits_per_second=1_000_000)])
+        self.assertEqual(tomllib.loads(VoiceCell("ws-opus", "clean").profile_text(2)),
+                         dict(name="clean", seed=2, shared=True, up=dict(delay="1ms"), down=dict(delay="1ms")))
+        both = {**scenario_policy("nat-rebind"), "up": dict(delay="30ms", steps=[dict(at="1s", rebind=True)])}
+        with patch.dict(matrix.POLICY["scenarios"], {"nat-rebind": both}), self.assertRaisesRegex(ValueError, "both lists and derives"):
+            steps("nat-rebind")
 
     def test_nothing_is_measured_twice(self):
         # A stack that ignores the budget would repeat its default cell at every other one.
@@ -282,12 +293,8 @@ class VoiceRunner(Isolated):
 
     def test_far_lead_is_locked(self):
         self.assertEqual(matrix.AEC["far_lead_ms"], 1000)
-        for bad in (800, None, "1000"):
-            with self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), self.assertRaisesRegex(ValueError, "disagree"):
-                matrix.validate_profiles()
-        for bad in (-1, 1000.0):
-            with (self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), patch.dict(matrix.POLICY["scenarios"]["aec"], far_lead_ms=bad),
-                  self.assertRaisesRegex(ValueError, "AEC parameters")):
+        for bad in (-1, 1000.0, None):
+            with self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), self.assertRaisesRegex(ValueError, "AEC parameters"):
                 matrix.validate_profiles()
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
@@ -305,7 +312,7 @@ class VoiceRunner(Isolated):
         with graded_by(record):
             run.run_voice(self.root / "locked", adapter="moq-js-direct", profile="aec")
             self.assertEqual(graded[-1]["far_lead_ms"], 1000)
-            with patch.dict(run.AEC, far_lead_ms=900), self.assertRaisesRegex(ValueError, "AEC metadata"):
+            with patch.object(run, "AEC", {**run.AEC, "far_lead_ms": 900}), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
 
     def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None):

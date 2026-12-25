@@ -1,0 +1,76 @@
+---
+// A chart over time that follows the checked seed's player. A script draws it, from the file marked for it under "What ran".
+interface Props {
+	/** Which chart this is. */
+	class: string;
+	/** What the chart's script needs. */
+	config: unknown;
+	/** What the chart's position means. */
+	label: string;
+	/** The file with the same data. */
+	file: string;
+	/** What to call the table, on its fold and to a screen reader. */
+	table: [fold: string, label: string];
+}
+
+const { class: name, config, label, file, table } = Astro.props;
+---
+
+<div class={`scrubber ${name}`}>
+	<script is:inline type="application/json" set:html={JSON.stringify(config).replaceAll("<", "\\u003c")} />
+	<slot />
+	<p class="status" role="status">Loading the timeline</p>
+	<noscript><p>The chart needs JavaScript. The same data is in {file} below.</p></noscript>
+	<div class="plot">
+		<div role="slider" tabindex="0" hidden aria-label={label} aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
+		<div class="tip" hidden aria-hidden="true"></div>
+	</div>
+	<details>
+		<summary>{table[0]}</summary>
+		<div class="sheet twin" role="region" tabindex="0" aria-label={table[1]}></div>
+	</details>
+</div>
+
+<style is:global>
+	.scrubber {
+		display: grid;
+		gap: 0.6rem;
+		min-width: 0;
+	}
+
+	.scrubber .plot {
+		position: relative;
+		min-width: 0;
+	}
+
+	.scrubber [role="slider"] {
+		touch-action: pan-y;
+		cursor: crosshair;
+		overflow: hidden;
+	}
+
+	.scrubber .tip {
+		position: absolute;
+		top: 2.2rem;
+	}
+
+	.scrubber .strong {
+		fill: var(--ink);
+		font-weight: 600;
+	}
+
+	.scrubber .series {
+		fill: none;
+		stroke: var(--pen);
+		stroke-linejoin: round;
+	}
+
+	.scrubber .lane {
+		fill: var(--surface);
+		stroke: var(--rule);
+	}
+
+	.scrubber .cross {
+		stroke: var(--ink);
+	}
+</style>

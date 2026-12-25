@@ -99,7 +99,7 @@ version 3. Version 5 fixed the [picture size](#picture-size), so VMAF does not c
 capture that never reached 720p. Versions 6 and 7 changed no formula here. Since 6, bundles also count the bytes sent
 during the scored seconds. 7 dropped tests from the A/V matrix.
 Version 8 stopped counting a 10 ms step as lost for a wait under 2 ms inside it, which raises
-`audio_coverage_pct` on the Pion and str0m rows, whose players log when they hand over each packet. That step
+`audio_coverage_pct` on rows whose players log when they hand over each packet. That step
 now also counts toward audio latency, ViSQOL and A/V sync.
 Version 9 changed no scoring formula: it added workload scenarios with decoupled `min_latency_ms` / `max_latency_ms`
 bounds, harmonized adapter codec/flag/rebind fairness, and removed subjective lip-sync and cadence Clean gates.
@@ -135,8 +135,12 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   of at least 0.5. A late packet breaks playback only if the capture clock waits 2 ms or more
   in total inside an interval. Later intervals carry a shorter wait in their latency. The highest
   total correlation in non-overlapping playback order resolves repeats. Each match contributes latency and source coverage.
-  A player that makes up missing speech closely enough gets credit for it, in every row
-  ([measured for NetEq](../adapters/webrtc-str0m-p2p/README.md#made-up-audio)).
+  A player that makes up missing speech closely enough gets credit for it, in every row.
+  NetEq, Chromium's player, repeats the last pitch period, which passed for 32 to 41% of the
+  lost audio at 5% random loss, 20% when packets were lost three at a time and 11% for ten
+  ([measured](https://github.com/moq-dev/bench/blob/aff556a/adapters/webrtc-str0m-p2p/README.md#made-up-audio)
+  with a port of NetEq). Missed audio around the gaps outweighed it, so coverage stayed below
+  the share of packets received.
   Voice references may end in a partial 100 ms block. Its 10 ms intervals also
   search within 100 ms of the nearest known offsets and pass the same checks.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
@@ -182,10 +186,12 @@ Late packets count as in A/V. The Voice graders differ from the other rules abov
 
 ## Voice corpus
 
-`grader/voice-stamp` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
+`grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 14 changed no score. It dropped the waveform video `comparison.mp4`, which nothing showed, since
+`conversation.wav` and `reply.wav` hold the same sound.
 Version 13 changed no scoring formula: it decoupled `min_latency_ms` (playout floor) from `max_latency_ms`
 (skip ceiling), stopped penalizing `webrtc-chrome-tuned` with a 750 ms floor on Clean/cold-connect, moved
 `webrtc-chrome-tuned`, `webrtc-pion-p2p` and WebSocket rows to honest `UNBUDGETED` / `null` skip-cap reporting,
@@ -196,10 +202,10 @@ rows log a device clock, whose recorder already [rounds away](../adapters/chromi
 Version 11 changed no score. The matrix dropped cells that repeat another one, so its
 `pareto-*` scenarios no longer include the default budget, `pareto-1500-1500-end` replaces
 `blackout-1500-end-tuned`, and the other `-tuned` scenarios are gone.
-Version 10 changed no score. `conversation.wav` and `comparison.mp4` place what the agent received on the
+Version 10 changed no score. `conversation.wav` places what the agent received on the
 caller's clock, so waits stay in and late speech sounds late for every stack. `reply.wav` and
 `reply-timeline.jsonl` show the agent's reply the same way, counted from its first hand-off. The report
-hides the reply's delay in `aec`, so that timeline has a null `latency_ms` there. `comparison.mp4` is `yuv420p`.
+hides the reply's delay in `aec`, so that timeline has a null `latency_ms` there.
 Version 9 times every reply at the user's speaker and every turn at the agent's hand-off, as the
 [runner](../runner/README.md#voice-timing) describes. `ttfa_ms`, `latency_ms` and `end_of_turn_ms`
 from earlier versions are not comparable. In `aec`, `ttfa_ms` and the downlink `latency_ms` are null.

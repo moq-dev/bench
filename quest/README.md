@@ -14,7 +14,7 @@ be built and verified in parallel without weakening benchmark integrity.
 - [m1](/quest/m1/README.md): public interactive index site (`bench.moq.dev`),
   R2 artifact publishing, and monthly scheduled runs.
 - [m2](/quest/m2/README.md): Voice AI black-box corpus & offline ASR/TTS/AEC
-  graders, self-contained contender harness staged across `moq` `0.22.x`/`0.23`/
-  `0.24` epochs, and the `bench.moq.dev/voice` shootout view.
+  graders, self-contained `voice-epoch-1` contender harness, and the
+  `bench.moq.dev/voice` shootout view.
 - [m3](/quest/m3/README.md): simplify adapters, runner, publisher, and site
   without breaking published epoch-1 schemas or weakening anti-tamper rules.

@@ -4,9 +4,9 @@
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
 import { avNotes, budgetFacts, facts, media } from "@/lib/views";
-import AvNotes from "./AvNotes.astro";
 import Capacity from "./Capacity.astro";
 import Matrix from "./Matrix.astro";
+import Notes from "./Notes.astro";
 
 interface Props {
 	suite: string;
@@ -26,7 +26,7 @@ const top = Math.max(...scenarios.map((name) => media(run.scenarios[`${suite}/${
 		<p>{about} Orange shading marks missing frames or sound only. Latency, freezes, quality and lip sync are shown as neutral stats without picking a winner.</p>
 	</div>
 	<Matrix run={run} suite={suite} />
-	<AvNotes run={run} notes={avNotes(run, suite)} />
+	<Notes run={run} notes={avNotes(run, suite)} />
 	<section aria-labelledby="scenarios">
 		<h2 id="scenarios">The networks</h2>
 		<ul class="links">

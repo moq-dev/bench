@@ -1,0 +1,71 @@
+// What the published Voice data is, for the data page and llms.txt.
+
+import type { Docs } from "@/lib/files";
+
+export const VOICE_DOCS: Docs = {
+	example: `run=$(curl -s https://bench.moq.dev/voice-latest.json | jq -r '.runs[0].run')
+curl -s "https://bench.moq.dev/$run" | jq '.cells
+  | map_values(.summary // {} | {late: ."uplink.end_of_turn_ms".median,
+      wrong: ."uplink.wer".median, heard: ."uplink.speech_coverage_pct".median})'`,
+	evidence: {
+		"report.json": "The grader's metrics for this seed",
+		"transcript.json": "What the caller said and what the agent's speech recognizer heard",
+		"voice-timeline.jsonl": "One line per 10 ms of the caller's sentence: how late it arrived, or that it never did",
+		"conversation.wav":
+			"The caller on the left channel and what the agent received on the right, on one clock. Late speech plays late",
+		"reply-timeline.jsonl":
+			"The same as voice-timeline.jsonl for the agent's reply. In `aec` it says what arrived, but not when",
+		"reply.wav": "The reply as synthesized on the left channel and what the caller heard on the right, on one clock",
+		"adapter.json": "Transport, codec, route, repair features and versions, as observed while running",
+		"backend.json": "Raw kernel counters for the link, and when each step was applied",
+		"impairment.report.json": "The verdict that the speech crossed the impaired link",
+		"presentation.json": "Where the reply was captured",
+		"wire_bytes_series.jsonl": "Bytes on the link over time",
+		"profile.toml": "The network profile and its seed",
+		"host.jsonl": "Host CPU and memory while it ran",
+	},
+	endpoints: [
+		{
+			path: "/voice-latest.json",
+			about:
+				"Every published Voice run, newest first. Each entry's `run` is the path to its run.json. Changes only when a whole run passes.",
+		},
+		{
+			path: "/runs/voice-epoch-<epoch>/<run_id>/run.json",
+			about:
+				"One run: every metric of every cell, plus labels, units, networks, transcripts and versions. Never changes.",
+		},
+		{ path: "/runs/voice-epoch-<epoch>/<run_id>/files.json", about: "SHA-256 and size of every file in the run." },
+		{
+			path: "/runs/voice-epoch-<epoch>/<run_id>/<cell>/<seed>/<file>",
+			about: "Raw evidence for one seed of one cell.",
+		},
+	],
+	fields: {
+		'cells["<adapter>/<scenario>/sender"]': "One stack on one test.",
+		"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
+		'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
+		'cells[…].seeds["<seed>"]':
+			"`metrics`, the transcript in `heard`, its `errors`, and the observed route, codec, budget, repair features and canceller.",
+		"cells[…].seeds[…].errors":
+			"`{word, heard}` for word number `word` of `caller.words`, where `heard` is null if it is gone, or `{before, heard}` for a word nobody said.",
+		caller: "The sentence every caller says, split into `words`. `key` lists the ones that carry its facts.",
+		'metrics["<metric>"]':
+			"`label`, `unit`, `better` (`lower` or `higher`) and `with`: metrics you must report beside it. A `ratio` of 0.1 is 10%.",
+		'adapters["<adapter>"].budgeted':
+			"Whether the stack has a latency budget to set. One without has no cell in the tests that change it.",
+		'scenarios["<scenario>"]':
+			"The link in each direction with every step, the latency budget, and the `metrics` it scores.",
+		groups: "Tests that answer the same question. The default budget's tests are also in the budget sweep.",
+		notes: "What is not equal between stacks. Read these before comparing them.",
+		"epoch, schema_version": "Compare runs only when both match.",
+	},
+	rules: [
+		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Waiting buys words with time.",
+		"Never quote ViSQOL, word error rate or a delay without the metrics in its `with` list. They cover only what arrived.",
+		"Never compare runs whose `epoch` or `schema_version` differ.",
+		"Report the spread across seeds, not just the median.",
+		"Null means nothing was measured. It is not zero.",
+		"Read `notes` first. Some rows are not set up the same way.",
+	],
+};
