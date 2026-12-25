@@ -45,6 +45,37 @@ func TestSpeakerQueue(t *testing.T) {
 	}
 }
 
+func TestSpeakerFloor(t *testing.T) {
+	start := time.Now()
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	s := speaker{floor: 60 * time.Millisecond, limit: 200 * time.Millisecond}
+	s.push(&rtp.Packet{Header: rtp.Header{Timestamp: 0}}, at(0))
+	if p, _ := s.pop(at(59)); p != nil {
+		t.Fatal("popped before floor elapsed")
+	}
+	p, when := s.pop(at(60))
+	if p == nil || !when.Equal(at(60)) {
+		t.Fatalf("got (%v, %v), want packet at 60 ms", p, when)
+	}
+}
+
+func TestSpeakerFloorAtLimit(t *testing.T) {
+	start := time.Now()
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	// Evicting packets while waiting for the initial floor must never push the deadline forward.
+	s := speaker{floor: 100 * time.Millisecond, limit: 100 * time.Millisecond}
+	for i := range 6 {
+		s.push(&rtp.Packet{Header: rtp.Header{Timestamp: uint32(i * samples)}}, at(i*20))
+	}
+	if s.dropped != 1 {
+		t.Fatalf("dropped %d, want 1", s.dropped)
+	}
+	p, when := s.pop(at(100))
+	if p == nil || p.Timestamp != samples || !when.Equal(at(100)) {
+		t.Fatalf("got (%v, %v), want slot 1 at 100 ms", p, when)
+	}
+}
+
 func TestNegotiatedFeatures(t *testing.T) {
 	rich := "a=rtpmap:63 red/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=rtcp-fb:111 nack\r\n"
 	plain := "a=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 nack pli\r\na=fmtp:111 useinbandfec=0\r\n"

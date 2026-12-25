@@ -1,0 +1,209 @@
+---
+// Neutral paired trade-off plots for one A/V scenario and mode: no color ranking, just two axes at once.
+import { type Mode, type Run, ref } from "@/lib/data";
+import { beside, format, readout } from "@/lib/readout";
+import { rows } from "@/lib/views";
+
+interface Props {
+	run: Run;
+	suite: string;
+	scenario: string;
+	mode: Mode;
+}
+
+const { run, suite, scenario, mode } = Astro.props;
+const [WIDTH, HEIGHT, LEFT, RIGHT, TOP, BOTTOM] = [440, 236, 54, 16, 16, 38];
+
+const stacks = rows(run)
+	.flatMap((group) => group.adapters)
+	.flatMap((adapter) => {
+		const at = ref(`${adapter.id}/${suite}/${scenario}/${mode}`);
+		const cell = run.cells[at.path];
+		return cell?.status === "ok" ? [{ adapter, at, cell }] : [];
+	});
+
+function tidy(top: number): number {
+	const power = 10 ** Math.floor(Math.log10(top || 1));
+	return power * ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((step) => step * power >= top * 0.999) ?? 10);
+}
+
+interface Plot {
+	title: string;
+	about: string;
+	xKey: string;
+	yKey: string;
+	yMin?: number;
+	yMax?: number;
+}
+
+const PLOTS: Plot[] = [
+	{
+		title: "Video delay vs. frozen picture",
+		about: "Buffering trades latency (horizontal) for smoother playback (vertical).",
+		xKey: "video.latency_ms.p95",
+		yKey: "video.freeze_pct",
+		yMin: 0,
+	},
+	{
+		title: "Bitrate used vs. VMAF",
+		about: "Quality over arrived frames (vertical) against kernel-counted link rate (horizontal).",
+		xKey: "link.bitrate_bps",
+		yKey: "video.vmaf.mean",
+		yMin: 0,
+		yMax: 100,
+	},
+];
+
+const panels = PLOTS.map((plot) => {
+	const [xMetric, yMetric] = [run.metrics[plot.xKey], run.metrics[plot.yKey]];
+	const points = stacks.flatMap(({ adapter, at, cell }) => {
+		const [xv, yv, frames] = [
+			readout(run, cell, plot.xKey),
+			readout(run, cell, plot.yKey),
+			readout(run, cell, "video.frames_received_pct"),
+		];
+		if (!xv.spread || !yv.spread) return [];
+		return [{ adapter, at, xv, yv, xSpread: xv.spread, ySpread: yv.spread, frames }];
+	});
+	const unplotted = stacks
+		.filter(({ adapter }) => !points.some((point) => point.adapter.id === adapter.id))
+		.map(({ adapter }) => adapter.label);
+	const xTop = tidy(Math.max(1, ...points.map(({ xSpread }) => xSpread.max)));
+	const yLow = plot.yMin ?? 0;
+	const yTop = plot.yMax ?? tidy(Math.max(10, ...points.map(({ ySpread }) => ySpread.max)));
+	const x = (value: number) => LEFT + (value / xTop) * (WIDTH - LEFT - RIGHT);
+	const y = (value: number) => HEIGHT - BOTTOM - ((value - yLow) / Math.max(1, yTop - yLow)) * (HEIGHT - TOP - BOTTOM);
+	return { ...plot, xMetric, yMetric, points, unplotted, xTop, yLow, yTop, x, y };
+});
+---
+
+{stacks.length > 0 && (
+	<div class="av-tradeoff">
+		{panels.map(({ title, about, xKey, yKey, xMetric, yMetric, points, unplotted, xTop, yLow, yTop, x, y }) => {
+			const base = HEIGHT - BOTTOM;
+			return (
+				<figure>
+					<figcaption>
+						<h3>{title}</h3>
+						<p>{about} Dots show adapter medians across seeds; bars span min to max.{unplotted.length > 0 && ` Unplotted (missing seed measurement): ${unplotted.join(", ")}.`}</p>
+					</figcaption>
+					<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${title}: ${points.map((point) => `${point.adapter.label} ${point.xv.text}, ${point.yv.text}`).join("; ") || "no measured points"}`}>
+						{[0, 0.5, 1].map((part) => {
+							const value = yLow + part * (yTop - yLow);
+							const py = y(value);
+							return (
+								<Fragment>
+									<path class="grid" d={`M${LEFT} ${py}H${WIDTH - RIGHT}`} />
+									<text x={LEFT - 6} y={py + 4} text-anchor="end">{format(value, yMetric)}</text>
+								</Fragment>
+							);
+						})}
+						{[0, 0.5, 1].map((part) => (
+							<text x={x(part * xTop)} y={HEIGHT - 18} text-anchor={part === 0 ? "start" : part === 1 ? "end" : "middle"}>
+								{part ? format(part * xTop, xMetric) : "0"}
+							</text>
+						))}
+						<text x={WIDTH - RIGHT} y={HEIGHT - 3} text-anchor="end">{xMetric.label}</text>
+						<path class="axis" d={`M${LEFT} ${TOP}V${base}H${WIDTH - RIGHT}`} />
+						{points.map(({ adapter, at, xv, yv, xSpread, ySpread, frames }) => {
+							const cx = x(xSpread.median);
+							const cy = y(ySpread.median);
+							const seen = new Set([xKey, yKey]);
+							const paired = [...xv.paired, ...yv.paired, frames].filter((item) => {
+								if (seen.has(item.key)) return false;
+								seen.add(item.key);
+								return true;
+							});
+							const lines = [
+								`${xMetric.label}: ${xv.text}${xv.range ? ` (${xv.range})` : ""}`,
+								`${yMetric.label}: ${yv.text}${yv.range ? ` (${yv.range})` : ""}`,
+								...paired.map((item) => beside(item)),
+							];
+							return (
+								<a href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>
+									<path class="range" d={`M${x(xSpread.min)} ${cy}H${x(xSpread.max)}`} />
+									<path class="range" d={`M${cx} ${y(ySpread.min)}V${y(ySpread.max)}`} />
+									<circle class="hit" cx={cx} cy={cy} r="12" />
+									<circle class="dot" cx={cx} cy={cy} r="4.5" />
+								</a>
+							);
+						})}
+					</svg>
+				</figure>
+			);
+		})}
+	</div>
+)}
+
+<style is:global>
+	.av-tradeoff {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+		gap: 1rem;
+		min-width: 0;
+	}
+
+	.av-tradeoff figure {
+		margin: 0;
+		padding: 0.9rem 1rem 0.7rem;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+		display: grid;
+		gap: 0.5rem;
+		min-width: 0;
+	}
+
+	.av-tradeoff figcaption {
+		display: grid;
+		gap: 0.25rem;
+	}
+
+	.av-tradeoff figcaption p {
+		color: var(--soft);
+		font-size: 0.88rem;
+	}
+
+	.av-tradeoff svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		overflow: visible;
+	}
+
+	.av-tradeoff text {
+		fill: var(--soft);
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.av-tradeoff .grid {
+		stroke: var(--rule);
+	}
+
+	.av-tradeoff .axis {
+		fill: none;
+		stroke: var(--axis);
+	}
+
+	.av-tradeoff .range {
+		stroke: var(--pen);
+		stroke-width: 4;
+		stroke-linecap: round;
+		opacity: 0.25;
+	}
+
+	.av-tradeoff .dot {
+		fill: var(--pen);
+		stroke: var(--surface);
+		stroke-width: 1.5;
+	}
+
+	.av-tradeoff .hit {
+		fill: transparent;
+	}
+</style>
+
+<script>
+	import "@/scripts/tip";
+</script>

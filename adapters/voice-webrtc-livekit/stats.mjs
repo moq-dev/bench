@@ -60,7 +60,8 @@ export function observations({ reports, waits, presentation, restarts, formats, 
 		hop: { local: here.address + ':' + here.port, remote: there.address + ':' + there.port },
 		sent_bytes: reports.reduce((sum, r) => sum + find(r.stats, 'outbound-rtp').reduce((n, s) => n + s.bytesSent, 0), 0),
 		received_bytes: reports.reduce((sum, r) => sum + find(r.stats, 'inbound-rtp').reduce((n, s) => n + s.bytesReceived, 0), 0),
-		// Stock Chromium has no latency cap to read back, only the wait it chose.
+		// Stock Chromium has no latency cap or configured floor to read back, only the wait it chose.
+		min_latency_ms: null,
 		max_latency_ms: null,
 		buffer_wait_ms: waits,
 		presentation,

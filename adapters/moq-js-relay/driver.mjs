@@ -122,7 +122,10 @@ async function run(browser) {
 		result = await page.evaluate(() => window.published());
 		observe();
 	} else {
-		await page.evaluate(() => window.watch());
+		await page.evaluate(
+			(options) => window.watch(options),
+			{ minLatencyMs: config.min_latency_ms ?? null, maxLatencyMs: config.max_latency_ms ?? null },
+		);
 		signal("recording");
 		const { origin_ms } = await signaled("origin.json");
 		await signaled("sent");
@@ -137,7 +140,13 @@ server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const browser = await chromium.launch({
 	channel: "chromium",
-	args: ["--disable-gpu", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+	args: [
+		"--disable-gpu",
+		"--disable-background-networking",
+		"--disable-field-trial-config",
+		"--use-fake-device-for-media-stream",
+		"--autoplay-policy=no-user-gesture-required",
+	],
 });
 try {
 	await Promise.race([run(browser), failure.promise]);

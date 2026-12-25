@@ -124,6 +124,29 @@ test("every cell has a page and every link leads somewhere", () => {
 	expect(dead(html, dist, data).slice(0, 20)).toEqual([]);
 });
 
+test("objective completeness views are shaded, subjective views are neutral, and trade-offs + notes render", () => {
+	for (const group of Object.keys(run.suites)) {
+		const source = suite(group);
+		expect(source).toContain('class="v v-frames h');
+		expect(source).toContain('class="v v-sound h');
+		for (const view of ["freeze", "video-delay", "picture", "voice", "audio-delay", "sync", "startup"]) {
+			expect(source).toContain(`class="v v-${view} neutral"`);
+			expect(source).not.toContain(`class="v v-${view} h`);
+		}
+	}
+	for (const scenario of Object.keys(run.scenarios)) {
+		const source = page(`/${scenario}/`);
+		expect(source).toContain('class="av-tradeoff"');
+		expect(source).toContain("Video delay vs. frozen picture");
+		expect(source).toContain("Bitrate used vs. VMAF");
+	}
+	const dataPage = page("/data/");
+	for (const note of run.notes ?? []) {
+		expect(dataPage).toContain(note.about);
+	}
+	expect(texts(suite("workloads"), "span.unsupported").length).toBeGreaterThan(0);
+});
+
 test("synthetic pages say so and stay out of search", () => {
 	for (const [path, source] of html) {
 		expect([

@@ -48,12 +48,12 @@ type peer struct {
 
 // newPeer binds the agent's mux when given one. The caller gathers ordinary
 // host candidates on whatever address the media interface currently has.
-func newPeer(ctx context.Context, bind string, mux ice.UDPMux, limit time.Duration) (*peer, error) {
+func newPeer(ctx context.Context, bind string, mux ice.UDPMux, floor, limit time.Duration) (*peer, error) {
 	codec, err := newCodec()
 	if err != nil {
 		return nil, err
 	}
-	p := &peer{codec: codec, speaker: speaker{limit: limit}, incoming: make(chan arrival, 1024),
+	p := &peer{codec: codec, speaker: speaker{floor: floor, limit: limit}, incoming: make(chan arrival, 1024),
 		connected: make(chan struct{}, 1), failed: make(chan error, 1)}
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterCodec(opusCodec, webrtc.RTPCodecTypeAudio); err != nil {
@@ -198,14 +198,14 @@ func (p *peer) send(ctx context.Context, origin time.Time, next source, wrote fu
 		if pcm == nil {
 			return nil
 		}
-		data, err := p.codec.encode(pcm)
-		if err != nil {
-			return err
-		}
 		if wrote != nil {
 			if err := wrote(time.Now()); err != nil {
 				return err
 			}
+		}
+		data, err := p.codec.encode(pcm)
+		if err != nil {
+			return err
 		}
 		if err := p.track.WriteSample(media.Sample{Data: data, Duration: period}); err != nil {
 			return err
@@ -221,7 +221,11 @@ func (p *peer) listen(ctx context.Context) error {
 	for {
 		var due <-chan time.Time
 		if len(p.speaker.queue) > 0 {
-			due = time.After(time.Until(p.speaker.end))
+			target := p.speaker.end
+			if !p.speaker.started && p.speaker.floor > 0 {
+				target = p.speaker.firstAt.Add(p.speaker.floor)
+			}
+			due = time.After(time.Until(target))
 		}
 		select {
 		case <-ctx.Done():

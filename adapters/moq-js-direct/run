@@ -81,7 +81,7 @@ def server(args, work, stack):
         process.find(r"subscriber: subscribe started .* track=audio")
         native.publish(args.control_dir / "recording", {})
         native.await_file(args.control_dir / "sent")
-        time.sleep(TAIL_S)
+        time.sleep(TAIL_S + (args.min_latency_ms or 0) / 1000)
         # The page takes its last report while this end still answers.
         native.publish(args.control_dir / "received", {})
         native.await_file(args.control_dir / "left")

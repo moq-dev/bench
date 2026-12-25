@@ -42,7 +42,10 @@ const router = await worker.createRouter({
 const transports = {};
 const offers = {};
 for (const [role, ip] of [['impaired', args['local-ip']], ['peer', '127.0.0.1']]) {
-	const transport = await router.createWebRtcTransport({ listenInfos: [{ protocol: 'udp', ip }] });
+	const transport = await router.createWebRtcTransport({
+		listenInfos: [{ protocol: 'udp', ip }],
+		initialAvailableOutgoingBitrate: 1000000,
+	});
 	const { id, iceParameters, iceCandidates, dtlsParameters } = transport;
 	transports[role] = transport;
 	offers[role] = { id, iceParameters, iceCandidates, dtlsParameters };

@@ -195,7 +195,7 @@ def route(target, profile):
     yield target
 
 
-def run(executable, adapter, latency, source, work):
+def run(executable, adapter, latency, source, work, min_latency="0"):
     netns.check_support()
     setup()
     profile = tomllib.loads((work / "profile.toml").read_text())
@@ -206,7 +206,8 @@ def run(executable, adapter, latency, source, work):
     steps = profile[direction].get("steps", [])
     control = work / "control"
     control.mkdir()
-    args = [executable, "--adapter", adapter, "--scenario", scenario, "--max-latency-ms", latency,
+    args = [executable, "--adapter", adapter, "--scenario", scenario,
+            "--min-latency-ms", str(min_latency), "--max-latency-ms", latency,
             "--input-dir", source, "--output-dir", work, "--control-dir", control,
             "--uplink-asset", POLICY["uplink_asset_id"], "--downlink-asset", POLICY["downlink_asset_id"],
             "--tts-speed", str(TTS_SPEED)]
@@ -361,4 +362,4 @@ def run(executable, adapter, latency, source, work):
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:5], Path(sys.argv[5]))
+    run(*sys.argv[1:5], Path(sys.argv[5]), *(sys.argv[6:7]))

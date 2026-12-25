@@ -43,21 +43,29 @@ const FIELDS = {
 		"`mode` is `sender` when the impaired client sends, `receiver` when it receives. A direct stack with the same program at both ends has only `sender`, because swapping its ends would repeat the test.",
 	"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
 	'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
-	'cells[…].seeds["<seed>"]': "`metrics`, plus the observed encoder, decoder, route, byte counts and layers.",
+	'cells[…].seeds["<seed>"]':
+		"`metrics`, plus the observed encoder, decoder, route, byte counts, layers and `latency_budget`.",
 	'metrics["<metric>"]':
-		"`label`, `unit`, `better` (`lower`, `higher`, `zero`, or `none` for a cost that is not a score) and `with`: metrics you must report beside it.",
-	'scenarios["<suite>/<scenario>"]': "The exact link in each direction, with every capacity step.",
+		"`label`, `unit`, `better` (`lower`, `higher`, `zero`, or `none` for a cost that is not a score), `objective` (true only for delivery completeness) and `with`: metrics you must report beside it.",
+	'scenarios["<suite>/<scenario>"]':
+		"The exact link in each direction, with every capacity step and any `preset`, `min_latency_ms` or `max_latency_ms` bounds.",
+	notes:
+		"What is not equal between stacks (shipped bitrates, encoders, playout buffers, latency controls). Read these before comparing them.",
 	"epoch, schema_version": "Compare runs only when both match.",
 };
 
 const RULES = [
 	"Never quote VMAF or ViSQOL without the metrics in its `with` list. They score only what arrived.",
+	"Never quote `video.freeze_pct` without `video.latency_ms.p95` (or vice versa): buffering trades delay for smoothness.",
 	"Never quote VMAF without `link.bitrate_bps`. Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
+	"Never compare `audio.visqol_mos` across different shipped Opus bitrates (32/48/64/99 kbps) as transport quality.",
 	"Never rank stacks by VMAF per bit. VMAF levels off as the bitrate rises, so that favors whoever sends least.",
+	"Do not declare a subjective winner on latency, freezes, lip sync or VMAF without subjective tests; report paired trade-offs neutrally.",
 	"`encoded_bytes` and `layers` are each stack's own counts over the whole call, and do not all count the same things. Never compare stacks by them.",
+	"Read `notes` first. Some rows ship different encoders, bitrates, playout buffers or latency bounds.",
 	"Never compare runs whose `epoch` or `schema_version` differ.",
 	"Report the spread across seeds, not just the median.",
-	"Null means nothing was measured. It is not zero.",
+	"Null means nothing was measured or the stack cannot enforce that latency bound. It is not zero.",
 ];
 
 export const DOCS: Docs = {

@@ -1,5 +1,5 @@
 epoch = 1
-schema_version = 12
+schema_version = 13
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
@@ -8,6 +8,7 @@ min_visqol_mos = 4.4
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2
+default_min_latency_ms = 0
 default_max_latency_ms = 750
 # Every agent's synthesizer hands over 20 ms chunks this many times faster than they play.
 # Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
