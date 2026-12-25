@@ -1,0 +1,53 @@
+---
+import Trends from "@/components/Trends.astro";
+import Page from "@/layouts/Page.astro";
+import { latest, roots, runs } from "@/lib/data";
+import { MODES, TABLES } from "@/lib/views";
+import { groupOf, TABLES as VOICE_TABLES } from "@/lib/voice/run";
+
+export const getStaticPaths = roots;
+
+function video() {
+	const run = latest();
+	const [[first, { scenarios }]] = Object.entries(run.suites);
+	return {
+		title: "Trends",
+		description: "How each live video stack changed from run to run.",
+		tables: TABLES,
+		networks: Object.entries(run.suites).map(([suite, { label, scenarios }]) => ({
+			label,
+			options: scenarios.map((name) => ({ value: `${suite}/${name}`, label: run.scenarios[`${suite}/${name}`].label })),
+		})),
+		modes: Object.entries(MODES).map(([value, { label }]) => ({ value, label })),
+		start: `${first}/${scenarios.find((name) => name !== "clean")}`,
+		base: "/trends/",
+	};
+}
+
+function voice() {
+	const run = latest("voice");
+	return {
+		title: "Trends · Voice AI",
+		description: "How each voice stack changed from run to run.",
+		tables: VOICE_TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) })),
+		networks: Object.entries(run.groups).map(([id, { label, scenarios }]) => ({
+			label,
+			options: scenarios.filter((name) => groupOf(run, name) === id).map((name) => ({ value: name, label: run.scenarios[name].label })),
+		})),
+		start: "blackout-1500-mid",
+		base: "/voice/trends/",
+	};
+}
+
+const { suite } = Astro.props;
+const run = latest(suite);
+const { title, description, ...trends } = suite === "voice" ? voice() : video();
+---
+
+<Page run={run} tab="trends" title={`${title} · bench.moq.dev`} description={description}>
+	<div class="lede">
+		<h1>Run over run</h1>
+		<p>Each dot is the median of {run.seeds.length} seeds, and the band spans lowest to highest. A line stops wherever the rules changed.</p>
+	</div>
+	<Trends runs={runs(suite)} {...trends} />
+</Page>

@@ -1,8 +1,8 @@
 ---
-import AvNotes from "@/components/AvNotes.astro";
 import Bitrates from "@/components/Bitrates.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
+import Notes from "@/components/Notes.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Seeds from "@/components/Seeds.astro";
 import Switch from "@/components/Switch.astro";
@@ -14,7 +14,7 @@ import { format } from "@/lib/readout";
 import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
-	return Object.keys(latest().cells).map((path) => {
+	return Object.keys(latest()?.cells ?? {}).map((path) => {
 		const { adapter, suite, scenario, mode } = ref(path);
 		return { params: { adapter, suite, scenario, mode } };
 	});
@@ -72,7 +72,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				</div>
 				<div class="sides" aria-hidden="true"><span>Source</span><span>Received</span></div>
 				{run.seeds.map((seed) => (
-					<video class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
+					<video data-chart class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
 				))}
 				{run.kind !== "synthetic" && (
 					<p class="credit">
@@ -89,7 +89,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
 				<Seeds run={run} cell={cell} tables={TABLES} />
-				<AvNotes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
+				<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
 			</section>
 
 			<section aria-labelledby="ran">

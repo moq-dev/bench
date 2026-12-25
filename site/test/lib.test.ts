@@ -5,6 +5,7 @@ import { beside, between, format, pairs, readout, type Value } from "@/lib/reado
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
 import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
 import { copies, rows, TABLES, VIEWS } from "@/lib/views";
+import { keep } from "@/scripts/load";
 import { run, runs } from "./fixture";
 
 const percent = { unit: "%", better: "higher" } as Metric;
@@ -208,4 +209,12 @@ test("the timeline refuses rows it does not know", () => {
 		audio: null,
 	});
 	expect(parse("", 0)).toEqual([]);
+});
+
+test("a file that did not load is asked for again, and one that did is not", async () => {
+	const answers = [Promise.reject(new Error("HTTP 500")), Promise.resolve("rows")];
+	let asked = 0;
+	const file = keep(() => answers[asked++]);
+	await expect(file("1")).rejects.toThrow("HTTP 500");
+	expect([await file("1"), await file("1"), asked]).toEqual(["rows", "rows", 2]);
 });

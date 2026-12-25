@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ref } from "@/lib/data";
 import { beside, GAPS, readout } from "@/lib/readout";
 import { copies, ONCE } from "@/lib/views";
-import { data, dead, read, run, site, texts } from "./fixture";
+import { data, dead, read, run, runs, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
 const html = await read(dist);
@@ -145,6 +145,13 @@ test("objective completeness views are shaded, subjective views are neutral, and
 		expect(dataPage).toContain(note.about);
 	}
 	expect(texts(suite("workloads"), "span.unsupported").length).toBeGreaterThan(0);
+});
+
+test("a suite with more than one run links to its trends", () => {
+	expect(Math.min(runs.length, voices.length)).toBeGreaterThan(1);
+	expect(texts(page("/"), ".tabs a")).toContain("Trends");
+	expect(page("/")).toContain('href="/trends/"');
+	expect(page("/voice/")).toContain('href="/voice/trends/"');
 });
 
 test("synthetic pages say so and stay out of search", () => {
