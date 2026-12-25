@@ -41,7 +41,7 @@ RoomService which RIDs the track registered. The
 [runner](../../runner/simulcast.py) judges them, including layers left dormant
 by a narrow uplink. `receiver.presentation` holds the
 [delays](../chromium/README.md) that place both tracks at the user. In sender
-mode the byte count covers all three video layers and Opus. In receiver mode it
+mode the byte count covers all three video layers and Opus, without resends. In receiver mode it
 comes from the SFU's latest RTCP sender reports, which can lag the end of
 playback. Missing reports invalidate the sample.
 

@@ -23,7 +23,7 @@ function fixture(sending, mode = sending ? 'sender' : 'receiver') {
     const kind = id === 'mic' ? 'audio' : 'video'
     report.set(id, {
       id, mid: id === 'mic' ? '5' : '8', packetsReceived: 9, packetsDiscarded: 8, type: sending ? 'outbound-rtp' : 'inbound-rtp', kind, rid: RIDS.includes(id) ? id : undefined,
-      active: true, codecId: kind, transportId: 'transport', framesSent: 5, bytesSent: 100, bytesReceived: 30,
+      active: true, codecId: kind, transportId: 'transport', framesSent: 5, bytesSent: 100, retransmittedBytesSent: 10, bytesReceived: 30,
       encoderImplementation: 'enc', decoderImplementation: 'dec', remoteId: 'sr-' + id, frameHeight: 180,
       qualityLimitationReason: 'none', qualityLimitationDurations: { none: 1 }
     })
@@ -41,7 +41,8 @@ function fixture(sending, mode = sending ? 'sender' : 'receiver') {
 }
 
 test('only the role that offers media to the impaired leg counts its bytes', () => {
-  assert.deepEqual(fixture(true).read().encoded_bytes, { up: 400 })
+  // Every layer and the microphone, without resends.
+  assert.deepEqual(fixture(true).read().encoded_bytes, { up: 360 })
   assert.equal(fixture(false, 'sender').read().encoded_bytes, undefined)
   // The SFU's own counters, not what survived the link.
   assert.deepEqual(fixture(false).read().encoded_bytes, { down: 160 })
@@ -80,8 +81,9 @@ test('expose RIDs and codecs that the SFU did not accept', () => {
 
 test('report a dormant layer without a codec or encoder', () => {
   const { report, read } = fixture(true)
-  Object.assign(report.get('f'), { framesSent: 0, bytesSent: 0, codecId: undefined, encoderImplementation: undefined })
+  Object.assign(report.get('f'), { framesSent: 0, bytesSent: 0, retransmittedBytesSent: 0, codecId: undefined, encoderImplementation: undefined })
   const manifest = read()
+  assert.deepEqual(manifest.encoded_bytes, { up: 270 })
   assert.equal(manifest.encoder, 'enc')
   assert.equal(manifest.video_codec, 'h264')
   const [layer] = manifest.simulcast.layers
@@ -110,6 +112,7 @@ test('reject incomplete or inconsistent observations', () => {
     [true, r => r.delete('pair'), /ICE pair missing/],
     [false, r => r.get('mic').transportId = 'other', /invalid bundle.*audio.*other/],
     [false, r => r.get('remote').protocol = 'tcp', /mixed ICE protocols/],
+    [true, r => delete r.get('mic').retransmittedBytesSent, /missing RTP sender counters/],
     [false, r => r.delete('sr-mic'), /missing RTP sender counters/]
   ]) {
     const { report, read } = fixture(sending)

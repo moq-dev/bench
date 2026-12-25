@@ -43,7 +43,12 @@ globalThis.observe = function observe(mode, sending, connection, report, ended) 
   // Dormant layers may not name an encoder. The runner checks that the rest agree.
   manifest.encoder = layers.map(s => s.encoderImplementation).find(Boolean)
   manifest.audio_energy = { sent: rows('media-source').find(s => s.kind === 'audio')?.totalAudioEnergy }
-  if (mode === 'sender') manifest.encoded_bytes = { up: streams.reduce((sum, s) => sum + s.bytesSent, 0) }
+  if (mode === 'sender') {
+    // Offered media counts each payload once, however often it is retransmitted.
+    const up = streams.reduce((sum, s) => sum + s.bytesSent - s.retransmittedBytesSent, 0)
+    if (!(up > 0)) throw Error('missing RTP sender counters')
+    manifest.encoded_bytes = { up }
+  }
   const { sender, mid } = connection.getTransceivers().find(({ sender }) => sender.track?.kind === 'video')
   manifest.simulcast = {
     encodings: sender.getParameters().encodings.map(({ rid, active, scaleResolutionDownBy, maxBitrate, maxFramerate }) =>
