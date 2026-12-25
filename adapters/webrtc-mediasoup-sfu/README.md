@@ -1,7 +1,7 @@
 # mediasoup SFU
 
 Run from the repository root. Install the pinned packages first, because the
-runner's namespaces have no route for downloads. The install runs no scripts, so it
+runner only bundles `peer.js` from them, once before the first capture. The install runs no scripts, so it
 does not download mediasoup's prebuilt worker. The [flake](worker.nix) pins that release
 by hash and names it in `MEDIASOUP_WORKER_BIN`.
 

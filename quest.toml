@@ -24,6 +24,11 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v runner.test_batch"
 
+[tests.build]
+tier = "pr"
+exclude = ["quest/", "site/", "publish/", ".github/"]
+run = "python3 -m unittest -v runner.test_build"
+
 [tests.install-scripts]
 tier = "pr"
 run = "python3 -m unittest -v adapters.test_install_scripts"
@@ -81,6 +86,12 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/webrtc-mediasoup-sfu/stats.test.js"
+
+# It compiles, so it stays out of the fast phase.
+[tests.build-live]
+tier = "gate"
+exclude = ["quest/", "site/", "publish/", ".github/"]
+run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
 
 [tests.webrtc-chrome-p2p]
 tier = "pr"
