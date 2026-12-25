@@ -8,7 +8,7 @@ One Go executable serves both rows of the [Voice runner](../../runner/README.md#
 | `ws-pcm16` | `voice.pcm16.24000` | 20 ms of raw little-endian 24 kHz mono PCM16, 384 kbps |
 
 Run from the repository root. The namespaces have no network, so the first
-command also fetches modules and warms the build cache.
+command also fetches modules. The runner builds the adapter before its first call.
 
 ```sh
 quest gate nix develop --command go test -C adapters/voice-websocket-tcp ./...

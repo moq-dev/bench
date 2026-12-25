@@ -1,48 +1,30 @@
-# [XS] Finish verifying the 0.22.x voice-epoch-1 contenders end-to-end
+# [XS] Rehearse the full voice-epoch-1 matrix on the runner
 
 ## Goal
 
-Finish verifying every `voice-epoch-1` row through `runner/voice/` and
-`grader/voice/`: record the scenarios no row has run yet, measure the MoQ rows
-again on the current `moq` pin, and package one complete recorded matrix. This
-unlocks the `bench.moq.dev/voice` launch without waiting on `0.23` barge-in or
-`0.24` Wasm AEC.
+Record one complete `voice-epoch-1` matrix, all three seeds, on the machine that will
+record the published run, and package it. This unlocks the `bench.moq.dev/voice` launch
+without waiting on `0.23` barge-in or `0.24` Wasm AEC.
 
 ## Plan
 
-Two PRs recorded seed 1 cells through the runner's own capture, grade and gate code, and
-none failed. Their descriptions have the tables.
+[moq-dev/bench#138](https://github.com/moq-dev/bench/pull/138) recorded all 249 cells at
+seed 1 and Clean at seeds 2 and 3 on a shared host, and no cell failed. The packager
+accepted them only with its seed list cut to 1, or its matrix cut to Clean.
 
-- [moq-dev/bench#100](https://github.com/moq-dev/bench/pull/100) covers Clean, `aec`,
-  `nat-rebind`, `cold-connect-*`, `tts-blackout-*` and `cellular-bursty` on every row that
-  runs them, and `cellular-deep` on all but `moq-js-relay` and `webrtc-pion-p2p`. Its MoQ
-  rows predate the current pin.
-- [moq-dev/bench#106](https://github.com/moq-dev/bench/pull/106) covers `cellular-step`,
-  `blackout-*` and `pareto-*`, on the current pin
-  ([moq-dev/moq#13555](https://github.com/moq-dev/moq/pull/13555) included). It has them
-  whole for `moq-native-direct`, `moq-js-direct`, `webrtc-chrome-default` and
-  `webrtc-livekit-sfu`, all but `pareto-500-*` for `webrtc-pion-p2p`, and two for `ws-opus`.
-  Nobody has `pareto-1500-1500-end` under that name. Of its 144 cells, 72 are still in the
-  matrix since it was trimmed to 249.
+What remains is a rehearsal on the `nixos` runner, before the published run:
 
-What remains:
-
-- Record those three scenario families on `moq-native-relay`, `moq-js-relay`,
-  `webrtc-chrome-tuned` and `ws-pcm16`, and the rest of them on `webrtc-pion-p2p` and
-  `ws-opus`.
-- Record `cellular-deep` on `webrtc-pion-p2p`, and the four MoQ rows' other scenarios again
-  on the current pin.
-- Record seeds 2 and 3, and confirm the packager emits a valid
-  `runs/voice-epoch-1/<run-id>/`. It packaged a complete matrix of synthetic cells and
-  refused five broken ones, but it has not packaged a recorded one.
+- Record the full matrix with `python3 -m runner.voice`, unmodified: 747 captures, about
+  4 hours with grading on 8 cores. Nothing has recorded the impaired cells at seeds 2 and 3.
+- Confirm that the packager accepts it unmodified.
+- Publish none of it. Its scores must not lead to a change in a gate, profile, formula or
+  matrix.
 - File upstream issues on `moq-dev/moq` for any genuine MoQ gaps, never hiding
-  them by tweaking profiles or adapters. The latest is
-  [moq-dev/moq#13636](https://github.com/moq-dev/moq/issues/13636): the JS caller plays
-  each reply a round trip late.
+  them by tweaking profiles or adapters.
 
-A capture takes about 18 s, and 8 of them are then graded in 10 s on 8 cores, so one seed is
-80 minutes on a quiet host. On a shared one, contention can void more than half the
-captures ([moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94)).
+## Waiting
+
+- moq-dev/bench: the runner that measures is online. Check: [moq-dev/bench#129](https://github.com/moq-dev/bench/pull/129) is merged.
 
 ## Hosts
 

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p ../../.tmp
+exec 9> ../../.tmp/voice-moq-native.lock
+flock 9
+cargo build --quiet --locked --release
+# A build cache may drop its copy, and a call may still be running the old one.
+cp target/release/voice-moq-native ../../.tmp/voice-moq-native.new
+mv ../../.tmp/voice-moq-native.new ../../.tmp/voice-moq-native
