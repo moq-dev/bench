@@ -3,7 +3,7 @@ import { latest, runs } from "@/lib/data";
 import { history } from "@/lib/trend";
 
 export function getStaticPaths() {
-	return Object.keys(latest("voice").scenarios).map((scenario) => ({ params: { scenario } }));
+	return Object.keys(latest("voice")?.scenarios ?? {}).map((scenario) => ({ params: { scenario } }));
 }
 
 export const GET: APIRoute = ({ params }) =>

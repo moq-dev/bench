@@ -1,0 +1,19 @@
+---
+// Every page of results: one per kind of video test, and Voice at /voice/. The first is the home page too.
+import Empty from "@/components/Empty.astro";
+import Suite from "@/components/Suite.astro";
+import Voice from "@/components/voice/Home.astro";
+import { latest } from "@/lib/data";
+
+export function getStaticPaths() {
+	const video = Object.keys(latest()?.suites ?? {}).map((suite, i) => ({ params: { results: i ? suite : undefined }, props: { suite } }));
+	return [
+		...(video.length ? video : [{ params: { results: undefined }, props: {} }]),
+		...(latest("voice") ? [{ params: { results: "voice" }, props: {} }] : []),
+	];
+}
+
+const { suite } = Astro.props as { suite?: string };
+---
+
+{suite ? <Suite suite={suite} /> : latest("voice") ? <Voice /> : <Empty />}

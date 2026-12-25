@@ -115,9 +115,6 @@ const config = {
 	.trends figure {
 		margin: 0;
 		padding: 0.9rem 1rem 0.6rem;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: 6px;
 		min-width: 0;
 	}
 
@@ -130,24 +127,13 @@ const config = {
 	}
 
 	.trends svg {
-		display: block;
 		width: 100%;
 		height: auto;
-	}
-
-	.trends text {
-		fill: var(--soft);
-		font-size: 12px;
-		font-variant-numeric: tabular-nums;
 	}
 
 	.trends text.now {
 		fill: var(--ink);
 		font-weight: 600;
-	}
-
-	.trends .grid {
-		stroke: var(--rule);
 	}
 
 	.trends .edge {
@@ -173,19 +159,9 @@ const config = {
 		stroke-width: 2;
 	}
 
-	.trends .dot {
-		fill: var(--pen);
-		stroke: var(--surface);
-		stroke-width: 2;
-	}
-
 	.trends .lost {
 		stroke: var(--soft);
 		stroke-width: 1.5;
-	}
-
-	.trends .hit {
-		fill: transparent;
 	}
 
 	.trends .hit:hover {
