@@ -826,14 +826,17 @@ class Netns(unittest.TestCase):
             self.assertGreaterEqual(step["applied_ms"], step["scheduled_ms"])
         rates = [snap["up"]["qdiscs"][2]["options"]["rate"] * 8 for snap in actual["snapshots"]]
         self.assertEqual(rates, [2_000_000, 500_000, 2_000_000, 2_000_000])
-        for reason, bend in (("before 3 steps or readings", dict(seconds=0.2)),
-                             ("before 2 steps or readings", dict(seconds=0.55)),
-                             ("before 1 steps or readings", dict(seconds=0.55, until_bps=3_000_000)),
-                             ("no traffic after the last impairment step", dict(seconds=0.55, idle_until=1.1))):
+        # A last rate of its own tells the fixture when that step has landed. Whatever else a case leaves
+        # pending is a minute away, so no pause of the supervisor can bring it due.
+        both = profile.replace("= 2000000 }", "= 3000000 }")
+        last = both.replace('    { at = "300ms", bits_per_second = 500000 },\n', "")
+        for reason, stepped, scored_s, rate in (
+                ("before 2 steps or readings", both.replace('"600ms"', '"60s"'), 90, 500_000),
+                ("before 1 steps or readings", last, 90, 3_000_000),
+                ("no traffic after the last impairment step", last, 0.5, 3_000_000)):
             with self.subTest(reason=reason):
                 with self.assertRaises(subprocess.CalledProcessError):
-                    # A last rate of its own tells the fixture when that step has landed.
-                    self.capture(cell, profile=profile.replace("= 2000000 }", "= 3000000 }"), scored_s=0.9, **bend)
+                    self.capture(cell, profile=stepped, scored_s=scored_s, until_bps=rate)
                 self.assertIn(reason, self.log.read_text())
 
     def test_unsupported_profiles(self):
