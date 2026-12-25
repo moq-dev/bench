@@ -19,7 +19,8 @@ from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import pilot
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _active_steps, _activity, _alignment, _clock, _speech_coverage
-from runner.test_voice import Isolated, blame_host, compilers, good_report, graded_by
+from runner.test_build import built
+from runner.test_voice import Isolated, blame_host, good_report, graded_by
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell
 
@@ -76,11 +77,10 @@ class Live(Isolated):
                 run.run_voice(output, adapter=adapter)
             return output / thread.cell.path / "1"
 
-        with patch.object(run, "voice_matrix", lambda: [thread.cell]), ThreadPoolExecutor(len(profiles)) as pool:
+        with (built([run.executable(adapter)]), patch.object(run, "voice_matrix", lambda: [thread.cell]),
+              ThreadPoolExecutor(len(profiles)) as pool):
             folders = dict(zip(profiles, pool.map(run_cell, profiles)))
         self.calls += folders.values()
-        for folder in folders.values():
-            self.assertEqual(compilers(folder), set())
         return folders
 
     def manifest(self, folder):
