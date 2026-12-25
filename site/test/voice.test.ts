@@ -116,7 +116,7 @@ test("a stack without a budget has one result per dropout, and says so", () => {
 			.filter((chart) => chart.includes(`aria-label="${label}: `))
 			.map((chart) => chart.split('class="dot"').length - 1);
 		expect([id, dots.length]).toEqual([id, 2 * drops]);
-		const said = table.filter((text) => text.startsWith(`${label} `) && text.includes("no budget to set"));
+		const said = table.filter((text) => text.startsWith(`${label} no budget to set`));
 		expect([id, said.length]).toEqual([id, budgeted ? 0 : 2 * drops]);
 		if (!budgeted) expect([id, Math.max(...dots)]).toEqual([id, 1]);
 	}

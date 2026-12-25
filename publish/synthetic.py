@@ -78,6 +78,15 @@ def manifest(cell: Cell, marked: bool) -> dict:
         value["ladder"] = dict(
             catalog_renditions=[dict(name=f"{height}p", codec="avc1.42c01f", width=width, height=height) for width, height in SIZES],
             active_renditions=[dict(name=f"{height}p", frames_sent=300, bytes_sent=90000 << i) for i, (_, height) in enumerate(SIZES)])
+    min_req, max_req = cell.latency_budget
+    if min_req is not None or max_req is not None:
+        fixed_only = not row.can_decoupled and min_req != max_req
+        value["latency_budget"] = dict(
+            requested_min_ms=min_req,
+            requested_max_ms=max_req,
+            applied_min_ms=None if (not row.can_floor_min or fixed_only) else min_req,
+            applied_max_ms=None if (not row.can_cap_max or fixed_only) else max_req,
+        )
     return value | ({"synthetic": NOTE} if marked else {})
 
 

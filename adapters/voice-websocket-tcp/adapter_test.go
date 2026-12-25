@@ -192,15 +192,17 @@ func TestConversation(t *testing.T) {
 				}
 				for role, capture := range map[string]string{"agent": "audio.wav", "caller": "downlink.wav"} {
 					var m struct {
-						Codec     string         `json:"negotiated_codec"`
-						Latency   int            `json:"max_latency_ms"`
-						Encoded   map[string]int `json:"encoded_bytes"`
-						Peers     []string       `json:"peer_history"`
-						Interface string         `json:"media_interface"`
-						Received  int            `json:"received_payload_bytes"`
+						Codec      string         `json:"negotiated_codec"`
+						MinLatency *int           `json:"min_latency_ms"`
+						Latency    *int           `json:"max_latency_ms"`
+						Requested  int            `json:"requested_max_latency_ms"`
+						Encoded    map[string]int `json:"encoded_bytes"`
+						Peers      []string       `json:"peer_history"`
+						Interface  string         `json:"media_interface"`
+						Received   int            `json:"received_payload_bytes"`
 					}
 					load(t, filepath.Join(o.output, role+".json"), &m)
-					if m.Codec != codec || m.Latency != 750 || (role == "agent" && len(m.Peers) != 1) || (role == "caller" && m.Interface != "lo") {
+					if m.Codec != codec || m.MinLatency != nil || m.Latency != nil || m.Requested != 750 || (role == "agent" && len(m.Peers) != 1) || (role == "caller" && m.Interface != "lo") {
 						t.Errorf("%s: %+v", role, m)
 					}
 					got, err := readWAV(filepath.Join(o.output, capture))

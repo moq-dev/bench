@@ -7,7 +7,7 @@ import type { VoiceRun } from "@/voice/lib/run";
 
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
-export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [8] }, voice: { 1: [12] } };
+export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [9] }, voice: { 1: [13] } };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 
@@ -22,6 +22,8 @@ export interface Metric {
 	unit: string;
 	/** `none` is a cost to weigh, not a score. */
 	better: "lower" | "higher" | "zero" | "none";
+	/** True strictly for objective delivery completeness metrics that receive heat shading. */
+	objective?: boolean;
 	about: string;
 	/** Fixed ends for a score that has them. */
 	scale?: [number, number];
@@ -45,6 +47,9 @@ export interface Scenario {
 	label: string;
 	about: string;
 	duration_s: number;
+	preset?: string | null;
+	min_latency_ms?: number | null;
+	max_latency_ms?: number | null;
 	links: Record<Mode, { up: Link; down: Link }>;
 }
 
@@ -53,7 +58,24 @@ export interface Adapter {
 	stack: string;
 	transport: string;
 	topology: string;
+	capabilities?: { min_latency: boolean; max_latency: boolean; decoupled_latency?: boolean };
 	versions: Record<string, string> | null;
+}
+
+export interface LatencyBudget {
+	requested_min_ms: number | null;
+	requested_max_ms: number | null;
+	applied_min_ms: number | null;
+	applied_max_ms: number | null;
+}
+
+export interface Note {
+	about: string;
+	suites?: string[];
+	groups?: string[];
+	metrics?: string[];
+	adapters?: string[];
+	url?: string;
 }
 
 export interface Seed {
@@ -68,6 +90,7 @@ export interface Seed {
 	layers:
 		| { name: string; width: number | null; height: number | null; frames_sent: number; bytes_sent: number }[]
 		| null;
+	latency_budget?: LatencyBudget | null;
 }
 
 export type Measured<S> = { status: "ok"; seeds: Record<string, S>; summary: Record<string, Spread | null> };
@@ -96,6 +119,7 @@ export interface Run extends AnyRun<Seed> {
 	warmup_s: number;
 	suites: Record<string, { label: string; about: string; scenarios: string[] }>;
 	scenarios: Record<string, Scenario>;
+	notes?: Note[];
 }
 
 interface Runs {

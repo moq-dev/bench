@@ -14,6 +14,7 @@ VOICE_EPOCH = POLICY["epoch"]
 AEC = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "baseline" / "aec.toml").read_text())
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
+VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 TTS_SPEED = POLICY["tts_speed"]
 # Transport, codec, topology, and who adds the caller's speaker delay: the runner, or the browser that
@@ -33,9 +34,12 @@ VOICE_ADAPTERS = {
 # Browser rows play into the simulated room. MoQ JS cancels nothing yet, so it is the
 # uncancelled baseline. The other rows have neither a room nor a canceller.
 AEC_ROWS = frozenset(name for name, (*_, presentation) in VOICE_ADAPTERS.items() if presentation == "browser")
-# Shipping Chromium picks its own delay and TCP can't skip anything, so a latency budget changes
-# nothing here. These rows run each dropout once instead of once per budget.
-UNBUDGETED = frozenset({"ws-opus", "ws-pcm16", "webrtc-chrome-default", "webrtc-livekit-sfu"})
+# Stacks without a true skip ceiling on uplink dropouts (Chromium's jitterBufferTarget is a floor,
+# TCP delivers every byte in order, and Pion has no NACK/FEC/RED so a blackout leaves no burst to cap)
+# run each dropout once instead of repeating across max_latency_ms sweeps.
+UNBUDGETED = frozenset({
+    "ws-opus", "ws-pcm16", "webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p",
+})
 
 
 @dataclass(frozen=True)
@@ -89,8 +93,16 @@ def scenario_policy(name: str) -> dict:
         raise ValueError(f"unknown Voice scenario {name}") from error
 
 
+def min_latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_MIN_LATENCY_MS) -> int:
+    """Select the scenario's playout floor in ms, identical for every adapter."""
+    value = scenario.get("min_latency_ms", fallback)
+    if type(value) is not int or value < 0:
+        raise ValueError("Voice min_latency_ms must be a non-negative integer")
+    return value
+
+
 def latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_LATENCY_MS) -> int:
-    """Select the scenario's epoch budget, identical for every adapter."""
+    """Select the scenario's epoch ceiling, identical for every adapter."""
     value = scenario.get("max_latency_ms", fallback)
     if type(value) is not int or value <= 0:
         raise ValueError("Voice max_latency_ms must be a positive integer")

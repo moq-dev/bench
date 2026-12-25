@@ -54,10 +54,14 @@ const panels = drops.flatMap(({ title, names }) =>
 		const paths = stacks.map((adapter) => {
 			// A stack without a budget has one result per dropout, so it gets one dot.
 			const cells = names.filter((name) => run.cells[cell(adapter.id, name)]).map((name) => ({ name, budget: run.scenarios[name].budget_ms, found: run.cells[cell(adapter.id, name)] }));
+			const unplotted: number[] = [];
 			const points = cells.flatMap(({ name, budget, found }) => {
 				if (found?.status !== "ok") return [];
 				const [late, score, heard] = [readout(run, found, LATE), readout(run, found, key), readout(run, found, HEARD)];
-				if (!late.spread || !score.spread) return [];
+				if (!late.spread || !score.spread) {
+					unplotted.push(budget);
+					return [];
+				}
 				return [{ name, budget, late, score, heard, x: x(late.spread.median), y: y(score.spread.median) }];
 			});
 			// Budgets that end up in the same place share a dot and a label.
@@ -67,7 +71,12 @@ const panels = drops.flatMap(({ title, names }) =>
 				if (near) near.points.push(point);
 				else dots.push({ x: point.x, y: point.y, points: [point] });
 			}
-			return { adapter, budgeted: run.adapters[adapter.id].budgeted, cells, points, dots, heard: sum(points.flatMap(({ heard }) => (heard.spread ? [heard.spread.median] : [])), cells[0]?.found) };
+			const baseHeard = sum(points.flatMap(({ heard }) => (heard.spread ? [heard.spread.median] : [])), cells[0]?.found);
+			const summary =
+				points.length > 0 && unplotted.length > 0
+					? `${baseHeard} (unplotted: ${unplotted.map(time).join(", ")})`
+					: baseHeard;
+			return { adapter, budgeted: run.adapters[adapter.id].budgeted, cells, points, dots, heard: summary };
 		});
 		return { title, key, metric, worst, x, y, names, paths };
 	}),

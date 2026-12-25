@@ -11,9 +11,10 @@ async function request(path, options) {
 const read = async (name) => (await request('control/' + name)).json();
 const publish = (name, value) => request('control/' + name, { method: 'POST', body: JSON.stringify(value) });
 
-const { role, mode } = await (await request('config')).json();
+const { role, mode, min_latency_ms: minLatencyMs, max_latency_ms: maxLatencyMs } = await (await request('config')).json();
 const offering = role === 'impaired';
 const sending = offering === (mode === 'sender');
+const TAIL_MS = 6000;
 const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
 
 const connected = new Promise((resolve, reject) => {
@@ -40,9 +41,11 @@ async function negotiate(stream) {
 	for (const transceiver of pc.getTransceivers()) {
 		const { kind } = transceiver.receiver.track;
 		const { codecs: known } = (sending ? RTCRtpSender : RTCRtpReceiver).getCapabilities(kind);
-		transceiver.setCodecPreferences(
-			known.filter(({ mimeType }) => mimeType === codecs[kind] || mimeType === 'video/rtx'),
-		);
+		const keep =
+			kind === 'video'
+				? new Set([codecs.video, 'video/rtx', 'video/red', 'video/ulpfec', 'video/flexfec-03'])
+				: new Set([codecs.audio, 'audio/red']);
+		transceiver.setCodecPreferences(known.filter(({ mimeType }) => keep.has(mimeType)));
 	}
 	await describe(await (offering ? pc.createOffer() : pc.createAnswer()));
 	if (offering) await pc.setRemoteDescription(await read('answer'));
@@ -62,14 +65,23 @@ async function send(input, offset) {
 
 async function receive(offset) {
 	const output = await capture();
-	for (const { track } of pc.getReceivers()) output.attach(track);
+	const appliedFloors = [];
+	for (const receiver of pc.getReceivers()) {
+		if (minLatencyMs != null) {
+			receiver.jitterBufferTarget = minLatencyMs;
+			appliedFloors.push(receiver.jitterBufferTarget);
+		}
+		output.attach(receiver.track);
+	}
 	await connected;
 	await publish('receiving', {});
 	await read('sent');
-	// Include delayed playout beyond the longest epoch-1 queue.
-	await new Promise((resolve) => setTimeout(resolve, 3000));
+	// Include delayed playout beyond the longest epoch-1 queue (up to 5.2 s on cellular-deep).
+	await new Promise((resolve) => setTimeout(resolve, TAIL_MS + (minLatencyMs ?? 0)));
 	const { origin_ms } = await read('origin');
-	return output.stop(origin_ms, offset);
+	const captured = await output.stop(origin_ms, offset);
+	const appliedMin = appliedFloors.length ? Math.round(Math.max(...pc.getReceivers().map((r) => r.jitterBufferTarget ?? 0))) : null;
+	return { ...captured, appliedMin };
 }
 
 async function run() {
@@ -98,6 +110,15 @@ async function run() {
 			: { decoder: backend, received_bytes: bytes },
 		{ [sending ? 'sender' : 'receiver']: { ...raw, trace: await Promise.all(trace), presentation: captured?.presentation } },
 	);
+	if (!sending && (minLatencyMs != null || maxLatencyMs != null)) {
+		// Browser WebRTC exposes jitterBufferTarget (floor only) and cannot cap max latency.
+		observed.latency_budget = {
+			requested_min_ms: minLatencyMs ?? null,
+			requested_max_ms: maxLatencyMs ?? null,
+			applied_min_ms: captured?.appliedMin ?? null,
+			applied_max_ms: null,
+		};
+	}
 	await request('done', { method: 'POST', body: JSON.stringify({ manifest: observed, timestamps: captured?.timestamps }) });
 }
 

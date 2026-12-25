@@ -132,7 +132,7 @@ type options struct {
 	bind, endpoint                string
 	manifest, events              string
 	uplink, downlink              string
-	latency                       int
+	minLatency, latency           int
 	speed                         float64
 }
 
@@ -155,7 +155,8 @@ func (o options) report(protocol string, latency int, f format, manifest, metada
 		"adapter": o.adapter, "transport": "websocket", "topology": "direct", "subprotocol": protocol,
 		"codec": f.Name, "negotiated_codec": f.Name, "sample_rate_hz": f.Rate, "channels": 1,
 		"bitrate_bps": f.Bitrate, "encoder_backend": f.Encoder, "decoder_backend": f.Decoder,
-		"max_latency_ms": latency, "versions": versions,
+		// TCP delivers every byte in order: neither a skip ceiling nor a playout floor is enforced.
+		"min_latency_ms": nil, "max_latency_ms": nil, "requested_max_latency_ms": latency, "versions": versions,
 	}
 	for k, v := range manifest {
 		shared[k] = v

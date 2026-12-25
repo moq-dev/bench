@@ -16,31 +16,33 @@ from browser import browse, leave_together, parse, received, sent
 from evidence import active, egress, offered
 
 PAGE, RELAY = (Path(os.environ[name]) for name in ("BENCH_MOQ_JS_RELAY", "BENCH_MOQ_NATIVE"))
-# The relay never logs this port. Nothing else shares the namespace, so it can be fixed.
-METRICS = "127.0.0.1:9101"
 
 
 def start_relay(ip):
-    """Serve QUIC to both ends, and return it with its port and certificate hash."""
+    """Serve QUIC to both ends, and return it with its port, metrics addr, and certificate hash."""
     # One listener covers the veth for the impaired role and loopback for this one.
     relay = subprocess.Popen([RELAY / "bin/moq-relay", "--listen", "0.0.0.0:0", "--auth-public", "",
                               "--listen-tls-generate", ip, "--web-http-listen", "127.0.0.1:0",
-                              "--internal-listen", METRICS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              "--internal-listen", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              # Plain logs keep the bind scrape independent of the caller's terminal.
                              text=True, env=dict(os.environ, NO_COLOR="1"))
     ports = {}
+    metrics = None
     for line in relay.stdout:
         print(line, file=sys.stderr, end="")
-        if match := re.search(r'listening addr=[\d.]+:(\d+) kind="(http|quic)"', line):
-            ports[match[2]] = int(match[1])
-        if len(ports) == 2:
+        if match := re.search(r'listening addr=(\S+):(\d+) kind="(http|quic|internal)"', line):
+            if match[3] == "internal":
+                metrics = f"{match[1]}:{match[2]}"
+            else:
+                ports[match[3]] = int(match[2])
+        if len(ports) == 2 and metrics:
             break
     else:
         raise RuntimeError("relay failed to bind")
     threading.Thread(target=lambda: sys.stderr.writelines(relay.stdout), daemon=True).start()
     with urlopen(f"http://127.0.0.1:{ports['http']}/certificate.sha256") as response:
         pin = response.read().decode().strip()
-    return relay, {"port": ports["quic"], "pin": pin}
+    return relay, {"port": ports["quic"], "pin": pin}, metrics
 
 
 def main():
@@ -52,14 +54,14 @@ def main():
         work = Path(directory)
         try:
             if args.role == "peer":
-                relay, address = start_relay(args.local_ip)
+                relay, address, metrics = start_relay(args.local_ip)
                 server.with_suffix(".tmp").write_text(json.dumps(address))
                 server.with_suffix(".tmp").replace(server)
                 observed, decoded = browse(args, "127.0.0.1", address, work, ladder=True)
                 versions["moq-relay"] = (RELAY / "revision").read_text()
                 if args.mode == "receiver":
                     # Count relay egress before downstream loss, never decoder input or QUIC retransmits.
-                    with urlopen(f"http://{METRICS}/metrics") as response:
+                    with urlopen(f"http://{metrics}/metrics") as response:
                         offered_bytes = {"encoded_bytes": {"down": egress(response.read().decode())}}
             else:
                 while not server.exists():

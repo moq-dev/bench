@@ -150,6 +150,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "sample_rate_hz": negotiated.sample_rate,
         "channels": negotiated.channels,
         "bitrate_bps": negotiated.bitrate_bps,
+        "min_latency_ms": Value::Null,
         "max_latency_ms": max_latency_ms,
         "encoder_backend": media::encoder_backend()?,
         "decoder_backend": heard.name(),

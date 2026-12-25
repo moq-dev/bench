@@ -3,7 +3,8 @@
 
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
-import { facts, media } from "@/lib/views";
+import { avNotes, budgetFacts, facts, media } from "@/lib/views";
+import AvNotes from "./AvNotes.astro";
 import Capacity from "./Capacity.astro";
 import Matrix from "./Matrix.astro";
 
@@ -22,9 +23,10 @@ const top = Math.max(...scenarios.map((name) => media(run.scenarios[`${suite}/${
 <Page run={run} tab={suite} title={`${label} · bench.moq.dev`} description={`${words[count] ?? count} live video stacks on the same impaired links. ${about}`}>
 	<div class="lede">
 		<h1>{words[count] ?? count} ways to send live video, on the same bad networks</h1>
-		<p>{about} The more orange a cell, the worse it did.</p>
+		<p>{about} Orange shading marks missing frames or sound only. Latency, freezes, quality and lip sync are shown as neutral stats without picking a winner.</p>
 	</div>
 	<Matrix run={run} suite={suite} />
+	<AvNotes run={run} notes={avNotes(run, suite)} />
 	<section aria-labelledby="scenarios">
 		<h2 id="scenarios">The networks</h2>
 		<ul class="links">
@@ -36,7 +38,7 @@ const top = Math.max(...scenarios.map((name) => media(run.scenarios[`${suite}/${
 						<div>
 							<h3><a href={`/${suite}/${name}/`}>{scenario.label}</a></h3>
 							<p>{scenario.about}</p>
-							<ul class="facts">{facts(media(scenario)).map((fact) => <li>{fact}</li>)}</ul>
+							<ul class="facts">{[...facts(media(scenario)), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}</ul>
 						</div>
 					</li>
 				);

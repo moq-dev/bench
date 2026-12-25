@@ -1,7 +1,12 @@
-// The heat scale: how far a value falls short of perfect. More orange is always worse,
-// whatever the metric and whoever measured it.
+// The heat scale: used strictly for objective delivery completeness (missing frames or sound).
+// Subjective trade-offs (latency, freezes, VMAF, ViSQOL, lip sync, startup) render neutrally.
 
 import type { Cell, Metric, Run, Spread } from "./data";
+
+/** Heat shading is restricted to objective delivery completeness metrics only. */
+export function heated(metric: Pick<Metric, "objective">): boolean {
+	return metric.objective === true;
+}
 
 /** Background steps from perfect to worst. */
 export const LIGHT = ["#f6f8f4", "#fbe9dc", "#f7d2b9", "#f0b48f", "#e49266", "#cf7244", "#a04a22", "#742f10"];
