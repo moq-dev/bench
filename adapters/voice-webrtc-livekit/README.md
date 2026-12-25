@@ -19,8 +19,7 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   found in both descriptions.
 - **Max latency:** stock Chromium has no cap on its jitter buffer, so nothing enforces the
   scenario's budget and Chromium picks its own delay. The manifest reports `max_latency_ms` as
-  `null`, beside the mean wait in the buffer over every 100 ms (`buffer_wait_ms`). The
-  budget sweep would only repeat itself here, so the matrix leaves this row out of it.
+  `null`, beside the mean wait in the buffer over every 100 ms (`buffer_wait_ms`).
 - **Speaker:** the caller's track is tapped before the output device plays it, so the reply's
   timestamps add `AudioContext.outputLatency`, reported as `presentation.audio_output_ms`. In
   `aec` the tap is the room's own device and `presentation` is `{"device": "room"}`. The agent

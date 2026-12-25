@@ -89,20 +89,10 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 9` and
-`epoch: 1`. All percentiles use linear interpolation. Missing measurements
+scoring and rendering. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
 metrics. Change the schema version before changing these formulas, and the
-epoch too after the first public publication. Version 4 moved the native rows to
-the user's screen and speaker, so their latency and lip sync do not compare with
-version 3. Version 5 fixed the [picture size](#picture-size), so VMAF does not compare with version 4 for a
-capture that never reached 720p. Versions 6 and 7 changed no formula here. Since 6, bundles also count the bytes sent
-during the scored seconds. 7 dropped tests from the A/V matrix.
-Version 8 stopped counting a 10 ms step as lost for a wait under 2 ms inside it, which raises
-`audio_coverage_pct` on rows whose players log when they hand over each packet. That step
-now also counts toward audio latency, ViSQOL and A/V sync.
-Version 9 changed no scoring formula: it added workload scenarios with decoupled `min_latency_ms` / `max_latency_ms`
-bounds, harmonized adapter codec/flag/rebind fairness, and removed subjective lip-sync and cadence Clean gates.
+epoch too after the first public publication.
 
 `--warmup <seconds>` leaves that much leading reference media unscored. It
 defaults to zero and the runner always passes the epoch's `warmup_s`. Video,
@@ -166,8 +156,7 @@ audio and A/V sync cover only the frame IDs and source samples after it.
 
 ## Voice scoring
 
-Late packets count as in A/V. The Voice graders differ from the other rules above since
-`schema_version = 6`:
+Late packets count as in A/V. The Voice graders differ from the other rules above:
 
 - **Tracking** ([align.py](voice/align.py)) correlates 10 ms steps between 300 Hz and 5 kHz,
   where Opus `voip` keeps the waveform. Each step needs its own playout and a normalized
@@ -187,33 +176,12 @@ Late packets count as in A/V. The Voice graders differ from the other rules abov
 ## Voice corpus
 
 `grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
-objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
-version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
-a fixture stamped from another manifest.
-Version 14 changed no score. It dropped the waveform video `comparison.mp4`, which nothing showed, since
-`conversation.wav` and `reply.wav` hold the same sound.
-Version 13 changed no scoring formula: it decoupled `min_latency_ms` (playout floor) from `max_latency_ms`
-(skip ceiling), stopped penalizing `webrtc-chrome-tuned` with a 750 ms floor on Clean/cold-connect, moved
-`webrtc-chrome-tuned`, `webrtc-pion-p2p` and WebSocket rows to honest `UNBUDGETED` / `null` skip-cap reporting,
-and moved `moq-js-*` agent Opus decoding to live packet arrival.
-Version 12 stopped counting a step as lost for a wait under 2 ms inside it, which raises
-`speech_coverage_pct` and `audio_coverage_pct` on rows that log when each packet arrived. The browser WebRTC
-rows log a device clock, whose recorder already [rounds away](../adapters/chromium/audio.mjs) up to 5 ms.
-Version 11 changed no score. The matrix dropped cells that repeat another one, so its
-`pareto-*` scenarios no longer include the default budget, `pareto-1500-1500-end` replaces
-`blackout-1500-end-tuned`, and the other `-tuned` scenarios are gone.
-Version 10 changed no score. `conversation.wav` places what the agent received on the
-caller's clock, so waits stay in and late speech sounds late for every stack. `reply.wav` and
-`reply-timeline.jsonl` show the agent's reply the same way, counted from its first hand-off. The report
-hides the reply's delay in `aec`, so that timeline has a null `latency_ms` there.
-Version 9 times every reply at the user's speaker and every turn at the agent's hand-off, as the
-[runner](../runner/README.md#voice-timing) describes. `ttfa_ms`, `latency_ms` and `end_of_turn_ms`
-from earlier versions are not comparable. In `aec`, `ttfa_ms` and the downlink `latency_ms` are null.
-WebSocket and MoQ JS agents no longer hide arrival jitter behind a 20 ms start buffer, which can
-lower their uplink `speech_coverage_pct`: by up to 1.2 points for WebSocket on Clean and 0.5 for
-MoQ JS. MoQ Native never had one.
-Version 8 changed no formula. It marks the shared synthesis schedule and the earlier `tts-blackout-*`
-loss described in the [runner](../runner/README.md#voice-ai-epoch-1-harness).
+objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`.
+`report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects a fixture stamped from another manifest.
+
+`conversation.wav` places what the agent received on the caller's clock, so late speech sounds
+late for every stack. `reply.wav` and `reply-timeline.jsonl` do the same for the reply, counted
+from the agent's first hand-off. The [runner](../runner/README.md#voice-timing) describes both planes.
 
 - `word_timestamps_ms` holds one onset per normalized word, from the pinned recognizer's
   token times on the original recordings.
@@ -225,22 +193,18 @@ loss described in the [runner](../runner/README.md#voice-ai-epoch-1-harness).
 ## Voice calibration
 
 `grader/voice-calibrate` checks the Voice graders without any contender adapter.
-Both modes print Markdown tables, write a JSON report under `.tmp/voice-calibrate/`
-(override with `--output`) and exit nonzero on failure.
+It prints Markdown tables, writes `.tmp/voice-calibrate/verify.json` (override with
+`--output`) and exits nonzero on failure.
 
 ```sh
 nix develop --command grader/voice-calibrate --verify
-nix develop --command grader/voice-calibrate --compare-checkpoints
 ```
 
-- `--verify` grades the whole pinned corpus with the active recognizer: Clean twice,
-  Opus `audio` at 32, 48 and 64 kbps, Opus `voip` at 24, 32, 48 and 64 kbps, 24 kHz PCM16,
-  pilot cancellation, and impairments that must lower the scores. It also requires
-  jitter-buffer time stretch to keep its coverage and reply quality, and Opus concealment, repeats, noise,
-  silence and splices to fail Clean. `just voice-verify` runs it through `quest test`, and
-  the nightly tier runs it when the Voice graders or corpus pins change.
-- `--compare-checkpoints` runs each pinned recognizer in processes that receive only
-  numbered audio clips, then scores the transcripts. It downloads about 2 GB once.
+It grades the whole pinned corpus with the live recognizer: Clean twice, Opus and
+24 kHz PCM16 round trips, pilot cancellation, and impairments that must lower the scores. Jitter-buffer time
+stretch must keep its coverage and reply quality, while Opus concealment, repeats, noise, silence
+and splices must fail Clean. `just voice-verify` runs it through `quest test`, and the nightly tier
+runs it when the Voice graders or corpus pins change.
 
 The PR suite (`nix develop --command just check`) generates its own media
 offline and exercises the production scorers. Nix also checks ViSQOL against

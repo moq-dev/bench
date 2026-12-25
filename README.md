@@ -29,7 +29,7 @@ Relay and SFU rows run every limited scenario twice, with the sender and then th
 
 ## Development
 
-[Stamp inputs and grade a capture](grader/README.md) with the shared timestamp contract and schema v1 formulas.
+[Stamp inputs and grade a capture](grader/README.md) with the shared timestamp contract and formulas.
 
 [Run the A/V matrix](runner/README.md) or check a single adapter against the epoch-1 profiles.
 

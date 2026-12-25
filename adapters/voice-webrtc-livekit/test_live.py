@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from adapters.voice_live import Live
+from adapters.voice_live import ROOM, Live
 from grader.audio import read_wav
 from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.score import _clock
@@ -49,7 +49,7 @@ class LiveKit(Live):
         heard, origin_ms = _clock(folder / "timestamps.json", len(read_wav(folder / "audio.wav")))
         onset = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[0] * 480
         self.assertAlmostEqual(origin_ms - reply_ms - played[onset], AEC["far_lead_ms"], delta=1)
-        room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / "rir.wav")) / 48
+        room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / ROOM)) / 48
         self.assertLess(heard[0], 10)
         self.assertGreater(origin_ms + heard[-1], reply_ms + played[-1] + room_ms)
 

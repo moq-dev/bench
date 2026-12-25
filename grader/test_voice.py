@@ -5,13 +5,13 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 
 from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
-from .voice import align, calibrate, model
+from .voice import align, calibrate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
@@ -922,95 +922,16 @@ class VoiceCorpus(CorpusFixture):
 
 
 class VoiceCalibration(CorpusFixture):
-    """Check the calibration runner on synthetic media with a fake recognizer."""
+    """Check the calibration runner on synthetic media."""
 
     SECRET = "zebra quartz"
 
     def setUp(self):
         super().setUp()
-        by_digest = {digest: self.files[name] for name, _, digest in VOICE_ASSETS}
         for asset in self.manifest["assets"]:
             if asset["role"] in ("caller_prompt", "downlink_reply"):
                 asset.update(transcript=self.SECRET, entities=self.SECRET.split())
                 write_wav(self.files[asset["id"]], np.random.default_rng(5).normal(0, 2500, 160 * 48))
-        self.enter(patch.object(calibrate, "fetch", lambda _, asset: by_digest[asset[1]]))
-        self.enter(patch.object(calibrate, "stamp_voice_from_cache", lambda _, output: stamp_voice(self.manifest, self.files, output)))
-
-    def enter(self, patcher):
-        self.addCleanup(patcher.stop)
-        return patcher.start()
-
-    def compare(self, hear, codec=lambda samples, _: samples):
-        """Run the comparison in-process; hear(run) is what the run-th recognizer transcribes."""
-        self.sherpa, self.commands, runs = MagicMock(), [], []
-
-        def build(**_):
-            runs.append(None)
-            recognizer = MagicMock()
-            recognizer.create_stream.return_value.result.text = hear(len(runs))
-            return recognizer
-
-        self.sherpa.OfflineRecognizer.from_transducer.side_effect = build
-
-        def spawn(command):
-            self.commands.append(command)
-            directory, precision, clips, output = command
-            self.visible = {path.name: np.load(path) for path in clips.iterdir()}
-            calibrate.recognize(directory, precision, clips, output)
-
-        work = self.root / "work"
-        work.mkdir()
-        self.enter(patch.dict("sys.modules", sherpa_onnx=self.sherpa))
-        self.enter(patch.object(calibrate, "unpack", lambda item, _: Path("/models") / item.name))
-        self.enter(patch.object(calibrate, "_spawn", spawn))
-        self.enter(patch.object(calibrate, "RECOGNIZER_JOBS", 1))
-        self.enter(patch.object(calibrate, "opus", codec))
-        return calibrate.compare_checkpoints(self.root, work)
-
-    def test_recognizer_never_sees_references(self):
-        report = self.compare(lambda _: "something else")
-        self.assertEqual(report["failures"], [])
-        clips = 4 * 5 + len(calibrate.CORRUPTIONS)
-        self.assertEqual(sorted(self.visible), [f"{i:03}.npy" for i in range(clips)])
-        self.assertTrue(all(clip.dtype == np.float32 for clip in self.visible.values()))
-        # Clean clips are the stamped callers with the pilot cancelled exactly.
-        for i in range(4):
-            np.testing.assert_array_equal(self.visible[f"{i + 4:03}.npy"], self.visible[f"{i:03}.npy"])
-        seen = repr((self.commands, self.sherpa.mock_calls)).casefold()
-        for leak in ("hotword", "caller", *self.SECRET.split()):
-            self.assertNotIn(leak, seen)
-
-        # The calibrated recognizer is configured exactly like production scoring.
-        settings = self.sherpa.OfflineRecognizer.from_transducer.call_args_list[0].kwargs
-        self.sherpa.reset_mock()
-        with patch.object(model, "model_dir", return_value=Path("/models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")):
-            model.transcribe(np.zeros(10))
-        self.assertEqual(settings, self.sherpa.OfflineRecognizer.from_transducer.call_args.kwargs)
-
-    def test_comparison_report_schema(self):
-        report = self.compare(lambda _: "Zebra quartz, said servant.", codec=calibrate.opus)
-        self.assertEqual(set(report), {"audio_s", "concurrent_recognizers", "checkpoints", "failures"})
-        self.assertEqual(set(report["checkpoints"]), {"v2-int8", "v3-int8", "v2-fp16"})
-        for item in report["checkpoints"].values():
-            self.assertTrue(item["deterministic"])
-            self.assertEqual({(row["condition"], row["caller"]) for row in item["results"]},
-                             {(condition, caller) for condition in ("raw", "clean", "opus-32", "opus-48", "opus-64") for caller in calibrate.CALLERS})
-            self.assertEqual({row["wer"] for row in item["results"]}, {1.0})
-            self.assertGreater(item["peak_rss_mib"], 0)
-        self.assertIn("| v3-int8 | opus-48 | 100.00% / 100.00% |", calibrate.comparison_table(report))
-
-    def test_comparison_reports_unstable_and_gullible_recognizers(self):
-        report = self.compare(lambda run: f"gilchrist nineteen thirty {run}")
-        self.assertEqual(len(report["failures"]), 3 * (1 + len(calibrate.CORRUPTIONS)))
-        self.assertIn("v2-int8: repeat run changed a transcript", report["failures"])
-        self.assertIn("v2-fp16: accepted name: Gilchrist -> servant", report["failures"])
-
-    def test_corruption_replaces_only_its_span(self):
-        samples = np.arange(480, dtype=np.int16)
-        swap = calibrate.corrupt(samples, calibrate.Corruption("", (2, 4), (6, 9), ""))
-        np.testing.assert_array_equal(swap, np.r_[samples[:96], samples[288:432], samples[192:]])
-        blank = calibrate.corrupt(samples, calibrate.Corruption("", (2, 4), None, ""))
-        np.testing.assert_array_equal(blank, np.r_[samples[:96], np.zeros(96), samples[192:]])
 
     def test_neutral_codec_commands(self):
         encode, decode = calibrate.opus_commands("in.wav", "x.opus", "out.wav", 48)
