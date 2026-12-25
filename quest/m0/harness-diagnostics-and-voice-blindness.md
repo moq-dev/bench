@@ -32,6 +32,14 @@ Implementation steps:
    - Hard-gate every diagnostic flag so `index.json` is never written when any
      filter, `--resume`, or `--keep-failed` is active, preserving `AGENTS.md`
      Rule 5's single-run all-or-nothing publication guarantee.
+   - Keep `staged()` atomic (`TemporaryDirectory` + rename on success, refusing
+     existing output) for full publishable runs. For diagnostic runs, write
+     each verified seed directory directly into the destination (creating it if
+     absent, allowing an existing diagnostic destination without `index.json`
+     when `--resume` is passed, and refusing `--resume` if `index.json` exists
+     so published bundles are never mutated) so verified seeds survive a later
+     seed failure; `--resume` skips only seeds whose on-disk evidence passes
+     `fingerprint()` + verification.
    - When `--keep-failed <dir>` is set and capture, verification, or grading
      fails, copy or preserve the raw `work/` directory (`host.jsonl`,
      `adapter.json`, `impairment.json`, `timestamps.json`, adapter stderr logs)
@@ -51,6 +59,16 @@ Implementation steps:
      dataclass mirroring A/V's `Row`. Update `publish/synthetic_voice.py` and
      tests to consume public `VoiceRow` attributes instead of private sets.
 4. **Voice black-box blindness**:
+   - First update `adapters/voice-webrtc-chrome/session.mjs` and
+     `adapters/voice-webrtc-chrome/peer.js` to drop the `rebind` scenario-kind
+     gate so Chrome handles NAT rebinds blindly without scenario knowledge
+     (matching the other Voice rows): always arm the agent's `follow()`
+     listener for `restart-offer` (stopping cleanly on `finish`), remove the
+     `pc.connectionState === 'failed' && !rebind` fatal error gate, and trigger
+     the caller's ICE-restart `recover()` reactively (on
+     `connectionState === 'failed'` or observed interface-address change)
+     without blocking clean calls or spuriously restarting ICE on transient
+     blackout `disconnected` states.
    - Move Voice `work/profile.toml` into a runner-private `work/evidence/profile.toml`
      (matching A/V) and replace `--scenario <name>` in `runner/voice/network.py`
      with `--call-mode normal|cold-connect|aec` plus `--aec-params <json>` only
@@ -65,8 +83,11 @@ Implementation steps:
    - Update `runner/README.md` with the diagnostic flags and Voice `--call-mode`
      contract.
    - Add unit and netns tests verifying `--seed`, `--mode`, `--keep-failed`,
-     `--resume` (confirming `index.json` is never emitted), `VoiceRow`, and
-     black-box Voice captures.
+     `--resume` after a mid-run seed failure (confirming verified seeds are
+     reused, `index.json` is never emitted, and `--resume` refuses a directory
+     containing `index.json`), `VoiceRow`, and black-box Voice captures
+     (including `webrtc-chrome-tuned` `nat-rebind` and blackout scenarios under
+     `--call-mode normal`).
    - Run `just check` and `just ci`.
 
 ## Hosts

@@ -4,10 +4,11 @@
 
 Deduplicate the A/V and Voice netns phase supervisors into one shared
 `PhaseSupervisor`, consolidate `moq-relay` startup/ready/metrics handling into
-one shared helper, and fold A/V scenario definitions into
-`profiles/epoch-1/policy.toml` (deriving `GROUPS` dynamically) so adding a new
-scenario takes one declarative table entry without altering emitted
-`profile.toml` bytes, `runner/fixtures/tc.json`, or published epoch-1 schemas.
+one shared helper, and fold A/V scenario definitions into a dedicated
+`profiles/epoch-1/scenarios.toml` (deriving `GROUPS` dynamically without
+altering `profiles/epoch-1/policy.toml`) so adding a new scenario takes one
+declarative table entry without changing emitted `profile.toml` bytes,
+`runner/fixtures/tc.json`, or published epoch-1 `index.json` schemas.
 
 ## Plan
 
@@ -36,17 +37,21 @@ Implementation steps:
      `adapters/voice-moq-js/run`.
 3. **Single-table A/V scenario declaration**:
    - Fold the 10 scenario TOMLs under `profiles/epoch-1/<group>/<name>.toml`
-     into `[scenarios.<name>]` in `profiles/epoch-1/policy.toml` (matching
-     `profiles/voice-epoch-1/policy.toml` from
-     [moq-dev/bench#165](https://github.com/moq-dev/bench/pull/165)) and derive
-     `GROUPS` in `runner/matrix.py` from `policy.toml`, preserving the exact
-     emitted `profile.toml` contents (including `clean`'s `name = "near-zero"`
-     for epoch-1 compatibility) and `runner/fixtures/tc.json`.
+     into `[scenarios.<name>]` in a dedicated `profiles/epoch-1/scenarios.toml`
+     (leaving `profiles/epoch-1/policy.toml` and the `POLICY` object embedded
+     into `index.json` by `runner/bundle.py` byte-for-byte unchanged, so
+     existing epoch-1 bundles keep verifying under `publish/run.py` and
+     `AGENTS.md` Rule 6 is preserved). Derive `GROUPS` in `runner/matrix.py`
+     from `scenarios.toml`, preserving the exact emitted `profile.toml`
+     contents (including `clean`'s `name = "near-zero"` for epoch-1
+     compatibility) and `runner/fixtures/tc.json`.
    - Replace hardcoded cell-count magic numbers in `runner/test_runner.py` with
      assertions derived from `ROWS` and `GROUPS`.
 4. **Verify**:
-   - Confirm `runner/fixtures/tc.json` and all epoch-1 emitted `profile.toml`
-     bytes match unchanged.
+   - Confirm `profiles/epoch-1/policy.toml`, recomputed `index.json` output
+     (`runner/bundle.py` `index()` and `publish/run.py` `check()`),
+     `runner/fixtures/tc.json`, and all epoch-1 emitted `profile.toml` bytes
+     match unchanged.
    - Run `just check` and `just ci`.
 
 ## Hosts

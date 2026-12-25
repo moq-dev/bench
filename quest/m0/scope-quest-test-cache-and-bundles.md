@@ -36,18 +36,28 @@ Implementation steps:
      `adapters/moq-js-relay/page.js`) from `[repo].shell` in `quest.toml`.
 2. **Scope `quest.toml` `paths` and `dev_shell`**:
    - Replace coarse `exclude`-only definitions across `quest.toml` with explicit
-     `paths` matching each task's real transitive inputs, including
-     `install-scripts` (`**/package.json`, `**/package-lock.json`, `**/bun.lock`,
-     `**/.npmrc`, `adapters/test_install_scripts.py`) and `chromium-webtransport`
+     `paths` matching each task's real transitive inputs (including non-imported
+     inputs read or executed by path, such as `include_str!` targets like
+     `profiles/voice-epoch-1/policy.toml` and `flake.lock`, adapter `build`/
+     `run` scripts, and fixtures), plus `install-scripts` (`**/package.json`,
+     `**/package-lock.json`, `**/bun.lock`, `**/.npmrc`,
+     `adapters/test_install_scripts.py`) and `chromium-webtransport`
      (`adapters/chromium/webtransport.test.mjs`, `flake.nix`, `flake.lock`),
      which currently lack both `paths` and `exclude`.
+   - Keep broad tree-matching `paths` (e.g., `adapters/**` for
+     `shipping-chromium`) or `exclude` for directory-scanning and cross-adapter
+     tasks (`shipping-chromium`, `build`, `build-live`) so adding a new adapter
+     directory or file can never slip past their cache keys.
    - Set `dev_shell = "publish"` on `publish` and `site` (verifying
      `devShells.publish` supplies every tool those tests invoke) so media/browser
      changes to `devShells.default` do not bust their passes.
 3. **Guard against missing `paths` entries**:
    - Add a unit test that parses `quest.toml` and verifies every internal Python
-     and JS/MJS import reachable from each test target is covered by that task's
-     `paths`/`inputs` (less `exclude`), failing loud if a new dependency escapes
+     and JS/MJS import and Rust `include_str!` / Cargo target reachable from
+     each `paths`-scoped test is covered by that task's `paths`/`inputs` (less
+     `exclude`), and asserts that repo-/directory-scanning tasks
+     (`shipping-chromium`, `install-scripts`, `build`, `build-live`) cover
+     every tree they scan or execute, failing loud if a new dependency escapes
      a cache key.
 4. **Verify**:
    - Confirm with `quest test --explain-key` that editing one adapter only

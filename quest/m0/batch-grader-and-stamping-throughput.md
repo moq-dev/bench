@@ -6,7 +6,8 @@ Cut full-run A/V and Voice grading time 2x–3x and eliminate >1 TB of VMAF temp
 SSD writes by piping VMAF frames, capping per-grader FFmpeg/VMAF threads in
 `batch.py`, decoupling Voice batch capture count from worker count with cached
 Parakeet ONNX workers, and stamping A/V durations in one pass — while preserving
-bit-identical reports and evidence.
+bit-identical scored reports and timelines (`report.json`, `transcript.json`,
+`timeline.jsonl`, `voice-timeline.jsonl`).
 
 ## Plan
 
@@ -31,7 +32,9 @@ Implementation steps:
      `batch.py` passes `--threads 1` when running `physical_cores` graders in
      parallel, propagating it to `libvmaf=...:n_threads=<n>` (`grader/video.py`)
      and `libx264 -threads <n>` (`grader/evidence.py`) while keeping standalone
-     `grader/grade` defaults fast.
+     `grader/grade` defaults fast (`libx264` bitstream bytes depend on thread
+     count, so `comparison.mp4` hashes will differ from multi-threaded encodes
+     while remaining reproducible for a given `--threads`).
    - In `grader/grade.py`, separate barcode decoding (`rows`) from `vmaf()` so
      `vmaf()`, `render()`, and `audio.score()` overlap in the
      `ThreadPoolExecutor`.
@@ -62,7 +65,9 @@ Implementation steps:
    - Prove bit-identical `report.json`, `transcript.json`, `timeline.jsonl`, and
      `voice-timeline.jsonl` outputs before and after via `grader/test_golden.py`,
      `grader/test_voice.py`, `runner/test_batch.py`, `just voice-verify`
-     (checking `evidence_differences == []`), and `just ci`.
+     (checking `evidence_differences == []`), and `just ci`, and verify
+     `comparison.mp4` remains valid, playable, and frame-count-identical under
+     `--threads 1`.
 
 ## Hosts
 

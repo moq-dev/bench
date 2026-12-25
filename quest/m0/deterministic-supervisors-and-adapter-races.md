@@ -3,11 +3,21 @@
 ## Goal
 
 Eliminate hot-loop subprocess forks during live netem steps, simultaneous-event
-drift, single-frame `rAF` refresh outliers, Voice LiveKit port TOCTOU,
-cross-process `first_audio` polling lag, and unguarded peer-wait hangs across
-A/V and Voice captures while preserving every anti-tamper invariant.
+drift, single-frame `rAF` refresh outliers, Voice LiveKit port TOCTOU, and
+cross-process `first_audio` polling lag across A/V and Voice captures while
+preserving every anti-tamper invariant.
 
 ## Plan
+
+Settled 2026-12-25 (delegated maintainer decision during `/quest-plan` review):
+
+- ✅ Switch `refreshInterval()` in `adapters/chromium/media.mjs` from
+  `Math.min` to `median` over the 30 `rAF` deltas, matching
+  `playing_refresh_ms`. A single early-callback jitter outlier currently biases
+  `scanout_ms` low or falsely voids captures in `runner/presentation.py`, while
+  `median` is unbiased and strictly stricter than `Math.min` if the display
+  throttles (rejected: keep `Math.min`; keep `Math.min` and re-measure on an
+  outlier).
 
 Implementation steps:
 
@@ -29,34 +39,27 @@ Implementation steps:
      generic schedule miss.
 2. **Browser refresh and clock-sync determinism**:
    - In `adapters/chromium/media.mjs`, change `refreshInterval()` from
-     `Math.min` over 30 `rAF` deltas to a trimmed median (matching
-     `playing_refresh_ms`) so a single early callback jitter outlier cannot void
-     a capture in `runner/presentation.py`.
+     `Math.min` over 30 `rAF` deltas to `median` (reusing the existing `median`
+     helper, matching `playing_refresh_ms`) so a single early-callback jitter
+     outlier cannot bias `scanout_ms` or void a capture in
+     `runner/presentation.py`.
    - Unify browser clock calibration across `adapters/chromium/driver.mjs`
      (`calibrate()`) and `adapters/chromium/media.mjs` (`monotonic()`) onto the
      lightweight `fetch('clock')` endpoint with brief backoff when a probe RTT
      exceeds 10 ms.
-3. **Port TOCTOU, socket matching, and peer-wait crash propagation**:
+3. **Port TOCTOU, `first_audio` event emission, and socket matching**:
    - In `adapters/voice-webrtc-livekit/session.mjs`, replace `freePort()` TOCTOU
      with fixed netns ports (matching `adapters/webrtc-livekit-sfu/run`).
    - In `adapters/voice-moq-js/agent.ts` and `adapters/voice-moq-js/run`, emit
      `first_audio` directly from `agent.ts` to `--events-out` instead of
      polling `control_dir/reply` across processes every 2 ms.
-   - Replace unbounded polling loops (`adapters/moq-native/adapter.py`'s
-     `await_file`, `adapters/moq-js-direct/run`'s `pin`,
-     `adapters/moq-js-relay/run`, `adapters/chromium/browser.py`'s `leave`,
-     `adapters/voice-moq-js/run`'s `await_file` calls missing `process`, and
-     `adapters/voice-moq-native/src/main.rs`'s `signaled`) with bounded or
-     peer-exit-aware waits so a peer crash aborts immediately instead of waiting
-     for the 20–40 s supervisor timeout.
    - In `adapters/chromium/driver.mjs` (`localHop`) and
      `adapters/moq-native/adapter.py` (`hop`), match the active socket by
      peer-confirmed endpoint when hedged dials or reconnects temporarily leave
      two UDP sockets open in the namespace.
 4. **Verify**:
    - Add unit tests covering co-scheduled A/V events, zero-fork `snapshot()` and
-     `rotate()`, `refreshInterval()` single-outlier resilience, and fast abort
-     on peer exit.
+     `rotate()`, and `refreshInterval()` single-outlier resilience.
    - Run `just check` and `just ci`.
 
 ## Hosts

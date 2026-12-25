@@ -5,9 +5,8 @@
 Cut uncached `just ci` wall time 2.5x–3x and eliminate self-contention between
 real-time browser/netns suites and builds by bounding concurrent live browser
 calls across processes, parallelizing sequential captures in `moq-native` and
-`voice-netem`, trimming redundant unscored uplink durations, guarding
-`npm ci`/`bun install` behind lockfile hashes, and dropping `--release` on
-`voice-moq-native` unit tests.
+`voice-netem`, trimming redundant unscored uplink durations, and guarding
+`npm ci`/`bun install` behind lockfile hashes.
 
 ## Plan
 
@@ -20,11 +19,14 @@ Implementation steps:
      browser/netns suites so it no longer runs beside `cargo test`, `npm ci`, or
      `site` builds.
    - Add a lightweight cross-process slot lock (bounded pool of `flock` slot
-     files under `$TMPDIR/moq-bench-live-slots`, defaulting to 4 slots) acquired
-     around each live capture in `adapters/voice_live.py`,
-     `adapters/voice-moq-native/test_live.py`, and
+     files under a fixed host-wide path `/tmp/moq-bench-live-slots` matching
+     `runner/host.py`'s `/tmp/moq-bench.lock` with `O_CREAT | O_NOFOLLOW` —
+     never `$TMPDIR`, which `nix develop` and sandboxes isolate per shell —
+     defaulting to 4 slots) acquired around each live capture in
+     `adapters/voice_live.py`, `adapters/voice-moq-native/test_live.py`, and
      `adapters/moq-native/test_adapter.py` so multiple concurrent `quest test`
-     tasks cannot launch 11 real-time Chromium instances simultaneously.
+     tasks or parallel checkouts cannot launch 11 real-time Chromium instances
+     simultaneously.
 2. **Parallelize sequential netns test suites**:
    - Parallelize the 8 sequential captures in `adapters/moq-native/test_adapter.py`
      (`test_clean`, `test_drain`, `test_rendition_switch`) via
@@ -49,8 +51,6 @@ Implementation steps:
      (`quest.toml`), and `bun install --cwd site --frozen-lockfile`
      (`site/test/run`) behind a lockfile SHA-256 stamp in `node_modules/` so
      unchanged lockfiles skip full reinstalls.
-   - Drop `--release` from the `voice-moq-native` unit test entry in
-     `quest.toml` (keeping `--release` in `adapters/voice-moq-native/build`).
 4. **Verify**:
    - Run `just check` and `just ci` uncached (`--no-cache`) on affected suites
      and confirm wall-time reduction and zero self-contention failures.
