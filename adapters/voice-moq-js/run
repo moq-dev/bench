@@ -22,11 +22,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-from evidence import RATE, Hops, Peers, bound, echo_gain, playout, receipt_lag  # noqa: E402
+from adapters.chromium.room import echo_gain  # noqa: E402
+from evidence import RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
-from grader.stamp import pilot  # noqa: E402
 from runner.voice.matrix import AEC_KEYS, scenario_policy  # noqa: E402
 
+HERE = Path(__file__).resolve().parent
 BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
 TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
 # The epoch's equal-bitrate Opus rows all run at 32 kbps.
@@ -176,8 +177,7 @@ def echo(args):
     profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
     room = asset(args, profile["rir_asset_id"])
     near, reply = (read_wav(asset(args, name)) for name in (args.uplink_asset, args.downlink_asset))
-    gain = echo_gain(near.astype(int) - pilot(len(near)), reply.astype(int) - pilot(len(reply)), read_wav(room),
-                     profile["acoustic_delay_ms"], profile["enr_db"])
+    gain = echo_gain(near, reply, read_wav(room), profile["acoustic_delay_ms"], profile["enr_db"])
     return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"],
              "lead_ms": profile["far_lead_ms"]},
             {key: profile[key] for key in AEC_KEYS} | {"render_tap": True})
@@ -197,9 +197,7 @@ def caller(args, policy, work):
                                       page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint, call=call)))
     hops = Hops(args.impairment_endpoint)
     hops.start()
-    # Never reach the host's own speakers or microphone.
-    environment = {**os.environ, "ALSA_CONFIG_PATH": "/dev/null", "PULSE_SERVER": "unix:/dev/null"}
-    with subprocess.Popen(["node", BUNDLE / "caller.mjs", config], stdout=sys.stderr, env=environment) as browser:
+    with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
         try:
             record_event(args.events_out, "utterance_started",
                          await_file(args.control_dir / "utterance_started", browser))

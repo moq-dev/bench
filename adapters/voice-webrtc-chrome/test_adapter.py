@@ -26,8 +26,9 @@ def observation(tuned=True, **changes):
     codec = {"mimeType": "audio/opus", "clockRate": 48000, "sdpFmtpLine": "minptime=10;useinbandfec=1"}
     pair = {"local": "10.231.0.1:6000", "remote": ENDPOINT}
     return {
-        "live": {"sent": {"bytesSent": 9000, "targetBitrate": 32000},
-                 "received": {"bytesReceived": 9000, "packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0,
+        "encoded_bytes": 9000, "received_bytes": 9000, "chromium": "1.2.3.4",
+        "live": {"sent": {"targetBitrate": 32000},
+                 "received": {"packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0,
                               "jitterBufferTargetDelay": 750 if tuned else 40, "jitterBufferEmittedCount": 1000},
                  "codec": {"send": codec, "receive": codec}},
         "features": {"red": tuned, "inband_fec": True, "dred": False, "audio_nack": tuned, "opus_fmtp": {}},
@@ -39,7 +40,7 @@ def observation(tuned=True, **changes):
 class Manifest(unittest.TestCase):
     def build(self, row="tuned", role="caller", **changes):
         result = copy.deepcopy(observation(row == "tuned", **changes))
-        return manifest.build(f"webrtc-chrome-{row}", role, ENDPOINT, "veth-c", "1.2.3.4", result)
+        return manifest.build(f"webrtc-chrome-{row}", role, ENDPOINT, "veth-c", result)
 
     def test_rows_report_live_features(self):
         self.assertEqual(self.build()["sdp_features"], dict(red=True, inband_fec=True, dred=False, audio_nack=True))
@@ -163,7 +164,7 @@ class Chrome(Live):
         folder, data = self.result(self.ROOM)
         self.assertEqual(data["aec_mode"], "libwebrtc-aec3 echoCancellation")
         self.assertEqual(data["agent"]["aec_mode"], "none")
-        self.assertLessEqual(data["room"]["loop_error"], 2)
+        self.assertGreater(data["room"]["gain"], 0)
         self.assertEqual(data["presentation"], {"device": "room"})
         self.track(folder, "downlink")
         metadata = json.loads((folder / "metadata.json").read_text())

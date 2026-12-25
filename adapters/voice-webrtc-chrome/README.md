@@ -3,7 +3,7 @@
 Two headless Chromium peers hold one Opus call across the
 [Voice AI harness](../../runner/README.md#voice-ai-epoch-1-harness). Each role
 runs in its own network namespace, so the media veth is the only route. The
-browser is the one Playwright pins in the dev shell.
+[shared driver](../chromium/) launches the browser.
 
 ```sh
 quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
@@ -39,22 +39,18 @@ the media features are unchanged.
 ## Echo room
 
 Chromium's canceller processes capture devices, never synthetic tracks. The
-`aec` caller therefore uses a private PulseAudio daemon with one stereo null
-device. Chromium plays into the left channel and records the right.
-[`room.py`](room.py) taps the live render, applies the pinned room response at
-the locked delay and level, adds the caller's speech and plays the sum back.
-Both channels share a sample clock. After the call, the recorded microphone
-must match what the room sent (`room.loop_error`). `downlink.wav` is the render
-tap, not the decoded track.
+`aec` caller therefore uses the [shared echo room](../chromium/README.md#echo-room).
+`room.gain` is the level it applied. `downlink.wav` is the render tap, not the
+decoded track.
 
 ## Observations
 
 - **`red`**: `getStats()` names the codec inside RED, never RED itself. The flag
-  needs both descriptions to prefer RED and the receiver to discard redundant
-  copies of at least half its packets. Stock calls discard none. On `nat-rebind`
-  only the packets before the address change count, because Chromium may probe the
-  new path with padding that is received but never discarded. RED after the change
-  is not separately proven.
+  needs both descriptions to carry RED, the other end's to prefer it, and the
+  receiver to discard redundant copies of at least half its packets. Stock calls
+  discard none. On `nat-rebind` only the packets before the address change count,
+  because Chromium may probe the new path with padding that is received but never
+  discarded. RED after the change is not separately proven.
 - **`inband_fec`**: needs both descriptions and both live codecs to carry
   `useinbandfec=1`.
 - **`dred`**: true when both descriptions carry a DRED parameter. The pinned

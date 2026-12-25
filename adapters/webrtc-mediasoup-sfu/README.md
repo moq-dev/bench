@@ -19,19 +19,18 @@ ICE gathers only the veth address, so the unimpaired browser reaches
 SFU signal through request and reply files in the control directory.
 
 The [mediasoup demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js)
-supplies the ladder, Opus options and Opus NACK on both legs. Its start
-bitrate is left out, so Chromium ramps up from its own initial estimate. The
+supplies the ladder, start bitrate, Opus options and Opus NACK on both legs. The
 sender offers 180p, 360p and 720p H.264 encodings. Chromium controls the
 sender rates and mediasoup selects the consumer layer. Opus uses the RFC 7587
 two-channel RTP mapping with stereo disabled.
 
 The [shared Chromium I/O module](../chromium/) injects the stamped clip and
 captures decoded tracks. The sender waits for both legs to connect and for
-the receiver to attach its capture. Capture continues for three seconds after
+the receiver to attach its capture. Capture continues for six seconds after
 the last frame, beyond epoch 1's longest queue.
 
-Fake devices reveal the real host candidates before negotiation and unredact
-codec implementation names after recording. Neither track is ever sent. The
+A fake microphone, opened after recording and never sent, makes Chromium name
+its codec implementations. The
 runner's namespace maps the user to root, so Chromium runs without its own
 sandbox and loads only this page.
 

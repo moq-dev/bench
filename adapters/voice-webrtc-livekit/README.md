@@ -38,13 +38,5 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
 
 ## Echo cancellation
 
-`aec` replaces the synthetic microphone with a private PulseAudio server whose speaker
-and microphone are pipes paced by [`device.py`](device.py):
-
-```text
-Chromium speaker -> tap (downlink.wav) -> room response + 80 ms -> + caller speech -> Chromium microphone
-```
-
-One clock drives both ends, so the acoustic delay is exact to the sample. Chromium opens
-the microphone with the SDK's default echo cancellation, gain control and noise
-suppression. The echo level follows the profile's ENR, using the grader's own calibration.
+`aec` replaces the synthetic microphone with the [shared echo room](../chromium/README.md#echo-room).
+Chromium opens it with the SDK's default echo cancellation, gain control and noise suppression.

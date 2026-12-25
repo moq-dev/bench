@@ -1,7 +1,7 @@
 // The browser half of one endpoint. LiveKit's client keeps its default options, except for the
 // bitrate every Opus row shares.
 import { recording } from './audio.mjs';
-import { bufferWait } from './stats.mjs';
+import { bufferWait, conversation, encodedBytes, features } from './webrtc-stats.mjs';
 const { Room, RoomEvent, Track } = LivekitClient;
 const BITRATE = 32_000;
 const RATE = 48000;
@@ -29,14 +29,13 @@ async function watch(peer) {
 	for (let last; peer.connectionState !== 'closed'; await new Promise((resolve) => setTimeout(resolve, 100))) {
 		const next = [...(await peer.getStats()).values()].find((s) => s.type === 'inbound-rtp');
 		const wait = bufferWait(last, next);
-		if (wait !== undefined) waits.push(wait);
+		if (wait) waits.push(wait.delay);
 		last = next;
 	}
 }
 
 const blocks = [];
 const heard = Promise.withResolvers();
-const formats = new Set();
 let room;
 // The caller's speaker. It reports how long it takes to play what the track processor taps.
 let output;
@@ -80,9 +79,8 @@ async function listen(track) {
 	for (;;) {
 		const { value: frame, done } = await reader.read();
 		if (done) return;
-		const format = frame.sampleRate + '/' + frame.numberOfChannels;
-		formats.add(format);
-		if (format !== RATE + '/1') throw Error('unexpected decoded format ' + format);
+		if (frame.sampleRate !== RATE || frame.numberOfChannels !== 1)
+			throw Error('unexpected decoded format ' + frame.sampleRate + '/' + frame.numberOfChannels);
 		const pcm = new Int16Array(frame.numberOfFrames);
 		frame.copyTo(pcm, { planeIndex: 0, format: 's16' });
 		blocks.push({ time: performance.now(), timestamp: frame.timestamp, pcm });
@@ -93,7 +91,7 @@ async function listen(track) {
 
 const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
 
-globalThis.voice = {
+Object.assign(globalThis, {
 	async join({ url, token, device, speaker }) {
 		if (speaker) output = new AudioContext();
 		room = new Room({ publishDefaults: { audioPreset: { maxBitrate: BITRATE } } });
@@ -126,19 +124,36 @@ globalThis.voice = {
 	},
 	// Resolves with the time each synthesized chunk entered the track.
 	spoken: () => spoken.promise,
+	// Name what the live call negotiated and carried, in the runner's manifest fields.
 	async observe() {
-		const reports = [];
-		for (const peer of peers) {
-			const encodings = peer.getSenders().filter((s) => s.track?.kind === 'audio').map((s) => s.getParameters().encodings[0]);
-			reports.push({
-				stats: [...(await peer.getStats()).values()],
-				local: peer.currentLocalDescription?.sdp,
-				remote: peer.currentRemoteDescription?.sdp,
-				encodings,
-			});
-		}
-		const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-		return { reports, waits, presentation, restarts, formats: [...formats], settings: publication.track.mediaStreamTrack.getSettings() };
+		const reports = await Promise.all(peers.map((peer) => peer.getStats()));
+		const rows = (type) => reports.flatMap((stats) => [...stats.values()].filter((row) => row.type === type));
+		const { sent, received, codec, hop } = conversation(reports.at(-1));
+		const { currentLocalDescription: local, currentRemoteDescription: remote } = peers.at(-1);
+		const { opus_fmtp, ...sdp_features } = features(local.sdp, remote.sdp, sent.mid);
+		if (!waits.length) throw Error('jitter buffer wait was not observed');
+		const settings = room.localParticipant.getTrackPublication(Track.Source.Microphone).track.mediaStreamTrack.getSettings();
+		const { echoCancellation } = settings;
+		return {
+			transport: 'webrtc-udp', negotiated_codec: 'opus', codec: 'opus',
+			// Capture rejects any other decoded format.
+			sample_rate_hz: RATE, channels: 1,
+			bitrate_bps: sent.targetBitrate,
+			sdp_features, opus_fmtp,
+			wire_codecs: [codec.send.wire, codec.receive.wire],
+			hop,
+			sent_bytes: encodedBytes(rows('outbound-rtp')),
+			received_bytes: encodedBytes(rows('inbound-rtp')),
+			// Stock Chromium has no latency cap or configured floor to read back, only the wait it chose.
+			min_latency_ms: null,
+			max_latency_ms: null,
+			buffer_wait_ms: waits,
+			presentation,
+			reconnects: restarts,
+			peer_connections: peers.length,
+			aec_mode: echoCancellation ? 'browser-' + (echoCancellation === true ? 'default' : echoCancellation) : 'none',
+			capture_settings: settings,
+		};
 	},
 	async record(origin) {
 		if (output) {
@@ -150,4 +165,4 @@ globalThis.voice = {
 		if (!response.ok) throw Error('capture upload failed');
 		return audio.map((block) => ({ ...block, capture_ms: block.capture_ms + (presentation?.audio_output_ms ?? 0) }));
 	},
-};
+});

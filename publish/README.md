@@ -56,7 +56,7 @@ but they count different things:
 | MoQ relay | What the encoder made in every size, sent or not | What the viewer acknowledged, with the catalog and framing |
 | Chrome P2P | RTP payload without resends | The same |
 | mediasoup | RTP payload of every size, without resends | RTP payload the SFU sent the viewer, without resends |
-| LiveKit | RTP payload of every size, with resends | Whole RTP packets with headers, padding and resends, up to the SFU's last report |
+| LiveKit | RTP payload of every size, without resends | Whole RTP packets with headers, padding and resends, up to the SFU's last report |
 
 The cell pages show it as the stack's own count, and never rank by it.
 

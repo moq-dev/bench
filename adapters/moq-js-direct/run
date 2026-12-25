@@ -15,7 +15,7 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / name) for name in ("moq-js-relay", "moq-native")]
 import adapter as native  # noqa: E402
-from browser import browse, leave_together, parse, received, sent  # noqa: E402
+from browser import browse, leave, parse, received, sent  # noqa: E402
 
 # The only place a listening publisher tells which send estimate its encoders follow.
 native.LOG += ",moq::inbound=trace"
@@ -98,8 +98,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as directory, ExitStack() as stack:
         work = Path(directory)
         manifest = browser(args, work) if args.role == "impaired" else server(args, work, stack)
-    args.manifest_out.write_text(json.dumps(manifest | {"adapter": "moq-js-direct", "mode": args.mode}, indent=2))
-    leave_together(args)
+    leave(args, manifest | {"adapter": "moq-js-direct", "mode": args.mode})
 
 
 if __name__ == "__main__":

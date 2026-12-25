@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from urllib.request import urlopen
 
-from browser import browse, leave_together, parse, received, sent
+from browser import browse, leave, parse, received, sent
 from evidence import active, egress, offered
 
 PAGE, RELAY = (Path(os.environ[name]) for name in ("BENCH_MOQ_JS_RELAY", "BENCH_MOQ_NATIVE"))
@@ -82,8 +82,7 @@ def main():
         "transport": observed["transport"], "hop": observed["hop"],
         "connection": {args.role: {key: observed[key] for key in ("dials", "sessions")}},
         "versions": versions | {"moq": (PAGE / "revision").read_text(), "chromium": observed["chromium"]}}
-    args.manifest_out.write_text(json.dumps(manifest, indent=2))
-    leave_together(args)
+    leave(args, manifest)
 
 
 if __name__ == "__main__":

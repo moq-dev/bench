@@ -20,13 +20,12 @@ dimensions, pacing and SDP are Chromium's own.
 The [shared Chromium I/O module](../chromium/) injects the stamped clip and
 captures decoded tracks. The sender waits for both peers to connect and for
 the receiver to attach its capture. It publishes `origin.json` as frame zero
-starts. Capture continues for three seconds after the last frame, beyond
+starts. Capture continues for six seconds after the last frame, beyond
 epoch 1's longest queue.
 
-Fake devices serve two purposes. Opening one before negotiation reveals the
-real host candidates instead of mDNS names. Chromium also redacts codec
-implementation names without an active device, so the page opens a microphone
-for the final stats read, after recording. Neither track is ever sent. The
+Chromium redacts codec implementation names without an active device, so the
+page opens a fake microphone for the final stats read, after recording. Its
+track is never sent. The
 runner's namespace maps the user to root, so Chromium runs without its own
 sandbox and loads only this page.
 

@@ -1,26 +1,16 @@
 import { Device, version } from 'mediasoup-client';
 import { capture, monotonic, source } from './media.mjs';
-import { observe } from './stats.js';
+import { encodedBytes, latencyBudget, media, mirror } from './webrtc-stats.mjs';
 
-async function request(path, options) {
-	const response = await fetch(path, options);
-	if (!response.ok) throw Error(path + ': ' + response.status);
-	return response;
-}
-
-// Signal through files the SFU and the other role can read. Reading waits for the file.
-const read = async (name) => (await request('control/' + name)).json();
-const publish = (name, value) => request('control/' + name, { method: 'POST', body: JSON.stringify(value) });
+// Ask the SFU, which answers each request once.
 async function call(name, value) {
-	await publish(name, value);
-	return read(name + '-reply');
+	await signal(name, value);
+	return signaled(name + '-reply');
 }
 
-const { role, mode, min_latency_ms: minLatencyMs, max_latency_ms: maxLatencyMs } = await (await request('config')).json();
-const sending = (role === 'impaired') === (mode === 'sender');
 const TAIL_MS = 6000;
 
-function wire(transport) {
+function wire(transport, role) {
 	transport.on('connect', ({ dtlsParameters }, done, fail) => {
 		call('connect-' + role, dtlsParameters).then(done, fail);
 	});
@@ -32,10 +22,10 @@ function wire(transport) {
 	});
 }
 
-async function send(device, options, offset) {
+async function send(device, options, { role }, offset) {
 	const input = await source();
 	const transport = device.createSendTransport(options);
-	const connected = wire(transport);
+	const connected = wire(transport, role);
 	transport.on('produce', ({ kind, rtpParameters }, done, fail) => {
 		call('produce-' + kind, { role, kind, rtpParameters }).then(done, fail);
 	});
@@ -58,77 +48,77 @@ async function send(device, options, offset) {
 	}
 	await connected;
 	// Both legs must finish DTLS and attach capture, or early media is lost.
-	await read('receiving');
+	await signaled('receiving');
 	const { origin, finished } = await input.play();
-	await publish('origin', { origin_ms: origin + offset });
+	await signal('origin.json', { origin_ms: origin + offset });
 	await finished;
-	await publish('sent', {});
+	const ended = await transport.getStats();
+	await signal('sent');
 	// Keep answering NACKs until the receiver has drained.
-	await read('received');
-	return { transport, video };
+	await signaled('received');
+	return { transport, video, ended };
 }
 
-async function receive(device, options, offset) {
+async function receive(device, options, { role, min_latency_ms }, offset) {
 	const transport = device.createRecvTransport(options);
-	const connected = wire(transport);
+	const connected = wire(transport, role);
 	const output = await capture();
-	const consumers = [];
+	const receivers = [];
 	for (const subscription of await call('consume', { role, rtpCapabilities: device.recvRtpCapabilities })) {
 		const consumer = await transport.consume({ ...subscription, streamId: 'bench' });
-		if (minLatencyMs != null && consumer.rtpReceiver) consumer.rtpReceiver.jitterBufferTarget = minLatencyMs;
-		consumers.push(consumer);
+		if (min_latency_ms !== null) consumer.rtpReceiver.jitterBufferTarget = min_latency_ms;
+		receivers.push(consumer.rtpReceiver);
 		output.attach(consumer.track);
 	}
 	await connected;
 	await call('resume', {});
-	await publish('receiving', {});
-	await read('sent');
+	await signal('receiving');
+	await signaled('sent');
 	// Include delayed playout beyond the longest epoch-1 queue (up to 5.2 s on cellular-deep).
-	await new Promise((resolve) => setTimeout(resolve, TAIL_MS + (minLatencyMs ?? 0)));
-	const { origin_ms } = await read('origin');
-	const appliedMin =
-		minLatencyMs != null && consumers.some((c) => c.rtpReceiver)
-			? Math.round(Math.max(...consumers.map((c) => c.rtpReceiver?.jitterBufferTarget ?? 0)))
-			: null;
-	return { transport, appliedMin, ...(await output.stop(origin_ms, offset)) };
+	await new Promise((resolve) => setTimeout(resolve, TAIL_MS + (min_latency_ms ?? 0)));
+	const { origin_ms } = await signaled('origin.json');
+	const captured = await output.stop(origin_ms, offset);
+	await signal('received');
+	return { transport, receivers, ...captured };
 }
 
-async function run() {
-	// Reveal host candidates without keeping any fake device active during playback.
-	const permission = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-	for (const track of permission.getTracks()) track.stop();
+globalThis.run = async (config) => {
+	const { role, sending, min_latency_ms, max_latency_ms } = config;
 	const offset = await monotonic();
-	const { rtpCapabilities, transports } = await read('router');
+	const { rtpCapabilities, transports } = await signaled('router');
 	const device = new Device();
 	await device.load({ routerRtpCapabilities: rtpCapabilities });
-	const { transport, video, timestamps, presentation, appliedMin } = await (sending ? send : receive)(device, transports[role], offset);
+	const { transport, video, ended, receivers, timestamps, presentation } = await (sending ? send : receive)(device, transports[role], config, offset);
 
 	// This Chromium build redacts codec implementations without an active
-	// device. Read them after capture, without sending the permission track.
+	// device. Hold one after capture until the report has been read, without sending it.
 	const unlock = await navigator.mediaDevices.getUserMedia({ audio: true });
-	const manifest = observe({
+	const tuple = await call('tuple-' + role, {});
+	const { manifest, streams, raw } = media({
 		stats: await transport.getStats(),
-		tuple: await call('tuple-' + role, {}),
+		sending,
+		encodings: video?.getParameters().encodings,
+		ended,
 		// mediasoup-client exposes no public handle on its peer connection.
 		local: transport.handler._pc.localDescription.sdp,
 		remote: transport.handler._pc.remoteDescription.sdp,
-		encodings: video?.getParameters().encodings,
-		up: sending && role === 'impaired',
 	});
 	for (const track of unlock.getTracks()) track.stop();
-	if (presentation) manifest.receiver.presentation = presentation;
-	if (!sending && (minLatencyMs != null || maxLatencyMs != null)) {
-		manifest.latency_budget = {
-			requested_min_ms: minLatencyMs ?? null,
-			requested_max_ms: maxLatencyMs ?? null,
-			applied_min_ms: appliedMin ?? null,
-			applied_max_ms: null,
-		};
-	}
+	mirror(manifest, tuple);
+	if (sending && role === 'impaired') manifest.encoded_bytes = { up: encodedBytes(streams) };
+	manifest[sending ? 'sender' : 'receiver'] = { ...raw, tuple, presentation };
+	if (!sending) Object.assign(manifest, latencyBudget(receivers, min_latency_ms, max_latency_ms));
 	manifest.versions = { 'mediasoup-client': version };
-	await request('done', { method: 'POST', body: JSON.stringify({ manifest, timestamps }) });
-}
-
-const fail = (error) => request('error', { method: 'POST', body: error?.stack ?? String(error) });
-window.onunhandledrejection = ({ reason }) => fail(reason);
-run().catch(fail);
+	// Stay connected until the other role has read its selected pair.
+	await signal('finished-' + role);
+	await signaled('finished-' + (role === 'peer' ? 'impaired' : 'peer'));
+	// Only the role beside the SFU reports what it saw.
+	if (role === 'peer') {
+		const report = await call('report', {});
+		manifest.versions.mediasoup = report.version;
+		manifest.simulcast = { ...manifest.simulcast, sfu_rids: report.rids };
+		manifest.consumer_layers = report.consumer_layers;
+		if (config.mode === 'receiver') manifest.encoded_bytes = { down: report.offered.audio + report.offered.video };
+	}
+	return { manifest, timestamps };
+};

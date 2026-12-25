@@ -82,6 +82,7 @@
         devShells.default = pkgs.mkShell {
           inherit PLAYWRIGHT_BROWSERS_PATH;
           BENCH_MOQ_NATIVE = moq-native;
+          BENCH_PLAYWRIGHT = pkgs.playwright-driver;
           # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
           BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
           BENCH_VOICE_MOQ_JS = voice-moq-js;

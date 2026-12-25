@@ -1,25 +1,17 @@
 // Route one publisher to one subscriber. Signaling is one request and one
 // reply file per call, so the SFU never listens for anything but media.
-import { existsSync } from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import * as mediasoup from 'mediasoup';
+import { monotonic, publish, published } from '../chromium/driver.mjs';
 
 const { values: args } = parseArgs({
 	options: { 'control-dir': { type: 'string' }, 'local-ip': { type: 'string' } },
 });
-const file = (name) => `${args['control-dir']}/${name}.json`;
-
-async function publish(name, value) {
-	await writeFile(file(name) + '.tmp', JSON.stringify(value ?? {}));
-	await rename(file(name) + '.tmp', file(name));
-}
+const file = (name) => `${args['control-dir']}/${name}`;
 
 // Answer a single call to this name.
 async function serve(name, handle) {
-	while (!existsSync(file(name))) await sleep(5);
-	await publish(name + '-reply', await handle(JSON.parse(await readFile(file(name), 'utf8'))));
+	publish(file(name + '-reply'), await handle(await published(file(name))));
 }
 
 const worker = await mediasoup.createWorker();
@@ -84,7 +76,7 @@ async function consume({ role, rtpCapabilities }) {
 			offered[kind] += rtpPacket.payloadSize;
 		});
 		// CLOCK_MONOTONIC, like origin.json, to line up with the profile steps.
-		consumer.on('layerschange', (layer) => layers.push({ time_ms: Number(process.hrtime.bigint()) / 1e6, ...layer }));
+		consumer.on('layerschange', (layer) => layers.push({ time_ms: monotonic(), ...layer }));
 		await consumer.enableTraceEvent(['rtp']);
 		consumers.push(consumer);
 		subscriptions.push({ id: consumer.id, producerId, kind, rtpParameters: consumer.rtpParameters });
@@ -118,6 +110,6 @@ const calls = [
 	serve('resume', () => Promise.all(consumers.map((consumer) => consumer.resume())).then(() => ({}))),
 	serve('report', report),
 ];
-await publish('router', { rtpCapabilities: router.rtpCapabilities, transports: offers });
+publish(file('router'), { rtpCapabilities: router.rtpCapabilities, transports: offers });
 await Promise.all(calls);
 worker.close();

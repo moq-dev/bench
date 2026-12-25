@@ -3,7 +3,7 @@
 # so the other tests exclude them and an edit there keeps their passes.
 
 [repo]
-shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package-lock.json", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/voice-moq-js/caller.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js"]
+shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package-lock.json", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js"]
 
 [tests.quest-check]
 tier = "pr"
@@ -48,10 +48,20 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
-[tests.livekit-stats]
+[tests.webrtc-stats]
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "node --test adapters/webrtc-livekit-sfu/stats.test.js"
+run = "node --test adapters/chromium/webrtc-stats.test.mjs"
+
+[tests.chromium-driver]
+tier = "pr"
+exclude = ["quest/", "site/", "publish/", ".github/"]
+run = "node --test adapters/chromium/driver.test.mjs"
+
+[tests.chromium-room]
+tier = "pr"
+exclude = ["quest/", "site/", "publish/", ".github/"]
+run = "python3 -m unittest -v adapters.chromium.test_room"
 
 [tests.moq-native]
 tier = "pr"
@@ -72,21 +82,11 @@ run = "node --test adapters/chromium/media.test.mjs"
 tier = "pr"
 run = "node --test adapters/chromium/webtransport.test.mjs"
 
-[tests.webrtc-mediasoup-sfu]
-tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "node --test adapters/webrtc-mediasoup-sfu/stats.test.js"
-
 # It compiles, so it stays out of the fast phase.
 [tests.build-live]
 tier = "gate"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
-
-[tests.webrtc-chrome-p2p]
-tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "node --test adapters/webrtc-chrome-p2p/stats.test.mjs"
 
 [tests.chromium-y4m]
 tier = "pr"
@@ -113,11 +113,6 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v adapters.test_shipping_chromium"
 
-[tests.voice-session]
-tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "python3 -m unittest -v adapters.test_voice_session"
-
 [tests.voice-webrtc-pion]
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
@@ -127,11 +122,6 @@ run = "go test -C adapters/voice-webrtc-pion ./..."
 tier = "gate"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
-
-[tests.voice-webrtc-livekit]
-tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "node --test adapters/voice-webrtc-livekit/stats.test.mjs"
 
 # Chromium plays audio in real time here too, like voice-moq-js below.
 [tests.voice-webrtc-livekit-live]
@@ -143,7 +133,7 @@ run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && pyth
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "node --test adapters/voice-webrtc-chrome/sdp.test.mjs adapters/voice-webrtc-chrome/stats.test.mjs adapters/voice-webrtc-chrome/track.test.mjs"
+run = "node --test adapters/voice-webrtc-chrome/track.test.mjs"
 
 [tests.voice-websocket-tcp]
 tier = "pr"
