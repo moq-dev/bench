@@ -170,8 +170,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (11, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (12, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -441,6 +441,46 @@ class VoiceTracking(unittest.TestCase):
             with self.subTest(**item):
                 self.assertGreater(item["replaced"], 0)
                 self.assertLess(item["coverage_pct"], 98)
+
+    def waiting(self, capture, waits):
+        """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
+        clock = np.arange(len(capture)) / 48
+        for sample, ms in waits.items():
+            clock[sample:] += ms
+        matches = align.locate(self.stamped, self.speech, capture, clock)
+        lost = {step for step in np.flatnonzero(self.steps) if step * STEP not in matches}
+        return lost, {sample // STEP: clock[position] - sample / 48 for sample, position in matches.items()}
+
+    def test_late_packet_loses_nothing_it_carried(self):
+        # Inside a spoken step, as Opus lookahead puts every packet boundary.
+        spoken = [int(step) for step in np.flatnonzero(self.steps)[20:-20:25]]
+        for ms in (0.03, 0.5, 1.9):
+            with self.subTest(ms=ms):
+                lost, latency = self.waiting(self.stamped, {step * STEP + 200: ms for step in spoken})
+                self.assertEqual(lost, set())
+                # Each wait delays all later speech for good.
+                for count, step in enumerate(spoken, 1):
+                    self.assertAlmostEqual(latency[step + 1], count * ms, delta=0.2)
+
+    def test_stall_loses_the_step_it_interrupts(self):
+        step = int(np.flatnonzero(self.steps)[60])
+        for ms in (2.1, 10, 500):
+            with self.subTest(ms=ms):
+                self.assertEqual(self.waiting(self.stamped, {step * STEP + 200: ms})[0], {step})
+        # Waits add up within a step.
+        self.assertEqual(self.waiting(self.stamped, {step * STEP + 100: 1.2, step * STEP + 300: 1.2})[0], {step})
+
+    def test_short_wait_hides_no_lost_packet(self):
+        step = int(np.flatnonzero(self.steps)[60])
+        for ms in (2.5, 10, 20):
+            start, length = step * STEP + 200, round(ms * 48)
+            capture = np.delete(self.stamped, slice(start, start + length))
+            gapless, _ = self.waiting(capture, {})
+            with self.subTest(ms=ms):
+                self.assertTrue(ms < 10 or gapless)
+                # What follows a lost packet may play at once, a little late, or after the whole gap.
+                self.assertLessEqual(gapless, self.waiting(capture, {start: 1.9})[0])
+                self.assertLessEqual(gapless | {step}, self.waiting(capture, {start: ms})[0])
 
     def test_truncation_loses_every_missing_step(self):
         end = 103_000
