@@ -10,6 +10,7 @@ from pathlib import Path
 
 from grader.y4m import FPS, Video
 from .batch import measure
+from .build import build
 from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
 from .host import exclusive
 from .matrix import GROUPS, POLICY, ROOT, ROWS, SEEDS, matrix
@@ -47,6 +48,7 @@ def run(output: Path, adapter=None, scenario=None):
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
+        build(ROOT / "adapters" / cell.adapter / "run" for cell in cells)
         stage = Path(directory)
         bundle = stage / "bundle"
         versions, sources = {}, {}
