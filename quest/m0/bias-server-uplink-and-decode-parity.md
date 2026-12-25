@@ -1,12 +1,12 @@
-# [M] Align server uplink ladder demand, CPU-only decode guard, and codec/CC metadata
+# [M] Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata
 
 ## Goal
 
 Remove hidden server-uplink and decoder asymmetries across A/V and Voice rows by
 giving MoQ Relay rows peer-side `low`/`mid` demand in `sender` mode, enforcing
-CPU-only video decoding across all A/V rows, and reporting runtime-observed
-codec and transport configuration in `adapter.json` alongside an accurate
-LiveKit startup disclosure.
+CPU-only video decoding across all A/V rows, and reporting runtime-observable
+codec configuration (`h264_profile`, `audio_bitrate_bps`, `opus_mode`) in
+`adapter.json` alongside an accurate LiveKit startup disclosure.
 
 ## Plan
 
@@ -20,12 +20,15 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
   on LiveKit and relax `simulcast.py`; keep 1-rung MoQ vs 3-rung SFU with
   disclosure only).
 - ✅ Enforce CPU-only video decoders in `runner/transport.py` by rejecting
-  hardware decoder backend names, record runtime-observable codec/transport
-  fields (`h264_profile`, `bitrate_mode`, `gop_s`, `audio_bitrate_bps`,
-  `opus_mode`, and `congestion_control` where exposed, `null` otherwise) in
-  `adapter.json`, and disclose LiveKit SFU's post-RTP subscriber join timing in
+  hardware decoder backend names, record only the runtime-observable codec
+  fields stacks actually expose today (`h264_profile` and `audio_bitrate_bps`
+  on A/V; `opus_mode` where exposed on A/V and Voice), defer unexposed
+  `congestion_control`/`bitrate_mode`/`gop_s` placeholder fields until upstream
+  surfaces exist, and disclose LiveKit SFU's post-RTP subscriber join timing in
   `publish/catalog.json` without modifying LiveKit's shipped flow (delegated
-  maintainer decision). Upstream follow-ups filed non-blockingly at
+  maintainer decision; rejected: adding mostly-`null` `congestion_control`/
+  `bitrate_mode`/`gop_s` fields before upstream exposes them; deferring all
+  codec metadata). Upstream follow-ups filed non-blockingly at
   [moq-dev/moq#14151](https://github.com/moq-dev/moq/issues/14151) (`moq play --software`)
   and [moq-dev/moq#14152](https://github.com/moq-dev/moq/issues/14152) (live
   QUIC congestion-controller reporting).
@@ -65,19 +68,18 @@ Implementation steps:
      the pinned flake input, at which point `--software` can be passed
      unconditionally.
 
-3. **Runtime-observed codec & transport metadata and LiveKit startup note**:
-   - Populate runtime-observed configuration fields in `adapter.json` across
-     A/V and Voice adapters (`AGENTS.md` Rule 3 — never hardcoded; report
-     `null` for any field a stack does not expose at runtime):
-     - A/V: `h264_profile` (from live SDP `profile-level-id` or MoQ catalog
-       `avc1.*`/`avc3.*` codec string), `bitrate_mode` (when exposed by
-       encoder/catalog, else `null`), `gop_s` (observed keyframe interval or
-       `null`), `audio_bitrate_bps` (live encoder/SDP/catalog bitrate),
-       `opus_mode` (`voip`/`audio` when runtime-observable, else `null`), and
-       `congestion_control` (`null` until exposed at runtime, e.g.
-       [moq-dev/moq#14152](https://github.com/moq-dev/moq/issues/14152)).
-     - Voice: `opus_mode` and `congestion_control` (where runtime-observable,
-       else `null`) alongside existing `bitrate_bps` and `sdp_features`.
+3. **Runtime-observed codec metadata and LiveKit startup note**:
+   - Populate only the codec configuration fields stacks genuinely expose at
+     runtime in `adapter.json` (`AGENTS.md` Rule 3 — never hardcoded; defer
+     `congestion_control`, `bitrate_mode`, and `gop_s` until upstream surfaces
+     like [moq-dev/moq#14152](https://github.com/moq-dev/moq/issues/14152)
+     exist):
+     - A/V: `h264_profile` (parsed from live SDP `profile-level-id` or MoQ
+       catalog `avc1.*`/`avc3.*` codec string), `audio_bitrate_bps` (live
+       encoder/SDP/catalog bitrate), and `opus_mode` (`voip`/`audio` where
+       runtime-observable, `null` only if a stack does not expose it).
+     - Voice: `opus_mode` (where runtime-observable, `null` otherwise)
+       alongside existing `bitrate_bps` and `sdp_features`.
    - Validate field types/allowed values in `runner/transport.py:verify()` and
      `runner/voice/contract.py:verify_adapter()`, propagate them through
      `publish/run.py`, `publish/voice.py`, `publish/synthetic.py`, and
@@ -92,7 +94,8 @@ Implementation steps:
    - Add unit tests in `runner/test_simulcast.py` (testing `sender` 3-rung
      clean requirement, impaired bottom-up contiguity, and `receiver` mode
      parity), `runner/test_runner.py` (testing hardware decoder rejection and
-     codec/CC metadata validation), `adapters/moq-native/test_adapter.py`,
+     runtime codec metadata validation), `runner/test_voice.py` (testing Voice
+     `opus_mode` validation), `adapters/moq-native/test_adapter.py`,
      `adapters/moq-js-relay/test_evidence.py`, and `publish/test_publish.py`.
    - Run `just check` and `just ci`.
 
@@ -103,6 +106,8 @@ Implementation steps:
 ## Related
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on this server-uplink and decode parity work
-- [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - consumes the new runtime-observed codec/transport fields in Methodology Cards
+- [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - gated on Voice `opus_mode` contract and packager metadata
+- [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on Voice `opus_mode` contract and packager metadata
+- [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - consumes the new runtime-observed codec fields in Methodology Cards
 - [Enforce WebRTC CPU-limitation gates and widen browser drain tail](/quest/m0/cpu-limitation-and-drain-hardening.md) - parallel pre-launch A/V encoder parity guard
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - accounts for peer-namespace processes during server runs

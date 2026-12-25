@@ -5,7 +5,8 @@
 Eliminate MoQ JS A/V's synthetic `<canvas> → MediaStreamTrackGenerator → <video>`
 and `MediaStreamAudioDestinationNode` capture hops, remove `composited()`'s
 page-fed `late` stall-subtraction heuristic, and unify MoQ JS A/V and Voice onto
-one tightened `SpeakerClock` (discontinuity threshold `<= 5 ms`).
+one tightened `SpeakerClock` (20 ms jump threshold, matching one Opus frame and
+staying strictly above Chromium's 10 ms audio callback quantum).
 
 ## Plan
 
@@ -14,10 +15,14 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
 - ✅ Tap MoQ JS A/V (`moq-js-relay` and `moq-js-direct`, which shares
   `adapters/moq-js-relay/page.js`) directly at `<canvas>` rAF (`+ 1 * refresh_ms`
   scanout) and `AudioWorklet` paired with `AudioContext.getOutputTimestamp()`
-  via a shared `SpeakerClock` tightened from `50 ms` to `<= 5 ms`, deleting the
-  synthetic `<video>`/`MediaStreamAudioDestinationNode` double-hop and
-  `composited()`'s page-fed `late` subtraction heuristic (rejected: keep the
-  `media.mjs` bridge and only fix `composited()`; keep MoQ JS A/V unchanged).
+  via a shared `SpeakerClock` tightened from `50 ms` to `20 ms` (one Opus
+  frame, strictly above Chromium's 10 ms audio callback quantum so ordinary
+  scheduling jitter never falsely trips `runner/voice/contract.py:124`'s
+  `speaker_withdrawn_ms != 0` void gate), deleting the synthetic
+  `<video>`/`MediaStreamAudioDestinationNode` double-hop and `composited()`'s
+  page-fed `late` subtraction heuristic (rejected: keep the `media.mjs` bridge
+  and only fix `composited()`; keep MoQ JS A/V unchanged; tighten to `<= 5 ms`,
+  which would falsely void runs on 10 ms callback quantization).
 
 Implementation steps:
 
@@ -26,12 +31,18 @@ Implementation steps:
      browser module (e.g. `adapters/chromium/speaker.mjs`), keeping
      `adapters/voice-moq-js` importing it directly (and updating its build/bundle
      config and unit tests).
-   - Tighten `SpeakerClock`'s drift/discontinuity reset threshold from `50 ms`
-     down to `<= 5 ms` (sub-frame audio accuracy) so 20–49 ms speaker stalls or
-     underruns are recorded faithfully on the sample clock rather than silently
-     absorbed by linear interpolation.
-   - Add unit tests covering sub-5 ms jitter smoothing vs >= 5 ms stall
-     detection across both Voice and A/V callers.
+   - Tighten `SpeakerClock`'s drift/discontinuity threshold from `50 ms` to
+     `20 ms` (one Opus frame, strictly above Chromium's 10 ms audio callback
+     quantum). This catches `> 20 ms` speaker slips that `50 ms` previously
+     absorbed while preventing ordinary 10–15 ms audio-thread quantization
+     bounces from falsely triggering `speaker_withdrawn_ms > 0` and voiding
+     captures under `runner/voice/contract.py:124`. Keep the strict
+     `speaker_withdrawn_ms == 0` void gate in `runner/voice/contract.py` and
+     enforce the same check for MoQ JS A/V in `runner/transport.py` /
+     `runner/presentation.py`.
+   - Add unit tests covering ordinary 10 ms callback quantization (zero false
+     withdrawals) vs `> 20 ms` stall detection across both Voice and A/V
+     callers.
 
 2. **Tap MoQ JS A/V directly without synthetic MediaStream bridges**:
    - In `adapters/moq-js-relay/page.js` (also used by `adapters/moq-js-direct`),

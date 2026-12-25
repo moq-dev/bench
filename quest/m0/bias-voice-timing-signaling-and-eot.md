@@ -2,12 +2,12 @@
 
 ## Goal
 
-Fix five Voice measurement biases before `voice-epoch-1` locks: prevent dropped
+Fix four Voice measurement biases before `voice-epoch-1` locks: prevent dropped
 utterance endings from reporting misleadingly fast `end_of_turn_ms`, route
 WebRTC Voice signaling across the impaired `veth` like MoQ and WebSocket, remove
 LiveKit's `cold-connect` WAV-fetch head start and Chromium/LiveKit's +10 ms TTS
-`burst_origin_ms` penalty, unify Pion's uncapped latency contract, and stop
-`unbroken()` from charging bufferless stacks for sub-packet arrival jitter.
+`burst_origin_ms` penalty, and remove Pion's adapter-local queue cap so its
+uncapped latency contract is truthful.
 
 ## Plan
 
@@ -27,10 +27,16 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
   buffering across all rows; keep signaling off-link).
 - ✅ Pre-fetch `speech` WAV before `join()` in `voice-webrtc-livekit`, align
   Chrome and LiveKit TTS `burst_origin_ms` to the second 10 ms half-frame
-  (`at == 480`, when the first complete 20 ms chunk exists), align
-  `runner/voice/contract.py`'s `_UNCAPPED` with `UNBUDGETED` (including
-  `webrtc-pion-p2p`), and decouple agent-side arrival jitter from packet loss
-  in `unbroken()` (`grader/audio.py`) (delegated maintainer decision).
+  (`at == 480`, when the first complete 20 ms chunk exists), and delete the
+  adapter-local `limit` packet dropper from
+  `adapters/voice-webrtc-pion/playout.go` while unifying
+  `runner/voice/contract.py`'s `_UNCAPPED` with `UNBUDGETED` so
+  `webrtc-pion-p2p` genuinely enforces no skip ceiling and reports
+  `max_latency_ms: null` (`AGENTS.md` Rules 1, 3, 8). Keep the shipped
+  `MAX_WAIT_MS = 2` rule in `grader/audio.py:unbroken()` untouched so audible
+  `>= 2 ms` gaps on bufferless stacks stay aligned with
+  `perceptual-audio-and-aecmos-graders.md` and A/V grading stays unaffected
+  (delegated maintainer decision).
 
 Implementation steps:
 
@@ -84,30 +90,24 @@ Implementation steps:
      `adapters/voice-webrtc-chrome/track.test.mjs`.
    - In `runner/voice/contract.py`, derive `_UNCAPPED` directly from
      `runner/voice/matrix.py:UNBUDGETED` (single source of truth, bringing
-     `webrtc-pion-p2p` into `_UNCAPPED`), scope the `buffer_wait_ms` check to
-     browser WebRTC rows (`expected.transport == "webrtc-udp" and expected.presentation == "browser"`),
-     and update `adapters/voice-webrtc-pion/main.go` + `playout.go` to report
-     `"max_latency_ms": null` rather than echoing a synthetic adapter queue
-     cap.
+     `webrtc-pion-p2p` into `_UNCAPPED`) and scope the `buffer_wait_ms` check
+     to browser WebRTC rows
+     (`expected.transport == "webrtc-udp" and expected.presentation == "browser"`).
+   - Delete the adapter-local `limit` packet-dropping cap from
+     `adapters/voice-webrtc-pion/playout.go` (keeping Pion truly uncapped per
+     `AGENTS.md` Rules 1, 3, and 8), update `adapters/voice-webrtc-pion/main.go`
+     to report `"max_latency_ms": null`, and update `publish/voice.json`'s Pion
+     budget note to reflect that Pion has no skip ceiling or queue cap.
 
-4. **Decouple arrival jitter from packet loss in `unbroken()` (`grader/audio.py`)**:
-   - In `grader/audio.py:unbroken()` (shared by `grader/voice/align.py`),
-     prevent small arrival-time jitter (> 2 ms between consecutive delivered
-     packets on bufferless stacks like `webrtc-pion-p2p`, `ws-opus`, and
-     `ws-pcm16` when zero audio samples were lost and no real silence/gap
-     exceeded a packet duration) from disqualifying intact 10 ms steps as lost
-     speech. Preserve strict rejection of real silence gaps and dropped-packet
-     discontinuities (distinguishing continuous delivered audio with small
-     inter-packet arrival jitter from genuine gaps/stalls).
-
-5. **Verify**:
+4. **Verify**:
    - Add unit tests in `grader/test_voice.py` (dropped trailing 200 ms ->
      `end_of_turn_ms: None` + exact `trailing_lost_ms`, intact ending -> valid
-     `end_of_turn_ms` + `trailing_lost_ms == 0`, bufferless jitter vs real
-     drop in `unbroken()`), `adapters/voice-webrtc-chrome/track.test.mjs`,
-     `runner/test_voice.py` (Pion uncapped `max_latency_ms: None` contract),
-     and live `cold-connect` / `nat-rebind` smoke tests for Chrome, LiveKit,
-     and Pion verifying signaling crosses the impaired `veth`.
+     `end_of_turn_ms` + `trailing_lost_ms == 0`),
+     `adapters/voice-webrtc-chrome/track.test.mjs`,
+     `adapters/voice-webrtc-pion/playout_test.go` (verifying no queue-cap drops
+     on bursts), `runner/test_voice.py` (Pion uncapped `max_latency_ms: None`
+     contract), and live `cold-connect` / `nat-rebind` smoke tests for Chrome,
+     LiveKit, and Pion verifying signaling crosses the impaired `veth`.
    - Run `just check` and `just ci`.
 
 ## Hosts
@@ -119,6 +119,5 @@ Implementation steps:
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - exercises Voice schema + in-band signaling before launch
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on these Voice bias fixes
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - parallel Voice schema update; whichever lands second bumps Voice `SCHEMA_VERSION` +1 over `main`
-- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - parallel Voice schema update sharing `grader/audio.py` jitter/gap semantics (`MAX_WAIT_MS` / `unbroken()`)
-- [Fix A/V freeze threshold, audio PLC/ViSQOL alignment, lip-sync tails, effective FPS, and 180p barcode](/quest/m0/bias-av-grader-and-barcode.md) - shares `grader/audio.py` alignment and `unbroken()`
+- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - parallel Voice schema update; both preserve `grader/audio.py:MAX_WAIT_MS = 2`
 - [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - renders explicit null-EoT markers using `uplink.trailing_lost_ms`
