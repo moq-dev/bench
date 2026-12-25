@@ -121,6 +121,10 @@ for 30 days, and nothing has to be measured again:
   gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<workflow run ID>
   ```
 
+Nobody picks between finished runs. Publish a kept run before its suite is measured again. If it can't be published, first
+record its workflow run ID and the reason in an issue, never its scores. Re-running a workflow run never measures again, so a
+new measurement takes a new dispatch.
+
 The fix can't change what counts as a passing run. A run measured under another `SCHEMA_VERSION`, matrix or `moq` pin is
 refused, so publish before `main` changes any of them. If part of the run was uploaded, its description can't change either,
 because R2 keeps what it has.

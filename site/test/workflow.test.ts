@@ -76,6 +76,12 @@ test("everything runs for main of this repository only", () => {
 	}
 });
 
+test("a finished run is never replaced by measuring again", () => {
+	expect(jobs.measure.if).toContain(" && github.run_attempt == 1");
+	// An interrupted upload is still repeated alone.
+	expect(jobs.upload.if).not.toContain("run_attempt");
+});
+
 test("only measuring runs on our own machine", () => {
 	expect(jobs.measure["runs-on"]).toContain("self-hosted");
 	const { measure: _, ...later } = jobs;

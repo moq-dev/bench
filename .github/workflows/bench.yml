@@ -46,7 +46,10 @@ defaults:
 jobs:
   # The runner's labels go here and nowhere else (publish/README.md).
   measure:
-    if: github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main' && inputs.action != 'publish' && inputs.action != 'deploy'
+    # Never on a re-run, which would replace the finished run that this workflow run kept.
+    if: >-
+      github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+      && inputs.action != 'publish' && inputs.action != 'deploy'
     runs-on: [self-hosted, public-bench, nixos]
     # GitHub's limit for a self-hosted job. The default six hours is shorter than one full run.
     timeout-minutes: 7200
