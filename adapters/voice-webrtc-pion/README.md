@@ -1,8 +1,7 @@
 # Pion Voice AI
 
 The `webrtc-pion-p2p` Voice row: a native Pion caller and a single-port Pion agent.
-Run from the repository root. Warm the Go caches first: the namespaces have no route for
-downloads, and compilation counts against the runner's startup window.
+Run from the repository root. The runner builds the adapter before its first call.
 
 ```sh
 quest gate nix develop --command go test -C adapters/voice-webrtc-pion ./...

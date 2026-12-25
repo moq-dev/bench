@@ -34,6 +34,14 @@ def executable(name):
     return ROOT / "adapters" / f"voice-{directory}" / "run"
 
 
+def build(names):
+    """Compile every adapter that needs it, so that no compiler runs during a call."""
+    for program in dict.fromkeys(map(executable, names)):
+        script = program.with_name("build")
+        if script.exists():
+            subprocess.run([script], check=True)
+
+
 def capture(row, latency, source, work):
     program = executable(row.name)
     if not program.is_file() or not os.access(program, os.X_OK):
@@ -151,6 +159,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         raise ValueError(f"no Voice cell for adapter={adapter} profile={profile}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
+        build(cell.adapter for cell in cells)
         stage = Path(directory)
         source, bundle = stage / "voice-input", stage / "bundle"
         stamp_voice_from_cache(Path.home() / ".cache/moq-bench", source)
