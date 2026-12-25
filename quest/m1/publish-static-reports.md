@@ -76,4 +76,6 @@ Implementation steps:
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - produces the first live artifacts once published
 - [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - complementary interactive views on `bench.moq.dev`
+- [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - defines the medoid per-seed plotting and partial-outage / dropped-ending lane semantics that static SVGs should mirror
+- [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - adds kernel-counted offered wire bitrate beside delivered wire bitrate on A/V reports
 - [Annotate trends with component versions and emit run-over-run regression diffs](/quest/m1/version-trends-and-regression-diff.md) - complementary run-over-run diff reporting

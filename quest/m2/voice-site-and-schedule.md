@@ -22,6 +22,15 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
   per-role CPU/RSS attribution land (and are exercised by `epoch-1-verify.md`)
   so `voice-epoch-1` locks with them in place (rejected: launch on schema 14
   and defer to epoch 2; keep non-blocking).
+- ✅ Hold the first Voice publication until the dark-matter measurement-bias
+  fixes (tightened `SpeakerClock`, bidirectional Voice blackouts with the three
+  uncongested `cellular-*` scenarios dropped, null-EoT + `trailing_lost_ms`,
+  in-band WebRTC signaling, Voice adapter timing/contract parity, and honest
+  per-seed Pareto charts with dropped-ending markers) land before
+  `voice-epoch-1` locks; drop epoch-2 matrix expansions (`1.5x–2x` TTS speeds,
+  cross-traffic bufferbloat, 5 seeds) from epoch-1 planning (rejected: gate
+  launch on matrix expansions too; publish unblocked and defer bias fixes to
+  epoch 2).
 
 Steps:
 
@@ -57,3 +66,7 @@ Steps:
 - [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks Voice `downlink.latency_ms.p99` and cleans up the stale `moq#13385` note before `voice-epoch-1` locks
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes Voice server/client CPU and peak RSS in `voice-epoch-1`
+- [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - tightens `SpeakerClock` discontinuity threshold to `<= 5 ms` before `voice-epoch-1` locks
+- [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - locks bidirectional Voice blackouts and the 26-scenario matrix before first publication
+- [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - locks null-EoT/`trailing_lost_ms`, in-band WebRTC signaling, and timing/contract parity before first publication
+- [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - renders real per-seed medoid Pareto points and explicit dropped-ending markers on `bench.moq.dev/voice`

@@ -64,4 +64,5 @@ Implementation steps:
 - [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md) - pairs with this cleanup on the ergonomics side
 - [Eliminate supervisor fork stalls and adapter timing/port races](/quest/m0/deterministic-supervisors-and-adapter-races.md) - hardens the supervisor primitives before or alongside unification
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - preserves 100 ms `wire_series.jsonl` sampling when unifying `PhaseSupervisor`
+- [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - preserves `clsact` offered-byte counters and bidirectional step support when unifying `PhaseSupervisor`
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - further consolidates native MoQ adapters onto `adapters/moq-native/`
