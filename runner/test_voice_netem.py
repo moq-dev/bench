@@ -4,10 +4,9 @@ import json
 import os
 import shutil
 import subprocess
-import sys
-import unittest
 from unittest.mock import patch
 
+from .testing import in_netns, on_linux
 from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, good_report, graded_by, stamp_reply
 from .voice import run
 from .voice.matrix import VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
@@ -15,7 +14,7 @@ from .voice.contract import VoiceAdapter
 
 
 class VoiceNetem(Isolated):
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @graded_by(fixture_grade)
@@ -30,7 +29,7 @@ class VoiceNetem(Isolated):
             self.assertFalse(output.exists())
             self.assertEqual(list(self.root.iterdir()), [])
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @graded_by(fixture_grade)
@@ -49,7 +48,7 @@ class VoiceNetem(Isolated):
             self.assertTrue(first.startswith("10.231.0.1:"))
             self.assertTrue(second.startswith("10.231.0.3:"))
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
@@ -91,7 +90,7 @@ class VoiceNetem(Isolated):
                 self.assertEqual(sent(start + 530, stop), 0)
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "executable", lambda name: FIXTURE)
     @blame_host()
     def test_steps_do_not_wait_for_a_new_process(self):
@@ -114,7 +113,7 @@ class VoiceNetem(Isolated):
             self.assertLess(step["timestamp_ms"] - step["requested_ms"], 500)
         self.assertLess(restored["timestamp_ms"] - lost["timestamp_ms"], policy["blackout_ms"] + 500)
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
@@ -129,10 +128,11 @@ class VoiceNetem(Isolated):
                 run.run_voice(self.root / "output", adapter=name, profile=cell.profile)
             self.assertEqual(list(self.root.iterdir()), [])
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     def test_queue_entries_are_wire_packets(self):
         script = """
 import socket, subprocess, sys
+from runner import netns
 from runner.voice import network
 tcp = sys.argv[1] == "tcp"
 network.setup()
@@ -152,7 +152,7 @@ sink.stdout.readline()
 with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
     sock.connect(("10.231.0.2", 5000))
     # tc reads backlog and qlen one after the other, so hold everything still between them.
-    network.qdisc("up", {"delay": "60s"})
+    netns.impair_packets(network.LINKS["up"], {"delay": "60s"})
     if not tcp:
         sock.setsockopt(socket.IPPROTO_UDP, 103, 1200)  # UDP_SEGMENT, as QUIC stacks batch
     # The first flight of a new TCP connection is ten segments.
@@ -163,14 +163,13 @@ print(queue["qlen"], queue["backlog"] / queue["qlen"])
 """
         for protocol in ("tcp", "udp"):
             with self.subTest(protocol=protocol):
-                output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
-                                                  sys.executable, "-c", script, protocol], text=True)
+                output = in_netns("-c", script, protocol)
                 entries, size = map(float, output.split())
                 # 12 kB fills at least nine 1500-byte MTUs, each plus the Ethernet header.
                 self.assertGreaterEqual(entries, 9)
                 self.assertLessEqual(size, 1514)
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     def test_rebind_needs_no_arp(self):
         script = """
 import subprocess
@@ -180,24 +179,24 @@ network.rotate()
 for command in (["ip"], ["ip", "-n", "agent"]):
     print(subprocess.check_output([*command, "neigh", "show", "nud", "permanent"], text=True))
 """
-        output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
-                                          sys.executable, "-c", script], text=True)
+        output = in_netns("-c", script)
         self.assertRegex(output, r"(?m)^10\.231\.0\.2 dev veth-c lladdr .* PERMANENT")
         self.assertRegex(output, r"(?m)^10\.231\.0\.3 dev veth-a lladdr .* PERMANENT")
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     def test_blackout_is_wire_loss_to_tcp(self):
         script = """
 import socket, struct, subprocess, sys
+from runner import netns
 from runner.voice import network
 network.setup()
-network.qdisc("up", {"delay": "50ms"})
+netns.impair_packets(network.LINKS["up"], {"delay": "50ms"})
 sink = subprocess.Popen([*network.IN_AGENT, sys.executable, "-c",
     "import socket; s = socket.create_server(('10.231.0.2', 5000)); print(flush=True); c = s.accept()[0]; c.recv(1)"],
     stdout=subprocess.PIPE)
 sink.stdout.readline()
 with socket.create_connection(("10.231.0.2", 5000)) as sock:
-    network.qdisc("up", {"delay": "50ms", "loss": 1.0})
+    netns.impair_packets(network.LINKS["up"], {"delay": "50ms", "loss": 1.0})
     sock.setblocking(False)
     sock.send(bytes(14_000))
     info = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104)
@@ -205,8 +204,7 @@ sink.kill()
 # tcp_info: tcpi_ca_state is byte 1, tcpi_unacked the fifth u32.
 print(info[1], struct.unpack_from("I", info, 24)[0])
 """
-        output = subprocess.check_output(["unshare", "-Urmn", "--pid", "--fork", "--kill-child",
-                                          sys.executable, "-c", script], text=True)
+        output = in_netns("-c", script)
         state, unacked = map(int, output.split())
         # A local drop would enter TCP_CA_CWR (2) and leave the data unsent.
         self.assertNotEqual(state, 2)

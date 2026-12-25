@@ -5,13 +5,18 @@ import json
 import math
 import re
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 from statistics import median, quantiles
+from tempfile import TemporaryDirectory
 
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from .matrix import POLICY, SEEDS, Cell, matrix
 
 TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl")
+EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
+# The rows of either suite when no media arrived.
+MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
 
 METRICS = {
     "startup": STARTUP,
@@ -82,31 +87,48 @@ def summarize(values):
     return dict(median=median(values), iqr=high - low, min=min(values), max=max(values))
 
 
-def fingerprint(path: Path) -> dict[str, str]:
+def fingerprint(path: Path, required=EVIDENCE) -> dict[str, str]:
     """Bind successful verification to the exact raw evidence that will ship."""
     result = {}
-    for name in (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4"):
+    for name in required:
         file = path / name
-        if file.is_symlink() or not file.is_file() or (not file.stat().st_size and name != "timeline.jsonl"):
+        if file.is_symlink() or not file.is_file() or (not file.stat().st_size and name not in MAY_BE_EMPTY):
             raise ValueError(f"missing evidence: {file}")
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return result
 
 
-def index(root: Path, completed: dict[tuple[Cell, int], dict]):
-    """Only the runner adds a receipt after successful capture, verification and grading."""
-    expected = {(cell, seed) for cell in matrix() for seed in SEEDS}
-    if completed.keys() != expected:
+def reports(root: Path, completed: dict, cells, seeds, fingerprint):
+    """Yield each cell's reports, for a suite's exact matrix with unchanged evidence."""
+    cells = list(cells)
+    if completed.keys() != {(cell, seed) for cell in cells for seed in seeds}:
         raise ValueError("incomplete or unexpected matrix")
-    cells = {}
-    for cell in matrix():
-        runs = []
-        for seed in SEEDS:
+    for cell in cells:
+        found = []
+        for seed in seeds:
             path = root / cell.path / str(seed)
             if fingerprint(path) != completed[cell, seed]:
                 raise ValueError(f"changed evidence: {path}")
-            report = json.loads((path / "report.json").read_text())
-            runs.append(metrics(report))
+            found.append(json.loads((path / "report.json").read_text()))
+        yield cell, found
+
+
+@contextmanager
+def staged(output: Path):
+    """Yield an empty folder. Its `bundle` becomes the output, whole, once the block succeeds."""
+    if output.exists():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as folder:
+        yield Path(folder)
+        Path(folder, "bundle").rename(output)
+
+
+def index(root: Path, completed: dict[tuple[Cell, int], dict]):
+    """Only the runner adds a receipt after successful capture, verification and grading."""
+    cells = {}
+    for cell, found in reports(root, completed, matrix(), SEEDS, fingerprint):
+        runs = [metrics(report) for report in found]
         cells[str(cell.path)] = {key: summarize([run[key] for run in runs]) for key in runs[0]}
     return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY, cells=cells)

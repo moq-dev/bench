@@ -10,12 +10,11 @@ from pathlib import Path
 
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
-from runner.bundle import summarize
 from runner.voice.bundle import clean, fingerprint, index
 from runner.voice.contract import VoiceAdapter, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    POLICY, TTS_SPEED, UNBUDGETED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell,
+    TTS_SPEED, UNBUDGETED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import run
@@ -81,16 +80,10 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path, policy, row = root / cell.path / str(seed), scenario_policy(cell.profile), VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
     kind, direction = policy["kind"], policy["direction"]
-    try:
-        hashes = fingerprint(path)
-        extra = {file.name for file in path.iterdir()} - hashes.keys()
-        if extra:
-            raise ValueError(f"unexpected files: {sorted(extra)}")
-        backend, impairment, presentation, report, transcript = (
-            json.loads((path / name).read_text())
-            for name in ("backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json"))
-        if (path / "profile.toml").read_text() != cell.profile_text(seed):
-            raise ValueError("profile.toml is not this cell's profile")
+    with run.judging(cell, seed):
+        hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
+            path, fingerprint, cell.profile_text(seed),
+            "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json")
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c")
@@ -117,8 +110,6 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         if (transcript["text_normalizer_version"] != TEXT_NORMALIZER_VERSION or transcript["hypothesis"] != report["uplink"]["hypothesis"]
                 or abs(len(wrong) / len(caller["words"]) - values["uplink.wer"]) > 1e-9):
             raise ValueError("report.json's word error rate does not match transcript.json")
-    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
-        raise ValueError(f"{cell.path}/{seed}: {error}") from error
     raw = manifest.raw
     return hashes, dict(
         metrics=values, heard=transcript["hypothesis"], errors=wrong, hop=manifest.hop,

@@ -3,10 +3,7 @@
 import argparse
 import json
 import os
-import signal
-import subprocess
 import sys
-import tempfile
 from itertools import product
 from pathlib import Path
 
@@ -15,7 +12,10 @@ from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
 from grader.voice.model import model_dir
 from ..batch import measure
 from ..build import build
-from ..host import exclusive, monitor, sample
+from ..bundle import staged
+from ..host import exclusive, sample
+from ..netns import UNSHARE
+from ..supervisor import launch
 from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
@@ -43,22 +43,10 @@ def capture(row, latency, source, work, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS
     program = executable(row.name)
     if not program.is_file() or not os.access(program, os.X_OK):
         raise FileNotFoundError(program)
-    # A private PID namespace reaps the entire endpoint tree on setup failure. Its own /proc keeps
-    # Chromium's crash handler from hanging 5 s on PIDs it cannot find.
-    command = ["unshare", "-Urmn", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable,
-               "-m", "runner.voice.network", program, row.name, str(latency), source, work, str(min_latency)]
-    host_log = work / "host.jsonl"
-    before = {f: f.stat().st_ctime_ns for f in source.rglob("*")}
-    with subprocess.Popen(command, start_new_session=True) as process:
-        try:
-            monitor(process, host_log, POLICY["min_idle_pct"], sample)
-        finally:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-    if before != {f: f.stat().st_ctime_ns for f in source.rglob("*")}:
-        raise ValueError("adapter changed the Voice reference")
+    # A /proc of its own keeps Chromium's crash handler from hanging 5 s on PIDs it cannot find.
+    command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network",
+               program, row.name, str(latency), source, work, str(min_latency)]
+    launch(command, source, work, POLICY["min_idle_pct"], sample)
 
 
 def _validate_role_assets(work: Path) -> None:
@@ -80,11 +68,8 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
     latency = latency_budget(policy, max_latency_ms)
     if floor > latency:
         raise ValueError(f"min_latency_ms ({floor}) must not exceed max_latency_ms ({latency})")
-    profile_path = work / "profile.toml"
-    profile_path.write_text(cell.profile_text(seed))
+    (work / "profile.toml").write_text(cell.profile_text(seed))
     capture(row, latency, source, work, min_latency=floor)
-    if profile_path.read_text() != cell.profile_text(seed):
-        raise ValueError("changed Voice impairment profile")
     backend = work / "backend.json"
     report = json.loads(backend.read_text())
     if report["backend"] != "linux-netem":
@@ -147,8 +132,6 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
               min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS) -> None:
     """Run Clean first and atomically publish only a complete matrix."""
     output = output.absolute()
-    if output.exists():
-        raise FileExistsError(output)
     if min_latency_ms < 0 or max_latency_ms < 0:
         raise ValueError("Voice latency bounds must be non-negative")
     if min_latency_ms > max_latency_ms:
@@ -165,10 +148,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         cells = [cell for cell in cells if cell.adapter in rows and cell.profile in ("clean", profile)]
     if not cells:
         raise ValueError(f"no Voice cell for adapter={adapter} profile={profile}")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
+    with exclusive(), staged(output) as stage:
         build(executable(cell.adapter) for cell in cells)
-        stage = Path(directory)
         source, bundle = stage / "voice-input", stage / "bundle"
         stamp_voice_from_cache(Path.home() / ".cache/moq-bench", source)
         reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
@@ -181,7 +162,6 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                             ROOT / "grader/voice/grade", (), accept)
         if adapter is None and profile is None:
             (bundle / "index.json").write_text(json.dumps(index(bundle, completed), indent=2) + "\n")
-        bundle.rename(output)
 
 
 def main():
