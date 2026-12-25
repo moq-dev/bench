@@ -1,18 +1,18 @@
 ---
+import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
+import Channels from "@/components/voice/Channels.astro";
+import Tradeoff from "@/components/voice/Tradeoff.astro";
+import Words from "@/components/voice/Words.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
 import { beside, GAPS, readout } from "@/lib/readout";
 import { rows } from "@/lib/views";
-import Channels from "@/voice/components/Channels.astro";
-import Notes from "@/voice/components/Notes.astro";
-import Tradeoff from "@/voice/components/Tradeoff.astro";
-import Words from "@/voice/components/Words.astro";
-import { cell, conditions, dropout, groupOf, notes, page, tables, time } from "@/voice/lib/run";
+import { cell, conditions, dropout, groupOf, notes, page, tables, time } from "@/lib/voice/run";
 
 export function getStaticPaths() {
-	return Object.keys(latest("voice").scenarios).map((scenario) => ({ params: { scenario } }));
+	return Object.keys(latest("voice")?.scenarios ?? {}).map((scenario) => ({ params: { scenario } }));
 }
 
 const run = latest("voice");

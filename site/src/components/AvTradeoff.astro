@@ -82,12 +82,12 @@ const panels = PLOTS.map((plot) => {
 		{panels.map(({ title, about, xKey, yKey, xMetric, yMetric, points, unplotted, xTop, yLow, yTop, x, y }) => {
 			const base = HEIGHT - BOTTOM;
 			return (
-				<figure>
+				<figure class="card">
 					<figcaption>
 						<h3>{title}</h3>
 						<p>{about} Dots show adapter medians across seeds; bars span min to max.{unplotted.length > 0 && ` Unplotted (missing seed measurement): ${unplotted.join(", ")}.`}</p>
 					</figcaption>
-					<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${title}: ${points.map((point) => `${point.adapter.label} ${point.xv.text}, ${point.yv.text}`).join("; ") || "no measured points"}`}>
+					<svg class="chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${title}: ${points.map((point) => `${point.adapter.label} ${point.xv.text}, ${point.yv.text}`).join("; ") || "no measured points"}`}>
 						{[0, 0.5, 1].map((part) => {
 							const value = yLow + part * (yTop - yLow);
 							const py = y(value);
@@ -146,9 +146,6 @@ const panels = PLOTS.map((plot) => {
 	.av-tradeoff figure {
 		margin: 0;
 		padding: 0.9rem 1rem 0.7rem;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: 6px;
 		display: grid;
 		gap: 0.5rem;
 		min-width: 0;
@@ -165,25 +162,13 @@ const panels = PLOTS.map((plot) => {
 	}
 
 	.av-tradeoff svg {
-		display: block;
 		width: 100%;
 		height: auto;
 		overflow: visible;
 	}
 
 	.av-tradeoff text {
-		fill: var(--soft);
 		font-size: 11px;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.av-tradeoff .grid {
-		stroke: var(--rule);
-	}
-
-	.av-tradeoff .axis {
-		fill: none;
-		stroke: var(--axis);
 	}
 
 	.av-tradeoff .range {
@@ -194,13 +179,7 @@ const panels = PLOTS.map((plot) => {
 	}
 
 	.av-tradeoff .dot {
-		fill: var(--pen);
-		stroke: var(--surface);
 		stroke-width: 1.5;
-	}
-
-	.av-tradeoff .hit {
-		fill: transparent;
 	}
 </style>
 
