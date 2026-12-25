@@ -78,6 +78,8 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
     direction = policy["direction"]
     floor = min_latency_budget(policy, min_latency_ms)
     latency = latency_budget(policy, max_latency_ms)
+    if floor > latency:
+        raise ValueError(f"min_latency_ms ({floor}) must not exceed max_latency_ms ({latency})")
     profile_path = work / "profile.toml"
     profile_path.write_text(cell.profile_text(seed))
     capture(row, latency, source, work, min_latency=floor)
@@ -147,6 +149,10 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
     output = output.absolute()
     if output.exists():
         raise FileExistsError(output)
+    if min_latency_ms < 0 or max_latency_ms < 0:
+        raise ValueError("Voice latency bounds must be non-negative")
+    if min_latency_ms > max_latency_ms:
+        raise ValueError("min_latency_ms must not exceed max_latency_ms")
     if adapter is None and profile is None and (
         max_latency_ms != VOICE_DEFAULT_LATENCY_MS or min_latency_ms != VOICE_DEFAULT_MIN_LATENCY_MS
     ):

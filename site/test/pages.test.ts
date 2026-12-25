@@ -144,6 +144,7 @@ test("objective completeness views are shaded, subjective views are neutral, and
 	for (const note of run.notes ?? []) {
 		expect(dataPage).toContain(note.about);
 	}
+	expect(texts(suite("workloads"), "span.unsupported").length).toBeGreaterThan(0);
 });
 
 test("synthetic pages say so and stay out of search", () => {

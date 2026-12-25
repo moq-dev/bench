@@ -191,7 +191,8 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
         suites={group: dict(CATALOG["suites"][group], scenarios=list(names)) for group, names in GROUPS.items()},
         scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},
         adapters={name: dict(CATALOG["adapters"][name], transport=row.transport, topology=row.topology,
-                             capabilities=dict(min_latency=row.can_floor_min, max_latency=row.can_cap_max),
+                             capabilities=dict(min_latency=row.can_floor_min, max_latency=row.can_cap_max,
+                                               decoupled_latency=row.can_decoupled),
                              versions=versions.get(name)) for name, row in ROWS.items()},
         notes=CATALOG["notes"],
         cells=cells)

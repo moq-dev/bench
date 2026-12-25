@@ -252,12 +252,19 @@ async function listen(subscribed: () => void) {
 				const index = timestamps.length;
 				timestamps.push(timestamp);
 				uplinkBytes += payload.byteLength;
-				decoder.decode(new EncodedAudioChunk({ type: "key", data: payload, timestamp: index * FRAME_US }));
+				try {
+					decoder.decode(new EncodedAudioChunk({ type: "key", data: payload, timestamp: index * FRAME_US }));
+				} catch (error) {
+					failure = error;
+					throw error;
+				}
 			}
 			// A track that broke off instead of finishing throws from next().
 			finished = true;
 			root.close();
 		} catch (error) {
+			if (failure) throw failure;
+			if (decoder.state === "closed") throw error;
 			console.error("uplink interrupted", error);
 		}
 		if (finished) break;

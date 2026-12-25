@@ -51,13 +51,19 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
     if min_latency_ms is not None and max_latency_ms is not None and min_latency_ms > max_latency_ms:
         raise ValueError("min_latency_ms must not exceed max_latency_ms")
     custom_latency = preset is not None or min_latency_ms is not None or max_latency_ms is not None
-    cells = [cell for cell in matrix() if (not adapter or cell.adapter == adapter)
-             and (not scenario or cell.scenario in ("clean", scenario))]
+    cells = [cell for cell in matrix() if not adapter or cell.adapter == adapter]
+    if scenario is not None:
+        rows = {cell.adapter for cell in cells if cell.scenario == scenario}
+        cells = [cell for cell in cells if cell.adapter in rows and cell.scenario in ("clean", scenario)]
     if custom_latency:
         cells = [
             cell if cell.scenario == "clean" else replace(cell, min_latency_ms=min_latency_ms, max_latency_ms=max_latency_ms)
             for cell in cells
         ]
+        for cell in cells:
+            eff_min, eff_max = cell.latency_budget
+            if eff_min is not None and eff_max is not None and eff_min > eff_max:
+                raise ValueError(f"{cell.scenario}: min_latency_ms ({eff_min}) must not exceed max_latency_ms ({eff_max})")
     if not cells:
         raise ValueError("empty matrix")
     for name in {cell.adapter for cell in cells}:

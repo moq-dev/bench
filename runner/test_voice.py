@@ -251,10 +251,20 @@ class VoiceRunner(Isolated):
                         dict(buffer_wait_ms=[float("nan")])):
                 with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
                     verify(name, **bad)
-        # Tuned Chrome supports a playout floor, while stock Chrome/LiveKit do not.
-        self.assertEqual(verify("webrtc-chrome-tuned", requested_min=200, min_latency_ms=200).min_latency_ms, 200)
-        with self.assertRaisesRegex(ValueError, "min_latency_ms floor"):
-            verify("webrtc-chrome-tuned", requested_min=200)
+        # Tuned Chrome supports a playout floor on both endpoints, while stock Chrome/LiveKit do not.
+        self.assertEqual(
+            verify("webrtc-chrome-tuned", requested_min=200, min_latency_ms=200,
+                   agent={**endpoint, "min_latency_ms": 200}).min_latency_ms,
+            200,
+        )
+        for bad in (
+            dict(min_latency_ms=None, agent={**endpoint, "min_latency_ms": 200}),
+            dict(min_latency_ms=200, agent={**endpoint, "min_latency_ms": None}),
+            dict(min_latency_ms=100, agent={**endpoint, "min_latency_ms": 200}),
+            dict(min_latency_ms=200, agent={**endpoint, "min_latency_ms": 100}),
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "min_latency_ms floor"):
+                verify("webrtc-chrome-tuned", requested_min=200, **bad)
         with self.assertRaisesRegex(ValueError, "cannot enforce"):
             verify("webrtc-chrome-default", min_latency_ms=200)
         # TCP rows report max_latency_ms: null without requiring WebRTC jitter-buffer waits.
@@ -266,6 +276,9 @@ class VoiceRunner(Isolated):
         for bad in (None, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify("webrtc-pion-p2p", max_latency_ms=bad)
+        with self.assertRaisesRegex(ValueError, "must not exceed"):
+            run.run_voice(self.root / "inverted", adapter="webrtc-pion-p2p", profile="clean",
+                          min_latency_ms=800, max_latency_ms=750)
 
     def test_far_lead_is_locked(self):
         self.assertEqual(matrix.AEC["far_lead_ms"], 1000)

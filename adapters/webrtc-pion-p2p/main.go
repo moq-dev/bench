@@ -273,20 +273,19 @@ func execute() (err error) {
 			manifest["playout"] = r.playout
 		}
 		if r.minLatencyMs >= 0 || r.maxLatencyMs >= 0 {
-			var reqMin, reqMax, appMax any
+			var reqMin, reqMax any
 			if r.minLatencyMs >= 0 {
 				reqMin = r.minLatencyMs
 			}
 			if r.maxLatencyMs >= 0 {
 				reqMax = r.maxLatencyMs
-				appMax = r.maxLatencyMs
 			}
-			// Neither bare Pion nor media-sdk's fixed mixer enforces an arbitrary floor.
+			// Neither bare Pion nor media-sdk's fixed mixer enforces arbitrary playout latency bounds.
 			manifest["latency_budget"] = map[string]any{
 				"requested_min_ms": reqMin,
 				"requested_max_ms": reqMax,
 				"applied_min_ms":   nil,
-				"applied_max_ms":   appMax,
+				"applied_max_ms":   nil,
 			}
 		}
 		manifest["received_payload_bytes"] = r.video.received + r.audio.received

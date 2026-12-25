@@ -119,7 +119,6 @@ try {
   }
   const { manifest, timestamps } = await Promise.race([failed, page.evaluate(options => benchmark(options), options)])
   manifest.versions = { chromium: browser.version(), ...args.session?.versions }
-  if (args.session?.latency_budget) manifest.latency_budget = args.session.latency_budget
   write(args.manifest_out, manifest)
   if (!sending) write(args.timestamps_out, timestamps)
   // The SFU must outlive the client on the impaired link.

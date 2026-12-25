@@ -58,7 +58,7 @@ export interface Adapter {
 	stack: string;
 	transport: string;
 	topology: string;
-	capabilities?: { min_latency: boolean; max_latency: boolean };
+	capabilities?: { min_latency: boolean; max_latency: boolean; decoupled_latency?: boolean };
 	versions: Record<string, string> | null;
 }
 

@@ -78,14 +78,18 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
         raise ValueError("unexpected negotiated sample rate")
     if type(channels) is not int or channels != 1:
         raise ValueError("Voice AI requires mono audio")
+    endpoints = (data, data["agent"]) if isinstance(data.get("agent"), dict) else (data,)
+    for role in endpoints:
+        role_min = role.get("min_latency_ms")
+        if role_min is not None:
+            if type(role_min) is not int or role_min < 0:
+                raise ValueError("min_latency_ms must be null or a non-negative integer")
+            if role_min > 0 and expected.name not in _FLOOR_CAPABLE:
+                raise ValueError(f"{expected.name} cannot enforce a non-zero min_latency_ms floor")
+        if min_latency_ms > 0 and expected.name in _FLOOR_CAPABLE:
+            if role_min is None or role_min < min_latency_ms:
+                raise ValueError("min_latency_ms floor was not observed from the live adapter")
     observed_min = data.get("min_latency_ms")
-    if observed_min is not None:
-        if type(observed_min) is not int or observed_min < 0:
-            raise ValueError("min_latency_ms must be null or a non-negative integer")
-        if observed_min > 0 and expected.name not in _FLOOR_CAPABLE:
-            raise ValueError(f"{expected.name} cannot enforce a non-zero min_latency_ms floor")
-    if min_latency_ms > 0 and expected.name in _FLOOR_CAPABLE and observed_min is None:
-        raise ValueError("min_latency_ms floor was not observed from the live adapter")
     observed_latency = data.get("max_latency_ms")
     if expected.name in _UNCAPPED:
         if "max_latency_ms" not in data or observed_latency is not None:

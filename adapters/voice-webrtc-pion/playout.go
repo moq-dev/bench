@@ -30,6 +30,7 @@ type speaker struct {
 	floor   time.Duration
 	limit   time.Duration
 	queue   []arrival
+	firstAt time.Time
 	end     time.Time
 	next    uint32
 	started bool
@@ -48,6 +49,9 @@ func (s *speaker) push(p *rtp.Packet, now time.Time) {
 	if found {
 		return
 	}
+	if s.firstAt.IsZero() {
+		s.firstAt = now
+	}
 	s.queue = slices.Insert(s.queue, i, arrival{p, now})
 	if time.Duration(len(s.queue))*period > s.limit {
 		// Stay current, like NetEq discarding a full buffer.
@@ -63,14 +67,18 @@ func (s *speaker) pop(now time.Time) (*rtp.Packet, time.Time) {
 	}
 	p := s.queue[0]
 	if !s.started && s.floor > 0 {
-		ready := p.at.Add(s.floor)
+		ready := s.firstAt.Add(s.floor)
 		if now.Before(ready) {
 			return nil, time.Time{}
 		}
 		s.queue = s.queue[1:]
+		at := ready
+		if p.at.After(at) {
+			at = p.at
+		}
 		s.next = p.Timestamp + samples
 		s.started = true
-		return p.Packet, ready
+		return p.Packet, at
 	}
 	s.queue = s.queue[1:]
 	at := s.end

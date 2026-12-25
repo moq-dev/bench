@@ -53,6 +53,15 @@ class Row:
     presentation: Presentation | ByMode
     can_floor_min: bool = True
     can_cap_max: bool = True
+    can_decoupled: bool = True
+
+    def supports_budget(self, min_ms: int | None, max_ms: int | None) -> bool:
+        """Whether this row enforces at least one bound of the requested budget."""
+        if min_ms is None and max_ms is None:
+            return True
+        if min_ms is not None and max_ms is not None and min_ms != max_ms and not self.can_decoupled:
+            return False
+        return (min_ms is not None and self.can_floor_min) or (max_ms is not None and self.can_cap_max)
 
     def modes(self, scenario: str) -> tuple[Mode, ...]:
         """Which end holds the impaired link.
@@ -71,17 +80,18 @@ class Row:
 
 
 ROWS = {
-    "moq-native-direct": Row("quic", "direct", ("moq",), "runner"),
-    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner"),
+    "moq-native-direct": Row("quic", "direct", ("moq",), "runner", can_decoupled=False),
+    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner", can_decoupled=False),
     "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"),
-                         ByMode(sender="runner", receiver="browser")),
-    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser"),
+                         ByMode(sender="runner", receiver="browser"), can_decoupled=False),
+    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser", can_decoupled=False),
     "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser", can_cap_max=False),
-    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner", can_floor_min=False),
-    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner", can_floor_min=False),
+    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner", can_floor_min=False, can_cap_max=False),
+    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner",
+                                    can_floor_min=False, can_cap_max=False),
     "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner", can_floor_min=False, can_cap_max=False),
     "webrtc-str0m-neteq-p2p": Row("webrtc-udp", "p2p", ("str0m", "neteq"), "runner"),
-    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser"),
+    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser", can_cap_max=False),
     "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser", can_cap_max=False),
 }
 
@@ -133,6 +143,9 @@ def matrix():
     """Gate all rows before impairment, including both browser/server roles."""
     for group, scenarios in GROUPS.items():
         for scenario in scenarios:
+            budget = scenario_budget(scenario)
             for adapter, row in ROWS.items():
+                if not row.supports_budget(*budget):
+                    continue
                 for mode in row.modes(scenario):
                     yield Cell(adapter, group, scenario, mode)

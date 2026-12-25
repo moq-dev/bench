@@ -175,6 +175,7 @@ class Runner(unittest.TestCase):
             ("video", "frames_received_pct", 97.99), ("video", "vmaf", None),
             ("video", "vmaf", {"mean": 69.99, "p05": 0}), ("audio", "visqol_mos", 2.79),
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
+            ("av_sync", "lip_sync_ms", None),
         ):
             with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError):
                 bundle.clean(good, bundle.metrics(good))
@@ -200,16 +201,18 @@ class Runner(unittest.TestCase):
         ):
             with self.subTest(bad=bad), patch.dict(self.manifest, latency_budget=bad), self.assertRaises(ValueError):
                 self.verify(game)
-        # Bare str0m has no playout buffer, so it must report null for both bounds.
-        bare = Cell("webrtc-str0m-p2p", "workloads", "game-stream", "sender")
-        bare_manifest = {
-            **self.manifest, "adapter": bare.adapter, "versions": {"str0m": "0.26.0"},
-            "latency_budget": dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=None, applied_max_ms=None),
-        }
-        transport.verify(bare, 1, bare_manifest, self.impaired, dict(origin_ms=5000))
-        bare_manifest["latency_budget"]["applied_min_ms"] = 200
-        with self.assertRaisesRegex(ValueError, "cannot enforce applied_min_ms"):
+        # Bare str0m and Pion have no configurable playout-latency bound, so both must report null.
+        for adapter, versions in (("webrtc-str0m-p2p", {"str0m": "0.26.0"}), ("webrtc-pion-p2p", {"pion": "v4.0.0"})):
+            bare = Cell(adapter, "workloads", "game-stream", "sender")
+            bare_manifest = {
+                **self.manifest, "adapter": bare.adapter, "versions": versions,
+                "latency_budget": dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=None, applied_max_ms=None),
+            }
             transport.verify(bare, 1, bare_manifest, self.impaired, dict(origin_ms=5000))
+            for field, val in (("applied_min_ms", 200), ("applied_max_ms", 1000)):
+                with self.subTest(adapter=adapter, field=field), patch.dict(bare_manifest["latency_budget"], {field: val}):
+                    with self.assertRaisesRegex(ValueError, f"cannot enforce {field}"):
+                        transport.verify(bare, 1, bare_manifest, self.impaired, dict(origin_ms=5000))
         # NetEq supports both bounds, but min cannot exceed max.
         neteq = Cell("webrtc-str0m-neteq-p2p", "workloads", "game-stream", "sender")
         neteq_manifest = {
@@ -220,6 +223,12 @@ class Runner(unittest.TestCase):
         neteq_manifest["latency_budget"]["applied_min_ms"] = 1200
         with self.assertRaisesRegex(ValueError, "exceeds"):
             transport.verify(neteq, 1, neteq_manifest, self.impaired, dict(origin_ms=5000))
+        # One-sided diagnostic overrides that invert a workload's preset default are rejected up front.
+        from . import __main__ as runner_main
+        with self.assertRaisesRegex(ValueError, "must not exceed"):
+            runner_main.run(self.root / "inv", adapter="webrtc-chrome-p2p", scenario="game-stream", max_latency_ms=100)
+        with self.assertRaisesRegex(ValueError, "empty matrix"):
+            runner_main.run(self.root / "skip", adapter="webrtc-str0m-p2p", scenario="game-stream")
 
     def test_lock_and_contention(self):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
@@ -234,8 +243,12 @@ class Runner(unittest.TestCase):
 
     def test_matrix(self):
         cells = list(matrix())
-        # Clean once per row and once more for JS Direct. Nine limited networks (7 interactive + 2 workloads), in both modes where they differ.
-        self.assertEqual(len(set(cells)), 12 + 9 * (6 + 2 * 5))
+        # Clean (12) + 7 interactive limited networks (7 * 16) + game-stream (6) + screen-share (13).
+        self.assertEqual(len(set(cells)), 12 + 7 * (6 + 2 * 5) + 6 + 13)
+        self.assertEqual({cell.adapter for cell in cells if cell.scenario == "game-stream"},
+                         {"webrtc-chrome-p2p", "webrtc-str0m-neteq-p2p", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
+        self.assertEqual({cell.adapter for cell in cells if cell.scenario == "screen-share"},
+                         ROWS.keys() - {"webrtc-pion-p2p", "webrtc-pion-mediasdk-p2p", "webrtc-str0m-p2p"})
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
         self.assertEqual(len(ROWS), 11)

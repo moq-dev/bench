@@ -28,17 +28,13 @@ impl Sent {
 
     /// Record one datagram. `resend` tells whether a payload type carries RTX.
     /// Blank padding/probe packets carry the RTP padding bit (`0x20`) and are excluded;
-    /// RTX packets without recent NACKs are str0m bandwidth probes and are not billed as loss.
+    /// RTX packets are classified dynamically in `left` once NACKs are observed.
     pub fn add(&mut self, now: Instant, datagram: &[u8], resend: impl Fn(u8) -> bool) {
         if let Some((pt, payload, padded)) = rtp(datagram) {
             if padded {
                 return;
             }
-            let recent_nack = self
-                .last_nack
-                .is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(1500));
-            let is_resend = resend(pt) && recent_nack;
-            self.packets.push_back((now, payload, is_resend));
+            self.packets.push_back((now, payload, resend(pt)));
             self.expire(now);
         }
     }
@@ -47,8 +43,15 @@ impl Sent {
     /// https://webrtc.googlesource.com/src/+/refs/heads/main/modules/video_coding/fec_controller_default.cc
     pub fn left(&mut self, estimate: i32, now: Instant) -> i32 {
         self.expire(now);
+        let recent_nack = self
+            .last_nack
+            .is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(1500));
         let total: usize = self.packets.iter().map(|p| p.1).sum();
-        let resent: usize = self.packets.iter().filter(|p| p.2).map(|p| p.1).sum();
+        let resent: usize = if recent_nack {
+            self.packets.iter().filter(|p| p.2).map(|p| p.1).sum()
+        } else {
+            0
+        };
         let share = (resent as f64 / total.max(1) as f64).min(0.5);
         (f64::from(estimate) * (1. - share)) as i32
     }
@@ -121,6 +124,13 @@ mod tests {
         sent.add(start, &packet(VIDEO, 500), |pt| pt == RTX);
         sent.add(start, &padded_packet(RTX, 500), |pt| pt == RTX);
         assert_eq!(sent.left(1000, start), 1000);
+        // RTX sent before the stats callback reports a NACK is deducted once NACKs arrive.
+        let mut delayed = Sent::default();
+        delayed.add(at(0), &packet(VIDEO, 750), |pt| pt == RTX);
+        delayed.add(at(50), &packet(RTX, 250), |pt| pt == RTX);
+        assert_eq!(delayed.left(1000, at(60)), 1000);
+        delayed.observe_nacks(at(100), 1);
+        assert_eq!(delayed.left(1000, at(100)), 750);
     }
 
     #[test]

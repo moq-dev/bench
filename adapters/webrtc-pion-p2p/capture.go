@@ -297,9 +297,6 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 		}
 		// Allow the deepest epoch queue and propagation after the last packet.
 		gapWait := patience(rtt)
-		if r.maxLatencyMs >= 0 {
-			gapWait = time.Duration(r.maxLatencyMs) * time.Millisecond
-		}
 		if finished && tail == nil && !drained {
 			tail = time.After(max(6*time.Second, 2*time.Second+gapWait))
 		}

@@ -34,7 +34,7 @@ def token(key, name, **grants):
     return (body + b"." + encode(hmac.digest(key.encode(), body, "sha256"))).decode()
 
 
-def serve(ip, config, min_latency_ms=None, max_latency_ms=None):
+def serve(ip, config):
     """Start the SFU on the peer's veth address, and on loopback for the unimpaired client."""
     key = secrets.token_hex(32)
     room = dict(
@@ -42,18 +42,6 @@ def serve(ip, config, min_latency_ms=None, max_latency_ms=None):
         sync_streams=True,
         enabled_codecs=[dict(mime=mime) for mime in ("audio/opus", "audio/red", "video/h264", "video/rtx")],
     )
-    budget = None
-    if min_latency_ms is not None or max_latency_ms is not None:
-        # RTP playout-delay header extension carries 10 ms units (0..40,950 ms).
-        applied_min = 0 if min_latency_ms is None else min(40950, round(min_latency_ms / 10) * 10)
-        applied_max = 40950 if max_latency_ms is None else min(40950, max(applied_min, round(max_latency_ms / 10) * 10))
-        room["playout_delay"] = dict(enabled=True, min=applied_min, max=applied_max)
-        budget = dict(
-            requested_min_ms=min_latency_ms,
-            requested_max_ms=max_latency_ms,
-            applied_min_ms=applied_min if min_latency_ms is not None else None,
-            applied_max_ms=applied_max if max_latency_ms is not None else None,
-        )
     config.write_text(json.dumps(dict(
         port=SIGNAL, bind_addresses=[LOOPBACK], keys=dict(bench=key),
         room=room,
@@ -72,10 +60,7 @@ def serve(ip, config, min_latency_ms=None, max_latency_ms=None):
     tokens = dict(sender=token(key, "sender", roomJoin=True, canPublish=True, canSubscribe=False),
                   receiver=token(key, "receiver", roomJoin=True, canPublish=False, canSubscribe=True),
                   admin=token(key, "admin", roomAdmin=True))
-    session = dict(tokens=tokens, versions=dict(livekit=json.loads(line.split("\t")[-1])["version"]))
-    if budget is not None:
-        session["latency_budget"] = budget
-    return server, session
+    return server, dict(tokens=tokens, versions=dict(livekit=json.loads(line.split("\t")[-1])["version"]))
 
 
 def drive(payload, capture):
@@ -119,8 +104,7 @@ def main():
                 Path(payload["input_pcm"]).write_bytes(audio.readframes(audio.getnframes()))
         server = None
         if args.role == "peer":
-            server, payload["session"] = serve(args.local_ip, scratch / "server.yaml",
-                                               args.min_latency_ms, args.max_latency_ms)
+            server, payload["session"] = serve(args.local_ip, scratch / "server.yaml")
         try:
             with open(args.output_video, "w+b") if args.output_video else nullcontext() as capture:
                 sizes = drive(payload, capture)

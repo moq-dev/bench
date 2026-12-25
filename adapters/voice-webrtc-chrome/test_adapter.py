@@ -83,10 +83,13 @@ class Manifest(unittest.TestCase):
         self.assertEqual(self.build()["min_latency_ms"], 750)
         self.assertIsNone(self.build("default")["max_latency_ms"])
         self.assertIsNone(self.build("default")["min_latency_ms"])
-        # Chromium that ignored the applied target cannot claim it.
+        # Applied floor comes from receiver.jitterBufferTarget; adaptive target stays separate.
         live = observation()["live"]
-        live["received"]["jitterBufferTargetDelay"] = 40
-        self.assertEqual(self.build(live=live)["min_latency_ms"], 40)
+        live["received"]["jitterBufferTargetDelay"] = 820
+        built = self.build(live=live, applied=750)
+        self.assertEqual(built["min_latency_ms"], 750)
+        self.assertAlmostEqual(built["jitter_buffer_target_delay_ms"], 820)
+        self.assertIsNone(self.build(applied=None)["min_latency_ms"])
 
     def test_route_must_match(self):
         stray = [{"pair": {"local": "10.231.0.1:6000", "remote": "10.231.0.2:1"}}]

@@ -36,8 +36,9 @@ def build(adapter, role, endpoint, interface, version, result):
         # Capture rejects any decoded block that is not mono.
         "channels": 1,
         # jitterBufferTarget sets a minimum playout floor only, never a skip cap.
-        # Both rows report max_latency_ms as null and report their live buffer wait.
-        "min_latency_ms": None if result["applied"] is None else round(target),
+        # Report the live RTCRtpReceiver.jitterBufferTarget readback as min_latency_ms,
+        # and keep the cumulative adaptive average in jitter_buffer_target_delay_ms.
+        "min_latency_ms": None if result["applied"] is None else round(result["applied"]),
         "max_latency_ms": None,
         "jitter_buffer_target_ms": result["applied"],
         "jitter_buffer_target_delay_ms": target,

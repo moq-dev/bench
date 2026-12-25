@@ -133,7 +133,7 @@ fn main() -> Result<()> {
     let desired = Bitrate::kbps(INITIAL as u64);
     let mut rtc = RtcConfig::new()
         .set_crypto_provider(Arc::new(rind_str0m::default_provider()))
-        .set_stats_interval(Some(Duration::from_secs(1)))
+        .set_stats_interval(Some(Duration::from_millis(100)))
         .clear_codecs()
         .enable_opus(true, false)
         .enable_h264(true)

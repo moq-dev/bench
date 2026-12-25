@@ -79,13 +79,13 @@ const panels = PLOTS.map((plot) => {
 
 {stacks.length > 0 && (
 	<div class="av-tradeoff">
-		{panels.map(({ title, about, xMetric, yMetric, points, unplotted, xTop, yLow, yTop, x, y }) => {
+		{panels.map(({ title, about, xKey, yKey, xMetric, yMetric, points, unplotted, xTop, yLow, yTop, x, y }) => {
 			const base = HEIGHT - BOTTOM;
 			return (
 				<figure>
 					<figcaption>
 						<h3>{title}</h3>
-						<p>{about}{unplotted.length > 0 && ` Unplotted (nothing arrived): ${unplotted.join(", ")}.`}</p>
+						<p>{about} Dots show adapter medians across seeds; bars span min to max.{unplotted.length > 0 && ` Unplotted (missing seed measurement): ${unplotted.join(", ")}.`}</p>
 					</figcaption>
 					<svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${title}: ${points.map((point) => `${point.adapter.label} ${point.xv.text}, ${point.yv.text}`).join("; ") || "no measured points"}`}>
 						{[0, 0.5, 1].map((part) => {
@@ -108,10 +108,16 @@ const panels = PLOTS.map((plot) => {
 						{points.map(({ adapter, at, xv, yv, xSpread, ySpread, frames }) => {
 							const cx = x(xSpread.median);
 							const cy = y(ySpread.median);
+							const seen = new Set([xKey, yKey]);
+							const paired = [...xv.paired, ...yv.paired, frames].filter((item) => {
+								if (seen.has(item.key)) return false;
+								seen.add(item.key);
+								return true;
+							});
 							const lines = [
 								`${xMetric.label}: ${xv.text}${xv.range ? ` (${xv.range})` : ""}`,
 								`${yMetric.label}: ${yv.text}${yv.range ? ` (${yv.range})` : ""}`,
-								beside(frames),
+								...paired.map((item) => beside(item)),
 							];
 							return (
 								<a href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>

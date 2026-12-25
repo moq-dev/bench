@@ -223,7 +223,7 @@ func (p *peer) listen(ctx context.Context) error {
 		if len(p.speaker.queue) > 0 {
 			target := p.speaker.end
 			if !p.speaker.started && p.speaker.floor > 0 {
-				target = p.speaker.queue[0].at.Add(p.speaker.floor)
+				target = p.speaker.firstAt.Add(p.speaker.floor)
 			}
 			due = time.After(time.Until(target))
 		}

@@ -66,9 +66,13 @@ pub struct Player {
 impl Player {
     pub fn new(speaker: Speaker, min_latency_ms: Option<u32>, max_latency_ms: Option<u32>) -> Self {
         let mut config = Config::default();
-        if let Some(max_ms) = max_latency_ms {
+        if let Some(max_ms) = max_latency_ms.filter(|&ms| ms > 0) {
             config.max_delay_ms = max_ms as i32;
-            config.max_packets_in_buffer = config.max_packets_in_buffer.max((max_ms as usize / 20) * 2 + 50);
+        }
+        if let Some(ms) = max_latency_ms.into_iter().chain(min_latency_ms).max() {
+            config.max_packets_in_buffer = config
+                .max_packets_in_buffer
+                .max((ms as usize / 20) * 2 + 50);
         }
         let mut neteq = NetEq::builder(config).build();
         let applied_min_ms = min_latency_ms.and_then(|ms| {
@@ -76,7 +80,10 @@ impl Player {
                 .set_base_minimum_delay_ms(ms as i32)
                 .then(|| neteq.get_base_minimum_delay_ms() as u32)
         });
-        let applied_max_ms = max_latency_ms.and_then(|ms| neteq.set_maximum_delay(ms as i32).then_some(ms));
+        // NetEq treats 0 as "remove max delay cap", so only positive ceilings are enforced.
+        let applied_max_ms = max_latency_ms
+            .filter(|&ms| ms > 0)
+            .and_then(|ms| neteq.set_maximum_delay(ms as i32).then_some(ms));
         Self {
             state: Arc::new(Mutex::new(State { neteq, stop: false })),
             playing: Arc::default(),

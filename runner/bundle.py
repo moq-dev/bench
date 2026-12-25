@@ -70,6 +70,8 @@ def clean(report, values):
             raise ValueError(f"Clean requires {key} >= {floor}")
     if values["audio.silence_pct"] > POLICY["max_silence_pct"]:
         raise ValueError("excessive Clean silence")
+    if values["av_sync.lip_sync_ms.p50"] is None:
+        raise ValueError("Clean requires av_sync.lip_sync_ms")
 
 
 def summarize(values):
