@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-set -eu
-exec "$(dirname "$0")/../webrtc-str0m-p2p/run" --adapter webrtc-str0m-neteq-p2p "$@"

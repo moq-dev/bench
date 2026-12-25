@@ -24,10 +24,10 @@ SECONDS = 4
 class Live(unittest.TestCase):
     def test_captures_build_nothing(self):
         built = [path.parent.name for path in ROOT.glob("adapters/webrtc-*/build")]
-        self.assertEqual(len(built), 5)
+        self.assertEqual(len(built), 1)
         build(ROOT / "adapters" / name / "run" for name in built)
         # Nothing here is graded, so it needs no lock, idle host or warmup. A clip this short also proves
-        # nothing about the link: Pion gets only half its first seconds across, right at the runner's floor.
+        # nothing about the link.
         with (tempfile.TemporaryDirectory() as directory, patch.object(host, "MAX_WAIT_MS", math.inf),
               patch.object(transport, "verify", lambda *_: {}), patch.object(transport.presentation, "present", lambda *_: {}),
               patch.dict(POLICY, warmup_s=0, min_idle_pct=0, duration_s={"low-bw": SECONDS})):

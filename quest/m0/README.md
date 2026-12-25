@@ -5,8 +5,8 @@
 Build the open-source black-box media stamper & perceptual grader (VMAF, ViSQOL
 v3, glass-to-glass latency, freezes, lip sync, first-class startup metrics,
 uniform post-warmup steady-state window, side-by-side MP4s), the anti-tamper
-dual 1:1 Linux two-netns `veth` + `tc netem` orchestrator, and all 11 v1
-adapters (4 MoQ + 7 WebRTC) using H.264 + Opus and each stack's own built-in
+dual 1:1 Linux two-netns `veth` + `tc netem` orchestrator, and all 7 v1
+adapters (4 MoQ + 3 WebRTC) using H.264 + Opus and each stack's own built-in
 adaptation.
 
 ## Plan

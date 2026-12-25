@@ -16,7 +16,7 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   Chrome 160 is the stable release (planned for 2027-01-05), because the MoQ JS
   rows need its default `WebTransport.getStats()` send-rate estimates.
 - ✅ No retries: one disturbed capture ends a run, so the host that measures must
-  stay quiet for all 372 (rejected: recording a disturbed capture again).
+  stay quiet for all 327 (rejected: recording a disturbed capture again).
 - ✅ "wtf trim it down, use nixos, and set nice levels if you have to": the A/V
   matrix keeps only tests that no other repeats, and runs are measured on `nixos`
   with priority over other work there (rejected: cloud VMs created for each run).
@@ -32,7 +32,7 @@ Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
   Chromium exposes the estimates with no feature flag. If it slipped, wait.
-- Run the full matrix, 124 cells × 3 seeds = 372 captures and about 6½ hours,
+- Run the full matrix, 109 cells × 3 seeds = 327 captures and about 5¾ hours,
   one of them for grading on 8 cores, by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.
 - If a capture is voided for contention, the run ends and can't resume. Fix the
@@ -64,7 +64,6 @@ Steps:
 ## Required
 
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
-- [Drop the 4 DIY native WebRTC A/V rows (Pion and str0m)](/quest/m0/drop-diy-webrtc-av.md) - trims the v1 A/V matrix to the 7 end-to-end stacks before epoch 1 locks
 
 ## Closes
 
