@@ -64,6 +64,7 @@ Steps:
 ## Required
 
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
+- [Drop the 4 DIY native WebRTC A/V rows (Pion and str0m)](/quest/m0/drop-diy-webrtc-av.md) - trims the v1 A/V matrix to the 7 end-to-end stacks before epoch 1 locks
 
 ## Closes
 
