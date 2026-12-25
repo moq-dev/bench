@@ -238,7 +238,7 @@ class Golden(unittest.TestCase):
         output = self.temp / "result"
         subprocess.run(["grader/grade", self.ref, self.temp, output], check=True)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 7)
+        self.assertEqual(report["schema_version"], 8)
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
         self.assertEqual(v["frames_received_pct"], 100)
@@ -279,6 +279,43 @@ class Golden(unittest.TestCase):
         self.assertEqual(a["underruns"], 1)
         self.assertAlmostEqual(a["silence_pct"], 100 / 150)
         self.assertAlmostEqual(a["latency_ms"]["p95"], 80)
+
+    def waiting(self, pcm, waits):
+        """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
+        clock = 70 + np.arange(len(pcm)) / 48
+        for sample, ms in waits.items():
+            clock[sample:] += ms
+        _, latency = audio.align(self.speech, pcm, clock)
+        return {step for step, value in enumerate(latency) if value is None}, latency
+
+    def test_late_packet_loses_nothing_it_carried(self):
+        steps = range(20, 280, 20)
+        for ms in (0.03, 0.5, 1.9):
+            with self.subTest(ms=ms):
+                # Inside a step, as Opus lookahead puts every packet boundary.
+                lost, latency = self.waiting(self.speech, {step * 480 + 200: ms for step in steps})
+                self.assertEqual(lost, set())
+                # Each wait delays all later sound for good.
+                for count, step in enumerate(steps, 1):
+                    self.assertAlmostEqual(latency[step + 1], 70 + count * ms, delta=0.2)
+
+    def test_stall_loses_the_step_it_interrupts(self):
+        for ms in (2.1, 10, 500):
+            with self.subTest(ms=ms):
+                self.assertEqual(self.waiting(self.speech, {60 * 480 + 200: ms})[0], {60})
+        # Waits add up within a step.
+        self.assertEqual(self.waiting(self.speech, {60 * 480 + 100: 1.2, 60 * 480 + 300: 1.2})[0], {60})
+
+    def test_short_wait_hides_no_lost_packet(self):
+        start = 60 * 480 + 200
+        for ms in (2.5, 10, 20):
+            pcm = np.delete(self.speech, slice(start, start + round(ms * 48)))
+            gapless = self.waiting(pcm, {})[0]
+            with self.subTest(ms=ms):
+                self.assertTrue(gapless)
+                # What follows a lost packet may play at once, a little late, or after the whole gap.
+                self.assertLessEqual(gapless, self.waiting(pcm, {start: 1.9})[0])
+                self.assertLessEqual(gapless | {60}, self.waiting(pcm, {start: ms})[0])
 
     def test_catch_up_and_postroll(self):
         ids = [0, *range(16, 90), *([89] * 30)]
