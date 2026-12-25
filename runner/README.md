@@ -384,6 +384,9 @@ All transports bind the agent veth. The caller connects to the endpoint supplied
 by the runner, and every media packet crosses the dedicated veth path.
 Both processes exit zero after media drain.
 
+If the adapter compiles, put that in an executable `build` beside `run`. The runner calls it once
+before the first capture, with network access. A build during a call would take its cores.
+
 Write separate observations to each role's `--manifest-out` and `--events-out`.
 Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
 rate, channels, and versions. The agent reports its bound `local` socket,
