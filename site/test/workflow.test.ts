@@ -221,6 +221,9 @@ test("a run reaches the upload sealed and whole", async () => {
 	const sealed = join(measured, "temp/run.tar.age");
 	await Bun.write(join(measured, `temp/${RUN_ID}/index.json`), "the real numbers");
 	await Bun.write(join(measured, "temp/host.json"), "{}");
+	// The run's own checkout, which has no changes yet. A git hook sets GIT_DIR, which would point at the real one.
+	await Bun.write(join(measured, ".gitignore"), "*\n");
+	await Bun.$`git init --quiet`.cwd(measured).env({ PATH: process.env.PATH });
 
 	const seal = (run: string) =>
 		step("measure", "Seal the run", measured, {
@@ -245,6 +248,9 @@ test("a run reaches the upload sealed and whole", async () => {
 	expect((await open("damaged")).ok).toBeFalse();
 	// Half a pipe is no run.
 	expect((await seal("another-run")).ok).toBeFalse();
+	// Only this machine can tell that a run measured something other than the commit it names.
+	await Bun.write(join(measured, ".gitignore"), "temp\n");
+	expect(await seal(RUN_ID)).toMatchObject({ ok: false, output: "?? .gitignore\n" });
 });
 
 test("a link in the built site stops the deploy", async () => {

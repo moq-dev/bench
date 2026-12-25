@@ -108,8 +108,9 @@ Cloudflare items go in the account that owns `moq.dev`.
 
 ## When publishing fails
 
-`measure` seals and uploads a finished run even if its check fails, because its machine is wiped after the job. The run
-stays sealed on GitHub for 30 days, and nothing has to be measured again:
+`measure` seals and uploads a finished run even if its check fails, because its machine is wiped after the job. The one
+exception is a checkout that changed while it measured, since such a run isn't its commit's. The run stays sealed on GitHub
+for 30 days, and nothing has to be measured again:
 
 - **An upload was interrupted:** re-run the `upload` job.
 - **The publisher has a bug:** land the fix on `main`, then dispatch `publish` with the suite and the ID of the workflow run
@@ -119,4 +120,6 @@ stays sealed on GitHub for 30 days, and nothing has to be measured again:
   gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<workflow run ID>
   ```
 
-The fix can't change what counts as a passing run: a run measured under another `SCHEMA_VERSION` is refused.
+The fix can't change what counts as a passing run. A run measured under another `SCHEMA_VERSION`, matrix or `moq` pin is
+refused, so publish before `main` changes any of them. If part of the run was uploaded, its description can't change either,
+because R2 keeps what it has.

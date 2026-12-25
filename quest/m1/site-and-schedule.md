@@ -27,8 +27,9 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   MoQ looks better (rejected: waiting for
   [moq-dev/moq#13628](https://github.com/moq-dev/moq/issues/13628), or for every
   MoQ issue this benchmark filed).
-- ✅ If [moq-dev/moq#13684](https://github.com/moq-dev/moq/issues/13684) isn't in our
-  `moq` pin by 2027-01-05, launch without `moq-js-direct`. The site names the row as
+- ✅ If [moq-dev/moq#13684](https://github.com/moq-dev/moq/issues/13684) isn't fixed and in our
+  `moq` pin by 2027-01-05, launch without `moq-js-direct`
+  ([recorded](https://github.com/moq-dev/bench/issues/6#issuecomment-8045724695)). The site names the row as
   left out because it failed the lip sync gate, with a link to the bug, and a later run
   adds it (rejected: waiting for the fix, or loosening the gate).
 
@@ -36,6 +37,10 @@ Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
   Chromium exposes the estimates with no feature flag. If it slipped, wait.
+- Settle `moq-js-direct`. If the fix is in our pin, finish
+  [Verify all 4 v1 MoQ adapters](/quest/m0/adapters-moq/README.md) first. If not, take the
+  row out of `runner/matrix.py`, correct the counts below, and add the notice to the site.
+  That quest then stays open for the run that adds the row.
 - Run the full matrix, 124 cells × 3 seeds = 372 captures and about 6½ hours,
   one of them for grading on 8 cores, by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.
@@ -51,21 +56,9 @@ Steps:
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev` from
   `moq.dev` and ask the maintainer to try and promote it.
 
-## Waiting
-
-- Maintainer (action): approve the runner that measures. It doesn't exist yet:
-  register it on `nixos`, with the priority over other work there that
-  [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) settles. Verify
-  that the runner is online, admits only `bench.yml` on `main`, and has the label
-  that `measure` names in `bench.yml`.
-
 ## Scheduled
 
 - 2027-01-05 - Chrome 160 is planned to become stable
-
-## Required
-
-- [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
 
 ## Closes
 

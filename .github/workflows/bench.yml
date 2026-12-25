@@ -99,12 +99,15 @@ jobs:
           python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > "$RUNNER_TEMP/host.json"
       # Anyone can download the artifacts of a public repository, and nothing is published yet.
       # This machine is wiped after the job, so a run that fails the check is kept too. `publish` can still take it.
+      # But a later checkout is always clean, so only this one can refuse a run that didn't measure its commit.
       - name: Seal the run
         id: seal
         if: "!cancelled() && steps.measured.outcome == 'success'"
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: |
+          changes=$(git status --porcelain)
+          [ -z "$changes" ] || { echo "$changes"; exit 1; }
           tar -c -C "$RUNNER_TEMP" host.json "$RUN_ID" |
             nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/run.tar.age"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
