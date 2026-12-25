@@ -1,12 +1,13 @@
-# m3: simplify adapters, runner, and site
+# m3: simplify adapters, runner, and site, and expand post-launch epochs
 
 ## Goal
 
 Consolidate duplicated browser/WebRTC adapter infrastructure, shared runner and
-publisher primitives, premature site code, and redundant Voice toolchains so
-`moq-dev/bench` stays lean, fast to test, and easy to extend across future
-epochs without weakening any `AGENTS.md` Anti-Tamper rule or blocking the
-`2027-01-05` launches.
+publisher primitives, premature site code, and redundant Voice toolchains — and
+prepare post-launch epoch-2 benchmark suites (such as harder conferencing AEC
+stress rooms) — so `moq-dev/bench` stays lean, fast to test, and easy to extend
+across future epochs without weakening any `AGENTS.md` Anti-Tamper rule or
+blocking the `2027-01-05` launches.
 
 ## Plan
 
