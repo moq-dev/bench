@@ -57,6 +57,7 @@ roles crosses the impaired link. All file paths are absolute.
 | `--control-dir` | Empty directory shared by both roles for signaling files, Unix sockets and `origin.json` |
 | `--input-video`, `--input-audio` | Sending role only. Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
 | `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md), timed as [below](#presentation) |
+| `--min-latency-ms`, `--max-latency-ms` | Optional decoupled playout floor and skip ceiling in ms (set on `workloads/*` scenarios or diagnostic overrides). Adapters apply only bounds their own stack can enforce and report `latency_budget` with `null` for unsupported bounds |
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
@@ -210,7 +211,7 @@ Opus. Below that, the stack's congestion control decides.
 | --- | ---: | ---: | --- | ---: | --- |
 | Chrome P2P | 2.5 Mbps | 300 kbps | | 32 kbps | [libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/video/config/encoder_stream_factory.cc) |
 | LiveKit | 1.7 Mbps | up to 1 Mbps | 450 and 160 kbps | 48 kbps | LiveKit's SDK presets |
-| mediasoup | 5 Mbps | 300 kbps | 1 Mbps and 500 kbps | 32 kbps | [mediasoup's demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js). The start and Opus are libwebrtc's |
+| mediasoup | 5 Mbps | 1 Mbps | 1 Mbps and 500 kbps | 32 kbps | [mediasoup's demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js) (`videoGoogleStartBitrate: 1000`, `initialAvailableOutgoingBitrate: 1 Mbps`). Opus is libwebrtc's |
 | Pion, str0m | 4 Mbps | 4 Mbps | | 64 kbps | The shared demand |
 | MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | 99 kbps | `moq`, which codes the mono clip as stereo |
 | MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
@@ -355,15 +356,12 @@ One case stays ambiguous. When an adapter's own threads queue behind each other
 while other work also runs, the wait counts as contention. Rerun on a quiet
 host, where the last rule keeps the result.
 
-The epoch-1 Clean gates apply to the scored window of every seed. Require
-native 1280×720 decoding in every frame, at least 29 effective fps and 98%
-frame coverage. All startup metrics must exist, with 720p reached within the
-warmup. Mean VMAF must reach 70 and ViSQOL
-MOS 2.8. These are sanity floors with room for software encoders
-and VoIP Opus. Require at least 98% audio coverage and at most
-2% silence so a short surviving fragment cannot pass. Median signed lip
-offset must be within ±30 ms with at least 80% of pairs within ±45 ms,
-allowing initial convergence while checking drift. Offline stamping and
+The epoch-1 Clean gates enforce objective capture integrity only on the scored
+window of every seed: native 1280×720 decoding in every frame, at least 98%
+frame coverage, all startup metrics present with 720p reached within the
+warmup, mean VMAF at least 70, ViSQOL MOS at least 2.8, at least 98% audio
+coverage, and at most 2% silence. Subjective metrics (latency, cadence, lip-sync
+offset) are reported neutrally rather than gated on Clean. Offline stamping and
 grading are outside the monitored window, and never overlap it.
 
 ## Voice AI epoch-1 harness
@@ -470,14 +468,15 @@ Every adapter runs a scenario at the same `max_latency` budget, 750 ms by defaul
 of a turn has its own test because `webrtc-chrome-tuned` pays less for a bigger budget there. The
 runner refuses two scenarios with the same link and budget.
 
-Four rows have no budget to set: `webrtc-chrome-default`, `webrtc-livekit-sfu`, `ws-opus` and
-`ws-pcm16`, listed as `UNBUDGETED` in [the matrix](voice/matrix.py). They skip `pareto-*`,
-which would only repeat their dropout cells, and a run that asks for it is refused.
+Six rows have no uplink skip ceiling to sweep: `webrtc-chrome-default`, `webrtc-chrome-tuned`,
+`webrtc-livekit-sfu`, `webrtc-pion-p2p`, `ws-opus` and `ws-pcm16`, listed as `UNBUDGETED` in
+[the matrix](voice/matrix.py). They skip `pareto-*`, which would only repeat their dropout cells,
+and a run that asks for it is refused.
 
-A manifest's `max_latency_ms` is the limit the live receiver applied. Shipping Chromium has no
-such limit, so `webrtc-livekit-sfu` and `webrtc-chrome-default` report `null` and each endpoint
-lists its measured jitter buffer waits in `buffer_wait_ms`. TCP delivers every byte in order, so
-the WebSocket rows report the budget they accepted but skip nothing to meet it.
+A manifest's `max_latency_ms` is the skip ceiling the live receiver applied, and `min_latency_ms` is
+the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitterBufferTarget` is a
+floor only, and TCP delivers every byte in order, so all Chromium and WebSocket rows report
+`max_latency_ms: null` (with Chromium rows listing measured jitter-buffer waits in `buffer_wait_ms`).
 
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 

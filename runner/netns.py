@@ -87,8 +87,12 @@ def setup(namespace, near, far):
     # name local to this run, and sysfs must see the new network namespace.
     subprocess.run(["sh", "-ec", """
         mount --make-rprivate /
-        mkdir -p /run/netns
-        mount -t tmpfs tmpfs /run/netns
+        if [ -d /run/netns ]; then
+            mount -t tmpfs tmpfs /run/netns
+        else
+            mount -t tmpfs tmpfs /run
+            mkdir -p /run/netns
+        fi
         mount -t sysfs sysfs /sys
         ip netns add "$1"
         ip link add "$2" type veth peer name "$3" netns "$1"

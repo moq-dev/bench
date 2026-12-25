@@ -35,6 +35,7 @@ def configure():
     for flag in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--role", choices=("caller", "agent"), required=True)
+    parser.add_argument("--min-latency-ms", type=int, default=0)
     parser.add_argument("--max-latency-ms", type=int, required=True)
     # A WebRTC track takes the reply as it plays, slower than the synthesizer hands it over.
     parser.add_argument("--tts-speed", type=float, required=True)

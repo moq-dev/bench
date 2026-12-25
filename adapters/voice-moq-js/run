@@ -157,7 +157,7 @@ def agent(args, policy, work):
         "mode": "agent", "transport": transport, "local": local, "peer_history": peers.finish(),
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": rendition["bitrate"],
-        "max_latency_ms": observed["max_latency_ms"],
+        "min_latency_ms": None, "max_latency_ms": observed["max_latency_ms"],
         "encoded_bytes": {"up": observed["uplink_bytes"], "down": observed["reply"]["bytes"]},
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "moq_versions": sorted({session["version"] for session in observed["sessions"]}),
@@ -197,7 +197,9 @@ def caller(args, policy, work):
                                       page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint, call=call)))
     hops = Hops(args.impairment_endpoint)
     hops.start()
-    with subprocess.Popen(["node", BUNDLE / "caller.mjs", config], stdout=sys.stderr) as browser:
+    # Never reach the host's own speakers or microphone.
+    environment = {**os.environ, "ALSA_CONFIG_PATH": "/dev/null", "PULSE_SERVER": "unix:/dev/null"}
+    with subprocess.Popen(["node", BUNDLE / "caller.mjs", config], stdout=sys.stderr, env=environment) as browser:
         try:
             record_event(args.events_out, "utterance_started",
                          await_file(args.control_dir / "utterance_started", browser))
@@ -234,7 +236,7 @@ def caller(args, policy, work):
         "hop_history": seen, "media_interface": interfaces.pop(), "aec_mode": "browser-baseline",
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
-        "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
+        "min_latency_ms": None, "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
         "encoded_bytes": {"up": observed["up"]["bytes"], "down": observed["playout"]["bytes"]},
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
@@ -253,6 +255,7 @@ def main():
         parser.add_argument(f"--{name}", required=True)
     for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--min-latency-ms", type=int, default=0)
     parser.add_argument("--max-latency-ms", type=int, required=True)
     parser.add_argument("--tts-speed", type=float, required=True)
     args = parser.parse_args()

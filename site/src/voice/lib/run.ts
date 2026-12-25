@@ -16,6 +16,8 @@ export interface VoiceSeed {
 	codec: { name: string; sample_rate_hz: number; bits_per_second: number };
 	encoder: string;
 	decoder: string;
+	/** Minimum playout floor applied by the stack, or null when not enforced. */
+	min_latency_ms?: number | null;
 	/** How long the stack may wait for late speech, or null when it has no such setting. */
 	budget_ms: number | null;
 	webrtc: Record<"red" | "inband_fec" | "dred" | "audio_nack", boolean> | null;
@@ -37,6 +39,7 @@ export interface VoiceScenario {
 	kind: string;
 	/** The impaired side: `up` carries the caller, `down` the agent. */
 	direction: "up" | "down";
+	min_latency_ms?: number;
 	budget_ms: number;
 	blackout_ms?: number;
 	start_ms?: number;

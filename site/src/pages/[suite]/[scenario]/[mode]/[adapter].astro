@@ -1,4 +1,5 @@
 ---
+import AvNotes from "@/components/AvNotes.astro";
 import Bitrates from "@/components/Bitrates.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
@@ -10,7 +11,7 @@ import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
 import { format } from "@/lib/readout";
-import { copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest().cells).map((path) => {
@@ -36,6 +37,9 @@ const raw = [
 	{ file: "impairment.report.json", about: "What the kernel did to the link" },
 	{ file: "presentation.json", about: "How frames were captured on screen" },
 ];
+const fmtMs = (ms: number) => (ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`);
+const fmtReq = (ms: number | null) => (ms === null ? "default" : fmtMs(ms));
+const fmtApplied = (ms: number | null) => (ms === null ? "not enforced" : fmtMs(ms));
 const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, presented by the runner" };
 ---
 
@@ -46,7 +50,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		</p>
 		<h1>{adapter.label}</h1>
 		<p>{scenario.about}{modes.length > 1 ? ` ${MODES[at.mode].about}` : limited(media(scenario)) && ` This stack runs once. ${ONCE}`}</p>
-		<ul class="facts">{facts(media(scenario)).map((fact) => <li>{fact}</li>)}</ul>
+		<ul class="facts">{[...facts(media(scenario)), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}</ul>
 	</div>
 
 	<Switch
@@ -85,6 +89,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
 				<Seeds run={run} cell={cell} tables={TABLES} />
+				<AvNotes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
 			</section>
 
 			<section aria-labelledby="ran">
@@ -100,6 +105,14 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 							facts={[
 								["Stack", adapter.stack],
 								["Transport", `${adapter.transport}, ${adapter.topology}`],
+								...(seen.latency_budget
+									? [
+											[
+												"Latency bounds",
+												`Requested min ${fmtReq(seen.latency_budget.requested_min_ms)}, max ${fmtReq(seen.latency_budget.requested_max_ms)}; applied min ${fmtApplied(seen.latency_budget.applied_min_ms)}, max ${fmtApplied(seen.latency_budget.applied_max_ms)}`,
+											] as [string, string],
+										]
+									: []),
 								["Encoder", seen.encoder],
 								["Decoder", seen.decoder],
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],

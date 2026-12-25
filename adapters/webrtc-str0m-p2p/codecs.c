@@ -36,7 +36,7 @@ bool start_encoders(int kbps) {
     bitrate(&p, kbps);
     if (x264_param_apply_profile(&p, "baseline")) return false;
     encoder = x264_encoder_open(&p);
-    mic = opus_encoder_create(48000, 1, OPUS_APPLICATION_AUDIO, NULL);
+    mic = opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, NULL);
     return encoder && mic && !opus_encoder_ctl(mic, OPUS_SET_BITRATE(64000));
 }
 
@@ -44,6 +44,7 @@ const char *start_decoders(void) {
     decoder = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
     if (!decoder) return NULL;
     decoder->thread_count = 1;
+    decoder->flags |= AV_CODEC_FLAG_LOW_DELAY;
     if (avcodec_open2(decoder, NULL, NULL)) return NULL;
     speaker = opus_decoder_create(48000, 1, NULL);
     if (!speaker) return NULL;

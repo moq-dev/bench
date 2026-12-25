@@ -16,24 +16,32 @@ const FRAME: usize = 480;
 /// Which source time plays when, for the pictures to follow.
 #[derive(Default)]
 pub struct Playing {
-    now: Mutex<Option<(f64, f64)>>,
+    state: Mutex<(Option<(f64, f64)>, bool)>,
     moved: Condvar,
 }
 impl Playing {
     fn set(&self, source_ms: f64, at: f64) {
-        *self.now.lock().unwrap() = Some((source_ms, at));
+        self.state.lock().unwrap().0 = Some((source_ms, at));
         self.moved.notify_one();
+    }
+    /// Release any waiting video decoder thread during shutdown.
+    pub fn stop(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.moved.notify_all();
     }
     /// Wait until the audio reaches this source time. Before any audio, show at once.
     pub fn wait(&self, source_ms: f64, clock: &Clock) {
-        let mut now = self.now.lock().unwrap();
-        while let Some((heard, at)) = *now {
+        let mut guard = self.state.lock().unwrap();
+        while !guard.1 {
+            let Some((heard, at)) = guard.0 else {
+                break;
+            };
             let left = at + source_ms - heard - clock.elapsed();
             if left <= 0. {
                 break;
             }
             let left = Duration::from_secs_f64(left / 1000.);
-            now = self.moved.wait_timeout(now, left).unwrap().0;
+            guard = self.moved.wait_timeout(guard, left).unwrap().0;
         }
     }
 }
@@ -51,17 +59,42 @@ pub struct Player {
     playing: Arc<Playing>,
     idle: Option<Speaker>,
     thread: Option<JoinHandle<Result<(Speaker, Vec<serde_json::Value>)>>>,
+    applied_min_ms: Option<u32>,
+    applied_max_ms: Option<u32>,
 }
 
 impl Player {
-    pub fn new(speaker: Speaker) -> Self {
-        let neteq = NetEq::builder(Config::default()).build();
+    pub fn new(speaker: Speaker, min_latency_ms: Option<u32>, max_latency_ms: Option<u32>) -> Self {
+        let mut config = Config::default();
+        if let Some(max_ms) = max_latency_ms.filter(|&ms| ms > 0) {
+            config.max_delay_ms = max_ms as i32;
+        }
+        if let Some(ms) = max_latency_ms.into_iter().chain(min_latency_ms).max() {
+            config.max_packets_in_buffer = config
+                .max_packets_in_buffer
+                .max((ms as usize / 20) * 2 + 50);
+        }
+        let mut neteq = NetEq::builder(config).build();
+        let applied_min_ms = min_latency_ms.and_then(|ms| {
+            neteq
+                .set_base_minimum_delay_ms(ms as i32)
+                .then(|| neteq.get_base_minimum_delay_ms() as u32)
+        });
+        // NetEq treats 0 as "remove max delay cap", so only positive ceilings are enforced.
+        let applied_max_ms = max_latency_ms
+            .filter(|&ms| ms > 0)
+            .and_then(|ms| neteq.set_maximum_delay(ms as i32).then_some(ms));
         Self {
             state: Arc::new(Mutex::new(State { neteq, stop: false })),
             playing: Arc::default(),
             idle: Some(speaker),
             thread: None,
+            applied_min_ms,
+            applied_max_ms,
         }
+    }
+    pub fn applied_bounds(&self) -> (Option<u32>, Option<u32>) {
+        (self.applied_min_ms, self.applied_max_ms)
     }
     pub fn playing(&self) -> Arc<Playing> {
         self.playing.clone()
@@ -80,6 +113,7 @@ impl Player {
     }
     /// Stop playing, and return the capture with NetEq's own account of it.
     pub fn finish(self) -> Result<(Speaker, serde_json::Value)> {
+        self.playing.stop();
         self.state.lock().unwrap().stop = true;
         let thread = self.thread.context("no audio to play")?;
         let Ok(played) = thread.join() else {
@@ -168,7 +202,7 @@ fn pictures_follow_the_audio() {
     };
     let path = std::env::temp_dir().join(format!("str0m-neteq-{}.wav", std::process::id()));
     let clock = Clock::now().unwrap();
-    let mut player = Player::new(Speaker::create(&path, clock).unwrap());
+    let mut player = Player::new(Speaker::create(&path, clock).unwrap(), None, None);
     let playing = player.playing();
     let start = Instant::now();
     let pictures = thread::spawn(move || {

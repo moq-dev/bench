@@ -68,9 +68,9 @@ class VoiceNetem(Isolated):
                 output = self.root / f"{name}-{profile}"
                 cell = VoiceCell(name, profile)
 
-                def capture(row, latency, source, work, capture=run.capture):
+                def capture(row, latency, source, work, *, min_latency=0, capture=run.capture):
                     self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
-                    capture(row, latency, source, work)
+                    capture(row, latency, source, work, min_latency)
 
                 with (patch.object(run, "voice_matrix", return_value=[cell]), graded_by(grade),
                       patch.object(run, "capture", capture)):

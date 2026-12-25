@@ -223,7 +223,13 @@ def decoded(shown, video, relay):
 
 
 def play(args, stack, work, connection):
-    return moq(stack, "player", work, connection, "play", "--output-video", args.output_video,
+    delay = ()
+    min_ms = getattr(args, "min_latency_ms", None)
+    max_ms = getattr(args, "max_latency_ms", None)
+    # `moq play` supports `auto` or a fixed duration (no bounded auto yet: moq#13803).
+    if min_ms is not None and min_ms == max_ms:
+        delay = ("--delay", f"{min_ms}ms")
+    return moq(stack, "player", work, connection, "play", *delay, "--output-video", args.output_video,
                "--output-audio", work / "stereo.wav", "--metrics", work / "metrics.ndjson")
 
 
@@ -267,13 +273,24 @@ def received(args, player, work, clocks, restamped=False):
         audio=[dict(sample=0, capture_ms=begun + early * 1000 / RATE)] if len(pcm) > early else [],
     )))
     codec = played["video"]["codec"]
-    return dict(
+    result = dict(
         video_codec="h264" if codec.startswith(("avc1.", "avc3.")) else codec,
         audio_codec=played["audio"]["codec"],
         decoder=played["video"]["decoder"], audio_decoder=played["audio"]["decoder"],
         decoded_sizes=dict(Counter(f"{width}x{height}" for width, height in sizes)),
         player=played,
     )
+    min_ms = getattr(args, "min_latency_ms", None)
+    max_ms = getattr(args, "max_latency_ms", None)
+    if min_ms is not None or max_ms is not None:
+        fixed = min_ms if min_ms is not None and min_ms == max_ms else None
+        result["latency_budget"] = dict(
+            requested_min_ms=min_ms,
+            requested_max_ms=max_ms,
+            applied_min_ms=fixed,
+            applied_max_ms=fixed,
+        )
+    return result
 
 
 def relay_bytes(metrics):
@@ -364,6 +381,8 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
         parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--min-latency-ms", type=int)
+    parser.add_argument("--max-latency-ms", type=int)
     args = parser.parse_args()
     args.relay = args.adapter == "moq-native-relay"
     args.sending = (args.role == "impaired") == (args.mode == "sender")

@@ -12,10 +12,22 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
+PRESETS = POLICY["presets"]
+SCENARIO_PRESET = POLICY.get("scenario_preset", {})
 GROUPS = {
     "bufferbloat": ("clean", "cellular-step", "cellular-deep", "av-bloat"),
     "livetok-parity": ("3g", "lossy-wifi", "low-bw", "bw-drop"),
+    "workloads": ("game-stream", "screen-share"),
 }
+
+
+def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
+    """Return the policy's (min_latency_ms, max_latency_ms) for a scenario, if preset."""
+    name = SCENARIO_PRESET.get(scenario)
+    if not name:
+        return None, None
+    preset = PRESETS[name]
+    return preset.get("min_latency_ms"), preset.get("max_latency_ms")
 
 
 # Who adds the display and speaker delay to timestamps.json. A native player logs when it hands
@@ -39,6 +51,17 @@ class Row:
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     components: tuple[str, ...]
     presentation: Presentation | ByMode
+    can_floor_min: bool = True
+    can_cap_max: bool = True
+    can_decoupled: bool = True
+
+    def supports_budget(self, min_ms: int | None, max_ms: int | None) -> bool:
+        """Whether this row enforces at least one bound of the requested budget."""
+        if min_ms is None and max_ms is None:
+            return True
+        if min_ms is not None and max_ms is not None and min_ms != max_ms and not self.can_decoupled:
+            return False
+        return (min_ms is not None and self.can_floor_min) or (max_ms is not None and self.can_cap_max)
 
     def modes(self, scenario: str) -> tuple[Mode, ...]:
         """Which end holds the impaired link.
@@ -57,18 +80,19 @@ class Row:
 
 
 ROWS = {
-    "moq-native-direct": Row("quic", "direct", ("moq",), "runner"),
-    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner"),
+    "moq-native-direct": Row("quic", "direct", ("moq",), "runner", can_decoupled=False),
+    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner", can_decoupled=False),
     "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"),
-                         ByMode(sender="runner", receiver="browser")),
-    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser"),
-    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser"),
-    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner"),
-    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner"),
-    "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner"),
+                         ByMode(sender="runner", receiver="browser"), can_decoupled=False),
+    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser", can_decoupled=False),
+    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser", can_cap_max=False),
+    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner", can_floor_min=False, can_cap_max=False),
+    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner",
+                                    can_floor_min=False, can_cap_max=False),
+    "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner", can_floor_min=False, can_cap_max=False),
     "webrtc-str0m-neteq-p2p": Row("webrtc-udp", "p2p", ("str0m", "neteq"), "runner"),
-    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser"),
-    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser"),
+    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser", can_cap_max=False),
+    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser", can_cap_max=False),
 }
 
 
@@ -80,10 +104,21 @@ class Cell:
     group: str
     scenario: str
     mode: Mode
+    min_latency_ms: int | None = None
+    max_latency_ms: int | None = None
 
     @property
     def direction(self):
         return "up" if self.mode == "sender" else "down"
+
+    @property
+    def latency_budget(self) -> tuple[int | None, int | None]:
+        """Return the effective (min_latency_ms, max_latency_ms) requested for this cell."""
+        default_min, default_max = scenario_budget(self.scenario)
+        return (
+            default_min if self.min_latency_ms is None else self.min_latency_ms,
+            default_max if self.max_latency_ms is None else self.max_latency_ms,
+        )
 
     @property
     def presentation(self):
@@ -108,6 +143,9 @@ def matrix():
     """Gate all rows before impairment, including both browser/server roles."""
     for group, scenarios in GROUPS.items():
         for scenario in scenarios:
+            budget = scenario_budget(scenario)
             for adapter, row in ROWS.items():
+                if not row.supports_budget(*budget):
+                    continue
                 for mode in row.modes(scenario):
                     yield Cell(adapter, group, scenario, mode)

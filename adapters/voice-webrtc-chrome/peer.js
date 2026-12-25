@@ -2,7 +2,8 @@ import { recording } from './audio.mjs';
 import { features, requestNack, route } from './sdp.mjs';
 import { bufferWaits, observe, sample, selected, settled } from './stats.mjs';
 
-const TAIL_MS = 1000;
+// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+const TAIL_MS = 2000;
 const SETTLE_MS = 8000;
 // Workers and the page each start performance.now() at their own origin.
 const now = () => performance.timeOrigin + performance.now();
@@ -69,7 +70,7 @@ function capture(track) {
 
 async function run() {
 	const config = await (await call('config')).json();
-	const { role, tuned, budget_ms, endpoint, rebind, cold, aec, clip_ms, peer_clip_ms } = config;
+	const { role, tuned, min_latency_ms, endpoint, rebind, cold, aec, clip_ms, peer_clip_ms } = config;
 	const caller = role === 'caller';
 	const clock = await monotonic();
 	const stamp = (time) => time + clock.offset;
@@ -89,7 +90,8 @@ async function run() {
 	const pc = new RTCPeerConnection();
 	const incoming = Promise.withResolvers();
 	pc.ontrack = ({ track, receiver }) => {
-		if (tuned) receiver.jitterBufferTarget = budget_ms;
+		// jitterBufferTarget sets a minimum playout floor only, never a skip cap.
+		if (tuned && min_latency_ms > 0) receiver.jitterBufferTarget = min_latency_ms;
 		incoming.resolve({ track, receiver });
 	};
 	const timing = {};
@@ -163,8 +165,8 @@ async function run() {
 
 	const { track: heard, receiver } = await incoming.promise;
 	// A target alone fills the buffer by stretching live speech at about 40 ms/s.
-	// Tuned playout starts once the buffer already holds its budget.
-	if (tuned) await sleep(budget_ms);
+	// Pre-fill only when a non-zero playout floor is requested on an already-connected call.
+	if (tuned && !cold && min_latency_ms > 0) await sleep(min_latency_ms);
 	// Chromium decodes remote audio only while something plays it.
 	const speaker = new Audio();
 	speaker.srcObject = new MediaStream([heard]);
@@ -242,9 +244,9 @@ async function run() {
 		await sleep(spoken + clip_ms + TAIL_MS - now());
 		if (!aec) await post('turn');
 		origin = (await wait('reply')).origin_ms - clock.offset;
-		const ended = Math.max(origin + peer_clip_ms + budget_ms, spoken + clip_ms);
+		const ended = Math.max(origin + peer_clip_ms + min_latency_ms, spoken + clip_ms);
 		// In `aec` the last speech or echo still has to cross the uplink.
-		await sleep(ended + (aec ? budget_ms : 0) + TAIL_MS - now());
+		await sleep(ended + (aec ? min_latency_ms : 0) + TAIL_MS - now());
 	} else {
 		if (rebind) follow().catch(fail);
 		await post('listening');
