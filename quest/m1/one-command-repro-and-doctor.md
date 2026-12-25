@@ -21,6 +21,11 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
 - ✅ Keep full published runs strictly all-or-nothing and no-retry (`AGENTS.md`
   Rule 5); any selective flag (`--suite`, `--mode`, `--seed`, `--keep-failed`)
   remains diagnostic-only and omits `index.json`.
+- ✅ Require `/quest/m0/harness-diagnostics-and-voice-blindness.md` under
+  `## Required` because Step 2 delegates `--suite`, `--mode`, `--seed`,
+  `--keep-failed`, and `--resume` to it while Step 3's `just smoke` recipe and
+  repro docs invoke those flags (rejected: leave under `## Related` and risk
+  parallel dispatch implementing `just smoke` before those flags exist).
 
 Implementation steps:
 
@@ -83,8 +88,11 @@ Implementation steps:
 
 - linux - netns `doctor` and runner tests run on Linux
 
+## Required
+
+- [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md) - supplies `--suite`, `--mode`, `--seed`, `--keep-failed`, and `--resume` used by `just smoke` and the repro docs
+
 ## Related
 
-- [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md) - owns `--suite`, `--mode`, `--seed`, `--keep-failed`, and `--resume`
 - [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - removes the manual `npm ci`/`bun install` step so `just smoke` works out of the box
 - [Replace the 400 Hz schedstat profiler in runner/host.py with a 1 Hz monitor](/quest/m0/simplify-host-monitor.md) - updates `doctor`'s `schedstat` check once removed
