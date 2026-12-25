@@ -65,12 +65,6 @@ def graded_by(grade):
     return patch.object(batch, "grade", lambda grader, captures: [grade(*capture) for capture in captures])
 
 
-def compilers(folder):
-    """Return the build tools that ran during a recorded call."""
-    return {process["name"] for line in (folder / "host.jsonl").read_text().splitlines()
-            for process in json.loads(line)["processes"]} & {"cargo", "mbx", "rustc", "go", "compile", "link"}
-
-
 # The longest wait of the call each thread is recording.
 recording = threading.local()
 

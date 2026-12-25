@@ -15,8 +15,11 @@ Use `python3 -m publish preview` instead of `synthetic` to look at your own capt
 
 Rules the code holds you to:
 
-- A suite is on the site once it has a run. Video calls are at `/` and Voice at `/voice/`. Before the first video run,
-  `src/voice/` is the whole site, and before any run `src/empty/` is, which says that there are no results.
+- A suite is on the site once it has a run. Video calls are at `/` and Voice at `/voice/`. The first suite
+  with a run is also the home page, and before any run the home page says that there are no results. A page's
+  `getStaticPaths` leaves it out while its suite has no run.
+- A suite's Trends link shows from its second run. The page is there from the first.
+- `src/scripts/scrubber.ts` alone keeps a chart and its player in step. A new chart only says what to read and draw.
 - `src/lib/data.ts` alone reads `run.json`. A new epoch or schema version stops the build until `KNOWN` lists it, so
   check what changed first.
 - `src/lib/readout.ts` alone turns a metric into text, and returns the metrics it must be shown with. VMAF and ViSQOL
