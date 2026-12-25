@@ -1,51 +1,20 @@
-"""Drive both MoQ JS rows through the production runner, namespaces and netem, without ASR or a corpus."""
+"""Drive both MoQ JS rows across two real network namespaces."""
 
 import json
-import sys
-import tempfile
-import threading
 import unittest
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
-from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 
-from grader.audio import RATE, STEP, locate, read_wav, write_wav
+from adapters.voice_live import ROOM, Live
+from grader.audio import read_wav
+from grader.stamp import VOICE_ROLES
 from grader.voice.rir import convolve_rir
-from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
-from runner.test_voice import blame_host, good_report, graded_by, idle_sample
-from runner.voice import run
+from runner.test_voice import blame_host
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
 ROWS = ("moq-js-direct", "moq-js-relay")
 SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
-
-
-def stamp(_, source):
-    """Write band-limited noise, which Opus keeps and no two spans share."""
-    source.mkdir()
-    assets = []
-    # The utterance must outlast the 5 s address rotation, and the reply the loss as long as the pinned one does.
-    for seed, (name, seconds) in enumerate(((POLICY["uplink_asset_id"], 6.5), (POLICY["downlink_asset_id"], 8))):
-        noise = np.random.default_rng(seed).normal(0, 3000, int(seconds * RATE))
-        write_wav(source / f"{name}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000))
-        assets.append({"id": name, "path": f"{name}.wav"})
-    room = np.zeros(RATE // 20)
-    room[[0, 700, 2000]] = 16000, -6000, 3000
-    write_wav(source / "room.wav", room)
-    assets.append({"id": AEC["rir_asset_id"], "path": "room.wav"})
-    (source / "corpus.json").write_text(json.dumps({"assets": assets}))
-
-
-def latencies(source, work, key, capture, timestamps):
-    """Return each matched 10 ms interval's latency, or None where it was lost."""
-    reference, played = read_wav(source / f"{POLICY[key]}.wav"), read_wav(work / capture)
-    clock, _ = _clock(work / timestamps, len(played))
-    matches = locate(reference, played, clock)
-    return [clock[matches[i]] - i / 48 if i in matches else None for i in range(0, len(reference), STEP)]
 
 
 def offset(signal, reference):
@@ -55,149 +24,99 @@ def offset(signal, reference):
     return (peak if peak < size // 2 else peak - size) / 48
 
 
-def grade(source, work, destination):
-    destination.mkdir(parents=True)
-    metadata = json.loads((work / "metadata.json").read_text())
-    (destination / "report.json").write_text(json.dumps({**good_report(), "scenario": metadata["scenario"]}))
-    evidence = {
-        "up": latencies(source, work, "uplink_asset_id", "audio.wav", "timestamps.json"),
-        "down": latencies(source, work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json"),
-    }
-    if metadata["scenario"] == "aec":
-        microphone, near, speaker = (read_wav(path).astype(float) for path in (
-            work / "audio.wav", source / f"{POLICY['uplink_asset_id']}.wav", work / "downlink.wav"))
-        room = convolve_rir(speaker, read_wav(source / "room.wav"), metadata["acoustic_delay_ms"])
-        events = {event["event"]: event["monotonic_ms"] for event in map(json.loads, (work / "caller.events.jsonl").read_text().splitlines())}
-        spoke_at = events["utterance_started"]
-        # Use what the speaker played, because the player may stretch the reply onto a new delay.
-        clock, origin = _clock(work / "downlink_timestamps.json", len(speaker))
-        spoken = spoke_at - offset(microphone, near)
-        evidence["echo_ms"] = spoken + offset(microphone, room) - origin - clock[0]
-        evidence["interrupted_ms"] = spoke_at - events["first_playout"]
-        # Every recorded reflection has to reach the microphone before it closes.
-        heard, spoke = (_clock(work / f"{name}timestamps.json", len(played))[0][-1] for name, played in (("", microphone), ("downlink_", speaker)))
-        room_ms = metadata["acoustic_delay_ms"] + len(read_wav(source / "room.wav")) / 48
-        evidence["mic_margin_ms"] = spoke_at + heard - (origin + spoke + room_ms)
-    (destination / "evidence.json").write_text(json.dumps(evidence))
-    for name in EVIDENCE[1:]:
-        (destination / name).write_bytes(b"test-only")
-
-
-def heard(latency):
-    """Return the latency of every interval that arrived. How many did is for the Clean gate."""
-    return [value for value in latency if value is not None]
-
-
-@unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-class Live(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        folder = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(folder.cleanup)
-        cls.root = Path(folder.name)
-        cells = [VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS]
-        # Each cell runs in its own namespaces, so a one-cell matrix per thread runs them together.
-        thread = threading.local()
-
-        def run_cell(cell):
-            thread.cell = cell
-            with blame_host():
-                run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
-
-        # Unscored runs may share the host with each other and with real benchmarks.
-        for patcher in (graded_by(grade), patch.multiple(
-                run, stamp_voice_from_cache=stamp, sample=idle_sample, exclusive=nullcontext, VOICE_SEEDS=(1,),
-                voice_matrix=lambda: [thread.cell])):
-            patcher.start()
-            cls.addClassCleanup(patcher.stop)
-        # Every call plays in real time in its own Chromium. All 16 at once starve each other's audio.
-        with ThreadPoolExecutor(4) as pool:
-            list(pool.map(run_cell, cells))
-
-    def folder(self, row, scenario):
-        return self.root / row / scenario / VoiceCell(row, scenario).path / "1"
-
-    def read(self, row, scenario):
-        return [json.loads((self.folder(row, scenario) / name).read_text()) for name in ("adapter.json", "impairment.report.json", "evidence.json")]
-
-    def each(self, scenario, check):
-        for row in ROWS:
-            with self.subTest(row=row), blame_host([self.folder(row, scenario)]):
-                check(*self.read(row, scenario))
+class MoqJs(Live):
+    CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS)
+    # Every call plays in real time in its own Chromium. All 16 at once starve each other's audio.
+    WORKERS = 4
+    # The reply must outlast the loss as long as the pinned one does.
+    REPLY_S = 8
+    # The agent is a Bun process.
+    RUNTIMES = ("bun",)
 
     def test_clean(self):
-        def check(manifest, report, evidence):
-            for way in ("up", "down"):
-                self.assertTrue(heard(evidence[way]))
+        def check(folder, manifest, report):
+            for way, capture in (("up", "uplink"), ("down", "downlink")):
+                self.track(folder, capture)
                 # QUIC framing only adds to the payload that crossed netem.
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             self.assertEqual(manifest["dials"], [True])
             self.assertEqual(len(manifest["agent"]["peer_history"]), 1)
             # The 8 s reply arrived long before it finished playing.
             self.assertLess(manifest["agent"]["reply"]["delivered_ms"], 4000)
+            self.assertEqual("agent.moq-relay" in manifest["versions"], manifest["adapter"] == "moq-js-relay")
 
         self.each("clean", check)
-        self.assertNotIn("agent.moq-relay", self.read("moq-js-direct", "clean")[0]["versions"])
-        self.assertIn("agent.moq-relay", self.read("moq-js-relay", "clean")[0]["versions"])
 
     def test_max_latency_reaches_the_agent(self):
         for row in ROWS:
-            scenarios = [f"pareto-1500-{budget}" for budget in (150, 3000)]
-            with self.subTest(row=row), blame_host([self.folder(row, scenario) for scenario in scenarios]):
-                (tight, _, lost), (loose, _, late) = (self.read(row, scenario) for scenario in scenarios)
+            folders = [self.folders[VoiceCell(row, f"pareto-1500-{budget}")] for budget in (150, 3000)]
+            with self.subTest(row=row), blame_host(folders):
+                tight, loose = map(self.manifest, folders)
                 self.assertEqual([tight["agent"]["max_latency_ms"], loose["agent"]["max_latency_ms"]], [150, 3000])
-                self.assertTrue(heard(lost["up"]) and heard(late["up"]))
+                for folder in folders:
+                    self.track(folder, "uplink")
                 # A blackout longer than the budget costs the speech that outlived it.
                 self.assertGreater(sum(gap["ms"] for gap in tight["agent"]["gaps"]), 1000)
 
     def test_a_short_downlink_blackout_hits_the_reply(self):
-        def check(manifest, report, evidence):
+        def check(folder, _, report):
             self.assertGreaterEqual(report["unsent_share"], 0.5)
-            self.assertTrue(heard(evidence["down"]))
+            self.track(folder, "downlink")
 
         self.each("tts-blackout-500", check)
 
     def test_a_long_downlink_blackout_hits_the_reply(self):
-        def check(manifest, report, evidence):
+        def check(folder, _, report):
             lost, restored = report["raw"]["phase_evidence"]
             self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], 1900)
             self.assertGreaterEqual(report["unsent_share"], 0.5)
-            self.assertTrue(heard(evidence["down"]))
+            self.track(folder, "downlink")
 
         self.each("tts-blackout-2000", check)
 
     def test_rebind_reconnects(self):
-        def check(manifest, report, evidence):
+        def check(folder, manifest, report):
             self.assertEqual(report["rebinds"], 1)
             hosts = [peer.rpartition(":")[0] for peer in manifest["agent"]["peer_history"]]
             self.assertEqual(sorted(set(hosts)), ["10.231.0.1", "10.231.0.3"])
             self.assertEqual({hop["local"].rpartition(":")[0] for hop in manifest["hop_history"]}, set(hosts))
             self.assertGreaterEqual(manifest["sessions"], 2)
             # The utterance has 1.5 s left when the address rotates, and its end gets through.
-            self.assertTrue(heard(evidence["up"][-30:]))
+            self.assertTrue(any(value is not None for value in self.track(folder, "uplink")[-30:]))
             # The speaker's clock stopped with the call and has to survive that.
-            self.assertTrue(heard(evidence["down"]))
-            self.assertGreater(min(heard(evidence["down"])), 0)
+            self.track(folder, "downlink")
 
         self.each("nat-rebind", check)
 
     def test_cold_connect_pays_the_handshake(self):
-        def check(manifest, _, evidence):
+        def check(folder, manifest, _):
             # The QUIC handshake and the WebTransport request each wait a round trip.
             self.assertGreaterEqual(manifest["connect_ms"], 2 * scenario_policy("cold-connect-200")["rtt_ms"])
             # The caller was already talking. What outlived the budget by then is gone.
-            first = next(i for i, value in enumerate(evidence["up"]) if value is not None)
-            self.assertGreater(first * 10 + evidence["up"][first], manifest["connect_ms"])
+            first, latency = next((i, value) for i, value in enumerate(self.track(folder, "uplink")) if value is not None)
+            self.assertGreater(first * 10 + latency, manifest["connect_ms"])
 
         self.each("cold-connect-200", check)
 
     def test_echo_loop(self):
-        def check(manifest, _, evidence):
+        def check(folder, manifest, _):
             self.assertEqual(manifest["aec_mode"], "browser-baseline")
+            microphone, near, speaker = (read_wav(path).astype(float) for path in (
+                folder / "audio.wav", folder / "source" / VOICE_ROLES[POLICY["uplink_asset_id"]][1], folder / "downlink.wav"))
+            rir = read_wav(folder / "source" / ROOM)
+            events = {event["event"]: event["monotonic_ms"]
+                      for event in map(json.loads, (folder / "caller.events.jsonl").read_text().splitlines())}
+            spoke_at = events["utterance_started"]
+            self.assertAlmostEqual(spoke_at - events["first_playout"], AEC["far_lead_ms"], delta=10)
             # The room hears the reply when the caller does, and nothing cancels it.
-            self.assertAlmostEqual(evidence["echo_ms"], 0, delta=10)
-            self.assertAlmostEqual(evidence["interrupted_ms"], AEC["far_lead_ms"], delta=10)
-            self.assertGreaterEqual(evidence["mic_margin_ms"], 0)
+            # Use what the speaker played, because the player may stretch the reply onto a new delay.
+            played, origin = _clock(folder / "downlink_timestamps.json", len(speaker))
+            echo = offset(microphone, convolve_rir(speaker, rir, AEC["acoustic_delay_ms"]))
+            self.assertAlmostEqual(spoke_at - offset(microphone, near) + echo, origin + played[0], delta=10)
+            # Every recorded reflection has to reach the microphone before it closes.
+            heard, _ = _clock(folder / "timestamps.json", len(microphone))
+            room_ms = AEC["acoustic_delay_ms"] + len(rir) / 48
+            self.assertGreaterEqual(spoke_at + heard[-1], origin + played[-1] + room_ms)
 
         self.each("aec", check)
 

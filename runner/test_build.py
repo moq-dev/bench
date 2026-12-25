@@ -23,18 +23,19 @@ def script(path, text):
 
 
 @contextmanager
-def built(programs):
+def built(programs, runtimes=()):
     """Build the adapters, then break every build tool, so that a capture that compiles fails.
 
     The host log would miss a build that ends within a second, and an adapter may ignore a failed
     build and start the program it already has, so each broken tool records that it ran. Threads
-    share the environment, so wrap a whole pool of captures, not each one.
+    share the environment, so wrap a whole pool of captures, not each one. `runtimes` names the
+    tools an adapter also runs its shipped code with, which stay usable.
     """
     build(programs)
     with tempfile.TemporaryDirectory() as directory:
         broken, ran = Path(directory) / "bin", Path(directory) / "ran"
         ran.touch()
-        for tool in ("bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"):
+        for tool in {"bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"}.difference(runtimes):
             script(broken / tool, f"echo {tool} ran during a capture | tee -a {ran} >&2; exit 1")
         # esbuild's launcher reads the path of its program from the environment.
         with (patch.dict(os.environ, PATH=f"{broken}:{os.environ['PATH']}", ESBUILD_BINARY_PATH=str(broken / "esbuild")),

@@ -29,8 +29,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   `kind: "voice"`, as `Publish.Source.Microphone` does, so silence is not sent. The agent
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
-- **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
-  schedule hands it over, and dates it in the future. `synthesizer.ts` keeps that schedule in its
+- **Downlink.** The agent encodes each chunk as it is synthesized, and dates it in the future. `synthesizer.ts` keeps that schedule in its
   own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
   whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
 - **Speaker clock.** `speaker.mjs` dates the recording from `getOutputTimestamp()`. If Chromium's
