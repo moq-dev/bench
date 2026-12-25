@@ -78,6 +78,38 @@ class Manifest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "did not send RED"):
             self.build(live=live)
 
+    def test_redundancy_is_judged_before_an_address_change(self):
+        def pair(at, local="10.231.0.1:6000", remote=ENDPOINT):
+            return {"monotonic_ms": at, "pair": {"local": local, "remote": remote}}
+
+        def point(at, received, discarded):
+            return {"monotonic_ms": at, "received": {"packetsReceived": received, "packetsDiscarded": discarded}}
+
+        # Padding after the move drags the whole call below half.
+        padded = observation()["live"]
+        padded["received"].update(packetsReceived=300, packetsDiscarded=120)
+        moves = {"local": pair(500, local="10.231.0.3:6000"), "remote": pair(500, remote="10.231.0.2:5001")}
+        trace = [{"monotonic_ms": 100}, point(200, 50, 45), point(400, 100, 90), point(500.1, 300, 120)]
+        for name, move in moves.items():
+            with self.subTest(name):
+                self.assertTrue(self.build(live=padded, pairs=[pair(1), move], trace=trace)["sdp_features"]["red"])
+                # Neither copies that only follow the move nor an empty window prove RED.
+                for early in ([point(400, 100, 0)], [point(400, 0, 0)], [{"monotonic_ms": 400}], []):
+                    with self.assertRaisesRegex(ValueError, "did not send RED"):
+                        self.build(pairs=[pair(1), move], trace=[*early, point(500.1, 1000, 900)])
+        with self.assertRaisesRegex(ValueError, "did not send RED"):
+            self.build(live=padded, trace=trace)
+
+        # The agent learns the caller's withheld address without anyone moving.
+        agent = dict(role="agent", local=[ENDPOINT])
+        caller = "10.231.0.1:6000"
+        known = [pair(1, ENDPOINT, None), pair(150, ENDPOINT, caller)]
+        self.assertTrue(self.build(pairs=known, trace=[point(100, 10, 0)], **agent)["sdp_features"]["red"])
+        with self.assertRaisesRegex(ValueError, "did not send RED"):
+            self.build(live=padded, pairs=known, trace=trace, **agent)
+        known += [pair(300, ENDPOINT, None), pair(500, ENDPOINT, "10.231.0.3:6000")]
+        self.assertTrue(self.build(live=padded, pairs=known, trace=trace, **agent)["sdp_features"]["red"])
+
     def test_latency_is_what_the_receiver_did(self):
         self.assertIsNone(self.build()["max_latency_ms"])
         self.assertEqual(self.build()["min_latency_ms"], 750)
