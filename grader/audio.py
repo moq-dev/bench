@@ -13,6 +13,11 @@ from .report import percentiles
 RATE = 48_000
 BLOCK = RATE // 10
 STEP = RATE // 100
+# A step may wait less than this, in total, for a packet that brought the rest of it. No lost packet
+# leaves so short a wait, as Opus packets last 2.5 ms or more (RFC 6716, section 2.1.4). It is also the
+# strict end of the shortest silence that listeners notice in noise, 2 to 3 ms (Moore 1993,
+# https://doi.org/10.1111/j.1749-6632.1993.tb22964.x).
+MAX_WAIT_MS = 2
 
 
 def read_wav(path: Path) -> np.ndarray:
@@ -32,6 +37,11 @@ def write_wav(path: Path, samples: np.ndarray):
     with wave.open(str(path), "wb") as file:
         file.setparams((1, 2, RATE, 0, "NONE", ""))
         file.writeframes(samples.astype("<i2").tobytes())
+
+
+def unbroken(clock, position):
+    """Return whether the 10 ms step at each position plays without a stall. Both suites use this rule."""
+    return clock[position + STEP - 1] - clock[position] - (STEP - 1) * 1000 / RATE < MAX_WAIT_MS
 
 
 def similarity(reference, chunk):
@@ -132,7 +142,7 @@ def locate(reference, captured, clock):
         ref = reference[sample : sample + STEP].astype(float)
         pos = sample + np.array(sorted(shifts[sample]), dtype=np.int64)
         pos = pos[(pos >= 0) & (pos + STEP <= len(captured))]
-        pos = pos[clock[pos + STEP - 1] - clock[pos] < 10]
+        pos = pos[unbroken(clock, pos)]
         norm = np.sqrt(energy[pos + STEP] - energy[pos])
         loud = norm >= 32 * np.sqrt(STEP)
         pos, norm = pos[loud], norm[loud]
