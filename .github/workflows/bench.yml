@@ -14,9 +14,9 @@ on:
         options: [av, voice]
         default: av
       action:
-        description: Measure and publish a new run, publish one that is already measured, or only rebuild the site
+        description: Measure and publish a new run, measure one that is never published, publish one that is already measured, or only rebuild the site
         type: choice
-        options: [run, publish, deploy]
+        options: [run, rehearse, publish, deploy]
         default: run
       measured:
         description: For publish, the ID of the workflow run that measured
@@ -118,7 +118,8 @@ jobs:
         if: "!cancelled() && steps.seal.outcome == 'success'"
         continue-on-error: true
         with: &sealed
-          name: run
+          # `publish` takes only an artifact named `run`, so it can never take a rehearsal.
+          name: ${{ inputs.action == 'rehearse' && 'rehearsal' || 'run' }}
           path: ${{ runner.temp }}/run.tar.age
           if-no-files-found: error
           compression-level: 0
@@ -137,7 +138,7 @@ jobs:
     needs: measure
     if: >-
       !cancelled() && github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
-      && (needs.measure.result == 'success' || inputs.action == 'publish' || inputs.action == 'deploy')
+      && (needs.measure.result == 'success' && inputs.action != 'rehearse' || inputs.action == 'publish' || inputs.action == 'deploy')
     runs-on: ubuntu-24.04
     environment: publish
     permissions:

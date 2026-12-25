@@ -41,6 +41,10 @@ Steps:
   [Verify all 4 v1 MoQ adapters](/quest/m0/adapters-moq/README.md) first. If not, take the
   row out of `runner/matrix.py`, correct the counts below, and add the notice to the site.
   That quest then stays open for the run that adds the row.
+- Dispatch `bench.yml` with `rehearse` and `av`, which nothing can publish. A rehearsal of
+  seed 1 on 2026-12-24 found no fault of ours, but nothing has recorded the impaired cells
+  at seeds 2 and 3, graded a whole run in batches, or sealed one. Its scores must not lead
+  to a change in a gate, profile, formula or matrix.
 - Run the full matrix, 124 cells × 3 seeds = 372 captures and about 6½ hours,
   one of them for grading on 8 cores, by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.

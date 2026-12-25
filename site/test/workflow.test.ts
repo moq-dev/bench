@@ -154,6 +154,16 @@ test("only this workflow's runs of main can be published later", async () => {
 	}
 });
 
+test("a rehearsal is never published", () => {
+	// Later jobs need `upload`, and a rehearsal is measured by a run of this workflow that `publish` would accept.
+	expect(jobs.upload.if).toContain("(needs.measure.result == 'success' && inputs.action != 'rehearse' || ");
+	const names = (job: string) => jobs[job].steps.flatMap((each) => each.with?.name ?? []);
+	const name = `\${{ inputs.action == 'rehearse' && 'rehearsal' || 'run' }}`;
+	expect(names("measure")).toEqual([name, name]);
+	const taken = jobs.upload.steps.find((each) => each.with?.["run-id"]);
+	expect(taken?.with?.name).toBe("run");
+});
+
 test("GITHUB_TOKEN only reads, and checkouts do not keep it", () => {
 	for (const { value } of workflows) {
 		expect(value.permissions).toEqual({ contents: "read" });

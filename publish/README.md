@@ -64,7 +64,8 @@ The cell pages show it as the stack's own count, and never rank by it.
 ## The workflow
 
 [`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. With `publish` it
-starts from a run that is [already measured](#when-publishing-fails). With `deploy` it only rebuilds the site from the runs
+starts from a run that is [already measured](#when-publishing-fails). With `rehearse` it measures, checks and seals a full
+run, and nothing can publish it, `publish` included. With `deploy` it only rebuilds the site from the runs
 already published, or says that there are none yet. Runs of both suites wait for each other,
 because they share a machine and a site. Measuring runs third-party packages, so its machine is treated as hostile and
 shares nothing with the ones that hold a token:
