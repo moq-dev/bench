@@ -95,7 +95,8 @@ globalThis.run = async (config) => {
 		{ [sending ? 'sender' : 'receiver']: { ...raw, trace: await Promise.all(trace), presentation: captured?.presentation } },
 		!sending && latencyBudget(pc.getReceivers(), min_latency_ms, max_latency_ms),
 	);
-	// Stay connected until the sender has read its selected pair.
-	await (sending ? signal('observed') : signaled('observed'));
+	// Stay connected until both ends have read their reports.
+	await signal('observed-' + config.role);
+	await signaled('observed-' + (offering ? 'peer' : 'impaired'));
 	return { manifest, timestamps: captured?.timestamps };
 };

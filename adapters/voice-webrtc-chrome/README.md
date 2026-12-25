@@ -46,11 +46,11 @@ decoded track.
 ## Observations
 
 - **`red`**: `getStats()` names the codec inside RED, never RED itself. The flag
-  needs both descriptions to prefer RED and the receiver to discard redundant
-  copies of at least half its packets. Stock calls discard none. On `nat-rebind`
-  only the packets before the address change count, because Chromium may probe the
-  new path with padding that is received but never discarded. RED after the change
-  is not separately proven.
+  needs both descriptions to carry RED, the other end's to prefer it, and the
+  receiver to discard redundant copies of at least half its packets. Stock calls
+  discard none. On `nat-rebind` only the packets before the address change count,
+  because Chromium may probe the new path with padding that is received but never
+  discarded. RED after the change is not separately proven.
 - **`inband_fec`**: needs both descriptions and both live codecs to carry
   `useinbandfec=1`.
 - **`dred`**: true when both descriptions carry a DRED parameter. The pinned

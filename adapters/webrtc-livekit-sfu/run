@@ -66,9 +66,9 @@ def main():
         work = Path(directory)
         server, session = serve(args.local_ip, work / "server.yaml") if peer else (None, None)
         try:
-            # The peer shares the server's namespace, where both of its addresses stay local and either may win.
-            remotes = [LOOPBACK, args.local_ip] if peer else [args.peer_ip]
-            manifest = webrtc(args, HERE / "driver.mjs", work, "sfu", remotes,
+            # The peer shares the server's namespace, where either address may win at each end.
+            own = [LOOPBACK, args.local_ip] if peer else None
+            manifest = webrtc(args, HERE / "driver.mjs", work, "sfu", local=own, remote=own,
                               url=f"ws://{LOOPBACK}:{SIGNAL}", session=session)
             # The server must outlive the client on the impaired link.
             left = args.control_dir / "left"
