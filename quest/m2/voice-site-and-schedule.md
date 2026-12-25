@@ -27,11 +27,7 @@ Steps:
   cells without a browser and 36 budget cells on the 4 rows with no budget to set, × 3 seeds:
   747 captures, about 4 hours with grading on 8 cores) by dispatching
   `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
-  complete run. This first publication locks `voice-epoch-1`. A rehearsal on 2026-12-24
-  recorded all 249 cells at seed 1 and Clean at seeds 2 and 3, and no cell failed. Two
-  things remain for this run to prove: the impaired cells at seeds 2 and 3, and packaging
-  all three seeds. The packager accepted the recorded cells only with its seed list cut to
-  1, or its matrix cut to Clean. Contention voided 30 of the 269 on a shared host, and one void ends a run.
+  complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
   playable conversation clips. Without a published A/V run, the site shows only
   the Voice view, and nothing needs changing for that.
@@ -52,6 +48,10 @@ Steps:
 ## Scheduled
 
 - 2027-01-05 - Chrome 160 is planned to become stable
+
+## Required
+
+- [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
 
 ## Closes
 
