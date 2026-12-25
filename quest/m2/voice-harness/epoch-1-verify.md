@@ -30,6 +30,10 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
 
+## Required
+
+- [Drop unused Voice comparison.mp4 and collapse 29 Voice profile TOMLs into policy.toml](/quest/m2/voice-harness/trim-epoch-1-evidence-and-profiles.md) - rehearse the slimmed `voice-epoch-1` schema and single-source policy before launch
+
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
