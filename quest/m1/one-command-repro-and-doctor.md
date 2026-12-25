@@ -39,16 +39,15 @@ Implementation steps:
      Voice assets, and the pinned Parakeet ONNX model (`grader/voice/model.py`)
      so subsequent captures run fully offline.
 
-2. **Add cache passthrough, selective diagnostic flags, and permission-safe host lock**:
+2. **Add cache passthrough and permission-safe host lock**:
    - Support `--cache <DIR>` and `BENCH_CACHE_DIR` across `runner/__main__.py`,
      `runner/voice/run.py`, `grader/stamp.py`, and `grader/voice/model.py`
      (defaulting to `$XDG_CACHE_HOME/moq-bench` or `~/.cache/moq-bench`).
-   - Add `--suite` (filter by group in `GROUPS`), `--mode` (`sender`/`receiver`),
-     repeatable `--seed` (subset of `SEEDS` / `VOICE_SEEDS`), and
-     `--keep-failed` (on capture/grade error, preserve the staged failing work
-     directory beside `output` with a `.failed` suffix instead of deleting it)
-     to `runner/__main__.py` and `runner/voice/run.py`. Ensure any selective
-     flag treats the run as diagnostic and never writes `index.json`.
+   - Selective diagnostic flags (`--suite`, `--mode`, `--seed`, `--keep-failed`,
+     `--resume`) are owned by
+     [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md)
+     so all diagnostic CLI flags land once with one interface; reuse them in
+     the `just` recipes and README below.
    - Keep the single fixed host-wide lock path `LOCK = Path("/tmp/moq-bench.lock")`
      in `runner/host.py` so every user and service on the host shares one
      mutual-exclusion lock (`AGENTS.md` Rule 5), and fix multi-user
@@ -74,11 +73,10 @@ Implementation steps:
 
 4. **Verify**:
    - Add unit tests in `runner/test_runner.py`, `runner/test_batch.py`, and
-     `runner/test_voice.py` covering `doctor`, `--cache`/`BENCH_CACHE_DIR`,
-     `--suite`/`--mode`/`--seed`/`--keep-failed` (verifying `index.json` is
-     omitted), and permission-safe host-wide `exclusive()` lock opening
-     (existing file opened without `O_CREAT`, creation race retry, and `0o644`
-     mode under a `0o077` umask).
+     `runner/test_voice.py` covering `doctor`, `--cache`/`BENCH_CACHE_DIR`, and
+     permission-safe host-wide `exclusive()` lock opening (existing file opened
+     without `O_CREAT`, creation race retry, and `0o644` mode under a `0o077`
+     umask).
    - Run `just check` and `just ci`.
 
 ## Hosts
@@ -87,5 +85,6 @@ Implementation steps:
 
 ## Related
 
+- [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md) - owns `--suite`, `--mode`, `--seed`, `--keep-failed`, and `--resume`
 - [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - removes the manual `npm ci`/`bun install` step so `just smoke` works out of the box
 - [Replace the 400 Hz schedstat profiler in runner/host.py with a 1 Hz monitor](/quest/m0/simplify-host-monitor.md) - updates `doctor`'s `schedstat` check once removed
