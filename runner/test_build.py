@@ -1,19 +1,47 @@
 """Adapters are compiled before a run, never during a capture."""
 
+import os
 import subprocess
+import tempfile
 import unittest
+from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 from . import __main__ as av
+from .build import build
 from .matrix import ROWS
 from .test_voice import Isolated
 from .voice import run as voice
+
 
 def script(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"#!/bin/sh\n{text}\n")
     path.chmod(0o755)
     return path
+
+
+@contextmanager
+def built(programs):
+    """Build the adapters, then break every build tool, so that a capture that compiles fails.
+
+    The host log would miss a build that ends within a second, and an adapter may ignore a failed
+    build and start the program it already has, so each broken tool records that it ran. Threads
+    share the environment, so wrap a whole pool of captures, not each one.
+    """
+    build(programs)
+    with tempfile.TemporaryDirectory() as directory:
+        broken, ran = Path(directory) / "bin", Path(directory) / "ran"
+        ran.touch()
+        for tool in ("bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"):
+            script(broken / tool, f"echo {tool} ran during a capture | tee -a {ran} >&2; exit 1")
+        # esbuild's launcher reads the path of its program from the environment.
+        with (patch.dict(os.environ, PATH=f"{broken}:{os.environ['PATH']}", ESBUILD_BINARY_PATH=str(broken / "esbuild")),
+              patch.object(voice, "build", lambda _: None)):
+            yield
+        if ran.read_text():
+            raise AssertionError(ran.read_text())
 
 
 class Build(Isolated):
@@ -40,6 +68,21 @@ class Build(Isolated):
         script(self.root / "grader/stamp", f"echo stamp >> {self.root}/log; exit 1")
         with patch.object(av, "ROOT", self.root):
             self.check([self.root / "adapters" / name / "run" for name in ROWS], av.run)
+
+    def test_a_short_build_fails_a_capture(self):
+        # This compiler ends far sooner than the host log's next sample.
+        go = script(self.root / "bin/go", f"echo go >> {self.root}/log")
+        # The adapter ignores the failure, as a shell script without `set -e` does.
+        program = script(self.root / "adapter/run", "go build; exit 0")
+        script(program.with_name("build"), "exec go build")
+        with patch.dict(os.environ, PATH=f"{go.parent}:{os.environ['PATH']}"):
+            with self.assertRaisesRegex(AssertionError, "^go ran during a capture\n$"), built([program]):
+                voice.build([program])
+                subprocess.run([program], check=True)
+            # Only the build before the captures reached the compiler, which works again afterwards.
+            self.assertEqual((self.root / "log").read_text(), "go\n")
+            subprocess.run(["go"], check=True)
+            self.assertEqual((self.root / "log").read_text(), "go\ngo\n")
 
 
 if __name__ == "__main__":
