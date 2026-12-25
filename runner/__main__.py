@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import subprocess
-import tempfile
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
@@ -12,7 +11,7 @@ from pathlib import Path
 from grader.y4m import FPS, Video
 from .batch import measure
 from .build import build
-from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
+from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution, staged
 from .host import exclusive
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
@@ -36,8 +35,6 @@ def accept(cell, work: Path, destination: Path):
 
 def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None):
     """Start with an empty staging directory. A failed run cannot be resumed."""
-    if output.exists():
-        raise FileExistsError(output)
     if preset is not None:
         bound = PRESETS[preset]
         if min_latency_ms is None:
@@ -71,10 +68,8 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         if not executable.is_file() or not os.access(executable, os.X_OK):
             raise FileNotFoundError(executable)
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive(), tempfile.TemporaryDirectory(dir=output.parent) as directory:
+    with exclusive(), staged(output) as stage:
         build(ROOT / "adapters" / cell.adapter / "run" for cell in cells)
-        stage = Path(directory)
         bundle = stage / "bundle"
         versions, sources = {}, {}
         for seconds in {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells}:
@@ -100,7 +95,6 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         if adapter is None and scenario is None and not custom_latency:
             result = index(bundle, completed)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
-        bundle.rename(output)
 
 
 def main():

@@ -235,6 +235,10 @@ per `window`, which also caps the packet rate. Only `netem` can release grants
 behind a rate, and it bounds the queue by 1200-byte packets. The runner refuses
 a profile field it cannot apply.
 
+Voice puts a whole profile in one `netem` behind the first stage, which also
+bounds its queue by 1200-byte packets. [`fixtures/tc.json`](fixtures/tc.json)
+locks the `tc` commands of every epoch-1 profile in both suites.
+
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.

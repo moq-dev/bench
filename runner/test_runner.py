@@ -21,9 +21,12 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from grader.audio import write_wav
-from . import bundle, host, netns, presentation, transport
+from . import bundle, host, netns, presentation, supervisor, transport
 from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
+from .testing import Folder, in_netns, on_linux, receipts
+from .voice import network
+from .voice.matrix import VOICE_ADAPTERS, VoiceCell, voice_profiles
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
@@ -49,11 +52,9 @@ def report():
     )
 
 
-class Runner(unittest.TestCase):
+class Runner(Folder):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        super().setUp()
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
                              video_codec="h264", audio_codec="opus", encoder="hardware", decoder="libavcodec",
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR)
@@ -277,14 +278,8 @@ class Runner(unittest.TestCase):
                 self.assertLess(max(steps, default=0), POLICY["duration_s"][name])
 
     def test_publication_requires_unchanged_complete_evidence(self):
-        ready = {}
-        for seed in SEEDS:
-            path = self.root / SENDER.path / str(seed)
-            path.mkdir(parents=True)
-            for name in (*bundle.TRANSPORT, "timeline.jsonl", "comparison.mp4"):
-                (path / name).write_text("test fixture")
-            (path / "report.json").write_text(json.dumps(report()))
-            ready[SENDER, seed] = bundle.fingerprint(path)
+        ready = receipts(self.root, [SENDER], SEEDS, bundle.EVIDENCE, json.dumps(report()), bundle.fingerprint)
+        path = self.root / SENDER.path / str(SEEDS[-1])
 
         with patch.object(bundle, "matrix", return_value=[SENDER]):
             result = bundle.index(self.root, ready)
@@ -384,13 +379,12 @@ class Runner(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux schedstat")
-class RunQueue(unittest.TestCase):
+class RunQueue(Folder):
     """Starve only the code under test, on one core."""
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.log = Path(temp.name) / "host.jsonl"
+        super().setUp()
+        self.log = self.root / "host.jsonl"
         self.cpus = os.sched_getaffinity(0)
         self.addCleanup(os.sched_setaffinity, 0, self.cpus)
 
@@ -674,7 +668,84 @@ while os.read(0, 1):
         self.assertEqual(self.longest((ready, 12), *[(ready, 12)] * 9, (ready, 24)), 12)
 
 
-@unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+class Commands(unittest.TestCase):
+    """Both suites' locked profiles must reach `tc` as the exact commands in `fixtures/tc.json`."""
+
+    def sent(self, links, profile, install):
+        """Record what installing both directions and every step writes to `tc`."""
+        found = []
+        with patch.object(netns.Link, "batch", lambda _, *commands: found.extend(" ".join(map(str, command)) for command in commands) or []):
+            for direction, link in links.items():
+                install(link, profile.get(direction, {}))
+        return found
+
+    def test_epoch_commands(self):
+        expected = json.loads((FIXTURES / "tc.json").read_text())
+
+        def staged(link, config):
+            netns.impair(link, config, 3)
+            for step in config.get("steps", ()):
+                netns.step(link, config, step["bits_per_second"], 3)
+
+        def flat(link, config):
+            netns.impair_packets(link, config, 3)
+            for step in config.get("steps", ()):
+                netns.impair_packets(link, config, 3, step)
+
+        self.maxDiff = None
+        self.assertEqual({str(Path(*cell.path.parts[1:])): self.sent(transport.LINKS, tomllib.loads(cell.profile(3)), staged)
+                          for cell in matrix()}, expected["av"])
+        self.assertEqual({name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ADAPTERS)), name).profile_text(3)), flat)
+                          for name in voice_profiles()}, expected["voice"])
+
+    def test_bad_packet_queues(self):
+        rate = dict(bits_per_second=1_000_000, burst=1500, queue="500ms")
+        # A queue too short for the burst still holds it.
+        self.assertIn("limit 3 ", " ".join(map(str, netns.packet_queue(dict(delay="1ms", rate={**rate, "burst": 2401, "queue": "1ms"})))))
+        for config, bits_per_second in ((dict(rate={**rate, "burst": 0}), None), (dict(rate={**rate, "burst": 1.5}), None),
+                                        (dict(rate={**rate, "queue": 500}), None), (dict(rate={**rate, "bits_per_second": -1}), None),
+                                        (dict(rate=rate), -1), ({}, 1_000_000), (dict(batch=dict(count=0, window="20ms")), None), (dict(loss=2), None)):
+            with self.subTest(config=config, bits_per_second=bits_per_second), self.assertRaises(ValueError):
+                netns.packet_queue(dict(delay="1ms", **config), bits_per_second)
+
+
+class Launch(Folder):
+    """Every capture of either suite runs through one launch, which refuses a changed input."""
+
+    def launch(self, change):
+        source, evidence = self.root / "source", self.root / "evidence"
+        for folder in (source / "deep", evidence):
+            folder.mkdir(parents=True, exist_ok=True)
+        for file in (source / "a.wav", source / "deep/b.wav", evidence / "profile.toml"):
+            file.write_text("same")
+        with patch.object(supervisor, "monitor"):
+            supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
+            with patch.object(supervisor, "monitor", lambda *_: change(source, evidence)):
+                supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
+
+    def test_changed_inputs(self):
+        for reason, change in (("reference", lambda source, _: (source / "deep/b.wav").write_text("same")),
+                               ("reference", lambda source, _: (source / "new.wav").touch()),
+                               ("reference", lambda source, _: (source / "a.wav").unlink()),
+                               ("impairment profile", lambda _, evidence: (evidence / "profile.toml").write_text("other"))):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, f"changed .*{reason}"):
+                self.launch(change)
+
+    def test_output_appears_whole_or_not_at_all(self):
+        output = self.root / "runs/output"
+        with self.assertRaisesRegex(RuntimeError, "failed"), bundle.staged(output) as stage:
+            (stage / "bundle").mkdir()
+            raise RuntimeError("failed")
+        self.assertEqual(list(output.parent.iterdir()), [])
+        with bundle.staged(output) as stage:
+            (stage / "bundle").mkdir()
+            self.assertFalse(output.exists())
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        with self.assertRaises(FileExistsError), bundle.staged(output):
+            self.fail("overwrote a run")
+
+
+@on_linux
 class Netns(unittest.TestCase):
     """Run the fixture roles, or raw datagrams, over the kernel's own queues."""
 
@@ -694,7 +765,7 @@ class Netns(unittest.TestCase):
               # Fixture runs publish no scores, so they do not need an idle host.
               patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
               self.log.open("w") as log,
-              patch.object(transport.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
+              patch.object(supervisor.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
                            popen(*args, stderr=log, **options)),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
             pins = transport.capture(cell, seed, source, work)
@@ -779,9 +850,7 @@ class Netns(unittest.TestCase):
             netns.impair(link, dict(steps=[dict(at="1s", bits_per_second=1)]), 1)
 
     def test_kernel_queues(self):
-        output = subprocess.check_output([*netns.UNSHARE, sys.executable, FIXTURES / "queue"],
-                                         env={**os.environ, "PYTHONPATH": str(FIXTURES.parents[1])})
-        actual = json.loads(output)
+        actual = json.loads(in_netns(FIXTURES / "queue", env={**os.environ, "PYTHONPATH": str(FIXTURES.parents[1])}))
         for cell in matrix():
             if cell.adapter != "webrtc-livekit-sfu" or cell.scenario == "clean":
                 continue

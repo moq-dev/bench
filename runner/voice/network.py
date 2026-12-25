@@ -8,11 +8,10 @@ import sys
 import time
 import threading
 import tomllib
-from contextlib import contextmanager
 from pathlib import Path
 
 from .. import netns
-from ..netns import check_exit, process
+from ..netns import check_exit, now, process
 from .matrix import POLICY, TTS_SPEED, scenario_policy
 
 CALLER = "veth-c"
@@ -47,35 +46,6 @@ def netem(queues):
     return queue
 
 
-def qdisc(direction, config, rate=None, seed=None, before=(), after=()):
-    """Install or change one direction's queue, with queries right before or after it."""
-    command = ["netem", *netns.delay(config)]
-    rate_config = config.get("rate", {})
-    if rate_config:
-        if not isinstance(rate_config, dict) or not isinstance(rate_config.get("queue"), str):
-            raise ValueError("netem rate.queue must be a duration")
-        rate = rate or rate_config.get("bits_per_second")
-        if not isinstance(rate, int) or rate <= 0:
-            raise ValueError("netem rate.bits_per_second must be positive")
-        queue_packets = max(1, round(rate * netns.duration(rate_config["queue"]) / 8 / netns.PACKET))
-        burst = rate_config.get("burst")
-        if type(burst) is not int or burst <= 0:
-            raise ValueError("netem rate.burst must be a positive byte count")
-        # tc netem has no token-bucket burst option. Its packet limit is the
-        # closest supported equivalent, and retaining the burst-sized floor
-        # prevents a profile from silently losing that bound.
-        command += ["limit", max(queue_packets, (burst + 1199) // 1200)]
-    if rate:
-        command += ["rate", f"{rate}bit"]
-    if config.get("batch"):
-        command += netns.slot(config["batch"])
-    if seed is not None:
-        command += ["seed", seed]
-    link = LINKS[direction]
-    change = ("qdisc", "replace", "dev", link.interface, "parent", "1:1", "handle", "10:", *command)
-    return link.batch(*before, change, *after)
-
-
 def counters(direction):
     raw = LINKS[direction].counters()
     return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": netem(raw["qdiscs"])}
@@ -101,7 +71,7 @@ def rotate():
 
 def wire():
     stats = Path("/sys/class/net") / CALLER / "statistics"
-    return {"timestamp_ms": time.monotonic_ns() / 1e6,
+    return {"timestamp_ms": now(),
             "up_bytes": int((stats / "tx_bytes").read_text()),
             "down_bytes": int((stats / "rx_bytes").read_text())}
 
@@ -179,20 +149,11 @@ def _anchor_time(work, anchor_name, started):
             if event.get("event") not in event_names:
                 continue
             stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-            if type(stamp) not in (int, float) or not started <= stamp / 1000 <= time.monotonic():
+            if not netns.on_clock(stamp, started * 1000):
                 # Another clock would silently move the impairment off its target.
                 raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
             return stamp / 1000
     return None
-
-
-@contextmanager
-def route(target, profile):
-    """Apply the same two-netns netem path to every Voice transport."""
-    for direction in ("up", "down"):
-        config = profile[direction]
-        qdisc(direction, config, config.get("rate", {}).get("bits_per_second"), profile["seed"])
-    yield target
 
 
 def run(executable, adapter, latency, source, work, min_latency="0"):
@@ -241,107 +202,103 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         # Keep draining after the ready line so verbose adapters cannot block
         # on the supervisor's stdout pipe.
         threading.Thread(target=agent.stdout.read, daemon=True).start()
-        with route(target, profile) as endpoint:
-            phase = 0
-            rebinds = 0
-            anchor = None
-            phase_evidence = []
-            drain_deadline = None
-            rebind_mode = None
-            started = time.monotonic()
-            max_step = max((float(step["at"].removesuffix("s")) for step in steps), default=0.0)
-            deadline = started + max(20.0, max_step + 40.0)
-            with WireSeries(work / "wire_bytes_series.jsonl") as series:
-                initial = last_phase_bytes = series.row[f"{direction}_bytes"]
-                with process(command("caller", "10.231.0.1", endpoint)) as caller:
-                    while True:
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("Voice capture exceeded its profile deadline")
-                        check_exit(agent)
-                        check_exit(caller)
-                        series.check()
-                        row = wire()
-                        if caller.returncode == 0:
-                            if phase < len(steps):
-                                break
-                            if agent.returncode == 0:
-                                break
-                            drain_deadline = drain_deadline or time.monotonic() + 20
-                            if time.monotonic() >= drain_deadline:
-                                raise TimeoutError("Voice agent did not drain after caller exit")
-                        if anchor is None:
-                            anchor = _anchor_time(work, anchor_name, started)
-                            if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
-                                anchor = time.monotonic()
+        for way, link in LINKS.items():
+            netns.impair_packets(link, profile[way], profile["seed"])
+        phase = 0
+        rebinds = 0
+        anchor = None
+        phase_evidence = []
+        drain_deadline = None
+        rebind_mode = None
+        started = time.monotonic()
+        max_step = max((netns.duration(step["at"]) for step in steps), default=0.0)
+        deadline = started + max(20.0, max_step + 40.0)
+        with WireSeries(work / "wire_bytes_series.jsonl") as series:
+            initial = last_phase_bytes = series.row[f"{direction}_bytes"]
+            with process(command("caller", netns.IMPAIRED_IP, target)) as caller:
+                for running in netns.watch(agent, caller):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Voice capture exceeded its profile deadline")
+                    series.check()
+                    row = wire()
+                    if caller not in running:
                         if phase < len(steps):
-                            step = steps[phase]
-                            step_at = float(step["at"].removesuffix("s"))
-                            if step.get("loss") == 0.0 and phase_evidence and phase_evidence[-1].get("loss") == 1.0:
-                                step_at = (
-                                    phase_evidence[-1]["timestamp_ms"] / 1000 - anchor
-                                    + policy["blackout_ms"] / 1000
-                                )
-                            if anchor is not None and time.monotonic() - anchor >= step_at:
-                                count = row[f"{direction}_bytes"]
-                                if count <= last_phase_bytes and step.get("loss", 0) != 0.0:
-                                    time.sleep(0.01)
-                                    continue
-                                transition = {
-                                    "phase": phase,
-                                    "at_s": float(step["at"].removesuffix("s")),
-                                    "counter": count,
-                                    "scheduled_ms": (anchor + step_at) * 1000,
-                                    # tc applied the change between these two stamps.
-                                    "requested_ms": time.monotonic_ns() / 1e6,
-                                    "rebind": bool(step.get("rebind", False)),
-                                    "loss": step.get("loss", 0.0),
-                                }
-                                config = {**profile[direction], **step}
-                                change = direction, config, step.get("bits_per_second"), profile["seed"]
-                                if policy["kind"] != "downlink-blackout":
-                                    qdisc(*change)
-                                # Count outside the blackout's edges, so it never claims a packet it missed.
-                                elif step["loss"]:
-                                    transition.update(offered(*qdisc(*change, after=OFFERED)[:2]))
-                                else:
-                                    transition["delivered"] = delivered()
-                                    transition.update(offered(*qdisc(*change, before=OFFERED)[:2]))
-                                transition["timestamp_ms"] = wire()["timestamp_ms"]
-                                if step.get("rebind"):
-                                    rotate()
-                                    transition["rebound_ms"] = wire()["timestamp_ms"]
-                                    rebind_mode = "veth-address-rotation"
-                                    rebinds += 1
-                                phase_evidence.append(transition)
-                                last_phase_bytes = count
-                                phase += 1
-                        time.sleep(0.01)
-                check_exit(agent)
-            series.check()
-            row = series.row
-            if anchor_name and anchor is None:
-                raise ValueError(f"missing required Voice {anchor_name} event")
-            if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
-                raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
-            if policy["kind"] in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
-                restored = [
-                    (left, right) for left, right in zip(phase_evidence, phase_evidence[1:])
-                    if left.get("loss") == 1.0 and right.get("loss") == 0.0
-                ]
-                if not restored or any(
-                    right["timestamp_ms"] - left["timestamp_ms"] < policy["blackout_ms"]
-                    for left, right in restored
-                ):
-                    raise ValueError("netem blackout was shortened by scheduling delay")
+                            break
+                        if agent not in running:
+                            break
+                        drain_deadline = drain_deadline or time.monotonic() + 20
+                        if time.monotonic() >= drain_deadline:
+                            raise TimeoutError("Voice agent did not drain after caller exit")
+                    if anchor is None:
+                        anchor = _anchor_time(work, anchor_name, started)
+                        if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
+                            anchor = time.monotonic()
+                    if phase < len(steps):
+                        step = steps[phase]
+                        step_at = netns.duration(step["at"])
+                        if step.get("loss") == 0.0 and phase_evidence and phase_evidence[-1].get("loss") == 1.0:
+                            step_at = (
+                                phase_evidence[-1]["timestamp_ms"] / 1000 - anchor
+                                + policy["blackout_ms"] / 1000
+                            )
+                        if anchor is not None and time.monotonic() - anchor >= step_at:
+                            count = row[f"{direction}_bytes"]
+                            if count <= last_phase_bytes and step.get("loss", 0) != 0.0:
+                                continue
+                            transition = {
+                                "phase": phase,
+                                "at_s": netns.duration(step["at"]),
+                                "counter": count,
+                                "scheduled_ms": (anchor + step_at) * 1000,
+                                # tc applied the change between these two stamps.
+                                "requested_ms": now(),
+                                "rebind": bool(step.get("rebind", False)),
+                                "loss": step.get("loss", 0.0),
+                            }
+                            change = LINKS[direction], profile[direction], profile["seed"], step
+                            if policy["kind"] != "downlink-blackout":
+                                netns.impair_packets(*change)
+                            # Count outside the blackout's edges, so it never claims a packet it missed.
+                            elif step["loss"]:
+                                transition.update(offered(*netns.impair_packets(*change, after=OFFERED)[:2]))
+                            else:
+                                transition["delivered"] = delivered()
+                                transition.update(offered(*netns.impair_packets(*change, before=OFFERED)[:2]))
+                            transition["timestamp_ms"] = wire()["timestamp_ms"]
+                            if step.get("rebind"):
+                                rotate()
+                                transition["rebound_ms"] = wire()["timestamp_ms"]
+                                rebind_mode = "veth-address-rotation"
+                                rebinds += 1
+                            phase_evidence.append(transition)
+                            last_phase_bytes = count
+                            phase += 1
+            check_exit(agent)
+        series.check()
+        row = series.row
+        if anchor_name and anchor is None:
+            raise ValueError(f"missing required Voice {anchor_name} event")
+        if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
+            raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
+        if policy["kind"] in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
+            restored = [
+                (left, right) for left, right in zip(phase_evidence, phase_evidence[1:])
+                if left.get("loss") == 1.0 and right.get("loss") == 0.0
+            ]
+            if not restored or any(
+                right["timestamp_ms"] - left["timestamp_ms"] < policy["blackout_ms"]
+                for left, right in restored
+            ):
+                raise ValueError("netem blackout was shortened by scheduling delay")
     raw = {key: counters(key) for key in ("up", "down")}
     if rebinds:
         agent_data = json.loads((work / "agent.json").read_text())
         peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
-        if not peers or peers[0] != "10.231.0.1" or "10.231.0.3" not in peers[1:]:
+        if not peers or peers[0] != netns.IMPAIRED_IP or netns.REBOUND_IP not in peers[1:]:
             raise ValueError("agent did not observe caller source-IP migration")
         rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
-              "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": endpoint,
+              "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": target,
               "anchor": anchor_name, "phase_evidence": phase_evidence,
               "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,
               "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}

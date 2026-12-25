@@ -2,19 +2,16 @@
 
 import json
 import math
-import os
 import re
-import signal
-import subprocess
 import sys
 import tempfile
-import time
 import tomllib
 from pathlib import Path
 
 from . import netns, presentation, simulcast
-from .host import monitor
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
+from .netns import now
+from .supervisor import launch
 
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
@@ -118,7 +115,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
     if [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]] != schedule:
         raise ValueError("missing impairment steps")
-    if any(not 0 <= step["applied_ms"] - step["scheduled_ms"] < netns.STEP_LATE_MS for step in report["steps"]):
+    if any(not netns.on_schedule(step["scheduled_ms"], step["applied_ms"]) for step in report["steps"]):
         raise ValueError("impairment step applied off schedule")
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]
@@ -137,7 +134,7 @@ def scored(cell: Cell, report: dict):
     begin = report["origin_ms"] + 1000 * POLICY["warmup_s"]
     first, last = report["scored"]
     for reading, due in ((first, begin), (last, begin + 1000 * POLICY["duration_s"][cell.scenario])):
-        if not 0 <= reading["time_ms"] - due < netns.STEP_LATE_MS:
+        if not netns.on_schedule(due, reading["time_ms"]):
             raise ValueError("scored seconds read off schedule")
     # The outermost queue's backlog includes the queues inside it.
     before, after = (queue["bytes"] + queue["backlog"] for queue in (
@@ -151,10 +148,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
     """Measure a fresh pair of adapter roles and return their validated version pins."""
     evidence = work / "evidence"
     evidence.mkdir()
-    profile = evidence / "profile.toml"
-    profile.write_text(cell.profile(seed))
-    # Never grade against a reference that changed during capture.
-    before = {file: file.stat().st_ctime_ns for file in source.iterdir()}
+    (evidence / "profile.toml").write_text(cell.profile(seed))
     # A Unix socket path holds about 100 bytes, so stay out of the output tree.
     min_ms, max_ms = cell.latency_budget
     with tempfile.TemporaryDirectory(prefix="moq-bench-") as control:
@@ -162,19 +156,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
                    ROOT / "adapters" / cell.adapter / "run", cell.mode, str(POLICY["warmup_s"]),
                    str(POLICY["duration_s"][cell.scenario]), source, work, control,
                    "" if min_ms is None else str(min_ms), "" if max_ms is None else str(max_ms)]
-        with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as supervisor:
-            try:
-                monitor(supervisor, evidence / "host.jsonl", POLICY["min_idle_pct"])
-            finally:
-                # Also reap both roles if startup or capture failed.
-                try:
-                    os.killpg(supervisor.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-    if before != {file: file.stat().st_ctime_ns for file in source.iterdir()}:
-        raise ValueError("adapter changed the stamped reference")
-    if profile.read_text() != cell.profile(seed):
-        raise ValueError("changed impairment profile")
+        launch(command, source, evidence, POLICY["min_idle_pct"])
     manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
     report = json.loads((work / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()))
@@ -190,11 +172,6 @@ def transitions(profile):
                   for direction in LINKS for step in profile.get(direction, {}).get("steps", ()))
 
 
-def now():
-    """Read the host's CLOCK_MONOTONIC in ms, the clock adapters stamp origin.json with."""
-    return time.monotonic_ns() / 1e6
-
-
 def read_origin(control: Path, started: float):
     """Return when the sending role began frame 0, once it has."""
     try:
@@ -202,7 +179,7 @@ def read_origin(control: Path, started: float):
     except FileNotFoundError:
         return None
     origin = json.loads(text)["origin_ms"]
-    if type(origin) not in (int, float) or not math.isfinite(origin) or not started <= origin <= now():
+    if not netns.on_clock(origin, started):
         raise ValueError(f"origin.json is not on the capture's monotonic clock: {origin}")
     return origin
 
@@ -253,10 +230,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     steps, origin, drained = [], None, math.inf
     started = now()
     with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
-        while True:
-            for role in (peer, impaired):
-                netns.check_exit(role)
-            running = [role for role in (peer, impaired) if role.returncode is None]
+        for running in netns.watch(peer, impaired):
             if origin is None:
                 origin = read_origin(control, started)
                 if origin is None and now() > started + STARTUP_MS:
@@ -279,7 +253,6 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                         raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
                 else:
                     readings.append(reading())
-            time.sleep(0.01)
     if origin is None:
         raise ValueError("missing origin.json")
     if pending:

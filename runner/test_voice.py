@@ -8,7 +8,6 @@ import tempfile
 import threading
 import time
 import tomllib
-import unittest
 from contextlib import contextmanager, nullcontext
 from functools import wraps
 from pathlib import Path
@@ -16,7 +15,8 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from . import batch, host
+from . import batch, host, supervisor
+from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
@@ -112,11 +112,9 @@ def judged(test):
     return wrapper
 
 
-class Isolated(unittest.TestCase):
+class Isolated(Folder):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        super().setUp()
         # Fixture runs publish no scores, so they neither need an idle host nor
         # may hold the lock that excludes real benchmarks and other checkouts.
         lock = tempfile.NamedTemporaryFile()
@@ -195,7 +193,7 @@ class VoiceRunner(Isolated):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             index(self.root, {})
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @graded_by(fixture_grade)
@@ -297,7 +295,7 @@ class VoiceRunner(Isolated):
             with self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), self.assertRaisesRegex(ValueError, "AEC parameters"):
                 matrix.validate_profiles()
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
@@ -393,7 +391,7 @@ class VoiceRunner(Isolated):
             with self.subTest(origin=origin), self.assertRaisesRegex(ValueError, "monotonic clock"):
                 self.present("ws-opus", origin=origin, down=(0, 25))
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
@@ -512,15 +510,9 @@ class VoiceRunner(Isolated):
 
     def test_publication_requires_unchanged_complete_evidence(self):
         cells = [VoiceCell("ws-opus", "clean"), VoiceCell("ws-pcm16", "clean")]
-        completed = {}
-        for cell in cells:
-            for seed in VOICE_SEEDS:
-                path = self.root / cell.path / str(seed)
-                path.mkdir(parents=True)
-                for name in bundle.REQUIRED:
-                    (path / name).write_text("test-only")
-                (path / "report.json").write_text(json.dumps(good_report()))
-                completed[cell, seed] = bundle.fingerprint(path)
+        completed = receipts(self.root, cells, VOICE_SEEDS, bundle.REQUIRED, json.dumps(good_report()), bundle.fingerprint)
+        cell, seed = cells[-1], VOICE_SEEDS[-1]
+        path = self.root / cell.path / str(seed)
         with patch.object(bundle, "voice_matrix", return_value=cells):
             published = index(self.root, completed)
             self.assertEqual(published["cells"]["ws-opus/clean/sender"]["downlink.visqol_mos"]["median"], 4.6)
@@ -533,7 +525,7 @@ class VoiceRunner(Isolated):
             # A report from another epoch voids the bundle even with a matching receipt.
             report = path / "report.json"
             report.write_text(json.dumps({**good_report(), "epoch": 2}))
-            with self.assertRaisesRegex(ValueError, "changed Voice evidence"):
+            with self.assertRaisesRegex(ValueError, "changed evidence"):
                 index(self.root, completed)
             with self.assertRaisesRegex(ValueError, "unsupported voice report"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
@@ -559,7 +551,7 @@ class VoiceRunner(Isolated):
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
                 verify(phase_evidence=[phase])
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     @patch.object(run, "executable", lambda name: FIXTURE)
     @graded_by(fixture_grade)
@@ -575,7 +567,8 @@ class VoiceRunner(Isolated):
             with self.subTest(playout), self.assertRaisesRegex(ValueError, reason) if reason else nullcontext():
                 verify_adapter(path, row, mode="sender", max_latency_ms=data["max_latency_ms"])
 
-    def test_agent_renegotiation_is_rejected(self):
+    def write_roles(self, **agent):
+        """Write what a good call's two roles report, with these changes to the agent's."""
         caller = {
             "mode": "sender", "adapter": "ws-opus", "transport": "websocket",
             "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1,
@@ -585,29 +578,20 @@ class VoiceRunner(Isolated):
         }
         agent = {
             **caller, "mode": "agent", "local": "10.231.0.2:1234",
-            "encoded_bytes": {"down": 100}, "renegotiated": True,
+            "encoded_bytes": {"down": 100}, **agent,
         }
         (self.root / "caller.json").write_text(json.dumps(caller))
         (self.root / "agent.json").write_text(json.dumps(agent))
+
+    def test_agent_renegotiation_is_rejected(self):
+        self.write_roles(renegotiated=True)
         for role in ("caller", "agent"):
             (self.root / f"{role}.metadata.json").write_text("{}")
         with self.assertRaisesRegex(ValueError, "renegotiation"):
             merge_roles(self.root, "10.231.0.2:1234")
 
     def test_both_role_assets_are_required(self):
-        caller = {
-            "mode": "sender", "adapter": "ws-opus", "transport": "websocket",
-            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1,
-            "max_latency_ms": 750, "bitrate_bps": 32000,
-            "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder",
-            "versions": {"fixture": "1.0.0"}, "encoded_bytes": {"up": 100},
-        }
-        agent = {
-            **caller, "mode": "agent", "local": "10.231.0.2:1234",
-            "encoded_bytes": {"down": 100},
-        }
-        (self.root / "caller.json").write_text(json.dumps(caller))
-        (self.root / "agent.json").write_text(json.dumps(agent))
+        self.write_roles()
         for role in ("caller", "agent"):
             (self.root / f"{role}.metadata.json").write_text(json.dumps({
                 "uplink_asset_id": "caller-turn-01", "downlink_asset_id": "downlink-reply-01",
@@ -657,15 +641,16 @@ class VoiceRunner(Isolated):
             process = MagicMock(returncode=None, pid=os.getpid())
             with (self.subTest(reason=reason), tempfile.TemporaryDirectory(dir=self.root) as work,
                   patch.object(run, "executable", return_value=FIXTURE),
-                  patch.object(run.subprocess, "Popen") as spawn,
+                  patch.object(supervisor.subprocess, "Popen") as spawn,
                   patch.object(run, "sample", side_effect=samples),
-                  patch.object(run.os, "killpg") as cleanup):
+                  patch.object(supervisor.os, "killpg") as cleanup):
+                Path(work, "profile.toml").touch()
                 spawn.return_value.__enter__.return_value = process
                 with self.assertRaisesRegex(host.ContendedHost, reason):
                     run.capture(VoiceAdapter("ws-opus", *matrix.VOICE_ADAPTERS["ws-opus"]), 750, Path(work), Path(work))
                 cleanup.assert_called_once()
 
-    @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
+    @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     def test_failed_bind_cleans_stage(self):
         with patch.object(run, "executable", return_value=Path(sys.executable)):

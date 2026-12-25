@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import tomllib
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -38,19 +39,33 @@ def started_at(run_id: str) -> str:
     return datetime.strptime(match[1], "%Y-%m-%dT%H%MZ").replace(tzinfo=UTC).isoformat().replace("+00:00", "Z")
 
 
+@contextmanager
+def judging(cell, seed: int):
+    """Refuse a seed whose evidence is wrong or malformed, naming it."""
+    try:
+        yield
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        raise ValueError(f"{cell.path}/{seed}: {error}") from error
+
+
+def evidence(path: Path, fingerprint, profile: str, *names: str) -> tuple[dict[str, str], list]:
+    """Hash exactly the evidence that ships, from a capture of this profile. Return the named files' JSON too."""
+    hashes = fingerprint(path)
+    extra = {file.name for file in path.iterdir()} - hashes.keys()
+    if extra:
+        raise ValueError(f"unexpected files: {sorted(extra)}")
+    if (path / "profile.toml").read_text() != profile:
+        raise ValueError("profile.toml is not this cell's profile")
+    return hashes, [json.loads((path / name).read_text()) for name in names]
+
+
 def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path = root / cell.path / str(seed)
-    try:
-        hashes = fingerprint(path)
-        extra = {file.name for file in path.iterdir()} - hashes.keys()
-        if extra:
-            raise ValueError(f"unexpected files: {sorted(extra)}")
-        manifest, impairment, presentation, report = (
-            json.loads((path / name).read_text())
-            for name in ("adapter.json", "impairment.report.json", "presentation.json", "report.json"))
-        if (path / "profile.toml").read_text() != cell.profile(seed):
-            raise ValueError("profile.toml is not this cell's profile")
+    with judging(cell, seed):
+        hashes, (manifest, impairment, presentation, report) = evidence(
+            path, fingerprint, cell.profile(seed),
+            "adapter.json", "impairment.report.json", "presentation.json", "report.json")
         verdict = impairment.pop("verdict", None)
         # The runner compared origin_ms with timestamps.json, which is too large to publish.
         if verdict != verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms"))):
@@ -62,8 +77,6 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
         values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
-    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
-        raise ValueError(f"{cell.path}/{seed}: {error}") from error
     return hashes, dict(
         metrics=values, resolutions=report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],
