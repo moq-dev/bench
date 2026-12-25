@@ -18,10 +18,11 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
 
 Decided 2026-12-25 (maintainer, `/quest-plan`):
 
-- ✅ Hold the first Voice publication until Voice `p99`/stale-note cleanup and
-  per-role CPU/RSS attribution land (and are exercised by `epoch-1-verify.md`)
-  so `voice-epoch-1` locks with them in place (rejected: launch on schema 14
-  and defer to epoch 2; keep non-blocking).
+- ✅ Hold the first Voice publication until Voice `p99`/stale-note cleanup,
+  per-role CPU/RSS attribution, and non-gating perceptual/DSP + AECMOS-48k
+  grading land (and are exercised by `epoch-1-verify.md`) so `voice-epoch-1`
+  locks with them in place (rejected: launch on schema 14 and defer to epoch 2;
+  keep non-blocking).
 
 Steps:
 
@@ -57,3 +58,4 @@ Steps:
 - [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks Voice `downlink.latency_ms.p99` and cleans up the stale `moq#13385` note before `voice-epoch-1` locks
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes Voice server/client CPU and peak RSS in `voice-epoch-1`
+- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - locks non-gating clicks/buzz, True Peak/LUFS, DNSMOS P.835, and AECMOS-48k into `voice-epoch-1` before first publication
