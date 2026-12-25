@@ -38,9 +38,6 @@ Steps:
 
 ## Waiting
 
-- Maintainer: decide [moq-dev/bench#136](https://github.com/moq-dev/bench/issues/136) before the
-  run. The grader counts intact sound as lost when its packet is a fraction of a millisecond
-  late, which can end a run on Clean's 98% floor. Changing that changes a formula.
 - Maintainer (action): approve the runner that measures, which the
   [A/V launch](/quest/m1/site-and-schedule.md) waits for too. Both suites use
   `bench.yml`, so nothing more needs admitting. Verify that it is online.
