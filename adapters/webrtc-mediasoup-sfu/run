@@ -23,7 +23,7 @@ from chromium import y4m  # noqa: E402
 from chromium.browser import SWITCHES  # noqa: E402
 
 SCRIPTS = {f"{name}.mjs": HERE.parent / "chromium" / f"{name}.mjs" for name in ("media", "worker", "audio")}
-ESBUILD = HERE / "node_modules/.bin/esbuild"
+BUNDLE = HERE.parents[1] / ".tmp/webrtc-mediasoup-sfu.js"
 
 
 def publish(path, data):
@@ -151,12 +151,10 @@ def main():
     outputs = args.output_video, args.output_audio, args.timestamps_out
     if not all(inputs if sending else outputs) or any(outputs if sending else inputs):
         parser.error("wrong media paths for this role")
-    if not ESBUILD.exists():
-        parser.error(f"install the pinned packages first: npm ci --prefix {HERE}")
     # mediasoup would otherwise look for a worker that some earlier install downloaded.
     if not os.environ.get("MEDIASOUP_WORKER_BIN"):
         parser.error("run in the flake's dev shell, which pins mediasoup-worker as MEDIASOUP_WORKER_BIN")
-    bundle = subprocess.check_output([ESBUILD, HERE / "peer.js", "--bundle", "--format=esm", "--external:./media.mjs"])
+    bundle = BUNDLE.read_bytes()
     (chromium,) = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-*/chrome")
     version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
 

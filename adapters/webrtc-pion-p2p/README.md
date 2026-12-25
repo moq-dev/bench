@@ -1,8 +1,6 @@
 # Pion WebRTC P2P
 
-Run from the repository root. Warm the Go module and build caches before a
-first capture. The namespaces have no route for dependency downloads, and
-compilation counts against the runner's startup window.
+Run from the repository root. The runner builds the adapter before its first capture.
 
 ```sh
 quest gate nix develop --command go test -C adapters/webrtc-pion-p2p ./...
