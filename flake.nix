@@ -111,9 +111,10 @@
           MEDIASOUP_WORKER_BIN = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${
             pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/worker.nix { }
           }/bin/mediasoup-worker";
-          packages = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux (
-            pkgs.callPackage ./adapters/webrtc-livekit-sfu/server.nix { }
-          );
+          packages = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            pkgs.iproute2
+            (pkgs.callPackage ./adapters/webrtc-livekit-sfu/server.nix { })
+          ];
           nativeBuildInputs = with pkgs; [
             age
             bun
@@ -122,7 +123,6 @@
             just
             git
             openssl
-            iproute2
             util-linux
             (python3.withPackages (ps: [
               ps.boto3
@@ -139,11 +139,8 @@
             rustc
             rustfmt
             pkg-config
-            x264
             libopus
-            soxr # livekit/media-sdk links it
             pulseaudio
-            ffmpeg-full.dev
             moq-native
           ];
         };

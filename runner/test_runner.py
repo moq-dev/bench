@@ -14,6 +14,7 @@ import time
 import tomllib
 import unittest
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -30,6 +31,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # What headless Chromium reports for two frames.
 BROWSER = dict(refresh_ms=16.6, playing_refresh_ms=16.7, scanout_ms=16.6, display_feedback_ms=-0.2, audio_output_ms=30, decoded_frames=2)
 PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
+# What a native row reports in place of the browser's defaults.
+NATIVE = dict(adapter="moq-native-direct", transport="quic", topology="direct", versions=dict(moq=transport.MOQ_REV))
 
 
 def report():
@@ -201,34 +204,29 @@ class Runner(unittest.TestCase):
         ):
             with self.subTest(bad=bad), patch.dict(self.manifest, latency_budget=bad), self.assertRaises(ValueError):
                 self.verify(game)
-        # Bare str0m and Pion have no configurable playout-latency bound, so both must report null.
-        for adapter, versions in (("webrtc-str0m-p2p", {"str0m": "0.26.0"}), ("webrtc-pion-p2p", {"pion": "v4.0.0"})):
-            bare = Cell(adapter, "workloads", "game-stream", "sender")
-            bare_manifest = {
-                **self.manifest, "adapter": bare.adapter, "versions": versions,
-                "latency_budget": dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=None, applied_max_ms=None),
-            }
-            transport.verify(bare, 1, bare_manifest, self.impaired, dict(origin_ms=5000))
+        # A stack with no configurable playout-latency bound must report null for both.
+        with patch.dict(ROWS, {game.adapter: replace(ROWS[game.adapter], can_floor_min=False)}):
             for field, val in (("applied_min_ms", 200), ("applied_max_ms", 1000)):
-                with self.subTest(adapter=adapter, field=field), patch.dict(bare_manifest["latency_budget"], {field: val}):
+                bare = {**self.manifest["latency_budget"], "applied_min_ms": None, "applied_max_ms": None}
+                with self.subTest(field=field), patch.dict(self.manifest, latency_budget=bare):
+                    self.verify(game)
+                    bare[field] = val
                     with self.assertRaisesRegex(ValueError, f"cannot enforce {field}"):
-                        transport.verify(bare, 1, bare_manifest, self.impaired, dict(origin_ms=5000))
-        # NetEq supports both bounds, but min cannot exceed max.
-        neteq = Cell("webrtc-str0m-neteq-p2p", "workloads", "game-stream", "sender")
-        neteq_manifest = {
-            **self.manifest, "adapter": neteq.adapter, "versions": {"str0m": "0.26.0", "neteq": "1.0.4"},
-            "latency_budget": dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=200, applied_max_ms=1000),
-        }
-        transport.verify(neteq, 1, neteq_manifest, self.impaired, dict(origin_ms=5000))
-        neteq_manifest["latency_budget"]["applied_min_ms"] = 1200
+                        self.verify(game)
+        # MoQ supports both bounds, but min cannot exceed max.
+        native = Cell(NATIVE["adapter"], "workloads", "game-stream", "sender")
+        self.manifest.update(NATIVE, hop=self.manifest.pop("ice_pair"))
+        self.manifest["latency_budget"]["applied_max_ms"] = 1000
+        self.verify(native)
+        self.manifest["latency_budget"]["applied_min_ms"] = 1200
         with self.assertRaisesRegex(ValueError, "exceeds"):
-            transport.verify(neteq, 1, neteq_manifest, self.impaired, dict(origin_ms=5000))
+            self.verify(native)
         # One-sided diagnostic overrides that invert a workload's preset default are rejected up front.
         from . import __main__ as runner_main
         with self.assertRaisesRegex(ValueError, "must not exceed"):
             runner_main.run(self.root / "inv", adapter="webrtc-chrome-p2p", scenario="game-stream", max_latency_ms=100)
         with self.assertRaisesRegex(ValueError, "empty matrix"):
-            runner_main.run(self.root / "skip", adapter="webrtc-str0m-p2p", scenario="game-stream")
+            runner_main.run(self.root / "skip", adapter=native.adapter, scenario="game-stream")
 
     def test_lock_and_contention(self):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
@@ -243,17 +241,16 @@ class Runner(unittest.TestCase):
 
     def test_matrix(self):
         cells = list(matrix())
-        # Clean (12) + 7 interactive limited networks (7 * 16) + game-stream (6) + screen-share (13).
-        self.assertEqual(len(set(cells)), 12 + 7 * (6 + 2 * 5) + 6 + 13)
+        # Clean (8) + 7 interactive limited networks (7 * 12) + game-stream (5) + screen-share (12).
+        self.assertEqual(len(set(cells)), 8 + 7 * (2 + 2 * 5) + 5 + 12)
         self.assertEqual({cell.adapter for cell in cells if cell.scenario == "game-stream"},
-                         {"webrtc-chrome-p2p", "webrtc-str0m-neteq-p2p", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
-        self.assertEqual({cell.adapter for cell in cells if cell.scenario == "screen-share"},
-                         ROWS.keys() - {"webrtc-pion-p2p", "webrtc-pion-mediasdk-p2p", "webrtc-str0m-p2p"})
+                         {"webrtc-chrome-p2p", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
+        self.assertEqual({cell.adapter for cell in cells if cell.scenario == "screen-share"}, ROWS.keys())
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
-        self.assertEqual(len(ROWS), 11)
+        self.assertEqual(len(ROWS), 7)
         self.assertEqual(len(set(SEEDS)), 3)
-        self.assertEqual({cell.scenario for cell in cells[:10]}, {"clean"})
+        self.assertEqual({cell.scenario for cell in cells[:8]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
             bundle.index(self.root, {(SENDER, 1): report()})
         invalid = {"epoch": EPOCH + 1, "schema_version": SCHEMA_VERSION - 1}
@@ -330,12 +327,11 @@ class Runner(unittest.TestCase):
 
     def test_every_row_shares_the_plane(self):
         cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
-        self.assertEqual(len(cells), 6 + 2 * 5)
+        self.assertEqual(len(cells), 2 + 2 * 5)
         sources = Counter()
         for cell in cells:
             with self.subTest(adapter=cell.adapter, mode=cell.mode):
-                native = cell.adapter.startswith("moq-native") or cell.adapter.split("-")[1] in ("pion", "str0m") or (
-                    cell.adapter, cell.mode) == ("moq-js-direct", "sender")
+                native = cell.adapter.startswith("moq-native") or (cell.adapter, cell.mode) == ("moq-js-direct", "sender")
                 sources[cell.presentation] += 1
                 if native:
                     evidence, (video, audio) = self.present(cell)
@@ -352,10 +348,10 @@ class Runner(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=8, browser=8))
+        self.assertEqual(sources, dict(runner=4, browser=8))
 
     def test_reference_display(self):
-        cell = Cell("webrtc-str0m-p2p", SENDER.group, SENDER.scenario, SENDER.mode)
+        cell = Cell(NATIVE["adapter"], SENDER.group, SENDER.scenario, SENDER.mode)
         tick = 50 / 3
         # A frame on a refresh takes it. One just after waits for the next. Frames sharing one stay ordered.
         _, (video, audio) = self.present(cell, video=(0, tick, tick + 0.1, 40, 41), audio=(3, 100))
@@ -702,7 +698,7 @@ class Netns(unittest.TestCase):
                            popen(*args, stderr=log, **options)),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
             pins = transport.capture(cell, seed, source, work)
-        self.assertEqual(list(pins.values()), ["145.0.0.1"])
+        self.assertEqual(pins, bend.get("versions", dict(chromium="145.0.0.1")))
         self.timestamps, self.presentation = (json.loads((work / name).read_text())
                                               for name in ("timestamps.json", "evidence/presentation.json"))
         return json.loads((work / "evidence/impairment.report.json").read_text())
@@ -726,18 +722,18 @@ class Netns(unittest.TestCase):
 
     def test_one_plane(self):
         """Hand-off times reach the grader delayed exactly once, and a browser's untouched."""
-        for adapter in ("webrtc-chrome-p2p", "webrtc-pion-p2p", "webrtc-str0m-p2p"):
-            with self.subTest(adapter=adapter):
-                self.capture(Cell(adapter, SENDER.group, SENDER.scenario, "sender"), adapter=adapter)
+        direct = Cell(NATIVE["adapter"], SENDER.group, SENDER.scenario, "sender")
+        for cell, observed in ((SENDER, {}), (direct, NATIVE)):
+            with self.subTest(adapter=cell.adapter):
+                self.capture(cell, **observed)
                 origin = self.timestamps["origin_ms"]
                 shown = [entry["capture_ms"] - origin for key in ("video", "audio") for entry in self.timestamps[key]]
                 native = self.presentation["source"] == "runner"
-                self.assertEqual(native, adapter != "webrtc-chrome-p2p")
+                self.assertEqual(native, cell == direct)
                 for actual, expected in zip(shown, (200 / 6, 400 / 6, 37) if native else (5, 40, 7), strict=True):
                     self.assertAlmostEqual(actual, expected, 5)
         with self.assertRaisesRegex(ValueError, "invalid presentation time"):
-            self.capture(Cell("webrtc-pion-p2p", *(SENDER.group, SENDER.scenario), "sender"),
-                         adapter="webrtc-pion-p2p", shown=[-5, 40])
+            self.capture(direct, **NATIVE, shown=[-5, 40])
 
     def test_bent_observations(self):
         for reason, bend in (("bypassed", dict(inflate=2.5)), ("different ICE pairs", dict(remote="127.0.0.1:9")),

@@ -99,7 +99,7 @@ version 3. Version 5 fixed the [picture size](#picture-size), so VMAF does not c
 capture that never reached 720p. Versions 6 and 7 changed no formula here. Since 6, bundles also count the bytes sent
 during the scored seconds. 7 dropped tests from the A/V matrix.
 Version 8 stopped counting a 10 ms step as lost for a wait under 2 ms inside it, which raises
-`audio_coverage_pct` on the Pion and str0m rows, whose players log when they hand over each packet. That step
+`audio_coverage_pct` on rows whose players log when they hand over each packet. That step
 now also counts toward audio latency, ViSQOL and A/V sync.
 Version 9 changed no scoring formula: it added workload scenarios with decoupled `min_latency_ms` / `max_latency_ms`
 bounds, harmonized adapter codec/flag/rebind fairness, and removed subjective lip-sync and cadence Clean gates.
@@ -135,8 +135,12 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   of at least 0.5. A late packet breaks playback only if the capture clock waits 2 ms or more
   in total inside an interval. Later intervals carry a shorter wait in their latency. The highest
   total correlation in non-overlapping playback order resolves repeats. Each match contributes latency and source coverage.
-  A player that makes up missing speech closely enough gets credit for it, in every row
-  ([measured for NetEq](../adapters/webrtc-str0m-p2p/README.md#made-up-audio)).
+  A player that makes up missing speech closely enough gets credit for it, in every row.
+  NetEq, Chromium's player, repeats the last pitch period, which passed for 32 to 41% of the
+  lost audio at 5% random loss, 20% when packets were lost three at a time and 11% for ten
+  ([measured](https://github.com/moq-dev/bench/blob/aff556a/adapters/webrtc-str0m-p2p/README.md#made-up-audio)
+  with a port of NetEq). Missed audio around the gaps outweighed it, so coverage stayed below
+  the share of packets received.
   Voice references may end in a partial 100 ms block. Its 10 ms intervals also
   search within 100 ms of the nearest known offsets and pass the same checks.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
