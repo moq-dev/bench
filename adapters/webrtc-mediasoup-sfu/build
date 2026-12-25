@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if [ ! -x node_modules/.bin/esbuild ]; then
+  echo "install the pinned packages first: npm ci --prefix $PWD" >&2
+  exit 1
+fi
+mkdir -p ../../.tmp
+flock ../../.tmp/webrtc-mediasoup-sfu.lock node_modules/.bin/esbuild peer.js --bundle --format=esm \
+  --external:./media.mjs --log-level=warning --outfile=../../.tmp/webrtc-mediasoup-sfu.js

@@ -14,8 +14,9 @@ from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
+from runner.build import build
 from runner.host import exclusive
-from runner.matrix import POLICY, ROWS, Cell
+from runner.matrix import POLICY, ROOT, ROWS, Cell
 from runner.transport import capture
 
 
@@ -24,6 +25,7 @@ class Pion(unittest.TestCase):
         # A one-second clip with no warmup. The runner reads its counters as the clip ends.
         with (exclusive(), tempfile.TemporaryDirectory() as directory,
               patch.dict(POLICY, warmup_s=0, duration_s=dict(clean=1))):
+            build([ROOT / "adapters/webrtc-pion-p2p/run"])
             root = Path(directory)
             raw = root / "raw.y4m"
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",

@@ -1,11 +1,8 @@
 # str0m P2P
 
-Build before starting the [runner](../../runner/README.md). Its namespaces
-have no route for crate downloads, and a cold Cargo build would exceed the
-startup deadline.
+The [runner](../../runner/README.md) builds the adapter before its first capture.
 
 ```sh
-quest gate nix develop --command cargo build --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml
 quest gate nix develop --command python3 -m runner .tmp/str0m --adapter webrtc-str0m-p2p --scenario low-bw
 ```
 

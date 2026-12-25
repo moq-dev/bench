@@ -71,9 +71,12 @@ roles crosses the impaired link. All file paths are absolute.
    Browsers must convert their `performance` clock first.
 4. Drain the capture and exit zero within 20 seconds of the other role.
 
-Both roles start at once, so build steps in `run` need a lock. Neither learns
-the warmup, scenario or profile. Disable fallback paths and reject
+Neither role learns the warmup, scenario or profile. Disable fallback paths and reject
 renegotiations that leave this contract.
+
+If an adapter of either suite compiles or bundles anything, put that in an executable
+`build` beside `run`. The runner calls it once before the first capture, with network
+access. A build during a capture would take its cores.
 
 The bottleneck always follows the media, so the mode picks which side of a relay
 or SFU it is on. A direct row has no such side: with the same program at both
@@ -383,9 +386,6 @@ to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
 All transports bind the agent veth. The caller connects to the endpoint supplied
 by the runner, and every media packet crosses the dedicated veth path.
 Both processes exit zero after media drain.
-
-If the adapter compiles, put that in an executable `build` beside `run`. The runner calls it once
-before the first capture, with network access. A build during a call would take its cores.
 
 Write separate observations to each role's `--manifest-out` and `--events-out`.
 Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
