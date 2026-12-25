@@ -38,10 +38,15 @@ Implementation steps:
    - Validate the chosen lengths against existing assertions and suite runtime:
      - Check `test_clean` in `adapters/voice-moq-js/test_live.py`, which asserts
        `manifest["agent"]["reply"]["delivered_ms"] < 4000` with `# The 8 s reply
-       arrived long before it finished playing.` — update the comment and
-       confirm or adjust the bound so a ~16 s reply (~2,667 ms nominal at 6x)
-       still proves faster-than-real-time delivery without flaking under host
-       jitter.
+       arrived long before it finished playing.`, and account for the 10 s
+       player lookahead in `adapters/voice-moq-js/run` (`LOOKAHEAD_MS = 10_000`):
+       a 16 s reply synthesized at 6x gets ~13.3 s ahead of playback, exceeding
+       10 s (whereas `voice-moq-native` uses 30 s lookahead and WebSocket has no
+       lookahead cap). Verify playout continuity in `MoqJs` and choose a reply
+       length that stays within the 10 s lookahead (e.g., ~11–12 s in `MoqJs`,
+       giving ~417–500 ms margin before `< 50%` unsent and ~1,333–1,500 ms
+       before idle) rather than changing the shipped adapter's `LOOKAHEAD_MS`,
+       updating the `delivered_ms` comment/bound to match.
      - Check `test_room_feeds_the_live_canceller` in
        `adapters/voice-webrtc-chrome/test_adapter.py` and `test_aec` in
        `adapters/voice-webrtc-livekit/test_live.py`, which run `aec` with
