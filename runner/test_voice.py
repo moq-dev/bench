@@ -64,12 +64,6 @@ def graded_by(grade):
     return patch.object(batch, "grade", lambda grader, captures: [grade(*capture) for capture in captures])
 
 
-def compilers(folder):
-    """Return the build tools that ran during a recorded call."""
-    return {process["name"] for line in (folder / "host.jsonl").read_text().splitlines()
-            for process in json.loads(line)["processes"]} & {"cargo", "mbx", "rustc", "go", "compile", "link"}
-
-
 # The longest wait of the call each thread is recording.
 recording = threading.local()
 
@@ -228,7 +222,7 @@ class VoiceRunner(Isolated):
 
     def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
         path = self.root / "adapter.json"
-        endpoint = {"max_latency_ms": None, "buffer_wait_ms": [30, 80.5]}
+        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5]}
         manifest = {
             **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
             "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
@@ -238,20 +232,47 @@ class VoiceRunner(Isolated):
             "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
         }
 
-        def verify(name, **update):
+        def verify(name, requested_min=0, **update):
             row = VoiceAdapter(name, *run.VOICE_ADAPTERS[name])
-            path.write_text(json.dumps({**manifest, "adapter": name, "topology": row.topology, **update}))
-            return verify_adapter(path, row, mode="sender", max_latency_ms=750)
-        for name in ("webrtc-livekit-sfu", "webrtc-chrome-default"):
+            path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
+                                        "codec": row.codec, "negotiated_codec": row.codec,
+                                        "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
+                                        "topology": row.topology, **update}))
+            return verify_adapter(path, row, mode="sender", max_latency_ms=750, min_latency_ms=requested_min)
+        for name in ("webrtc-livekit-sfu", "webrtc-chrome-default", "webrtc-chrome-tuned"):
             self.assertIsNone(verify(name).max_latency_ms)
             for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
                         dict(buffer_wait_ms=[float("nan")])):
                 with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
                     verify(name, **bad)
+        # Tuned Chrome supports a playout floor on both endpoints, while stock Chrome/LiveKit do not.
+        self.assertEqual(
+            verify("webrtc-chrome-tuned", requested_min=200, min_latency_ms=200,
+                   agent={**endpoint, "min_latency_ms": 200}).min_latency_ms,
+            200,
+        )
+        for bad in (
+            dict(min_latency_ms=None, agent={**endpoint, "min_latency_ms": 200}),
+            dict(min_latency_ms=200, agent={**endpoint, "min_latency_ms": None}),
+            dict(min_latency_ms=100, agent={**endpoint, "min_latency_ms": 200}),
+            dict(min_latency_ms=200, agent={**endpoint, "min_latency_ms": 100}),
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "min_latency_ms floor"):
+                verify("webrtc-chrome-tuned", requested_min=200, **bad)
+        with self.assertRaisesRegex(ValueError, "cannot enforce"):
+            verify("webrtc-chrome-default", min_latency_ms=200)
+        # TCP rows report max_latency_ms: null without requiring WebRTC jitter-buffer waits.
+        for name in ("ws-opus", "ws-pcm16"):
+            self.assertIsNone(verify(name, buffer_wait_ms=None, agent={}).max_latency_ms)
+            with self.assertRaisesRegex(ValueError, "uncapped"):
+                verify(name, max_latency_ms=750)
         self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
         for bad in (None, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify("webrtc-pion-p2p", max_latency_ms=bad)
+        with self.assertRaisesRegex(ValueError, "must not exceed"):
+            run.run_voice(self.root / "inverted", adapter="webrtc-pion-p2p", profile="clean",
+                          min_latency_ms=800, max_latency_ms=750)
 
     def test_far_lead_is_locked(self):
         self.assertEqual(matrix.AEC["far_lead_ms"], 1000)

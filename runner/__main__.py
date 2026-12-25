@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from .batch import measure
 from .build import build
 from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution
 from .host import exclusive
-from .matrix import GROUPS, POLICY, ROOT, ROWS, SEEDS, matrix
+from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
 
 
@@ -33,12 +34,36 @@ def accept(cell, work: Path, destination: Path):
     return fingerprint(destination)
 
 
-def run(output: Path, adapter=None, scenario=None):
+def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None):
     """Start with an empty staging directory. A failed run cannot be resumed."""
     if output.exists():
         raise FileExistsError(output)
-    cells = [cell for cell in matrix() if (not adapter or cell.adapter == adapter)
-             and (not scenario or cell.scenario in ("clean", scenario))]
+    if preset is not None:
+        bound = PRESETS[preset]
+        if min_latency_ms is None:
+            min_latency_ms = bound.get("min_latency_ms")
+        if max_latency_ms is None:
+            max_latency_ms = bound.get("max_latency_ms")
+    if min_latency_ms is not None and min_latency_ms < 0:
+        raise ValueError("min_latency_ms must be non-negative")
+    if max_latency_ms is not None and max_latency_ms < 0:
+        raise ValueError("max_latency_ms must be non-negative")
+    if min_latency_ms is not None and max_latency_ms is not None and min_latency_ms > max_latency_ms:
+        raise ValueError("min_latency_ms must not exceed max_latency_ms")
+    custom_latency = preset is not None or min_latency_ms is not None or max_latency_ms is not None
+    cells = [cell for cell in matrix() if not adapter or cell.adapter == adapter]
+    if scenario is not None:
+        rows = {cell.adapter for cell in cells if cell.scenario == scenario}
+        cells = [cell for cell in cells if cell.adapter in rows and cell.scenario in ("clean", scenario)]
+    if custom_latency:
+        cells = [
+            cell if cell.scenario == "clean" else replace(cell, min_latency_ms=min_latency_ms, max_latency_ms=max_latency_ms)
+            for cell in cells
+        ]
+        for cell in cells:
+            eff_min, eff_max = cell.latency_budget
+            if eff_min is not None and eff_max is not None and eff_min > eff_max:
+                raise ValueError(f"{cell.scenario}: min_latency_ms ({eff_min}) must not exceed max_latency_ms ({eff_max})")
     if not cells:
         raise ValueError("empty matrix")
     for name in {cell.adapter for cell in cells}:
@@ -72,7 +97,7 @@ def run(output: Path, adapter=None, scenario=None):
 
         completed = measure(stage, product(cells, SEEDS), lambda cell: cell.scenario == "clean", record,
                             ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept)
-        if adapter is None and scenario is None:
+        if adapter is None and scenario is None and not custom_latency:
             result = index(bundle, completed)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
         bundle.rename(output)
@@ -83,8 +108,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--adapter", choices=ROWS, help="diagnostic only, omits index.json")
     parser.add_argument("--scenario", choices=sum(GROUPS.values(), ()), help="also runs Clean, omits index.json")
+    parser.add_argument("--preset", choices=tuple(PRESETS), help="override non-Clean playout latency bounds (diagnostic)")
+    parser.add_argument("--min-latency-ms", type=int, help="override playout floor in ms (diagnostic)")
+    parser.add_argument("--max-latency-ms", type=int, help="override playout ceiling in ms (diagnostic)")
     args = parser.parse_args()
-    run(args.output.resolve(), args.adapter, args.scenario)
+    run(args.output.resolve(), args.adapter, args.scenario, args.preset, args.min_latency_ms, args.max_latency_ms)
 
 
 if __name__ == "__main__":

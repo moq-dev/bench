@@ -65,6 +65,7 @@ window.publish = async (ladder) => {
 		name,
 		onDemand: "all",
 		display: capture.out.display,
+		stats: true,
 		probe: connection.probe,
 		sample: connection.sample,
 	});
@@ -113,16 +114,19 @@ window.publish = async (ladder) => {
 	};
 };
 
-window.watch = async () => {
+window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	const decoder = observe(VideoDecoder, "decode");
 	const audioDecoder = observe(AudioDecoder, "decode");
 	const output = await media.capture();
 	const canvas = document.createElement("canvas");
 	canvas.style.cssText = "width:1280px;height:720px";
 	document.body.append(canvas);
+	// `@moq/watch` supports `"auto"` or a fixed duration (no bounded auto yet: moq#13803).
+	const fixed = minLatencyMs !== null && minLatencyMs === maxLatencyMs ? minLatencyMs : null;
 	const player = new Watch.Player({
 		origin: connection.origin,
 		name,
+		...(fixed !== null ? { delay: Watch.Clock.Duration.millis(fixed) } : {}),
 		video: { canvas, visible: "always", backend: "2d" },
 		audio: { volume: 1 },
 		viewer: { viewers: connection.viewers },
@@ -137,7 +141,7 @@ window.watch = async () => {
 	player.renderer.painted.subscribe((frame) => {
 		if (!frame) return;
 		painted++;
-		void writer.write(frame.clone());
+		writer.write(frame.clone()).catch((error) => void Promise.reject(error));
 	});
 	output.attach(screen);
 
@@ -149,18 +153,28 @@ window.watch = async () => {
 	output.attach(tap.stream.getAudioTracks()[0], sampleRate);
 
 	window.watched = async (origin_ms) => {
-		await wait(TAIL_MS);
+		await wait(TAIL_MS + (fixed ?? 0));
 		const { timestamps, presentation } = await output.stop(origin_ms, offset);
 		if (player.audio.out.root.peek() !== speaker) throw Error("the player replaced its audio graph");
 		if (timestamps.video.length !== painted)
 			throw Error(`captured ${timestamps.video.length} of the ${painted} pictures the player painted`);
 		const { accelerated, trimmed, ...audio } = player.audio.out.stats.peek();
 		const { delay, maxDelay } = player.sync.out;
+		const latencyBudget =
+			minLatencyMs !== null || maxLatencyMs !== null
+				? {
+						requested_min_ms: minLatencyMs,
+						requested_max_ms: maxLatencyMs,
+						applied_min_ms: fixed,
+						applied_max_ms: fixed,
+					}
+				: undefined;
 		return {
 			...session(),
 			timestamps,
 			sampleRate,
 			presentation,
+			...(latencyBudget ? { latency_budget: latencyBudget } : {}),
 			decoder: decoder(),
 			audioDecoder: audioDecoder(),
 			renditions: Object.entries(player.broadcast.out.catalog.peek().video.renditions).map(([name, config]) => ({

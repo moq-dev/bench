@@ -1,0 +1,28 @@
+---
+// How the video benchmark runs.
+import type { Run } from "@/lib/data";
+import { GAPS } from "@/lib/readout";
+
+interface Props {
+	run: Run;
+}
+
+const { run } = Astro.props;
+---
+
+<div class="lede">
+	<h1>How it works, and where the numbers are</h1>
+	<p>Every stack sends the same clip over the same link, then the same grader compares what came out with what went in.</p>
+</div>
+
+<section aria-labelledby="method">
+	<h2 id="method">Method</h2>
+	<ul class="rules">
+		<li><h3>Real stacks</h3><p>Each one sends H.264 and Opus with its own congestion control, adaptation and <a href="https://github.com/moq-dev/bench/blob/main/runner/README.md#bitrate-demand">shipped bitrates</a>.</p></li>
+		<li><h3>Real packets</h3><p>Linux <code>tc netem</code> shapes a link between two network namespaces. A run is void unless the kernel saw the media cross it.</p></li>
+		<li><h3>Three seeds</h3><p>Each cell runs {run.seeds.length} times with fixed random seeds. Tables show the median and the spread.</p></li>
+		<li><h3>Warmed up</h3><p>The first {run.warmup_s} seconds are not scored. Cold start has its own metrics.</p></li>
+		<li><h3>Black box</h3><p>Only the shared harness stamps the input and grades the output. No stack reports its own score.</p></li>
+		<li><h3>All or nothing</h3><p>A run is published only when every cell passes. A cell that did not reads <b>{GAPS.missing}</b>, <b>{GAPS.void}</b> or <b>{GAPS.failed}</b>.</p></li>
+	</ul>
+</section>

@@ -89,7 +89,7 @@ one continuous pilot for the requested number of whole seconds.
 ## Output and formulas
 
 The destination must be new or empty. It appears only after successful
-scoring and rendering. `report.json` contains `schema_version: 8` and
+scoring and rendering. `report.json` contains `schema_version: 9` and
 `epoch: 1`. All percentiles use linear interpolation. Missing measurements
 are JSON null. Keep every conditional score with its coverage and interruption
 metrics. Change the schema version before changing these formulas, and the
@@ -99,8 +99,10 @@ version 3. Version 5 fixed the [picture size](#picture-size), so VMAF does not c
 capture that never reached 720p. Versions 6 and 7 changed no formula here. Since 6, bundles also count the bytes sent
 during the scored seconds. 7 dropped tests from the A/V matrix.
 Version 8 stopped counting a 10 ms step as lost for a wait under 2 ms inside it, which raises
-`audio_coverage_pct` on the Pion and str0m rows, whose players log when they hand over each packet. That step
+`audio_coverage_pct` on rows whose players log when they hand over each packet. That step
 now also counts toward audio latency, ViSQOL and A/V sync.
+Version 9 changed no scoring formula: it added workload scenarios with decoupled `min_latency_ms` / `max_latency_ms`
+bounds, harmonized adapter codec/flag/rebind fairness, and removed subjective lip-sync and cadence Clean gates.
 
 `--warmup <seconds>` leaves that much leading reference media unscored. It
 defaults to zero and the runner always passes the epoch's `warmup_s`. Video,
@@ -133,8 +135,12 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   of at least 0.5. A late packet breaks playback only if the capture clock waits 2 ms or more
   in total inside an interval. Later intervals carry a shorter wait in their latency. The highest
   total correlation in non-overlapping playback order resolves repeats. Each match contributes latency and source coverage.
-  A player that makes up missing speech closely enough gets credit for it, in every row
-  ([measured for NetEq](../adapters/webrtc-str0m-p2p/README.md#made-up-audio)).
+  A player that makes up missing speech closely enough gets credit for it, in every row.
+  NetEq, Chromium's player, repeats the last pitch period, which passed for 32 to 41% of the
+  lost audio at 5% random loss, 20% when packets were lost three at a time and 11% for ten
+  ([measured](https://github.com/moq-dev/bench/blob/aff556a/adapters/webrtc-str0m-p2p/README.md#made-up-audio)
+  with a port of NetEq). Missed audio around the gaps outweighed it, so coverage stayed below
+  the share of packets received.
   Voice references may end in a partial 100 ms block. Its 10 ms intervals also
   search within 100 ms of the nearest known offsets and pass the same checks.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
@@ -184,6 +190,10 @@ Late packets count as in A/V. The Voice graders differ from the other rules abov
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 13 changed no scoring formula: it decoupled `min_latency_ms` (playout floor) from `max_latency_ms`
+(skip ceiling), stopped penalizing `webrtc-chrome-tuned` with a 750 ms floor on Clean/cold-connect, moved
+`webrtc-chrome-tuned`, `webrtc-pion-p2p` and WebSocket rows to honest `UNBUDGETED` / `null` skip-cap reporting,
+and moved `moq-js-*` agent Opus decoding to live packet arrival.
 Version 12 stopped counting a step as lost for a wait under 2 ms inside it, which raises
 `speech_coverage_pct` and `audio_coverage_pct` on rows that log when each packet arrived. The browser WebRTC
 rows log a device clock, whose recorder already [rounds away](../adapters/chromium/audio.mjs) up to 5 ms.

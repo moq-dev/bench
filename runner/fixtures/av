@@ -10,7 +10,8 @@ import time
 import wave
 from pathlib import Path
 
-PACKET = bytes(1000)
+# At one every 10 ms this is 434 kbit/s on the wire, under every tested rate, so no queue builds.
+PACKET = bytes(500)
 
 
 def publish(path, value):
@@ -57,6 +58,8 @@ def main():
         parser.add_argument(f"--{flag}", type=Path, required=True)
     for flag in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
         parser.add_argument(f"--{flag}", type=Path)
+    parser.add_argument("--min-latency-ms", type=int)
+    parser.add_argument("--max-latency-ms", type=int)
     args = parser.parse_args()
     # Each test bends one honest observation.
     bend = json.loads(os.environ.get("AV_FIXTURE", "{}"))
@@ -75,10 +78,10 @@ def main():
     publish(control / args.role, sock.getsockname())
     sock.connect(tuple(wait(control / ("peer" if args.role == "impaired" else "impaired"))))
     local, remote = ("%s:%d" % pair for pair in (sock.getsockname(), sock.getpeername()))
-    adapter = bend.get("adapter", "webrtc-chrome-p2p")
-    manifest = {"adapter": adapter, "mode": args.mode, "transport": "webrtc-udp", "topology": "p2p",
-                "versions": {adapter.split("-")[1].replace("chrome", "chromium"): "145.0.0.1"},
-                "ice_pair": {"local": local, "remote": bend.get("remote", remote)}}
+    transport = bend.get("transport", "webrtc-udp")
+    manifest = {"adapter": bend.get("adapter", "webrtc-chrome-p2p"), "mode": args.mode, "transport": transport,
+                "topology": bend.get("topology", "p2p"), "versions": bend.get("versions", {"chromium": "145.0.0.1"}),
+                "ice_pair" if transport == "webrtc-udp" else "hop": {"local": local, "remote": bend.get("remote", remote)}}
     direction = "up" if args.mode == "sender" else "down"
     if sending:
         origin = time.monotonic_ns() / 1e6
@@ -86,9 +89,12 @@ def main():
         sent = 0
         while time.monotonic_ns() / 1e6 < origin + 1000 * bend.get("seconds", 0.25):
             sent += sock.send(PACKET)
-            sock.recv(100)
             time.sleep(0.01)
         sock.send(b"end")
+        # Read the echoes only now, so sending never waits a round trip. Closing the
+        # socket before the last one would refuse it and crash the receiver.
+        while sock.recv(100) != b"end":
+            pass
         # Outlive the step to this rate, however late the supervisor applies it.
         while bend.get("until_bps") and not reached(bend["until_bps"]):
             time.sleep(0.002)
@@ -96,7 +102,9 @@ def main():
             time.sleep(0.002)
         manifest.update(encoder="fixture", encoded_bytes={direction: int(sent * bend.get("inflate", 1))})
     else:
-        while (data := sock.recv(2000)) != b"end":
+        data = None
+        while data != b"end":
+            data = sock.recv(2000)
             sock.send(data[:10])
         shown = bend.get("shown", [5, 40])
         args.output_video.write_bytes(b"YUV4MPEG2 W192 H120 F30:1\n" + (b"FRAME\n" + bytes(192 * 120 * 3 // 2)) * len(shown))
@@ -113,6 +121,13 @@ def main():
             manifest["receiver"] = {"presentation": {
                 "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "scanout_ms": 16.6, "display_feedback_ms": -0.2, "audio_output_ms": 30,
                 "decoded_frames": len(shown)}}
+    if args.min_latency_ms is not None or args.max_latency_ms is not None:
+        manifest["latency_budget"] = {
+            "requested_min_ms": args.min_latency_ms,
+            "requested_max_ms": args.max_latency_ms,
+            "applied_min_ms": args.min_latency_ms,
+            "applied_max_ms": None,
+        }
     args.manifest_out.write_text(json.dumps(manifest))
 
 

@@ -13,8 +13,11 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize
 from grader.voice.report import EPOCH, SCHEMA_VERSION
 from runner.netns import IMPAIRED_IP, PEER_IP, duration
 from runner.voice.bundle import fingerprint, index
+from runner.voice.contract import _FLOOR_CAPABLE, _UNCAPPED
 from runner.voice.impairment import verify_impairment
-from runner.voice.matrix import TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
+from runner.voice.matrix import (
+    TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
+)
 from . import run, voice
 from .synthetic import NOTE, RUNS, clip, draw
 
@@ -76,15 +79,18 @@ def pace(cell: VoiceCell, way: str) -> float:
 def manifest(cell: VoiceCell, marked: bool) -> dict:
     """Fill in the runtime observations the runner demands of this row."""
     transport, codec, topology, _ = VOICE_ADAPTERS[cell.adapter]
-    policy, uncapped = scenario_policy(cell.profile), cell.adapter in ("webrtc-chrome-default", "webrtc-livekit-sfu")
+    policy, uncapped = scenario_policy(cell.profile), cell.adapter in _UNCAPPED
+    floor = min_latency_budget(policy)
+    applied_min = floor if (cell.adapter == "webrtc-pion-p2p" or (cell.adapter in _FLOOR_CAPABLE and floor > 0)) else None
     value = dict(
         adapter=cell.adapter, mode=cell.mode, transport=transport, codec=codec, negotiated_codec=codec, topology=topology,
         sample_rate_hz=24_000 if codec == "pcm16" else 48_000, channels=1, bitrate_bps=384_000 if codec == "pcm16" else 32_000,
+        min_latency_ms=applied_min,
         max_latency_ms=None if uncapped else latency_budget(policy), encoded_bytes=dict(up=ENCODED, down=ENCODED),
         encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
         versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
         hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
-    if uncapped:
+    if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
         tuned = cell.adapter == "webrtc-chrome-tuned"

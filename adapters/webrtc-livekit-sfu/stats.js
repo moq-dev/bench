@@ -1,6 +1,6 @@
 // Report one role's end of the call from its live connection. The sender also
 // passes its stats from the end of the clip, since idle layers lose their size.
-globalThis.observe = function observe(mode, sending, connection, report, ended) {
+globalThis.observe = function observe(mode, sending, connection, report, ended, budget = null) {
   const rows = type => [...report.values()].filter(s => s.type === type)
   const streams = rows(sending ? 'outbound-rtp' : 'inbound-rtp')
   const media = kind => streams.filter(s => s.kind === kind)
@@ -34,6 +34,18 @@ globalThis.observe = function observe(mode, sending, connection, report, ended) 
       const sent = streams.map(s => report.get(s.remoteId)?.bytesSent)
       if (!sent.every(bytes => bytes > 0)) throw Error('missing RTP sender counters')
       manifest.encoded_bytes = { down: sent.reduce((sum, bytes) => sum + bytes) }
+    }
+    if (budget && (budget.minLatencyMs !== null || budget.maxLatencyMs !== null)) {
+      // Read back the live jitterBufferTarget floor from Chromium's RTCRtpReceivers.
+      const targets = (connection.getReceivers?.() ?? [])
+        .map(r => r.jitterBufferTarget)
+        .filter(v => typeof v === 'number' && Number.isFinite(v))
+      manifest.latency_budget = {
+        requested_min_ms: budget.minLatencyMs,
+        requested_max_ms: budget.maxLatencyMs,
+        applied_min_ms: budget.minLatencyMs !== null && targets.length ? Math.round(Math.max(...targets)) : null,
+        applied_max_ms: null,
+      }
     }
     return manifest
   }

@@ -2,6 +2,7 @@
 // One seed over time. The script draws it from the raw timeline of the checked seed.
 import type { Run, Scenario } from "@/lib/data";
 import { media, rate } from "@/lib/views";
+import Scrubber from "./Scrubber.astro";
 
 interface Props {
 	run: Run;
@@ -18,52 +19,15 @@ const config = {
 };
 ---
 
-<div class="timeline">
-	<script is:inline type="application/json" set:html={JSON.stringify(config).replaceAll("<", "\\u003c")} />
+<Scrubber class="timeline" config={config} label="Position in the timeline" file="timeline.jsonl" table={["As a table, second by second", "Timeline as a table"]}>
 	<ul class="legend">
 		<li><i class="video"></i>Video</li>
 		<li><i class="audio"></i>Audio</li>
-		<li><i class="ok"></i>Within 45 ms, hard to notice</li>
+		<li><i class="ok"></i>±45 ms reference band (ITU-R BT.1359 early-audio threshold)</li>
 	</ul>
-	<p class="status" role="status">Loading the timeline</p>
-	<noscript><p>The chart needs JavaScript. The same data is in timeline.jsonl below.</p></noscript>
-	<div class="plot">
-		<div role="slider" tabindex="0" hidden aria-label="Position in the timeline" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
-		<div class="tip" hidden aria-hidden="true"></div>
-	</div>
-	<details>
-		<summary>As a table, second by second</summary>
-		<div class="sheet twin" role="region" tabindex="0" aria-label="Timeline as a table"></div>
-	</details>
-</div>
+</Scrubber>
 
 <style is:global>
-	.timeline {
-		display: grid;
-		gap: 0.6rem;
-		min-width: 0;
-	}
-
-	.timeline .plot {
-		position: relative;
-		min-width: 0;
-	}
-
-	.timeline [role="slider"] {
-		touch-action: pan-y;
-		cursor: crosshair;
-		overflow: hidden;
-	}
-
-	.timeline svg {
-		display: block;
-	}
-
-	.timeline .tip {
-		position: absolute;
-		top: 2.2rem;
-	}
-
 	.timeline .legend {
 		display: flex;
 		flex-wrap: wrap;
@@ -94,15 +58,7 @@ const config = {
 		outline: 1px solid var(--rule);
 	}
 
-	.timeline text {
-		fill: var(--soft);
-		font-size: 12px;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.timeline text.strong {
-		fill: var(--ink);
-		font-weight: 600;
+	.timeline .strong {
 		font-size: 13px;
 	}
 
@@ -111,24 +67,12 @@ const config = {
 		opacity: 0.5;
 	}
 
-	.timeline .start,
-	.timeline .cross {
+	.timeline .start {
 		stroke: var(--ink);
 	}
 
-	.timeline .grid {
-		stroke: var(--rule);
-	}
-
-	.timeline .axis {
-		stroke: var(--axis);
-	}
-
 	.timeline .series {
-		fill: none;
-		stroke: var(--pen);
 		stroke-width: 2;
-		stroke-linejoin: round;
 		stroke-linecap: round;
 	}
 
@@ -145,11 +89,6 @@ const config = {
 		fill: none;
 		stroke: var(--soft);
 		stroke-width: 1.5;
-	}
-
-	.timeline .lane {
-		fill: var(--surface);
-		stroke: var(--rule);
 	}
 
 	.timeline .frozen {
@@ -188,7 +127,5 @@ const config = {
 </style>
 
 <script>
-	import { timeline } from "@/scripts/timeline";
-
-	for (const root of document.querySelectorAll<HTMLElement>(".timeline")) timeline(root);
+	import "@/scripts/timeline";
 </script>

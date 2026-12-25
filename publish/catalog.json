@@ -1,7 +1,8 @@
 {
   "suites": {
     "bufferbloat": {"label": "Bufferbloat & dynamic rate", "about": "A deep queue on a link whose capacity moves. Delay piles up until something drops."},
-    "livetok-parity": {"label": "LiveTok parity", "about": "Loss, caps and a sudden drop, all behind a short queue."}
+    "livetok-parity": {"label": "LiveTok parity", "about": "Loss, caps and a sudden drop, all behind a short queue."},
+    "workloads": {"label": "Latency-budgeted workloads", "about": "Higher playout budgets for game streaming and screen sharing, where extra buffer absorbs congestion."}
   },
   "scenarios": {
     "bufferbloat/clean": {"label": "Clean", "about": "No impairment. The control for every other scenario."},
@@ -11,7 +12,9 @@
     "livetok-parity/3g": {"label": "3G", "about": "A slow, laggy link with light loss."},
     "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, one packet in twenty lost."},
     "livetok-parity/low-bw": {"label": "Low bandwidth", "about": "A tight cap and a short queue."},
-    "livetok-parity/bw-drop": {"label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds."}
+    "livetok-parity/bw-drop": {"label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds."},
+    "workloads/game-stream": {"label": "Game stream", "about": "A/V bloat with a 200 ms playout floor and 1 s ceiling, measuring what a 1 s latency budget buys."},
+    "workloads/screen-share": {"label": "Screen share", "about": "Cellular deep with a 1 s playout budget, modeling non-interactive screen sharing."}
   },
   "adapters": {
     "moq-native-direct": {"label": "MoQ Native Direct", "stack": "Rust moq to Rust moq"},
@@ -19,35 +22,37 @@
     "moq-js-direct": {"label": "MoQ JS Direct", "stack": "Chromium and a Rust moq server"},
     "moq-js-relay": {"label": "MoQ JS Relay", "stack": "Chromium, moq-relay, Chromium"},
     "webrtc-chrome-p2p": {"label": "Chrome WebRTC P2P", "stack": "Chromium to Chromium"},
-    "webrtc-pion-p2p": {"label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion, with no playout buffer"},
-    "webrtc-pion-mediasdk-p2p": {"label": "Pion + LiveKit audio", "stack": "Go Pion to Go Pion, playing audio through LiveKit's media-sdk mixer"},
-    "webrtc-str0m-p2p": {"label": "str0m WebRTC P2P", "stack": "Rust str0m to Rust str0m, with no playout buffer"},
-    "webrtc-str0m-neteq-p2p": {"label": "str0m + NetEq", "stack": "Rust str0m to Rust str0m, playing audio through the neteq crate, a port of WebRTC's NetEq"},
     "webrtc-livekit-sfu": {"label": "LiveKit SFU", "stack": "Chromium, LiveKit, Chromium"},
     "webrtc-mediasoup-sfu": {"label": "mediasoup SFU", "stack": "Chromium, mediasoup, Chromium"}
   },
   "metrics": {
-    "video.freeze_pct": {"label": "Picture frozen", "unit": "%", "better": "lower", "about": "Share of the scored window with no new picture when one was due.", "short": "frozen"},
+    "video.freeze_pct": {"label": "Picture frozen", "unit": "%", "better": "lower", "about": "Share of the scored window with no new picture when one was due. Read beside video delay and frames received: buffering longer reduces freezes at the cost of latency.", "with": ["video.latency_ms.p95", "video.frames_received_pct"], "short": "frozen"},
     "video.max_freeze_ms": {"label": "Longest freeze", "unit": "ms", "better": "lower", "about": "Longest wait past the next frame's due time.", "short": "longest"},
-    "video.frames_received_pct": {"label": "Frames received", "unit": "%", "better": "higher", "about": "Source frames that reached the screen in order.", "scale": [0, 100], "short": "received"},
+    "video.frames_received_pct": {"label": "Frames received", "unit": "%", "better": "higher", "objective": true, "about": "Source frames that reached the screen in order.", "scale": [0, 100], "short": "received"},
     "video.effective_fps": {"label": "Frame rate", "unit": "fps", "better": "higher", "about": "New pictures per second. The source is 30.", "scale": [0, 30], "short": ""},
-    "video.latency_ms.p50": {"label": "Video delay, median", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived.", "with": ["video.frames_received_pct"], "short": "median"},
-    "video.latency_ms.p95": {"label": "Video delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived.", "with": ["video.frames_received_pct"]},
+    "video.latency_ms.p50": {"label": "Video delay, median", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived.", "with": ["video.frames_received_pct", "video.freeze_pct"], "short": "median"},
+    "video.latency_ms.p95": {"label": "Video delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived. Read beside freezes and frames received.", "with": ["video.frames_received_pct", "video.freeze_pct"], "short": "p95"},
     "video.vmaf.mean": {"label": "Picture quality (VMAF)", "unit": "", "better": "higher", "scale": [0, 100], "about": "Netflix VMAF of the frames that arrived. It says nothing about missing ones, or how many bits the picture took.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"]},
     "video.vmaf.p05": {"label": "VMAF, worst 5%", "unit": "", "better": "higher", "scale": [0, 100], "about": "The 5th percentile frame of those that arrived.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"]},
     "link.bitrate_bps": {"label": "Bitrate used", "unit": "bps", "better": "none", "about": "All that entered the impaired link in the media's direction, averaged over the scored seconds: video, sound, headers, resends and every size sent. The kernel counts it, the same way for every stack. What the link dropped is not in it.", "short": "used"},
-    "audio.audio_coverage_pct": {"label": "Sound received", "unit": "%", "better": "higher", "about": "Source audio matched in the output.", "scale": [0, 100], "short": "heard"},
-    "audio.silence_pct": {"label": "Silence", "unit": "%", "better": "lower", "about": "Share of playback with no sound.", "short": "silent"},
+    "audio.audio_coverage_pct": {"label": "Sound received", "unit": "%", "better": "higher", "objective": true, "about": "Source audio matched in the output.", "scale": [0, 100], "short": "heard"},
+    "audio.silence_pct": {"label": "Silence", "unit": "%", "better": "lower", "objective": true, "about": "Share of playback with no sound.", "short": "silent"},
     "audio.underruns": {"label": "Audio gaps", "unit": "", "better": "lower", "about": "Separate quiet stretches."},
-    "audio.latency_ms.p50": {"label": "Audio delay, median", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct"], "short": "median"},
-    "audio.latency_ms.p95": {"label": "Audio delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct"]},
-    "audio.visqol_mos": {"label": "Voice quality (ViSQOL)", "unit": "MOS", "better": "higher", "scale": [1, 5], "about": "Google ViSQOL of the audio that arrived. It says nothing about missing audio.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"]},
-    "av_sync.lip_sync_ms.p50": {"label": "Lip sync offset", "unit": "ms", "better": "zero", "about": "Median audio delay minus video delay. Positive means late audio."},
+    "audio.latency_ms.p50": {"label": "Audio delay, median", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"], "short": "median"},
+    "audio.latency_ms.p95": {"label": "Audio delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"], "short": "p95"},
+    "audio.visqol_mos": {"label": "Voice quality (ViSQOL)", "unit": "MOS", "better": "higher", "scale": [1, 5], "about": "Google ViSQOL of the audio that arrived. It says nothing about missing audio or differing shipped Opus bitrates.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"]},
+    "av_sync.lip_sync_ms.p50": {"label": "Lip sync offset", "unit": "ms", "better": "zero", "about": "Median audio delay minus video delay. Positive means late audio. Human tolerance is asymmetric, so read as a raw offset rather than a verdict."},
     "av_sync.lip_sync_ms.p95": {"label": "Lip sync offset, 95th percentile", "unit": "ms", "better": "zero", "about": "Signed 95th percentile. Positive means late audio."},
     "av_sync.within_10ms_pct": {"label": "In sync within ±10 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within 10 ms.", "scale": [0, 100]},
-    "av_sync.within_45ms_pct": {"label": "In sync within ±45 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within 45 ms, where ITU-R BT.1359 puts detection of early sound.", "scale": [0, 100], "short": "within 45 ms"},
+    "av_sync.within_45ms_pct": {"label": "In sync within ±45 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within ±45 ms (ITU-R BT.1359 early-audio threshold; late audio is tolerated further).", "scale": [0, 100], "short": "within 45 ms"},
     "startup.time_to_first_frame_ms": {"label": "First picture", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "picture"},
     "startup.time_to_720p_ms": {"label": "First 720p picture", "unit": "ms", "better": "lower", "about": "From the start of the clip, under the same impairment."},
     "startup.time_to_first_audio_ms": {"label": "First sound", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "sound"}
-  }
+  },
+  "notes": [
+    {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks (32 kbps on Chrome P2P, mediasoup and browser MoQ JS; 48 kbps on LiveKit; 99 kbps stereo-coded Opus on MoQ native). Do not compare ViSQOL across different bitrates as transport quality."},
+    {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside bitrate used and encoder."},
+    {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "Server rows adapt differently: LiveKit uses 20 fps lower rungs with dynacast disabled, mediasoup sends all three simulcast rungs concurrently, and MoQ relays switch renditions on receiver demand."},
+    {"suites": ["workloads"], "about": "Each workload runs only on stacks that can enforce at least one of its latency bounds without repeating the underlying profile: Chrome P2P, LiveKit and mediasoup enforce a minimum playout floor via jitterBufferTarget (max null), and MoQ runs fixed min == max budgets (screen-share) until decoupled (min, max) bounds land upstream.", "url": "https://github.com/moq-dev/moq/issues/13803"}
+  ]
 }

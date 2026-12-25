@@ -114,9 +114,12 @@ async function openPage(speech, capture, env = NO_SOUND_CARD) {
 		env: { ...process.env, ...env },
 		ignoreDefaultArgs: ['--mute-audio'],
 		args: [
+			'--disable-gpu',
 			'--autoplay-policy=no-user-gesture-required',
 			'--use-fake-ui-for-media-stream',
 			'--disable-features=WebRtcHideLocalIpsWithMdns',
+			'--disable-background-networking',
+			'--disable-field-trial-config',
 		],
 	});
 	const page = await browser.newPage();

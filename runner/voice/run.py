@@ -20,7 +20,11 @@ from .bundle import clean, fingerprint, index
 from .contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
 from .presentation import present
-from .matrix import AEC, AEC_KEYS, POLICY, ROOT, TTS_SPEED, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS, VOICE_SEEDS, latency_budget, scenario_policy, voice_matrix, voice_profiles
+from .matrix import (
+    AEC, AEC_KEYS, POLICY, ROOT, TTS_SPEED, VOICE_ADAPTERS, VOICE_DEFAULT_LATENCY_MS,
+    VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_SEEDS, latency_budget, min_latency_budget,
+    scenario_policy, voice_matrix, voice_profiles,
+)
 
 
 def executable(name):
@@ -35,14 +39,14 @@ def executable(name):
     return ROOT / "adapters" / f"voice-{directory}" / "run"
 
 
-def capture(row, latency, source, work):
+def capture(row, latency, source, work, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS):
     program = executable(row.name)
     if not program.is_file() or not os.access(program, os.X_OK):
         raise FileNotFoundError(program)
     # A private PID namespace reaps the entire endpoint tree on setup failure. Its own /proc keeps
     # Chromium's crash handler from hanging 5 s on PIDs it cannot find.
     command = ["unshare", "-Urmn", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable,
-               "-m", "runner.voice.network", program, row.name, str(latency), source, work]
+               "-m", "runner.voice.network", program, row.name, str(latency), source, work, str(min_latency)]
     host_log = work / "host.jsonl"
     before = {f: f.stat().st_ctime_ns for f in source.rglob("*")}
     with subprocess.Popen(command, start_new_session=True) as process:
@@ -66,15 +70,19 @@ def _validate_role_assets(work: Path) -> None:
                 raise ValueError(f"{role} metadata {key} does not match the epoch policy")
 
 
-def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: float):
+def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: float,
+           min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS):
     """Capture one call and verify everything but its scores."""
     row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
     policy = scenario_policy(cell.profile)
     direction = policy["direction"]
+    floor = min_latency_budget(policy, min_latency_ms)
     latency = latency_budget(policy, max_latency_ms)
+    if floor > latency:
+        raise ValueError(f"min_latency_ms ({floor}) must not exceed max_latency_ms ({latency})")
     profile_path = work / "profile.toml"
     profile_path.write_text(cell.profile_text(seed))
-    capture(row, latency, source, work)
+    capture(row, latency, source, work, min_latency=floor)
     if profile_path.read_text() != cell.profile_text(seed):
         raise ValueError("changed Voice impairment profile")
     backend = work / "backend.json"
@@ -108,7 +116,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
         metadata["rebind_window_ms"] = 500
         metadata_path.write_text(json.dumps(metadata))
     manifest = verify_adapter(
-        work / "adapter.json", row, mode=cell.mode, max_latency_ms=latency,
+        work / "adapter.json", row, mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c")
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
@@ -135,13 +143,20 @@ def accept(cell, work: Path, destination: Path):
 
 
 def run_voice(output: Path, *, adapter: str | None = None, profile: str | None = None,
-              max_latency_ms: int = VOICE_DEFAULT_LATENCY_MS) -> None:
+              max_latency_ms: int = VOICE_DEFAULT_LATENCY_MS,
+              min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS) -> None:
     """Run Clean first and atomically publish only a complete matrix."""
     output = output.absolute()
     if output.exists():
         raise FileExistsError(output)
-    if adapter is None and profile is None and max_latency_ms != VOICE_DEFAULT_LATENCY_MS:
-        raise ValueError("full Voice publication uses the epoch default max latency")
+    if min_latency_ms < 0 or max_latency_ms < 0:
+        raise ValueError("Voice latency bounds must be non-negative")
+    if min_latency_ms > max_latency_ms:
+        raise ValueError("min_latency_ms must not exceed max_latency_ms")
+    if adapter is None and profile is None and (
+        max_latency_ms != VOICE_DEFAULT_LATENCY_MS or min_latency_ms != VOICE_DEFAULT_MIN_LATENCY_MS
+    ):
+        raise ValueError("full Voice publication uses the epoch default latency bounds")
     if profile is not None:
         scenario_policy(profile)
     cells = [cell for cell in voice_matrix() if adapter is None or cell.adapter == adapter]
@@ -159,7 +174,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
 
         def captured(cell, seed, work):
-            record(cell, seed, source, work, max_latency_ms, reply_ms)
+            record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms)
             return source
 
         completed = measure(stage, product(cells, VOICE_SEEDS), lambda cell: cell.profile == "clean", captured,
@@ -174,8 +189,10 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--adapter", choices=tuple(VOICE_ADAPTERS))
     parser.add_argument("--profile", choices=voice_profiles())
+    parser.add_argument("--min-latency-ms", type=int, default=VOICE_DEFAULT_MIN_LATENCY_MS)
     parser.add_argument("--max-latency-ms", type=int, default=VOICE_DEFAULT_LATENCY_MS)
     args = parser.parse_args()
     with exclusive():
         model_dir()  # Unpack once, before parallel graders share it.
-    run_voice(args.output.resolve(), adapter=args.adapter, profile=args.profile, max_latency_ms=args.max_latency_ms)
+    run_voice(args.output.resolve(), adapter=args.adapter, profile=args.profile,
+              max_latency_ms=args.max_latency_ms, min_latency_ms=args.min_latency_ms)
