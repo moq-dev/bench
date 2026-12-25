@@ -1,10 +1,11 @@
 ---
 // The Voice results: one section per question, each with what is not equal under it.
+
+import Notes from "@/components/Notes.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
 import { format, GAPS } from "@/lib/readout";
-import { cell, notes, shown } from "@/voice/lib/run";
-import Notes from "./Notes.astro";
+import { cell, notes, shown } from "@/lib/voice/run";
 import Pareto from "./Pareto.astro";
 import Table from "./Table.astro";
 import Tradeoff from "./Tradeoff.astro";
@@ -28,7 +29,7 @@ const beside: Record<string, string[]> = { connect: ["uplink.first_heard_ms"], r
 		</p>
 	</div>
 
-	<figure class="script">
+	<figure class="script card">
 		<figcaption>Every caller says</figcaption>
 		<blockquote>{run.caller.text}</blockquote>
 		<p>Read out, that is {words.length} words, so one wrong word is {format(1 / words.length, { unit: "ratio", better: "lower" })}.</p>
@@ -71,9 +72,6 @@ const beside: Record<string, string[]> = { connect: ["uplink.first_heard_ms"], r
 		display: grid;
 		gap: 0.5rem;
 		color: var(--soft);
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: 6px;
 	}
 
 	blockquote {

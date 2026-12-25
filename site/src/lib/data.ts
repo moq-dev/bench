@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { VoiceRun } from "@/voice/lib/run";
+import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
@@ -185,7 +185,13 @@ export function runs<S extends Suite = "av">(suite = "av" as S): Runs[S][] {
 	return found;
 }
 
-/** The newest run of a suite. */
+/** Where each suite with a run has its own copy of a page: videos at the root, and Voice under /voice/. */
+export function roots(): { params: { root?: string }; props: { suite: Suite } }[] {
+	const found = (["av", "voice"] as const).filter((suite) => runs(suite).length);
+	return found.map((suite) => ({ params: { root: suite === "av" ? undefined : suite }, props: { suite } }));
+}
+
+/** The newest run of a suite. Only a page's `getStaticPaths` can come before the first, and gets nothing. */
 export function latest<S extends Suite = "av">(suite = "av" as S): Runs[S] {
 	return runs(suite)[0];
 }
