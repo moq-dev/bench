@@ -13,7 +13,6 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"voice-timeline.jsonl": "One line per 10 ms of the caller's sentence: how late it arrived, or that it never did",
 		"conversation.wav":
 			"The caller on the left channel and what the agent received on the right, on one clock. Late speech plays late",
-		"comparison.mp4": "The same sound as two waveforms, with the scores",
 		"reply-timeline.jsonl":
 			"The same as voice-timeline.jsonl for the agent's reply. In `aec` it says what arrived, but not when",
 		"reply.wav": "The reply as synthesized on the left channel and what the caller heard on the right, on one clock",

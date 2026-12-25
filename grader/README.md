@@ -186,10 +186,12 @@ Late packets count as in A/V. The Voice graders differ from the other rules abov
 
 ## Voice corpus
 
-`grader/voice-stamp` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
+`grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
+Version 14 changed no score. It dropped the waveform video `comparison.mp4`, which nothing showed, since
+`conversation.wav` and `reply.wav` hold the same sound.
 Version 13 changed no scoring formula: it decoupled `min_latency_ms` (playout floor) from `max_latency_ms`
 (skip ceiling), stopped penalizing `webrtc-chrome-tuned` with a 750 ms floor on Clean/cold-connect, moved
 `webrtc-chrome-tuned`, `webrtc-pion-p2p` and WebSocket rows to honest `UNBUDGETED` / `null` skip-cap reporting,
@@ -200,10 +202,10 @@ rows log a device clock, whose recorder already [rounds away](../adapters/chromi
 Version 11 changed no score. The matrix dropped cells that repeat another one, so its
 `pareto-*` scenarios no longer include the default budget, `pareto-1500-1500-end` replaces
 `blackout-1500-end-tuned`, and the other `-tuned` scenarios are gone.
-Version 10 changed no score. `conversation.wav` and `comparison.mp4` place what the agent received on the
+Version 10 changed no score. `conversation.wav` places what the agent received on the
 caller's clock, so waits stay in and late speech sounds late for every stack. `reply.wav` and
 `reply-timeline.jsonl` show the agent's reply the same way, counted from its first hand-off. The report
-hides the reply's delay in `aec`, so that timeline has a null `latency_ms` there. `comparison.mp4` is `yuv420p`.
+hides the reply's delay in `aec`, so that timeline has a null `latency_ms` there.
 Version 9 times every reply at the user's speaker and every turn at the agent's hand-off, as the
 [runner](../runner/README.md#voice-timing) describes. `ttfa_ms`, `latency_ms` and `end_of_turn_ms`
 from earlier versions are not comparable. In `aec`, `ttfa_ms` and the downlink `latency_ms` are null.

@@ -9,7 +9,7 @@ import wave
 from functools import cache
 from pathlib import Path
 
-from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize
+from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION
 from runner.netns import IMPAIRED_IP, PEER_IP, duration
 from runner.voice.bundle import fingerprint, index
@@ -19,7 +19,7 @@ from runner.voice.matrix import (
     TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
 )
 from . import run, voice
-from .synthetic import NOTE, RUNS, clip, draw
+from .synthetic import NOTE, RUNS, draw
 
 matrix = voice.matrix
 SENTENCE = "Made up: book a table for four at seven on Friday, under the name Baker."
@@ -39,7 +39,7 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
     gone = len(WORDS) if dead else round(5 * bad**2)
     at = 0 if dead else wobble.randrange(len(WORDS) - gone + 1)
     heard = [*WORDS[:at], *(["mumble"] if 1 < gone < len(WORDS) else []), *WORDS[at + gone:]]
-    wer = len(voice.errors(WORDS, heard)) / len(WORDS)
+    wer = len(word_errors(WORDS, heard)) / len(WORDS)
     right = 100 * sum(word in heard for word in ENTITIES) / len(ENTITIES)
     late = 80 + 2500 * wobble.random() * bad
 
@@ -197,7 +197,6 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                 speed = pace(cell, way)
                 write(path / log, (profile, speed), lambda: timeline(profile, way, speed))
                 write(path / sound, gap(profile, way, speed), lambda: conversation(profile, way, speed))
-            write(path / "comparison.mp4", None, lambda: clip(LASTS["up"]))
             for name in ("host.jsonl", "wire_bytes_series.jsonl"):
                 write(path / name, None, lambda: json.dumps(dict(note=NOTE)) + "\n")
             completed[cell, seed] = fingerprint(path)

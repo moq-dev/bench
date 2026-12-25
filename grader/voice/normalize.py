@@ -114,3 +114,27 @@ def normalize_aligned(words):
 def normalize(text):
     """Normalize text to deterministic spoken-form tokens."""
     return [word for group in normalize_aligned(str(text).split()) for word in group]
+
+
+def word_errors(said: list[str], heard: list[str]) -> list[dict]:
+    """Align two transcripts and list where they differ, in order."""
+    rows = [list(range(len(heard) + 1))]
+    for i, word in enumerate(said, 1):
+        row = [i]
+        for j, other in enumerate(heard, 1):
+            row.append(min(row[-1] + 1, rows[-1][j] + 1, rows[-1][j - 1] + (word != other)))
+        rows.append(row)
+    found, i, j = [], len(said), len(heard)
+    while i or j:
+        if i and j and rows[i][j] == rows[i - 1][j - 1] + (said[i - 1] != heard[j - 1]):
+            i, j = i - 1, j - 1
+            if said[i] != heard[j]:
+                found.append(dict(word=i, heard=heard[j]))
+        elif i and rows[i][j] == rows[i - 1][j] + 1:
+            i -= 1
+            found.append(dict(word=i, heard=None))
+        else:
+            # Heard before word i, which is nothing the caller said.
+            j -= 1
+            found.append(dict(before=i, heard=heard[j]))
+    return found[::-1]

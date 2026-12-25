@@ -6,12 +6,14 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+import tomli_w
+
 from grader.stamp import VOICE_ROLES
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
 VOICE_EPOCH = POLICY["epoch"]
-AEC = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "baseline" / "aec.toml").read_text())
+AEC = POLICY["scenarios"]["aec"]
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
@@ -59,26 +61,29 @@ class VoiceCell:
     def profile_text(self, seed: int) -> str:
         if seed not in VOICE_SEEDS:
             raise ValueError("unsupported Voice deterministic seed")
-        path = ROOT / "profiles" / "voice-epoch-1" / _profile_path(self.profile)
-        # Keep TOML serialization dependency-free and preserve the profile as an
-        # immutable input. The netem runner accepts the original syntax.
-        lines = path.read_text().splitlines()
-        for index, line in enumerate(lines):
-            if line.startswith("seed ="):
-                lines[index] = f"seed = {seed}"
-                break
-        else:
-            lines.insert(0, f"seed = {seed}")
-        return "\n".join(lines) + "\n"
+        policy = scenario_policy(self.profile)
+        direction = policy["direction"]
+        links = {way: policy[way] for way in ("up", "down")}
+        if steps := _steps(policy):
+            links[direction] = {**links[direction], "steps": steps}
+        aec = {key: policy[key] for key in AEC_KEYS if key in policy}
+        return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 
 
-def _profile_path(name: str) -> Path:
-    candidates = ([Path("clean.toml")] if name == "clean" else []) + [Path("uplink") / f"{name}.toml", Path("downlink") / f"{name}.toml",
-                  Path("network") / f"{name}.toml", Path("baseline") / f"{name}.toml"]
-    for candidate in candidates:
-        if (ROOT / "profiles" / "voice-epoch-1" / candidate).is_file():
-            return candidate
-    raise FileNotFoundError(f"unknown Voice profile {name}")
+def _steps(policy: dict) -> list[dict]:
+    """Time the impaired link's changes from the scenario's own keys, unless it lists them."""
+    link = policy[policy["direction"]]
+    derived = []
+    if "blackout_ms" in policy:
+        start = policy["start_ms"] if "start_ms" in policy else policy["after_ttfa_ms"]
+        rate = link["rate"]["bits_per_second"]
+        derived = [{"at": f"{at / 1000:g}s", "bits_per_second": rate, "loss": loss}
+                   for at, loss in ((start, 1.0), (start + policy["blackout_ms"], 0.0))]
+    elif "rebind_ms" in policy:
+        derived = [{"at": f"{policy['rebind_ms'] / 1000:g}s", "rebind": True}]
+    if derived and "steps" in link:
+        raise ValueError("Voice scenario both lists and derives its steps")
+    return derived or link.get("steps", [])
 
 
 def voice_profiles() -> tuple[str, ...]:
@@ -110,11 +115,7 @@ def latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_LATENCY_MS) -> 
 
 
 def validate_profiles() -> None:
-    """Reject a profile matrix that cannot be consumed by the netem runner."""
-    if AEC.get("name") != "aec" or AEC.get("shared") is not True:
-        raise ValueError("invalid locked Voice AEC profile")
-    if any(AEC.get(key) != POLICY["scenarios"]["aec"].get(key) for key in AEC_KEYS):
-        raise ValueError("Voice AEC profile and epoch policy disagree")
+    """Reject a policy that names no pinned corpus asset, or that measures one scenario twice."""
     for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply")):
         if VOICE_ROLES.get(POLICY.get(key), (None,))[0] != role:
             raise ValueError(f"Voice policy {key} is not a {role} corpus asset")
@@ -124,43 +125,13 @@ def validate_profiles() -> None:
         raise ValueError("invalid locked Voice AEC parameters")
     if type(POLICY.get("tts_speed")) not in (int, float) or not POLICY["tts_speed"] > 1:
         raise ValueError("Voice tts_speed must outrun real time")
-    if set(voice_profiles()) != set(POLICY["scenarios"]):
-        raise ValueError("Voice policy and profile matrix disagree")
-    tests = {}
+    tests = []
     for name in voice_profiles():
-        profile = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / _profile_path(name)).read_text())
-        if profile.get("name") != name or profile.get("shared") is not True:
-            raise ValueError(f"invalid Voice profile identity: {name}")
         policy = scenario_policy(name)
-        test = ({key: value for key, value in profile.items() if key != "name"}, policy["direction"], policy["kind"] == "aec", latency_budget(policy))
-        if test in tests.values():
+        test = (policy["up"], policy["down"], _steps(policy), policy["direction"], policy["kind"] == "aec", latency_budget(policy))
+        if test in tests:
             raise ValueError(f"Voice scenario repeats another: {name}")
-        tests[name] = test
-        steps = profile.get(policy["direction"], {}).get("steps", [])
-        if steps and policy.get("start_ms") is not None:
-            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["start_ms"]:
-                raise ValueError(f"Voice profile start does not match policy: {name}")
-        if len(steps) >= 2 and policy.get("blackout_ms") is not None:
-            duration_ms = round((float(steps[-1]["at"].removesuffix("s")) - float(steps[0]["at"].removesuffix("s"))) * 1000)
-            if duration_ms != policy["blackout_ms"]:
-                raise ValueError(f"Voice profile blackout does not match policy: {name}")
-        if steps and policy.get("after_ttfa_ms") is not None:
-            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["after_ttfa_ms"]:
-                raise ValueError(f"Voice profile TTFA anchor does not match policy: {name}")
-        if steps and policy.get("rebind_ms") is not None:
-            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["rebind_ms"]:
-                raise ValueError(f"Voice profile rebind does not match policy: {name}")
-        previous = 0.0
-        for step in steps:
-            at = step.get("at")
-            if not isinstance(at, str) or not at.endswith("s") or float(at[:-1]) <= previous:
-                raise ValueError(f"Voice profile steps must increase after startup: {name}")
-            previous = float(at[:-1])
-        if policy.get("kind") in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
-            if not steps or steps[0].get("loss") != 1.0:
-                raise ValueError(f"Voice blackout must use explicit packet loss: {name}")
-            if steps[-1].get("loss") != 0.0:
-                raise ValueError(f"Voice blackout must restore packet loss: {name}")
+        tests.append(test)
 
 
 validate_profiles()
