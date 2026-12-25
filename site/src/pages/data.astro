@@ -1,4 +1,5 @@
 ---
+import AvNotes from "@/components/AvNotes.astro";
 import Reference from "@/components/Reference.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
@@ -26,6 +27,11 @@ const run = latest();
 			<li><h3>Black box</h3><p>Only the shared harness stamps the input and grades the output. No stack reports its own score.</p></li>
 			<li><h3>All or nothing</h3><p>A run is published only when every cell passes. A cell that did not reads <b>{GAPS.missing}</b>, <b>{GAPS.void}</b> or <b>{GAPS.failed}</b>.</p></li>
 		</ul>
+	</section>
+
+	<section aria-labelledby="unequal">
+		<h2 id="unequal">What is not equal</h2>
+		<AvNotes run={run} notes={run.notes ?? []} title="" />
 	</section>
 
 	<Reference run={run} tables={TABLES} docs={DOCS} />

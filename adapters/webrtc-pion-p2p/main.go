@@ -24,8 +24,10 @@ type run struct {
 	times     timestamps
 	feedback  atomic.Uint64
 	rtcpError chan error
-	mixer     bool // play through LiveKit's media-sdk
-	playout   map[string]any
+	mixer        bool // play through LiveKit's media-sdk
+	minLatencyMs int
+	maxLatencyMs int
+	playout      map[string]any
 }
 
 // rtpStart carries each track's randomized first timestamp, like RTSP's RTP-Info.
@@ -189,6 +191,8 @@ func execute() (err error) {
 	oa := flag.String("output-audio", "", "decoded WAV")
 	mp := flag.String("manifest-out", "", "session observations")
 	tp := flag.String("timestamps-out", "", "playout clock")
+	minLat := flag.Int("min-latency-ms", -1, "requested playout floor in ms")
+	maxLat := flag.Int("max-latency-ms", -1, "requested playout ceiling in ms")
 	flag.Parse()
 	offer := *role == "impaired"
 	send := offer == (*mode == "sender")
@@ -198,7 +202,14 @@ func execute() (err error) {
 		errors.Join(e1, e2) != nil || *cp == "" || *mp == "" || send != (*iv != "" && *ia != "") || send == (*ov != "" && *oa != "" && *tp != "") {
 		return errors.New("invalid runner arguments")
 	}
-	r := &run{control: control(*cp), rtcpError: make(chan error, 2), mixer: *adapter == "webrtc-pion-mediasdk-p2p", times: timestamps{Video: []picture{}, Audio: []block{}}}
+	r := &run{
+		control:      control(*cp),
+		rtcpError:    make(chan error, 2),
+		mixer:        *adapter == "webrtc-pion-mediasdk-p2p",
+		minLatencyMs: *minLat,
+		maxLatencyMs: *maxLat,
+		times:        timestamps{Video: []picture{}, Audio: []block{}},
+	}
 	defer r.c.close()
 	defer func() { err = errors.Join(err, r.video.close(), r.audio.close()) }()
 	if send {
@@ -260,6 +271,23 @@ func execute() (err error) {
 		manifest["decoder"] = r.c.decoderName()
 		if r.mixer {
 			manifest["playout"] = r.playout
+		}
+		if r.minLatencyMs >= 0 || r.maxLatencyMs >= 0 {
+			var reqMin, reqMax, appMax any
+			if r.minLatencyMs >= 0 {
+				reqMin = r.minLatencyMs
+			}
+			if r.maxLatencyMs >= 0 {
+				reqMax = r.maxLatencyMs
+				appMax = r.maxLatencyMs
+			}
+			// Neither bare Pion nor media-sdk's fixed mixer enforces an arbitrary floor.
+			manifest["latency_budget"] = map[string]any{
+				"requested_min_ms": reqMin,
+				"requested_max_ms": reqMax,
+				"applied_min_ms":   nil,
+				"applied_max_ms":   appMax,
+			}
 		}
 		manifest["received_payload_bytes"] = r.video.received + r.audio.received
 	}

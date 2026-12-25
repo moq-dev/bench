@@ -28,6 +28,7 @@ type config struct {
 	Role         string         `json:"role"`
 	BindIP       string         `json:"bind_ip"`
 	Endpoint     string         `json:"impairment_endpoint"`
+	MinLatencyMS int            `json:"min_latency_ms"`
 	MaxLatencyMS int            `json:"max_latency_ms"`
 	OutputDir    string         `json:"output_dir"`
 	ControlDir   string         `json:"control_dir"`
@@ -80,10 +81,15 @@ func writeJSON(path string, v any) error {
 }
 
 // frames pads pcm to whole frames. Past its end the source yields silence
-// while live, and nil otherwise.
+// while live, and nil otherwise. When !live, append one trailing silent frame
+// so libopus flushes its 6.5 ms (312-sample) lookahead cleanly.
 func frames(pcm []int16, live bool) source {
+	count := (len(pcm) + samples - 1) / samples
+	if !live {
+		count++
+	}
 	return func(i int) []int16 {
-		if i*samples >= len(pcm) && !live {
+		if i >= count && !live {
 			return nil
 		}
 		frame := make([]int16, samples)
@@ -141,7 +147,8 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	manifest := map[string]any{
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
 		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
-		"bitrate_bps": bps, "max_latency_ms": p.speaker.limit.Milliseconds(),
+		"bitrate_bps": bps, "min_latency_ms": p.speaker.floor.Milliseconds(),
+		"max_latency_ms": p.speaker.limit.Milliseconds(),
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
 		"sdp_features": negotiated(p.CurrentLocalDescription().SDP, p.CurrentRemoteDescription().SDP),
 		"versions":     map[string]string{"pion": version}, "media_interface": media,
@@ -174,7 +181,7 @@ func (c *config) agent(ctx context.Context) error {
 	defer mux.Close()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	p, err := newPeer(ctx, c.BindIP, mux, c.limit())
+	p, err := newPeer(ctx, c.BindIP, mux, c.floor(), c.limit())
 	if err != nil {
 		return err
 	}
@@ -225,9 +232,13 @@ func (c *config) agent(ctx context.Context) error {
 		}
 		return p.describe(answer)
 	})
+	replyChunks := (len(reply) + samples - 1) / samples
 	handle("/reply", func([]byte) (any, error) {
 		go func() {
 			replied <- p.send(ctx, time.Now(), frames(reply, false), func(at time.Time) error {
+				if len(handoffs) >= replyChunks {
+					return nil
+				}
 				handoffs = append(handoffs, monotonicMS(at))
 				if len(handoffs) > 1 {
 					return nil
@@ -245,7 +256,7 @@ func (c *config) agent(ctx context.Context) error {
 		if err := <-replied; err != nil {
 			return nil, err
 		}
-		time.Sleep(queueTail + c.limit())
+		time.Sleep(queueTail + max(c.limit(), c.floor()))
 		silence()
 		if err := <-listening; err != nil {
 			return nil, err
@@ -287,7 +298,53 @@ func (c *config) agent(ctx context.Context) error {
 	}
 }
 
+func (c *config) floor() time.Duration { return time.Duration(c.MinLatencyMS) * time.Millisecond }
 func (c *config) limit() time.Duration { return time.Duration(c.MaxLatencyMS) * time.Millisecond }
+
+// watchAddr signals every IPv4 address change on the namespace, matching browser
+// NetworkChangeNotifier and native WebSocket/MoQ rebind detection.
+func watchAddr(moved chan<- struct{}) (func(), error) {
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, unix.NETLINK_ROUTE)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: unix.RTMGRP_IPV4_IFADDR}); err != nil {
+		return nil, errors.Join(err, unix.Close(fd))
+	}
+	file := os.NewFile(uintptr(fd), "netlink")
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := file.Read(buf); err != nil {
+				return
+			}
+			select {
+			case moved <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	return func() { file.Close() }, nil
+}
+
+func ipv4Of(ifaceName string) (string, error) {
+	iface, err := net.InterfaceByName(ifaceName)
+	if err != nil {
+		return "", err
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return "", err
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip := n.IP.To4(); ip != nil {
+				return ip.String(), nil
+			}
+		}
+	}
+	return "", nil
+}
 
 func post(path string, in, out any) error {
 	client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -339,29 +396,45 @@ func (c *config) caller(ctx context.Context) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	p, err := newPeer(ctx, c.BindIP, nil, c.limit())
+	ifaceName, err := interfaceOf(c.BindIP)
+	if err != nil {
+		return err
+	}
+	p, err := newPeer(ctx, c.BindIP, nil, c.floor(), c.limit())
 	if err != nil {
 		return err
 	}
 	defer p.Close()
-	// The usual Pion recovery: restart ICE once the stock timeout reports a
-	// disconnect. Restarts gather again and find the interface's new address.
+	var restartMu sync.Mutex
+	restartICE := func() {
+		restartMu.Lock()
+		defer restartMu.Unlock()
+		p.Lock()
+		p.restarts++
+		p.Unlock()
+		// Pion lists interfaces once per connection unless told otherwise.
+		err := p.net.UpdateInterfaces()
+		if err == nil {
+			err = p.negotiate(&webrtc.OfferOptions{ICERestart: true})
+		}
+		if err != nil {
+			p.fail(fmt.Errorf("ICE restart: %w", err))
+		}
+	}
+	// Restart ICE immediately on OS address change (parity with browser NetworkChangeNotifier),
+	// keeping the stock ICE disconnect handler as a fallback.
 	p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
 		if s != webrtc.ICEConnectionStateDisconnected {
 			return
 		}
 		go func() {
-			p.Lock()
-			p.restarts++
-			p.Unlock()
-			// Pion lists interfaces once per connection unless told otherwise.
-			err := p.net.UpdateInterfaces()
-			if err == nil {
-				err = p.negotiate(&webrtc.OfferOptions{ICERestart: true})
+			host, _, _ := net.SplitHostPort(p.selected().Local)
+			if host != "" {
+				if _, err := interfaceOf(host); err == nil {
+					return
+				}
 			}
-			if err != nil {
-				p.fail(fmt.Errorf("ICE restart: %w", err))
-			}
+			restartICE()
 		}()
 	})
 	failures := make(chan error, 3)
@@ -405,6 +478,27 @@ func (c *config) caller(ctx context.Context) error {
 		return errors.New("WebRTC startup timed out")
 	}
 	connect := float64(time.Since(dialed)) / float64(time.Millisecond)
+	moved := make(chan struct{}, 1)
+	stopWatch, err := watchAddr(moved)
+	if err != nil {
+		return err
+	}
+	defer stopWatch()
+	go func() {
+		currentIP := c.BindIP
+		for {
+			select {
+			case <-live.Done():
+				return
+			case <-moved:
+				ip, err := ipv4Of(ifaceName)
+				if err == nil && ip != "" && ip != currentIP {
+					currentIP = ip
+					restartICE()
+				}
+			}
+		}
+	}()
 	if !cold {
 		if err := talk(time.Now()); err != nil {
 			return err

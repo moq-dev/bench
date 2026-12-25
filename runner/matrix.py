@@ -12,10 +12,22 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
+PRESETS = POLICY["presets"]
+SCENARIO_PRESET = POLICY.get("scenario_preset", {})
 GROUPS = {
     "bufferbloat": ("clean", "cellular-step", "cellular-deep", "av-bloat"),
     "livetok-parity": ("3g", "lossy-wifi", "low-bw", "bw-drop"),
+    "workloads": ("game-stream", "screen-share"),
 }
+
+
+def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
+    """Return the policy's (min_latency_ms, max_latency_ms) for a scenario, if preset."""
+    name = SCENARIO_PRESET.get(scenario)
+    if not name:
+        return None, None
+    preset = PRESETS[name]
+    return preset.get("min_latency_ms"), preset.get("max_latency_ms")
 
 
 # Who adds the display and speaker delay to timestamps.json. A native player logs when it hands
@@ -39,6 +51,8 @@ class Row:
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     components: tuple[str, ...]
     presentation: Presentation | ByMode
+    can_floor_min: bool = True
+    can_cap_max: bool = True
 
     def modes(self, scenario: str) -> tuple[Mode, ...]:
         """Which end holds the impaired link.
@@ -62,13 +76,13 @@ ROWS = {
     "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"),
                          ByMode(sender="runner", receiver="browser")),
     "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser"),
-    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser"),
-    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner"),
-    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner"),
-    "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner"),
+    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser", can_cap_max=False),
+    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner", can_floor_min=False),
+    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner", can_floor_min=False),
+    "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner", can_floor_min=False, can_cap_max=False),
     "webrtc-str0m-neteq-p2p": Row("webrtc-udp", "p2p", ("str0m", "neteq"), "runner"),
     "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser"),
-    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser"),
+    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser", can_cap_max=False),
 }
 
 
@@ -80,10 +94,21 @@ class Cell:
     group: str
     scenario: str
     mode: Mode
+    min_latency_ms: int | None = None
+    max_latency_ms: int | None = None
 
     @property
     def direction(self):
         return "up" if self.mode == "sender" else "down"
+
+    @property
+    def latency_budget(self) -> tuple[int | None, int | None]:
+        """Return the effective (min_latency_ms, max_latency_ms) requested for this cell."""
+        default_min, default_max = scenario_budget(self.scenario)
+        return (
+            default_min if self.min_latency_ms is None else self.min_latency_ms,
+            default_max if self.max_latency_ms is None else self.max_latency_ms,
+        )
 
     @property
     def presentation(self):

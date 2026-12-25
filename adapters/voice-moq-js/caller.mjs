@@ -15,7 +15,12 @@ function write(path, value) {
 
 const browser = await chromium.launch({
 	channel: "chromium",
-	args: ["--disable-gpu", "--autoplay-policy=no-user-gesture-required"],
+	args: [
+		"--disable-gpu",
+		"--autoplay-policy=no-user-gesture-required",
+		"--disable-background-networking",
+		"--disable-field-trial-config",
+	],
 });
 try {
 	const context = await browser.newContext();

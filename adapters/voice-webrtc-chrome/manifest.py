@@ -35,9 +35,10 @@ def build(adapter, role, endpoint, interface, version, result):
         "sample_rate_hz": live["codec"]["send"]["clockRate"],
         # Capture rejects any decoded block that is not mono.
         "channels": 1,
-        # Tuned reports the target its buffer really aimed for over the call. Stock
-        # Chromium takes no budget. Neither caps the wait, so both report it.
-        "max_latency_ms": None if result["applied"] is None else round(target),
+        # jitterBufferTarget sets a minimum playout floor only, never a skip cap.
+        # Both rows report max_latency_ms as null and report their live buffer wait.
+        "min_latency_ms": None if result["applied"] is None else round(target),
+        "max_latency_ms": None,
         "jitter_buffer_target_ms": result["applied"],
         "jitter_buffer_target_delay_ms": target,
         "buffer_wait_ms": result["buffer_wait_ms"],

@@ -12,8 +12,10 @@ from typing import Literal
 
 from ..matrix import Presentation
 
-# Shipping Chromium exposes no latency cap, so these rows report the buffer wait they measured.
-_UNCAPPED = {"webrtc-livekit-sfu", "webrtc-chrome-default"}
+# Stacks that cannot enforce a max_latency_ms skip ceiling report null: Chromium's jitterBufferTarget
+# is a minimum floor only, and TCP delivers every byte in order.
+_UNCAPPED = {"webrtc-livekit-sfu", "webrtc-chrome-default", "webrtc-chrome-tuned", "ws-opus", "ws-pcm16"}
+_FLOOR_CAPABLE = {"webrtc-chrome-tuned", "webrtc-pion-p2p"}
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
 
@@ -38,6 +40,7 @@ class VoiceManifest:
     codec: str
     sample_rate_hz: int
     channels: int
+    min_latency_ms: int | None
     max_latency_ms: int | None
     encoded_bytes: dict[str, int]
     versions: dict[str, str]
@@ -54,7 +57,8 @@ def _endpoint(value, *, allow_missing=False):
 
 
 def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency_ms: int,
-                   expected_remote: str | None = None, expected_interface: str | None = None) -> VoiceManifest:
+                   min_latency_ms: int = 0, expected_remote: str | None = None,
+                   expected_interface: str | None = None) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
@@ -74,14 +78,23 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
         raise ValueError("unexpected negotiated sample rate")
     if type(channels) is not int or channels != 1:
         raise ValueError("Voice AI requires mono audio")
+    observed_min = data.get("min_latency_ms")
+    if observed_min is not None:
+        if type(observed_min) is not int or observed_min < 0:
+            raise ValueError("min_latency_ms must be null or a non-negative integer")
+        if observed_min > 0 and expected.name not in _FLOOR_CAPABLE:
+            raise ValueError(f"{expected.name} cannot enforce a non-zero min_latency_ms floor")
+    if min_latency_ms > 0 and expected.name in _FLOOR_CAPABLE and observed_min is None:
+        raise ValueError("min_latency_ms floor was not observed from the live adapter")
     observed_latency = data.get("max_latency_ms")
     if expected.name in _UNCAPPED:
         if "max_latency_ms" not in data or observed_latency is not None:
             raise ValueError("an uncapped row must report max_latency_ms as null")
-        for role in (data, data.get("agent", {})):
-            waits = role.get("buffer_wait_ms")
-            if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
-                raise ValueError("an uncapped row must report the buffer wait of both endpoints")
+        if expected.transport == "webrtc-udp":
+            for role in (data, data.get("agent", {})):
+                waits = role.get("buffer_wait_ms")
+                if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
+                    raise ValueError("an uncapped WebRTC row must report the buffer wait of both endpoints")
     elif type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
         raise ValueError("max_latency_ms was not observed from the live adapter")
     encoded = data.get("encoded_bytes")
@@ -125,7 +138,7 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     if expected_interface is not None and interface != expected_interface:
         raise ValueError("runtime media interface does not match the dedicated media leg")
     return VoiceManifest(expected.name, mode, expected.transport, expected.codec, sample_rate, channels,
-                         observed_latency, {k: int(v) for k, v in encoded.items()}, versions, hop, data)
+                         observed_min, observed_latency, {k: int(v) for k, v in encoded.items()}, versions, hop, data)
 
 
 # The synthesizer hands speech over in the 20 ms frames every row sends.

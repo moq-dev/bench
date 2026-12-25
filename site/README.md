@@ -23,9 +23,12 @@ Rules the code holds you to:
   never appear without coverage and freezes or silence, VMAF never without the bitrate it cost, and words wrong never
   without how late the turn ended.
 - `src/lib/trend.ts` breaks lines where the epoch or schema version changes.
-- Stacks are listed alphabetically and share one color. Heat shows distance from perfect.
+- Stacks are listed alphabetically and share one color. Heat shading applies strictly to objective delivery
+  completeness (missing frames or sound); subjective trade-offs (latency, freezes, VMAF, ViSQOL, lip sync, startup)
+  render neutrally beside paired metrics and scatter plots without declaring a winner.
 - Missing, void and failed cells say so.
-- What is not equal between Voice rows is printed beside the numbers it touches, from `publish/voice.json`.
+- What is not equal between rows is printed beside the numbers it touches, from `publish/catalog.json` (A/V) and
+  `publish/voice.json` (Voice).
 
 The data decides what shows. A new group of networks in `run.json` gets its own tab, and a Voice question gets its section
 once the epoch has a test for it.

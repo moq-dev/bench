@@ -137,6 +137,7 @@ def main():
         parser.add_argument(f"--{flag}", required=True)
     for flag in ("control-dir", "output-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
+    parser.add_argument("--min-latency-ms", type=int, default=0)
     parser.add_argument("--max-latency-ms", type=int, required=True)
     parser.add_argument("--tts-speed", type=float, required=True)
     args = parser.parse_args()
@@ -155,7 +156,8 @@ def main():
     common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus", "codec": "opus",
               "topology": "direct-browser-server" if transport == "webtransport" else "direct",
               "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
-              "bitrate_bps": 32000, "max_latency_ms": args.max_latency_ms,
+              "bitrate_bps": 32000, "min_latency_ms": None,
+              "max_latency_ms": None if tcp else args.max_latency_ms,
               "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder"}
     metadata = {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
     (args.output_dir / args.role).write_text(os.readlink("/proc/self/ns/net"))

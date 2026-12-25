@@ -21,7 +21,10 @@ from runner.voice import run
 from runner.voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
 from runner.voice.impairment import verify_impairment
 from runner.voice.presentation import present
-from runner.voice.matrix import AEC, AEC_KEYS, POLICY, TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
+from runner.voice.matrix import (
+    AEC, AEC_KEYS, POLICY, TTS_SPEED, VOICE_ADAPTERS, VoiceCell,
+    latency_budget, min_latency_budget, scenario_policy,
+)
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("voice_chrome_manifest", HERE / "manifest.py")
@@ -76,12 +79,14 @@ class Manifest(unittest.TestCase):
             self.build(live=live)
 
     def test_latency_is_what_the_receiver_did(self):
-        self.assertEqual(self.build()["max_latency_ms"], 750)
+        self.assertIsNone(self.build()["max_latency_ms"])
+        self.assertEqual(self.build()["min_latency_ms"], 750)
         self.assertIsNone(self.build("default")["max_latency_ms"])
+        self.assertIsNone(self.build("default")["min_latency_ms"])
         # Chromium that ignored the applied target cannot claim it.
         live = observation()["live"]
         live["received"]["jitterBufferTargetDelay"] = 40
-        self.assertEqual(self.build(live=live)["max_latency_ms"], 40)
+        self.assertEqual(self.build(live=live)["min_latency_ms"], 40)
 
     def test_route_must_match(self):
         stray = [{"pair": {"local": "10.231.0.1:6000", "remote": "10.231.0.2:1"}}]
@@ -213,7 +218,7 @@ class Live(unittest.TestCase):
         render_end = onset + self.SECONDS["downlink_asset_id"] * 1000 - origins[1]
         spoken = max(render_end, self.SECONDS["uplink_asset_id"] * 1000)
         # Both turns, their transit and the room's reverberation fit with margin.
-        self.assertGreater(microphone[-1] - latency_budget(scenario_policy("aec")), spoken + 500)
+        self.assertGreater(microphone[-1] - min_latency_budget(scenario_policy("aec")), spoken + 500)
 
 
 if __name__ == "__main__":

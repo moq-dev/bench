@@ -2,7 +2,7 @@
 // One suite at a glance: every stack against every scenario, one question at a time.
 // All answers are in the page, and the picker only chooses which to show, so it needs no script.
 import { type CellRef, type Mode, type Run, ref } from "@/lib/data";
-import { LIGHT, scale } from "@/lib/heat";
+import { heated, LIGHT, scale } from "@/lib/heat";
 import { beside, format, GAPS, readout } from "@/lib/readout";
 import { copies, limited, MODES, media, ONCE, rows, VIEWS } from "@/lib/views";
 import Bitrates from "./Bitrates.astro";
@@ -15,7 +15,8 @@ interface Props {
 
 const { run, suite } = Astro.props;
 const { scenarios, label } = run.suites[suite];
-const scales = VIEWS.map((view) => scale(run, suite, view.key));
+const isHeated = VIEWS.map((view) => heated(run.metrics[view.key]));
+const scales = VIEWS.map((view, i) => (isHeated[i] ? scale(run, suite, view.key) : null));
 const top = Math.max(...scenarios.map((name) => media(run.scenarios[`${suite}/${name}`]).bits_per_second ?? 0));
 const modes = Object.keys(MODES) as Mode[];
 
@@ -37,14 +38,24 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		))}
 	</fieldset>
 
-	{VIEWS.map((view, i) => (
-		<div class={`about v v-${view.id}`}>
-			<p>{run.metrics[view.key].about} {view.id === "picture" && <Bitrates />} The scale ends at the worst cell in this suite.</p>
-			<ol class="scale" aria-label="Color scale, from perfect to worst">
-				{LIGHT.map((_, step) => <li class={`h${step}`}>{format(scales[i].edges[step], { ...run.metrics[view.key], better: "lower" })}</li>)}
-			</ol>
-		</div>
-	))}
+	{VIEWS.map((view, i) => {
+		const active = scales[i];
+		return (
+			<div class={`about v v-${view.id}`}>
+				<p>
+					{run.metrics[view.key].about} {view.id === "picture" && <Bitrates />}{" "}
+					{active
+						? "The scale ends at the worst cell in this suite."
+						: "Neutral view: subjective trade-offs are reported without color ranking."}
+				</p>
+				{active && (
+					<ol class="scale" aria-label="Color scale, from perfect to worst">
+						{LIGHT.map((_, step) => <li class={`h${step}`}>{format(active.edges[step], { ...run.metrics[view.key], better: "lower" })}</li>)}
+					</ol>
+				)}
+			</div>
+		);
+	})}
 
 	<div class="sheet" role="region" aria-label={`${label} results`} tabindex="0">
 		<table class="matrix">
@@ -81,10 +92,16 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 											<a href={at.href} data-tip={where}>
 												{VIEWS.map((view, i) => {
 													const found = readout(run, cell, view.key);
-													const also = [...found.paired, ...view.also.map((key) => readout(run, cell, key))];
+													const seen = new Set(found.paired.map((item) => item.key));
+													const also = [
+														...found.paired,
+														...view.also.filter((key) => !seen.has(key)).map((key) => readout(run, cell, key)),
+													];
+													const active = scales[i];
+													const tone = active ? `h${active.step(found.spread)}` : "neutral";
 													return (
 														<span
-															class={`v v-${view.id} h${scales[i].step(found.spread)}`}
+															class={`v v-${view.id} ${tone}`}
 															data-label={found.label}
 															data-iqr={found.iqr || undefined}
 															data-seeds={found.seeds.join("|")}
@@ -287,6 +304,16 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		padding: 0.4rem 0.5rem;
 		align-content: start;
 		border-radius: 3px;
+	}
+
+	.matrix td .v.neutral {
+		background: var(--surface);
+		color: var(--ink);
+		box-shadow: inset 0 0 0 1px var(--rule);
+	}
+
+	.matrix td .v.neutral small {
+		color: var(--soft);
 	}
 
 	.matrix td .gap {

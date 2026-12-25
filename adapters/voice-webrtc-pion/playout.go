@@ -27,6 +27,7 @@ type arrival struct {
 // next packet over on arrival, so the capture clock records the gap instead of
 // hiding it. The runner adds the output device's delay.
 type speaker struct {
+	floor   time.Duration
 	limit   time.Duration
 	queue   []arrival
 	end     time.Time
@@ -61,6 +62,16 @@ func (s *speaker) pop(now time.Time) (*rtp.Packet, time.Time) {
 		return nil, time.Time{}
 	}
 	p := s.queue[0]
+	if !s.started && s.floor > 0 {
+		ready := p.at.Add(s.floor)
+		if now.Before(ready) {
+			return nil, time.Time{}
+		}
+		s.queue = s.queue[1:]
+		s.next = p.Timestamp + samples
+		s.started = true
+		return p.Packet, ready
+	}
 	s.queue = s.queue[1:]
 	at := s.end
 	if p.at.After(at) {

@@ -82,6 +82,25 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     if row.transport != "webtransport" or "local" in hop:
         endpoint(hop.get("local"), netns.IMPAIRED_IP)
 
+    min_req, max_req = cell.latency_budget
+    budget = manifest.get("latency_budget")
+    if min_req is not None or max_req is not None or budget is not None:
+        if not isinstance(budget, dict):
+            raise ValueError("missing latency_budget observations")
+        if budget.get("requested_min_ms") != min_req or budget.get("requested_max_ms") != max_req:
+            raise ValueError("latency_budget requested bounds do not match cell")
+        applied_min = budget.get("applied_min_ms")
+        applied_max = budget.get("applied_max_ms")
+        for label, value, allowed in (("applied_min_ms", applied_min, row.can_floor_min),
+                                      ("applied_max_ms", applied_max, row.can_cap_max)):
+            if value is not None:
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"invalid latency_budget.{label}")
+                if not allowed:
+                    raise ValueError(f"{cell.adapter} cannot enforce {label}")
+        if applied_min is not None and applied_max is not None and applied_min > applied_max:
+            raise ValueError("latency_budget applied_min_ms exceeds applied_max_ms")
+
     profile = tomllib.loads(cell.profile(seed))
     if report.get("backend") != "linux-netem":
         raise ValueError("unsupported impairment backend")
@@ -137,10 +156,12 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
     # Never grade against a reference that changed during capture.
     before = {file: file.stat().st_ctime_ns for file in source.iterdir()}
     # A Unix socket path holds about 100 bytes, so stay out of the output tree.
+    min_ms, max_ms = cell.latency_budget
     with tempfile.TemporaryDirectory(prefix="moq-bench-") as control:
         command = [*netns.UNSHARE, sys.executable, "-m", "runner.transport",
                    ROOT / "adapters" / cell.adapter / "run", cell.mode, str(POLICY["warmup_s"]),
-                   str(POLICY["duration_s"][cell.scenario]), source, work, control]
+                   str(POLICY["duration_s"][cell.scenario]), source, work, control,
+                   "" if min_ms is None else str(min_ms), "" if max_ms is None else str(max_ms)]
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True) as supervisor:
             try:
                 monitor(supervisor, evidence / "host.jsonl", POLICY["min_idle_pct"])
@@ -186,7 +207,8 @@ def read_origin(control: Path, started: float):
     return origin
 
 
-def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path):
+def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path,
+              min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
     netns.check_support()
     netns.setup("peer", LINKS["up"].interface, LINKS["down"].interface)
@@ -214,6 +236,10 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         local, remote = ROLES[role]
         args = [executable, "--role", role, "--mode", mode, "--local-ip", local, "--peer-ip", remote,
                 "--control-dir", control, "--manifest-out", work / f"{role}.json"]
+        if min_latency_ms is not None:
+            args += ["--min-latency-ms", str(min_latency_ms)]
+        if max_latency_ms is not None:
+            args += ["--max-latency-ms", str(max_latency_ms)]
         if (role == "impaired") == (mode == "sender"):
             args += ["--input-video", source / "video.y4m", "--input-audio", source / "audio.wav"]
         else:
@@ -268,4 +294,6 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
 
 
 if __name__ == "__main__":
-    supervise(*sys.argv[1:3], *map(float, sys.argv[3:5]), *map(Path, sys.argv[5:]))
+    opt = lambda s: int(s) if s else None
+    extras = [opt(arg) for arg in sys.argv[8:10]]
+    supervise(*sys.argv[1:3], *map(float, sys.argv[3:5]), *map(Path, sys.argv[5:8]), *extras)

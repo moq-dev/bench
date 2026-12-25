@@ -109,6 +109,7 @@ const raw = [
 								["Transport", `${adapter.transport}, ${adapter.topology}`],
 								["Codec", `${seen.codec.name}, ${seen.codec.sample_rate_hz / 1000} kHz, ${rate(seen.codec.bits_per_second)}`],
 								["Latency budget", seen.budget_ms === null ? `None. ${adapter.budget}` : `${time(seen.budget_ms)}. ${adapter.budget}`],
+								...(seen.min_latency_ms != null ? [["Playout floor", time(seen.min_latency_ms)] as [string, string]] : []),
 								...(seen.webrtc
 									? Object.entries(FEATURES).map(([key, label]): [string, string] => [label, seen.webrtc?.[key as keyof typeof FEATURES] ? "negotiated" : "off"])
 									: []),

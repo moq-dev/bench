@@ -14,7 +14,7 @@ from pathlib import Path
 
 from grader.report import EPOCH, SCHEMA_VERSION
 from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
-from runner.matrix import GROUPS, POLICY, ROWS, SEEDS, Cell, matrix
+from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import verify
 
@@ -69,7 +69,8 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
         encoder=manifest["encoder"], decoder=manifest["decoder"],
         hop=manifest.get("ice_pair") or manifest.get("hop"), presentation=presentation["source"],
         encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
-        layers=layers(manifest), versions=manifest["versions"], synthetic="synthetic" in manifest)
+        layers=layers(manifest), latency_budget=manifest.get("latency_budget"),
+        versions=manifest["versions"], synthetic="synthetic" in manifest)
 
 
 def layers(manifest: dict) -> list[dict] | None:
@@ -130,7 +131,9 @@ def scenario(group: str, name: str) -> dict:
     for mode in ("sender", "receiver"):
         profile = tomllib.loads(Cell(next(iter(ROWS)), group, name, mode).profile(SEEDS[0]))
         links[mode] = {way: link(profile.get(way, {})) for way in ("up", "down")}
-    return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name], links=links)
+    min_ms, max_ms = scenario_budget(name)
+    return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name],
+                preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
 
 
 def machine() -> dict:
@@ -188,5 +191,7 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
         suites={group: dict(CATALOG["suites"][group], scenarios=list(names)) for group, names in GROUPS.items()},
         scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},
         adapters={name: dict(CATALOG["adapters"][name], transport=row.transport, topology=row.topology,
+                             capabilities=dict(min_latency=row.can_floor_min, max_latency=row.can_cap_max),
                              versions=versions.get(name)) for name, row in ROWS.items()},
+        notes=CATALOG["notes"],
         cells=cells)

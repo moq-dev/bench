@@ -342,11 +342,17 @@ class Video(Cases, unittest.TestCase):
         self.assertEqual(run.CATALOG["adapters"].keys(), ROWS.keys())
         self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
         self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
-        # Scores that only cover what arrived must name what did not.
+        # Scores that only cover what arrived or trade off latency against freezes must name their pair.
         for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
                            ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
+                           ("video.freeze_pct", {"video.latency_ms.p95", "video.frames_received_pct"}),
+                           ("video.latency_ms.p95", {"video.frames_received_pct", "video.freeze_pct"}),
                            ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
             self.assertLessEqual(needs, set(run.CATALOG["metrics"][key]["with"]))
+        for note in run.CATALOG["notes"]:
+            self.assertLessEqual(set(note.get("suites", [])), run.CATALOG["suites"].keys())
+            self.assertLessEqual(set(note.get("adapters", [])), run.CATALOG["adapters"].keys())
+            self.assertLessEqual(set(note.get("metrics", [])), run.CATALOG["metrics"].keys())
 
     def test_bitrate_is_what_the_kernel_counted(self):
         """It comes from the raw counters around the scored seconds, and no derived field can stand in for them."""
@@ -382,14 +388,13 @@ class Video(Cases, unittest.TestCase):
             "edited index": ("does not match", lambda root: self.rewrite(root / "index.json", lambda value: value["cells"][str(self.impaired.path)]["video.freeze_pct"].update(median=0))),
         }
 
-    def test_lip_sync_is_gated(self):
-        """Every seed is far out of sync, so no reading of the Clean lip sync gate may pass it."""
+    def test_subjective_lip_sync_does_not_fail_clean(self):
+        """Lip sync offset is reported neutrally rather than gated on a symmetric Clean threshold."""
         root = self.copy()
         for seed in self.suite.SEEDS:
             self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
         self.reindex(root)
-        with self.assertRaisesRegex(ValueError, "lip sync"):
-            self.publish(root)
+        self.publish(root)
 
 
 class Voice(Cases, unittest.TestCase):

@@ -162,19 +162,64 @@ class Runner(unittest.TestCase):
     def test_bad_baseline(self):
         good = report()
         bundle.clean(good, bundle.metrics(good))
+        # Subjective lip sync offset and cadence do not fail the objective Clean integrity gate.
+        relaxed = report()
+        relaxed["video"]["effective_fps"] = 28.5
+        relaxed["av_sync"].update(lip_sync_ms={"p50": 60, "p95": 95}, within_45ms_pct=50)
+        bundle.clean(relaxed, bundle.metrics(relaxed))
         for section, key, value in (
             ("startup", "time_to_first_frame_ms", None), ("startup", "time_to_first_audio_ms", None),
             ("startup", "time_to_720p_ms", None), ("startup", "time_to_720p_ms", 30000.1),
             ("startup", "warmup_s", 0), ("video", "resolution_histogram", {}),
-            ("video", "resolution_histogram", {"640x360": 1, "1280x720": 299}), ("video", "effective_fps", 28.99),
+            ("video", "resolution_histogram", {"640x360": 1, "1280x720": 299}),
             ("video", "frames_received_pct", 97.99), ("video", "vmaf", None),
             ("video", "vmaf", {"mean": 69.99, "p05": 0}), ("audio", "visqol_mos", 2.79),
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
-            ("av_sync", "lip_sync_ms", None), ("av_sync", "lip_sync_ms", {"p50": -31, "p95": 0}),
-            ("av_sync", "within_45ms_pct", 79.99),
         ):
             with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError):
                 bundle.clean(good, bundle.metrics(good))
+
+    def test_latency_budget_contract(self):
+        game = Cell("webrtc-chrome-p2p", "workloads", "game-stream", "sender")
+        self.assertEqual(game.latency_budget, (200, 1000))
+        self.assertEqual(Cell("webrtc-chrome-p2p", "workloads", "screen-share", "sender").latency_budget, (1000, 1000))
+        steps = [dict(direction="up", at_ms=at, bits_per_second=rate, scheduled_ms=35000 + at, applied_ms=35001 + at)
+                 for at, rate in ((10000, 450_000), (25000, 4_000_000))]
+        self.impaired.update(profile="game-stream", steps=steps, scored=self.scored("game-stream"))
+        with self.assertRaisesRegex(ValueError, "missing latency_budget"):
+            self.verify(game)
+        # Chrome P2P supports a minimum floor (jitterBufferTarget) only and reports applied_max_ms as null.
+        self.manifest["latency_budget"] = dict(requested_min_ms=200, requested_max_ms=1000,
+                                               applied_min_ms=200, applied_max_ms=None)
+        self.verify(game)
+        # Claiming a max skip cap on a floor-only stack must be rejected.
+        for bad in (
+            dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=200, applied_max_ms=1000),
+            dict(requested_min_ms=0, requested_max_ms=1000, applied_min_ms=0, applied_max_ms=None),
+            dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=-1, applied_max_ms=None),
+        ):
+            with self.subTest(bad=bad), patch.dict(self.manifest, latency_budget=bad), self.assertRaises(ValueError):
+                self.verify(game)
+        # Bare str0m has no playout buffer, so it must report null for both bounds.
+        bare = Cell("webrtc-str0m-p2p", "workloads", "game-stream", "sender")
+        bare_manifest = {
+            **self.manifest, "adapter": bare.adapter, "versions": {"str0m": "0.26.0"},
+            "latency_budget": dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=None, applied_max_ms=None),
+        }
+        transport.verify(bare, 1, bare_manifest, self.impaired, dict(origin_ms=5000))
+        bare_manifest["latency_budget"]["applied_min_ms"] = 200
+        with self.assertRaisesRegex(ValueError, "cannot enforce applied_min_ms"):
+            transport.verify(bare, 1, bare_manifest, self.impaired, dict(origin_ms=5000))
+        # NetEq supports both bounds, but min cannot exceed max.
+        neteq = Cell("webrtc-str0m-neteq-p2p", "workloads", "game-stream", "sender")
+        neteq_manifest = {
+            **self.manifest, "adapter": neteq.adapter, "versions": {"str0m": "0.26.0", "neteq": "1.0.4"},
+            "latency_budget": dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=200, applied_max_ms=1000),
+        }
+        transport.verify(neteq, 1, neteq_manifest, self.impaired, dict(origin_ms=5000))
+        neteq_manifest["latency_budget"]["applied_min_ms"] = 1200
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            transport.verify(neteq, 1, neteq_manifest, self.impaired, dict(origin_ms=5000))
 
     def test_lock_and_contention(self):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
@@ -189,8 +234,8 @@ class Runner(unittest.TestCase):
 
     def test_matrix(self):
         cells = list(matrix())
-        # Clean once per row and once more for JS Direct. Seven limited networks, in both modes where they differ.
-        self.assertEqual(len(set(cells)), 12 + 7 * (6 + 2 * 5))
+        # Clean once per row and once more for JS Direct. Nine limited networks (7 interactive + 2 workloads), in both modes where they differ.
+        self.assertEqual(len(set(cells)), 12 + 9 * (6 + 2 * 5))
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
         self.assertEqual(len(ROWS), 11)

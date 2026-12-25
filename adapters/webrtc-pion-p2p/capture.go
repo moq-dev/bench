@@ -152,12 +152,21 @@ func (a *speaker) videoAt(ticks uint32) time.Time {
 
 func (a *speaker) finish(r *run) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	time.Sleep(time.Until(a.end))
+	wait := time.Until(a.end)
+	a.mu.Unlock()
+	time.Sleep(wait)
+	a.mu.Lock()
 	a.closed = true
-	if a.mixed != nil {
-		a.mixed.mixer.Stop()
-		r.playout = a.mixed.manifest()
+	mixed := a.mixed
+	a.mu.Unlock()
+	if mixed != nil {
+		// Stop the mixer goroutine without holding a.mu, since WriteSample acquires it.
+		mixed.mixer.Stop()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if mixed != nil {
+		r.playout = mixed.manifest()
 	}
 	err := r.audio.output.drain()
 	_, sized := r.audio.output.file.WriteAt(wavHeader(a.frames*samples*2), 0)
@@ -287,8 +296,12 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 			rtt, measured = r.roundTrip(), time.Now()
 		}
 		// Allow the deepest epoch queue and propagation after the last packet.
+		gapWait := patience(rtt)
+		if r.maxLatencyMs >= 0 {
+			gapWait = time.Duration(r.maxLatencyMs) * time.Millisecond
+		}
 		if finished && tail == nil && !drained {
-			tail = time.After(2*time.Second + patience(rtt))
+			tail = time.After(max(6*time.Second, 2*time.Second+gapWait))
 		}
 		select {
 		case err := <-sent:
@@ -328,7 +341,7 @@ func (r *run) capture(incoming <-chan packet, sent <-chan error) error {
 			tail = nil
 		}
 		for {
-			data, lost, wait, err := video.pop(time.Now(), &sink, patience(rtt))
+			data, lost, wait, err := video.pop(time.Now(), &sink, gapWait)
 			if err != nil {
 				return err
 			}

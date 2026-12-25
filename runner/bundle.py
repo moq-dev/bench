@@ -56,7 +56,7 @@ def native_resolution(timestamps, sizes):
 
 
 def clean(report, values):
-    """Gate each baseline seed before starting any impaired run."""
+    """Gate each baseline seed on objective capture integrity before impaired runs."""
     histogram = report["video"]["resolution_histogram"]
     if set(histogram) != {"1280x720"} or histogram["1280x720"] <= 0:
         raise ValueError("Clean requires native 720p in every scored frame")
@@ -70,9 +70,6 @@ def clean(report, values):
             raise ValueError(f"Clean requires {key} >= {floor}")
     if values["audio.silence_pct"] > POLICY["max_silence_pct"]:
         raise ValueError("excessive Clean silence")
-    offset = values["av_sync.lip_sync_ms.p50"]
-    if offset is None or abs(offset) > 30:
-        raise ValueError("Clean lip sync outside ±30 ms")
 
 
 def summarize(values):

@@ -74,6 +74,10 @@ struct Args {
     timestamps_out: Option<PathBuf>,
     #[arg(long)]
     manifest_out: PathBuf,
+    #[arg(long)]
+    min_latency_ms: Option<u32>,
+    #[arg(long)]
+    max_latency_ms: Option<u32>,
 }
 fn duration(sample: usize) -> Duration {
     Duration::from_secs_f64(sample as f64 / 48000.)
@@ -108,7 +112,13 @@ fn main() -> Result<()> {
         _ => None,
     };
     let mut sink = match (&args.output_video, &args.output_audio) {
-        (Some(video), Some(audio)) => Some(Sink::create(video, audio, args.adapter == Row::NetEq)?),
+        (Some(video), Some(audio)) => Some(Sink::create(
+            video,
+            audio,
+            args.adapter == Row::NetEq,
+            args.min_latency_ms,
+            args.max_latency_ms,
+        )?),
         _ => None,
     };
     let sending = offering == (args.mode == Mode::Sender);
@@ -207,8 +217,9 @@ fn main() -> Result<()> {
             }
         } else if connected {
             if end.is_none() && control.read("sent")?.is_some() {
-                // Deepest epoch-1 queue plus a second for retransmissions.
-                end = Some(now + Duration::from_secs(3));
+                // Deepest epoch-1 queue (up to 5.2 s on cellular-deep) plus any configured floor.
+                let tail_ms = 6000 + u64::from(args.min_latency_ms.unwrap_or(0));
+                end = Some(now + Duration::from_millis(tail_ms));
             }
             wake = end.unwrap_or(now + POLL);
             if now >= wake {
@@ -263,6 +274,9 @@ fn main() -> Result<()> {
                     keyframe_requests += 1;
                     source.as_mut().context("request to receiver")?.force_idr = true;
                 }
+                Output::Event(Event::MediaEgressStats(s)) => {
+                    resends.observe_nacks(Instant::now(), s.nacks);
+                }
                 Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. })) => {
                     ensure!(sending, "estimate on receiver");
                     estimates.push(i32::try_from(estimate.as_u64() / 1000)?);
@@ -304,6 +318,15 @@ fn main() -> Result<()> {
         manifest["audio_codec"] = json!(sink.codecs[0]);
         manifest["decoder"] = format!("libavcodec/{}", sink.decoder).into();
         manifest["received_bytes"] = sink.received.into();
+        let (applied_min_ms, applied_max_ms) = sink.applied_bounds();
+        if args.min_latency_ms.is_some() || args.max_latency_ms.is_some() {
+            manifest["latency_budget"] = json!({
+                "requested_min_ms": args.min_latency_ms,
+                "requested_max_ms": args.max_latency_ms,
+                "applied_min_ms": applied_min_ms,
+                "applied_max_ms": applied_max_ms,
+            });
+        }
         let origin: serde_json::Value = serde_json::from_str(&control.wait("origin.json")?)?;
         let (timestamps, playout) = sink.finish(&origin["origin_ms"])?;
         std::fs::write(path, timestamps)?;
