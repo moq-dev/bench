@@ -22,9 +22,12 @@ Settled 2026-12-25 (maintainer delegated `/quest-plan`):
 - ✅ Drop the unused root `flake-utils` input (pointing
   `quest.inputs.flake-utils.follows = "moq/flake-utils"` so `flake.lock` does
   not add a duplicate `flake-utils` node) and move `devShells.default`'s tool
-  list into `shell.packages` so `mkFlake` deduplicates overlapping preset tools
-  (`just`, `git`, `jq`, `util-linux`) by `lib.getName` (rejected: leave tools in
-  `nativeBuildInputs`, which bypasses `mkFlake`'s preset deduplication).
+  list into `shell.packages` so `mkFlake` deduplicates overlapping all-platform
+  preset tools (`just`, `git`, `jq`) by `lib.getName` while keeping
+  `util-linux` in `shell.packages` so `aarch64-darwin` retains its current
+  tools (`mkFlake` adds `util-linux` only on Linux) (rejected: leave tools in
+  `nativeBuildInputs`, which bypasses `mkFlake`'s preset deduplication, or
+  drop `util-linux` on Darwin).
 
 Implementation steps:
 
@@ -46,8 +49,10 @@ Implementation steps:
      variables (`PLAYWRIGHT_BROWSERS_PATH`, `BENCH_*`, `GRADER_FONT`,
      `MEDIASOUP_WORKER_BIN`) and packages (merging `nativeBuildInputs` and
      Linux-only `iproute2`/`livekit-server` into `shell.packages`, dropping
-     redundant `just`/`git`/`jq`/`util-linux` that `mkFlake` supplies) into
-     `shell = { ... };`.
+     only the all-platform `just`/`git`/`jq` presets that `mkFlake` supplies
+     everywhere while keeping `util-linux` in `shell.packages` so `mkFlake`
+     deduplicates it on Linux and `aarch64-darwin` keeps its existing
+     `util-linux` tools) into `shell = { ... };`.
    - Delete the inline `mbx setup --status` and `QUEST_DEV_SHELL` `shellHook`
      lines (`mkFlake` provides both automatically and runs `mbxShellHook`
      after any repo-specific `shell.shellHook`, preserving non-Linux notices if
