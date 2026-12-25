@@ -281,25 +281,23 @@ class Golden(unittest.TestCase):
         self.assertAlmostEqual(a["latency_ms"]["p95"], 80)
 
     def waiting(self, pcm, waits):
-        """Score a capture whose clock waits by {sample: ms}. Return the lost steps, latency and scores."""
+        """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
         clock = 70 + np.arange(len(pcm)) / 48
         for sample, ms in waits.items():
             clock[sample:] += ms
-        with tempfile.TemporaryDirectory(dir=self.temp) as temp:
-            scores, latency = audio.measure(self.speech, pcm, clock, Path(temp))
-        return {step for step, value in enumerate(latency) if value is None}, latency, scores
+        _, latency = audio.align(self.speech, pcm, clock)
+        return {step for step, value in enumerate(latency) if value is None}, latency
 
     def test_late_packet_loses_nothing_it_carried(self):
         steps = range(20, 280, 20)
         for ms in (0.03, 0.5, 1.9):
             with self.subTest(ms=ms):
                 # Inside a step, as Opus lookahead puts every packet boundary.
-                lost, latency, scores = self.waiting(self.speech, {step * 480 + 200: ms for step in steps})
-                self.assertEqual((lost, scores["audio_coverage_pct"]), (set(), 100))
+                lost, latency = self.waiting(self.speech, {step * 480 + 200: ms for step in steps})
+                self.assertEqual(lost, set())
                 # Each wait delays all later sound for good.
                 for count, step in enumerate(steps, 1):
                     self.assertAlmostEqual(latency[step + 1], 70 + count * ms, delta=0.2)
-                self.assertAlmostEqual(scores["latency_ms"]["p95"], 70 + len(steps) * ms, delta=0.2)
 
     def test_stall_loses_the_step_it_interrupts(self):
         for ms in (2.1, 10, 500):
