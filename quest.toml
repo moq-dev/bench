@@ -87,10 +87,9 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "node --test adapters/webrtc-mediasoup-sfu/stats.test.js"
 
-# One of its rows runs Chromium in real time, like voice-moq-js below.
+# It compiles, so it stays out of the fast phase.
 [tests.build-live]
 tier = "gate"
-phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
 
