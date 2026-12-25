@@ -26,18 +26,22 @@ def script(path, text):
 def built(programs):
     """Build the adapters, then break every build tool, so that a capture that compiles fails.
 
-    The host log would miss a build that ends within a second. Threads share the environment, so
-    wrap a whole pool of captures, not each one.
+    The host log would miss a build that ends within a second, and an adapter may ignore a failed
+    build and start the program it already has, so each broken tool records that it ran. Threads
+    share the environment, so wrap a whole pool of captures, not each one.
     """
     build(programs)
     with tempfile.TemporaryDirectory() as directory:
-        broken = Path(directory)
+        broken, ran = Path(directory) / "bin", Path(directory) / "ran"
+        ran.touch()
         for tool in ("bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"):
-            script(broken / tool, f"echo {tool} ran during a capture >&2; exit 1")
+            script(broken / tool, f"echo {tool} ran during a capture | tee -a {ran} >&2; exit 1")
         # esbuild's launcher reads the path of its program from the environment.
         with (patch.dict(os.environ, PATH=f"{broken}:{os.environ['PATH']}", ESBUILD_BINARY_PATH=str(broken / "esbuild")),
               patch.object(voice, "build", lambda _: None)):
             yield
+        if ran.read_text():
+            raise AssertionError(ran.read_text())
 
 
 class Build(Isolated):
@@ -68,16 +72,17 @@ class Build(Isolated):
     def test_a_short_build_fails_a_capture(self):
         # This compiler ends far sooner than the host log's next sample.
         go = script(self.root / "bin/go", f"echo go >> {self.root}/log")
-        program = script(self.root / "adapter/run", "exec go build")
+        # The adapter ignores the failure, as a shell script without `set -e` does.
+        program = script(self.root / "adapter/run", "go build; exit 0")
         script(program.with_name("build"), "exec go build")
         with patch.dict(os.environ, PATH=f"{go.parent}:{os.environ['PATH']}"):
-            with built([program]):
+            with self.assertRaisesRegex(AssertionError, "^go ran during a capture\n$"), built([program]):
                 voice.build([program])
-                capture = subprocess.run([program], stderr=subprocess.PIPE, text=True)
-            self.assertEqual((capture.returncode, capture.stderr), (1, "go ran during a capture\n"))
+                subprocess.run([program], check=True)
             # Only the build before the captures reached the compiler, which works again afterwards.
             self.assertEqual((self.root / "log").read_text(), "go\n")
-            subprocess.run([program], check=True)
+            subprocess.run(["go"], check=True)
+            self.assertEqual((self.root / "log").read_text(), "go\ngo\n")
 
 
 if __name__ == "__main__":
