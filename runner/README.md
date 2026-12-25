@@ -37,7 +37,7 @@ grader. The scores and the comparison video don't depend on the batch.
   before a capture starts, so it competes with nothing from the one before it.
 - **Interrupts.** The kernel kills every grader with the runner. A run stopped by
   anything but Ctrl-C leaves its staging directory, named `tmp*`, beside the output.
-  The workflow removes it before the next run. After a manual run, remove it yourself.
+  The workflow's machine is wiped after each job. After a manual run, remove it yourself.
 
 On 8 cores, grading takes about 1 hour of a full A/V run instead of 2.7, and
 15 minutes of a full Voice run instead of 1.4 hours.

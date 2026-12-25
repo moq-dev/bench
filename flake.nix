@@ -119,6 +119,7 @@
             bun
             go
             nodejs_24
+            jq
             just
             git
             openssl

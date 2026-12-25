@@ -36,12 +36,6 @@ Steps:
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev/voice`
   from the Voice AI blog posts and ask the maintainer to try and promote it.
 
-## Waiting
-
-- Maintainer (action): approve the runner that measures, which the
-  [A/V launch](/quest/m1/site-and-schedule.md) waits for too. Both suites use
-  `bench.yml`, so nothing more needs admitting. Verify that it is online.
-
 ## Scheduled
 
 - 2027-01-05 - Chrome 160 is planned to become stable
