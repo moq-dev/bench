@@ -10,7 +10,8 @@ import time
 import wave
 from pathlib import Path
 
-PACKET = bytes(1000)
+# At one every 10 ms this is 434 kbit/s on the wire, under every tested rate, so no queue builds.
+PACKET = bytes(500)
 
 
 def publish(path, value):
@@ -88,9 +89,12 @@ def main():
         sent = 0
         while time.monotonic_ns() / 1e6 < origin + 1000 * bend.get("seconds", 0.25):
             sent += sock.send(PACKET)
-            sock.recv(100)
             time.sleep(0.01)
         sock.send(b"end")
+        # Read the echoes only now, so sending never waits a round trip. Closing the
+        # socket before the last one would refuse it and crash the receiver.
+        while sock.recv(100) != b"end":
+            pass
         # Outlive the step to this rate, however late the supervisor applies it.
         while bend.get("until_bps") and not reached(bend["until_bps"]):
             time.sleep(0.002)
@@ -98,7 +102,9 @@ def main():
             time.sleep(0.002)
         manifest.update(encoder="fixture", encoded_bytes={direction: int(sent * bend.get("inflate", 1))})
     else:
-        while (data := sock.recv(2000)) != b"end":
+        data = None
+        while data != b"end":
+            data = sock.recv(2000)
             sock.send(data[:10])
         shown = bend.get("shown", [5, 40])
         args.output_video.write_bytes(b"YUV4MPEG2 W192 H120 F30:1\n" + (b"FRAME\n" + bytes(192 * 120 * 3 // 2)) * len(shown))
