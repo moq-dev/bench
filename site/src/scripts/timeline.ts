@@ -1,7 +1,8 @@
 // Draws a seed's timeline: what the link could carry, and what reached the viewer.
 
-import { finish, holds, parse, type Row, seconds, sizes } from "@/lib/timeline";
-import { drawing, fill, ms, nice, node, say } from "./svg";
+import { finish, holds, parse, type Row, type Span, seconds, sizes } from "@/lib/timeline";
+import { type Drawing, scrubber, type Timeline } from "./scrubber";
+import { drawing, ms, nice, node, size } from "./svg";
 
 interface Config {
 	warmup: number;
@@ -17,13 +18,9 @@ const signed = (value: number | null) =>
 	value === null ? "none" : `${Math.round(value) > 0 ? "+" : ""}${ms(value)}`.replace("-", "\u2212");
 const clock = (at: number) => `${at < 0 ? "\u2212" : ""}${Math.abs(at).toFixed(2)} s`;
 
-function draw(chart: HTMLElement, rows: Row[], config: Config) {
-	const { warmup, duration, steps } = config;
-	const width = Math.max(300, chart.clientWidth);
-	const [start, end] = [-warmup, finish(rows, duration)];
+function draw(width: number, rows: Row[], still: Span[], start: number, end: number, steps: Config["steps"]): Drawing {
 	const x = (at: number) => LEFT + ((at - start) / (end - start)) * (width - LEFT - RIGHT);
 	const fresh = rows.filter((row) => row.fresh);
-	const still = holds(rows, start, end);
 
 	const svg = drawing();
 	let y = 22;
@@ -115,7 +112,7 @@ function draw(chart: HTMLElement, rows: Row[], config: Config) {
 	y += 30;
 
 	title("Picture size");
-	for (const { from, to, size, height } of sizes(rows, end)) {
+	for (const { from, to, size: shown, height } of sizes(rows, end)) {
 		node(svg, "rect", {
 			class: height >= 720 ? "size-2" : height >= 360 ? "size-1" : "size-0",
 			x: x(from),
@@ -128,7 +125,7 @@ function draw(chart: HTMLElement, rows: Row[], config: Config) {
 				svg,
 				"text",
 				{ class: height >= 720 ? "on-2" : height >= 360 ? "on-1" : "on-0", x: x(from) + 6, y: y + 13 },
-				size,
+				shown,
 			);
 	}
 	y += 24;
@@ -143,22 +140,36 @@ function draw(chart: HTMLElement, rows: Row[], config: Config) {
 	node(svg, "path", { class: "start", d: `M${x(0)} 4V${y}` });
 	const cross = node(svg, "path", { class: "cross", d: `M0 18V${y}`, visibility: "hidden" });
 
-	const height = y + 24;
-	svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-	svg.setAttribute("width", String(width));
-	svg.setAttribute("height", String(height));
-	return { svg, x, cross, start, end, still };
+	size(svg, width, y + 24);
+	return { svg, x, cross, start, end };
 }
 
-function table(rows: Row[], config: Config): HTMLTableElement {
-	const made = document.createElement("table");
-	made.className = "numbers";
-	fill(made.createTHead(), ["Second", "New frames", "Video delay", "Audio delay", "Lip sync", "Frozen", "Size"], "th");
-	const body = made.createTBody();
-	for (const found of seconds(rows, -config.warmup, finish(rows, config.duration))) {
-		fill(
-			body,
-			[
+async function read(file: Response, config: Config): Promise<Timeline> {
+	const all = parse(await file.text(), config.warmup);
+	// The player keeps repeating the last picture after scoring ends.
+	const last = finish(all, config.duration);
+	const rows = all.filter((row) => row.at <= last);
+	const [start, end] = [-config.warmup, finish(rows, config.duration)];
+	const still = holds(rows, start, end);
+	return {
+		at: rows.map((row) => row.at),
+		draw: (width) => draw(width, rows, still, start, end, config.steps),
+		describe: (index) => {
+			const row = rows[index];
+			const rate = config.steps.findLast((step) => step.at <= Math.max(0, row.at))?.label;
+			const hold = still.find(({ from, to }) => row.at > from && row.at < to);
+			return [
+				`${clock(row.at)}${row.at < 0 ? ", warmup" : ""}`,
+				`Video ${ms(row.video)}`,
+				`Audio ${ms(row.audio)}`,
+				`Lip sync ${signed(row.sync)}`,
+				hold ? `Frozen for ${ms(1000 * (row.at - hold.from))}` : `Picture ${row.size}`,
+				...(rate ? [`Link ${rate}`] : []),
+			];
+		},
+		table: {
+			head: ["Second", "New frames", "Video delay", "Audio delay", "Lip sync", "Frozen", "Size"],
+			rows: seconds(rows, start, end).map((found) => [
 				`${`${found.at}`.replace("-", "\u2212")}${found.at < 0 ? " (warmup)" : ""}`,
 				`${found.frames}`,
 				ms(found.video),
@@ -166,170 +177,16 @@ function table(rows: Row[], config: Config): HTMLTableElement {
 				signed(found.sync),
 				`${Math.round(1000 * found.frozen)} ms`,
 				found.size || "none",
-			],
-			"td",
-		);
-	}
-	return made;
-}
-
-/** Keep one chart and the visible seed's player in step. */
-export function timeline(root: HTMLElement) {
-	const config: Config = JSON.parse(root.querySelector("script")?.textContent ?? "");
-	const chart = root.querySelector<HTMLElement>("[role=slider]");
-	const tip = root.querySelector<HTMLElement>(".tip");
-	const status = root.querySelector<HTMLElement>(".status");
-	const twin = root.querySelector<HTMLElement>(".twin");
-	if (!chart || !tip || !status || !twin) throw new Error("the timeline markup changed");
-	const cache = new Map<string, Promise<Row[]>>();
-	let rows: Row[] = [];
-	let view: ReturnType<typeof draw> | undefined;
-	let index = 0;
-	let wanted = "";
-
-	const player = () =>
-		[...document.querySelectorAll<HTMLVideoElement>("video")].find((video) => video.offsetParent !== null);
-
-	function point(to: number, tipped: boolean) {
-		if (!view || !rows.length || !chart || !tip) return;
-		index = Math.max(0, Math.min(rows.length - 1, to));
-		const row = rows[index];
-		const at = view.x(row.at);
-		view.cross.setAttribute("transform", `translate(${at} 0)`);
-		view.cross.setAttribute("visibility", "visible");
-		const rate = config.steps.findLast((step) => step.at <= Math.max(0, row.at))?.label;
-		const hold = view.still.find(({ from, to: until }) => row.at > from && row.at < until);
-		const said = [
-			`${clock(row.at)}${row.at < 0 ? ", warmup" : ""}`,
-			`Video ${ms(row.video)}`,
-			`Audio ${ms(row.audio)}`,
-			`Lip sync ${signed(row.sync)}`,
-			hold ? `Frozen for ${ms(1000 * (row.at - hold.from))}` : `Picture ${row.size}`,
-			...(rate ? [`Link ${rate}`] : []),
-		];
-		chart.setAttribute("aria-valuenow", row.at.toFixed(2));
-		chart.setAttribute("aria-valuetext", said.join(", "));
-		tip.hidden = !tipped;
-		if (!tipped) return;
-		say(tip, said);
-		const side = at + 14 + tip.offsetWidth < chart.clientWidth ? at + 14 : at - 14 - tip.offsetWidth;
-		tip.style.left = `${Math.max(0, side)}px`;
-	}
-
-	/** Find the last frame shown by a moment. */
-	function nearest(at: number) {
-		const after = rows.findIndex((row) => row.at > at);
-		return after === -1 ? rows.length - 1 : Math.max(0, after - 1);
-	}
-
-	function render() {
-		if (!chart || !rows.length) return;
-		view = draw(chart, rows, config);
-		chart.replaceChildren(view.svg);
-		chart.setAttribute("aria-valuemin", view.start.toFixed(2));
-		chart.setAttribute("aria-valuemax", view.end.toFixed(2));
-	}
-
-	async function load(seed: string) {
-		if (!chart || !status || !twin) return;
-		wanted = seed;
-		// Fetch just enough of the shown seed's clip for its first picture.
-		const video = player();
-		if (video?.preload === "none") video.preload = "metadata";
-		const link = document.querySelector<HTMLAnchorElement>(`a[data-timeline="${seed}"]`);
-		if (!link) throw new Error(`no timeline for seed ${seed}`);
-		status.textContent = "Loading the timeline";
-		status.hidden = false;
-		try {
-			let found = cache.get(seed);
-			if (!found) {
-				found = fetch(link.href).then(async (response) => {
-					if (!response.ok) throw new Error(`HTTP ${response.status}`);
-					return parse(await response.text(), config.warmup);
-				});
-				cache.set(seed, found);
-			}
-			const loaded = await found;
-			if (wanted !== seed) return;
-			// The player keeps repeating the last picture after scoring ends.
-			const end = finish(loaded, config.duration);
-			rows = loaded.filter((row) => row.at <= end);
-			index = nearest(0);
-			status.hidden = rows.length > 0;
-			status.textContent = rows.length ? "" : "No frame reached the viewer.";
-			chart.hidden = !rows.length;
-			render();
-			twin.replaceChildren(table(rows, config));
-		} catch (error) {
-			cache.delete(seed);
-			if (wanted !== seed) return;
-			chart.hidden = true;
-			status.textContent = `The timeline did not load (${error instanceof Error ? error.message : error}). Pick the seed again to retry.`;
-		}
-	}
-
-	const locate = (event: PointerEvent) => {
-		if (!view || !chart) return 0;
-		const { start, end, x } = view;
-		const inside = event.clientX - chart.getBoundingClientRect().left;
-		return start + ((inside - x(start)) / (x(end) - x(start))) * (end - start);
-	};
-	const seek = () => {
-		const video = player();
-		if (!video) return;
-		video.preload = "auto";
-		video.currentTime = Math.max(0, rows[index].at + config.warmup);
-	};
-	chart.addEventListener("pointermove", (event) => point(nearest(locate(event)), true));
-	chart.addEventListener("pointerleave", () => {
-		tip.hidden = true;
-	});
-	chart.addEventListener("click", (event) => {
-		point(nearest(locate(event as PointerEvent)), true);
-		seek();
-	});
-	chart.addEventListener("blur", () => {
-		tip.hidden = true;
-	});
-	chart.addEventListener("keydown", (event) => {
-		const by = (at: number) => nearest((rows[index]?.at ?? 0) + at);
-		const moves: Record<string, () => number> = {
-			ArrowRight: () => index + 1,
-			ArrowUp: () => index + 1,
-			ArrowLeft: () => index - 1,
-			ArrowDown: () => index - 1,
-			PageUp: () => by(1),
-			PageDown: () => by(-1),
-			Home: () => 0,
-			End: () => rows.length - 1,
-		};
-		if (event.key === "Enter") seek();
-		else if (event.key === "Escape") tip.hidden = true;
-		else if (moves[event.key]) {
-			event.preventDefault();
-			point(moves[event.key](), true);
-		}
-	});
-	document.addEventListener(
-		"timeupdate",
-		(event) => {
-			const video = event.target as HTMLVideoElement;
-			if (video === player() && !video.paused) point(nearest(video.currentTime - config.warmup), false);
+			]),
 		},
-		{ capture: true },
-	);
-
-	document.querySelectorAll<HTMLInputElement>("input[name=seed]").forEach((input) => {
-		input.addEventListener("change", () => {
-			for (const video of document.querySelectorAll("video")) video.pause();
-			load(input.value);
-		});
-		if (input.checked) load(input.value);
-	});
-	let last = chart.clientWidth;
-	new ResizeObserver(() => {
-		if (chart.clientWidth === last || chart.hidden) return;
-		last = chart.clientWidth;
-		render();
-	}).observe(chart);
+	};
 }
+
+/** Find the last frame shown by a moment. */
+function nearest(at: number[], moment: number) {
+	const after = at.findIndex((each) => each > moment);
+	return after < 0 ? at.length - 1 : after - 1;
+}
+
+for (const root of document.querySelectorAll<HTMLElement>(".timeline"))
+	scrubber<Config>(root, { read, nearest, page: 1, lead: ({ warmup }) => warmup });

@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { VOICE_DOCS } from "@/voice/lib/files";
+import { VOICE_DOCS } from "@/lib/voice/files";
 import { runs } from "./data";
 import { DOCS, markdown } from "./files";
 

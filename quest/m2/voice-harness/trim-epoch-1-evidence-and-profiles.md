@@ -21,8 +21,7 @@ Decided 2026-12-24 (maintainer, `/quest-plan`):
   delete only the 9 `pareto-*` copies; keep all 29 files).
 - ✅ Keep what is genuinely useful rather than cutting LoC for its own sake:
   retain the already-tested `barge-in` scorer in `grader/voice/score.py` and
-  `grader/test_voice.py` (needed directly by
-  [barge-in-023](/quest/m2/voice-harness/barge-in-023.md) in the next epoch),
+  `grader/test_voice.py` (needed when `0.23` barge-in lands in the next epoch),
   retain `runner/calibrate.py` (reproduces epoch-1 Clean VMAF/ViSQOL floors),
   and retain active CLI wrappers (`grader/grade`, `grader/stamp`,
   `grader/voice/grade`, `grader/voice-calibrate`).
@@ -55,4 +54,3 @@ Implementation steps:
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness issue
 - [moq-dev/bench#10](https://github.com/moq-dev/bench/issues/10) - parent Voice site issue
-- [Add 0.23 barge-in rows, post-interrupt wire bytes, and bump to voice-epoch-2](/quest/m2/voice-harness/barge-in-023.md) - reuses the retained barge-in scorer
