@@ -18,10 +18,11 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
 
 Decided 2026-12-25 (maintainer, `/quest-plan`):
 
-- ✅ Hold the first Voice publication until Voice `p99`/stale-note cleanup and
-  per-role CPU/RSS attribution land (and are exercised by `epoch-1-verify.md`)
-  so `voice-epoch-1` locks with them in place (rejected: launch on schema 14
-  and defer to epoch 2; keep non-blocking).
+- ✅ Hold the first Voice publication until Voice `p99`/stale-note cleanup,
+  per-role CPU/RSS attribution, and non-gating perceptual/DSP + AECMOS-48k
+  grading land (and are exercised by `epoch-1-verify.md`) so `voice-epoch-1`
+  locks with them in place (rejected: launch on schema 14 and defer to epoch 2;
+  keep non-blocking).
 - ✅ Hold the first Voice publication until the dark-matter measurement-bias
   fixes (tightened `SpeakerClock`, bidirectional Voice blackouts with the three
   uncongested `cellular-*` scenarios dropped, null-EoT + `trailing_lost_ms`,
@@ -70,3 +71,4 @@ Steps:
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - locks bidirectional Voice blackouts and the 26-scenario matrix before first publication
 - [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - locks null-EoT/`trailing_lost_ms`, in-band WebRTC signaling, and timing/contract parity before first publication
 - [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - renders real per-seed medoid Pareto points and explicit dropped-ending markers on `bench.moq.dev/voice`
+- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - locks non-gating clicks/buzz, True Peak/LUFS, DNSMOS P.835, and AECMOS-48k into `voice-epoch-1` before first publication

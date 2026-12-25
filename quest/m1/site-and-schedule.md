@@ -30,10 +30,11 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
 
 Decided 2026-12-25 (maintainer, `/quest-plan`):
 
-- ✅ Hold the first A/V publication until the three `m0` epoch-1 hardening
+- ✅ Hold the first A/V publication until the four `m0` epoch-1 hardening
   quests (`p99`/recovery/link series, WebRTC CPU-limitation gate & drain tail,
-  and per-role CPU/RSS) land so epoch 1 locks with those metrics and gates in
-  place (rejected: launch on schema 9 and defer to epoch 2; keep non-blocking).
+  per-role CPU/RSS, and non-gating perceptual/DSP audio grading) land so
+  epoch 1 locks with those metrics and gates in place (rejected: launch on
+  schema 9 and defer to epoch 2; keep non-blocking).
 - ✅ Hold the first A/V publication until the dark-matter measurement-bias fixes
   (server uplink ladder parity & CPU-only decode guard, A/V grader & 180p
   barcode fixes, direct MoQ JS A/V capture, reverse-path netem & offered wire
@@ -87,6 +88,7 @@ Steps:
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - removes MoQ JS double-hop capture overhead and `composited()` stall subtraction
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - mirrors wireless loss/jitter onto ACK/RTCP paths and counts offered vs delivered A/V wire bitrate
 - [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - replaces synthetic cross-seed medians with real per-seed medoid points, visible coverage labels, and outage markers
+- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - locks non-gating clicks/buzz, True Peak/LUFS, and DNSMOS P.835 into epoch 1 before first publication
 
 ## Related
 

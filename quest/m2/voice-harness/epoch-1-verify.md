@@ -32,11 +32,12 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 
 ## Required
 
-- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - rehearsal must exercise final Voice schema 15 and `p99` grading/packaging
+- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - rehearsal must exercise `p99` grading/packaging on the final `voice-epoch-1` schema
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - rehearsal must exercise capture-namespace PID/RSS attribution through the packager
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - rehearsal must exercise the tightened `<= 5 ms` `SpeakerClock` on Voice MoQ JS rows
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - rehearsal must exercise bidirectional Voice blackouts and the trimmed 26-scenario matrix
 - [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - rehearsal must exercise in-band WebRTC signaling, null-EoT/`trailing_lost_ms`, and adapter timing/contract fixes
+- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - rehearsal must exercise final `voice-epoch-1` schema, ONNX DNSMOS/AECMOS grading, and packaging before publication
 
 ## Related
 
