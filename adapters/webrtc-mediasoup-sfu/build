@@ -7,4 +7,4 @@ if [ ! -x node_modules/.bin/esbuild ]; then
 fi
 mkdir -p ../../.tmp
 flock ../../.tmp/webrtc-mediasoup-sfu.lock node_modules/.bin/esbuild peer.js --bundle --format=esm \
-  --external:./media.mjs --log-level=warning --outfile=../../.tmp/webrtc-mediasoup-sfu.js
+  --external:./media.mjs --external:./webrtc-stats.mjs --log-level=warning --outfile=../../.tmp/webrtc-mediasoup-sfu.js

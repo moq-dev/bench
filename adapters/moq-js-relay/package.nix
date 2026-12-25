@@ -2,7 +2,6 @@
 {
   stdenvNoCC,
   bun,
-  playwright-driver,
   moq,
   moq-libav,
   workspace,
@@ -23,9 +22,8 @@ stdenvNoCC.mkDerivation {
     bun bench/browser/build.ts dist relay=$PWD
   '';
   installPhase = ''
-    mkdir -p $out/node_modules
+    mkdir $out
     cp dist/relay/media.js $out/page.js
-    ln -s ${playwright-driver} $out/node_modules/playwright-core
     printf %s ${moq.rev or "unpinned"} > $out/revision
   '';
 }

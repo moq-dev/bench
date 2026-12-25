@@ -1,229 +1,28 @@
 #!/usr/bin/env python3
 """Run one Chromium peer, and the SFU beside the unimpaired one, on one end of the veth."""
 
-import argparse
-import json
 import os
-import re
-import secrets
-import subprocess
 import sys
 import tempfile
-import time
-import wave
-from contextlib import nullcontext
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from queue import Queue
-from threading import Thread
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from chromium import y4m  # noqa: E402
-from chromium.browser import SWITCHES  # noqa: E402
+from chromium.browser import leave, parse, webrtc  # noqa: E402
 
-SCRIPTS = {f"{name}.mjs": HERE.parent / "chromium" / f"{name}.mjs" for name in ("media", "worker", "audio")}
 BUNDLE = HERE.parents[1] / ".tmp/webrtc-mediasoup-sfu.js"
 
 
-def publish(path, data):
-    """Rename into place so the other role never reads a partial file."""
-    partial = path.with_suffix(".tmp")
-    partial.write_bytes(data)
-    partial.rename(path)
-
-
-def wait(path):
-    """Block until the other role publishes the file. The runner bounds it."""
-    while not path.exists():
-        time.sleep(0.005)
-    return path.read_bytes()
-
-
-def read_pcm(path):
-    with wave.open(str(path), "rb") as wav:
-        if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 48000):
-            raise ValueError("expected stamped mono 48 kHz PCM16")
-        pcm = wav.readframes(wav.getnframes())
-        if len(pcm) != wav.getnframes() * 2:
-            raise ValueError("short WAV")
-    return pcm
-
-
-def handler(args, bundle, capture, sizes, results):
-    """Serve the page, its media and the control directory on this role's loopback."""
-    prefix = "/" + secrets.token_urlsafe() + "/"
-    pcm = read_pcm(args.input_audio) if args.input_audio else b""
-
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-        disable_nagle_algorithm = True
-        url = prefix
-
-        def log_message(self, *args):
-            pass
-
-        def reply(self, data=b"", mime="text/plain"):
-            self.send_response(200)
-            self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def route(self):
-            """Return the endpoint and, for a signaling request, its control file."""
-            name = self.path.removeprefix(prefix) if self.path.startswith(prefix) else None
-            control = re.fullmatch(r"control/([a-z-]+)", name or "")
-            return name, control and args.control_dir / f"{control[1]}.json"
-
-        def do_GET(self):
-            name, control = self.route()
-            if control:
-                self.reply(wait(control), "application/json")
-            elif name == "":
-                self.reply(b'<script type=module src="peer.js"></script>', "text/html")
-            elif name == "peer.js":
-                self.reply(bundle, "text/javascript")
-            elif name in SCRIPTS:
-                self.reply(SCRIPTS[name].read_bytes(), "text/javascript")
-            elif name == "config":
-                self.reply(json.dumps(dict(
-                    role=args.role, mode=args.mode,
-                    min_latency_ms=args.min_latency_ms, max_latency_ms=args.max_latency_ms,
-                )).encode(), "application/json")
-            elif name == "clock":
-                self.reply(str(time.monotonic_ns() / 1e6).encode())
-            elif name == "pcm" and args.input_audio:
-                self.reply(pcm)
-            elif name == "video" and args.input_video:
-                self.send_response(200)
-                self.send_header("Content-Length", str(args.input_video.stat().st_size))
-                self.end_headers()
-                with args.input_video.open("rb") as file:
-                    self.connection.sendfile(file)
-            else:
-                self.send_error(404)
-
-        def do_POST(self):
-            try:
-                name, control = self.route()
-                data = self.rfile.read(int(self.headers["Content-Length"]))
-                if control:
-                    publish(control, data)
-                elif name == "frame" and args.output_video:
-                    sizes.append(y4m.append(capture, data))
-                elif name == "pcm" and args.output_audio:
-                    with wave.open(str(args.output_audio), "wb") as out:
-                        out.setparams((1, 2, 48000, 0, "NONE", ""))
-                        out.writeframes(data)
-                elif name == "done":
-                    results.put(json.loads(data))
-                elif name == "error":
-                    results.put(RuntimeError(data.decode()))
-                else:
-                    return self.send_error(404)
-                self.reply()
-            except Exception as error:
-                results.put(error)
-
-    return Handler
-
-
-def observe(manifest, report):
-    """Add what only the SFU saw to the observations of the peer beside it."""
-    manifest["versions"]["mediasoup"] = report["version"]
-    manifest.setdefault("simulcast", {})["sfu_rids"] = report["rids"]
-    manifest["consumer_layers"] = report["consumer_layers"]
-    if manifest["mode"] == "receiver":
-        manifest["encoded_bytes"] = dict(down=sum(report["offered"].values()))
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--role", choices=["impaired", "peer"], required=True)
-    parser.add_argument("--mode", choices=["sender", "receiver"], required=True)
-    for name in ("local-ip", "peer-ip"):
-        parser.add_argument("--" + name, required=True)
-    for name in ("control-dir", "manifest-out"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    for name in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
-        parser.add_argument("--" + name, type=Path)
-    parser.add_argument("--min-latency-ms", type=int)
-    parser.add_argument("--max-latency-ms", type=int)
-    args = parser.parse_args()
-    sending = (args.role == "impaired") == (args.mode == "sender")
-    inputs = args.input_video, args.input_audio
-    outputs = args.output_video, args.output_audio, args.timestamps_out
-    if not all(inputs if sending else outputs) or any(outputs if sending else inputs):
-        parser.error("wrong media paths for this role")
+    args = parse(__doc__)
     # mediasoup would otherwise look for a worker that some earlier install downloaded.
     if not os.environ.get("MEDIASOUP_WORKER_BIN"):
-        parser.error("run in the flake's dev shell, which pins mediasoup-worker as MEDIASOUP_WORKER_BIN")
-    bundle = BUNDLE.read_bytes()
-    (chromium,) = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).glob("chromium-*/chrome-*/chrome")
-    version = subprocess.check_output([chromium, "--version"], text=True).split()[-1]
-
-    sizes, results = [], Queue()
-    sfu = None
-    if args.role == "peer":
-        sfu = subprocess.Popen(["node", HERE / "sfu.mjs", "--control-dir", args.control_dir, "--local-ip", args.local_ip],
-                               stdout=sys.stderr)
-
-        def supervise():
-            if code := sfu.wait():
-                results.put(RuntimeError(f"SFU exited {code}"))
-
-        Thread(target=supervise, daemon=True).start()
-    # Browser helpers can still write here after exit. The runner deletes its work
-    # directory once the PID namespace has killed them.
-    profile = tempfile.mkdtemp(prefix="chromium-", dir=args.manifest_out.parent)
-    with (
-        args.output_video.open("w+b") if args.output_video else nullcontext() as capture,
-        ThreadingHTTPServer(("127.0.0.1", 0), handler(args, bundle, capture, sizes, results)) as server,
-        subprocess.Popen([
-            chromium,
-            *SWITCHES,
-            "--use-fake-device-for-media-stream",
-            f"--user-data-dir={profile}",
-            f"http://127.0.0.1:{server.server_port}{server.RequestHandlerClass.url}",
-        ], stdout=sys.stderr) as browser,
-    ):
-        Thread(target=server.serve_forever, daemon=True).start()
-        Thread(target=lambda: results.put(RuntimeError(f"Chromium exited {browser.wait()}")), daemon=True).start()
-        try:
-            result = results.get()
-            if isinstance(result, Exception):
-                raise result
-            manifest = dict(adapter="webrtc-mediasoup-sfu", mode=args.mode, topology="sfu", **result["manifest"])
-            manifest["versions"]["chromium"] = version
-            # Reject a path other than this role's own leg before reporting it.
-            # Stock ICE gathers only the veth address, which reaches 127.0.0.1 over loopback.
-            for end, ip in (("local", args.local_ip), ("remote", args.peer_ip if args.role == "impaired" else "127.0.0.1")):
-                if manifest["ice_pair"][end].rpartition(":")[0] != ip:
-                    raise ValueError(f"unexpected ICE route {manifest['ice_pair']}")
-            if not sending:
-                # Chromium forgets each rung's size about 5 s after its last frame, so let the
-                # sender read its stats before writing out the capture.
-                publish(args.control_dir / "received.json", b"{}")
-                if sizes != [(frame["width"], frame["height"]) for frame in result["timestamps"]["video"]]:
-                    raise ValueError("capture frames do not match timestamps")
-                manifest["decoded_sizes"] = y4m.finish(capture, sizes)
-                args.timestamps_out.write_text(json.dumps(result["timestamps"]))
-            # Stay connected until the other role has read its selected pair, and exit together.
-            publish(args.control_dir / f"finished-{args.role}.json", b"{}")
-            wait(args.control_dir / f"finished-{'peer' if args.role == 'impaired' else 'impaired'}.json")
-            if sfu:
-                publish(args.control_dir / "report.json", b"{}")
-                observe(manifest, json.loads(wait(args.control_dir / "report-reply.json")))
-                if sfu.wait():
-                    raise RuntimeError(f"SFU exited {sfu.returncode}")
-            args.manifest_out.write_text(json.dumps(manifest, indent=2))
-        finally:
-            browser.terminate()
-            browser.wait()
-            server.shutdown()
-            if sfu:
-                sfu.kill()
+        raise SystemExit("run in the flake's dev shell, which pins mediasoup-worker as MEDIASOUP_WORKER_BIN")
+    # Stock ICE gathers only the veth address, which reaches the SFU's 127.0.0.1 over loopback.
+    sfu = args.peer_ip if args.role == "impaired" else "127.0.0.1"
+    with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as work:
+        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "sfu", sfu, bundle=str(BUNDLE))
+    leave(args, {"adapter": "webrtc-mediasoup-sfu", **manifest})
 
 
 if __name__ == "__main__":

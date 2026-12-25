@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { calibrate, localHop, monotonic, open, publish, published, writeWav } from './driver.mjs';
+
+const work = mkdtempSync(join(tmpdir(), 'driver-'));
+test.after(() => rmSync(work, { recursive: true }));
+const file = (name, text) => {
+	writeFileSync(join(work, name), text);
+	return join(work, name);
+};
+
+// Open a page whose module is this source.
+async function start(t, source, options) {
+	const session = await open({ role: 'test', page: file('page.js', source), ...options });
+	t.after(session.close);
+	return session;
+}
+
+test('a page imports the shared modules, fetches its files and uploads its capture', { timeout: 60_000 }, async (t) => {
+	let posted;
+	const { call, version } = await start(t, `
+		import { encodedBytes } from './webrtc-stats.mjs';
+		globalThis.run = async (suffix) => {
+			if (!encodedBytes || Sdk !== 1) throw Error('missing module');
+			const clip = await (await fetch('clip')).text();
+			await fetch('capture', { method: 'POST', body: clip + suffix });
+			return (await fetch('missing')).status;
+		};`, {
+		sdk: file('sdk.js', 'var Sdk = 1;'), files: { clip: file('clip', 'sound') },
+		uploads: { capture: async (request) => (posted = Buffer.concat(await request.toArray()).toString()) },
+	});
+	assert.equal(await call('run', '!'), 404);
+	assert.equal(posted, 'sound!');
+	assert.match(version, /^\d+\./);
+});
+
+test('a page error or a failed upload ends the call', { timeout: 60_000 }, async (t) => {
+	const source = `globalThis.run = () => { setTimeout(() => { throw Error('late') }); return new Promise(() => {}); };
+		globalThis.upload = () => fetch('capture', { method: 'POST', body: 'x' }).then(() => new Promise(() => {}), () => new Promise(() => {}));`;
+	await assert.rejects((await start(t, source)).call('run'), /late/);
+	const uploads = { capture: () => Promise.reject(Error('disk full')) };
+	await assert.rejects((await start(t, source, { uploads })).call('upload'), /disk full/);
+});
+
+test('a page tied to an endpoint cannot leave it', { timeout: 60_000 }, async (t) => {
+	const source = `globalThis.socket = () => { new WebSocket('ws://127.0.0.1:9/'); return new Promise(() => {}); };
+		globalThis.stray = () => { new WebTransport('https://127.0.0.1:10/').ready.catch(() => {}); return new Promise(() => {}); };`;
+	const endpoint = '127.0.0.1:9';
+	await assert.rejects((await start(t, source, { endpoint })).call('socket'), /WebSocket fallback/);
+	await assert.rejects((await start(t, source, { endpoint })).call('stray'), /unexpected transport/);
+});
+
+test("the page's clock lands on the host's", { timeout: 60_000 }, async (t) => {
+	const { page, call } = await start(t, 'globalThis.now = () => performance.now();');
+	const { rtt, toHost, toPage } = await calibrate(page);
+	const before = monotonic();
+	const now = toHost(await call('now'));
+	const after = monotonic();
+	assert.ok(now >= before - rtt && now <= after + rtt, `${before} ${now} ${after}`);
+	assert.ok(Math.abs(toHost(toPage(before)) - before) < 1e-6);
+});
+
+test('a role reads what the other publishes, before or after it asks', async () => {
+	const path = join(work, 'offer');
+	const waiting = published(path);
+	publish(path, { sdp: 'x' });
+	assert.deepEqual(await waiting, { sdp: 'x' });
+	assert.deepEqual(await published(path), { sdp: 'x' });
+	publish(join(work, 'sent'));
+	assert.deepEqual(await published(join(work, 'sent')), {});
+});
+
+test('the QUIC socket is read from this namespace', () => {
+	const row = (local, remote) => `  1: ${local} ${remote} 01 00000000:00000000`;
+	const table = (...rows) => ['  sl  local_address rem_address   st', ...rows].join('\n');
+	const own = row('0100E70A:9C40', '0200E70A:1F90');
+	assert.equal(localHop('10.231.0.2:8080', table(own, row('0100007F:0035', '00000000:0000'))), '10.231.0.1:40000');
+	assert.throws(() => localHop('10.231.0.2:8080', table()), /expected one socket/);
+	assert.throws(() => localHop('10.231.0.2:8080', table(own, own)), /expected one socket/);
+});
+
+test('a capture is mono 48 kHz PCM16', () => {
+	const path = join(work, 'capture.wav');
+	writeWav(path, Buffer.alloc(960));
+	const wav = readFileSync(path);
+	assert.deepEqual([wav.length, wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt32LE(40)], [1004, 1, 48000, 960]);
+});

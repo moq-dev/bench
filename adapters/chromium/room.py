@@ -18,12 +18,31 @@ from pathlib import Path
 import numpy as np
 
 from grader.audio import read_wav, write_wav
-from grader.voice.rir import VAD_RMS
+from grader.stamp import pilot
+from grader.voice.rir import VAD_RMS, convolve_rir, synthesize_echo
 
 STEP = 480
 PERIOD_NS = 10_000_000
 # PulseAudio refills the pipe in uneven chunks, so keep 40 ms in hand.
 CUSHION = 4 * 2 * STEP
+
+
+def echo_gain(near, reply, rir, delay_ms, enr_db):
+    """Return the room gain that meets the profile's echo-to-near-end ratio on the reference reply.
+
+    The grader calibrates its reference echo from the unstamped speech, so the pinned clips give the
+    same gain before the call starts.
+    """
+    near, reply = (clip.astype(np.int32) - pilot(len(clip)) for clip in (near, reply))
+    near = np.pad(near, (0, max(0, len(reply) - len(near))))
+    raw = convolve_rir(reply, rir, delay_ms)[:len(reply)]
+    peak = int(np.abs(raw).argmax())
+    return float(synthesize_echo(reply, rir, delay_ms, near, enr_db)[peak] / raw[peak])
+
+
+def impulse(rir, delay_ms, gain):
+    """Return the room response as filter taps, starting with the acoustic delay."""
+    return np.pad(rir / 32768 * gain, (round(delay_ms * 48), 0)).astype("<f4")
 
 
 def reply(**values):

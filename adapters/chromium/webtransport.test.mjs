@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import test from "node:test";
 
-const { chromium } = createRequire(`${process.env.BENCH_VOICE_MOQ_JS}/`)("playwright-core");
+const { chromium } = createRequire(import.meta.url)(process.env.BENCH_PLAYWRIGHT);
 
 /** Start a relay on loopback and return where to dial it and which certificate to pin. */
 async function serve(t) {

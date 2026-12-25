@@ -1,9 +1,47 @@
-# Chromium track I/O
+# Chromium
+
+Everything the browser rows share. Each adapter adds only its page and its topology.
+
+| File | Purpose |
+| --- | --- |
+| [`driver.mjs`](driver.mjs) | Launch the pinned Chromium through Playwright, serve the page, join its clock and files to the host |
+| [`browser.py`](browser.py) | Run an A/V row's driver under the [runner's contract](../../runner/README.md#adapter-contract), and save its capture |
+| [`webrtc-stats.mjs`](webrtc-stats.mjs) | Read `getStats()` and SDP the same way for every WebRTC row |
+| [`room.py`](room.py) | The live [echo room](#echo-room) for Voice |
+| `media.mjs`, `worker.mjs`, `audio.mjs`, `y4m.py` | [Track I/O](#track-io) |
+
+## Driver
+
+- `open()` starts one browser per role with the same flags for every row. The page gets no
+  sound card, D-Bus or display of the host, and no experiments that Chrome doesn't ship.
+- Device permission is granted up front. ICE then gathers real host candidates instead of
+  mDNS names, and Chromium reports the speaker's delay to 1 ms.
+- With an `endpoint`, the first WebSocket, or a WebTransport dial to any other host, fails the run.
+- Roles meet through whole JSON files in the control directory: `publish()` writes one, and
+  `published()` waits for it.
+- `drive()` runs an A/V page: the config on stdin, the captured frames on stdout.
+
+`encodedBytes()` counts RTP payload once, without resends, and a missing counter fails the run.
+Chromium names codec implementations only while the page holds a device, and checks when the
+report is read. Open a microphone after the capture, and close it once `media()` returns.
+
+## Echo room
+
+Chromium's canceller processes capture devices, never synthetic tracks. `openRoom()` therefore
+starts a private PulseAudio server whose speaker and microphone are pipes paced by `room.py`:
+
+```text
+Chromium speaker -> tap (downlink.wav) -> room response + 80 ms -> + caller speech -> Chromium microphone
+```
+
+One clock drives both ends, so the acoustic delay is exact to the sample. The echo level follows
+the profile's ENR, using the grader's own calibration. While the caller speaks, the run fails if
+the speaker runs dry or the browser stops reading the microphone.
+
+## Track I/O
 
 Use the same module for a P2P peer or an SFU publisher and subscriber.
-Serve `media.mjs`, `worker.mjs` and `audio.mjs` together on the loopback
-control origin. The workers resolve the following endpoints relative to
-`worker.mjs`.
+The workers resolve the following endpoints relative to `worker.mjs`.
 
 | Request | Payload |
 | --- | --- |
@@ -71,8 +109,7 @@ processor delivers them earlier.
   WebRTC's lip sync already plays audio early by the same delay. Chromium rounds
   it to 8 ms without microphone permission and 1 ms with it.
 
-Launch Chromium with the shared [`SWITCHES`](browser.py), or through Playwright,
-which passes `--disable-field-trial-config` itself. Either way turns off the
+The driver turns off the
 [field trial testing config](https://chromium.googlesource.com/chromium/src/+/main/testing/variations/README.md),
 hundreds of experiments that developer builds enable and Chrome does not. Its
 documentation tells other builds to do so. The sender streams its clip uncached,
@@ -80,8 +117,7 @@ because writing it to Chromium's disk cache delayed live media.
 
 The runner requires these delays to match its
 [reference device](../../runner/README.md#presentation), a 60 Hz display and a 30 ms
-speaker, because the native rows get exactly that. Grant microphone permission first, or
-8 ms rounding can miss it.
+speaker, because the native rows get exactly that.
 
 Capture fails if Chromium reports no displayed frame for received video, no
 output latency or no refresh interval.

@@ -9,7 +9,7 @@ def codec(observed):
     return name
 
 
-def build(adapter, role, endpoint, interface, version, result):
+def build(adapter, role, endpoint, interface, result):
     live, pairs = result["live"], [item["pair"] for item in result["pairs"]]
     caller = role == "caller"
     sent, received = live["sent"], live["received"]
@@ -50,9 +50,9 @@ def build(adapter, role, endpoint, interface, version, result):
         "sdp_features": features,
         "opus_fmtp": result["features"]["opus_fmtp"],
         "codecs": live["codec"],
-        "versions": {"chromium": version},
-        "encoded_bytes": {"up" if caller else "down": sent["bytesSent"]},
-        "received_bytes": received["bytesReceived"],
+        "versions": {"chromium": result["chromium"]},
+        "encoded_bytes": {"up" if caller else "down": result["encoded_bytes"]},
+        "received_bytes": result["received_bytes"],
         "media_interface": interface,
         "hop_history": result["pairs"],
         "ice_restarts": result["restarts"],
@@ -64,6 +64,8 @@ def build(adapter, role, endpoint, interface, version, result):
         "settle_ms": result["settle_ms"],
         "presentation": result.get("presentation"),
     }
+    if "room" in result:
+        data["room"] = result["room"]
     if caller:
         if pairs[0]["remote"] != endpoint:
             raise ValueError(f"ICE selected {pairs[0]} instead of {endpoint}")

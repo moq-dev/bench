@@ -4,7 +4,6 @@
   stdenvNoCC,
   bun,
   cacert,
-  playwright-driver,
   moq,
   moq-libav,
 }:
@@ -56,7 +55,6 @@ stdenvNoCC.mkDerivation {
       ./synthesizer.ts
       ./page.js
       ./speaker.mjs
-      ./caller.mjs
     ];
   };
   dontFixup = true;
@@ -74,12 +72,10 @@ stdenvNoCC.mkDerivation {
     bun build test/interop/clients/js-native/{agent,synthesizer}.ts --target bun --outdir dist/agent
   '';
   installPhase = ''
-    mkdir -p $out/node_modules
+    mkdir $out
     cp dist/voice/media.js $out/page.js
     cp -r dist/agent/. $out/
     cp ${moq-libav}/*.wasm* $out/
-    cp $src/caller.mjs $out/
-    ln -s ${playwright-driver} $out/node_modules/playwright-core
     printf %s ${moq.rev or "unpinned"} > $out/revision
     bun -e 'process.stdout.write(require("./node_modules/@moq/web-transport/package.json").version)' \
       > $out/web-transport.version

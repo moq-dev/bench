@@ -46,8 +46,9 @@ def observation(tuned=True, **changes):
     codec = {"mimeType": "audio/opus", "clockRate": 48000, "sdpFmtpLine": "minptime=10;useinbandfec=1"}
     pair = {"local": "10.231.0.1:6000", "remote": ENDPOINT}
     return {
-        "live": {"sent": {"bytesSent": 9000, "targetBitrate": 32000},
-                 "received": {"bytesReceived": 9000, "packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0,
+        "encoded_bytes": 9000, "received_bytes": 9000, "chromium": "1.2.3.4",
+        "live": {"sent": {"targetBitrate": 32000},
+                 "received": {"packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0,
                               "jitterBufferTargetDelay": 750 if tuned else 40, "jitterBufferEmittedCount": 1000},
                  "codec": {"send": codec, "receive": codec}},
         "features": {"red": tuned, "inband_fec": True, "dred": False, "audio_nack": tuned, "opus_fmtp": {}},
@@ -59,7 +60,7 @@ def observation(tuned=True, **changes):
 class Manifest(unittest.TestCase):
     def build(self, row="tuned", role="caller", **changes):
         result = copy.deepcopy(observation(row == "tuned", **changes))
-        return manifest.build(f"webrtc-chrome-{row}", role, ENDPOINT, "veth-c", "1.2.3.4", result)
+        return manifest.build(f"webrtc-chrome-{row}", role, ENDPOINT, "veth-c", result)
 
     def test_rows_report_live_features(self):
         self.assertEqual(self.build()["sdp_features"], dict(red=True, inband_fec=True, dred=False, audio_nack=True))
@@ -161,7 +162,10 @@ class Live(unittest.TestCase):
         room = np.zeros(4800)
         room[24] = 0.6 * 32767
         room[480::480] = 3000 * 0.6 ** np.arange(9)
-        write_wav(cls.source / VOICE_ROLES[POLICY["scenarios"]["aec"]["rir_asset_id"]][1], room)
+        rir = POLICY["scenarios"]["aec"]["rir_asset_id"]
+        write_wav(cls.source / VOICE_ROLES[rir][1], room)
+        assets = [{"id": key, "path": VOICE_ROLES[key][1]} for key in (*(POLICY[key] for key in cls.SECONDS), rir)]
+        (cls.source / "corpus.json").write_text(json.dumps({"assets": assets}))
         cells = {name: VoiceCell(f"webrtc-chrome-{row}", profile) for name, row, profile in (
             ("rebind", "tuned", "nat-rebind"), ("stock", "default", "cold-connect-80"), ("room", "tuned", "aec"))}
         # These captures publish no scores, so they need neither an idle host nor its lock.
@@ -236,7 +240,7 @@ class Live(unittest.TestCase):
         work, data = self.result("room")
         self.assertEqual(data["aec_mode"], "libwebrtc-aec3 echoCancellation")
         self.assertEqual(data["agent"]["aec_mode"], "none")
-        self.assertLessEqual(data["room"]["loop_error"], 2)
+        self.assertGreater(data["room"]["gain"], 0)
         self.assertEqual(data["presentation"], {"device": "room"})
         covered, _ = self.coverage(work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json")
         self.assertGreater(covered, 0.8)

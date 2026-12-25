@@ -1,8 +1,11 @@
+import { capture, monotonic, source } from './media.mjs'
+import { codecNames, encodedBytes, latencyBudget, media, reportedBytes } from './webrtc-stats.mjs'
+
 // Epoch 1's deepest queue holds 2 s, but a rate step can stretch it. Presentations
 // on cellular-deep have run 5.2 s late.
 const TAIL_MS = 6000
 
-async function benchmark({ mode, sending, url, token, minLatencyMs, maxLatencyMs }) {
+globalThis.run = async ({ mode, sending, url, token, min_latency_ms, max_latency_ms }) => {
   const { Room, RoomEvent, setLogLevel } = LivekitClient
   setLogLevel('warn')
   // The SDK keeps its connection private. Hold on to it for getStats() and the SDP.
@@ -27,30 +30,53 @@ async function benchmark({ mode, sending, url, token, minLatencyMs, maxLatencyMs
       if (!closing) Promise.reject(Error('LiveKit ' + event))
     })
   }
-  const media = await import(location.href + 'media.mjs')
-  const offset = await media.monotonic()
+  const offset = await monotonic()
   const connect = () => room.connect(url, token, { autoSubscribe: !sending, rtcConfig: { iceServers: [] } })
   const { registered, timestamps, presentation, ended } = await (sending
-    ? send(media, room, connect, offset, connections)
-    : receive(media, room, connect, offset, minLatencyMs, connections))
+    ? send(room, connect, offset, connections)
+    : receive(room, connect, offset, min_latency_ms, connections))
 
   if (connections.length !== 1) throw Error('expected one peer connection, got ' + connections.length)
+  const [connection] = connections
   // Chromium names codec implementations only during active device capture.
-  // Open an unpublished fake microphone after playout to read them.
+  // Hold an unpublished fake microphone after playout, until the report has been read.
   const device = await navigator.mediaDevices.getUserMedia({ audio: true })
-  const budget = minLatencyMs !== null || maxLatencyMs !== null ? { minLatencyMs, maxLatencyMs } : null
-  const observed = observe(mode, sending, connections[0], await connections[0].getStats(), ended, budget)
+  const stats = await connection.getStats()
+  const camera = connection.getTransceivers().find(({ sender }) => sender.track?.kind === 'video')
+  const { manifest, streams, raw } = media({
+    stats, sending, ended, encodings: sending ? camera.sender.getParameters().encodings : undefined,
+    local: connection.currentLocalDescription.sdp, remote: connection.currentRemoteDescription.sdp
+  })
   device.getTracks().forEach(track => track.stop())
-  if (registered) observed.simulcast = { ...observed.simulcast, ...registered }
-  if (presentation) observed.receiver = { presentation }
-  if (sending) await announce('observed', {})
-  else await wait('observed')
+  // Stats name the codec inside RED, so report what the SFU answered, preferred first.
+  const microphone = streams.find(({ kind }) => kind === 'audio')
+  const audio = {
+    sdp_codecs: codecNames(connection.currentRemoteDescription.sdp, microphone.mid),
+    opus_fmtp: raw.formats.audio.sdpFmtpLine
+  }
+  if (sending) {
+    manifest.audio = { sent: audio }
+    manifest.audio_energy = { sent: [...stats.values()].find(s => s.type === 'media-source' && s.kind === 'audio')?.totalAudioEnergy }
+    if (mode === 'sender') manifest.encoded_bytes = { up: encodedBytes(streams) }
+  } else {
+    // Chromium discards each redundant copy it did not need.
+    const { packetsReceived: packets_received, packetsDiscarded: packets_discarded, totalAudioEnergy } = microphone
+    manifest.audio = { received: { ...audio, packets_received, packets_discarded } }
+    manifest.audio_energy = { received: totalAudioEnergy }
+    if (mode === 'receiver') manifest.encoded_bytes = { down: reportedBytes(stats, streams) }
+    Object.assign(manifest, latencyBudget(connection.getReceivers(), min_latency_ms, max_latency_ms))
+  }
+  manifest[sending ? 'sender' : 'receiver'] = { ...raw, presentation }
+  if (registered) manifest.simulcast = { ...manifest.simulcast, ...registered }
+  // The peer hosts the SFU, so it must outlive the other client.
+  if (sending) await signal('observed')
+  else await signaled('observed')
   closing = true
   await room.disconnect()
-  return { manifest: observed, timestamps }
+  return { manifest, timestamps }
 }
 
-async function send({ source }, room, connect, offset, connections) {
+async function send(room, connect, offset, connections) {
   const { VideoPresets, Track } = LivekitClient
   const input = await source()
   await connect()
@@ -66,34 +92,34 @@ async function send({ source }, room, connect, offset, connections) {
   ])
   // LiveKit announces video to subscribers only after receiving publisher RTP,
   // so wait for the receiver to join but not for its subscriptions.
-  await wait('joined')
+  await signaled('joined')
   const { origin, finished } = await input.play()
-  await announce('origin', { origin_ms: origin + offset })
+  await signal('origin.json', { origin_ms: origin + offset })
   await finished
   const ended = await connections[0].getStats()
-  await announce('ended', {})
-  await wait('drained')
+  await signal('ended')
+  await signaled('drained')
   return { registered: await askServer(), ended }
 }
 
-async function receive({ capture }, room, connect, offset, minLatencyMs, connections) {
+async function receive(room, connect, offset, min_latency_ms, connections) {
   const output = await capture()
   room.on(LivekitClient.RoomEvent.TrackSubscribed, track => {
-    if (minLatencyMs !== null) {
+    if (min_latency_ms !== null) {
       for (const pc of connections) {
-        for (const receiver of pc.getReceivers()) receiver.jitterBufferTarget = minLatencyMs
+        for (const receiver of pc.getReceivers()) receiver.jitterBufferTarget = min_latency_ms
       }
     }
     output.attach(track.mediaStreamTrack)
   })
   await connect()
-  await announce('joined', {})
-  const { origin_ms } = await wait('origin')
-  await wait('ended')
-  await new Promise(resolve => setTimeout(resolve, TAIL_MS + (minLatencyMs ?? 0)))
+  await signal('joined')
+  const { origin_ms } = await signaled('origin.json')
+  await signaled('ended')
+  await new Promise(resolve => setTimeout(resolve, TAIL_MS + (min_latency_ms ?? 0)))
   const captured = await output.stop(origin_ms, offset)
   const registered = await askServer()
-  await announce('drained', {})
+  await signal('drained')
   return { registered, ...captured }
 }
 

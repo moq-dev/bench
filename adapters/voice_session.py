@@ -5,26 +5,9 @@ import json
 import tomllib
 from pathlib import Path
 
-import numpy as np
-
+from adapters.chromium.room import echo_gain, impulse
 from grader.audio import read_wav
-from grader.stamp import pilot
-from grader.voice.rir import convolve_rir, synthesize_echo
 from runner.voice.matrix import AEC_KEYS, scenario_policy
-
-
-def impulse(uplink, downlink, rir, delay_ms, enr_db):
-    """Scale the delayed room response so the live echo meets the profile's ENR.
-
-    The grader calibrates its reference echo from the unstamped speech, so the
-    pinned clips give the same gain before the session starts.
-    """
-    near, render = (clip.astype(np.int32) - pilot(len(clip)) for clip in (uplink, downlink))
-    near = np.pad(near, (0, max(0, len(render) - len(near))))
-    raw = convolve_rir(render, rir, delay_ms)[:len(render)]
-    peak = np.argmax(np.abs(raw))
-    gain = synthesize_echo(render, rir, delay_ms, near, enr_db)[peak] / raw[peak]
-    return np.pad(rir / 32768 * gain, (round(delay_ms * 48), 0)).astype("<f4")
 
 
 def configure():
@@ -53,10 +36,12 @@ def configure():
         if kind == "aec":
             aec = {key: profile[key] for key in AEC_KEYS}
             config["metadata"].update(aec)
-            clips = (read_wav(args.input_dir / assets[key]["path"])
-                     for key in (args.uplink_asset, args.downlink_asset, aec["rir_asset_id"]))
+            near, reply, rir = (read_wav(args.input_dir / assets[key]["path"])
+                                for key in (args.uplink_asset, args.downlink_asset, aec["rir_asset_id"]))
+            delay_ms = aec["acoustic_delay_ms"]
+            config["gain"] = echo_gain(near, reply, rir, delay_ms, aec["enr_db"])
             config["impulse"] = str(args.control_dir / "impulse.f32")
-            impulse(*clips, aec["acoustic_delay_ms"], aec["enr_db"]).tofile(config["impulse"])
+            impulse(rir, delay_ms, config["gain"]).tofile(config["impulse"])
     path = args.control_dir / f"{args.role}.config.json"
     path.write_text(json.dumps(config))
     return path
