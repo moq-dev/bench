@@ -928,17 +928,10 @@ class VoiceCalibration(CorpusFixture):
 
     def setUp(self):
         super().setUp()
-        by_digest = {digest: self.files[name] for name, _, digest in VOICE_ASSETS}
         for asset in self.manifest["assets"]:
             if asset["role"] in ("caller_prompt", "downlink_reply"):
                 asset.update(transcript=self.SECRET, entities=self.SECRET.split())
                 write_wav(self.files[asset["id"]], np.random.default_rng(5).normal(0, 2500, 160 * 48))
-        self.enter(patch.object(calibrate, "fetch", lambda _, asset: by_digest[asset[1]]))
-        self.enter(patch.object(calibrate, "stamp_voice_from_cache", lambda _, output: stamp_voice(self.manifest, self.files, output)))
-
-    def enter(self, patcher):
-        self.addCleanup(patcher.stop)
-        return patcher.start()
 
     def test_neutral_codec_commands(self):
         encode, decode = calibrate.opus_commands("in.wav", "x.opus", "out.wav", 48)
