@@ -28,6 +28,13 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   [moq-dev/moq#13628](https://github.com/moq-dev/moq/issues/13628), or for every
   MoQ issue this benchmark filed).
 
+Decided 2026-12-25 (maintainer, `/quest-plan`):
+
+- ✅ Hold the first A/V publication until the three `m0` epoch-1 hardening
+  quests (`p99`/recovery/link series, WebRTC CPU-limitation gate & drain tail,
+  and per-role CPU/RSS) land so epoch 1 locks with those metrics and gates in
+  place (rejected: launch on schema 9 and defer to epoch 2; keep non-blocking).
+
 Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
@@ -66,7 +73,7 @@ Steps:
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks `p99`, post-step recovery, and 100 ms link series into epoch 1 before first publication
 - [Enforce WebRTC CPU-limitation gates and widen browser drain tail](/quest/m0/cpu-limitation-and-drain-hardening.md) - proves zero software-encode CPU throttling and full deep-queue tail capture before epoch 1 locks
-- [Surface per-role CPU, RSS, and wire overhead from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes server/client CPU, peak RSS, and wire overhead in epoch 1
+- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes server/client CPU and peak RSS in epoch 1
 
 ## Related
 

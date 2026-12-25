@@ -32,8 +32,13 @@ Implementation steps:
        - A/V per scenario/mode: `Video p95 latency vs Picture frozen %` and
          `Kernel link bitrate vs VMAF` (medians, min–max seed whiskers, and
          paired `frames_received_pct` annotations).
-       - Voice: `WER vs End-of-Turn Latency` Pareto sweeps (`pareto-*`) and
-         `tts-blackout-2000` reply speech coverage vs TTFA.
+       - Voice: `WER vs End-of-Turn Latency` Pareto sweeps driven from
+         `run.json`'s `groups["budget"].scenarios` (mirroring
+         `site/src/components/voice/Pareto.astro` and `publish/voice.py:groups()`,
+         never filtering by `pareto-*` scenario names, so all 10 contenders—the
+         6 `UNBUDGETED` WebRTC/WebSocket rows on the matching `blackout-*`
+         scenarios plus MoQ's default 750 ms point and swept budgets—plot
+         together), and `tts-blackout-2000` reply speech coverage vs TTFA.
      - **Multi-stack overlaid dynamic timeline SVGs**: for dynamic A/V profiles
        (`cellular-step`, `cellular-deep`, `av-bloat`, `bw-drop`, `game-stream`,
        `screen-share`), read each stack's median-seed `timeline.jsonl` (when

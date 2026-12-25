@@ -52,9 +52,11 @@ Implementation steps:
      the observed step-down and step-up `applied_ms - origin_ms` in
      `impairment.report.json`; omitted on stationary profiles).
    - Compute `video.recovery` (`{"time_to_720p_ms": ..., "time_to_latency_ms": ...}`)
-     in `grader/video.py` using the 1 s sustained rule above (`null` values on
-     stationary scenarios or when never recovered before scored end), and
-     validate it in `grader/report.py:serialize`.
+     in `grader/video.py` using the 1 s sustained rule above when `--drop-ms` and
+     `--recovery-ms` are supplied (omitting `video.recovery` or marking recovery
+     metrics dynamic-only on stationary scenarios so `null` strictly means
+     "never recovered" rather than "not applicable"), and validate it in
+     `grader/report.py:serialize`.
 
 3. **Sample 100 ms A/V link-layer series (`wire_series.jsonl`)**:
    - In `runner/transport.py:supervise()`, reuse the already-open `tc -j -s -batch -`
@@ -72,11 +74,18 @@ Implementation steps:
      parity (contrast with `bufferbloat/cellular-step` and `av-bloat`).
    - Remove the stale `moq#13385` note from `publish/voice.json` (issue closed).
    - Update `publish/synthetic.py`, `publish/synthetic_voice.py`,
-     `site/src/lib/data.ts` (`KNOWN: { av: { 1: [10] }, voice: { 1: [15] } }`),
+     `publish/run.py`, `site/src/lib/data.ts` (`KNOWN: { av: { 1: [10] }, voice: { 1: [15] } }`),
      `site/src/lib/readout.ts` (`NEVER` regex for recovery fields),
      `site/src/lib/views.ts` (`TABLES`), `site/src/lib/voice/run.ts` (`TABLES`),
      and `site/src/scripts/timeline.ts` (plot actual link throughput and drop
      ticks from `wire_series.jsonl` alongside the configured capacity step).
+     Mirror Voice's per-scenario metric gating (`publish/voice.py` `keys()` +
+     `site/src/lib/data.ts` `scored()`): mark `video.recovery.*` in
+     `publish/catalog.json` as dynamic-only (scenarios whose media link has a
+     step-up), include them only on dynamic scenarios in `run.json` and
+     scenario/cell `TABLES`, and omit those columns on stationary scenarios
+     (`clean`, `3g`, `lossy-wifi`, `low-bw`) so `"never"` only ever denotes a
+     real failure to recover after a step-up.
 
 5. **Verify**:
    - Add unit tests in `grader/test_golden.py` (verifying `p99` and unbroken,
@@ -94,4 +103,5 @@ Implementation steps:
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on this schema and metric update
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on Voice `p99` and stale-note cleanup
 - [Enforce WebRTC CPU-limitation gates and widen browser drain tail](/quest/m0/cpu-limitation-and-drain-hardening.md) - parallel pre-launch epoch-1 hardening
-- [Surface per-role CPU, RSS, and wire overhead from host.jsonl](/quest/m0/per-role-resource-metrics.md) - parallel pre-launch epoch-1 hardening
+- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - parallel pre-launch epoch-1 hardening
+- [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - exercises Voice schema 15 and `p99` before Voice launch

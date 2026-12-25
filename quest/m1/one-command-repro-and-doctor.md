@@ -13,10 +13,11 @@ failing fast with clear prerequisites on macOS and Linux kernels older than
 Decided 2026-12-25 (maintainer, `/quest-plan`):
 
 - ✅ Provide native-Linux-only preflight `doctor`, corpus `prefetch`, selective
-  diagnostic flags, user-scoped lock path, `quest`-free `just` recipes, and
-  explicit Darwin/old-kernel fail-fast guidance (rejected: bundle a NixOS/QEMU
-  VM image in `flake.nix`, to avoid maintaining a heavy VM + scratch-disk
-  recipe).
+  diagnostic flags, permission-safe host-wide lock handling, `quest`-free `just`
+  recipes, and explicit Darwin/old-kernel fail-fast guidance (rejected: bundle
+  a NixOS/QEMU VM image in `flake.nix`, to avoid maintaining a heavy VM +
+  scratch-disk recipe; split the lock per user or environment, which would
+  break host-wide mutual exclusion under `AGENTS.md` Rule 5).
 - ✅ Keep full published runs strictly all-or-nothing and no-retry (`AGENTS.md`
   Rule 5); any selective flag (`--suite`, `--mode`, `--seed`, `--keep-failed`)
   remains diagnostic-only and omits `index.json`.
@@ -38,7 +39,7 @@ Implementation steps:
      Voice assets, and the pinned Parakeet ONNX model (`grader/voice/model.py`)
      so subsequent captures run fully offline.
 
-2. **Add cache passthrough, selective diagnostic flags, and user-scoped lock**:
+2. **Add cache passthrough, selective diagnostic flags, and permission-safe host lock**:
    - Support `--cache <DIR>` and `BENCH_CACHE_DIR` across `runner/__main__.py`,
      `runner/voice/run.py`, `grader/stamp.py`, and `grader/voice/model.py`
      (defaulting to `$XDG_CACHE_HOME/moq-bench` or `~/.cache/moq-bench`).
@@ -48,10 +49,15 @@ Implementation steps:
      directory beside `output` with a `.failed` suffix instead of deleting it)
      to `runner/__main__.py` and `runner/voice/run.py`. Ensure any selective
      flag treats the run as diagnostic and never writes `index.json`.
-   - Replace hardcoded `LOCK = Path("/tmp/moq-bench.lock")` in `runner/host.py`
-     with `BENCH_LOCK` -> `$XDG_RUNTIME_DIR/moq-bench.lock` ->
-     `/tmp/moq-bench-<uid>.lock` so multi-user Linux hosts with
-     `fs.protected_regular=2` never hit `EACCES`.
+   - Keep the single fixed host-wide lock path `LOCK = Path("/tmp/moq-bench.lock")`
+     in `runner/host.py` so every user and service on the host shares one
+     mutual-exclusion lock (`AGENTS.md` Rule 5), and fix multi-user
+     `fs.protected_regular=2` `EACCES` directly: first open an existing lock
+     read-only without `O_CREAT` (`os.O_RDONLY | os.O_NOFOLLOW`), and only on
+     `FileNotFoundError` create it with
+     `os.O_RDONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW` followed by
+     `os.fchmod(fd, 0o644)` (so a restrictive umask never locks out other
+     users), retrying plain `os.O_RDONLY | os.O_NOFOLLOW` on `FileExistsError`.
 
 3. **Add `quest`-free external recipes and Darwin fail-fast messaging**:
    - Add `just doctor`, `just prefetch`, `just smoke`, `just av`, `just voice`,
@@ -70,7 +76,9 @@ Implementation steps:
    - Add unit tests in `runner/test_runner.py`, `runner/test_batch.py`, and
      `runner/test_voice.py` covering `doctor`, `--cache`/`BENCH_CACHE_DIR`,
      `--suite`/`--mode`/`--seed`/`--keep-failed` (verifying `index.json` is
-     omitted), and user-scoped lock path resolution.
+     omitted), and permission-safe host-wide `exclusive()` lock opening
+     (existing file opened without `O_CREAT`, creation race retry, and `0o644`
+     mode under a `0o077` umask).
    - Run `just check` and `just ci`.
 
 ## Hosts
