@@ -163,6 +163,9 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
   correlation of at least 0.5. When a jitter buffer removes a pitch period, the steps
   inside the crossfade count only if the unstamped speech repeats at exactly that lag with
   a correlation above 0.9, the rule NetEq itself uses.
+- **Late packets** cost no coverage if the capture clock waits less than 2 ms in total inside a step
+  whose sound was all recorded. Later steps still carry that wait in their latency. A longer wait is a
+  stall and loses the step. The A/V rule above allows no wait.
 - **Silence** counts only where the unstamped reference speaks, so discontinuous
   transmission in a pause is free. A stall counts against the speech it interrupts.
   `audio_coverage_pct` still covers every step, pauses included, but is not a Clean gate.
@@ -179,7 +182,10 @@ The Voice graders differ from the A/V rules above since `schema_version = 6`:
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`. Since
 version 7, `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects
 a fixture stamped from another manifest.
-Version 11 changed no score either. The matrix dropped cells that repeat another one, so its
+Version 12 stopped counting a step as lost for a wait under 2 ms inside it, which raises
+`speech_coverage_pct` and `audio_coverage_pct` on rows that log when each packet arrived. The browser WebRTC
+rows log a device clock, whose recorder already [rounds away](../adapters/chromium/audio.mjs) up to 5 ms.
+Version 11 changed no score. The matrix dropped cells that repeat another one, so its
 `pareto-*` scenarios no longer include the default budget, `pareto-1500-1500-end` replaces
 `blackout-1500-end-tuned`, and the other `-tuned` scenarios are gone.
 Version 10 changed no score. `conversation.wav` and `comparison.mp4` place what the agent received on the
