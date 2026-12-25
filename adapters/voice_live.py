@@ -45,7 +45,8 @@ def synthetic_corpus(cache, source, reply_s):
         path = VOICE_ROLES[asset_id][1]
         write_wav(source / path, np.clip(speech + pilot(count), -32768, 32767))
         assets.append({"id": asset_id, "path": path})
-    rir = np.zeros(4800)
+    # It ends on its last reflection, like the pinned rooms. A voice codec would not send silence after it.
+    rir = np.zeros(2401)
     rir[[24, 900, 2400]] = 16000, 5000, 2000
     write_wav(source / ROOM, rir)
     assets.append({"id": AEC["rir_asset_id"], "path": ROOM})

@@ -144,7 +144,8 @@ class Chrome(Live):
         for capture in ("uplink", "downlink"):
             # Nothing can arrive before its 40 ms propagation delay.
             self.assertGreater(min(value for value in self.track(folder, capture) if value is not None), 40)
-        self.assert_cold(folder, 80)
+        # The caller talks while dialing, and ICE alone costs it a round trip of speech.
+        self.assertEqual(self.track(folder, "uplink")[:8], [None] * 8)
 
     @judged
     def test_tuned_row_restarts_ice_after_a_rebind(self):
