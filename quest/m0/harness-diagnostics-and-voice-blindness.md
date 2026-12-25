@@ -21,6 +21,13 @@ Settled 2026-12-25 (maintainer, `/quest-plan`):
 - ✅ Add diagnostic-only `--resume` (strictly omitting `index.json`) alongside
   `--seed`/`--mode`/`--keep-failed`, and drop `--shard` (rejected: add
   `--shard k/N`; drop `--resume` too).
+- ✅ Remove `voice-webrtc-chrome`'s `rebind` scenario-kind gate by keeping
+  Chromium's own `pc.connectionState` (`disconnected`/`failed`) trigger for
+  background ICE restart across all scenarios (delegated maintainer decision
+  during `/quest-plan` review), preserving today's `nat-rebind` timing and
+  keeping the adapter thin on browser-native signals (rejected: wait for
+  `failed` only, which delays recovery past the call window; add an external
+  netlink address watcher in `session.mjs`).
 
 Implementation steps:
 
@@ -64,11 +71,12 @@ Implementation steps:
      gate so Chrome handles NAT rebinds blindly without scenario knowledge
      (matching the other Voice rows): always arm the agent's `follow()`
      listener for `restart-offer` (stopping cleanly on `finish`), remove the
-     `pc.connectionState === 'failed' && !rebind` fatal error gate, and trigger
-     the caller's ICE-restart `recover()` reactively (on
-     `connectionState === 'failed'` or observed interface-address change)
-     without blocking clean calls or spuriously restarting ICE on transient
-     blackout `disconnected` states.
+     `pc.connectionState === 'failed' && !rebind` fatal error gate, and run the
+     caller's ICE-restart `recover()` reactively in the background whenever
+     Chromium reports `disconnected` or `failed` (preserving today's
+     `nat-rebind` trigger and recovery timing without blocking normal calls
+     when no disconnect occurs). Update `adapters/voice-webrtc-chrome/README.md`
+     to match.
    - Move Voice `work/profile.toml` into a runner-private `work/evidence/profile.toml`
      (matching A/V) and replace `--scenario <name>` in `runner/voice/network.py`
      with `--call-mode normal|cold-connect|aec` plus `--aec-params <json>` only

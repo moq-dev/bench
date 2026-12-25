@@ -4,11 +4,12 @@
 
 Deduplicate the A/V and Voice netns phase supervisors into one shared
 `PhaseSupervisor`, consolidate `moq-relay` startup/ready/metrics handling into
-one shared helper, and fold A/V scenario definitions into a dedicated
-`profiles/epoch-1/scenarios.toml` (deriving `GROUPS` dynamically without
-altering `profiles/epoch-1/policy.toml`) so adding a new scenario takes one
-declarative table entry without changing emitted `profile.toml` bytes,
-`runner/fixtures/tc.json`, or published epoch-1 `index.json` schemas.
+one shared helper, and fold the 10 per-scenario A/V TOML files into a single
+`profiles/epoch-1/scenarios.toml` table (deriving `GROUPS` dynamically without
+altering `profiles/epoch-1/policy.toml`) so adding a new scenario only needs a
+`scenarios.toml` entry plus its `policy.toml` duration/preset entry — without
+changing emitted `profile.toml` bytes, `runner/fixtures/tc.json`, or published
+epoch-1 `index.json` schemas.
 
 ## Plan
 
