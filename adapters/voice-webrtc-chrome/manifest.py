@@ -20,7 +20,8 @@ def build(adapter, role, endpoint, interface, version, result):
         "useinbandfec=1" in (live["codec"][way].get("sdpFmtpLine") or "").split(";") for way in ("send", "receive"))
     # Chromium reports the codec inside RED, never RED itself. Its receiver
     # discards every redundant copy it does not need, which stock Opus has none of.
-    if features["red"] and 2 * received["packetsDiscarded"] < received["packetsReceived"]:
+    counted = before_move(result)
+    if not counted["packetsReceived"] or 2 * counted["packetsDiscarded"] < counted["packetsReceived"]:
         features["red"] = False
     if adapter == "webrtc-chrome-tuned" and not (features["red"] and features["inband_fec"]):
         raise ValueError("Chromium did not send RED with in-band FEC")
@@ -75,6 +76,24 @@ def build(adapter, role, endpoint, interface, version, result):
         peers = [pair["remote"] for pair in pairs]
         data["peer_history"] = [peer for i, peer in enumerate(peers) if peer != (peers[i - 1] if i else None)]
     return data
+
+
+def before_move(result):
+    """Return the receive counters from before the address change, or the whole call's without one.
+
+    Chromium probes a new path with padding, which counts as received and never as discarded.
+    """
+    first = result["pairs"][0]["pair"]
+    remote = first["remote"]
+    for item in result["pairs"]:
+        pair = item["pair"]
+        # A withheld remote is unknown, not a different address.
+        remote = remote or pair["remote"]
+        if pair["local"] != first["local"] or pair["remote"] not in (None, remote):
+            seen = [point["received"] for point in result["trace"]
+                    if point["monotonic_ms"] < item["monotonic_ms"] and "received" in point]
+            return seen[-1] if seen else {"packetsReceived": 0, "packetsDiscarded": 0}
+    return result["live"]["received"]
 
 
 def aec_mode(settings):
