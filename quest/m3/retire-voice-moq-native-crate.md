@@ -36,9 +36,8 @@ Implementation steps:
   migrate its live test onto `adapters/voice_live.py`, and remove its `cargo
   build` / `cargo test` entries from `.github/workflows/bench.yml` and
   `quest.toml`.
-- Since [Drop the 4 DIY native WebRTC A/V rows](/quest/m0/drop-diy-webrtc-av.md)
-  also removed `webrtc-str0m-p2p`, verify zero Cargo crates remain in the repo
-  and remove `cargo`, `rustc`, `rustfmt`, and the `mbx` Cargo shim from
+- `voice-moq-native` is the last Cargo crate. Verify zero remain in the repo and
+  remove `cargo`, `rustc`, `rustfmt`, and the `mbx` Cargo shim from
   `flake.nix` (plus the Cargo/Rust dev-shell note in `AGENTS.md`).
 - Run `just check` and `just ci`.
 
@@ -49,10 +48,6 @@ Implementation steps:
 ## Hosts
 
 - linux - two-netns netem Voice tests run on Linux
-
-## Required
-
-- [Drop the 4 DIY native WebRTC A/V rows (Pion and str0m)](/quest/m0/drop-diy-webrtc-av.md) - removes `webrtc-str0m-p2p` so retiring `voice-moq-native` drops the final Rust crate and Cargo toolchain from `flake.nix`
 
 ## Related
 

@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-set -eu
-exec "$(dirname "$0")/../webrtc-pion-p2p/run" --adapter webrtc-pion-mediasdk-p2p "$@"
