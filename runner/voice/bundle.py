@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
+from functools import partial
 from pathlib import Path
 
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, validate
-from .matrix import VOICE_SEEDS, VoiceCell, voice_matrix
-from .matrix import POLICY
-from runner.bundle import summarize
+from .. import bundle as evidence
+from .matrix import POLICY, VOICE_SEEDS, VoiceCell, voice_matrix
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
             *EVIDENCE)
@@ -41,48 +39,30 @@ def clean(report: dict) -> None:
         raise ValueError("Voice Clean AEC entity accuracy floor failed")
 
 
-def fingerprint(path: Path) -> dict[str, str]:
-    """Hash every evidence artifact that is published for a cell."""
-    result = {}
-    for name in REQUIRED:
-        item = path / name
-        if item.is_symlink() or not item.is_file() or (not item.stat().st_size and name != "voice-timeline.jsonl"):
-            raise ValueError(f"missing Voice evidence: {item}")
-        with item.open("rb") as stream:
-            result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
-    return result
+fingerprint = partial(evidence.fingerprint, required=REQUIRED)
 
 
 def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) -> dict:
     """Publish only an exact, complete epoch matrix with unchanged evidence."""
     if POLICY["epoch"] != EPOCH or POLICY["schema_version"] != SCHEMA_VERSION:
         raise ValueError("Voice profile policy and grader schema are from different epochs")
-    expected = {(cell, seed) for cell in voice_matrix() for seed in VOICE_SEEDS}
-    if completed.keys() != expected:
-        raise ValueError("incomplete or unexpected Voice matrix")
     cells = {}
-    for cell in voice_matrix():
-        reports = []
-        for seed in VOICE_SEEDS:
-            path = root / cell.path / str(seed)
-            if fingerprint(path) != completed[cell, seed]:
-                raise ValueError(f"changed Voice evidence: {path}")
-            report = json.loads((path / "report.json").read_text())
+    for cell, reports in evidence.reports(root, completed, voice_matrix(), VOICE_SEEDS, fingerprint):
+        for report in reports:
             validate(report)
             if report["schema_version"] != SCHEMA_VERSION or report.get("scenario") != cell.profile:
                 raise ValueError("mismatched Voice schema or scenario")
             if cell.profile == "clean":
                 clean(report)
-            reports.append(report)
         metrics = {}
         for section in ("uplink", "downlink", "aec"):
             values = [report.get(section, {}) for report in reports]
             keys = set().union(*(value.keys() for value in values))
-            for key in keys:
+            for key in sorted(keys):
                 numbers = [value.get(key) for value in values]
                 present = [number for number in numbers if number is not None]
                 if present and all(type(number) in (int, float) and math.isfinite(number) for number in present):
-                    metrics[f"{section}.{key}"] = summarize(numbers)
+                    metrics[f"{section}.{key}"] = evidence.summarize(numbers)
         cells[str(cell.path)] = metrics
     return {"suite": "voice", "epoch": EPOCH, "schema_version": SCHEMA_VERSION,
             "seeds": list(VOICE_SEEDS), "cells": cells}
