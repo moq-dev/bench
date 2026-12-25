@@ -3,6 +3,9 @@
 # so the other tests exclude them and an edit there keeps their passes.
 
 [repo]
+# Hosts read each other's test passes, and those with a write token upload theirs. Keys cover OS and arch but not the
+# kernel, so a netem pass can come from another kernel. Published measurements never run through `quest test`.
+task_cache = "public"
 shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package-lock.json", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js"]
 
 [tests.quest-check]
