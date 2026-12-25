@@ -13,7 +13,7 @@ from chromium.browser import leave, parse, webrtc  # noqa: E402
 def main():
     args = parse(__doc__)
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as work:
-        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "p2p", args.peer_ip)
+        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "p2p", [args.peer_ip])
     leave(args, {"adapter": "webrtc-chrome-p2p", **manifest})
 
 

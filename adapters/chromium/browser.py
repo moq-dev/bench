@@ -104,13 +104,13 @@ def leave(args, manifest):
         time.sleep(0.01)
 
 
-def webrtc(args, script, work, topology, remote, **options):
-    """Run one Chromium WebRTC peer. Return its manifest, once its ICE pair joins this role's own two addresses."""
+def webrtc(args, script, work, topology, remotes, **options):
+    """Run one Chromium WebRTC peer. Return its manifest, once its ICE pair joins this role's address to one of the remotes."""
     observed, decoded = browse(args, script, work, **options)
     manifest = observed["manifest"] | {"mode": args.mode, "topology": topology}
     manifest["versions"] = {"chromium": observed["chromium"], **manifest.get("versions", {})}
-    for end, ip in (("local", args.local_ip), ("remote", remote)):
-        if manifest["ice_pair"][end].rpartition(":")[0] != ip:
+    for end, allowed in (("local", [args.local_ip]), ("remote", remotes)):
+        if manifest["ice_pair"][end].rpartition(":")[0] not in allowed:
             raise ValueError(f"unexpected ICE route {manifest['ice_pair']}")
     if not args.sending:
         save(args, work, observed["timestamps"])

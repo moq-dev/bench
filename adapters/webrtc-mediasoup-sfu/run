@@ -21,7 +21,7 @@ def main():
     # Stock ICE gathers only the veth address, which reaches the SFU's 127.0.0.1 over loopback.
     sfu = args.peer_ip if args.role == "impaired" else "127.0.0.1"
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as work:
-        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "sfu", sfu, bundle=str(BUNDLE))
+        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "sfu", [sfu], bundle=str(BUNDLE))
     leave(args, {"adapter": "webrtc-mediasoup-sfu", **manifest})
 
 
