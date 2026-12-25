@@ -49,7 +49,3 @@ Steps:
 ## Required
 
 - [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
-
-## Closes
-
-- [moq-dev/bench#10](https://github.com/moq-dev/bench/issues/10)

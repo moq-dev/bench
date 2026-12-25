@@ -1,23 +1,23 @@
 // The questions a reader can ask of the matrix, and how a run's rows are named and ordered.
 
-import type { Adapter, AnyRun, Cell, Link, Mode, Scenario } from "./data";
+import type { Adapter, AnyRun, Cell, Link, Mode, Note, Run, Scenario } from "./data";
 
 export interface View {
 	id: string;
 	label: string;
-	/** The metric that sets the color. */
+	/** The metric that leads each cell. Objective completeness views are shaded; trade-offs are neutral. */
 	key: string;
 	/** Context printed under it, besides whatever the metric itself requires. */
 	also: string[];
 }
 
-/** Freezes come first because every cell has them, even one where nothing arrived. */
+/** Objective completeness views come first; subjective trade-offs follow as neutral stats with paired context. */
 export const VIEWS: View[] = [
-	{ id: "freeze", label: "Frozen picture", key: "video.freeze_pct", also: ["video.max_freeze_ms"] },
 	{ id: "frames", label: "Frames received", key: "video.frames_received_pct", also: ["video.effective_fps"] },
-	{ id: "picture", label: "Picture quality", key: "video.vmaf.mean", also: [] },
-	{ id: "video-delay", label: "Video delay", key: "video.latency_ms.p95", also: ["video.latency_ms.p50"] },
 	{ id: "sound", label: "Sound received", key: "audio.audio_coverage_pct", also: ["audio.silence_pct"] },
+	{ id: "freeze", label: "Frozen picture", key: "video.freeze_pct", also: ["video.max_freeze_ms"] },
+	{ id: "video-delay", label: "Video delay", key: "video.latency_ms.p95", also: ["video.latency_ms.p50"] },
+	{ id: "picture", label: "Picture quality", key: "video.vmaf.mean", also: [] },
 	{ id: "voice", label: "Voice quality", key: "audio.visqol_mos", also: [] },
 	{ id: "audio-delay", label: "Audio delay", key: "audio.latency_ms.p95", also: ["audio.latency_ms.p50"] },
 	{ id: "sync", label: "Lip sync", key: "av_sync.lip_sync_ms.p50", also: ["av_sync.within_45ms_pct"] },
@@ -140,6 +140,28 @@ export function facts(link: Omit<Link, "steps"> & { steps: { bits_per_second: nu
 	if (link.loss_pct) found.push(`${link.loss_pct}% loss`);
 	if (link.batch) found.push(`${link.batch.count}-packet grants`);
 	return found.length ? found : ["No limit, delay or loss"];
+}
+
+/** Format a latency budget as short facts, when a scenario sets min or max bounds. */
+export function budgetFacts(scenario: Pick<Scenario, "min_latency_ms" | "max_latency_ms">): string[] {
+	const ms = (value: number) => (value >= 1000 ? `${value / 1000} s` : `${value} ms`);
+	const { min_latency_ms: floor, max_latency_ms: cap } = scenario;
+	if (floor != null && cap != null) {
+		return floor === cap ? [`${ms(floor)} playout budget`] : [`${ms(floor)} floor, ${ms(cap)} ceiling`];
+	}
+	if (floor != null) return [`${ms(floor)} floor`];
+	if (cap != null) return [`${ms(cap)} ceiling`];
+	return [];
+}
+
+/** Return the A/V disclosure notes relevant to a suite, metric set, or adapter. */
+export function avNotes(run: Run, suite?: string, metrics?: string[], adapter?: string): Note[] {
+	return (run.notes ?? []).filter(
+		(note) =>
+			(!suite || !note.suites || note.suites.includes(suite)) &&
+			(!metrics || !note.metrics || note.metrics.some((key) => metrics.includes(key))) &&
+			(!adapter || !note.adapters || note.adapters.includes(adapter)),
+	);
 }
 
 /** Format a run's start as a date. */

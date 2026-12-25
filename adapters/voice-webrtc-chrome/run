@@ -38,6 +38,7 @@ def arguments():
     parser.add_argument("--adapter", choices=ROWS, required=True)
     parser.add_argument("--role", choices=("caller", "agent"), required=True)
     parser.add_argument("--scenario", choices=tuple(POLICY["scenarios"]), required=True)
+    parser.add_argument("--min-latency-ms", type=int, default=0)
     parser.add_argument("--max-latency-ms", type=int, required=True)
     # A live track takes the reply only as fast as it plays, whatever the synthesizer's speed.
     parser.add_argument("--tts-speed", type=float, required=True)
@@ -168,7 +169,7 @@ def browse(call, folder):
     profile = tempfile.mkdtemp(prefix="chromium-", dir=call.args.manifest_out.parent)
     command = [
         chromium, *SWITCHES,
-        "--disable-component-update", "--no-first-run", "--disable-gpu",
+        "--disable-component-update", "--no-first-run",
         "--log-level=3",
         "--disable-features=WebRtcHideLocalIpsWithMdns",
         f"--user-data-dir={profile}", f"http://127.0.0.1:{server.server_port}{prefix}",
@@ -203,7 +204,8 @@ def main():
     clip = {role: read_wav(path) for role, path in clips.items()}
     other = "agent" if caller else "caller"
     config = {
-        "role": args.role, "tuned": args.adapter == "webrtc-chrome-tuned", "budget_ms": args.max_latency_ms,
+        "role": args.role, "tuned": args.adapter == "webrtc-chrome-tuned",
+        "min_latency_ms": args.min_latency_ms, "budget_ms": args.max_latency_ms,
         "endpoint": args.impairment_endpoint,
         "rebind": policy["kind"] == "nat-rebind", "cold": policy["kind"] == "cold-connect", "aec": aec and caller,
         "clip_ms": len(clip[args.role]) * 1000 / RATE, "peer_clip_ms": len(clip[other]) * 1000 / RATE,

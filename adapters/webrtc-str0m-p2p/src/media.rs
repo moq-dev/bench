@@ -317,7 +317,13 @@ pub struct Sink {
     pub codecs: [Option<String>; 2],
 }
 impl Sink {
-    pub fn create(video: &Path, audio: &Path, neteq: bool) -> Result<Self> {
+    pub fn create(
+        video: &Path,
+        audio: &Path,
+        neteq: bool,
+        min_latency_ms: Option<u32>,
+        max_latency_ms: Option<u32>,
+    ) -> Result<Self> {
         let recorder = Recorder::create(video)?;
         let name = unsafe { start_decoders() };
         ensure!(!name.is_null(), "decoder setup failed");
@@ -325,7 +331,7 @@ impl Sink {
         let clock = Clock::now()?;
         let speaker = Speaker::create(audio, clock)?;
         let audio = if neteq {
-            Audio::NetEq(Player::new(speaker))
+            Audio::NetEq(Player::new(speaker, min_latency_ms, max_latency_ms))
         } else {
             Audio::Direct(speaker)
         };
@@ -399,19 +405,26 @@ impl Sink {
         };
         Ok(())
     }
+    pub fn applied_bounds(&self) -> (Option<u32>, Option<u32>) {
+        match &self.audio {
+            Audio::NetEq(player) => player.applied_bounds(),
+            Audio::Direct(_) => (None, None),
+        }
+    }
     /// Close the capture. Return its timestamps on the sender's origin, and what a player reports.
     pub fn finish(self, origin: &serde_json::Value) -> Result<(String, Option<serde_json::Value>)> {
         drop(self.units);
-        let shown = match self.video.join() {
-            Ok(shown) => shown?,
-            Err(_) => bail!("video decoder panicked"),
-        };
+        // Stop NetEq and unblock any video thread waiting on audio playout before joining video.
         let (speaker, playout) = match self.audio {
             Audio::Direct(speaker) => (speaker, None),
             Audio::NetEq(player) => {
                 let (speaker, playout) = player.finish()?;
                 (speaker, Some(playout))
             }
+        };
+        let shown = match self.video.join() {
+            Ok(shown) => shown?,
+            Err(_) => bail!("video decoder panicked"),
         };
         let blocks = speaker.close()?;
         unsafe { close_decoders() };
@@ -472,7 +485,14 @@ fn stamps_are_the_hand_off() {
     assert!(unsafe { start_encoders(4000) });
     let dir = std::env::temp_dir().join(format!("str0m-hand-off-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
-    let mut sink = Sink::create(&dir.join("video.y4m"), &dir.join("audio.wav"), false).unwrap();
+    let mut sink = Sink::create(
+        &dir.join("video.y4m"),
+        &dir.join("audio.wav"),
+        false,
+        None,
+        None,
+    )
+    .unwrap();
     let rtc = RtcConfig::new()
         .set_crypto_provider(Arc::new(rind_str0m::default_provider()))
         .clear_codecs()

@@ -15,7 +15,9 @@ from runner.voice.bundle import clean, fingerprint, index
 from runner.voice.contract import VoiceAdapter, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    POLICY, TTS_SPEED, UNBUDGETED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix, voice_profiles)
+    POLICY, TTS_SPEED, UNBUDGETED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell,
+    latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
+)
 from . import run
 
 SUITE, LATEST, FOLDER, SEEDS = "voice", "voice-latest.json", f"runs/voice-epoch-{EPOCH}", list(VOICE_SEEDS)
@@ -114,6 +116,7 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         if (path / "profile.toml").read_text() != cell.profile_text(seed):
             raise ValueError("profile.toml is not this cell's profile")
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
+                                  min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c")
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=kind == "nat-rebind",
@@ -144,7 +147,9 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
     return hashes, dict(
         metrics=values, heard=transcript["hypothesis"], errors=wrong, hop=manifest.hop,
         codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"]),
-        encoder=raw["encoder_backend"], decoder=raw["decoder_backend"], budget_ms=None if cell.adapter in UNBUDGETED else manifest.max_latency_ms,
+        encoder=raw["encoder_backend"], decoder=raw["decoder_backend"],
+        min_latency_ms=manifest.min_latency_ms,
+        budget_ms=None if cell.adapter in UNBUDGETED else manifest.max_latency_ms,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
         caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
@@ -189,7 +194,8 @@ def scenario(name: str) -> dict:
     else:
         text = CATALOG["scenarios"][name]
     facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "placement", "rtt_ms") if key in policy}
-    return dict(text, kind=kind, direction=policy["direction"], budget_ms=budget, **facts,
+    return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
+                budget_ms=budget, **facts,
                 metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")})
 
 

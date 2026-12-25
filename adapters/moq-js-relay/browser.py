@@ -30,6 +30,8 @@ def parse(description):
         parser.add_argument(f"--{name}", type=Path, required=True)
     for name in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
         parser.add_argument(f"--{name}", type=Path)
+    parser.add_argument("--min-latency-ms", type=int)
+    parser.add_argument("--max-latency-ms", type=int)
     args = parser.parse_args()
     # The runner hands the media files to the role that sends or receives them.
     args.sending = (args.role == "impaired") == (args.mode == "sender")
@@ -42,8 +44,11 @@ def parse(description):
 
 def browse(args, host, server, work, ladder):
     """Run this role's browser to completion. Return what it observed, and decoded_sizes if it received."""
-    config = {key: str(value) for key, value in vars(args).items() if value}
-    config |= dict(endpoint=f"{host}:{server['port']}", pin=server["pin"], result=str(work / "result.json"), ladder=ladder)
+    config = {key: str(value) for key, value in vars(args).items() if value is not None and key not in ("min_latency_ms", "max_latency_ms")}
+    config |= dict(
+        endpoint=f"{host}:{server['port']}", pin=server["pin"], result=str(work / "result.json"), ladder=ladder,
+        min_latency_ms=args.min_latency_ms, max_latency_ms=args.max_latency_ms,
+    )
     if args.input_audio:
         with wave.open(str(args.input_audio)) as wav:
             if wav.getparams()[:3] != (1, 2, RATE):
@@ -59,7 +64,13 @@ def browse(args, host, server, work, ladder):
             driver.stdin.write(json.dumps(config).encode())
             driver.stdin.close()
             while header := driver.stdout.read(4):
-                sizes.append(y4m.append(capture, driver.stdout.read(*struct.unpack("<I", header))))
+                if len(header) != 4:
+                    break
+                length, = struct.unpack("<I", header)
+                frame = driver.stdout.read(length)
+                if len(frame) != length:
+                    break
+                sizes.append(y4m.append(capture, frame))
             if driver.wait():
                 raise subprocess.CalledProcessError(driver.returncode, driver.args)
         finally:
@@ -88,10 +99,13 @@ def received(args, observed, decoded, work):
     audio = [block | {"sample": round(block["sample"] * RATE / rate)} for block in log["audio"]]
     args.timestamps_out.write_text(json.dumps(log | {"audio": audio}))
     codecs = observed["codecs"]
-    return {"decoder": observed["decoder"], "audio_decoder": observed["audioDecoder"],
-            "video_codec": "h264" if codecs["video"].startswith(("avc1.", "avc3.")) else codecs["video"],
-            "audio_codec": codecs["audio"], "decoded_sizes": decoded,
-            "player": observed["player"], "receiver": {"presentation": observed["presentation"]}}
+    result = {"decoder": observed["decoder"], "audio_decoder": observed["audioDecoder"],
+              "video_codec": "h264" if codecs["video"].startswith(("avc1.", "avc3.")) else codecs["video"],
+              "audio_codec": codecs["audio"], "decoded_sizes": decoded,
+              "player": observed["player"], "receiver": {"presentation": observed["presentation"]}}
+    if "latency_budget" in observed:
+        result["latency_budget"] = observed["latency_budget"]
+    return result
 
 
 def leave_together(args):

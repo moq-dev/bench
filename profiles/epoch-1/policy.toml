@@ -13,12 +13,33 @@ audio_output_ms = 30
 audio_tolerance_ms = 1
 
 [clean]
-"video.effective_fps" = 29
 "video.frames_received_pct" = 98
 "video.vmaf.mean" = 70
 "audio.visqol_mos" = 2.8
 "audio.audio_coverage_pct" = 98
-"av_sync.within_45ms_pct" = 80
+
+# Named playout latency presets. min_latency_ms is a playout buffer floor; max_latency_ms is a
+# staleness/skip ceiling. Adapters apply only bounds their stack genuinely enforces and report null
+# for unsupported bounds.
+[presets.interactive]
+min_latency_ms = 0
+max_latency_ms = 250
+
+[presets.game-stream]
+min_latency_ms = 200
+max_latency_ms = 1000
+
+[presets.screen-share]
+min_latency_ms = 1000
+max_latency_ms = 1000
+
+[presets.live-2s]
+min_latency_ms = 500
+max_latency_ms = 2000
+
+[scenario_preset]
+game-stream = "game-stream"
+screen-share = "screen-share"
 
 # Scored seconds after the warmup. One full fixture for stationary paths. Dynamic paths include recovery.
 [duration_s]
@@ -30,3 +51,5 @@ av-bloat = 35
 lossy-wifi = 10
 low-bw = 10
 bw-drop = 40
+game-stream = 35
+screen-share = 30

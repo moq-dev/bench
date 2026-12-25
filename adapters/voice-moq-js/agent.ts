@@ -178,13 +178,31 @@ async function reply() {
 	return { origin, delivered_ms: monotonic() - origin, handoffs, ...stats };
 }
 
-/** Follow the caller's microphone, giving up on a missing group only past the latency budget. */
+/** Follow the caller's microphone, decoding each packet live and giving up on a missing group only past the latency budget. */
 async function listen(subscribed: () => void) {
 	const budget = Duration.millis(config.max_latency_ms);
-	const delay: Container.Delay = { min: budget, max: budget };
+	const delay: Container.Delay = { max: budget };
 	const following = uplink.follow(Moq.Path.from("caller.hang"));
-	const packets: { at: number; timestamp: number; payload: Uint8Array }[] = [];
+	const blocks: Int16Array[] = [];
+	const arrivals: number[] = [];
+	const timestamps: number[] = [];
 	const gaps: { after: number; ms: number }[] = [];
+	let uplinkBytes = 0;
+	let failure: unknown;
+	const decoder = new AudioDecoder({
+		output: (data) => {
+			const at = monotonic();
+			const samples = new Float32Array(data.numberOfFrames);
+			data.copyTo(samples, { planeIndex: 0, format: "f32-planar" });
+			blocks.push(Int16Array.from(samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
+			arrivals.push(at);
+			data.close();
+		},
+		error: (error) => {
+			failure = error;
+		},
+	});
+	decoder.configure({ codec: "opus", sampleRate: RATE, numberOfChannels: 1 });
 	let last = Number.NEGATIVE_INFINITY;
 	let subscriptions = 0;
 	let config_: Catalog.AudioConfig | undefined;
@@ -223,50 +241,50 @@ async function listen(subscribed: () => void) {
 			for (;;) {
 				const next = await consumer.next();
 				if (!next) break;
-				if (next.kind === "gap") gaps.push({ after: packets.length, ms: next.duration.asMillis() });
+				if (failure) throw failure;
+				if (next.kind === "gap") gaps.push({ after: timestamps.length, ms: next.duration.asMillis() });
 				if (next.kind !== "frame" || !next.frame.payload.byteLength) continue;
 				const timestamp = next.frame.timestamp.asMicros();
 				// A resubscription after a roam replays what the budget still covers.
 				if (timestamp <= last) continue;
 				last = timestamp;
-				packets.push({ at: monotonic(), timestamp, payload: next.frame.payload.slice() });
+				const payload = next.frame.payload.slice();
+				const index = timestamps.length;
+				timestamps.push(timestamp);
+				uplinkBytes += payload.byteLength;
+				try {
+					decoder.decode(new EncodedAudioChunk({ type: "key", data: payload, timestamp: index * FRAME_US }));
+				} catch (error) {
+					failure = error;
+					throw error;
+				}
 			}
 			// A track that broke off instead of finishing throws from next().
 			finished = true;
 			root.close();
 		} catch (error) {
+			if (failure) throw failure;
+			if (decoder.state === "closed") throw error;
 			console.error("uplink interrupted", error);
 		}
 		if (finished) break;
 		if (following.active.peek() === broadcast) await following.active.changed();
 	}
 	following.close();
-	return { packets, gaps, subscriptions, rendition: config_, max_latency_ms: delay.max?.asMillis() };
-}
-
-async function decode(packets: { payload: Uint8Array }[]) {
-	const blocks: Int16Array[] = [];
-	let failure: unknown;
-	const decoder = new AudioDecoder({
-		output: (data) => {
-			const samples = new Float32Array(data.numberOfFrames);
-			data.copyTo(samples, { planeIndex: 0, format: "f32-planar" });
-			blocks.push(Int16Array.from(samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
-			data.close();
-		},
-		error: (error) => {
-			failure = error;
-		},
-	});
-	decoder.configure({ codec: "opus", sampleRate: RATE, numberOfChannels: 1 });
-	packets.forEach(({ payload }, i) => {
-		decoder.decode(new EncodedAudioChunk({ type: "key", data: payload, timestamp: i * FRAME_US }));
-	});
 	await decoder.flush();
 	if (failure) throw failure;
-	if (blocks.length !== packets.length || blocks.some((block) => block.length !== FRAME))
-		throw new Error(`decoded ${blocks.length} blocks from ${packets.length} packets`);
-	return blocks;
+	if (blocks.length !== timestamps.length || blocks.some((block) => block.length !== FRAME))
+		throw new Error(`decoded ${blocks.length} blocks from ${timestamps.length} packets`);
+	return {
+		blocks,
+		arrivals,
+		timestamps,
+		uplinkBytes,
+		gaps,
+		subscriptions,
+		rendition: config_,
+		max_latency_ms: delay.max?.asMillis(),
+	};
 }
 
 // A phone agent answers once the caller's turn ends. Echo needs the caller to interrupt a reply.
@@ -276,14 +294,13 @@ const heard = await listen(() => {
 });
 const spoken = await (speaking ?? reply());
 await received("done");
-const blocks = await decode(heard.packets);
-writeFileSync(config.pcm, Buffer.concat(blocks.map((block) => Buffer.from(block.buffer))));
+writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
 writeFileSync(
 	config.result,
 	JSON.stringify({
-		arrivals: heard.packets.map(({ at }) => at),
-		timestamps: heard.packets.map(({ timestamp }) => timestamp),
-		uplink_bytes: heard.packets.reduce((sum, { payload }) => sum + payload.byteLength, 0),
+		arrivals: heard.arrivals,
+		timestamps: heard.timestamps,
+		uplink_bytes: heard.uplinkBytes,
 		gaps: heard.gaps,
 		subscriptions: heard.subscriptions,
 		rendition: heard.rendition,

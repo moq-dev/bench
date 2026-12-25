@@ -3,7 +3,7 @@ import { latest, runs } from "@/lib/data";
 import { history } from "@/lib/trend";
 
 export function getStaticPaths() {
-	return Object.keys(latest().scenarios).map((path) => {
+	return Object.keys(latest()?.scenarios ?? {}).map((path) => {
 		const [suite, scenario] = path.split("/");
 		return { params: { suite, scenario } };
 	});

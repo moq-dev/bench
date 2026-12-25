@@ -113,6 +113,63 @@ pre {
 	font-size: 0.88em;
 }
 
+dl,
+dd {
+	margin: 0;
+}
+
+/* Every fieldset is a row of radio buttons that look like buttons. */
+fieldset {
+	border: 0;
+	margin: 0;
+	padding: 0;
+	min-width: 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+legend {
+	float: left;
+	padding: 0;
+	color: var(--soft);
+	font-size: 0.92rem;
+}
+
+fieldset label {
+	position: relative;
+	cursor: pointer;
+}
+
+fieldset input {
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	opacity: 0;
+	cursor: pointer;
+}
+
+fieldset label span {
+	display: block;
+	padding: 0.4rem 0.8rem;
+	border: 1px solid var(--axis);
+	border-radius: 5px;
+	background: var(--surface);
+	font-size: 0.95rem;
+}
+
+fieldset label :where(:checked) + span {
+	background: var(--ink);
+	border-color: var(--ink);
+	color: var(--paper);
+}
+
+fieldset label :where(:focus-visible) + span {
+	outline: 2.5px solid var(--pen);
+	outline-offset: 2px;
+}
+
 .skip {
 	position: absolute;
 	left: -99rem;
@@ -257,12 +314,17 @@ footer {
 	gap: 0.4rem;
 }
 
-/* Sheets hold wide tables. They scroll on their own so the page never does. */
-.sheet {
-	overflow-x: auto;
+.card,
+.sheet,
+pre {
 	background: var(--surface);
 	border: 1px solid var(--rule);
 	border-radius: 6px;
+}
+
+/* Sheets hold wide tables. They scroll on their own so the page never does. */
+.sheet {
+	overflow-x: auto;
 	overscroll-behavior-x: contain;
 }
 
@@ -437,6 +499,36 @@ button[aria-pressed="true"] {
 	background: var(--ink);
 	color: var(--paper);
 	border-color: var(--ink);
+}
+
+/* What every drawing shares, easy for each kind to override. */
+:where(.chart) {
+	display: block;
+}
+
+:where(.chart text) {
+	fill: var(--soft);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+:where(.chart .grid) {
+	stroke: var(--rule);
+}
+
+:where(.chart .axis) {
+	fill: none;
+	stroke: var(--axis);
+}
+
+:where(.chart .dot) {
+	fill: var(--pen);
+	stroke: var(--surface);
+	stroke-width: 2;
+}
+
+:where(.chart .hit) {
+	fill: transparent;
 }
 
 .tip {

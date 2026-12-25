@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import type { Metric } from "@/lib/data";
-import { contrast, DARK, ink, LIGHT, scale } from "@/lib/heat";
-import { beside, between, format, readout, type Value } from "@/lib/readout";
+import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
+import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
 import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
 import { copies, rows, TABLES, VIEWS } from "@/lib/views";
+import { keep } from "@/scripts/load";
 import { run, runs } from "./fixture";
 
 const percent = { unit: "%", better: "higher" } as Metric;
@@ -74,12 +75,23 @@ test("a seed that measured nothing never becomes a number", () => {
 	expect(readout(run, late, "startup.time_to_720p_ms").text).toBe("2 of 3 never");
 });
 
-test("every metric is in a table and every view colors a real metric", () => {
+test("every metric is in a table, heat is restricted to objective completeness, and view pairings are satisfied", () => {
 	expect(TABLES.flatMap((table) => table.keys).sort()).toEqual(Object.keys(run.metrics).sort());
 	for (const view of VIEWS) for (const key of [view.key, ...view.also]) expect(run.metrics[key]).toBeDefined();
 	for (const view of VIEWS) expect([view.id, run.metrics[view.key].better]).not.toEqual([view.id, "none"]);
-	for (const view of VIEWS)
-		for (const key of view.also) expect(run.metrics[key].with ?? []).not.toContain("video.freeze_pct");
+	const objective = Object.entries(run.metrics)
+		.filter(([, metric]) => heated(metric))
+		.map(([key]) => key)
+		.sort();
+	expect(objective).toEqual(["audio.audio_coverage_pct", "audio.silence_pct", "video.frames_received_pct"]);
+	for (const view of VIEWS) {
+		const shown = new Set([view.key, ...pairs(run.metrics, view.key), ...view.also]);
+		for (const key of view.also) {
+			for (const needed of run.metrics[key].with ?? []) {
+				expect(shown.has(needed)).toBe(true);
+			}
+		}
+	}
 });
 
 test("a client that sends several sizes says how many, and which one was watched", () => {
@@ -120,14 +132,15 @@ test("heat text is readable on every step", () => {
 	for (const step of [...LIGHT, ...DARK]) expect([step, contrast(step, ink(step)) >= 4.5]).toEqual([step, true]);
 });
 
-test("heat follows distance from perfect, and nothing measured is the worst", () => {
+test("heat follows distance from perfect on objective completeness metrics, and nothing measured is the worst", () => {
 	const spread = (median: number) => ({ median, iqr: 0, min: median, max: median });
-	const quality = scale(run, "bufferbloat", "video.vmaf.mean");
-	expect(quality.step(spread(100))).toBe(0);
-	expect(quality.step(spread(95))).toBeLessThan(quality.step(spread(60)));
-	expect(quality.step(null)).toBe(LIGHT.length - 1);
-	const sync = scale(run, "bufferbloat", "av_sync.lip_sync_ms.p50");
-	expect(sync.step(spread(-30))).toBe(sync.step(spread(30)));
+	const frames = scale(run, "bufferbloat", "video.frames_received_pct");
+	expect(frames.step(spread(100))).toBe(0);
+	expect(frames.step(spread(95))).toBeLessThan(frames.step(spread(60)));
+	expect(frames.step(null)).toBe(LIGHT.length - 1);
+	expect(heated(run.metrics["video.frames_received_pct"])).toBe(true);
+	expect(heated(run.metrics["video.freeze_pct"])).toBe(false);
+	expect(heated(run.metrics["av_sync.lip_sync_ms.p50"])).toBe(false);
 });
 
 const point = (id: number, epoch: number, schema_version: number, value: number | null = 1): Point => ({
@@ -196,4 +209,12 @@ test("the timeline refuses rows it does not know", () => {
 		audio: null,
 	});
 	expect(parse("", 0)).toEqual([]);
+});
+
+test("a file that did not load is asked for again, and one that did is not", async () => {
+	const answers = [Promise.reject(new Error("HTTP 500")), Promise.resolve("rows")];
+	let asked = 0;
+	const file = keep(() => answers[asked++]);
+	await expect(file("1")).rejects.toThrow("HTTP 500");
+	expect([await file("1"), await file("1"), asked]).toEqual(["rows", "rows", 2]);
 });

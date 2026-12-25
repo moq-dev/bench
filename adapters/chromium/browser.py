@@ -2,6 +2,8 @@
 
 SWITCHES = (
     "--headless",
+    # Force CPU decode/encode/compositing uniformly across all browser rows.
+    "--disable-gpu",
     # The runner's namespace maps this user to root, which Chromium's own sandbox refuses.
     "--no-sandbox",
     "--disable-background-networking",
