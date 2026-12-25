@@ -127,7 +127,7 @@ type codecs struct {
 
 func (c *codecs) openEncoders(kbps int) error {
 	c.encoder = C.open_video(width, height, fps, C.int(kbps))
-	c.opusEnc = C.opus_encoder_create(rate, 1, C.OPUS_APPLICATION_AUDIO, nil)
+	c.opusEnc = C.opus_encoder_create(rate, 1, C.OPUS_APPLICATION_VOIP, nil)
 	if c.encoder == nil || c.opusEnc == nil || C.opus_rate(c.opusEnc, opusRate) != 0 {
 		return errors.New("cannot open H.264 and Opus encoders")
 	}

@@ -18,7 +18,7 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept(rawVoice())).toThrow("unknown format 1 for voice");
 	expect(() => acceptVoice(raw())).toThrow("unknown format 1 for av");
 	expect(() => acceptVoice({ ...rawVoice(), schema_version: 5 })).toThrow("schema version 5");
-	expect(() => accept({ ...raw(), schema_version: 9 })).toThrow("schema version 9");
+	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
 });
 
 test("refuses a published run with a gap", () => {
@@ -86,6 +86,10 @@ test("a public build with only video calls has no trace of Voice", async () => {
 	expect(home).not.toContain('class="warning');
 	expect(home).not.toContain("Voice AI");
 	expect(pages.filter(calls)).toEqual([]);
+	expect(pages).toContain("/data/");
+	// One run has no trend to link to yet.
+	expect(home).not.toContain('href="/trends/"');
+	expect(pages).toContain("/trends/");
 }, 30_000);
 
 test("a public build with only Voice calls is about nothing else", async () => {
@@ -99,9 +103,12 @@ test("a public build with only Voice calls is about nothing else", async () => {
 	expect(home).not.toContain("Video calls");
 	// The same page answers at both addresses, and search engines keep the one that lasts.
 	expect(home).toContain('rel="canonical" href="https://bench.moq.dev/voice/"');
-	expect(texts(home, "h1")).toEqual(["When a call drops out, words come late or never"]);
+	expect(texts(home, "h1")).toEqual(["How live transports carry Voice AI under impairment"]);
 	expect(pages.filter((page) => !calls(page))).toEqual(["/404.html", "/"]);
 	expect(pages).toContain("/voice/");
+	expect(pages).toContain("/voice/data/");
+	expect(home).not.toContain('href="/voice/trends/"');
+	expect(pages).toContain("/voice/trends/");
 }, 30_000);
 
 test("before the first run, a public build only says that there is none", async () => {

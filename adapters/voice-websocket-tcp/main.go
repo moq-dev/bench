@@ -48,6 +48,7 @@ func execute() error {
 	flag.StringVar(&o.events, "events-out", "", "monotonic media events")
 	flag.StringVar(&o.uplink, "uplink-asset", "", "caller utterance")
 	flag.StringVar(&o.downlink, "downlink-asset", "", "agent reply")
+	flag.IntVar(&o.minLatency, "min-latency-ms", 0, "playout latency floor")
 	flag.IntVar(&o.latency, "max-latency-ms", 0, "latency budget")
 	flag.Float64Var(&o.speed, "tts-speed", 0, "how many times faster than it plays the reply is synthesized")
 	flag.Parse()

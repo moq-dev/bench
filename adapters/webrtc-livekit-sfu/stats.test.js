@@ -33,11 +33,12 @@ function fixture(sending, mode = sending ? 'sender' : 'receiver') {
   const sender = { track: { kind: 'video' }, getParameters: () => ({ encodings }) }
   const connection = {
     getTransceivers: () => [{ mid: '3', sender: { track: null } }, { mid: '8', sender }],
+    getReceivers: () => [{ jitterBufferTarget: null }, { jitterBufferTarget: null }],
     currentLocalDescription: { sdp: idle + video('send', 'q;h;f') },
     currentRemoteDescription: { sdp: idle + audio + video('recv', 'q;h;f') }
   }
   const ended = new Map([...report].map(([id, stats]) => [id, { ...stats }]))
-  return { report, connection, read: () => observe(mode, sending, connection, report, ended) }
+  return { report, connection, read: (budget = null) => observe(mode, sending, connection, report, ended, budget) }
 }
 
 test('only the role that offers media to the impaired leg counts its bytes', () => {
@@ -116,4 +117,16 @@ test('reject incomplete or inconsistent observations', () => {
     change(report)
     assert.throws(read, reason)
   }
+})
+
+test('read latency_budget from live RTCRtpReceiver.jitterBufferTarget and keep max null', () => {
+  const unset = fixture(false)
+  assert.deepEqual(unset.read({ minLatencyMs: 200, maxLatencyMs: 1000 }).latency_budget, {
+    requested_min_ms: 200, requested_max_ms: 1000, applied_min_ms: null, applied_max_ms: null,
+  })
+  const set = fixture(false)
+  set.connection.getReceivers = () => [{ jitterBufferTarget: 200 }, { jitterBufferTarget: 200 }]
+  assert.deepEqual(set.read({ minLatencyMs: 200, maxLatencyMs: 1000 }).latency_budget, {
+    requested_min_ms: 200, requested_max_ms: 1000, applied_min_ms: 200, applied_max_ms: null,
+  })
 })

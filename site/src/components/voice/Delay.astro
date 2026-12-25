@@ -1,0 +1,53 @@
+---
+// How late each moment of the turn that the test drops arrived. The script draws it from the checked seed's raw timeline.
+import Scrubber from "@/components/Scrubber.astro";
+import { rate } from "@/lib/views";
+import type { VoiceRun, VoiceScenario } from "@/lib/voice/run";
+
+interface Props {
+	run: VoiceRun;
+	scenario: VoiceScenario;
+}
+
+const { run, scenario } = Astro.props;
+const reply = scenario.direction === "down";
+const { seconds } = reply ? run.reply : run.caller;
+const { steps, ...link } = scenario.links[scenario.direction];
+const bands = steps.flatMap((step, i) => {
+	const to = steps[i + 1]?.at_s ?? null;
+	if (step.new_address) return [{ from: step.at_s, to: step.at_s, label: "New address" }];
+	if (step.loss_pct > link.loss_pct) return [{ from: step.at_s, to, label: step.loss_pct === 100 ? (reply ? "Made while the line was down" : "Line down") : `${step.loss_pct}% loss` }];
+	if (step.bits_per_second && step.bits_per_second !== link.bits_per_second) return [{ from: step.at_s, to, label: rate(step.bits_per_second) }];
+	return [];
+});
+---
+
+<Scrubber
+	class="delay"
+	config={{ seconds, bands, reply }}
+	label={reply ? "Moment in the agent's reply" : "Moment in the caller's sentence"}
+	file={reply ? "reply-timeline.jsonl" : "voice-timeline.jsonl"}
+	table={["As a table", "Delay as a table"]}
+>
+	<h3>How late each moment arrived</h3>
+	<p>The line moves with the clip, and a click jumps to the moment something was said. If it was a second late, it plays a second later.{reply && " The delay is against a reply that plays at once, without a break."}</p>
+</Scrubber>
+
+<style is:global>
+	.delay .band {
+		fill: var(--gap);
+		opacity: 0.75;
+	}
+
+	.delay .series {
+		stroke-width: 2.5;
+	}
+
+	.delay .lost {
+		fill: var(--ink);
+	}
+</style>
+
+<script>
+	import "@/scripts/delay";
+</script>

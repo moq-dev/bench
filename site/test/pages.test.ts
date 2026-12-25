@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ref } from "@/lib/data";
 import { beside, GAPS, readout } from "@/lib/readout";
 import { copies, ONCE } from "@/lib/views";
-import { data, dead, read, run, site, texts } from "./fixture";
+import { data, dead, read, run, runs, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
 const html = await read(dist);
@@ -122,6 +122,36 @@ test("no page shows a blank, a NaN or an undefined value", () => {
 test("every cell has a page and every link leads somewhere", () => {
 	for (const path of Object.keys(run.cells)) expect(html.has(ref(path).href)).toBe(true);
 	expect(dead(html, dist, data).slice(0, 20)).toEqual([]);
+});
+
+test("objective completeness views are shaded, subjective views are neutral, and trade-offs + notes render", () => {
+	for (const group of Object.keys(run.suites)) {
+		const source = suite(group);
+		expect(source).toContain('class="v v-frames h');
+		expect(source).toContain('class="v v-sound h');
+		for (const view of ["freeze", "video-delay", "picture", "voice", "audio-delay", "sync", "startup"]) {
+			expect(source).toContain(`class="v v-${view} neutral"`);
+			expect(source).not.toContain(`class="v v-${view} h`);
+		}
+	}
+	for (const scenario of Object.keys(run.scenarios)) {
+		const source = page(`/${scenario}/`);
+		expect(source).toContain('class="av-tradeoff"');
+		expect(source).toContain("Video delay vs. frozen picture");
+		expect(source).toContain("Bitrate used vs. VMAF");
+	}
+	const dataPage = page("/data/");
+	for (const note of run.notes ?? []) {
+		expect(dataPage).toContain(note.about);
+	}
+	expect(texts(suite("workloads"), "span.unsupported").length).toBeGreaterThan(0);
+});
+
+test("a suite with more than one run links to its trends", () => {
+	expect(Math.min(runs.length, voices.length)).toBeGreaterThan(1);
+	expect(texts(page("/"), ".tabs a")).toContain("Trends");
+	expect(page("/")).toContain('href="/trends/"');
+	expect(page("/voice/")).toContain('href="/voice/trends/"');
 });
 
 test("synthetic pages say so and stay out of search", () => {

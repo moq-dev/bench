@@ -5,6 +5,7 @@ const SVG = "http://www.w3.org/2000/svg";
 /** Make an empty drawing. The markup around it says the same in words. */
 export function drawing(): SVGSVGElement {
 	const svg = document.createElementNS(SVG, "svg");
+	svg.setAttribute("class", "chart");
 	svg.setAttribute("aria-hidden", "true");
 	return svg;
 }
@@ -16,6 +17,12 @@ export function node(parent: Element, name: string, attributes: Record<string, s
 	if (text !== undefined) made.textContent = text;
 	parent.append(made);
 	return made;
+}
+
+/** Draw at this many pixels, without scaling. */
+export function size(svg: SVGSVGElement, width: number, height: number) {
+	for (const [key, value] of Object.entries({ viewBox: `0 0 ${width} ${height}`, width, height }))
+		svg.setAttribute(key, String(value));
 }
 
 /** Round up to a tick step that gives about three gridlines. */

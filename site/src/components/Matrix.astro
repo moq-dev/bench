@@ -2,7 +2,7 @@
 // One suite at a glance: every stack against every scenario, one question at a time.
 // All answers are in the page, and the picker only chooses which to show, so it needs no script.
 import { type CellRef, type Mode, type Run, ref } from "@/lib/data";
-import { LIGHT, scale } from "@/lib/heat";
+import { heated, LIGHT, scale } from "@/lib/heat";
 import { beside, format, GAPS, readout } from "@/lib/readout";
 import { copies, limited, MODES, media, ONCE, rows, VIEWS } from "@/lib/views";
 import Bitrates from "./Bitrates.astro";
@@ -15,7 +15,8 @@ interface Props {
 
 const { run, suite } = Astro.props;
 const { scenarios, label } = run.suites[suite];
-const scales = VIEWS.map((view) => scale(run, suite, view.key));
+const isHeated = VIEWS.map((view) => heated(run.metrics[view.key]));
+const scales = VIEWS.map((view, i) => (isHeated[i] ? scale(run, suite, view.key) : null));
 const top = Math.max(...scenarios.map((name) => media(run.scenarios[`${suite}/${name}`]).bits_per_second ?? 0));
 const modes = Object.keys(MODES) as Mode[];
 
@@ -37,14 +38,24 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		))}
 	</fieldset>
 
-	{VIEWS.map((view, i) => (
-		<div class={`about v v-${view.id}`}>
-			<p>{run.metrics[view.key].about} {view.id === "picture" && <Bitrates />} The scale ends at the worst cell in this suite.</p>
-			<ol class="scale" aria-label="Color scale, from perfect to worst">
-				{LIGHT.map((_, step) => <li class={`h${step}`}>{format(scales[i].edges[step], { ...run.metrics[view.key], better: "lower" })}</li>)}
-			</ol>
-		</div>
-	))}
+	{VIEWS.map((view, i) => {
+		const active = scales[i];
+		return (
+			<div class={`about v v-${view.id}`}>
+				<p>
+					{run.metrics[view.key].about} {view.id === "picture" && <Bitrates />}{" "}
+					{active
+						? "The scale ends at the worst cell in this suite."
+						: "Neutral view: subjective trade-offs are reported without color ranking."}
+				</p>
+				{active && (
+					<ol class="scale" aria-label="Color scale, from perfect to worst">
+						{LIGHT.map((_, step) => <li class={`h${step}`}>{format(active.edges[step], { ...run.metrics[view.key], better: "lower" })}</li>)}
+					</ol>
+				)}
+			</div>
+		);
+	})}
 
 	<div class="sheet" role="region" aria-label={`${label} results`} tabindex="0">
 		<table class="matrix">
@@ -72,36 +83,54 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 					{group.adapters.map((adapter) => (
 						<tr>
 							<th scope="row">{adapter.label}</th>
-							{scenarios.flatMap((name) => cells(adapter.id, name)).map((at) => {
-								const cell = run.cells[at.path];
-								const where = `${adapter.label}, ${run.scenarios[`${suite}/${at.scenario}`].label}, ${MODES[at.mode].label.toLowerCase()}`;
-								return (
-									<td colspan={at.span}>
-										{cell.status === "ok" ? (
-											<a href={at.href} data-tip={where}>
-												{VIEWS.map((view, i) => {
-													const found = readout(run, cell, view.key);
-													const also = [...found.paired, ...view.also.map((key) => readout(run, cell, key))];
-													return (
-														<span
-															class={`v v-${view.id} h${scales[i].step(found.spread)}`}
-															data-label={found.label}
-															data-iqr={found.iqr || undefined}
-															data-seeds={found.seeds.join("|")}
-														>
-															<b>{found.text}</b>
-															{found.range && <small>{found.range}</small>}
-															{also.map((other) => <small class="also">{beside(other)}</small>)}
-															{view.id === "picture" && copies(cell, at.mode).map((text) => <small class="also">{text}</small>)}
-														</span>
-													);
-												})}
-											</a>
-										) : (
-											<a href={at.href} class="gap" data-tip={where} data-reason={cell.reason}><b>{GAPS[cell.status]}</b></a>
-										)}
-									</td>
-								);
+							{scenarios.flatMap((name) => {
+								const found = cells(adapter.id, name);
+								if (!found.length) {
+									return [
+										<td colspan={modes.length}>
+											<span class="unsupported" title="This stack does not enforce this workload's latency bounds">
+												No bound
+											</span>
+										</td>,
+									];
+								}
+								return found.map((at) => {
+									const cell = run.cells[at.path];
+									const where = `${adapter.label}, ${run.scenarios[`${suite}/${at.scenario}`].label}, ${MODES[at.mode].label.toLowerCase()}`;
+									return (
+										<td colspan={at.span}>
+											{cell.status === "ok" ? (
+												<a href={at.href} data-tip={where}>
+													{VIEWS.map((view, i) => {
+														const found = readout(run, cell, view.key);
+														const seen = new Set(found.paired.map((item) => item.key));
+														const also = [
+															...found.paired,
+															...view.also.filter((key) => !seen.has(key)).map((key) => readout(run, cell, key)),
+														];
+														const active = scales[i];
+														const tone = active ? `h${active.step(found.spread)}` : "neutral";
+														return (
+															<span
+																class={`v v-${view.id} ${tone}`}
+																data-label={found.label}
+																data-iqr={found.iqr || undefined}
+																data-seeds={found.seeds.join("|")}
+															>
+																<b>{found.text}</b>
+																{found.range && <small>{found.range}</small>}
+																{also.map((other) => <small class="also">{beside(other)}</small>)}
+																{view.id === "picture" && copies(cell, at.mode).map((text) => <small class="also">{text}</small>)}
+															</span>
+														);
+													})}
+												</a>
+											) : (
+												<a href={at.href} class="gap" data-tip={where} data-reason={cell.reason}><b>{GAPS[cell.status]}</b></a>
+											)}
+										</td>
+									);
+								});
 							})}
 						</tr>
 					))}
@@ -119,57 +148,18 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		min-width: 0;
 	}
 
-	.glance fieldset {
-		border: 0;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-		min-width: 0;
-	}
-
 	.glance legend {
 		position: absolute;
 		clip-path: inset(50%);
 	}
 
-	.glance label {
-		position: relative;
-		cursor: pointer;
-	}
-
-	.glance input {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-		margin: 0;
-		cursor: pointer;
-	}
-
 	.glance label span {
-		display: block;
 		padding: 0.5rem 0.85rem;
-		border: 1px solid var(--axis);
-		border-radius: 5px;
-		background: var(--surface);
-		font-size: 0.95rem;
 		line-height: 1.3;
 	}
 
 	.glance label:hover span {
 		border-color: var(--ink);
-	}
-
-	.glance input:checked + span {
-		background: var(--ink);
-		border-color: var(--ink);
-		color: var(--paper);
-	}
-
-	.glance input:focus-visible + span {
-		outline: 2.5px solid var(--pen);
-		outline-offset: 2px;
 	}
 
 	.glance .v {
@@ -283,10 +273,32 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 	}
 
 	.matrix td .v,
-	.matrix td .gap {
+	.matrix td .gap,
+	.matrix td .unsupported {
 		padding: 0.4rem 0.5rem;
 		align-content: start;
 		border-radius: 3px;
+	}
+
+	.matrix td .unsupported {
+		display: grid;
+		height: 100%;
+		align-content: center;
+		justify-items: center;
+		color: var(--soft);
+		font-size: 0.85rem;
+		background: var(--surface);
+		box-shadow: inset 0 0 0 1px var(--rule);
+	}
+
+	.matrix td .v.neutral {
+		background: var(--surface);
+		color: var(--ink);
+		box-shadow: inset 0 0 0 1px var(--rule);
+	}
+
+	.matrix td .v.neutral small {
+		color: var(--soft);
 	}
 
 	.matrix td .gap {

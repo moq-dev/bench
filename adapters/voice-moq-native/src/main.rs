@@ -47,6 +47,8 @@ struct Args {
     adapter: Adapter,
     #[arg(long)]
     scenario: String,
+    #[arg(long, default_value_t = 0)]
+    min_latency_ms: u64,
     #[arg(long)]
     max_latency_ms: u64,
     /// How many times faster than it plays the reply is synthesized.

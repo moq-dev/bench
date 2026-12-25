@@ -81,10 +81,11 @@ await once(proxy, 'listening')
 if (peer) announce('session', args.session)
 const { tokens } = await wait('session')
 
-const flags = ['--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+const flags = ['--disable-gpu', '--disable-background-networking', '--disable-field-trial-config',
+  '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
   '--disable-features=WebRtcHideLocalIpsWithMdns']
 if (peer) flags.push('--allow-loopback-in-peer-connection')
-const browser = await chromium.launch({ executablePath: args.chrome, args: flags })
+const browser = await chromium.launch({ executablePath: args.chrome, args: flags, ignoreDefaultArgs: ['--mute-audio'] })
 try {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -114,6 +115,7 @@ try {
   const sending = args.input_video !== undefined
   const options = {
     mode: args.mode, sending, url: args.signal, token: tokens[sending ? 'sender' : 'receiver'],
+    minLatencyMs: args.min_latency_ms ?? null, maxLatencyMs: args.max_latency_ms ?? null,
   }
   const { manifest, timestamps } = await Promise.race([failed, page.evaluate(options => benchmark(options), options)])
   manifest.versions = { chromium: browser.version(), ...args.session?.versions }
