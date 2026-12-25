@@ -36,6 +36,9 @@ Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux and that the pinned
   Chromium exposes the estimates with no feature flag. If it slipped, wait.
+- Dispatch `rehearse` with `av` first. A rehearsal of seed 1 on 2026-12-24 found no fault of
+  ours, but nothing has recorded the impaired cells at seeds 2 and 3, graded a whole run in
+  batches, or sealed one. Its scores must not lead to a change in a gate, profile, formula or matrix.
 - Run the full matrix, 124 cells × 3 seeds = 372 captures and about 6½ hours,
   one of them for grading on 8 cores, by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.
