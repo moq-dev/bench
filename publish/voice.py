@@ -8,7 +8,7 @@ import json
 import tomllib
 from pathlib import Path
 
-from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize
+from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner.bundle import summarize
 from runner.voice.bundle import clean, fingerprint, index
@@ -65,30 +65,6 @@ def scores(report: dict, kind: str, rows: list[dict]) -> dict:
     return values
 
 
-def errors(said: list[str], heard: list[str]) -> list[dict]:
-    """Align two transcripts and list where they differ, in order. As many as the grader's word error rate counts."""
-    rows = [list(range(len(heard) + 1))]
-    for i, word in enumerate(said, 1):
-        row = [i]
-        for j, other in enumerate(heard, 1):
-            row.append(min(row[-1] + 1, rows[-1][j] + 1, rows[-1][j - 1] + (word != other)))
-        rows.append(row)
-    found, i, j = [], len(said), len(heard)
-    while i or j:
-        if i and j and rows[i][j] == rows[i - 1][j - 1] + (said[i - 1] != heard[j - 1]):
-            i, j = i - 1, j - 1
-            if said[i] != heard[j]:
-                found.append(dict(word=i, heard=heard[j]))
-        elif i and rows[i][j] == rows[i - 1][j] + 1:
-            i -= 1
-            found.append(dict(word=i, heard=None))
-        else:
-            # Heard before word i, which is nothing the caller said.
-            j -= 1
-            found.append(dict(before=i, heard=heard[j]))
-    return found[::-1]
-
-
 def script(transcript: dict) -> dict:
     """Describe what the caller says: the sentence, its words as the grader counts them, and which of those are key."""
     words = normalize(transcript["reference"])
@@ -137,7 +113,7 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         if kind == "clean":
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])
-        wrong = errors(caller["words"], heard)
+        wrong = word_errors(caller["words"], heard)
         if (transcript["text_normalizer_version"] != TEXT_NORMALIZER_VERSION or transcript["hypothesis"] != report["uplink"]["hypothesis"]
                 or abs(len(wrong) / len(caller["words"]) - values["uplink.wer"]) > 1e-9):
             raise ValueError("report.json's word error rate does not match transcript.json")

@@ -3,12 +3,8 @@
 import argparse
 import json
 import math
-import os
-import re
-import subprocess
 import tempfile
 import wave
-from itertools import groupby
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +14,7 @@ from ..report import percentiles
 from ..stamp import VOICE_MANIFEST
 from .align import locate
 from .model import ASR_MODEL_SHA256, transcribe
-from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned
+from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
 from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
@@ -36,14 +32,8 @@ def normalize(text):
 
 def word_error_rate(reference, hypothesis):
     """Return word error rate as a fraction."""
-    ref, hyp = normalize(reference), normalize(hypothesis)
-    row = list(range(len(hyp) + 1))
-    for i, expected in enumerate(ref, 1):
-        current = [i]
-        for j, actual in enumerate(hyp, 1):
-            current.append(min(current[-1] + 1, row[j] + 1, row[j - 1] + (expected != actual)))
-        row = current
-    return row[-1] / max(len(ref), 1)
+    ref = normalize(reference)
+    return len(word_errors(ref, normalize(hypothesis))) / max(len(ref), 1)
 
 
 def _pilot(length, seed=DEFAULT_PILOT_SEED, amplitude=DEFAULT_PILOT_AMPLITUDE):
@@ -507,63 +497,12 @@ def _write_clip(reference, capture, clock, output):
     with wave.open(str(output), "wb") as file:
         file.setparams((2, 2, RATE, 0, "NONE", ""))
         file.writeframes(np.column_stack((left, right)).astype("<i2").tobytes())
-    return count
 
 
 def _tick(index, latency, matched):
     """Return the timeline fields that both turns share."""
     return {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH,
             "sample_10ms": index, "latency_ms": latency, "matched": matched}
-
-
-def _srt_time(seconds):
-    milliseconds = max(0, round(seconds * 1000))
-    hours, milliseconds = divmod(milliseconds, 3_600_000)
-    minutes, milliseconds = divmod(milliseconds, 60_000)
-    seconds, milliseconds = divmod(milliseconds, 1000)
-    return f"{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}"
-
-
-def _render_evidence(conversation, output, reference, hypothesis, report, duration_samples, phases, offset_ms=0):
-    """Render full-length waveforms with synced transcript and metric HUD."""
-    duration = max(duration_samples, 1) / RATE
-    text_path = output.parent.parent / "conversation.srt"
-    uplink = report.get("uplink", report)
-    entities = report.get("entities", [])
-    entity_line = "entities: " + ("; ".join(("✓ " if _entity_accuracy([entity], hypothesis) == 100 else "✗ ") + str(entity) for entity in entities) if entities else "none")
-    hud = (
-        f"WER {uplink.get('wer', 0):.3f} | coverage {uplink.get('speech_coverage_pct', 0):.1f}% | "
-        f"audio {uplink.get('audio_coverage_pct', 0):.1f}% | end {uplink.get('end_of_turn_ms') or 0:.1f} ms"
-    )
-    downlink = report.get("downlink")
-    if isinstance(downlink, dict) and downlink.get("barge_in_stop_ms") is not None:
-        hud += f" | barge stop {downlink['barge_in_stop_ms']:.1f} ms | leak {downlink.get('barge_in_post_stop_leak_ms') or 0:.1f} ms"
-    aec = report.get("aec")
-    if isinstance(aec, dict) and aec.get("erle_db") is not None:
-        hud += f" | ERLE {aec['erle_db']:.1f} dB | false barge {aec.get('false_barge_in_rate_pct', 0):.1f}%"
-    transcript = f"REFERENCE: {reference}\nHYPOTHESIS: {hypothesis}\n{entity_line}\n{hud}"
-    with text_path.open("w") as file:
-        start = 0
-        for index, (phase, ticks) in enumerate(groupby(phases or [""]), 1):
-            end = start + sum(1 for _ in ticks)
-            begin = (start * 10 + offset_ms) / 1000 if start else 0
-            until = duration if end >= len(phases) else (end * 10 + offset_ms) / 1000
-            file.write(f"{index}\n{_srt_time(begin)} --> {_srt_time(until)}\n{transcript}\n{phase}\n\n")
-            start = end
-    subtitle_options = ""
-    font = os.environ.get("GRADER_FONT")
-    if font:
-        subtitle_options = f":fontsdir='{Path(font).parent}':force_style='FontName=DejaVu Sans Mono'"
-    graph = (
-        "[0:a]channelsplit=channel_layout=stereo[left][right];"
-        "[left]showwaves=s=640x360:mode=line:r=30[leftwave];"
-        "[right]showwaves=s=640x360:mode=line:r=30[rightwave];"
-        f"[leftwave][rightwave]hstack,subtitles='{text_path}'{subtitle_options}[out]"
-    )
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(conversation), "-filter_complex", graph, "-map", "[out]", "-map", "0:a", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(output)],
-        check=True,
-    )
 
 
 def _assets(corpus):
@@ -773,10 +712,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                                aec_far_end_only=bool(far[i]), aec_double_talk=bool(talk[i]),
                                aec_residual_echo=bool(residual[i]))
                 file.write(json.dumps(row, allow_nan=False) + "\n")
-        duration = _write_clip(reference, heard, heard_ms, result_dir / "conversation.wav")
-        _render_evidence(result_dir / "conversation.wav", result_dir / "comparison.mp4", _entities(uplink_asset)[0],
-                         uplink["hypothesis"], report, duration, phases,
-                         onset % 10 if scenario == "barge-in" else 0)
+        _write_clip(reference, heard, heard_ms, result_dir / "conversation.wav")
         if output.exists():
             raise ValueError("output already exists")
         result_dir.rename(output)

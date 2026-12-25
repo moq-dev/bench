@@ -1,7 +1,6 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
 import json
-import subprocess
 import tempfile
 import unittest
 import wave
@@ -170,8 +169,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (13, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (14, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -634,7 +633,6 @@ class VoiceCorpus(CorpusFixture):
                 self.assertNotIn(field, report["uplink"])
             self.assertEqual(json.loads((output / "transcript.json").read_text()),
                              dict(reference=expected, hypothesis="Hello", entities=["hello"], **provenance))
-        self.assertTrue((output / "comparison.mp4").is_file())
         (first / "corpus.json").write_text(json.dumps(dict(corpus, manifest_sha256="0" * 64)))
         with self.assertRaisesRegex(ValueError, "stamp it again"):
             grade(first, capture, self.root / "stale")
@@ -685,14 +683,7 @@ class VoiceCorpus(CorpusFixture):
         output = self.root / name
         write_wav(self.capture / "audio.wav", np.pad(mic, (lead_in * 48, 0)))
         (self.capture / "metadata.json").write_text(json.dumps(self.meta))
-        run = subprocess.run
-
-        def record_evidence(command, **kwargs):
-            if Path(command[-1]).name == "comparison.mp4":
-                self.cues = (Path(command[-1]).parent.parent / "conversation.srt").read_text()
-            return run(command, **kwargs)
-
-        with patch("grader.voice.score.transcribe", return_value=self.asr) as oracle, patch("subprocess.run", record_evidence):
+        with patch("grader.voice.score.transcribe", return_value=self.asr) as oracle:
             grade(self.stamped, self.capture, output)
             oracle.assert_called_once()
         rows = [json.loads(line) for line in (output / "voice-timeline.jsonl").read_text().splitlines()]
@@ -722,8 +713,6 @@ class VoiceCorpus(CorpusFixture):
         reply = [json.loads(line) for line in (self.root / "result/reply-timeline.jsonl").read_text().splitlines()]
         self.assertEqual([row["sample_10ms"] for row in reply], list(range(60)))
         self.assertEqual({round(row["latency_ms"]) for row in reply if row["matched"]}, {50, 2050})
-        probe = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0"]
-        self.assertEqual(subprocess.check_output([*probe, self.root / "result/comparison.mp4"], text=True).strip(), "yuv420p")
 
     def test_aec_clip_keeps_transit_and_reply_hides_its_delay(self):
         self.conversation()
@@ -760,8 +749,6 @@ class VoiceCorpus(CorpusFixture):
         self.assertEqual([r["sample_10ms"] for r in rows if r["aec_far_end_only"]], [*range(2, 20), *range(40, 52)])
         self.assertEqual(rows[20]["latency_ms"], 80)
         self.assertEqual(len(rows), 60)
-        self.assertIn("00:00:00,200 --> 00:00:00,400", self.cues)
-        self.assertIn("\ndouble-talk\n", self.cues)
 
     def test_stamped_aec_suppression_keeps_denominator(self):
         self.conversation()
@@ -885,8 +872,6 @@ class VoiceCorpus(CorpusFixture):
         self.assertEqual(rows[25]["barge_in_phase"], "silent")
         self.assertEqual([row["sample_10ms"] for row in rows if row["barge_in_phase"] == "leak"], [32, 33, 34])
         self.assertEqual(rows[22]["barge_in_phase"], "silent")
-        self.assertIn("00:00:00,105 --> 00:00:00,225", self.cues)
-        self.assertIn("00:00:00,325 --> 00:00:00,355", self.cues)
         for key in ("barge_in_stop_ms", "barge_in_post_stop_leak_ms", "post_interrupt_wire_bytes", "post_interrupt_tail_wire_bytes"):
             for bad in (-1, float("nan"), float("inf")):
                 with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
@@ -1072,8 +1057,8 @@ class VoiceCalibration(CorpusFixture):
             for name in calibrate.EVIDENCE:
                 (directory / name).write_text("same")
         self.assertEqual(calibrate.evidence_differences(first, second), [])
-        (second / "comparison.mp4").write_text("diff")
-        self.assertEqual(calibrate.evidence_differences(first, second), ["comparison.mp4"])
+        (second / "reply.wav").write_text("diff")
+        self.assertEqual(calibrate.evidence_differences(first, second), ["reply.wav"])
 
 
 if __name__ == "__main__":

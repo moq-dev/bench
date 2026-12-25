@@ -581,7 +581,6 @@ def _grade(reference, work, name, capture, cache):
     (source / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=-capture.lead_ms)])))
     result = root / "result"
     subprocess.run([ROOT / "grader/voice/grade", reference, source, result, "--cache", cache], check=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", result / "comparison.mp4", "-map", "0:v", "-map", "0:a", "-f", "null", "-"], check=True)
     return validate(json.loads((result / "report.json").read_text()))
 
 
