@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import math
 import subprocess
 import tempfile
 import unittest
@@ -14,17 +15,18 @@ from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
+from runner import host
 from runner.build import build
-from runner.host import exclusive
 from runner.matrix import POLICY, ROOT, ROWS, Cell
 from runner.transport import capture
 
 
 class Pion(unittest.TestCase):
     def test_capture(self):
-        # A one-second clip with no warmup. The runner reads its counters as the clip ends.
-        with (exclusive(), tempfile.TemporaryDirectory() as directory,
-              patch.dict(POLICY, warmup_s=0, duration_s=dict(clean=1))):
+        # A one-second clip. The runner reads its counters as the clip ends.
+        # Nothing here is graded, so it needs no lock, idle host or warmup.
+        with (tempfile.TemporaryDirectory() as directory, patch.object(host, "MAX_WAIT_MS", math.inf),
+              patch.dict(POLICY, warmup_s=0, min_idle_pct=0, duration_s=dict(clean=1))):
             build([ROOT / "adapters/webrtc-pion-p2p/run"])
             root = Path(directory)
             raw = root / "raw.y4m"

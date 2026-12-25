@@ -8,9 +8,9 @@ quest gate nix develop --command python3 -m unittest discover -s adapters/webrtc
 quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-pion-p2p --scenario low-bw
 ```
 
-The short test uses generated media and the real impaired link. Both captures
-require the shared benchmark lock. The runner diagnostic covers Clean and
-low-bw across all three seeds.
+The short test uses generated media and the real impaired link. It is never graded,
+so a busy host cannot void it. The runner diagnostic covers Clean and low-bw across
+all three seeds. It takes the shared benchmark lock and needs an idle host.
 
 One process runs per role. The impaired role offers, both exchange complete
 descriptions through the control directory, and stock ICE selects the `veth`
