@@ -44,7 +44,7 @@ Implementation steps:
 
 ## Waiting
 
-- moq-dev/moq: [moq-dev/moq#13803](https://github.com/moq-dev/moq/issues/13803) (`moq play --lookahead` and auto-delay bounds), [moq-dev/moq#13806](https://github.com/moq-dev/moq/issues/13806) (`moq-cli` machine-readable metrics, mono `--output-audio`, `--audio-kind`), and [moq-dev/moq#13807](https://github.com/moq-dev/moq/issues/13807) (`moq-tokio` QUIC connection migration) landed on `moq-dev/moq` `main`. Check: all three issues are closed and `moq play --help` exposes `--lookahead`.
+- moq-dev/moq: wait until [moq-dev/moq#13803](https://github.com/moq-dev/moq/issues/13803) (`moq play --lookahead` and auto-delay bounds), [moq-dev/moq#13806](https://github.com/moq-dev/moq/issues/13806) (`moq-cli` machine-readable metrics, mono `--output-audio`, `--audio-kind`), and [moq-dev/moq#13807](https://github.com/moq-dev/moq/issues/13807) (`moq-tokio` QUIC connection migration) land on `moq-dev/moq` `main` and are pinned in `flake.lock`. Check: all three issues are closed and `moq play --help` exposes `--lookahead`.
 
 ## Hosts
 

@@ -1,38 +1,40 @@
-# [M] Simplify site architecture by removing premature trends and unifying A/V and Voice plumbing
+# [M] Simplify site architecture by unifying Astro srcDir trees and timeline scrubbers
 
 ## Goal
 
-Remove the premature `trends/` subsystem, collapse `site/astro.config.ts`'s
-3-`srcDir` split into one normal Astro `src/` tree, and unify the duplicated
-A/V and Voice interactive timeline scrubbers while preserving every live visual
-component and local synthetic preview workflow.
+Collapse `site/astro.config.ts`'s 3-`srcDir` split into one normal Astro `src/`
+tree and unify the duplicated A/V and Voice interactive timeline scrubbers
+while preserving all visual components, working `trends/` pages, and local
+synthetic previews.
 
 ## Plan
 
 Decided 2026-12-24 (maintainer, `/quest-plan`):
 
-- ✅ Delete premature `trends/` (~680 LoC) until at least two comparable
-  published runs exist, collapse `site/src/` + `site/src/voice/` +
-  `site/src/empty/` into one unified Astro tree, and merge the duplicated
-  interactive SVG scrubbers (`site/src/scripts/timeline.ts` and
-  `site/src/voice/scripts/delay.ts`) (rejected: keep `site/` as-is).
+- ✅ Collapse `site/src/` + `site/src/voice/` + `site/src/empty/` into one
+  unified Astro tree and merge the duplicated interactive SVG scrubbers
+  (`site/src/scripts/timeline.ts` and `site/src/voice/scripts/delay.ts`)
+  (rejected: keep the 3-`srcDir` split and duplicated scrubber scripts as-is).
 - ✅ Keep what is genuinely useful rather than cutting LoC for its own sake:
-  preserve all core human-facing visual components (`Matrix.astro`,
-  `Tradeoff.astro`, `Pareto.astro`, `Words.astro`, `Channels.astro`, synced
-  video/audio scrubbing), `llms.txt`, Cloudflare R2 `worker/index.ts`, and
-  `publish/synthetic.py` + `publish/synthetic_voice.py` so local visual
-  development and CI page tests keep working without a 10-hour live capture
-  (trim only unused multi-run trend fixtures in `synthetic*.py` / `site/test/`).
+  - Retain the finished, tested `trends/` pages, JSON routes, and
+    `site/src/scripts/trends.ts` (monthly cron runs start right after the
+    `2027-01-05` launch, so trends gain real multi-run data on `2027-02-01`;
+    hide the Trends nav link while a suite has fewer than two runs instead of
+    deleting and rewriting it).
+  - Retain all core human-facing visual components (`Matrix.astro`,
+    `Tradeoff.astro`, `Pareto.astro`, `Words.astro`, `Channels.astro`, synced
+    video/audio scrubbing), `llms.txt`, Cloudflare R2 `worker/index.ts`, and
+    `publish/synthetic.py` + `publish/synthetic_voice.py` so local visual
+    development and CI page tests keep working without a 10-hour live capture.
 
 Implementation steps:
 
-- Delete `site/src/scripts/trends.ts`, `site/src/components/Trends.astro`,
-  `site/src/lib/trend.ts`, `site/src/pages/trends/`,
-  `site/src/voice/pages/voice/trends/`, trend nav links, and trend-only tests.
 - Replace `site/astro.config.ts`'s dynamic `srcDir` + `injectRoute` workaround
-  with one `src/pages/` tree that conditionally renders A/V, Voice, both, or
-  the empty placeholder cleanly, removing duplicate `404.astro`, `index.astro`,
+  with one `src/pages/` tree that cleanly handles A/V-only, Voice-only, both,
+  or zero published runs, removing duplicate `404.astro`, `index.astro`,
   `llms.txt.ts`, `data.astro`, and `site/src/empty/`.
+- Hide the Trends navigation link for a suite until it has at least two runs
+  while keeping the `/trends/` and `/voice/trends/` routes and tests intact.
 - Extract one shared interactive chart/media-scrubber controller in
   `site/src/scripts/` (handling `ResizeObserver`, pointer/keyboard scrubbing,
   tooltip positioning, `timeupdate` media sync, fetch/retry caching, and

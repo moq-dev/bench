@@ -22,10 +22,12 @@ Decided 2026-12-24 (maintainer, `/quest-plan`):
 
 Implementation steps:
 
-- Unify `tc netem` queue construction in `runner/netns.py` so Voice no longer
-  maintains a separate `qdisc()` implementation in `runner/voice/network.py`,
-  preserving exact packet-splitting (`gso_max_segs 1` + `tbf` parent), seeding,
-  and step-in-place behavior.
+- Move Voice's `tc netem` queue builder into `runner/netns.py` beside A/V's
+  `impair()`, sharing option parsing/validation while keeping the exact `tc`
+  command arguments generated for every A/V and Voice profile byte-identical
+  (A/V `tbf` byte-bounded queues vs Voice `netem` packet-bounded queues) so no
+  locked epoch-1 profile shifts behavior; add a unit test asserting identical
+  `tc` arguments for both suites.
 - Share the `unshare` process-group launch, `host.monitor()` invocation,
   read-only reference integrity (`ctime`) check, profile-immutability check,
   and step-schedule loop helpers between `runner/transport.py` and

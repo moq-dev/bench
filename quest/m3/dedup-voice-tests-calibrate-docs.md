@@ -29,14 +29,17 @@ Implementation steps:
   `adapters.voice_live.Live` instead of duplicating synthetic corpus stamping,
   runner patching, thread pools, and alignment checks.
 - Delete the one-off `--compare-checkpoints` path (`CHECKPOINTS`, `CORRUPTIONS`,
-  `corrupt`, `recognize`, `_spawn`, `comparison_clips`, `score_checkpoint`,
-  `compare_checkpoints`, `comparison_table`, and `--recognize`) from
-  `grader/voice/calibrate.py`, and update `grader/test_voice.py` and
-  `grader/README.md`.
+  `corrupt`, `unpack`, `recognize`, `_spawn`, `comparison_clips`,
+  `score_checkpoint`, `compare_checkpoints`, `comparison_table`, and
+  `--recognize`) from `grader/voice/calibrate.py`, switch `verify()` (line 597)
+  to call `model_dir(cache)` from `grader/voice/model.py` directly so the
+  active recognizer unpacks without `CHECKPOINTS`, and update
+  `grader/test_voice.py` and `grader/README.md`.
 - Trim verbatim contract restatements and redundant matrix/flag tables in
   `runner/README.md`, `grader/README.md`, `publish/README.md`, and surviving
   `adapters/*/README.md` so code/TOML stays the single source of truth.
-- Run `just check` and `just ci`.
+- Run `just check`, `just ci`, and `just voice-verify` (`grader/voice-calibrate --verify`)
+  to prove `--verify` stays green end-to-end.
 
 ## Hosts
 

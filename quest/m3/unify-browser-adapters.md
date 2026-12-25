@@ -2,7 +2,7 @@
 
 ## Goal
 
-Standardize all 7 browser adapters on a single shared Playwright+Node host
+Standardize all 8 browser adapters on a single shared Playwright+Node host
 driver, one shared PulseAudio pipe echo room, and one shared WebRTC
 `getStats()`/SDP observation module under `adapters/chromium/`, eliminating
 three duplicated browser-plumbing layers without changing any media behavior or
@@ -12,16 +12,16 @@ anti-bypass checks.
 
 Decided 2026-12-24 (maintainer, `/quest-plan`):
 
-- ✅ Standardize all 7 browser adapters (`webrtc-chrome-p2p`,
+- ✅ Standardize all 8 browser adapters (`webrtc-chrome-p2p`,
   `webrtc-mediasoup-sfu`, `webrtc-livekit-sfu`, `moq-js-relay`,
-  `moq-js-direct`, `voice-webrtc-chrome`, `voice-webrtc-livekit`, plus
+  `moq-js-direct`, `voice-webrtc-chrome`, `voice-webrtc-livekit`,
   `voice-moq-js`) on ONE shared Playwright+Node driver + ONE shared pipe echo
   room + ONE shared `webrtc-stats.mjs`, superseding
   [moq-dev/bench#66](https://github.com/moq-dev/bench/issues/66) (rejected:
   keep both raw-Chromium Python and Playwright+Node launchers; drop #4). MoQ JS
   rows already require Playwright CDP (`Network.webTransportCreated` /
   `Network.webSocketCreated`) to enforce zero WebSocket fallback, so
-  Playwright+Node is the only paradigm that covers all 7 browser adapters.
+  Playwright+Node is the only paradigm that covers all 8 browser adapters.
 - ✅ Keep `adapters/chromium/{media,worker,audio}.mjs` and `y4m.py` intact
   (shared, well-tested black-box media boundary), and keep `voice-moq-js/page.js`'s
   in-page WebAudio echo loop until `0.24` Sonora AEC3 lands.
