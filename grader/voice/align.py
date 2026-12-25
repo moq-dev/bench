@@ -19,11 +19,6 @@ JITTER = 8
 PERIOD = (audio.RATE // 400, 15 * audio.RATE // 1000)
 REPEATS = 0.9
 SPLICE_STEPS = 5
-# A step may wait less than this, in total, for a packet that brought the rest of it. No lost packet
-# leaves so short a wait, as Opus packets last 2.5 ms or more (RFC 6716, section 2.1.4). It is also the
-# strict end of the shortest silence that listeners notice in noise, 2 to 3 ms (Moore 1993,
-# https://doi.org/10.1111/j.1749-6632.1993.tb22964.x).
-MAX_WAIT_MS = 2
 
 
 def _band(samples):
@@ -109,7 +104,7 @@ def _nodes(reference, captured, clock):
             position = first + peak
             if scores[peak] < 0.5 or loud[position + audio.STEP] - loud[position] < audio.STEP * 32**2:
                 continue
-            if clock[position + audio.STEP - 1] - clock[position] - (audio.STEP - 1) * 1000 / audio.RATE < MAX_WAIT_MS:
+            if audio.unbroken(clock, position):
                 best[position] = float(scores[peak])
         nodes += [(step, position, score) for position, score in best.items()]
     return nodes
