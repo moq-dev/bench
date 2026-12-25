@@ -1,6 +1,7 @@
 """Batches of real grader processes, with scripts in place of the graders."""
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -21,6 +22,38 @@ setsid sleep 1000 &
 echo started > "$1/started"
 case $3 in *bad) exit 3;; *good) exit 0;; esac
 wait
+"""
+
+# Interrupts itself right after fork number `argv[3]`, then exits 0 if `grade` left no child behind.
+INTERRUPTED = """
+import os, signal, subprocess, sys
+from runner import batch
+signal.alarm(20)
+forks, fork_exec = 0, subprocess._fork_exec
+def interrupted(*args):
+    global forks
+    pid = fork_exec(*args)
+    forks += 1
+    if forks == int(sys.argv[3]):
+        signal.raise_signal(signal.SIGINT)
+    return pid
+subprocess._fork_exec = interrupted
+try:
+    batch.grade(sys.argv[1], [(sys.argv[2], sys.argv[2], "slow")] * 2)
+except KeyboardInterrupt:
+    try:
+        os.waitpid(-1, os.WNOHANG)
+    except ChildProcessError:
+        sys.exit(0)
+sys.exit(1)
+"""
+
+# Arms nothing until the test says so.
+SLOW_SETPRIV = """#!/bin/sh
+exec 3>"$ROOT/alive"
+echo setpriv > "$ROOT/started"
+read _ < "$ROOT/go"
+exec "$SETPRIV" "$@"
 """
 
 
@@ -71,6 +104,36 @@ class Batch(unittest.TestCase):
                 os.set_blocking(self.alive, True)
                 self.assertEqual(os.read(self.alive, 1), b"")
                 os.set_blocking(self.alive, False)
+
+    def test_an_interrupted_launch_leaves_no_grader(self):
+        for fork in (1, 2):
+            with self.subTest(fork=fork):
+                subprocess.run([sys.executable, "-c", INTERRUPTED, self.grader, self.root, str(fork)], check=True)
+                self.assert_all_gone()
+
+    def test_no_grader_starts_after_the_runner_died(self):
+        os.mkfifo(self.root / "go")
+        started, go = (os.open(self.root / name, os.O_RDWR | os.O_NONBLOCK) for name in ("started", "go"))
+        self.addCleanup(os.close, started)
+        self.addCleanup(os.close, go)
+        path = self.root / "bin"
+        path.mkdir()
+        (path / "setpriv").write_text(SLOW_SETPRIV)
+        (path / "setpriv").chmod(0o755)
+        env = {**os.environ, "PATH": f"{path}:{os.environ['PATH']}", "ROOT": str(self.root),
+               "SETPRIV": shutil.which("setpriv")}
+        code = "import sys; from runner import batch; batch.grade(sys.argv[1], [(sys.argv[2], sys.argv[2], 'good')])"
+        runner = subprocess.Popen([sys.executable, "-c", code, self.grader, self.root], env=env)
+        os.set_blocking(started, True)
+        self.assertEqual(os.read(started, 100), b"setpriv\n")
+        os.set_blocking(started, False)
+        runner.kill()
+        runner.wait()
+        os.write(go, b"\n")
+        os.set_blocking(self.alive, True)
+        self.assertEqual(os.read(self.alive, 1), b"")
+        with self.assertRaises(BlockingIOError):
+            os.read(started, 1)
 
     def test_clean_passes_before_anything_else_is_captured(self):
         events = []
