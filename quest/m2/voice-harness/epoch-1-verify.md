@@ -30,6 +30,11 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
 
+## Required
+
+- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - rehearsal must exercise final Voice schema 15 and `p99` grading/packaging
+- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - rehearsal must exercise capture-namespace PID/RSS attribution through the packager
+
 ## Related
 
 - [moq-dev/bench#9](https://github.com/moq-dev/bench/issues/9) - parent Voice AI harness and contender matrix issue
