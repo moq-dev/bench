@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..netns import STEP_LATE_MS
+from ..netns import on_schedule
 
 
 @dataclass(frozen=True)
@@ -100,7 +100,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         if type(phase.get("counter")) is not int or type(phase.get("timestamp_ms")) not in (int, float):
             raise ValueError("incomplete Linux netem phase evidence")
         # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
-        if type(phase.get("scheduled_ms")) not in (int, float) or not 0 <= phase["timestamp_ms"] - phase["scheduled_ms"] < STEP_LATE_MS:
+        if type(phase.get("scheduled_ms")) not in (int, float) or not on_schedule(phase["scheduled_ms"], phase["timestamp_ms"]):
             raise ValueError("impairment step applied off schedule")
         previous = phase["phase"]
     if type(encoded_bytes) is not int or encoded_bytes <= 0:

@@ -5,15 +5,14 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import unittest
 from itertools import product
-from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 from unittest.mock import patch
 
 from . import batch
+from .testing import Folder, on_linux
 
 # Each grader leaves a child in a session of its own, and both hold `alive` open.
 GRADER = """#!/bin/sh
@@ -61,12 +60,10 @@ class Cell(NamedTuple):
     path: str
 
 
-@unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-class Batch(unittest.TestCase):
+@on_linux
+class Batch(Folder):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        super().setUp()
         self.grader = self.root / "grader"
         self.grader.write_text(GRADER)
         self.grader.chmod(0o755)
