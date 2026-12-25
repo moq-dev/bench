@@ -55,30 +55,48 @@ yet exercise:
 
 ### Implementation steps
 
-1. **Extend room simulator & reference echo synthesis (`adapters/chromium/room.py`, `grader/voice/rir.py`)**:
-   - Keep `voice-epoch-1`'s existing `synthesize_echo()` and `Room.render()`
-     behavior byte-identical when new optional parameters are absent/zero.
-   - Add optional deterministic parameters shared between
-     `adapters/chromium/room.py` (live PulseAudio room) and
-     `grader/voice/rir.py` (grader reference echo):
+1. **Extend both live room simulators & reference echo synthesis (`adapters/chromium/room.py`, `adapters/voice-moq-js/run`, `adapters/voice-moq-js/page.js`, `grader/voice/rir.py`)**:
+   - Keep `voice-epoch-1`'s existing `synthesize_echo()`, `Room.render()`, and
+     `voice-moq-js`'s `page.js` linear room behavior byte-identical when the
+     new optional parameters are absent/zero.
+   - Add optional deterministic parameters shared identically across
+     `grader/voice/rir.py` (grader reference echo),
+     `adapters/chromium/room.py` (live PulseAudio pipe room for Chromium
+     WebRTC and LiveKit SFU rows), and `adapters/voice-moq-js/run` +
+     `adapters/voice-moq-js/page.js` (in-page Web Audio room used by
+     `moq-js-direct` and `moq-js-relay` today):
      - `nonlinear_drive: float = 0.0`: when `> 0`, apply normalized
        `tanh(drive * x) / tanh(drive)` to normalized speaker samples before
        RIR convolution (modeling speaker amplifier/transducer saturation).
      - `clock_drift_ppm: float = 0.0` and `delay_jump: { at_ms: int, delta_ms: int } | None`:
        apply deterministic fractional-sample resampling (`1 + ppm * 1e-6`) and
-       a smooth sample-exact delay-line expansion at `at_ms` in both the live
-       room simulator and the grader's reference echo so `derive_masks()` and
-       `score_aec()` / `score_aecmos()` stay sample-aligned without leaking
-       ground truth to adapters.
-   - Enforce anti-bypass invariants (`AGENTS.md` Rule 2): the room simulator
-     applies these distortions strictly inside the runner-owned acoustic loop
-     between `speaker` and `microphone` pipes; adapters never learn the RIR,
-     `nonlinear_drive`, `clock_drift_ppm`, or `delay_jump`.
+       a sample-exact delay-line expansion at `at_ms` in every live room
+       simulator and in `grader/voice/rir.py:synthesize_echo()` so
+       `derive_masks()`, `score_aec()`, and `score_aecmos()` stay sample-aligned
+       across all five browser AEC rows.
+   - In `adapters/voice-moq-js/run:echo()` and `adapters/voice-moq-js/page.js:186-225`,
+     pass `nonlinear_drive`, `clock_drift_ppm`, and `delay_jump` into a
+     deterministic room `AudioWorkletProcessor` in `page.js` (inserting the
+     exact same `tanh` saturation before `ConvolverNode` and sample-accurate
+     drift/delay-jump line whenever those parameters are non-zero, keeping
+     `voice-moq-js`'s existing tap + `AudioData` pipeline intact until `0.24`
+     AEC moves it onto `openRoom()`) with a dedicated parity test asserting
+     sample-level agreement with `grader/voice/rir.py:synthesize_echo()`.
+   - Preserve anti-bypass boundaries (`AGENTS.md` Rule 2):
+     `adapters/chromium/room.py` keeps the RIR and distortions strictly inside
+     the runner-owned PulseAudio loop, and `adapters/voice-moq-js/page.js`
+     passes room parameters strictly to the harness's synthetic room stage
+     (never exposing them to `@moq/publish` or `@moq/watch` SDK code).
 
 2. **Add `profiles/voice-epoch-2/policy.toml` (epoch = 2) and runner support**:
    - Copy `voice-epoch-1`'s locked policy into `profiles/voice-epoch-2/policy.toml`
-     with `epoch = 2`, `schema_version = 1`, keeping all existing scenarios and
-     adding the four conferencing AEC stress scenarios (`kind = "aec"`):
+     with `epoch = 2` while carrying forward the grader's current monotonic
+     `SCHEMA_VERSION` from `main` (bumping `SCHEMA_VERSION` by `+1` only if
+     epoch 2 adds new report fields — never resetting `schema_version = 1`,
+     since `runner/voice/bundle.py:47` requires `POLICY["schema_version"] ==
+     SCHEMA_VERSION` and `grader/voice/report.py:34-46` gates barge-in and
+     provenance checks on `version >= 4` / `>= 7`). Keep all existing scenarios
+     and add the four conferencing AEC stress scenarios (`kind = "aec"`):
      - `[scenarios.aec-large-room]`: `rir_asset_id = "rir-large-room"`,
        `acoustic_delay_ms = 80`, `far_lead_ms = 1000`, `enr_db = 0`, `1 ms` link.
      - `[scenarios.aec-loud-nonlinear]`: `rir_asset_id = "rir-small-room"`,
@@ -100,24 +118,30 @@ yet exercise:
      in `publish/` and `site/`.
 
 3. **Grade & display multi-scenario AEC results (`grader/voice/`, `publish/`, `site/`)**:
-   - Update `grader/voice/score.py` to pass each scenario's optional
-     `nonlinear_drive`, `clock_drift_ppm`, and `delay_jump_*` metadata into
-     `synthesize_echo()`, scoring every AEC stress scenario with `erle_db`,
-     `false_barge_in_rate_pct`, `double_talk_wer`, `entity_accuracy_pct`,
-     `speech_coverage_pct`, `aecmos_echo`, `aecmos_deg`, `clicks`, `buzz_ms`,
-     `true_peak_dbtp`, `clipped_samples`, `loudness_lufs`, and `dnsmos_*`.
+   - Update `grader/voice/report.py:validate()` to accept `epoch in (1, 2)`
+     while retaining strict epoch-1 provenance/barge-in checks across the
+     monotonic `SCHEMA_VERSION` line, and update `grader/voice/score.py` to
+     pass each scenario's optional `nonlinear_drive`, `clock_drift_ppm`, and
+     `delay_jump_*` metadata into `synthesize_echo()`, scoring every AEC stress
+     scenario with `erle_db`, `false_barge_in_rate_pct`, `double_talk_wer`,
+     `entity_accuracy_pct`, `speech_coverage_pct`, `aecmos_echo`,
+     `aecmos_deg`, `clicks`, `buzz_ms`, `true_peak_dbtp`, `clipped_samples`,
+     `loudness_lufs`, and `dnsmos_*`.
    - Add scenario labels/descriptions to `publish/voice.json`, epoch-2 schema
-     support in `site/src/lib/data.ts` (`KNOWN.voice[2]`) and
-     `publish/voice.py` (never mixing epoch 1 and epoch 2 runs in one view,
-     per `AGENTS.md` Rule 5-6), and update `publish/synthetic_voice.py` so the
-     site renders all five AEC rooms cleanly under the Echo group picker.
+     support in `site/src/lib/data.ts` (`KNOWN.voice[2]` carrying the active
+     monotonic `SCHEMA_VERSION`) and `publish/voice.py` (never mixing epoch 1
+     and epoch 2 runs in one view, per `AGENTS.md` Rule 5-6), and update
+     `publish/synthetic_voice.py` so the site renders all five AEC rooms
+     cleanly under the Echo group picker.
 
 4. **Verification**:
-   - Add unit tests in `grader/test_voice.py` and `runner/test_voice.py`
-     proving live `Room` output matches offline `synthesize_echo()` across
-     non-linear drive, clock drift, and delay jump, and proving a linear-only
-     canceller degrades measurably on `aec-loud-nonlinear` and
-     `aec-delay-jump-drift` in `aecmos_echo` / `erle_db`.
+   - Add unit tests in `grader/test_voice.py`, `runner/test_voice.py`, and
+     `adapters/voice-moq-js/` proving **both** `adapters/chromium/room.py`
+     `Room` and `adapters/voice-moq-js/page.js`'s in-page room transform match
+     offline `synthesize_echo()` across non-linear drive, clock drift, and
+     delay jump, and proving a linear-only canceller degrades measurably on
+     `aec-loud-nonlinear` and `aec-delay-jump-drift` in `aecmos_echo` /
+     `erle_db`.
    - Extend `grader/voice/calibrate.py` with synthetic-room checks for the
      four new acoustic distortions.
    - Run live headless Chromium smoke captures on `webrtc-chrome-default` and

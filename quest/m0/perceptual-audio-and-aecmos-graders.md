@@ -114,7 +114,7 @@ pinned `voice-epoch-1` corpus):
        zero `librosa`/`scipy`/`torch` dependencies), returning
        `{"aecmos_echo": float, "aecmos_deg": float}`.
 
-3. **Pilot-safe signal boundaries & wiring into A/V and Voice graders**:
+3. **Pilot-safe, clock-jitter-safe signal boundaries & wiring into A/V and Voice graders**:
    - **Critical pilot-cancellation rule**: the 6 kchip/s `+/-400` alignment
      pilot switches every 8 samples (`0.0244` second difference, 24x above the
      click floor) and would cause false clicks and lower `dnsmos_bak` if left
@@ -123,8 +123,19 @@ pinned `voice-epoch-1` corpus):
      - Compute `true_peak_dbtp` and `clipped_samples` on the **raw** captured
        PCM (post-warmup for A/V).
      - Compute `clicks`, `buzz_ms`, `loudness_lufs`, and `dnsmos_{sig,bak,ovr}`
-       on the **pilot-cancelled** captured PCM (`clean`, projected onto the
-       playout grid so real dropouts/stalls remain present as silence gaps).
+       on the **pilot-cancelled** captured PCM (`clean`) materialized through
+       a `MAX_WAIT_MS`-coalescing playout helper (`materialize_playout(clean, clock)`).
+   - **Critical capture-clock jitter rule (`MAX_WAIT_MS = 2 ms`)**: native rows
+     like `adapters/voice-webrtc-pion/playout.go` start a new timestamp block
+     whenever a packet arrives even 0.3 ms after the previous block ends,
+     whereas Chromium rows smooth clocks in `adapters/chromium/audio.mjs`.
+     Zero-filling sub-2 ms clock gaps with `_project_caller_grid` would inject
+     14-sample synthetic holes into native rows and bias `clicks` and DNSMOS
+     against them, violating `grader/audio.py:20` (`MAX_WAIT_MS = 2`,
+     `unbroken()`). Therefore `materialize_playout(clean, clock)` concatenates
+     consecutive capture blocks seamlessly whenever the inter-block wait is
+     `< audio.MAX_WAIT_MS`, and inserts zero-filled silence **only** for real
+     stalls `>= audio.MAX_WAIT_MS`.
    - **A/V (`grader/audio.py`, `grader/grade.py`, `grader/report.py`)**:
      - Cancel the 6 kchip/s pilot on matched post-warmup windows in
        `grader/audio.py` (sharing the cancellation helper with Voice so there
@@ -168,12 +179,17 @@ pinned `voice-epoch-1` corpus):
      = 0 clicks, single step discontinuity = 1 click, 128-sample buzz =
      positive `buzz_ms`), 4x True Peak (catching inter-sample peak > 0 dBTP
      and `+6 dB` rail clipping), BS.1770 LUFS against a known `-23 LUFS`
-     reference tone, pilot-cancellation non-interference, and schema
-     validation.
+     reference tone, pilot-cancellation non-interference, **jittered
+     multi-block capture clocks** (proving inter-block waits `< MAX_WAIT_MS`,
+     e.g. `0.3 ms` and `1.5 ms` as in `playout.go`, yield `clicks == 0` and
+     unaffected DNSMOS while real `>= MAX_WAIT_MS` stalls register clicks and
+     lower DNSMOS), and schema validation.
    - Extend `grader/voice/calibrate.py` (`grader/voice-calibrate --verify`)
      with automated perceptual assertions:
-     - Clean + WSOLA `+/-10%` produce `clicks == 0`, `buzz_ms == 0`,
-       `clipped_samples == 0`, and DNSMOS OVR within `0.15` of clean.
+     - Clean + WSOLA `+/-10%` + a jittered multi-block clock (`0.3 ms` /
+       `1.5 ms` waits below `MAX_WAIT_MS`) produce `clicks == 0`,
+       `buzz_ms == 0`, `clipped_samples == 0`, and DNSMOS OVR within `0.15` of
+       clean.
      - 20 ms loss with `concealed_opus` scores strictly higher `dnsmos_ovr`
        and strictly fewer `clicks` than zero-filled holes.
      - `+6 dB` clipped capture triggers `clipped_samples > 0` and
@@ -194,7 +210,7 @@ pinned `voice-epoch-1` corpus):
 
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - parallel pre-launch epoch-1 schema bump (coordinate `SCHEMA_VERSION` +1 on `main`)
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - parallel pre-launch epoch-1 metric addition
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - publishes epoch-1 A/V metrics
-- [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - publishes voice-epoch-1 metrics
-- [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - exercises voice-epoch-1 schema before launch
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on this quest so epoch 1 locks with these metrics
+- [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on this quest so `voice-epoch-1` locks with these metrics
+- [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - gated on this quest so rehearsal exercises the final ONNX graders and schema before launch
 - [Add post-launch conferencing AEC room stress suite](/quest/m3/conferencing-aec-stress-suite.md) - consumes AECMOS-48k and artifact metrics on harder conferencing rooms

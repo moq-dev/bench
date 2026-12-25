@@ -30,10 +30,11 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
 
 Decided 2026-12-25 (maintainer, `/quest-plan`):
 
-- ✅ Hold the first A/V publication until the three `m0` epoch-1 hardening
+- ✅ Hold the first A/V publication until the four `m0` epoch-1 hardening
   quests (`p99`/recovery/link series, WebRTC CPU-limitation gate & drain tail,
-  and per-role CPU/RSS) land so epoch 1 locks with those metrics and gates in
-  place (rejected: launch on schema 9 and defer to epoch 2; keep non-blocking).
+  per-role CPU/RSS, and non-gating perceptual/DSP audio grading) land so
+  epoch 1 locks with those metrics and gates in place (rejected: launch on
+  schema 9 and defer to epoch 2; keep non-blocking).
 
 Steps:
 
@@ -74,6 +75,7 @@ Steps:
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks `p99`, post-step recovery, and 100 ms link series into epoch 1 before first publication
 - [Enforce WebRTC CPU-limitation gates and widen browser drain tail](/quest/m0/cpu-limitation-and-drain-hardening.md) - proves zero software-encode CPU throttling and full deep-queue tail capture before epoch 1 locks
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes server/client CPU and peak RSS in epoch 1
+- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - locks non-gating clicks/buzz, True Peak/LUFS, and DNSMOS P.835 into epoch 1 before first publication
 
 ## Related
 
