@@ -1,15 +1,15 @@
 ---
-import AvNotes from "@/components/AvNotes.astro";
 import AvTradeoff from "@/components/AvTradeoff.astro";
 import Bitrates from "@/components/Bitrates.astro";
 import Capacity from "@/components/Capacity.astro";
+import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
-	return Object.entries(latest().suites).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
+	return Object.entries(latest()?.suites ?? {}).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
 }
 
 const run = latest();
@@ -48,5 +48,5 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 			/>
 		</section>
 	))}
-	<AvNotes run={run} notes={avNotes(run, suite, Object.keys(run.metrics))} />
+	<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics))} />
 </Page>

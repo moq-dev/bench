@@ -4,8 +4,8 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
-import { type Band, made, parse, parts, spans } from "@/voice/lib/delay";
-import { canceller, cell as cellOf, dropout, groupOf, notes, page, shown, TABLES } from "@/voice/lib/run";
+import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
+import { canceller, cell as cellOf, dropout, groupOf, notes, page, shown, TABLES } from "@/lib/voice/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");

@@ -22,7 +22,8 @@ const tabs = run && [
 	...("suites" in run
 		? Object.entries(run.suites as Record<string, { label: string }>).map(([id, suite], i) => ({ id, href: i ? `/${id}/` : "/", label: suite.label }))
 		: [{ id: "results", href: root, label: "Results" }]),
-	{ id: "trends", href: `${root}trends/`, label: "Trends" },
+	// One run has no trend. Its page is still there for whoever has the link.
+	...(runs(run.suite).length > 1 ? [{ id: "trends", href: `${root}trends/`, label: "Trends" }] : []),
 	{ id: "data", href: `${root}data/`, label: "Method & data" },
 ];
 const kinds = runs().length && runs("voice").length ? ([["av", "/", "Video calls"], ["voice", "/voice/", "Voice AI"]] as const) : [];

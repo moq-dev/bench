@@ -1,21 +1,21 @@
 ---
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
+import Notes from "@/components/Notes.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Seeds from "@/components/Seeds.astro";
 import Switch from "@/components/Switch.astro";
+import Channels from "@/components/voice/Channels.astro";
+import Delay from "@/components/voice/Delay.astro";
+import Words from "@/components/voice/Words.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
 import { rate, rows } from "@/lib/views";
-import Channels from "@/voice/components/Channels.astro";
-import Delay from "@/voice/components/Delay.astro";
-import Notes from "@/voice/components/Notes.astro";
-import Words from "@/voice/components/Words.astro";
-import { VOICE_DOCS } from "@/voice/lib/files";
-import { canceller, cell, conditions, groupOf, notes, page, tables, time } from "@/voice/lib/run";
+import { VOICE_DOCS } from "@/lib/voice/files";
+import { canceller, cell, conditions, groupOf, notes, page, tables, time } from "@/lib/voice/run";
 
 export function getStaticPaths() {
-	return Object.keys(latest("voice").cells).map((path) => {
+	return Object.keys(latest("voice")?.cells ?? {}).map((path) => {
 		const [adapter, scenario] = path.split("/");
 		return { params: { adapter, scenario } };
 	});
@@ -147,7 +147,6 @@ const raw = [
 	}
 
 	dl {
-		margin: 0;
 		display: grid;
 		gap: 0.3rem;
 	}
@@ -159,9 +158,5 @@ const raw = [
 
 	dt {
 		color: var(--soft);
-	}
-
-	dd {
-		margin: 0;
 	}
 </style>

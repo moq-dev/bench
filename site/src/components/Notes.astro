@@ -1,11 +1,11 @@
 ---
-// What is not equal between the rows of a test.
-import type { VoiceRun } from "@/voice/lib/run";
+// What is not equal between the stacks on a page.
+import type { AnyRun, Note } from "@/lib/data";
 
 interface Props {
-	run: VoiceRun;
-	notes: VoiceRun["notes"];
-	/** Leave out the names, where the page is about one row. */
+	run: Pick<AnyRun, "adapters">;
+	notes: Pick<Note, "about" | "adapters" | "url">[];
+	/** Leave out the names where the page is about one stack. */
 	bare?: boolean;
 	title?: string;
 }

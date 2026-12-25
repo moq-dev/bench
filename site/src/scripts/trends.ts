@@ -3,6 +3,7 @@
 import type { Metric, Mode } from "@/lib/data";
 import { absent, between, format, GAPS } from "@/lib/readout";
 import { type History, lanes, type Mark, type Point, segments, strokes } from "@/lib/trend";
+import { get, keep, why } from "./load";
 import { drawing, node } from "./svg";
 
 const WIDTH = 330;
@@ -20,7 +21,7 @@ if (!root || !form || !panels || !note || !twin) throw new Error("the trends mar
 const config: { base: string; metrics: Record<string, Metric>; adapters: { id: string; label: string }[] } = JSON.parse(
 	root.querySelector("script")?.textContent ?? "",
 );
-const cache = new Map<string, Promise<History>>();
+const histories = keep<History>(async (network) => (await get(`${config.base}${network}.json`)).json());
 let turn = 0;
 
 /** Say one value with its spread. */
@@ -200,15 +201,7 @@ async function update() {
 	const [metric = "", network = "", mode = "sender"] = ["metric", "network", "mode"].map(pick);
 	note.textContent = config.metrics[metric].about;
 	try {
-		let found = cache.get(network);
-		if (!found) {
-			found = fetch(`${config.base}${network}.json`).then((response) => {
-				if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				return response.json();
-			});
-			cache.set(network, found);
-		}
-		const history = (await found)[mode as Mode];
+		const history = (await histories(network))[mode as Mode];
 		if (mine !== turn) return;
 		const rows = config.adapters
 			.filter(({ id }) => history[id])
@@ -225,6 +218,7 @@ async function update() {
 				const figure = document.createElement("figure");
 				const caption = document.createElement("figcaption");
 				caption.textContent = label;
+				figure.className = "card";
 				figure.append(caption, draw(points, keys, domains));
 				return figure;
 			}),
@@ -236,9 +230,7 @@ async function update() {
 		else if (rows.length < config.adapters.length)
 			note.textContent += rows.length ? " Stacks with no such row are left out." : " Nothing runs this way.";
 	} catch (error) {
-		cache.delete(network);
-		if (mine === turn)
-			note.textContent = `The history did not load (${error instanceof Error ? error.message : error}). Change a choice to retry.`;
+		if (mine === turn) note.textContent = `The history did not load (${why(error)}). Change a choice to retry.`;
 	}
 }
 
