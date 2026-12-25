@@ -1,8 +1,7 @@
 # A/V runner
 
 Run from the repository root on a dedicated Linux benchmark host. The full
-command requires all seven executables listed in [the registry](matrix.py).
-They ship in the adapter quests. The host must allow unprivileged user
+command runs every row in [the registry](matrix.py). The host must allow unprivileged user
 namespaces. The runner checks for iproute2 6.7 or newer, the first
 with a seeded `tc netem`, and for Linux 6.13 or newer, the first whose `tbf`
 counts a batched UDP send in its backlog.
@@ -182,17 +181,13 @@ read from the live sender and SFU. One of its three rungs looks like this:
 | `sfu_rids` | RIDs registered on the SFU's producer or track |
 | `layers` | Video `outbound-rtp` stats per RID, with the codec MIME type in lowercase |
 
-All sources must agree on three active RIDs. Every RID must transmit on Clean
-and in receiver mode, with heights ascending to 720. On an impaired sender
-uplink, top rungs may stay at zero frames and bytes if every rung below the
-lowest dormant one transmits and a transmitting rung spent time limited by
-`bandwidth`. A dormant layer may omit `codec`, `encoder` and frame dimensions.
+An impaired sender uplink may leave top rungs dormant, but only if a transmitting rung spent
+time limited by `bandwidth`. A dormant layer may omit `codec`, `encoder` and frame dimensions.
 
 Relay rows report a `ladder` object from the live catalog and session stats.
 `catalog_renditions` lists three H.264 renditions (`name`, `codec`, `width`,
-`height`) ascending to 1280×720. `active_renditions` lists those that
-transmitted (`name`, `frames_sent`, `bytes_sent`). Clean requires the 720p
-rendition and impaired runs require at least one.
+`height`). `active_renditions` lists those that
+transmitted (`name`, `frames_sent`, `bytes_sent`).
 
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
@@ -356,21 +351,17 @@ One case stays ambiguous. When an adapter's own threads queue behind each other
 while other work also runs, the wait counts as contention. Rerun on a quiet
 host, where the last rule keeps the result.
 
-The epoch-1 Clean gates enforce objective capture integrity only on the scored
-window of every seed: native 1280×720 decoding in every frame, at least 98%
-frame coverage, all startup metrics present with 720p reached within the
-warmup, mean VMAF at least 70, ViSQOL MOS at least 2.8, at least 98% audio
-coverage, and at most 2% silence. Subjective metrics (latency, cadence, lip-sync
+The Clean gates, `[clean]` in the [policy](../profiles/epoch-1/policy.toml), enforce objective
+capture integrity only, on the scored window of every seed. They also require native 1280×720 in
+every frame, 720p reached within the warmup, and silence within `max_silence_pct`. Subjective metrics (latency, cadence, lip-sync
 offset) are reported neutrally rather than gated on Clean. Offline stamping and
 grading are outside the monitored window, and never overlap it.
 
 ## Voice AI epoch-1 harness
 
 Voice adapters use the audio-only contract exposed by `python3 -m runner.voice`.
-The runner passes `--scenario`, `--max-latency-ms`, `--input-dir`, `--output-dir`,
-`--impairment-endpoint`, `--manifest-out`, `--events-out`, `--uplink-asset`,
-`--downlink-asset`, and `--tts-speed` to each adapter. The asset flags carry the epoch policy's
-pinned IDs and each role's metadata must echo them.
+The runner passes the flags in [`network.py`](voice/network.py) to each adapter. The asset flags
+carry the epoch policy's pinned IDs and each role's metadata must echo them.
 `ws-opus` negotiates Opus at 48 kHz mono. The explicit `ws-pcm16` row negotiates
 raw 24 kHz mono PCM16 binary frames. JSON manifests must contain live negotiated
 values, encoded byte counters for both directions, component pins, and the selected
@@ -394,9 +385,7 @@ settings. Uplink profiles must emit a monotonic `utterance_started` or
 `speech_started` event. NAT-rebind callers bind the initial caller veth address
 and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
-directory alongside the grader's uplink and downlink captures. The epoch policy
-pins `uplink_asset_id = "caller-turn-01"` and `downlink_asset_id =
-"downlink-reply-01"`, and both role metadata files must report those IDs. Every Opus row
+directory alongside the grader's uplink and downlink captures. Every Opus row
 encodes mono speech at 32 kbit/s. The caller finishes its turn, recovering from any address
 rotation, before the agent replies. In `aec`, the
 caller interrupts the reply `far_lead_ms` after it starts playing and echoes the
@@ -462,16 +451,11 @@ Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 happened. The runner voids a capture whose stamp falls outside it, so convert
 browser `performance.now()` readings before writing them.
 
-Every adapter runs a scenario at the same `max_latency` budget, 750 ms by default. The
-`pareto-*` scenarios repeat `blackout-500-mid` and `blackout-1500-mid` at 150, 350, 1500 and
-3000 ms, and `blackout-1500-end` at 1500 ms. Those three are the sweep's 750 ms points. The end
-of a turn has its own test because `webrtc-chrome-tuned` pays less for a bigger budget there. The
-runner refuses two scenarios with the same link and budget.
-
-Six rows have no uplink skip ceiling to sweep: `webrtc-chrome-default`, `webrtc-chrome-tuned`,
-`webrtc-livekit-sfu`, `webrtc-pion-p2p`, `ws-opus` and `ws-pcm16`, listed as `UNBUDGETED` in
-[the matrix](voice/matrix.py). They skip `pareto-*`, which would only repeat their dropout cells,
-and a run that asks for it is refused.
+Every adapter runs a scenario at the same `max_latency` budget. The `pareto-*` scenarios repeat
+dropout cells at other budgets. The end of a turn has its own test because `webrtc-chrome-tuned`
+pays less for a bigger budget there. Rows without an uplink skip ceiling, `UNBUDGETED` in
+[the matrix](voice/matrix.py), skip `pareto-*`, which would only repeat their dropout cells.
+The runner refuses two scenarios with the same link and budget.
 
 A manifest's `max_latency_ms` is the skip ceiling the live receiver applied, and `min_latency_ms` is
 the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitterBufferTarget` is a

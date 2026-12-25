@@ -8,42 +8,48 @@ judges speech quality, which a busy host would fail here.
 import json
 import shutil
 import sys
+import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from functools import partial
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
 from grader.audio import RATE, read_wav, write_wav
-from grader.stamp import pilot
+from grader.stamp import VOICE_ROLES, pilot
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _alignment, _clock
 from runner.test_build import built
-from runner.test_voice import Isolated, blame_host, good_report, graded_by
+from runner.test_voice import Isolated, blame_host, good_report, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell
 
 # The utterance must outlast the 5 s address rotation.
-CLIPS = ((POLICY["uplink_asset_id"], 6.5), (POLICY["downlink_asset_id"], 4.5))
+UTTERANCE_S = 6.5
+ROOM = VOICE_ROLES[AEC["rir_asset_id"]][1]
 
 
-def synthetic_corpus(cache, source):
+def synthetic_corpus(cache, source, reply_s):
     """Write syllable-like noise bursts under the pinned asset IDs."""
     source.mkdir()
     noise = np.random.default_rng(3)
     assets = []
-    for asset_id, seconds in CLIPS:
+    for asset_id, seconds in ((POLICY["uplink_asset_id"], UTTERANCE_S), (POLICY["downlink_asset_id"], reply_s)):
         count = int(seconds * RATE)
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
-        write_wav(source / f"{asset_id}.wav", np.clip(speech + pilot(count), -32768, 32767))
-        assets.append({"id": asset_id, "path": f"{asset_id}.wav"})
-    rir = np.zeros(4800)
+        path = VOICE_ROLES[asset_id][1]
+        write_wav(source / path, np.clip(speech + pilot(count), -32768, 32767))
+        assets.append({"id": asset_id, "path": path})
+    # It ends on its last reflection, like the pinned rooms. A voice codec would not send silence after it.
+    rir = np.zeros(2401)
     rir[[24, 900, 2400]] = 16000, 5000, 2000
-    write_wav(source / "rir.wav", rir)
-    assets.append({"id": AEC["rir_asset_id"], "path": "rir.wav"})
+    write_wav(source / ROOM, rir)
+    assets.append({"id": AEC["rir_asset_id"], "path": ROOM})
     (source / "corpus.json").write_text(json.dumps({"assets": assets}))
 
 
@@ -62,30 +68,62 @@ def keep_capture(source, work, destination):
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(Isolated):
-    @patch.object(run, "stamp_voice_from_cache", synthetic_corpus)
+    # Cells to capture once for the whole class. Tests may also run their own with `run_cells`.
+    CELLS = ()
+    # How many calls run together. None runs them all.
+    WORKERS = None
+    REPLY_S = 4.5
+    # Build tools that the adapter also runs its shipped code with.
+    RUNTIMES = ()
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if cls.CELLS:
+            cls.folders = cls.capture(Path(cls.enterClassContext(tempfile.TemporaryDirectory())), cls.CELLS)
+
+    @classmethod
     @graded_by(keep_capture)
-    @patch.object(run, "VOICE_SEEDS", (1,))
-    @patch.object(run, "exclusive", nullcontext)
-    def run_cells(self, adapter, *profiles):
-        """Run each profile once, inside a `judged` test, and return its evidence directory by name."""
+    # Unscored runs may share the host with each other and with real benchmarks.
+    @patch.multiple(run, VOICE_SEEDS=(1,), exclusive=nullcontext, sample=idle_sample)
+    def capture(cls, root, cells):
+        """Run each cell once and return its evidence directory by cell."""
         # Each cell has its own namespaces, so a one-cell matrix per thread runs them together.
         thread = threading.local()
 
-        def run_cell(profile):
-            thread.cell = VoiceCell(adapter, profile)
-            output = self.root / profile
+        def run_cell(cell):
+            thread.cell = cell
+            output = root / cell.adapter / cell.profile
             with blame_host():
-                run.run_voice(output, adapter=adapter)
-            return output / thread.cell.path / "1"
+                run.run_voice(output, adapter=cell.adapter)
+            return output / cell.path / "1"
 
-        with (built([run.executable(adapter)]), patch.object(run, "voice_matrix", lambda: [thread.cell]),
-              ThreadPoolExecutor(len(profiles)) as pool):
-            folders = dict(zip(profiles, pool.map(run_cell, profiles)))
+        with (built({run.executable(cell.adapter) for cell in cells}, cls.RUNTIMES),
+              patch.multiple(run, voice_matrix=lambda: [thread.cell],
+                             stamp_voice_from_cache=partial(synthetic_corpus, reply_s=cls.REPLY_S)),
+              ThreadPoolExecutor(cls.WORKERS or len(cells)) as pool):
+            return dict(zip(cells, pool.map(run_cell, cells)))
+
+    def run_cells(self, adapter, *profiles):
+        """Run each profile once, inside a `judged` test, and return its evidence directory by name."""
+        folders = self.capture(self.root, [VoiceCell(adapter, profile) for profile in profiles])
         self.calls += folders.values()
-        return folders
+        return {cell.profile: folder for cell, folder in folders.items()}
+
+    def each(self, profile, check):
+        """Check the evidence directory, manifest and impairment report of every class cell on this profile."""
+        cells = [cell for cell in self.CELLS if cell.profile == profile]
+        self.assertTrue(cells)
+        for cell in cells:
+            folder = self.folders[cell]
+            with self.subTest(row=cell.adapter), blame_host([folder]):
+                check(folder, self.manifest(folder), self.impairment(folder))
 
     def manifest(self, folder):
         return json.loads((folder / "adapter.json").read_text())
+
+    def impairment(self, folder):
+        return json.loads((folder / "impairment.report.json").read_text())
 
     def track(self, folder, capture):
         """Return each 10 ms source step's latency, or None where it was lost."""
@@ -93,7 +131,7 @@ class Live(Isolated):
             "uplink": ("audio.wav", POLICY["uplink_asset_id"], "timestamps.json"),
             "downlink": ("downlink.wav", POLICY["downlink_asset_id"], "downlink_timestamps.json"),
         }[capture]
-        reference, captured = read_wav(folder / "source" / f"{asset}.wav"), read_wav(folder / name)
+        reference, captured = read_wav(folder / "source" / VOICE_ROLES[asset][1]), read_wav(folder / name)
         _, latency = _alignment(reference, captured, _clock(folder / clock, len(captured))[0], {})
         matched = [value for value in latency if value is not None]
         self.assertTrue(matched)
@@ -109,8 +147,7 @@ class Live(Isolated):
         self.assertGreaterEqual(first * 10, 2 * rtt_ms)
 
     def assert_rebound(self, folder):
-        report = json.loads((folder / "impairment.report.json").read_text())
-        self.assertEqual(report["rebinds"], 1)
+        self.assertEqual(self.impairment(folder)["rebinds"], 1)
         manifest = self.manifest(folder)
         first, *_, last = manifest["agent"]["peer_history"]
         self.assertTrue(first.startswith("10.231.0.1:"))

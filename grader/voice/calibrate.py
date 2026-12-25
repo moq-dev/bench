@@ -1,14 +1,11 @@
-"""Verify the pinned Voice corpus and compare speech recognizers blind, without contender adapters."""
+"""Verify the Voice graders over the pinned corpus, without contender adapters."""
 
 import argparse
 import ctypes
 import json
-import os
 import platform
-import resource
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import tomllib
@@ -21,10 +18,10 @@ import numpy as np
 from .. import audio
 from ..stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice_from_cache
 from .align import PERIOD, REPEATS, SPLICE_STEPS
-from .model import ASR_MODEL_SHA256
+from .model import ASR_MODEL_SHA256, model_dir
 from .report import EVIDENCE, validate
 from .rir import synthesize_echo
-from .score import _activity, _active_steps, _alignment, _entity_accuracy, _reference_text, _resample, _turn_intelligibility, _unstamp, score_uplink, word_error_rate
+from .score import _activity, _active_steps, _alignment, _unstamp, score_uplink
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION = 1
@@ -35,53 +32,10 @@ FRAME = 20 * MS
 CALLERS = tuple(f"caller-turn-{i:02}" for i in range(1, 5))
 REPLIES = tuple(f"downlink-reply-{i:02}" for i in range(1, 3))
 PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))
-# Each grade or recognizer holds about 1-3 GB, so bound them by memory, not cores.
+# Each grade holds about 1-3 GB, so bound them by memory, not cores.
 GRADE_JOBS = 6
-RECOGNIZER_JOBS = 3
-
 
 POLICY = tomllib.loads((ROOT / "profiles/voice-epoch-1/policy.toml").read_text())
-
-
-class Checkpoint(NamedTuple):
-    """One pinned offline recognizer archive."""
-
-    name: str
-    sha256: str
-    precision: str
-
-    @property
-    def url(self):
-        return f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{self.name}.tar.bz2"
-
-    @property
-    def files(self):
-        return dict(tokens="tokens.txt", **{part: f"{part}.{self.precision}.onnx" for part in ("encoder", "decoder", "joiner")})
-
-
-CHECKPOINTS = {
-    "v2-int8": Checkpoint("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714", "int8"),
-    "v3-int8": Checkpoint("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1", "int8"),
-    "v2-fp16": Checkpoint("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp16", "37f67a1a6c942dae27d345ee395fbd19e25ee48996faf70fca25779026054cf0", "fp16"),
-}
-
-
-class Corruption(NamedTuple):
-    """Genuinely wrong audio: silence a word span, or replace it with another from the same speaker."""
-
-    caller: str
-    span_ms: tuple[int, int]
-    source_ms: tuple[int, int] | None
-    entity: str
-
-
-# Spans index the SHA-256-pinned recordings.
-CORRUPTIONS = {
-    "name: Gilchrist -> servant": Corruption("caller-turn-02", (1160, 1650), (5560, 6050), "gilchrist"),
-    "name: Gilchrist -> silence": Corruption("caller-turn-02", (1160, 1650), None, "gilchrist"),
-    "number: nineteen -> twenty three": Corruption("caller-turn-04", (3500, 4060), (5270, 6000), "nineteen"),
-    "number: thirty six -> silence": Corruption("caller-turn-03", (400, 2700), None, "thirty"),
-}
 
 
 def raw_corpus(cache):
@@ -185,160 +139,8 @@ def time_stretch(samples, rate):
     return np.rint(np.concatenate((*chunks, samples[position:]))).astype(np.int16)
 
 
-def corrupt(samples, corruption):
-    """Apply one corruption to raw audio."""
-    start, end = (ms * MS for ms in corruption.span_ms)
-    if corruption.source_ms is None:
-        middle = np.zeros(end - start, dtype=samples.dtype)
-    else:
-        first, last = (ms * MS for ms in corruption.source_ms)
-        middle = samples[first:last]
-    return np.concatenate((samples[:start], middle, samples[end:]))
-
-
-def unpack(checkpoint, cache):
-    """Fetch, verify and unpack a checkpoint into the cache layout model.py uses."""
-    target = cache / "voice/models" / checkpoint.sha256 / checkpoint.name
-    if not target.exists():
-        archive = fetch(cache / "voice/archives", (checkpoint.url, checkpoint.sha256))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=target.parent) as temp:
-            with tarfile.open(archive, "r:bz2") as tar:
-                tar.extractall(temp, filter="data")
-            (Path(temp) / checkpoint.name).rename(target)
-    for name in checkpoint.files.values():
-        if not (target / name).is_file():
-            raise ValueError(f"{checkpoint.name} is missing {name}")
-    return target
-
-
-def recognize(directory, precision, clips, output):
-    """Transcribe numbered clips. This process receives audio only, never the corpus or its text."""
-    import sherpa_onnx
-
-    started = time.monotonic()
-    files = Checkpoint("", "", precision).files
-    recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-        **{part: str(directory / name) for part, name in files.items()},
-        model_type="nemo_transducer",
-        num_threads=1,
-        sample_rate=16_000,
-        feature_dim=80,
-        decoding_method="greedy_search",
-    )
-    loaded = time.monotonic()
-    texts = []
-    for clip in sorted(clips.glob("*.npy")):
-        stream = recognizer.create_stream()
-        stream.accept_waveform(16_000, np.load(clip))
-        recognizer.decode_stream(stream)
-        texts.append(stream.result.text)
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    output.write_text(json.dumps(dict(
-        texts=texts,
-        load_s=loaded - started,
-        decode_s=time.monotonic() - loaded,
-        peak_rss_mib=peak / (2**20 if sys.platform == "darwin" else 2**10),
-    )))
-
-
-def _spawn(command):
-    env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
-    subprocess.run([sys.executable, "-m", "grader.voice.calibrate", "--recognize", *map(str, command)], cwd=ROOT, env=env, check=True)
-
-
-def comparison_clips(raw, stamped, assets):
-    """Return (condition, caller, 48 kHz samples) for every blind recognition."""
-    clips = [("raw", caller, raw[caller]) for caller in CALLERS]
-    for condition, kbps in (("clean", None), *((f"opus-{rate}", rate) for rate in OPUS_KBPS)):
-        for caller in CALLERS:
-            capture = stamped[caller] if kbps is None else opus(stamped[caller], kbps)
-            # An empty hypothesis keeps this alignment and pilot pass recognizer-free.
-            _, details = score_uplink(stamped[caller], capture, assets[caller], hypothesis="")
-            clips.append((condition, caller, details["clean"]))
-    clips += [(name, item.caller, corrupt(raw[item.caller], item)) for name, item in CORRUPTIONS.items()]
-    return clips
-
-
-def score_checkpoint(checkpoint, clips, passes, assets):
-    """Score one checkpoint's transcripts after recognition has finished."""
-    first, second = (item["texts"] for item in passes)
-    if not len(first) == len(second) == len(clips):
-        raise ValueError("recognizer skipped a clip")
-    results, controls = [], []
-    for (condition, caller, _), text, again in zip(clips, first, second):
-        asset = assets[caller]
-        row = dict(condition=condition, caller=caller, hypothesis=text, repeat_identical=text == again,
-                   wer=word_error_rate(_reference_text(asset), text),
-                   entity_accuracy_pct=_entity_accuracy(asset["entities"], text))
-        if condition in CORRUPTIONS:
-            entity = CORRUPTIONS[condition].entity
-            row.update(entity=entity, rejected=_entity_accuracy([entity], text) == 0 and row["entity_accuracy_pct"] < 100)
-            controls.append(row)
-        else:
-            row["intelligible"] = _turn_intelligibility(asset, text) == 100
-            results.append(row)
-    return dict(
-        url=checkpoint.url, sha256=checkpoint.sha256, active_pin=checkpoint.sha256 == ASR_MODEL_SHA256,
-        deterministic=first == second,
-        controls_rejected=all(row["rejected"] for row in controls),
-        all_intelligible=all(row["intelligible"] for row in results),
-        load_s=[item["load_s"] for item in passes], decode_s=[item["decode_s"] for item in passes],
-        peak_rss_mib=max(item["peak_rss_mib"] for item in passes),
-        results=results, controls=controls,
-    )
-
-
-def compare_checkpoints(cache, work):
-    """Run every checkpoint twice in fresh, reference-free processes, then score."""
-    stamp_voice_from_cache(cache, work / "ref")
-    assets = {asset["id"]: asset for asset in json.loads((work / "ref/corpus.json").read_text())["assets"]}
-    stamped = {name: audio.read_wav(work / f"ref/{name}.wav") for name in CALLERS}
-    clips = comparison_clips(raw_corpus(cache), stamped, assets)
-    blind = work / "clips"
-    blind.mkdir()
-    for index, (_, _, samples) in enumerate(clips):
-        np.save(blind / f"{index:03}.npy", _resample(samples))
-    with ThreadPoolExecutor(RECOGNIZER_JOBS) as pool:
-        models = dict(zip(CHECKPOINTS, pool.map(lambda item: unpack(item, cache), CHECKPOINTS.values())))
-        runs = [(name, work / f"{name}-{repeat}.json") for repeat in range(2) for name in CHECKPOINTS]
-        list(pool.map(lambda run: _spawn((models[run[0]], CHECKPOINTS[run[0]].precision, blind, run[1])), runs))
-    checkpoints = {
-        name: score_checkpoint(item, clips, [json.loads(path.read_text()) for owner, path in runs if owner == name], assets)
-        for name, item in CHECKPOINTS.items()
-    }
-    failures = []
-    for name, item in checkpoints.items():
-        failures += [f"{name}: repeat run changed a transcript"] * (not item["deterministic"])
-        failures += [f"{name}: accepted {row['condition']}" for row in item["controls"] if not row["rejected"]]
-    return dict(audio_s=sum(len(samples) for *_, samples in clips) / audio.RATE,
-                concurrent_recognizers=RECOGNIZER_JOBS, checkpoints=checkpoints, failures=failures)
-
-
 def _table(header, rows):
     return "\n".join("| " + " | ".join(map(str, row)) + " |" for row in (header, ["---"] * len(header), *rows))
-
-
-def comparison_table(report):
-    """Format the blind comparison as Markdown."""
-    main, controls, cost = [], [], []
-    for name, item in report["checkpoints"].items():
-        by_condition = {}
-        for row in item["results"]:
-            by_condition.setdefault(row["condition"], []).append(row)
-        for condition, rows in by_condition.items():
-            cells = [f"{100 * row['wer']:.2f}% / {row['entity_accuracy_pct']:.2f}%" for row in rows]
-            main.append([name, condition, *cells, "yes" if all(row["repeat_identical"] for row in rows) else "NO"])
-        controls += [[name, row["condition"], f"{100 * row['wer']:.2f}%", f"{row['entity_accuracy_pct']:.2f}%",
-                      "rejected" if row["rejected"] else "ACCEPTED", row["hypothesis"]] for row in item["controls"]]
-        cost.append([name + (" (active)" if item["active_pin"] else ""), "yes" if item["all_intelligible"] else "no",
-                     *(" / ".join(f"{value:.1f}" for value in item[key]) for key in ("load_s", "decode_s")), f"{item['peak_rss_mib']:.0f}"])
-    return "\n\n".join((
-        _table(["checkpoint", "audio", *(f"{caller[-2:]} WER / entities" for caller in CALLERS), "repeat identical"], main),
-        _table(["checkpoint", "wrong audio", "WER", "entities", "verdict", "heard"], controls),
-        _table(["checkpoint", "all prompts intelligible", "load s (2 runs)", "decode s (2 runs)", "peak RSS MiB"], cost),
-        f"Each run decodes {report['audio_s']:.0f} s of audio on one thread, {report['concurrent_recognizers']} recognizers at a time.",
-    ))
 
 
 def pilot_checks(raw, stamped, assets):
@@ -593,10 +395,7 @@ def verify(cache, work):
     stamped = {name: audio.read_wav(reference / f"{name}.wav") for name in CALLERS + REPLIES}
     pilot, failures = pilot_checks(raw_corpus(cache), stamped, assets)
     # Unpack once before parallel graders share the model cache.
-    active = [item for item in CHECKPOINTS.values() if item.sha256 == ASR_MODEL_SHA256]
-    if len(active) != 1:
-        raise ValueError("the active recognizer pin is not a calibrated checkpoint")
-    unpack(active[0], cache)
+    model_dir(cache)
     alignment, missed = alignment_checks(stamped, assets)
     failures += missed
     jobs = captures(stamped, {name: audio.read_wav(reference / f"{name}.wav") for name in ("rir-small-room", "rir-large-room")}, corpus)
@@ -658,26 +457,18 @@ def verify_table(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--verify", action="store_true", help="regress the active recognizer over the full corpus")
-    mode.add_argument("--compare-checkpoints", action="store_true", help="compare pinned recognizers blind")
-    mode.add_argument("--recognize", nargs=4, metavar=("MODEL", "PRECISION", "CLIPS", "OUTPUT"), help=argparse.SUPPRESS)
+    parser.add_argument("--verify", action="store_true", required=True, help="regress the active recognizer over the full corpus")
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/moq-bench")
-    parser.add_argument("--output", type=Path, help="JSON report path (default: .tmp/voice-calibrate/<mode>.json)")
+    parser.add_argument("--output", type=Path, help="JSON report path (default: .tmp/voice-calibrate/verify.json)")
     args = parser.parse_args()
-    if args.recognize:
-        model, precision, clips, output = args.recognize
-        recognize(Path(model), precision, Path(clips), Path(output))
-        return
-    name, run, table = ("verify", verify, verify_table) if args.verify else ("compare-checkpoints", compare_checkpoints, comparison_table)
-    output = (args.output or ROOT / f".tmp/voice-calibrate/{name}.json").resolve()
+    output = (args.output or ROOT / ".tmp/voice-calibrate/verify.json").resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
-        report = run(args.cache.resolve(), Path(work))
-    report = dict(schema_version=SCHEMA_VERSION, mode=name, machine=platform.machine(), elapsed_s=time.monotonic() - started, **report)
+        report = verify(args.cache.resolve(), Path(work))
+    report = dict(schema_version=SCHEMA_VERSION, mode="verify", machine=platform.machine(), elapsed_s=time.monotonic() - started, **report)
     output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    print(table(report), f"\nElapsed {report['elapsed_s']:.0f} s. Report: {output}", *(f"FAIL {item}" for item in report["failures"]), sep="\n")
+    print(verify_table(report), f"\nElapsed {report['elapsed_s']:.0f} s. Report: {output}", *(f"FAIL {item}" for item in report["failures"]), sep="\n")
     sys.exit(bool(report["failures"]))
 
 

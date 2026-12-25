@@ -31,7 +31,7 @@ and the flake pin the same moq commit, and a test holds them together.
   connected when speech starts, except in `cold-connect-*`, where the caller
   is already talking.
 - **Downlink.** Once the caller's turn ends, the agent publishes each 20 ms chunk of
-  the reply as the runner's shared `--tts-speed` schedule hands it over. The caller plays it through
+  the reply as it is synthesized. The caller plays it through
   `moq_watch::Player` with 30 s of `lookahead`.
 - **Playout.** Both ends log hand-off times: the player's own schedule at the caller, and
   arrival at the agent. The runner adds the caller's
@@ -46,4 +46,4 @@ The player can miss the opening of a reply that arrives within a round trip of
 its first packet, as [moq-dev/moq#13367](https://github.com/moq-dev/moq/issues/13367) tracks.
 
 The `aec` scenario is rejected because the driver simulates no room, so there is no
-echo for moq's canceller to remove. The matrix never schedules it here.
+echo for moq's canceller to remove.

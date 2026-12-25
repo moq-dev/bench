@@ -3,43 +3,23 @@
 import copy
 import importlib.util
 import json
-import sys
-import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 
-from grader.audio import RATE, STEP, read_wav, write_wav
-from grader.stamp import VOICE_ROLES, pilot
+from adapters.voice_live import UTTERANCE_S, Live
+from grader.audio import STEP, read_wav
 from grader.voice.rir import VAD_RMS, window_power
-from grader.voice.score import _alignment, _clock
-from runner.test_voice import blame_host, idle_sample, judged
-from runner.voice import run
-from runner.voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
-from runner.voice.impairment import verify_impairment
-from runner.voice.presentation import present
-from runner.voice.matrix import (
-    AEC, AEC_KEYS, POLICY, TTS_SPEED, VOICE_ADAPTERS, VoiceCell,
-    latency_budget, min_latency_budget, scenario_policy,
-)
+from grader.voice.score import _clock
+from runner.test_voice import judged
+from runner.voice.matrix import AEC, AEC_KEYS, VoiceCell, min_latency_budget, scenario_policy
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("voice_chrome_manifest", HERE / "manifest.py")
 manifest = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(manifest)
 ENDPOINT = "10.231.0.2:5000"
-
-
-def speech(seconds, seed):
-    """Return stamped, syllable-shaped harmonics that Opus keeps as voice."""
-    time = np.arange(round(seconds * RATE)) / RATE
-    pitch = 2 * np.pi * np.cumsum(140 + 25 * np.sin(2 * np.pi * (0.7 + seed / 5) * time)) / RATE
-    voice = sum(np.sin(k * pitch) / k for k in range(1, 12))
-    clip = 5000 * voice * (0.35 + 0.65 * np.sin(np.pi * 3 * time) ** 2)
-    return (clip + pilot(len(clip))).astype("<i2")
 
 
 def observation(tuned=True, **changes):
@@ -142,91 +122,35 @@ class Manifest(unittest.TestCase):
         self.assertEqual(self.build(settings={"noiseSuppression": True})["aec_mode"], "off")
 
 
-@unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-class Live(unittest.TestCase):
-    """Real Chromium pairs. Short generated clips keep this free of the corpus."""
+class Chrome(Live):
+    """Real Chromium pairs."""
 
-    SECONDS = {"uplink_asset_id": 2, "downlink_asset_id": 4}
+    CELLS = STOCK, REBIND, ROOM = (VoiceCell("webrtc-chrome-default", "cold-connect-80"),
+                                   VoiceCell("webrtc-chrome-tuned", "nat-rebind"), VoiceCell("webrtc-chrome-tuned", "aec"))
 
-    @classmethod
-    def setUpClass(cls):
-        folder = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(folder.cleanup)
-        cls.root = Path(folder.name)
-        cls.source = cls.root / "source"
-        cls.source.mkdir()
-        cls.clips = {}
-        for seed, (key, seconds) in enumerate(cls.SECONDS.items(), 1):
-            cls.clips[key] = speech(seconds, seed)
-            write_wav(cls.source / VOICE_ROLES[POLICY[key]][1], cls.clips[key])
-        room = np.zeros(4800)
-        room[24] = 0.6 * 32767
-        room[480::480] = 3000 * 0.6 ** np.arange(9)
-        rir = POLICY["scenarios"]["aec"]["rir_asset_id"]
-        write_wav(cls.source / VOICE_ROLES[rir][1], room)
-        assets = [{"id": key, "path": VOICE_ROLES[key][1]} for key in (*(POLICY[key] for key in cls.SECONDS), rir)]
-        (cls.source / "corpus.json").write_text(json.dumps({"assets": assets}))
-        cells = {name: VoiceCell(f"webrtc-chrome-{row}", profile) for name, row, profile in (
-            ("rebind", "tuned", "nat-rebind"), ("stock", "default", "cold-connect-80"), ("room", "tuned", "aec"))}
-        # These captures publish no scores, so they need neither an idle host nor its lock.
-        with patch.object(run, "sample", idle_sample), ThreadPoolExecutor() as pool:
-            cls.results = dict(zip(cells, pool.map(cls.capture, cells.values())))
-
-    @classmethod
-    @blame_host()
-    def capture(cls, cell):
-        work = cls.root / cell.path
-        work.mkdir(parents=True)
-        (work / "profile.toml").write_text(cell.profile_text(1))
-        policy = scenario_policy(cell.profile)
-        row = VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
-        latency = latency_budget(policy)
-        run.capture(row, latency, cls.source, work)
-        report = json.loads((work / "backend.json").read_text())
-        merge_roles(work, report["target"])
-        run._validate_role_assets(work)
-        verify_synthesis(work, transport=row.transport, reply_ms=cls.SECONDS["downlink_asset_id"] * 1000, speed=TTS_SPEED)
-        observed = verify_adapter(work / "adapter.json", row, mode="sender", max_latency_ms=latency,
-                                  expected_remote=report["endpoint"], expected_interface="veth-c")
-        verify_impairment(work / "backend.json", direction="up", encoded_bytes=observed.encoded_bytes["up"],
-                          profile=cell.profile, seed=1, require_rebind=cell.profile == "nat-rebind")
-        present(row, policy["kind"], observed.raw, work)
-        return work, observed.raw
-
-    def result(self, name):
-        work, data = self.results[name]
-        self.calls.append(work)
-        return work, data
-
-    def coverage(self, work, key, name, log):
-        capture = read_wav(work / name)
-        clock, _ = _clock(work / log, len(capture))
-        _, latency = _alignment(self.clips[key], capture, clock, {})
-        heard = [value for value in latency if value is not None]
-        return len(heard) / len(latency), heard
+    def result(self, cell):
+        folder = self.folders[cell]
+        self.calls.append(folder)
+        return folder, self.manifest(folder)
 
     @judged
     def test_stock_row_crosses_the_impaired_link(self):
-        work, data = self.result("stock")
+        folder, data = self.result(self.STOCK)
         self.assertEqual(data["sdp_features"], dict(red=False, inband_fec=True, dred=False, audio_nack=False))
         self.assertIsNone(data["jitter_buffer_target_ms"])
         self.assertEqual(data["presentation"], {"audio_output_ms": 30})
         # ICE and DTLS each need at least one 80 ms round trip.
         self.assertGreaterEqual(data["connect_ms"]["ice"], 80)
         self.assertGreaterEqual(data["connect_ms"]["connected"], 160)
-        for key, *files in (("uplink_asset_id", "audio.wav", "timestamps.json"),
-                            ("downlink_asset_id", "downlink.wav", "downlink_timestamps.json")):
-            covered, heard = self.coverage(work, key, *files)
-            self.assertTrue(heard)
+        for capture in ("uplink", "downlink"):
             # Nothing can arrive before its 40 ms propagation delay.
-            self.assertGreater(min(heard), 40)
-            if key == "uplink_asset_id":
-                # The caller talks while dialing, and ICE alone costs it a round trip of speech.
-                self.assertLess(covered, 1 - 80 / 2000)
+            self.assertGreater(min(value for value in self.track(folder, capture) if value is not None), 40)
+        # The caller talks while dialing, and ICE alone costs it a round trip of speech.
+        self.assertEqual(self.track(folder, "uplink")[:8], [None] * 8)
 
     @judged
     def test_tuned_row_restarts_ice_after_a_rebind(self):
-        _, data = self.result("rebind")
+        _, data = self.result(self.REBIND)
         self.assertTrue(data["sdp_features"]["red"] and data["sdp_features"]["inband_fec"])
         self.assertEqual((data["ice_restarts"], data["agent"]["ice_restarts"]), (1, 1))
         self.assertFalse(data["renegotiated"])
@@ -237,25 +161,24 @@ class Live(unittest.TestCase):
 
     @judged
     def test_room_feeds_the_live_canceller(self):
-        work, data = self.result("room")
+        folder, data = self.result(self.ROOM)
         self.assertEqual(data["aec_mode"], "libwebrtc-aec3 echoCancellation")
         self.assertEqual(data["agent"]["aec_mode"], "none")
         self.assertGreater(data["room"]["gain"], 0)
         self.assertEqual(data["presentation"], {"device": "room"})
-        _, heard = self.coverage(work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json")
-        self.assertTrue(heard)
-        metadata = json.loads((work / "metadata.json").read_text())
+        self.track(folder, "downlink")
+        metadata = json.loads((folder / "metadata.json").read_text())
         self.assertIs(metadata["render_tap"], True)
         self.assertEqual({key: metadata[key] for key in AEC_KEYS}, {key: AEC[key] for key in AEC_KEYS})
         # The caller interrupts the rendered reply by the locked lead, and the call outlasts both turns.
-        render = read_wav(work / "downlink.wav")
-        clock, _ = _clock(work / "downlink_timestamps.json", len(render))
-        origins = [json.loads((work / name).read_text())["origin_ms"] for name in ("downlink_timestamps.json", "timestamps.json")]
+        render = read_wav(folder / "downlink.wav")
+        clock, _ = _clock(folder / "downlink_timestamps.json", len(render))
+        origins = [json.loads((folder / name).read_text())["origin_ms"] for name in ("downlink_timestamps.json", "timestamps.json")]
         onset = clock[np.flatnonzero(window_power(render) >= VAD_RMS**2)[0] * STEP] + origins[0]
         self.assertAlmostEqual(origins[1] - onset, AEC["far_lead_ms"], delta=11)
-        microphone, _ = _clock(work / "timestamps.json", len(read_wav(work / "audio.wav")))
-        render_end = onset + self.SECONDS["downlink_asset_id"] * 1000 - origins[1]
-        spoken = max(render_end, self.SECONDS["uplink_asset_id"] * 1000)
+        microphone, _ = _clock(folder / "timestamps.json", len(read_wav(folder / "audio.wav")))
+        render_end = onset + self.REPLY_S * 1000 - origins[1]
+        spoken = max(render_end, UTTERANCE_S * 1000)
         # Both turns, their transit and the room's reverberation fit with margin.
         self.assertGreater(microphone[-1] - min_latency_budget(scenario_policy("aec")), spoken + 500)
 

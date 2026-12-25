@@ -25,13 +25,12 @@ or frame dropping of its own. The agent rejects an upgrade with another codec or
 travels through `--control-dir`. Turns are framed by small JSON text messages.
 
 - **Latency budget.** TCP delivers every byte in order, so nothing can be skipped
-  to meet `max_latency_ms`. Late audio plays late. The budget
-  sweep would only repeat itself here, so the matrix leaves these rows out of it.
+  to meet `max_latency_ms`. Late audio plays late.
 - **Uplink.** Frames leave as the microphone completes them. A call is already
   connected when speech starts, except in `cold-connect-*`, where the caller
   is already talking and frames queue until the upgrade completes.
 - **Downlink.** Once the caller's turn ends, the agent's synthesizer queues 20 ms
-  chunks on the runner's shared `--tts-speed` schedule. Each is written as soon as it is
+  chunks as they are synthesized. Each is written as soon as it is
   ready and TCP accepts it. `ws-pcm16` synthesizes faster than the `tts-blackout-*`
   link carries, so its queue grows.
 - **Address change.** The caller watches netlink, as browsers do, and
@@ -47,5 +46,4 @@ travels through `--control-dir`. Turns are framed by small JSON text messages.
 control, and the TCP, TLS and upgrade time of every connection. The first
 packet of a connection also waits for ARP, which adds a round trip to `tcp_ms`.
 
-The `aec` scenario is rejected because neither row has an echo canceller, and the matrix never
-schedules it here.
+The `aec` scenario is rejected because neither row has an echo canceller.

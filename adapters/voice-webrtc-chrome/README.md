@@ -58,7 +58,7 @@ decoded track.
 - **`max_latency_ms`**: shipping Chromium has no playout cap, so late audio plays
   late and is scored that way. Tuned reports the target its jitter buffer aimed
   for over the call, from `getStats()`, and any other target voids the run.
-  Default takes no budget, so it reports `null` and skips the budget sweep.
+  Default takes no budget, so it reports `null`.
 - **`buffer_wait_ms`**: the mean jitter buffer wait over every 100 ms. Tuned can
   exceed its target here: after a long blackout, retransmitted speech queues
   behind it and drains at about 40 ms/s.
