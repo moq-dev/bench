@@ -21,8 +21,7 @@ Steps:
 - Confirm that Chrome 160 or later is stable on Linux. If it slipped, wait.
 - Reread the notes in `publish/voice.json`, which the site prints beside the
   numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
-  setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)), and the relay
-  holding a turn's end ([moq-dev/moq#13385](https://github.com/moq-dev/moq/issues/13385), now closed).
+  setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
 - Run the full `voice-epoch-1` matrix (10 adapters × 29 scenarios, less 5 echo
   cells without a browser and 36 budget cells on the 4 rows with no budget to set, × 3 seeds:
   747 captures, about 4 hours with grading on 8 cores) by dispatching
@@ -49,3 +48,5 @@ Steps:
 ## Required
 
 - [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
+- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks Voice `downlink.latency_ms.p99` and cleans up the stale `moq#13385` note before `voice-epoch-1` locks
+- [Surface per-role CPU, RSS, and wire overhead from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes Voice server/client CPU, peak RSS, and wire overhead in `voice-epoch-1`

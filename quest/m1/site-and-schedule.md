@@ -64,6 +64,15 @@ Steps:
 ## Required
 
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
+- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks `p99`, post-step recovery, and 100 ms link series into epoch 1 before first publication
+- [Enforce WebRTC CPU-limitation gates and widen browser drain tail](/quest/m0/cpu-limitation-and-drain-hardening.md) - proves zero software-encode CPU throttling and full deep-queue tail capture before epoch 1 locks
+- [Surface per-role CPU, RSS, and wire overhead from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes server/client CPU, peak RSS, and wire overhead in epoch 1
+
+## Related
+
+- [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - publishes portable charts and `summary.json` for `README.md` and `moq.dev`
+- [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - enriches `bench.moq.dev` scenario and cell pages
+- [Annotate trends with component versions and emit run-over-run regression diffs](/quest/m1/version-trends-and-regression-diff.md) - adds version markers and CI regression diffs across published runs
 
 ## Closes
 
