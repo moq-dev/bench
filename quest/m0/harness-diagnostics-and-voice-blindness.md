@@ -3,7 +3,7 @@
 ## Goal
 
 Make debugging single benchmark cells 6x–12x faster and close the Voice
-anti-tamper blindfold gap by adding diagnostic-only `--seed`/`--mode`/
+anti-tamper blindfold gap by adding diagnostic-only `--suite`/`--seed`/`--mode`/
 `--keep-failed`/`--resume` runner flags, structured schedule/contract error
 context, a unified typed `VoiceRow` registry, and a black-box Voice adapter CLI
 (`--call-mode` with runner-private `evidence/profile.toml`) — without changing
@@ -33,9 +33,10 @@ Implementation steps:
 
 1. **Diagnostic-only runner flags (`runner/__main__.py`, `runner/voice/run.py`,
    `runner/bundle.py`)**:
-   - Add repeatable `--seed`, `--mode` (A/V), `--keep-failed <dir>`, and
-     `--resume` (reusing already-verified seed directories inside an existing
-     diagnostic destination).
+   - Add `--suite` (A/V group filter in `GROUPS`), repeatable `--seed`,
+     `--mode` (A/V), boolean `--keep-failed`, and `--resume` (reusing
+     already-verified seed directories inside an existing diagnostic
+     destination).
    - Hard-gate every diagnostic flag so `index.json` is never written when any
      filter, `--resume`, or `--keep-failed` is active, preserving `AGENTS.md`
      Rule 5's single-run all-or-nothing publication guarantee.
@@ -47,10 +48,11 @@ Implementation steps:
      so published bundles are never mutated) so verified seeds survive a later
      seed failure; `--resume` skips only seeds whose on-disk evidence passes
      `fingerprint()` + verification.
-   - When `--keep-failed <dir>` is set and capture, verification, or grading
-     fails, copy or preserve the raw `work/` directory (`host.jsonl`,
-     `adapter.json`, `impairment.json`, `timestamps.json`, adapter stderr logs)
-     instead of wiping it in `TemporaryDirectory` teardown.
+   - When `--keep-failed` is set and capture, verification, or grading fails,
+     preserve the failing `work/` directory beside `output` with a `.failed`
+     suffix (`host.jsonl`, `adapter.json`, `impairment.json`,
+     `timestamps.json`, adapter stderr logs) instead of wiping it in
+     `TemporaryDirectory` teardown.
 2. **Structured schedule and contract errors**:
    - Add a `check_schedule(label, due_ms, actual_ms, limit_ms)` helper in
      `runner/netns.py` and use it in `runner/transport.py` and
@@ -90,12 +92,12 @@ Implementation steps:
 5. **Verify**:
    - Update `runner/README.md` with the diagnostic flags and Voice `--call-mode`
      contract.
-   - Add unit and netns tests verifying `--seed`, `--mode`, `--keep-failed`,
-     `--resume` after a mid-run seed failure (confirming verified seeds are
-     reused, `index.json` is never emitted, and `--resume` refuses a directory
-     containing `index.json`), `VoiceRow`, and black-box Voice captures
-     (including `webrtc-chrome-tuned` `nat-rebind` and blackout scenarios under
-     `--call-mode normal`).
+   - Add unit and netns tests verifying `--suite`, `--seed`, `--mode`,
+     `--keep-failed`, `--resume` after a mid-run seed failure (confirming
+     verified seeds are reused, `index.json` is never emitted, and `--resume`
+     refuses a directory containing `index.json`), `VoiceRow`, and black-box
+     Voice captures (including `webrtc-chrome-tuned` `nat-rebind` and blackout
+     scenarios under `--call-mode normal`).
    - Run `just check` and `just ci`.
 
 ## Hosts
@@ -104,6 +106,7 @@ Implementation steps:
 
 ## Related
 
+- [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - builds `just` recipes and repro docs on top of these diagnostic flags
 - [Unify PhaseSupervisor, moq-relay launcher, and A/V scenario definitions](/quest/m3/unify-phase-supervisor-and-av-profiles.md) - follow-on runner and profile consolidation
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - later replaces `voice-moq-native`
 - [Take MoQ publish origin from the publisher's actual start instant](/quest/m0/moq-publish-origin.md) - adds frame-drift diagnostics in `adapters/moq-native/adapter.py`

@@ -20,8 +20,10 @@ Implementation steps:
      `site` builds.
    - Add a lightweight cross-process slot lock (bounded pool of `flock` slot
      files under a fixed host-wide path `/tmp/moq-bench-live-slots` matching
-     `runner/host.py`'s `/tmp/moq-bench.lock` with `O_CREAT | O_NOFOLLOW` —
-     never `$TMPDIR`, which `nix develop` and sandboxes isolate per shell —
+     `runner/host.py`'s `/tmp/moq-bench.lock` and using the multi-user-safe
+     `fs.protected_regular=2` open pattern — `O_RDONLY | O_NOFOLLOW`, falling
+     back to `O_RDONLY | O_CREAT | O_EXCL | O_NOFOLLOW` + `fchmod(0o644)` —
+     never `$TMPDIR`, which `nix develop` and sandboxes isolate per shell,
      defaulting to 4 slots) acquired around each live capture in
      `adapters/voice_live.py`, `adapters/voice-moq-native/test_live.py`, and
      `adapters/moq-native/test_adapter.py` so multiple concurrent `quest test`
@@ -62,5 +64,6 @@ Implementation steps:
 ## Related
 
 - [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - prevents unrelated commits from running these suites at all
+- [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - later replaces the LiveKit and mediasoup `npm ci`/`bun install` steps with Nix fixed-output `node_modules` while `site` keeps its lockfile guard
 - [Lengthen live Voice synthetic replies and keep 1,000 ms step margin](/quest/m0/voice-live-impairment-margin.md) - coordinates live Voice synthetic clip lengths
 - [moq-dev/bench#163](https://github.com/moq-dev/bench/issues/163) - busy-host impairment failures in live Voice suites
