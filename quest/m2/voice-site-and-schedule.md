@@ -36,12 +36,6 @@ Steps:
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev/voice`
   from the Voice AI blog posts and ask the maintainer to try and promote it.
 
-## Waiting
-
-- Maintainer: decide [moq-dev/bench#136](https://github.com/moq-dev/bench/issues/136) before the
-  run. The grader counts intact sound as lost when its packet is a fraction of a millisecond
-  late, which can end a run on Clean's 98% floor. Changing that changes a formula.
-
 ## Scheduled
 
 - 2027-01-05 - Chrome 160 is planned to become stable

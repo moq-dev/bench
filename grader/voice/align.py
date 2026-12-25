@@ -104,7 +104,7 @@ def _nodes(reference, captured, clock):
             position = first + peak
             if scores[peak] < 0.5 or loud[position + audio.STEP] - loud[position] < audio.STEP * 32**2:
                 continue
-            if clock[position + audio.STEP - 1] - clock[position] < 10:
+            if audio.unbroken(clock, position):
                 best[position] = float(scores[peak])
         nodes += [(step, position, score) for position, score in best.items()]
     return nodes
