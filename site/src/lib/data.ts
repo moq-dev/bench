@@ -51,12 +51,7 @@ const V12_AV_UNAVAILABLE: Record<string, Metric> = {
 		about: "Unavailable in the retained A/V schema",
 		short: "p99",
 		unavailable: true,
-		with: [
-			"video.frames_received_pct",
-			"video.freeze_pct",
-			"audio.audio_coverage_pct",
-			"audio.silence_pct",
-		],
+		with: ["video.frames_received_pct", "video.freeze_pct", "audio.audio_coverage_pct", "audio.silence_pct"],
 	},
 	"video.recovery.time_to_720p_ms": {
 		label: "Time back to 720p",
@@ -72,11 +67,7 @@ const V12_AV_UNAVAILABLE: Record<string, Metric> = {
 		better: "lower",
 		about: "Unavailable in the retained A/V schema",
 		unavailable: true,
-		with: [
-			"video.frames_received_pct",
-			"video.freeze_pct",
-			"video.latency_ms.p95",
-		],
+		with: ["video.frames_received_pct", "video.freeze_pct", "video.latency_ms.p95"],
 	},
 };
 const V10_AV_UNAVAILABLE: Record<string, Metric> = {
@@ -117,28 +108,20 @@ const V10_AV_UNAVAILABLE: Record<string, Metric> = {
 
 /** Add the schema-16 ending metric as an explicit unavailable value to retained schema-15 runs. */
 function voiceSchema15(value: any): any {
-	if (
-		value?.suite !== "voice" ||
-		value.epoch !== 1 ||
-		value.schema_version !== 15
-	)
-		return value;
+	if (value?.suite !== "voice" || value.epoch !== 1 || value.schema_version !== 15) return value;
 	const trailing = "uplink.trailing_lost_ms";
 	const metrics = { ...value.metrics, [trailing]: V15_TRAILING };
 	const scenarios = Object.fromEntries(
-		Object.entries(value.scenarios).map(
-			([name, scenario]: [string, any]) => [
-				name,
-				{
-					...scenario,
-					metrics:
-						scenario.metrics.includes("uplink.end_of_turn_ms") &&
-						!scenario.metrics.includes(trailing)
-							? [...scenario.metrics, trailing]
-							: scenario.metrics,
-				},
-			],
-		),
+		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
+			name,
+			{
+				...scenario,
+				metrics:
+					scenario.metrics.includes("uplink.end_of_turn_ms") && !scenario.metrics.includes(trailing)
+						? [...scenario.metrics, trailing]
+						: scenario.metrics,
+			},
+		]),
 	);
 	const cells = Object.fromEntries(
 		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
@@ -149,18 +132,16 @@ function voiceSchema15(value: any): any {
 					...cell,
 					summary: { ...cell.summary, [trailing]: null },
 					seeds: Object.fromEntries(
-						Object.entries(cell.seeds).map(
-							([seed, found]: [string, any]) => [
-								seed,
-								{
-									...found,
-									metrics: {
-										...found.metrics,
-										[trailing]: null,
-									},
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{
+								...found,
+								metrics: {
+									...found.metrics,
+									[trailing]: null,
 								},
-							],
-						),
+							},
+						]),
 					),
 				},
 			];
@@ -171,12 +152,7 @@ function voiceSchema15(value: any): any {
 
 /** Add the schema-17 p99 metric to retained Voice schemas. */
 function voiceLegacy(value: any): any {
-	if (
-		value?.suite !== "voice" ||
-		value.epoch !== 1 ||
-		![15, 16].includes(value.schema_version)
-	)
-		return value;
+	if (value?.suite !== "voice" || value.epoch !== 1 || ![15, 16].includes(value.schema_version)) return value;
 	const key = "downlink.latency_ms.p99";
 	const metric: Metric = {
 		label: "Reply behind, 99th percentile",
@@ -189,19 +165,16 @@ function voiceLegacy(value: any): any {
 	};
 	const metrics = { ...value.metrics, [key]: metric };
 	const scenarios = Object.fromEntries(
-		Object.entries(value.scenarios).map(
-			([name, scenario]: [string, any]) => [
-				name,
-				{
-					...scenario,
-					metrics:
-						scenario.metrics.includes("downlink.latency_ms.p95") &&
-						!scenario.metrics.includes(key)
-							? [...scenario.metrics, key]
-							: scenario.metrics,
-				},
-			],
-		),
+		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
+			name,
+			{
+				...scenario,
+				metrics:
+					scenario.metrics.includes("downlink.latency_ms.p95") && !scenario.metrics.includes(key)
+						? [...scenario.metrics, key]
+						: scenario.metrics,
+			},
+		]),
 	);
 	const cells = Object.fromEntries(
 		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
@@ -212,15 +185,13 @@ function voiceLegacy(value: any): any {
 					...cell,
 					summary: { ...cell.summary, [key]: null },
 					seeds: Object.fromEntries(
-						Object.entries(cell.seeds).map(
-							([seed, found]: [string, any]) => [
-								seed,
-								{
-									...found,
-									metrics: { ...found.metrics, [key]: null },
-								},
-							],
-						),
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{
+								...found,
+								metrics: { ...found.metrics, [key]: null },
+							},
+						]),
 					),
 				},
 			];
@@ -231,16 +202,8 @@ function voiceLegacy(value: any): any {
 
 /** Add schema-11 metrics as explicit unavailable values to retained schema-10 A/V runs. */
 function avSchema10(value: any): any {
-	if (
-		value?.suite !== "av" ||
-		value.epoch !== 1 ||
-		![10, 11].includes(value.schema_version)
-	)
-		return value;
-	const unavailable =
-		value.schema_version === 10
-			? { ...V10_AV_UNAVAILABLE }
-			: { ...V12_AV_UNAVAILABLE };
+	if (value?.suite !== "av" || value.epoch !== 1 || ![10, 11].includes(value.schema_version)) return value;
+	const unavailable = value.schema_version === 10 ? { ...V10_AV_UNAVAILABLE } : { ...V12_AV_UNAVAILABLE };
 	const metrics = { ...value.metrics, ...unavailable };
 	const cells = Object.fromEntries(
 		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
@@ -251,27 +214,19 @@ function avSchema10(value: any): any {
 					...cell,
 					summary: {
 						...cell.summary,
-						...Object.fromEntries(
-							Object.keys(unavailable).map((key) => [key, null]),
-						),
+						...Object.fromEntries(Object.keys(unavailable).map((key) => [key, null])),
 					},
 					seeds: Object.fromEntries(
-						Object.entries(cell.seeds).map(
-							([seed, found]: [string, any]) => [
-								seed,
-								{
-									...found,
-									metrics: {
-										...found.metrics,
-										...Object.fromEntries(
-											Object.keys(unavailable).map(
-												(key) => [key, null],
-											),
-										),
-									},
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{
+								...found,
+								metrics: {
+									...found.metrics,
+									...Object.fromEntries(Object.keys(unavailable).map((key) => [key, null])),
 								},
-							],
-						),
+							},
+						]),
 					),
 				},
 			];
@@ -385,13 +340,10 @@ export type Measured<S> = {
 	seeds: Record<string, S>;
 	summary: Record<string, Spread | null>;
 };
-export type Cell<S = Seed> =
-	Measured<S> | { status: "missing" | "void" | "failed"; reason: string };
+export type Cell<S = Seed> = Measured<S> | { status: "missing" | "void" | "failed"; reason: string };
 
 /** What every run has, whatever it measured. */
-export interface AnyRun<
-	S extends { metrics: Seed["metrics"] } = Pick<Seed, "metrics">,
-> {
+export interface AnyRun<S extends { metrics: Seed["metrics"] } = Pick<Seed, "metrics">> {
 	suite: Suite;
 	kind: Kind;
 	run_id: string;
@@ -411,10 +363,7 @@ export interface AnyRun<
 /** A run of live video calls. */
 export interface Run extends AnyRun<Seed> {
 	warmup_s: number;
-	suites: Record<
-		string,
-		{ label: string; about: string; scenarios: string[] }
-	>;
+	suites: Record<string, { label: string; about: string; scenarios: string[] }>;
 	scenarios: Record<string, Scenario>;
 	notes?: Note[];
 }
@@ -425,65 +374,43 @@ interface Runs {
 }
 
 /** Accept a run only if this site knows how to read every field of its schema. */
-export function parse<S extends Suite>(
-	value: unknown,
-	path: string,
-	suite: S,
-): Runs[S] {
+export function parse<S extends Suite>(value: unknown, path: string, suite: S): Runs[S] {
 	const run = avSchema10(voiceLegacy(voiceSchema15(value))) as Runs[Suite] & {
 		format: number;
 	};
 	if (run.format !== FORMAT || run.suite !== suite)
-		throw new Error(
-			`${path}: unknown format ${run.format} for ${run.suite}`,
-		);
+		throw new Error(`${path}: unknown format ${run.format} for ${run.suite}`);
 	if (!KNOWN[suite][run.epoch]?.includes(run.schema_version)) {
-		throw new Error(
-			`${path}: unknown epoch ${run.epoch}, schema version ${run.schema_version}`,
-		);
+		throw new Error(`${path}: unknown epoch ${run.epoch}, schema version ${run.schema_version}`);
 	}
-	if (!["published", "preview", "synthetic"].includes(run.kind))
-		throw new Error(`${path}: unknown kind ${run.kind}`);
+	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
 	for (const [key, metric] of Object.entries(run.metrics)) {
 		for (const other of metric.with ?? []) {
-			if (!run.metrics[other])
-				throw new Error(
-					`${path}: ${key} needs the missing metric ${other}`,
-				);
+			if (!run.metrics[other]) throw new Error(`${path}: ${key} needs the missing metric ${other}`);
 		}
 	}
 	// Each scenario names the metrics it actually scores. Retained bundles predate that list.
 	const scored = (name: string) => {
 		if ("groups" in run) return run.scenarios[name.split("/")[1]].metrics;
 		const scenario = run.scenarios[name.split("/").slice(1, -1).join("/")];
-		return scenario?.metrics ?? Object.keys(run.metrics);
+		return scenario?.metrics.filter((key) => run.metrics[key]) ?? Object.keys(run.metrics);
 	};
 	for (const [name, cell] of Object.entries(run.cells)) {
 		if (cell.status === "ok") {
 			const keys = scored(name);
-			for (const key of keys.flatMap((key) => [
-				key,
-				...(run.metrics[key].with ?? []),
-			])) {
+			for (const key of keys.flatMap((key) => [key, ...(run.metrics[key]?.with ?? [])])) {
 				if (
 					cell.summary[key] === undefined ||
-					Object.values(cell.seeds).some(
+					Object.values(cell.seeds as Record<string, { metrics: Seed["metrics"] }>).some(
 						(seed) => seed.metrics[key] === undefined,
 					)
 				)
 					throw new Error(`${path}: ${name} has no ${key}`);
 			}
-		} else if (
-			!["missing", "void", "failed"].includes(cell.status) ||
-			!cell.reason
-		) {
-			throw new Error(
-				`${path}: ${name} has the unknown state ${cell.status}`,
-			);
+		} else if (!["missing", "void", "failed"].includes(cell.status) || !cell.reason) {
+			throw new Error(`${path}: ${name} has the unknown state ${cell.status}`);
 		} else if (run.kind === "published") {
-			throw new Error(
-				`${path}: ${name} is ${cell.status} in a published run`,
-			);
+			throw new Error(`${path}: ${name} is ${cell.status} in a published run`);
 		}
 	}
 	return { ...run, base: path.replace(/[^/]*$/, "") } as unknown as Runs[S];
@@ -491,16 +418,11 @@ export function parse<S extends Suite>(
 
 /** Read every run of a suite in a folder laid out like the bucket, newest first. */
 export function load<S extends Suite>(root: string, suite: S): Runs[S][] {
-	const read = (path: string) =>
-		JSON.parse(readFileSync(join(root, path), "utf8"));
+	const read = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8"));
 	const latest = read(LATEST[suite]);
 	if (latest.format !== FORMAT || latest.suite !== suite)
-		throw new Error(
-			`${LATEST[suite]}: unknown format ${latest.format} for ${latest.suite}`,
-		);
-	return (latest.runs as { run: string }[]).map((entry) =>
-		parse(read(entry.run), `/${entry.run}`, suite),
-	);
+		throw new Error(`${LATEST[suite]}: unknown format ${latest.format} for ${latest.suite}`);
+	return (latest.runs as { run: string }[]).map((entry) => parse(read(entry.run), `/${entry.run}`, suite));
 }
 
 const cached: { [S in Suite]?: Runs[S][] } = {};
@@ -510,22 +432,13 @@ export function runs<S extends Suite = "av">(suite = "av" as S): Runs[S][] {
 	const held = cached[suite];
 	if (held) return held;
 	const root = process.env.BENCH_DATA;
-	if (!root)
-		throw new Error(
-			"set BENCH_DATA to a folder from `python3 -m publish pull`, `preview` or `synthetic`",
-		);
+	if (!root) throw new Error("set BENCH_DATA to a folder from `python3 -m publish pull`, `preview` or `synthetic`");
 	const found = load(root, suite);
 	const kinds = [...new Set(found.map((run) => run.kind))];
-	if (
-		process.env.BENCH_PUBLIC === "1" &&
-		kinds.some((kind) => kind !== "published")
-	) {
-		throw new Error(
-			`a public build cannot show ${kinds.join(" and ")} data`,
-		);
+	if (process.env.BENCH_PUBLIC === "1" && kinds.some((kind) => kind !== "published")) {
+		throw new Error(`a public build cannot show ${kinds.join(" and ")} data`);
 	}
-	if (kinds.length > 1)
-		throw new Error(`cannot mix ${kinds.join(" and ")} runs`);
+	if (kinds.length > 1) throw new Error(`cannot mix ${kinds.join(" and ")} runs`);
 	(cached as Record<Suite, unknown>)[suite] = found;
 	return found;
 }
@@ -535,9 +448,7 @@ export function roots(): {
 	params: { root?: string };
 	props: { suite: Suite };
 }[] {
-	const found = (["av", "voice"] as const).filter(
-		(suite) => runs(suite).length,
-	);
+	const found = (["av", "voice"] as const).filter((suite) => runs(suite).length);
 	return found.map((suite) => ({
 		params: { root: suite === "av" ? undefined : suite },
 		props: { suite },

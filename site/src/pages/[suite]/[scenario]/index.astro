@@ -6,7 +6,7 @@ import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
-import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, tables } from "@/lib/views";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, tables as scenarioTables, tablesFor } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.entries(latest()?.suites ?? {}).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
@@ -42,7 +42,7 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 			<AvTradeoff run={run} suite={suite} scenario={name} mode={mode} />
 			<Numbers
 				run={run}
-				tables={tables}
+				tables={tablesFor(run, tables)}
 				about={MODES[mode].label.toLowerCase()}
 				at={(adapter) => ref(`${adapter}/${suite}/${name}/${mode}`)}
 				aside={(adapter, table) => table === "Video" ? copies(run.cells[`${adapter}/${suite}/${name}/${mode}`], mode).map((part) => part.replaceAll(" ", "\u00a0")).join(", ") : undefined}

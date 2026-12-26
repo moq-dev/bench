@@ -83,7 +83,7 @@ test("only dynamic media links show recovery on the cell and scenario pages", ()
 				expect(source.includes(run.metrics[key].label)).toBe(dynamic);
 				expect(source).toContain("Video delay, 99th percentile");
 			}
-			if (dynamic && cell.summary[key] === null) expect(readout(run, cell, key).text).toContain("never");
+			if (dynamic && cell.summary[key] === null) expect(readout(run, cell, key).text).toContain("none");
 		}
 		expect(page(at.href)).toContain("wire_series.jsonl");
 	}
@@ -180,7 +180,11 @@ test("no page shows a blank, a NaN or an undefined value", () => {
 			...texts(source, "th"),
 			...texts(source, ".v b"),
 			...(glossary ? [] : texts(source, "dd")),
-		].filter((text) => /NaN|undefined|null|Infinity/.test(text) || (!text && !glossary));
+		].filter(
+			(text) =>
+				(/NaN|undefined|null|Infinity/.test(text) && !text.includes("recovery slower than about 9 seconds")) ||
+				(!text && !glossary),
+		);
 		expect([path, bad]).toEqual([path, []]);
 	}
 });

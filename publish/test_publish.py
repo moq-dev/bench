@@ -685,6 +685,9 @@ class Video(Cases, unittest.TestCase):
         for row, reading in zip((row for row in rows if row["time_ms"] in (begin, end)), report["scored"]):
             counters = reading[self.impaired.direction]["qdiscs"][0]
             row[self.impaired.direction].update(bytes=counters["bytes"], backlog=counters["backlog"])
+        # `copy()` hard-links the fixture files. Replace this evidence file instead
+        # of writing through the link and changing the class-wide baseline.
+        wire.unlink()
         wire.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual(measured["metrics"]["link.bitrate_bps"], 1_000_000)
