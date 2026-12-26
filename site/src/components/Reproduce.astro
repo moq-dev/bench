@@ -25,11 +25,11 @@ const published = run.kind === "published";
 
 <script>
 	import { hashes } from "@/lib/reproduce";
-	import { get, why } from "@/scripts/load";
+	import { get, keep, why } from "@/scripts/load";
 
 	for (const receipt of document.querySelectorAll<HTMLDetailsElement>(".receipt")) {
 		const base = receipt.dataset.base;
-		let files: Promise<Record<string, {sha256: string}>> | undefined;
+		const files = keep(async url => (await get(url)).json());
 		for (const row of receipt.querySelectorAll<HTMLElement>("[data-folder]")) {
 			const button = row.querySelector("button");
 			button?.addEventListener("click", async () => {
@@ -46,13 +46,13 @@ const published = run.kind === "published";
 				if (!receipt.open || row.offsetParent === null || !status || row.dataset.loaded) return;
 				status.textContent = "Checking evidence…";
 				try {
-					if (receipt.dataset.manifest === "yes") files ??= get(`${base}files.json`).then(file => file.json()).catch((error) => { files = undefined; throw error; });
+					const listing = receipt.dataset.manifest === "yes" ? files(`${base}files.json`) : undefined;
 					const read = (file: string) => get(base + folder + file).then(response => response.arrayBuffer());
-					const [manifest, profile, report] = await Promise.all([files, read("profile.toml"), read("report.json")]);
+					const [manifest, profile, report] = await Promise.all([listing, read("profile.toml"), read("report.json")]);
 					const result = await hashes(folder,manifest,profile,report);
 					const [p,c] = row.querySelectorAll("dd code");
 					p.textContent = result.profile;
-					c.textContent = result.corpus;
+					if (c) c.textContent = result.corpus;
 					status.textContent = manifest ? "Profile and report match files.json." : "";
 					row.dataset.loaded = "yes";
 				} catch(error) {

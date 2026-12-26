@@ -1,74 +1,56 @@
 ---
-import type { Cell, Run } from "@/lib/data";
+import type { Run } from "@/lib/data";
+import { cards } from "@/lib/method";
 import type { VoiceRun } from "@/lib/voice/run";
 
-interface Props { run: Run | VoiceRun; scenario?: string; }
+interface Props { run: Run | VoiceRun; scenario?: string }
 const { run, scenario } = Astro.props;
-const av = "suites" in run;
-const ids = Object.keys(run.adapters).sort((a, b) => run.adapters[a].label.localeCompare(run.adapters[b].label, "en", { sensitivity: "base" }));
-const pathMatches = (id: string, path: string) => scenario ? path.startsWith(`${id}/${scenario}/`) : path.startsWith(`${id}/`);
-const measured = (id: string) => Object.entries(run.cells)
-	.filter(([path, found]) => pathMatches(id, path) && (av ? path.endsWith("/sender") : true) && found.status === "ok")
-	.map(([, found]) => found as Cell & { status: "ok" });
-const firstSeed = (id: string): any => {
-	const cells = measured(id);
-	const selected = cells[0] ?? Object.entries(run.cells).find(([path, found]) => path.startsWith(`${id}/`) && found.status === "ok")?.[1] as Cell | undefined;
-	if (!selected || selected.status !== "ok") return undefined;
-	return Object.values(selected.seeds)[0];
-};
-const shown = (value: unknown, fallback = "Not observed") => value == null || value === "" ? fallback : String(value);
-const versions = (value: Record<string, string> | null | undefined) => value && Object.entries(value).map(([name, version]) => `${name} ${version}`).join(", ");
-const layers = (seed: any) => seed?.layers?.length ? seed.layers.map((layer: any) => layer.width && layer.height ? `${layer.name} (${layer.width}×${layer.height})` : layer.name).join(", ") : undefined;
-const scenarioData = scenario ? (run.scenarios as any)[scenario] : undefined;
-const budget = (seed: any) => {
-	const found = seed?.latency_budget;
-	if (found) return `Requested ${shown(found.requested_min_ms, "default")}–${shown(found.requested_max_ms, "default")} ms; applied ${shown(found.applied_min_ms, "not enforced")}–${shown(found.applied_max_ms, "not enforced")} ms`;
-	if (scenarioData?.budget_ms != null || seed?.budget_ms != null || scenarioData?.min_latency_ms != null || seed?.min_latency_ms != null)
-		return `Requested ${shown(scenarioData?.min_latency_ms, "default")}–${shown(scenarioData?.budget_ms, "default")} ms; applied ${shown(seed?.min_latency_ms, "not enforced")}–${shown(seed?.budget_ms, "not enforced")} ms`;
-	return av && scenario ? "None requested" : undefined;
-};
-const cpu = (id: string) => measured(id).flatMap((cell: any) => Object.values(cell.seeds).map((seed: any) => seed.cpu_limited_pct)).filter((value): value is number => value != null);
 ---
 <section class="method-cards" aria-labelledby="method-cards-title">
 	<h2 id="method-cards-title">Methodology Cards</h2>
-	<p>{scenario ? "Observed configuration for each stack in this scenario." : "Observed configuration for each stack across the measured run."} Values come from the run manifests and seed evidence.</p>
+	<p>Each stack links to one measured example {scenario ? "from this scenario" : "from the run"}. CPU figures show the maximum across measured seeds and modes {scenario ? "in this scenario" : "in the run"}.</p>
 	<div class="method-card-grid">
-		{ids.map((id) => {
-			const adapter: any = run.adapters[id];
-			const seed: any = firstSeed(id);
-			const cpuValues = cpu(id);
-			const signaling = seed?.signaling_path ?? adapter.signaling_path;
-			const disclosure = av
-				? (scenarioData?.links?.sender?.up?.delay_ms === 0 ? "Observed propagation delay is 0 ms on the impaired uplink." : undefined)
-				: (scenarioData as any)?.about;
-			return <article class="method-card" data-adapter={id}>
+		{cards(run, scenario).map(({ id, adapter, facts, source, cpu }) => (
+			<article class="method-card" data-adapter={id}>
 				<h3>{adapter.label}</h3>
+				<p>{source ? <a data-manifest-link href={source.url}>{source.label}</a> : "No measured cell"}</p>
 				<dl>
-					<div><dt>Stack</dt><dd>{shown(adapter.stack)}</dd></div>
-					<div><dt>Transport & topology</dt><dd>{shown(adapter.transport)}, {shown(adapter.topology)}</dd></div>
-					<div><dt>Versions / SHAs</dt><dd>{shown(versions(adapter.versions))}</dd></div>
-					<div><dt>{av ? "Video encoder / decoder" : "Audio encoder / decoder"}</dt><dd>{shown(seed?.encoder)} / {shown(seed?.decoder)}</dd></div>
-					{av && <div><dt>H.264 profile</dt><dd>{shown(seed?.h264_profile)}</dd></div>}
-					<div><dt>Audio codec / mode</dt><dd>{av ? `${shown(seed?.opus_mode)}${seed?.audio_bitrate_bps == null ? "" : `, ${seed.audio_bitrate_bps} bps`}` : `${shown(seed?.codec?.name)}${seed?.codec?.opus_mode ? `, ${seed.codec.opus_mode}` : ""}`}</dd></div>
-					<div><dt>{av ? "Audio demand / observed layers" : "Audio bitrate"}</dt><dd>{av ? `${shown(seed?.audio_bitrate_bps, "No audio bitrate")} bps; ${shown(layers(seed), "No ladder or simulcast observed")}` : shown(seed?.codec?.bits_per_second, "No bitrate observed")}</dd></div>
-					<div><dt>Latency budget</dt><dd>{shown(budget(seed))}</dd></div>
-					{signaling && <div><dt>Signaling path</dt><dd>{signaling}</dd></div>}
-					<div><dt>Media route</dt><dd>{shown(seed?.hop?.local ? `${seed.hop.local} → ${seed.hop.remote}` : seed?.hop?.remote)}</dd></div>
-					{av && <div><dt>Opus mode</dt><dd>{shown(seed?.opus_mode)}</dd></div>}
-					{cpuValues.length > 0 && <div><dt>CPU-limited encoding</dt><dd><span class="objective-badge">{Math.min(...cpuValues)}–{Math.max(...cpuValues)}% of call time</span></dd></div>}
-					{disclosure && <div><dt>Scenario disclosure</dt><dd>{disclosure}</dd></div>}
+					{facts.map(([label,value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
+					{cpu != null && <div><dt>CPU-limited encoding</dt><dd><span class="objective-badge">{cpu}% of call time</span></dd></div>}
 				</dl>
-			</article>;
-		})}
+			</article>
+		))}
 	</div>
 </section>
+<script>
+	import { extras } from "@/lib/method";
+	import { get, why } from "@/scripts/load";
+
+	for (const link of document.querySelectorAll<HTMLAnchorElement>("[data-manifest-link]")) {
+		const list = link.closest("article")?.querySelector("dl");
+		if (!list) continue;
+		const add = (name: string, value: string) => {
+			const row = document.createElement("div");
+			const key = document.createElement("dt");
+			const field = document.createElement("dd");
+			key.textContent = name;
+			field.textContent = value;
+			row.append(key,field);
+			list.append(row);
+		};
+		get(link.href).then(file => file.json()).then(raw => {
+			for (const [name, value] of extras(raw)) add(name,value);
+		}).catch(error => add("Adapter details", `Unavailable (${why(error)})`));
+	}
+</script>
 <style>
 	.method-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
 	.method-card { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem; background: var(--surface); }
-	.method-card h3 { margin-top: 0; }
+	.method-card h3 { margin: 0; }
+	.method-card p { font-size: .9rem; margin: .35rem 0 1rem; }
 	.method-card dl { display: grid; gap: .45rem; margin: 0; }
-	.method-card dl div { display: grid; grid-template-columns: minmax(8rem, .8fr) minmax(0, 1.2fr); gap: .6rem; border-top: 1px solid var(--rule); padding-top: .4rem; }
-	.method-card dt { color: var(--soft); }
-	.method-card dd { margin: 0; overflow-wrap: anywhere; }
+	.method-card dl :global(div) { display: grid; grid-template-columns: minmax(8rem, .8fr) minmax(0, 1.2fr); gap: .6rem; border-top: 1px solid var(--rule); padding-top: .4rem; }
+	.method-card :global(dt) { color: var(--soft); }
+	.method-card :global(dd) { margin: 0; overflow-wrap: anywhere; }
 	.objective-badge { background: var(--surface); border: 1px solid var(--axis); border-radius: 3px; padding: .1rem .35rem; }
 </style>

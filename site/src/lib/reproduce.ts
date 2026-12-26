@@ -15,9 +15,7 @@ export function command(suite: Suite, path: string, seed: number) {
 	)
 		throw new Error("Invalid cell selection");
 	const selection = voice ? `--profile ${group}` : `--suite ${group} --scenario ${scenario} --mode ${mode}`;
-	const output = voice
-		? `.tmp/reproduce/${adapter}/${group}/${scenario}/${seed}`
-		: `.tmp/reproduce/${adapter}/${group}/${scenario}/${mode}/${seed}`;
+	const output = `.tmp/reproduce/${path}/${seed}`;
 	return `nix develop --command python3 -m runner${voice ? ".voice" : ""} ${output} --adapter ${adapter} ${selection} --seed ${seed}`;
 }
 
