@@ -112,7 +112,7 @@ export async function openRoom(config) {
 // Open the module at `page` in its own Chromium, after the classic script `sdk` if it needs one.
 // `files` maps the names it may fetch to paths, and `uploads` the names it may post to handlers.
 // With an `endpoint`, any WebSocket or a WebTransport dial to another host fails the run.
-export async function open({ role, page: script, sdk, files = {}, uploads = {}, endpoint, room, flags = [], viewport }) {
+export async function open({ role, page: script, sdk, files = {}, uploads = {}, endpoint, room, flags = [] }) {
 	const failure = Promise.withResolvers();
 	failure.promise.catch(() => {});
 	const fail = failure.reject;
@@ -154,7 +154,7 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 		server.close();
 	};
 	try {
-		const context = await browser.newContext({ viewport });
+		const context = await browser.newContext();
 		// Chromium asks its user before a page dials a private address. Without a device permission it
 		// also hides host candidates behind mDNS names, and rounds the speaker delay to 8 ms.
 		await context.grantPermissions(['local-network-access', 'microphone', 'camera']);

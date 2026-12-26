@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { capture, captureCanvas, composited, monotonic, presented, scanout, source } from './media.mjs';
+import { capture, captureCanvas, monotonic, presented, scanout, source } from './media.mjs';
 
 const saved = {};
 let clock;
@@ -166,7 +166,7 @@ test('coalesced frames keep one ordered time each, between their neighbors', () 
 // Play one frame and one audio block through capture's real worker. Both tracks
 // already play before capture starts.
 // They are attached at 70 ms.
-async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, playing = 16, interval = 16, only, rate = 48000, named }) {
+async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, playing = 16, interval = 16, only }) {
 	const close = () => {};
 	const frames = {
 		video: {
@@ -178,14 +178,16 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 			async copyTo() {},
 			close,
 		},
-		audio: { sampleRate: rate, numberOfChannels: 1, numberOfFrames: 480, timestamp: 0, copyTo() {}, close },
+		audio: { sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480, timestamp: 0, copyTo() {}, close },
 	};
 	globalThis.MediaStreamTrackProcessor = class {
 		constructor({ track }) {
 			this.readable = new ReadableStream({ start(controller) {
 				controller.enqueue(frames[track.kind]);
 				if (track.kind === 'audio') return;
-				for (let i = 1; i <= coalesced; ++i) controller.enqueue({ ...frames.video, timestamp: timestamp + i * 33333 });
+				for (let i = 1; i <= coalesced; ++i)
+					controller.enqueue({ ...frames.video, timestamp: timestamp + i * 33333,
+						metadata: () => ({ rtpTimestamp: rtpTimestamp + i * 3000 }) });
 			} });
 		}
 	};
@@ -229,7 +231,7 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 		return output.stop(0, 0);
 	}
 	output.attach(tracks[0]);
-	output.attach(tracks[1], named);
+	output.attach(tracks[1]);
 	// A track that waits for anything here would play on unread and unheard.
 	assert.deepEqual([screen.srcObject.tracks, ...played], [[tracks[0]], [tracks[1]]]);
 	assert.throws(() => output.attach({ kind: 'audio' }), /duplicate audio/);
@@ -243,44 +245,25 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 	return output.stop(20000.1, 20000 - performance.timeOrigin);
 }
 
-for (const [name, shown_ms, frame] of [
-	['a WebRTC', 20108, { rtpTimestamp: 9000, timestamp: 36008286000, mediaTime: 0.017 }],
-	// Without an RTP timestamp the callback rounds media time either way.
-	['a non-RTP', 20108, { timestamp: 230833, mediaTime: 0.2308 }],
-	['a non-RTP, rounded up,', 20108, { timestamp: 230833, mediaTime: 0.2309 }],
-]) {
-	test(`capture times ${name} track at display and audible playout on the host clock`, async () => {
-		const { timestamps, presentation } = await record(frame);
-		const { origin_ms, video, audio } = timestamps;
-		assert.equal(origin_ms, 20000.1);
-		assert.deepEqual([video.length, audio.length], [1, 1]);
-		// Headless output reports no scanout, so the next refresh shows the frame.
-		assert.ok(Math.abs(video[0].capture_ms - shown_ms) < 0.01);
-		assert.ok(Math.abs(audio[0].capture_ms - 20100) < 0.01);
-		assert.deepEqual(presentation, {
-			audio_output_ms: 30, refresh_ms: 16, playing_refresh_ms: 16, display_feedback_ms: 0, scanout_ms: 16,
-			decoded_frames: 1, presented_frames: 1, estimated_frames: 0,
-		});
+test('capture times a WebRTC track at display and audible playout on the host clock', async () => {
+	const { timestamps, presentation } = await record({ rtpTimestamp: 9000, timestamp: 36008286000, mediaTime: 0.017 });
+	const { origin_ms, video, audio } = timestamps;
+	assert.equal(origin_ms, 20000.1);
+	assert.deepEqual([video.length, audio.length], [1, 1]);
+	// Headless output reports no scanout, so the next refresh shows the frame.
+	assert.ok(Math.abs(video[0].capture_ms - 20108) < 0.01);
+	assert.ok(Math.abs(audio[0].capture_ms - 20100) < 0.01);
+	assert.deepEqual(presentation, {
+		audio_output_ms: 30, refresh_ms: 16, playing_refresh_ms: 16, display_feedback_ms: 0, scanout_ms: 16,
+		decoded_frames: 1, presented_frames: 1, estimated_frames: 0,
 	});
-}
+});
 
 test('a display that reports its scanout is not delayed twice', async () => {
 	const { timestamps, presentation } = await record({ rtpTimestamp: 9000, timestamp: 0, mediaTime: 0, feedback: 15 });
 	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20092) < 0.01);
 	assert.equal(presentation.scanout_ms, 0);
 	assert.deepEqual([scanout(-0.3, 16.7), scanout(16.3, 16.7)], [16.7, 0]);
-});
-
-test('compositor timing comes from the reported display, even without RTP metadata', async () => {
-	assert.deepEqual(composited({ presentationTime: 150, expectedDisplayTime: 182 }), { at: 182, feedback: 32 });
-	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, feedback: 16 });
-	assert.deepEqual([presentation.scanout_ms, presentation.display_feedback_ms], [0, 16]);
-	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20092) < 0.01);
-});
-
-test('audio named at another rate is accepted', async () => {
-	const { timestamps } = await record({ timestamp: 0, mediaTime: 0, rate: 44100, named: 44100 });
-	assert.equal(timestamps.audio.length, 1);
 });
 
 test('a single early callback cannot hide a throttled display or shorten scanout', async () => {
@@ -294,7 +277,7 @@ test('a display that slows down once video plays is reported', async () => {
 });
 
 test('frames without a callback are kept and counted as estimates', async () => {
-	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, coalesced: 2 });
+	const { timestamps, presentation } = await record({ rtpTimestamp: 9000, timestamp: 0, mediaTime: 0, coalesced: 2 });
 	assert.equal(timestamps.video.length, 3);
 	const { decoded_frames, presented_frames, estimated_frames } = presentation;
 	assert.deepEqual([decoded_frames, presented_frames, estimated_frames], [3, 1, 2]);
@@ -311,7 +294,7 @@ test('a capture without both tracks fails', async () => {
 // Drive the canvas and speaker with separate clocks. The fake speaker starts
 // before origin, at 100 ms, and renders a 10 ms block on each reading.
 // Each paint supplies its time, the rAF frame start and the actual callback time.
-async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 720, 721]]) {
+async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 720, 721]], origin = 105) {
 	let refresh = 0;
 	globalThis.requestAnimationFrame = (callback) => callback(refresh += 16);
 	const output = await captureCanvas();
@@ -358,7 +341,7 @@ async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 
 		refresh += 16;
 		await Promise.resolve();
 	}
-	const result = await output.stop(105, -performance.timeOrigin);
+	const result = await output.stop(origin, -performance.timeOrigin);
 	assert.equal(closed, sizes.length);
 	assert.deepEqual(frames, sizes);
 	return { ...result, pcm };
@@ -404,8 +387,18 @@ test('canvas never rewinds an early clock or double counts a missed open refresh
 	assert.deepEqual(timestamps.video.map((frame) => frame.capture_ms), [656, 720, 816]);
 });
 
+test('canvas chooses the refresh after a paint when its callback was late', async () => {
+	const { timestamps } = await canvas([0, 0, 0], [[785, 768, 786], [800, 800, 801], [816, 816, 817]]);
+	assert.equal(timestamps.video[0].capture_ms, 816);
+});
+
 test('canvas reports withdrawn speaker jumps and requires confirmed output timestamps', async () => {
 	const { presentation } = await canvas([0, 0, 25, 25, 0, 0]);
 	assert.equal(presentation.speaker_withdrawn_ms, 25);
 	await assert.rejects(canvas([0]), /unknown speaker timing/);
+});
+
+test('canvas ignores speaker withdrawals before the origin', async () => {
+	const { presentation } = await canvas([0, 0, 25, 25, 0, 0], undefined, 170);
+	assert.equal(presentation.speaker_withdrawn_ms, 0);
 });

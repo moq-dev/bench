@@ -144,8 +144,8 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	window.watched = async (origin_ms) => {
 		await wait(TAIL_MS + (fixed ?? 0));
 		unsubscribe();
-		const { timestamps, presentation } = await output.stop(origin_ms, offset);
 		if (player.audio.out.root.peek() !== speaker) throw Error("the player replaced its audio graph");
+		const { timestamps, presentation } = await output.stop(origin_ms, offset);
 		const { accelerated, trimmed, ...audio } = player.audio.out.stats.peek();
 		const { delay, maxDelay } = player.sync.out;
 		const latencyBudget =

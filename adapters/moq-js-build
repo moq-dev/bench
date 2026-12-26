@@ -6,8 +6,9 @@ case ${1:-} in
   *) echo "expected moq-js-relay or voice-moq-js" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
-src=$PWD/adapters/$1
-out=$PWD/.tmp/$1
+root=$PWD
+src=$root/adapters/$1
+out=$root/.tmp/$1
 mkdir -p .tmp
 exec 9>"$out.lock"
 flock 9
@@ -25,7 +26,7 @@ ln -s "$BENCH_MOQ_LIBAV" js/libav/dist
 cp "$src/page.js" bench/browser/page/media.ts
 if [[ $1 == voice-moq-js ]]; then
   mkdir -p bench/browser/chromium
-  cp "$PWD/../../adapters/chromium/speaker.mjs" bench/browser/chromium/
+  cp "$root/adapters/chromium/speaker.mjs" bench/browser/chromium/
   cp "$src"/{agent,clock,synthesizer}.ts test/interop/clients/js-native/
   bun build test/interop/clients/js-native/{agent,synthesizer}.ts --target bun --outdir out
   cp "$BENCH_MOQ_LIBAV"/*.wasm* out/
