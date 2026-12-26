@@ -13,10 +13,9 @@ from unittest.mock import patch
 import tomli_w
 
 from .testing import in_netns, on_linux
-from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, good_report, graded_by, stamp_reply
+from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, graded_by, stamp_reply
 from .voice import run
-from .voice.matrix import VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_policy
-from .voice.contract import VoiceAdapter
+from .voice.matrix import VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
 
 
 class Early(VoiceCell):
@@ -35,6 +34,46 @@ class Early(VoiceCell):
 
 
 class VoiceNetem(Isolated):
+    @on_linux
+    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(VoiceRow, "executable", FIXTURE)
+    @blame_host()
+    def test_resume_after_failed_grade(self):
+        output = self.root / "diagnostic"
+        cell = VoiceCell("ws-opus", "clean")
+        grades = []
+
+        def grade(source, work, destination):
+            self.assertFalse((work / "profile.toml").exists())
+            seed = json.loads((work / "backend.json").read_text())["seed"]
+            grades.append(seed)
+            if grades == [3, 1]:
+                raise ValueError("failed grade")
+            fixture_grade(source, work, destination)
+
+        with patch.object(run, "voice_matrix", return_value=[cell]), graded_by(grade):
+            with self.assertRaisesRegex(ValueError, "failed grade"):
+                run.run_voice(output, seeds=[3, 1], keep_failed=True)
+            self.assertEqual(grades, [3, 1])
+            failed = self.root / "diagnostic.failed/work"
+            for name in ("evidence/host.jsonl", "evidence/stderr.log", "timestamps.json", "adapter.json", "backend.json"):
+                self.assertTrue((failed / name).is_file(), name)
+            self.assertEqual(list((output / cell.path).iterdir()), [output / cell.path / "3"])
+            self.assertFalse((output / "index.json").exists())
+            run.run_voice(output, seeds=[3, 1], resume=True)
+            self.assertEqual(grades, [3, 1, 1])
+            (output / cell.path / "3/conversation.wav").write_bytes(b"changed")
+            run.run_voice(output, seeds=[3, 1], resume=True)
+            self.assertEqual(grades, [3, 1, 1, 3])
+            self.assertFalse((output / "index.json").exists())
+            # Even rows that cannot enforce a bound must run when the request changes.
+            run.run_voice(output, seeds=[1], resume=True, max_latency_ms=800)
+            self.assertEqual(grades, [3, 1, 1, 3, 1])
+            (output / "index.json").write_text("published")
+            with self.assertRaisesRegex(ValueError, "cannot resume"):
+                run.run_voice(output, resume=True)
+            self.assertEqual((output / "index.json").read_text(), "published")
+
     def calls(self, cases):
         """Run one matrix per worker. Only the main thread enters subTest and inspects results."""
         thread = threading.local()
@@ -43,12 +82,6 @@ class VoiceNetem(Isolated):
             stamp_reply(cache, source)
             (source / "fixture.json").write_text(json.dumps(thread.options))
 
-        def grade(source, work, destination):
-            fixture_grade(source, work, destination)
-            report = good_report()
-            report["scenario"] = json.loads((work / "metadata.json").read_text())["scenario"]
-            (destination / "report.json").write_text(json.dumps(report))
-
         def record(index, cell, options):
             thread.cell, thread.options = cell, options
             output = self.root / str(index)
@@ -56,22 +89,23 @@ class VoiceNetem(Isolated):
                 run.run_voice(output, adapter=cell.adapter, profile=cell.profile)
             return output / cell.path / "1"
 
-        with (graded_by(grade), patch.multiple(
-                run, executable=lambda name: FIXTURE, voice_matrix=lambda: [thread.cell],
-                stamp_voice_from_cache=stamp, exclusive=nullcontext, VOICE_SEEDS=(1,)),
+        with (graded_by(fixture_grade), patch.object(VoiceRow, "executable", FIXTURE),
+              patch.multiple(run, voice_matrix=lambda: [thread.cell], stamp_voice_from_cache=stamp,
+                             exclusive=nullcontext, VOICE_SEEDS=(1,)),
               ThreadPoolExecutor(len(cases)) as pool):
             return [pool.submit(record, index, *case) for index, case in enumerate(cases)]
 
     @on_linux
     def test_missing_live_rebind_aborts_run(self):
         # The executable exits before the 5 s step. Neither backend can claim a rebind.
-        cases = [(VoiceCell(name, "nat-rebind"), {"stop_early": True}) for name in ("moq-native-direct", "ws-opus")]
+        cases = [(VoiceCell(name, "nat-rebind"), {}) for name in ("moq-native-direct", "ws-opus")]
         for (cell, _), result in zip(cases, self.calls(cases)):
             with self.subTest(cell=cell), self.assertRaises(subprocess.CalledProcessError):
                 result.result()
         self.assertEqual(list(self.root.iterdir()), [])
 
     @on_linux
+    @patch.dict(os.environ, FIXTURE_SECONDS="1.5")
     def test_live_rebind(self):
         cases = [(Early(name, "nat-rebind"), {}) for name in ("moq-native-direct", "ws-opus")]
         for (cell, _), result in zip(cases, self.calls(cases)):
@@ -84,15 +118,16 @@ class VoiceNetem(Isolated):
                 self.assertTrue(second.startswith("10.231.0.3:"))
 
     @on_linux
+    @patch.dict(os.environ, FIXTURE_SECONDS="3.5")
     def test_blackouts_drop_every_packet(self):
         cases = [(Early(name, profile), {}) for name, profile in (
             ("moq-native-direct", "blackout-1500-early"), ("ws-opus", "blackout-1500-mid"),
             ("moq-native-direct", "pareto-1500-1500"), ("ws-opus", "tts-blackout-2000"))]
 
-        def capture(row, latency, source, work, *, min_latency=0, capture=run.capture):
-            profile = tomllib.loads((work / "profile.toml").read_text())["name"]
+        def capture(row, latency, source, work, *, capture=run.capture, **options):
+            profile = tomllib.loads((work / "evidence/profile.toml").read_text())["name"]
             self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
-            capture(row, latency, source, work, min_latency)
+            capture(row, latency, source, work, **options)
 
         with patch.object(run, "capture", capture):
             results = self.calls(cases)
@@ -117,8 +152,9 @@ class VoiceNetem(Isolated):
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
 
     @on_linux
-    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(VoiceRow, "executable", FIXTURE)
     @blame_host()
+    @patch.dict(os.environ, FIXTURE_SECONDS="2")
     def test_steps_do_not_wait_for_a_new_process(self):
         # On a busy host a new process waits for a CPU before it does anything.
         slow, work = self.root / "bin", self.root / "work"
@@ -131,15 +167,17 @@ class VoiceNetem(Isolated):
         stamp_reply(None, source)
         cell = VoiceCell("moq-native-direct", "tts-blackout-500")
         policy = scenario_policy(cell.profile)
-        (work / "profile.toml").write_text(cell.profile_text(1))
+        (work / "evidence").mkdir()
+        (work / "evidence/profile.toml").write_text(cell.profile_text(1))
         with patch.dict(os.environ, PATH=f"{slow}:{os.environ['PATH']}"):
-            run.capture(VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter]), latency_budget(policy), source, work)
+            run.capture(VOICE_ROWS[cell.adapter], latency_budget(policy), source, work)
         lost, restored = json.loads((work / "backend.json").read_text())["phase_evidence"]
         for step in (lost, restored):
             self.assertLess(step["timestamp_ms"] - step["requested_ms"], 500)
         self.assertLess(restored["timestamp_ms"] - lost["timestamp_ms"], policy["blackout_ms"] + 500)
 
     @on_linux
+    @patch.dict(os.environ, FIXTURE_SECONDS="3.5")
     def test_unfair_replies_void_the_run(self):
         # With 50 payloads sent up front, less than half of the reply is left for the loss.
         cases = [(VoiceCell("moq-native-direct", "tts-blackout-2000"), {"burst": 50}),
