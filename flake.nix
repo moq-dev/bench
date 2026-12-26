@@ -130,6 +130,7 @@
               ps.numpy
               ps.pillow
               ps.psutil
+              ps.onnxruntime
               ps.sherpa-onnx
               ps.tomli-w
             ]))
