@@ -132,12 +132,14 @@ def session(process):
 def hop(args, process):
     """Pair the dialed address with the socket the kernel and the listener both saw."""
     remote = session(process)["address"]
-    # This namespace holds one endpoint. The kernel hides its owner, since moq is not dumpable.
-    table = subprocess.check_output(["ss", "-Huan", "src", args.local_ip], text=True).splitlines()
-    local, = [line.split()[3] for line in table]
     seen = await_file(args.control_dir / "accepted.json")
-    if seen != dict(remote=local, local=remote):
-        raise ValueError(f"dialed {remote} from {local}, but the listener saw {seen}")
+    # QUIC binds unconnected UDP sockets. A second dial can still be open,
+    # so require the exact source port the listener accepted.
+    table = subprocess.check_output(["ss", "-Huan", "src", args.local_ip], text=True).splitlines()
+    locals_ = [line.split()[3] for line in table]
+    local = seen["remote"]
+    if seen["local"] != remote or locals_.count(local) != 1:
+        raise ValueError(f"dialed {remote} from sockets {locals_}, but the listener saw {seen}")
     return dict(local=local, remote=remote)
 
 

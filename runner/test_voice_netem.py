@@ -173,9 +173,11 @@ print(queue["qlen"], queue["backlog"] / queue["qlen"])
     def test_rebind_needs_no_arp(self):
         script = """
 import subprocess
+from unittest.mock import patch
 from runner.voice import network
-network.setup()
-network.rotate()
+agent_mac = network.setup()
+with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during rebind")):
+    network.rotate(agent_mac)
 for command in (["ip"], ["ip", "-n", "agent"]):
     print(subprocess.check_output([*command, "neigh", "show", "nud", "permanent"], text=True))
 """

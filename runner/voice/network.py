@@ -28,6 +28,8 @@ def setup():
     # Counts each wire packet before netem, so a blackout cannot hide what it drops.
     LINKS["down"].batch(("qdisc", "add", "dev", AGENT, "clsact"),
                         ("filter", "add", "dev", AGENT, "egress", "matchall", "action", "pass"))
+    # Read back the permanent neighbor and warm the caller's ip batch pipe.
+    return LINKS["up"].ip(f"neigh show {REMOTE} dev {CALLER}")["lladdr"]
 
 
 # What the agent has offered to its impaired queue, dropped packets included, and the queue itself.
@@ -57,16 +59,18 @@ def delivered():
     return {key: int((stats / f"rx_{key}").read_text()) for key in ("bytes", "packets")}
 
 
-def rotate():
+def rotate(agent_mac):
     """Rotate the caller's address, as a NAT would."""
     # Losing its last address also drops the caller's neighbors, and a new ARP
     # exchange would stall media in both impaired queues.
-    subprocess.run(["sh", "-ec", """
-        agent=$(ip netns exec agent cat /sys/class/net/"$2"/address)
-        ip addr del "$3/29" dev "$1"
-        ip addr add "$4/29" dev "$1"
-        ip neigh replace "$5" lladdr "$agent" dev "$1" nud permanent
-    """, "rebind", CALLER, AGENT, netns.IMPAIRED_IP, netns.REBOUND_IP, REMOTE], check=True)
+    neighbor = LINKS["up"].ip(
+        f"addr del {netns.IMPAIRED_IP}/29 dev {CALLER}",
+        f"addr add {netns.REBOUND_IP}/29 dev {CALLER}",
+        f"neigh replace {REMOTE} lladdr {agent_mac} dev {CALLER} nud permanent",
+        f"neigh show {REMOTE} dev {CALLER}",
+    )
+    if neighbor["lladdr"] != agent_mac or "PERMANENT" not in neighbor["state"]:
+        raise ValueError("failed to restore the agent neighbor after rebind")
 
 
 def wire():
@@ -80,7 +84,7 @@ class WireSeries(threading.Thread):
     """Record cumulative media-interface counters every 10 ms.
 
     A dedicated thread on absolute deadlines keeps the cadence while the
-    supervisor forks tc and ip.
+    supervisor changes the link.
     """
 
     PERIOD_S = 0.01
@@ -122,7 +126,7 @@ class WireSeries(threading.Thread):
         self.join()
 
 
-def _anchor_time(work, anchor_name, started):
+def _anchor_time(work, anchor_name, started, offsets):
     """Use an endpoint's media event as the impairment clock origin.
 
     Adapters must report an explicit monotonic timestamp for anchored profiles.
@@ -135,30 +139,31 @@ def _anchor_time(work, anchor_name, started):
     roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
     for role in roles:
         path = work / f"{role}.events.jsonl"
-        if not path.is_file():
-            continue
         try:
-            lines = path.read_text().splitlines()
-        except OSError:
+            events = path.open("rb")
+        except FileNotFoundError:
             continue
-        for line in lines:
-            try:
+        with events:
+            events.seek(offsets.get(role, 0))
+            for line in events:
+                # An append may still be in progress, even inside a UTF-8 character.
+                if not line.endswith(b"\n"):
+                    break
+                offsets[role] = events.tell()
                 event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("event") not in event_names:
-                continue
-            stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-            if not netns.on_clock(stamp, started * 1000):
-                # Another clock would silently move the impairment off its target.
-                raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
-            return stamp / 1000
+                if event.get("event") not in event_names:
+                    continue
+                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
+                if not netns.on_clock(stamp, started * 1000):
+                    # Another clock would silently move the impairment off its target.
+                    raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
+                return stamp / 1000
     return None
 
 
 def run(executable, adapter, latency, source, work, min_latency="0"):
     netns.check_support()
-    setup()
+    agent_mac = setup()
     profile = tomllib.loads((work / "profile.toml").read_text())
     scenario = profile["name"]
     policy = scenario_policy(scenario)
@@ -207,6 +212,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         phase = 0
         rebinds = 0
         anchor = None
+        offsets = {}
         phase_evidence = []
         drain_deadline = None
         rebind_mode = None
@@ -230,7 +236,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
                         if time.monotonic() >= drain_deadline:
                             raise TimeoutError("Voice agent did not drain after caller exit")
                     if anchor is None:
-                        anchor = _anchor_time(work, anchor_name, started)
+                        anchor = _anchor_time(work, anchor_name, started, offsets)
                         if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
                             anchor = time.monotonic()
                     if phase < len(steps):
@@ -244,6 +250,9 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
                         if anchor is not None and time.monotonic() - anchor >= step_at:
                             count = row[f"{direction}_bytes"]
                             if count <= last_phase_bytes and step.get("loss", 0) != 0.0:
+                                if now() >= (anchor + step_at) * 1000 + netns.STEP_LATE_MS:
+                                    raise ValueError(f"idle link on {direction} held back blackout at {step_at:g}s "
+                                                     f"(bytes={count}, previous={last_phase_bytes})")
                                 continue
                             transition = {
                                 "phase": phase,
@@ -266,7 +275,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
                                 transition.update(offered(*netns.impair_packets(*change, before=OFFERED)[:2]))
                             transition["timestamp_ms"] = wire()["timestamp_ms"]
                             if step.get("rebind"):
-                                rotate()
+                                rotate(agent_mac)
                                 transition["rebound_ms"] = wire()["timestamp_ms"]
                                 rebind_mode = "veth-address-rotation"
                                 rebinds += 1

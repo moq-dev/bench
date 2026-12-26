@@ -13,7 +13,8 @@ from chromium.browser import leave, parse, save  # noqa: E402,F401
 
 def browse(args, host, server, work, ladder):
     """Run the page against this server. Return what it observed, and decoded_sizes if it received."""
-    return browser.browse(args, HERE / "driver.mjs", work, endpoint=f"{host}:{server['port']}", pin=server["pin"], ladder=ladder)
+    return browser.browse(args, HERE / "driver.mjs", work, endpoint=f"{host}:{server['port']}",
+                          pin=server["pin"], ladder=ladder, metrics=server.get("metrics"))
 
 
 def sent(args, observed):

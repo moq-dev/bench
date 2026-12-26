@@ -101,7 +101,9 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
             raise ValueError("incomplete Linux netem phase evidence")
         # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
         if type(phase.get("scheduled_ms")) not in (int, float) or not on_schedule(phase["scheduled_ms"], phase["timestamp_ms"]):
-            raise ValueError("impairment step applied off schedule")
+            raise ValueError(f"impairment step applied off schedule for {profile} phase {phase['phase']} "
+                             f"(scheduled_ms={phase.get('scheduled_ms')}, requested_ms={phase.get('requested_ms')}, "
+                             f"applied_ms={phase['timestamp_ms']})")
         previous = phase["phase"]
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise ValueError("invalid encoded media byte count")

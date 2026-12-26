@@ -57,7 +57,7 @@ def main():
                 relay, address, metrics = start_relay(args.local_ip)
                 server.with_suffix(".tmp").write_text(json.dumps(address))
                 server.with_suffix(".tmp").replace(server)
-                observed, decoded = browse(args, "127.0.0.1", address, work, ladder=True)
+                observed, decoded = browse(args, "127.0.0.1", address | {"metrics": metrics}, work, ladder=True)
                 versions["moq-relay"] = (RELAY / "revision").read_text()
                 if args.mode == "receiver":
                     # Count relay egress before downstream loss, never decoder input or QUIC retransmits.
