@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import mismatch
+from .matrix import scenario_policy
 
 
 @dataclass(frozen=True)

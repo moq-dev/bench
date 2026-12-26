@@ -75,8 +75,12 @@ class Runner(Folder):
     def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5), offered=(1000, 2400)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
-        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(bytes=read[0], backlog=read[1], drops=0)]) for way in ("up", "down")}}
-                for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
+        return [{"time_ms": due + ms, **{
+                    way: dict(qdiscs=[dict(bytes=read[0], backlog=read[1], drops=0)],
+                              filters=[dict(options=dict(actions=[dict(stats=dict(bytes=offered_value, packets=1))]))])
+                    for way in ("up", "down")
+                }} for due, ms, read, offered_value in zip(
+                    (begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after), offered)]
 
     def wire(self, cell):
         path = self.root / "wire_series.jsonl"
@@ -309,9 +313,13 @@ class Runner(Folder):
                 verdict = self.verify_scored(before=before, after=after)
                 self.assertEqual((verdict["scored_bytes"], verdict["scored_ms"]), (want, 10_002))
                 self.assertEqual(verdict["offered_bytes"], 1400)
-        for offered in ((1000, 999), (1000, 1999), (-1, 2000), (True, 2000)):
+        for offered in ((1000, 999), (-1, 2000), (True, 2000)):
             with self.subTest(offered=offered), self.assertRaisesRegex(ValueError, "offered bytes"):
                 self.verify_scored(offered=offered)
+        # An unlocked tc_fill_qdisc read may lag by at most one 1,514-byte wire frame.
+        self.verify_scored(before=(700, 0), after=(3700, 0), offered=(1000, 2486))
+        with self.assertRaisesRegex(ValueError, "more than one wire frame"):
+            self.verify_scored(before=(700, 0), after=(3700, 0), offered=(1000, 2485))
         # A late reading voids the capture, like a late step, and so does a link nothing entered.
         for reason, bend in (("off schedule", dict(late=(1000, 5))), ("off schedule", dict(late=(3, 1000))),
                              ("off schedule", dict(late=(-1, 5))), ("no up traffic", dict(before=(700, 1000)))):
@@ -952,6 +960,14 @@ class Launch(Folder):
 
 @on_linux
 class Netns(unittest.TestCase):
+    def test_wireless_reverse_netem_seed_is_distinct(self):
+        for profile in ("3g", "lossy-wifi"):
+            with self.subTest(profile=profile):
+                self.assertEqual(netns.netem_seed(7, profile, "up"), 7)
+                self.assertEqual(netns.netem_seed(7, profile, "down"), 7 ^ 0x5A17)
+                self.assertNotEqual(netns.netem_seed(7, profile, "up"), netns.netem_seed(7, profile, "down"))
+        self.assertEqual(netns.netem_seed(7, "cellular-deep", "down"), 7)
+
     """Run the fixture roles, or raw datagrams, over the kernel's own queues."""
 
     def capture(self, cell=SENDER, seed=1, profile=None, scored_s=0.1, **bend):
@@ -1128,9 +1144,22 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
 
             # Traffic on either side of both steps, none between them.
             links = {way: Mock() for way in transport.LINKS}
-            for link in links.values():
+            for way, link in links.items():
+                link.egress = ("filter", "show", "dev", f"veth-{way}", "egress")
                 link.counters.side_effect = list(map(sample, [0, 100, 100, 200]))
-                link.batch.return_value = [[dict(bytes=100)]]
+                def batch(*commands):
+                    # count_egress installs filters without a readback. The two
+                    # reading forms then return filters plus queues, or queues,
+                    # filters, and the trailing qdisc confirmation.
+                    if commands and commands[0][0] == "filter":
+                        return [[{"options": {"actions": [{"stats": {"bytes": 100, "packets": 1}}]}}],
+                                [dict(bytes=100)]]
+                    if len(commands) > 1 and commands[0][0] == "qdisc" and commands[1][0] == "filter":
+                        return [[dict(bytes=200)],
+                                [{"options": {"actions": [{"stats": {"bytes": 200, "packets": 2}}]}}],
+                                [dict(bytes=200)]]
+                    return []
+                link.batch.side_effect = batch
             def watch(*children):
                 for clock in (0, 1000):
                     now.return_value = clock

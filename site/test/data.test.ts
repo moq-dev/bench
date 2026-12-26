@@ -19,11 +19,11 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept(rawVoice())).toThrow("unknown format 1 for voice");
 	expect(() => acceptVoice(raw())).toThrow("unknown format 1 for av");
 	expect(() => acceptVoice({ ...rawVoice(), schema_version: 5 })).toThrow("schema version 5");
-	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
+	expect(() => accept({ ...raw(), schema_version: 14 })).toThrow("schema version 14");
 });
 
-test("builds retained A/V schema 10 and 11 runs without their newer measurements or scenario lists", async () => {
-	for (const schema_version of [10, 11]) {
+test("builds retained A/V schema 10 through 12 runs without newer measurements or scenario lists", async () => {
+	for (const schema_version of [10, 11, 12]) {
 		const old = raw();
 		old.schema_version = schema_version;
 		const unavailable = [

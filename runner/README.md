@@ -335,7 +335,10 @@ and applied step times.
 and as the clip ends. Each veth has a `clsact` match-all pass action that counts
 bytes before drops. Its growth in the media direction is `verdict.offered_bytes`.
 The filter reads bracket the queue reads in the same two batches, so a packet
-sent between reads can count only on the offered side. The post-drop count
+sent between reads can count only on the offered side. The reads are not locked
+with `tc_fill_qdisc`, so an apparent `offered_bytes` shortfall of up to one wire
+frame (`netns.FRAME`, 1,514 bytes) is accepted. Raw counters remain unchanged,
+and a larger shortfall voids the seed. The post-drop count
 `verdict.scored_bytes` is the growth in the outermost queue's `bytes` plus
 `backlog`. This excludes the warmup backlog and includes the backlog at
 the end of the clip, regardless of how long the stack takes to exit. What a stack holds back in its own buffers counts once it sends it, at
@@ -572,7 +575,7 @@ the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitt
 floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
 rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
 
-Voice schema 17 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+Voice schema 18 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 

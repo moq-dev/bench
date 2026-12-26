@@ -128,6 +128,8 @@ def backend(cell: VoiceCell, seed: int) -> dict:
         rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
     for step, phase in zip(steps, value["phase_evidence"]):
+        if step.get("loss") is not None:
+            phase["loss_by_direction"] = {"up": step["loss"], "down": step["loss"]}
         if step.get("rebind"):
             phase.update(rebind=True, rebound_ms=phase["timestamp_ms"] + 1)
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout":

@@ -8,8 +8,8 @@ import type { VoiceRun } from "@/lib/voice/run";
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
 export const KNOWN: Record<Suite, Record<number, readonly number[]>> = {
-	av: { 1: [10, 11, 12] },
-	voice: { 1: [15, 16, 17] },
+	av: { 1: [10, 11, 12, 13] },
+	voice: { 1: [15, 16, 17, 18] },
 };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
@@ -68,6 +68,17 @@ const V12_AV_UNAVAILABLE: Record<string, Metric> = {
 		about: "Unavailable in the retained A/V schema",
 		unavailable: true,
 		with: ["video.frames_received_pct", "video.freeze_pct", "video.latency_ms.p95"],
+	},
+};
+const V13_AV_UNAVAILABLE: Record<string, Metric> = {
+	"link.offered_bitrate_bps": {
+		label: "Bitrate offered",
+		unit: "bps",
+		better: "none",
+		about: "Unavailable in A/V schema 10–12",
+		short: "offered",
+		unavailable: true,
+		with: ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"],
 	},
 };
 const V10_AV_UNAVAILABLE: Record<string, Metric> = {
@@ -202,8 +213,11 @@ function voiceLegacy(value: any): any {
 
 /** Add schema-11 metrics as explicit unavailable values to retained schema-10 A/V runs. */
 function avSchema10(value: any): any {
-	if (value?.suite !== "av" || value.epoch !== 1 || ![10, 11].includes(value.schema_version)) return value;
-	const unavailable = value.schema_version === 10 ? { ...V10_AV_UNAVAILABLE } : { ...V12_AV_UNAVAILABLE };
+	if (value?.suite !== "av" || value.epoch !== 1 || value.schema_version >= 13 || ![10, 11, 12].includes(value.schema_version)) return value;
+	const unavailable = {
+		...(value.schema_version === 10 ? V10_AV_UNAVAILABLE : value.schema_version === 11 ? V12_AV_UNAVAILABLE : {}),
+		...V13_AV_UNAVAILABLE,
+	};
 	const metrics = { ...value.metrics, ...unavailable };
 	const scenarios = Object.fromEntries(
 		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => {

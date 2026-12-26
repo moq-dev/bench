@@ -24,7 +24,8 @@ FORMAT = 1
 SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 BITRATE = "link.bitrate_bps"
-KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE,
+OFFERED = "link.offered_bitrate_bps"
+KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE, OFFERED,
         *resources.keys("sender", "receiver")]
 # Why a cell has no numbers. A published run has none of these.
 GAPS = ("missing", "void", "failed")
@@ -89,6 +90,7 @@ def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, 
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
         values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
+        values[OFFERED] = 8000 * verdict["offered_bytes"] / verdict["scored_ms"]
         start = impairment["origin_ms"] + 1000 * POLICY["warmup_s"]
         peer = "receiver" if cell.mode == "sender" else "sender"
         pids = impairment["pids"]
