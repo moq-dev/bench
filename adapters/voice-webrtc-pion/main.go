@@ -35,7 +35,7 @@ type config struct {
 	ControlDir   string         `json:"control_dir"`
 	Uplink       string         `json:"uplink"`
 	Downlink     string         `json:"downlink"`
-	ScenarioKind string         `json:"scenario_kind"`
+	CallMode     string         `json:"call_mode"`
 	Metadata     map[string]any `json:"metadata"`
 }
 
@@ -520,7 +520,7 @@ func (c *config) caller(ctx context.Context) error {
 	}
 	dialed := time.Now()
 	// A cold caller is already talking. Pion drops what a track writes before it connects.
-	cold := c.ScenarioKind == "cold-connect"
+	cold := c.CallMode == "cold-connect"
 	if cold {
 		if err := talk(dialed); err != nil {
 			return err
@@ -608,7 +608,7 @@ func execute() error {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return err
 	}
-	if c.ScenarioKind == "aec" {
+	if c.CallMode == "aec" {
 		return errors.New("Pion has no echo canceller for the aec scenario")
 	}
 	if c.Role == "agent" {

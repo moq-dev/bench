@@ -144,7 +144,7 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 						<li class="card">
 							<h3>{adapter.label}</h3>
 							<p>{heard}</p>
-							<svg class="chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${adapter.label}: ${points.map((point) => `${budgeted ? `${time(point.budget)} budget` : FIXED}, ${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`).join("; ") || "no result"}`}>
+							<svg class="chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${adapter.label}: ${points.map((point) => `${budgeted ? `${time(point.budget)} budget` : FIXED}, ${[point.late, point.score, point.heard, point.trailing].map((value) => beside(value)).join(", ")}`).join("; ") || "no result"}`}>
 								{ticks.map((tick) => <Fragment><path class="grid" d={`M${LEFT} ${tick.at}H${WIDTH - RIGHT}`} /><text x={LEFT - 6} y={tick.at + 4} text-anchor="end">{tick.text}</text></Fragment>)}
 								{[0, 0.5, 1].map((part) => <text x={x(part * latest)} y={HEIGHT - 18} text-anchor={part === 0 ? "start" : part === 1 ? "end" : "middle"}>{part ? tick(part * latest, run.metrics[LATE]) : "0"}</text>)}
 								<text x={WIDTH - RIGHT} y={HEIGHT - 3} text-anchor="end">turn ends late</text>

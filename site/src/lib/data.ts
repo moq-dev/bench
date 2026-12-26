@@ -7,9 +7,45 @@ import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
-export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [10] }, voice: { 1: [16] } };
+export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [10] }, voice: { 1: [15, 16] } };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
+
+const V15_TRAILING: Metric = {
+	label: "Speech lost at the end",
+	unit: "ms",
+	better: "lower",
+	about: "Unavailable in Voice schema 15",
+	short: "lost at end",
+	with: ["uplink.end_of_turn_ms"],
+};
+
+/** Add the schema-16 ending metric as an explicit unavailable value to retained schema-15 runs. */
+function voiceSchema15(value: any): any {
+	if (value?.suite !== "voice" || value.epoch !== 1 || value.schema_version !== 15) return value;
+	const trailing = "uplink.trailing_lost_ms";
+	const metrics = { ...value.metrics, [trailing]: V15_TRAILING };
+	const scenarios = Object.fromEntries(Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
+		name,
+		{
+			...scenario,
+			metrics: scenario.metrics.includes("uplink.end_of_turn_ms") && !scenario.metrics.includes(trailing)
+				? [...scenario.metrics, trailing]
+				: scenario.metrics,
+		},
+	]));
+	const cells = Object.fromEntries(Object.entries(value.cells).map(([name, cell]: [string, any]) => {
+		if (cell.status !== "ok") return [name, cell];
+		return [name, {
+			...cell,
+			summary: { ...cell.summary, [trailing]: null },
+			seeds: Object.fromEntries(Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+				seed, { ...found, metrics: { ...found.metrics, [trailing]: null } },
+			])),
+		}];
+	}));
+	return { ...value, metrics, scenarios, cells };
+}
 
 export type Mode = "sender" | "receiver";
 /** `published` passed every check. `preview` is a partial local run. `synthetic` is made up. */
@@ -91,6 +127,7 @@ export interface Seed {
 		| { name: string; width: number | null; height: number | null; frames_sent: number; bytes_sent: number }[]
 		| null;
 	latency_budget?: LatencyBudget | null;
+	cpu_limited_pct?: number | null;
 }
 
 export type Measured<S> = { status: "ok"; seeds: Record<string, S>; summary: Record<string, Spread | null> };
@@ -129,7 +166,7 @@ interface Runs {
 
 /** Accept a run only if this site knows how to read every field of its schema. */
 export function parse<S extends Suite>(value: unknown, path: string, suite: S): Runs[S] {
-	const run = value as Runs[Suite] & { format: number };
+	const run = voiceSchema15(value) as Runs[Suite] & { format: number };
 	if (run.format !== FORMAT || run.suite !== suite)
 		throw new Error(`${path}: unknown format ${run.format} for ${run.suite}`);
 	if (!KNOWN[suite][run.epoch]?.includes(run.schema_version)) {

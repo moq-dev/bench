@@ -21,6 +21,26 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
 });
 
+test("loads retained Voice schema 15 runs without an ending-loss metric", () => {
+	const old = structuredClone(rawVoice());
+	old.schema_version = 15;
+	delete old.metrics["uplink.trailing_lost_ms"];
+	for (const scenario of Object.values(old.scenarios)) {
+		scenario.metrics = scenario.metrics.filter((key) => key !== "uplink.trailing_lost_ms");
+	}
+	for (const cell of Object.values(old.cells)) {
+		if (cell.status !== "ok") continue;
+		delete cell.summary["uplink.trailing_lost_ms"];
+		for (const seed of Object.values(cell.seeds)) delete seed.metrics["uplink.trailing_lost_ms"];
+	}
+	const loaded = acceptVoice(old);
+	expect(loaded.schema_version).toBe(15);
+	expect(loaded.metrics["uplink.trailing_lost_ms"].short).toBe("lost at end");
+	for (const cell of Object.values(loaded.cells)) {
+		if (cell.status === "ok") expect(cell.summary["uplink.trailing_lost_ms"]).toBeNull();
+	}
+});
+
 test("refuses a published run with a gap", () => {
 	expect(() => accept({ ...raw(), kind: "published" })).toThrow("in a published run");
 	expect(() => acceptVoice({ ...rawVoice(), kind: "published" })).toThrow("in a published run");

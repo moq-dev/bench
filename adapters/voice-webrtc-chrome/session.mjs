@@ -83,13 +83,17 @@ const { page, close, call, version } = await open({
 });
 try {
 	await page.exposeFunction('signal', signal);
-	await page.exposeFunction('signaled', (name) => published(join(config.control_dir, name)));
+	await page.exposeFunction('signaled', (name) => published(join(config.control_dir, name),
+		name === 'restart-offer' && join(config.control_dir, 'finish')));
 	if (caller) {
 		await page.exposeFunction('exchange', exchange);
 	} else {
 		await page.exposeFunction('offer', offer);
 		await page.exposeFunction('answer', () => answer.promise);
-		await page.exposeFunction('restartOffer', () => restart.promise);
+		await page.exposeFunction('restartOffer', () => Promise.race([
+			restart.promise,
+			published(join(config.control_dir, 'finish')).then(() => null),
+		]));
 		await page.exposeFunction('restartAnswer', restarted.resolve);
 	}
 	// The far end as the room heard it, not as the page decoded it.
@@ -98,7 +102,7 @@ try {
 	const { origin_ms, audio, ...result } = await call('run', {
 		role: config.role, tuned: config.adapter === 'webrtc-chrome-tuned',
 		min_latency_ms: config.min_latency_ms, endpoint: config.impairment_endpoint,
-		cold: config.scenario_kind === 'cold-connect', aec: Boolean(room),
+		cold: config.call_mode === 'cold-connect', aec: Boolean(room),
 		clip_ms: durationOf(clip), peer_clip_ms: durationOf(peerClip), offset,
 	});
 	writeFileSync(join(config.output_dir, caller ? 'downlink_timestamps.json' : 'timestamps.json'), JSON.stringify({ origin_ms, audio: heard ?? audio }));
