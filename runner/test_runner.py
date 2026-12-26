@@ -130,7 +130,9 @@ class Runner(Folder):
         from . import __main__ as runner
 
         def stamp(command, check):
-            command[1].mkdir()
+            self.assertEqual(command[2], "--durations")
+            for seconds in command[3:]:
+                (command[1] / seconds).mkdir(parents=True)
 
         def measure(stage, jobs, *args, diagnostic):
             measured.extend(jobs)
@@ -138,7 +140,7 @@ class Runner(Folder):
             self.assertEqual(diagnostic.keep_failed, "--keep-failed" in flags)
 
         def video(path):
-            seconds = int(path.parent.name.removeprefix("source-"))
+            seconds = int(path.parent.name)
             return range(seconds * runner.FPS)
 
         for flags in (["--suite", "workloads"], ["--mode", "receiver"], ["--seed", "2", "--seed", "3"],
