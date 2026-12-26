@@ -125,7 +125,10 @@ class Live(unittest.TestCase):
                                         ("clean", ("moq-native-direct", "moq-native-relay")))
                  for row in rows for mode in ("sender", "receiver")]
         with ThreadPoolExecutor(COUNT) as pool:
-            list(pool.map(record, cells))
+            captures = {cell: pool.submit(record, cell) for cell in cells}
+        for cell, capture in captures.items():
+            with self.subTest(cell=cell):
+                capture.result()
 
     def captured(self, row, scenario, mode):
         work = self.root / f"{row}-{scenario}-{mode}"

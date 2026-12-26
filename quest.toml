@@ -130,6 +130,7 @@ run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
 tier = "gate"
+phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
 
@@ -152,6 +153,7 @@ run = "go test -C adapters/voice-websocket-tcp ./..."
 
 [tests.voice-websocket-tcp-netem]
 tier = "pr"
+phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/voice-websocket-tcp"
 
@@ -180,6 +182,7 @@ run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/C
 
 [tests.voice-moq-native-netem]
 tier = "pr"
+phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 

@@ -40,7 +40,7 @@ class MoqJs(Live):
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             self.assertEqual(manifest["dials"], [True])
             self.assertEqual(len(manifest["agent"]["peer_history"]), 1)
-            # The 8 s reply arrived long before it finished playing.
+            # Even the longer burst (1.92 s at 6x) arrives within the original 4 s.
             self.assertLess(manifest["agent"]["reply"]["delivered_ms"], 4000)
             self.assertEqual("agent.moq-relay" in manifest["versions"], manifest["adapter"] == "moq-js-relay")
 
