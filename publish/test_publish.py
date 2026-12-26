@@ -162,6 +162,20 @@ class Reports(unittest.TestCase):
             chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
             self.assertEqual(chart.findall(".//{*}path[@class='freeze']"), [])
 
+    def test_freeze_crossing_warmup_keeps_the_actual_gap(self):
+        scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
+        path = f"{adapter}/{scenario}/sender"
+        data = dict(kind="preview", run_id=RUN, warmup_s=1, scenarios={scenario: run.scenario(*scenario.split("/"))},
+                    cells={path: dict(status="ok", seeds={"1": dict(metrics={report.DELAY: 0})})})
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / path / "1/timeline.jsonl"
+            file.parent.mkdir(parents=True)
+            file.write_text("\n".join(json.dumps(dict(capture_ms=at, latency_ms=0, phase="steady", fresh=True, height=720))
+                                        for at in (900, 1100)))
+            link = data["scenarios"][scenario]["links"]["sender"]["up"]
+            chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
+            self.assertEqual(len(chart.findall(".//{*}path[@class='freeze']")), 1)
+
     def test_on_grid_frames_stay_in_one_delay_segment(self):
         scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
         path = f"{adapter}/{scenario}/sender"

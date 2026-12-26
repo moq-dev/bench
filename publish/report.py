@@ -223,6 +223,7 @@ def timeline(data, root, scenario, mode, groups, link):
         delay, sizes, holds = [], [], []
         start = playout_start(rows, warmup) / 1000 - warmup
         due = start
+        previous = start - 1 / FPS
         for row in rows:
             at = row["capture_ms"] / 1000 - warmup
             if at > end:
@@ -231,14 +232,15 @@ def timeline(data, root, scenario, mode, groups, link):
                 sizes.append((max(at, 0), row["height"]))
             if row["fresh"]:
                 late = at - due > 1e-6
-                if late and freeze((due - 1 / FPS) * 1000, at * 1000, start * 1000):
+                if late and freeze(previous * 1000, at * 1000, start * 1000):
                     holds.append((due, at))
                 if at >= 0 and row["latency_ms"] is not None:
                     if not delay or late:
                         delay.append([])
                     delay[-1].append((x(at), strip_top + delay_height - delay_height * row["latency_ms"] / peak))
+                previous = at
                 due = max(start, at + 1 / FPS)
-        if due < end and freeze((due - 1 / FPS) * 1000, end * 1000, start * 1000):
+        if due < end and freeze(previous * 1000, end * 1000, start * 1000):
             holds.append((due, end))
         out += [f'<path class="grid" d="M226 {strip_top + delay_height:.1f}H1084"/>',
                 f'<path class="grid" d="M226 {strip_top + delay_height / 2:.1f}H1084"/>',
