@@ -27,7 +27,7 @@ one as the mirror of the other. Clean runs in both modes for the same reason.
 ## Compared with the relay row
 
 The capture, 720p output file, on-demand encoding, automatic playback delay and
-6 s playout tail are the same. These differ:
+10 s playout tail are the same. These differ:
 
 | Difference | Why |
 | --- | --- |
