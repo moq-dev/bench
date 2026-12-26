@@ -48,7 +48,7 @@ def validate(report):
             raise ValueError("missing or invalid trailing_lost_ms")
         late = up.get("end_of_turn_ms")
         if "end_of_turn_ms" not in up or (late is not None and (
-                type(late) not in (int, float) or not math.isfinite(late) or late < 0)):
+                type(late) not in (int, float) or not math.isfinite(late) or late < 0 or lost >= TURN_LOSS_MS)):
             raise ValueError("missing or invalid end_of_turn_ms")
         if late is None and lost < TURN_LOSS_MS and up["speech_coverage_pct"] > 0:
             raise ValueError("end_of_turn_ms may be null only for lost or unmatched speech")
