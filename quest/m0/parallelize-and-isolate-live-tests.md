@@ -60,5 +60,4 @@ Implementation steps:
 
 ## Related
 
-- [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - prevents unrelated commits from running these suites at all
 - [moq-dev/bench#163](https://github.com/moq-dev/bench/issues/163) - busy-host impairment failures in live Voice suites

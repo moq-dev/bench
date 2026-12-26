@@ -77,9 +77,14 @@ test('the QUIC socket is read from this namespace', () => {
 	const row = (local, remote) => `  1: ${local} ${remote} 01 00000000:00000000`;
 	const table = (...rows) => ['  sl  local_address rem_address   st', ...rows].join('\n');
 	const own = row('0100E70A:9C40', '0200E70A:1F90');
-	assert.equal(localHop('10.231.0.2:8080', table(own, row('0100007F:0035', '00000000:0000'))), '10.231.0.1:40000');
-	assert.throws(() => localHop('10.231.0.2:8080', table()), /expected one socket/);
-	assert.throws(() => localHop('10.231.0.2:8080', table(own, own)), /expected one socket/);
+	const other = row('0100E70A:9C41', '0200E70A:1F90');
+	const endpoint = '10.231.0.2:8080';
+	const accepted = ['10.231.0.1:40000'];
+	assert.equal(localHop(endpoint, accepted, table(other, own, row('0100007F:0035', '00000000:0000'))), accepted[0]);
+	assert.throws(() => localHop(endpoint, accepted, table()), /expected one socket/);
+	assert.throws(() => localHop(endpoint, accepted, table(other)), /expected one socket/);
+	assert.throws(() => localHop(endpoint, [...accepted, '10.231.0.1:40001'], table(own, other)), /expected one socket/);
+	assert.throws(() => localHop(endpoint, accepted, table(own, own)), /expected one socket/);
 });
 
 test('a capture is mono 48 kHz PCM16', () => {

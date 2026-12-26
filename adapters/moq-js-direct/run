@@ -2,7 +2,6 @@
 """Run one role of a call between Chromium and the stock `moq` server, per the runner contract."""
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -19,7 +18,7 @@ from browser import browse, leave, parse, received, sent  # noqa: E402
 
 # The only place a listening publisher tells which send estimate its encoders follow.
 native.LOG += ",moq::inbound=trace"
-PAGE = Path(os.environ["BENCH_MOQ_JS_RELAY"])
+PAGE = Path(__file__).resolve().parents[2] / ".tmp/moq-js-relay"
 # `moq` serves its certificate's hash over TCP on the port it was given, so `:0` would not
 # reveal it. Nothing else runs in this end's own network namespace.
 PORT = 4443
