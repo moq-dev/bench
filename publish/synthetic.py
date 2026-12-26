@@ -11,6 +11,7 @@ import subprocess
 from functools import cache
 from pathlib import Path
 
+from grader.perceptual import DNSMOS_MODEL
 from grader.report import EPOCH, SCHEMA_VERSION
 from runner.bundle import fingerprint, index
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
@@ -28,6 +29,14 @@ def draw(cell: Cell, seed: int, salt: str) -> random.Random:
     return random.Random(hashlib.sha256(f"{salt}/{cell.path}".encode()).digest() + bytes([seed]))
 
 
+def sound(bad, dead):
+    """Include signed peaks and missing estimates in the synthetic tables."""
+    return dict(clicks=round(18 * bad), buzz_ms=170.67 * round(4 * bad),
+                clipped_samples=0 if dead else round(7 * bad), true_peak_dbtp=None if dead else -5 + 6 * bad,
+                loudness_lufs=None if dead else -23 - 5 * bad, dnsmos_sig=None if dead else 3.8 - bad,
+                dnsmos_bak=None if dead else 4.1 - bad, dnsmos_ovr=None if dead else 3.5 - 2 * bad)
+
+
 def report(cell: Cell, seed: int, salt: str) -> dict:
     """Make up scores. Clean passes its gates, and some impaired seeds measure nothing."""
     base, wobble = draw(cell, 0, salt), draw(cell, seed, salt)
@@ -41,7 +50,7 @@ def report(cell: Cell, seed: int, salt: str) -> dict:
     delay = 60 + 1500 * bad
     received = 0.0 if dead else 100 - 60 * bad * jig
     return dict(
-        schema_version=SCHEMA_VERSION, epoch=EPOCH,
+        schema_version=SCHEMA_VERSION, epoch=EPOCH, dnsmos_model_sha256=DNSMOS_MODEL[1],
         startup=dict(warmup_s=POLICY["warmup_s"], time_to_first_frame_ms=None if dead else 200 * jig + 900 * bad,
                      time_to_720p_ms=None if dead or late else 9000 * jig + 14000 * bad,
                      time_to_first_audio_ms=None if dead else 150 * jig + 500 * bad),
@@ -50,7 +59,7 @@ def report(cell: Cell, seed: int, salt: str) -> dict:
                    latency_ms=None if dead else spread(delay, 1.6 * delay),
                    vmaf=None if dead else dict(mean=95 - 40 * bad * jig, p05=85 - 55 * bad * jig),
                    resolution_histogram={"1280x720": 300} if not bad else {} if dead else {"1280x720": 90, "640x360": 210}),
-        audio=dict(audio_coverage_pct=0.0 if dead else 100 - 25 * bad * jig, silence_pct=100.0 if dead else 20 * bad * jig,
+        audio=dict(sound(bad, dead), audio_coverage_pct=0.0 if dead else 100 - 25 * bad * jig, silence_pct=100.0 if dead else 20 * bad * jig,
                    underruns=int(12 * bad), latency_ms=None if dead else spread(delay - 5, 1.3 * delay),
                    visqol_mos=None if dead else 4.4 - 1.8 * bad * jig),
         av_sync=dict(lip_sync_ms=None if dead else dict(p50=(wobble.random() - 0.5) * (20 + 80 * bad), p95=25 + 90 * bad),
@@ -65,9 +74,14 @@ def manifest(cell: Cell, marked: bool) -> dict:
              "video_codec": "h264", "audio_codec": "opus", "encoder": "synthetic encoder", "decoder": "synthetic decoder",
              "versions": {name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in row.components},
              "encoded_bytes": {cell.direction: 1_000_000}, "ice_pair" if row.transport == "webrtc-udp" else "hop": hop}
+    if row.transport == "webrtc-udp":
+        cpu = 0 if cell.scenario == "clean" else 0.125
+        limits = dict(quality_limitation_reason="none", quality_limitation_durations=dict(bandwidth=0, cpu=cpu, none=10 - cpu, other=0))
+        value["cpu_limited_pct"] = 10 * cpu
+        if row.topology == "p2p":
+            value.update(limits)
     if row.topology == "sfu":
         rids = ["q", "h", "f"]
-        limits = dict(quality_limitation_reason="none", quality_limitation_durations=dict(bandwidth=0, cpu=0, none=9, other=0))
         value["simulcast"] = dict(
             encodings=[dict(rid=rid, active=True, scale_resolution_down_by=4 >> i) for i, rid in enumerate(rids)],
             sdp_rids=rids, sdp_video_codecs=["h264"], sfu_rids=rids,

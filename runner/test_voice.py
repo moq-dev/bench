@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from . import batch, host, supervisor
+from . import batch, host, netns, supervisor
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
@@ -23,6 +23,7 @@ from .voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_sy
 from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
+from grader.perceptual import DNSMOS_MODEL
 from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
@@ -36,8 +37,10 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "voice"
 
 
 def good_report():
-    paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
-    return dict(suite="voice", schema_version=SCHEMA_VERSION, epoch=1, scenario="clean",
+    paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0,
+                  clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
+                  dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4)
+    return dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1, scenario="clean",
                 text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
                 uplink=dict(paired, wer=0, entity_accuracy_pct=100),
                 downlink=dict(paired, visqol_mos=4.6))
@@ -62,7 +65,7 @@ def fixture_grade(source, work, destination):
 
 def graded_by(grade):
     """Grade in this process instead."""
-    return patch.object(batch, "grade", lambda grader, captures: [grade(*capture) for capture in captures])
+    return patch.object(batch, "grade", lambda grader, captures, *, voice_workers: [grade(*capture) for capture in captures])
 
 
 # The longest wait of the call each thread is recording.
@@ -493,13 +496,31 @@ class VoiceRunner(Isolated):
             with self.assertRaisesRegex(ValueError, "missing kernel counters"):
                 unsent_share(missing, 33_000)
 
+    def test_anchor_consumes_complete_lines_once(self):
+        started = time.monotonic()
+        offsets = {}
+        def poll():
+            return network._anchor_time(self.root, "first-audio", started, offsets)
+
+        self.assertIsNone(poll())
+        stamp = time.monotonic() * 1000
+        event = json.dumps(dict(event="first_audio", monotonic_ms=stamp)) + "\n"
+        (self.root / "caller.events.jsonl").write_text(event)
+        path = self.root / "agent.events.jsonl"
+        path.write_text('{"event":"listening"}\n' + event[:-2])
+        self.assertIsNone(poll())
+        with path.open("a") as stream:
+            stream.write(event[-2:])
+        self.assertEqual(poll(), stamp / 1000)
+        self.assertIsNone(poll())
+
     def test_anchor_must_share_the_capture_clock(self):
         started = time.monotonic()
         path = self.root / "caller.events.jsonl"
 
         def anchor(stamp):
             path.write_text(json.dumps({"event": "utterance_started", "monotonic_ms": stamp}) + "\n")
-            return network._anchor_time(self.root, "utterance", started)
+            return network._anchor_time(self.root, "utterance", started, {})
 
         now = time.monotonic() * 1000
         self.assertEqual(anchor(now), now / 1000)
@@ -529,6 +550,19 @@ class VoiceRunner(Isolated):
                 index(self.root, completed)
             with self.assertRaisesRegex(ValueError, "unsupported voice report"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
+
+    def test_only_live_capture_keeps_a_second_of_step_margin(self):
+        from adapters.voice_live import Live
+
+        def check(output, *, adapter):
+            self.assertTrue(netns.on_schedule(0, 999))
+            self.assertFalse(netns.on_schedule(0, 1000))
+
+        with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
+              patch.object(run, "run_voice", side_effect=check) as capture):
+            Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
+            capture.assert_called_once()
+            self.assertFalse(netns.on_schedule(0, 100))
 
     def test_byte_floor_rebind_and_backend(self):
         path = self.root / "impairment.report.json"

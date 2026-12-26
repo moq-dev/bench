@@ -24,7 +24,7 @@ PAGE = Path(os.environ["BENCH_MOQ_JS_RELAY"])
 # reveal it. Nothing else runs in this end's own network namespace.
 PORT = 4443
 # How long the page plays on after the clip.
-TAIL_S = 6
+TAIL_S = 10
 
 
 def browser(args, work):

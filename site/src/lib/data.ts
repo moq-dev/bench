@@ -7,7 +7,7 @@ import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
-export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [9] }, voice: { 1: [14] } };
+export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [10] }, voice: { 1: [15] } };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 
@@ -91,6 +91,7 @@ export interface Seed {
 		| { name: string; width: number | null; height: number | null; frames_sent: number; bytes_sent: number }[]
 		| null;
 	latency_budget?: LatencyBudget | null;
+	cpu_limited_pct?: number | null;
 }
 
 export type Measured<S> = { status: "ok"; seeds: Record<string, S>; summary: Record<string, Spread | null> };

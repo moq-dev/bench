@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+from grader.perceptual import DNSMOS_MODEL
 from grader.audio import write_wav
 from . import bundle, host, netns, presentation, supervisor, transport
 from grader.report import EPOCH, SCHEMA_VERSION
@@ -40,13 +41,15 @@ NATIVE = dict(adapter="moq-native-direct", transport="quic", topology="direct", 
 
 def report():
     return dict(
-        epoch=EPOCH, schema_version=SCHEMA_VERSION,
+        epoch=EPOCH, schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1],
         startup=dict(warmup_s=POLICY["warmup_s"], time_to_first_frame_ms=50, time_to_720p_ms=24253,
                      time_to_first_audio_ms=60),
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
                    max_freeze_ms=100, effective_fps=29, vmaf=dict(mean=99, p05=95),
                    latency_ms=dict(p50=50, p95=70)),
         audio=dict(audio_coverage_pct=100, silence_pct=0, underruns=0, visqol_mos=4.7,
+                   clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
+                   dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4,
                    latency_ms=dict(p50=60, p95=80)),
         av_sync=dict(lip_sync_ms=dict(p50=-30, p95=10), within_10ms_pct=50, within_45ms_pct=100),
     )
@@ -57,7 +60,9 @@ class Runner(Folder):
         super().setUp()
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
                              video_codec="h264", audio_codec="opus", encoder="hardware", decoder="libavcodec",
-                             versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR)
+                             versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
+                             quality_limitation_reason="none", cpu_limited_pct=0,
+                             quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
         queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
@@ -81,6 +86,38 @@ class Runner(Folder):
             self.impaired[cell.direction]["bytes"] = 100
             with self.assertRaisesRegex(ValueError, "bypassed"):
                 self.verify(cell)
+
+    def test_cpu_limitation_gate(self):
+        for cpu in (0, 1, 2, 2.001):
+            with self.subTest(cpu=cpu):
+                self.manifest.update(cpu_limited_pct=cpu, quality_limitation_durations=dict(
+                    bandwidth=25, cpu=cpu, none=70 - cpu, other=5))
+                if cpu <= 2:
+                    self.verify()
+                else:
+                    with self.assertRaisesRegex(ValueError, "exceeds 2%"):
+                        self.verify()
+
+        clean = Cell(SENDER.adapter, "bufferbloat", "clean", "sender")
+        self.impaired.update(profile=tomllib.loads(clean.profile(1))["name"], scored=self.scored("clean"))
+        self.manifest.update(cpu_limited_pct=0, quality_limitation_durations=dict(bandwidth=0, cpu=0, none=0, other=0))
+        self.verify(clean)
+        self.manifest["quality_limitation_durations"].update(cpu=0.001, none=0.999)
+        with self.assertRaisesRegex(ValueError, "CPU limitation on Clean"):
+            self.verify(clean)
+
+    def test_cpu_evidence(self):
+        for value in (True, None, -1, math.inf, math.nan, "0"):
+            with self.subTest(value=value), patch.dict(self.manifest["quality_limitation_durations"], other=value):
+                with self.assertRaisesRegex(ValueError, "limitation"):
+                    self.verify()
+        for value in (False, None, 0.1):
+            with self.subTest(value=value), patch.dict(self.manifest, cpu_limited_pct=value):
+                with self.assertRaisesRegex(ValueError, "cpu_limited_pct"):
+                    self.verify()
+        del self.manifest["quality_limitation_durations"]["cpu"]
+        with self.assertRaisesRegex(ValueError, "limitation"):
+            self.verify()
 
     def test_bad_runtime_observations(self):
         self.verify()
@@ -815,6 +852,69 @@ class Netns(unittest.TestCase):
             with self.subTest(origin=origin), self.assertRaises(subprocess.CalledProcessError):
                 self.capture(origin_ms=origin)
             self.assertIn("not on the capture's monotonic clock", self.log.read_text())
+
+    def test_live_snapshots_do_not_fork(self):
+        script = """
+import socket, subprocess
+from pathlib import Path
+from unittest.mock import patch
+from runner import netns, transport
+netns.setup("peer", "veth-a", "veth-b")
+for link in transport.LINKS.values():
+    netns.impair(link, {}, 1)
+    link.counters()
+# A datagram to an unbound port elicits ICMP in the other direction.
+with socket.socket(type=socket.SOCK_DGRAM) as sock:
+    sock.connect((netns.PEER_IP, 5000))
+    sock.send(b"hello")
+    try:
+        sock.recv(1)
+    except ConnectionRefusedError:
+        pass
+with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during snapshot")):
+    stats = Path("/sys/class/net/veth-a/statistics")
+    for direction, link in transport.LINKS.items():
+        raw = link.counters()
+        counter = "tx_bytes" if direction == "up" else "rx_bytes"
+        print(raw["link"]["stats64"]["tx"]["bytes"], raw["qdiscs"][0]["bytes"], (stats / counter).read_text().strip())
+"""
+        samples = in_netns("-c", script).splitlines()
+        self.assertEqual(len(samples), 2)
+        for line in samples:
+            interface, queue, wire = map(int, line.split())
+            self.assertGreater(interface, 0)
+            self.assertEqual((interface, queue), (wire, wire))
+
+    def test_simultaneous_steps_and_reading_share_one_wakeup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "evidence").mkdir()
+            step = ('rate = { bits_per_second = 1000000, burst = 1500, queue = "100ms" }\n'
+                    'steps = [{ at = "1s", bits_per_second = 500000 }]')
+            (work / "evidence/profile.toml").write_text(
+                f'name = "pair"\nshared = true\nseed = 1\n[up]\n{step}\n[down]\n{step}\n')
+            def sample(count):
+                return dict(link=dict(stats64=dict(tx=dict(bytes=count))), qdiscs=[dict(bytes=count)])
+
+            # Traffic on either side of both steps, none between them.
+            links = {way: Mock() for way in transport.LINKS}
+            for link in links.values():
+                link.counters.side_effect = list(map(sample, [0, 100, 100, 200]))
+                link.batch.return_value = [[dict(bytes=100)]]
+            def watch(*children):
+                for clock in (0, 1000):
+                    now.return_value = clock
+                    yield children
+                yield []
+
+            with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
+                  patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
+                  patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
+                  patch.object(netns, "process")):
+                transport.supervise("fixture", "sender", 0, 1, work, work, work)
+            report = json.loads((work / "impairment.json").read_text())
+            self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])
+            self.assertEqual([row["time_ms"] for row in report["scored"]], [0, 1000])
 
     def test_anchored_steps(self):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")

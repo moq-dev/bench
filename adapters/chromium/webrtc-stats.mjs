@@ -51,6 +51,22 @@ function route(stats, rows) {
 }
 
 const MIME = { audio: 'audio/opus', video: 'video/h264' };
+const LIMITATIONS = ['bandwidth', 'cpu', 'none', 'other'];
+
+function limitation(row) {
+	const durations = row.qualityLimitationDurations;
+	check(LIMITATIONS.every((key) => Number.isFinite(durations?.[key]) && durations[key] >= 0), 'missing quality limitation durations', row);
+	check(LIMITATIONS.includes(row.qualityLimitationReason), 'missing quality limitation reason', row);
+	return { quality_limitation_reason: row.qualityLimitationReason, quality_limitation_durations: durations };
+}
+
+function cpuLimitedPct(rows) {
+	return Math.max(0, ...rows.map((row) => {
+		const durations = row.qualityLimitationDurations;
+		const total = LIMITATIONS.reduce((sum, key) => sum + durations[key], 0);
+		return total ? 100 * durations.cpu / total : 0;
+	}));
+}
 
 // Report one peer's H.264 and Opus. A simulcast sender passes its encodings, its descriptions, and its
 // stats from the end of the clip, because Chromium forgets a layer's size about 5 s after its last frame.
@@ -71,7 +87,8 @@ export function media({ stats, sending, encodings, ended = stats, local, remote 
 		formats[row.kind] = codec;
 	}
 	check(!/(^|;)\s*stereo=1(;|$)/.test(formats.audio?.sdpFmtpLine), 'stereo Opus', formats.audio);
-	const backends = active.filter((row) => row.kind === 'video').map((row) => row.encoderImplementation ?? row.decoderImplementation);
+	const activeVideo = active.filter((row) => row.kind === 'video');
+	const backends = activeVideo.map((row) => row.encoderImplementation ?? row.decoderImplementation);
 	check(backends.length && backends.every(Boolean), 'missing video backend', streams);
 	const path = route(stats, streams);
 	check(path.ends.remote, 'withheld ICE remote', path);
@@ -81,7 +98,9 @@ export function media({ stats, sending, encodings, ended = stats, local, remote 
 			video_codec: 'h264', audio_codec: 'opus',
 			ice_pair: path.ends,
 			[sending ? 'encoder' : 'decoder']: backends[0],
+			...(sending && !encodings && limitation(video[0])),
 			...(encodings && { simulcast: ladder({ stats, ended, video, encodings, local, remote }) }),
+			...(sending && { cpu_limited_pct: cpuLimitedPct(activeVideo) }),
 		},
 		streams, active,
 		raw: { streams, formats, pair: path.pair, local: path.local, remote: path.remote },
@@ -107,8 +126,7 @@ function ladder({ stats, ended, video, encodings, local, remote }) {
 			bytes_sent: payload(row),
 			frame_width: ended.get(row.id)?.frameWidth,
 			frame_height: ended.get(row.id)?.frameHeight,
-			quality_limitation_reason: row.qualityLimitationReason,
-			quality_limitation_durations: row.qualityLimitationDurations,
+			...limitation(row),
 		})),
 	};
 }

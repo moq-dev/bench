@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from bisect import bisect_right
 
+from . import perceptual
 from .report import percentiles
 
 RATE = 48_000
@@ -18,6 +19,7 @@ STEP = RATE // 100
 # strict end of the shortest silence that listeners notice in noise, 2 to 3 ms (Moore 1993,
 # https://doi.org/10.1111/j.1749-6632.1993.tb22964.x).
 MAX_WAIT_MS = 2
+VOICE_PILOT_AMPLITUDE = 400
 
 
 def read_wav(path: Path) -> np.ndarray:
@@ -50,6 +52,57 @@ def similarity(reference, chunk):
     if norm < 32 * np.sqrt(len(chunk)):
         return 0.0
     return np.dot(reference, chunk) / (max(np.linalg.norm(reference), 1) * norm)
+
+
+def pilot(samples, corpus=None):
+    """Return the deterministic 6 kchip/s pilot sequence used by both stampers."""
+    config = corpus if isinstance(corpus, dict) else {}
+    seed = int(config.get("pilot_seed", 1))
+    amplitude = int(config.get("pilot_amplitude", VOICE_PILOT_AMPLITUDE))
+    return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + 7) // 8).repeat(8)[:samples]
+
+
+def cancel_matches(capture, reference, matches, corpus=None, *, fit_gain=False):
+    clean = np.array(capture, dtype=np.float64)
+    chips = pilot(len(reference), corpus)
+    whole = len(reference) // STEP * STEP
+    cancelled = 0
+    for sample, position in sorted(matches.items()):
+        length = STEP
+        if sample + length == whole < len(reference):
+            # The leftover under 10 ms earns no tick. Cancel it only where the
+            # capture demonstrably continues the final matched step.
+            stub = clean[position + length : position + length + len(reference) - whole]
+            if len(stub) and similarity(reference[whole : whole + len(stub)].astype(float), stub) >= 0.5:
+                length += len(stub)
+        # Steps that share a time-stretched crossfade must not subtract the pilot twice.
+        shared = max(cancelled - position, 0)
+        cancelled = position + length
+        chunk = clean[position + shared : position + length]
+        pattern = chips[sample + shared : sample + length]
+        # AEC and gain control can attenuate the injected pilot even in pauses.
+        gain = (chunk @ pattern) / (pattern @ pattern) if fit_gain and pattern.any() else 1
+        chunk -= gain * pattern
+    return np.clip(clean, -32768, 32767).astype(np.int16)
+
+
+def materialize_playout(clean, clock):
+    """Insert silence only for real inter-block waits, never accumulate clock jitter."""
+    if len(clean) != len(clock):
+        raise ValueError("capture and clock lengths differ")
+    # Compare at nanosecond precision so subtracting sample timestamps cannot
+    # round an exact 2 ms wait below the boundary.
+    waits = np.round(np.diff(clock) - 1000 / RATE, 6)
+    gaps = np.flatnonzero(waits >= MAX_WAIT_MS)
+    if not len(gaps):
+        return clean
+    pieces = []
+    start = 0
+    for gap in gaps:
+        pieces.append(clean[start:gap + 1])
+        pieces.append(np.zeros(round(waits[gap] * RATE / 1000), dtype=clean.dtype))
+        start = gap + 1
+    return np.concatenate([*pieces, clean[start:]])
 
 
 def tail_shifts(reference, padded, tail, bases):
@@ -191,6 +244,13 @@ def window(latency, clock, first=0):
     return first * 10 + min([known[0], *before[-1:]]), len(latency) * 10 + known[-1]
 
 
+def playout_region(latency, clock, first=0, *, warmup_end=0, tail=0):
+    """Exclude recorder lead-in and drain time, retaining unmatched sound within the turn."""
+    start, end = window(latency, clock, first)
+    left, right = np.searchsorted(clock, np.array([start, end + tail / 48]) - 0.5 / 48)
+    return slice(max(left, warmup_end), right)
+
+
 def interruptions(captured, clock, latency, first=0):
     """Count quiet or missing playout intervals independently of correlation."""
     start, end = window(latency, clock, first)
@@ -274,7 +334,14 @@ def score(reference, captured, clock, matches, latency, temp: Path, warmup_s=0):
     mos = visqol(reference, captured, scored, temp)
     silence, underruns = interruptions(captured, clock, latency, first)
     coverage = 100 * len(received) / (len(latency) - first)
+    # A stall can push warmup samples past the window's nominal start.
+    # Keep those samples out of the meters even when the stall counts as silence.
+    warmup_end = max((pos + STEP for sample, pos in matches.items() if sample // STEP < first), default=0)
+    region = playout_region(latency, clock, first, warmup_end=warmup_end)
+    clean = cancel_matches(captured, reference, scored)
+    playout = materialize_playout(clean[region], clock[region])
     return {
+        **perceptual.score(captured[region], playout),
         "latency_ms": percentiles(received),
         "visqol_mos": mos,
         "audio_coverage_pct": coverage,
