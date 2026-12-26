@@ -35,12 +35,13 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	if (suffix === "bps") [number, suffix] = value >= 1e6 ? [value / 1e6, "Mbps"] : [value / 1000, "kbps"];
 	if (suffix === "ratio") [number, suffix] = [100 * value, "%"];
 	if (suffix === "bytes") [number, suffix] = [value / 1000, "kB"];
+	const level = suffix === "dBTP" || suffix === "LUFS";
 	const digits =
 		suffix === "ms" || suffix === "kbps" || (!metric.unit && !metric.scale && Number.isInteger(number))
 			? 0
 			: suffix === "cores" || suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
 				? 2
-				: Math.abs(number) >= 99.95 || number === 0
+				: !level && (Math.abs(number) >= 99.95 || number === 0)
 					? 0
 					: 1;
 	let text = Math.abs(number).toFixed(digits);
@@ -49,7 +50,7 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	if (suffix === "%" && number !== 0 && Number(text) === 0) return "<0.1%";
 	if (suffix === "cores" && number > 0 && Number(text) === 0) text = "<0.01";
 	if (suffix === "cores" && text === "1.00") suffix = "core";
-	const sign = Number(text) === 0 ? "" : number < 0 ? MINUS : metric.better === "zero" ? "+" : "";
+	const sign = Number(text) === 0 ? "" : number < 0 ? MINUS : metric.better === "zero" || level ? "+" : "";
 	const gap = suffix === "%" ? "" : "\u00a0";
 	return `${sign}${text}${unit && suffix ? gap + suffix : ""}`;
 }

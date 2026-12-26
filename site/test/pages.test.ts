@@ -11,7 +11,14 @@ const dist = join(site, "dist");
 const html = await read(dist);
 const page = (path: string) => html.get(path) ?? "";
 
-const SCORES = ["video.vmaf.mean", "video.vmaf.p05", "audio.visqol_mos"];
+const SCORES = [
+	"video.vmaf.mean",
+	"video.vmaf.p05",
+	"audio.visqol_mos",
+	"audio.dnsmos_sig",
+	"audio.dnsmos_bak",
+	"audio.dnsmos_ovr",
+];
 const measured = Object.entries(run.cells).flatMap(([path, cell]) =>
 	cell.status === "ok" ? [{ at: ref(path), cell }] : [],
 );
