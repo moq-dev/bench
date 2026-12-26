@@ -35,7 +35,15 @@ class ContendedHost(ValueError):
 @contextmanager
 def exclusive():
     """Share a nonblocking lock across checkouts and retain its inode on exit."""
-    fd = os.open(LOCK, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    try:
+        fd = os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        try:
+            fd = os.open(LOCK, os.O_RDONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        except FileExistsError:
+            fd = os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW)
+        else:
+            os.fchmod(fd, 0o644)
     with os.fdopen(fd, "rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield

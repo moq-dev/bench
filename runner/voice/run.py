@@ -8,7 +8,7 @@ from itertools import product
 from pathlib import Path
 
 from grader.audio import RATE, read_wav
-from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
+from grader.stamp import VOICE_ROLES, default_cache, stamp_voice_from_cache
 from grader import perceptual
 from grader.voice.model import model_dir
 from grader.voice.report import SCHEMA_VERSION, validate
@@ -133,9 +133,12 @@ def accept(cell, work: Path, destination: Path):
 def run_voice(output: Path, *, adapter: str | None = None, profile: str | None = None,
               max_latency_ms: int = VOICE_DEFAULT_LATENCY_MS,
               min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS,
-              seeds=None, keep_failed=False, resume=False) -> None:
+              seeds=None, keep_failed=False, resume=False, cache: Path | None = None) -> None:
     """Run Clean first and atomically publish only a complete matrix."""
     output = output.absolute()
+    if cache is not None:
+        os.environ["BENCH_CACHE_DIR"] = str(cache)
+    cache = cache or default_cache()
     if min_latency_ms < 0 or max_latency_ms < 0:
         raise ValueError("Voice latency bounds must be non-negative")
     if min_latency_ms > max_latency_ms:
@@ -175,7 +178,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
             cells = {cell for cell, _ in jobs}
         build(VOICE_ROWS[cell.adapter].executable for cell in cells)
         source, bundle = stage / "voice-input", stage / "bundle"
-        stamp_voice_from_cache(Path.home() / ".cache/moq-bench", source)
+        stamp_voice_from_cache(cache, source)
         reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
 
         def captured(cell, seed, work):
@@ -196,9 +199,10 @@ def main():
     parser.add_argument("--profile", choices=voice_profiles())
     parser.add_argument("--min-latency-ms", type=int, default=VOICE_DEFAULT_MIN_LATENCY_MS)
     parser.add_argument("--max-latency-ms", type=int, default=VOICE_DEFAULT_LATENCY_MS)
+    parser.add_argument("--cache", type=Path)
     diagnostic_flags(parser, VOICE_SEEDS)
     args = parser.parse_args()
     with exclusive():
-        model_dir()  # Unpack once, before parallel graders share it.
-        perceptual.prefetch(aec=args.profile in (None, "aec"))
+        model_dir(args.cache)  # Unpack once, before parallel graders share it.
+        perceptual.prefetch(args.cache, aec=args.profile in (None, "aec"))
     run_voice(**vars(args))

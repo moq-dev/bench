@@ -54,6 +54,7 @@ def good_report(scenario="clean"):
 
 def stamp_reply(cache, source):
     """Stand in for the corpus with only the reply, whose length sets the synthesis schedule."""
+    stamp_reply.cache = cache
     source.mkdir()
     write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", np.zeros(RATE, "i2"))
 
@@ -223,7 +224,9 @@ class VoiceRunner(Isolated):
         for name in ("ws-opus", "moq-native-direct", "moq-js-direct"):
             with self.subTest(name=name), blame_host():
                 output = self.root / name
-                run.run_voice(output, adapter=name, profile="clean")
+                cache = self.root / "cache"
+                run.run_voice(output, adapter=name, profile="clean", cache=cache)
+                self.assertEqual(stamp_reply.cache, cache)
                 self.assertFalse((output / "index.json").exists())
                 cell = VoiceCell(name, "clean")
                 for seed in VOICE_SEEDS:

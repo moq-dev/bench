@@ -61,4 +61,3 @@ Implementation steps:
 ## Related
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - surfaces comparator and cards on live runs
-- [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - supplies `--cache`, `just doctor`, and `just smoke` repro entry points

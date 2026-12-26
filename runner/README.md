@@ -11,6 +11,19 @@ quest gate nix develop --command python3 -m runner runs/1/new-run
 quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-chrome-p2p --scenario low-bw
 ```
 
+## Reproduce in one command
+
+The external setup path does not require `quest`. On Linux, check prerequisites
+and run a small diagnostic capture directly inside `nix develop`.
+
+```sh
+nix develop --command just doctor
+nix develop --command just smoke
+```
+
+Prefetch all pinned inputs for an offline run with
+`nix develop --command just prefetch`.
+
 A full run needs a new destination. It holds an exclusive host lock through
 grading and publishes the whole matrix by rename only after every seed passes.
 Start a failed full run again in a new directory.

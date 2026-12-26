@@ -12,10 +12,11 @@ from pathlib import Path
 
 import psutil
 
-# Round up the measured 2.9 GB raw 70 s capture for audio scratch and the MP4.
+# Round up the measured 2.9 GB raw 70 s capture for audio scratch, the MP4,
+# and the stamped input. Doctor uses this same bound before a run starts.
 # VMAF reads both streams through pipes. Voice needs ~3 MB per call plus up to
 # 3.5 MB of replays and timelines in voice-verify, and scratch for ViSQOL.
-DISK_BYTES, VOICE_DISK_BYTES = 4 * 10**9, 10 * 10**6
+DISK_BYTES, VOICE_DISK_BYTES = 7 * 10**9, 10 * 10**6
 MEMORY_BYTES = 2 * 10**9  # A Voice worker peaks at 1.6 GB.
 VOICE_BATCH = 64
 # The kernel kills all that a grader started when the runner dies, however it dies. Without a

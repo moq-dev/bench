@@ -381,6 +381,44 @@ class Runner(Folder):
         adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
 
+    def test_lock_creation_is_permission_safe_and_existing_open_has_no_create(self):
+        lock = self.root / "lock"
+        with patch.object(host, "LOCK", lock), patch.object(host.os, "umask", return_value=0o077):
+            with host.exclusive():
+                self.assertEqual(lock.stat().st_mode & 0o777, 0o644)
+            with patch.object(host.os, "open", wraps=host.os.open) as opened, host.exclusive():
+                flags = [call.args[1] for call in opened.call_args_list]
+                self.assertTrue(flags)
+                self.assertFalse(flags[0] & host.os.O_CREAT)
+
+    def test_lock_creation_race_reopens_existing_file(self):
+        lock = self.root / "lock"
+        real_open = host.os.open
+        calls = []
+
+        def raced(path, flags, mode=0o777):
+            calls.append(flags)
+            if len(calls) == 1:
+                raise FileNotFoundError
+            if len(calls) == 2:
+                real_open(path, flags, mode)
+                raise FileExistsError
+            return real_open(path, flags, mode)
+
+        with patch.object(host, "LOCK", lock), patch.object(host.os, "open", side_effect=raced), host.exclusive():
+            self.assertEqual(len(calls), 3)
+            self.assertFalse(calls[0] & host.os.O_CREAT)
+            self.assertTrue(calls[1] & host.os.O_EXCL)
+            self.assertFalse(calls[2] & host.os.O_CREAT)
+
+    def test_doctor_subcommand_is_reachable(self):
+        from . import doctor
+        from . import __main__ as runner
+
+        with patch.object(os.sys, "argv", ["runner", "doctor"]), patch.object(doctor, "main", return_value=0) as called:
+            self.assertEqual(runner.main(), 0)
+            called.assert_called_once_with()
+
     def test_matrix(self):
         cells = list(matrix())
         # Clean (8) + 7 interactive limited networks (7 * 12) + game-stream (5) + screen-share (12).
