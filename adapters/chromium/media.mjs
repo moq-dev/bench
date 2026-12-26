@@ -267,11 +267,10 @@ export async function captureCanvas() {
 			// rAF's timestamp names the refresh start. If the player paints after
 			// that start, use the following refresh instead of backdating it.
 			const painted = performance.now();
-			const refresh = new Promise((resolve) =>
-				requestAnimationFrame((at) => resolve(at < painted - 0.1 ? at + refresh_ms : at)),
-			);
+			const tick = new Promise(requestAnimationFrame);
+			const refresh = tick.then((at) => (at < painted - 0.1 ? at + refresh_ms : at));
 			if (paints.length % 30 === 0)
-				refreshes.push(refresh.then(async (first) => (await new Promise(requestAnimationFrame)) - first));
+				refreshes.push(tick.then(async (first) => (await new Promise(requestAnimationFrame)) - first));
 			paints.push({ width, height, refresh });
 		},
 		async stop(origin_ms, offset) {

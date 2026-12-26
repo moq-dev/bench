@@ -341,8 +341,8 @@ async function canvas(shifts, origin = 105, openRefresh = false) {
 	for (const [i, [width, height]] of sizes.entries()) {
 		refresh = i === 2 ? 720 : 672;
 		if (openRefresh) {
-			refresh = [160, 160, 192][i];
-			clock = [0, 163, 192][i];
+			refresh = [160, 192, 208][i];
+			clock = [163, 192, 208][i];
 		}
 		const visibleRect = { width, height };
 		output.paint({
@@ -379,8 +379,9 @@ test('canvas keeps native paints and scanout, speaker includes output delay exac
 });
 
 test('canvas advances a paint after the refresh that was already open', async () => {
-	const { timestamps } = await canvas([0, 0, 0], 105, true);
+	const { timestamps, presentation } = await canvas([0, 0, 0], 105, true);
 	assert.equal(timestamps.video[1].capture_ms, timestamps.video[0].capture_ms + 16);
+	assert.equal(presentation.playing_refresh_ms, 16);
 });
 
 test('canvas reports withdrawn speaker jumps and requires confirmed output timestamps', async () => {
