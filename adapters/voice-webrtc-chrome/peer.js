@@ -195,10 +195,9 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	}
 	let recovery;
 	requestRecovery = () => {
+		if (recovery) return recovery;
 		if (restarts) return reportError(Error('multiple ICE restarts'));
-		if (!recovery) {
-			recovery = recover().catch(reportError).finally(() => { recovery = undefined; });
-		}
+		recovery = recover().catch(reportError).finally(() => { recovery = undefined; });
 		return recovery;
 	};
 	async function follow() {
