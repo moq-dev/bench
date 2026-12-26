@@ -301,14 +301,14 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 snapshots.append(snapshot())
                 if sent(*snapshots[-2:], direction) <= 0:
                     raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
-            if sample_ms <= end and now() >= origin + sample_ms:
+            # Keep sampling until both scored boundaries have a reading, even
+            # when a late wakeup moved the nominal interval beyond the boundary.
+            if (sample_ms <= end or len(readings) < 2) and now() >= origin + min(sample_ms, end):
                 sample = reading()
                 row = wire_sample(sample, origin)
                 print(json.dumps(row), file=wire)
-                # Anchor to the origin even after a late wakeup. Never try to
-                # backfill a missed interval. Verification rejects a gap.
                 interval = int(row["time_ms"] // WIRE_MS) * WIRE_MS
-                if interval in (begin, end):
+                if len(readings) < 2 and row["time_ms"] >= (begin, end)[len(readings)]:
                     readings.append(sample)
                 sample_ms = interval + WIRE_MS
     if origin is None:
