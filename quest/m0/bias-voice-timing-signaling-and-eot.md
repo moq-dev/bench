@@ -120,4 +120,3 @@ Implementation steps:
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on these Voice bias fixes
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - parallel Voice schema update; whichever lands second bumps Voice `SCHEMA_VERSION` +1 over `main`
 - [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - parallel Voice schema update; both preserve `grader/audio.py:MAX_WAIT_MS = 2`
-- [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - renders explicit null-EoT markers using `uplink.trailing_lost_ms`

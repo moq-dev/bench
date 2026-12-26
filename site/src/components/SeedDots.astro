@@ -1,0 +1,31 @@
+---
+// The first point is the medoid. Paint it last so coincident seeds don't hide it.
+interface Props {
+	points: { x: number; y: number; seed: number }[];
+}
+const { points: [anchor, ...others] } = Astro.props;
+---
+
+{anchor && (
+	<Fragment>
+		{others.map((point) => (
+			<Fragment>
+				<path class="spoke" d={`M${anchor.x} ${anchor.y}L${point.x} ${point.y}`} />
+				<circle class="seed" data-seed={point.seed} cx={point.x} cy={point.y} r="3" />
+			</Fragment>
+		))}
+		<circle class="hit" cx={anchor.x} cy={anchor.y} r="10" />
+		<circle class="dot" data-seed={anchor.seed} cx={anchor.x} cy={anchor.y} r="5" />
+	</Fragment>
+)}
+
+<style is:global>
+	.chart .spoke {
+		stroke: var(--pen);
+		opacity: 0.35;
+	}
+	.chart .seed {
+		fill: var(--pen);
+		opacity: 0.5;
+	}
+</style>

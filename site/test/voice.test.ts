@@ -96,7 +96,9 @@ test("the results page has a row for every stack in every test it charts", () =>
 		const inChart = found.some(
 			(text) => text.startsWith(label) && [late.text, wrong.text, beside(heard)].every((part) => text.includes(part)),
 		);
-		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)}`);
+		const inTable = found.includes(
+			`${beside(late)} ${beside(wrong)} ${beside(heard)} ${late.label} · ${late.range || late.seeds.join(", ")} ${wrong.label} · ${wrong.range || wrong.seeds.join(", ")}`,
+		);
 		expect([label, scenario, inChart || inTable]).toEqual([label, scenario, true]);
 	}
 });

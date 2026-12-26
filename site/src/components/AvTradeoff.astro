@@ -2,7 +2,9 @@
 // Neutral paired trade-off plots for one A/V scenario and mode: no color ranking, just two axes at once.
 import { type Mode, type Run, ref } from "@/lib/data";
 import { beside, format, readout } from "@/lib/readout";
+import { observations, place, span } from "@/lib/tradeoff";
 import { rows } from "@/lib/views";
+import SeedDots from "./SeedDots.astro";
 
 interface Props {
 	run: Run;
@@ -54,46 +56,63 @@ const PLOTS: Plot[] = [
 	},
 ];
 
+const FRAMES = "video.frames_received_pct";
 const panels = PLOTS.map((plot) => {
 	const [xMetric, yMetric] = [run.metrics[plot.xKey], run.metrics[plot.yKey]];
-	const points = stacks.flatMap(({ adapter, at, cell }) => {
-		const [xv, yv, frames] = [
-			readout(run, cell, plot.xKey),
-			readout(run, cell, plot.yKey),
-			readout(run, cell, "video.frames_received_pct"),
+	const groups = stacks.map(({ adapter, at, cell }) => {
+		const { points, missing } = observations(cell, plot.xKey, plot.yKey);
+		const xv = readout(run, cell, plot.xKey);
+		const yv = readout(run, cell, plot.yKey);
+		const frames = readout(run, cell, FRAMES);
+		const frozen = readout(run, cell, "video.freeze_pct");
+		const details = ({ seed, index }: { seed: number; index: number }) =>
+			`Seed ${seed} · ${xv.seeds[index]}, ${yv.seeds[index]}, ${beside(frames, frames.seeds[index])}` +
+			(plot.yKey === frozen.key ? "" : `, ${beside(frozen, frozen.seeds[index])}`);
+		const lines = [
+			...points.map(details), ...missing.map((point) => `Partial outage · ${details(point)}`),
+			`${xMetric.label} · ${span(xv)}`, `${yMetric.label} · ${span(yv)}`,
 		];
-		if (!xv.spread || !yv.spread) return [];
-		return [{ adapter, at, xv, yv, xSpread: xv.spread, ySpread: yv.spread, frames }];
+		return { adapter, at, points, missing, lines, frames };
 	});
-	const unplotted = stacks
-		.filter(({ adapter }) => !points.some((point) => point.adapter.id === adapter.id))
-		.map(({ adapter }) => adapter.label);
-	const xTop = tidy(Math.max(1, ...points.map(({ xSpread }) => xSpread.max)));
+	const outages = groups.filter(({ missing }) => missing.length);
+	const edge = WIDTH - RIGHT - (outages.length ? 138 : 0);
+	const pairs = groups.flatMap(({ points }) => points);
+	const xTop = tidy(Math.max(1, ...pairs.map(({ x }) => x)));
 	const yLow = plot.yMin ?? 0;
-	const yTop = plot.yMax ?? tidy(Math.max(10, ...points.map(({ ySpread }) => ySpread.max)));
-	const x = (value: number) => LEFT + (value / xTop) * (WIDTH - LEFT - RIGHT);
-	const y = (value: number) => HEIGHT - BOTTOM - ((value - yLow) / Math.max(1, yTop - yLow)) * (HEIGHT - TOP - BOTTOM);
-	return { ...plot, xMetric, yMetric, points, unplotted, xTop, yLow, yTop, x, y };
+	const yTop = plot.yMax ?? tidy(Math.max(10, ...pairs.map(({ y }) => y)));
+	const x = (value: number) => LEFT + (value / xTop) * (edge - LEFT);
+	const y = (value: number) => HEIGHT - BOTTOM - ((value - yLow) / (yTop - yLow)) * (HEIGHT - TOP - BOTTOM);
+	const position = (point: typeof pairs[number]) => ({ seed: point.seed, x: x(point.x), y: y(point.y) });
+	const label = place(pairs.map(position), LEFT + 3, edge + 3, HEIGHT - BOTTOM);
+	const plotted = groups.filter(({ points }) => points.length).map(({ points, frames, ...group }) => {
+		// Label the actual lowest-coverage seed even when the medoid received every frame.
+		const least = points.filter((point) => point.metrics[FRAMES] != null).sort((a, b) => Number(a.metrics[FRAMES]) - Number(b.metrics[FRAMES]))[0];
+		const text = plot.yKey === "video.vmaf.mean" && least && Number(least.metrics[FRAMES]) < 100 ? frames.seeds[least.index] : "";
+		const mark = text ? position(least) : undefined;
+		return { ...group, dots: points.map(position), coverage: mark && { mark, text, ...label(mark, text) } };
+	});
+	const description = groups.map(({ adapter, lines }) => `${adapter.label} ${lines.join(", ")}`).join("; ");
+	return { ...plot, xMetric, yMetric, plotted, outages, description, edge, xTop, yLow, yTop, x, y };
 });
 ---
 
 {stacks.length > 0 && (
 	<div class="av-tradeoff">
-		{panels.map(({ title, about, xKey, yKey, xMetric, yMetric, points, unplotted, xTop, yLow, yTop, x, y }) => {
+		{panels.map(({ title, about, yKey, xMetric, yMetric, plotted, outages, description, edge, xTop, yLow, yTop, x, y }) => {
 			const base = HEIGHT - BOTTOM;
 			return (
 				<figure class="card">
 					<figcaption>
 						<h3>{title}</h3>
-						<p>{about} Dots show adapter medians across seeds; bars span min to max.{unplotted.length > 0 && ` Unplotted (missing seed measurement): ${unplotted.join(", ")}.`}</p>
+						<p>{about} Each dot is one observed seed. The large dot is the seed nearest both medians after scaling each axis.{yKey === "video.vmaf.mean" && " Labels show the lowest frame coverage among plotted seeds below 100%."}</p>
 					</figcaption>
-					<svg class="chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${title}: ${points.map((point) => `${point.adapter.label} ${point.xv.text}, ${point.yv.text}`).join("; ") || "no measured points"}`}>
+					<svg class="chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${title}. Each dot is an observed seed, with the medoid enlarged. ${description}`}>
 						{[0, 0.5, 1].map((part) => {
 							const value = yLow + part * (yTop - yLow);
 							const py = y(value);
 							return (
 								<Fragment>
-									<path class="grid" d={`M${LEFT} ${py}H${WIDTH - RIGHT}`} />
+									<path class="grid" d={`M${LEFT} ${py}H${edge}`} />
 									<text x={LEFT - 6} y={py + 4} text-anchor="end">{format(value, yMetric)}</text>
 								</Fragment>
 							);
@@ -103,31 +122,33 @@ const panels = PLOTS.map((plot) => {
 								{part ? format(part * xTop, xMetric) : "0"}
 							</text>
 						))}
-						<text x={WIDTH - RIGHT} y={HEIGHT - 3} text-anchor="end">{xMetric.label}</text>
-						<path class="axis" d={`M${LEFT} ${TOP}V${base}H${WIDTH - RIGHT}`} />
-						{points.map(({ adapter, at, xv, yv, xSpread, ySpread, frames }) => {
-							const cx = x(xSpread.median);
-							const cy = y(ySpread.median);
-							const seen = new Set([xKey, yKey]);
-							const paired = [...xv.paired, ...yv.paired, frames].filter((item) => {
-								if (seen.has(item.key)) return false;
-								seen.add(item.key);
-								return true;
-							});
-							const lines = [
-								`${xMetric.label}: ${xv.text}${xv.range ? ` (${xv.range})` : ""}`,
-								`${yMetric.label}: ${yv.text}${yv.range ? ` (${yv.range})` : ""}`,
-								...paired.map((item) => beside(item)),
-							];
-							return (
-								<a href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>
-									<path class="range" d={`M${x(xSpread.min)} ${cy}H${x(xSpread.max)}`} />
-									<path class="range" d={`M${cx} ${y(ySpread.min)}V${y(ySpread.max)}`} />
-									<circle class="hit" cx={cx} cy={cy} r="12" />
-									<circle class="dot" cx={cx} cy={cy} r="4.5" />
-								</a>
-							);
-						})}
+						<text x={edge} y={HEIGHT - 3} text-anchor="end">{xMetric.label}</text>
+						<path class="axis" d={`M${LEFT} ${TOP}V${base}H${edge}`} />
+						{plotted.map(({ adapter, at, dots, lines, coverage }) => (
+							<a href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>
+								<SeedDots points={dots} />
+								{coverage && (
+									<Fragment>
+										<path class="leader" d={`M${coverage.mark.x} ${coverage.mark.y}L${coverage.x + 3 * coverage.text.length} ${coverage.y - 4}`} />
+										<text class="coverage" x={coverage.x} y={coverage.y}>{coverage.text}</text>
+									</Fragment>
+								)}
+							</a>
+						))}
+						{outages.length > 0 && (
+							<Fragment>
+								<path class="axis" d={`M${edge + 12} ${TOP}V${base}`} stroke-dasharray="3 3" />
+								<text x={edge + 22} y={TOP + 6}>Partial outage</text>
+								{outages.map(({ adapter, at, lines }, i) => (
+									<a class="outage" href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>
+										<g transform={`translate(${edge + 26} ${TOP + 25 + i * 22})`}>
+											<path d="M-4 -4L4 4M-4 4L4 -4" stroke="var(--pen)" stroke-width="2" />
+											<text x="10" y="4">{adapter.label}</text>
+										</g>
+									</a>
+								))}
+							</Fragment>
+						)}
 					</svg>
 				</figure>
 			);
@@ -171,15 +192,17 @@ const panels = PLOTS.map((plot) => {
 		font-size: 11px;
 	}
 
-	.av-tradeoff .range {
-		stroke: var(--pen);
-		stroke-width: 4;
-		stroke-linecap: round;
-		opacity: 0.25;
+	.av-tradeoff .leader {
+		stroke: var(--axis);
+		pointer-events: none;
 	}
 
-	.av-tradeoff .dot {
-		stroke-width: 1.5;
+	.av-tradeoff .coverage {
+		fill: var(--ink);
+		font-weight: 600;
+		stroke: var(--surface);
+		stroke-width: 3px;
+		paint-order: stroke;
 	}
 </style>
 
