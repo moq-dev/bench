@@ -88,6 +88,8 @@
             inherit PLAYWRIGHT_BROWSERS_PATH;
             BENCH_MOQ_NATIVE = moq-native;
             BENCH_PLAYWRIGHT = pkgs.playwright-driver;
+            BENCH_LIVEKIT_CLIENT = pkgs.callPackage ./adapters/webrtc-livekit-sfu/client.nix { };
+            BENCH_MEDIASOUP_SFU = pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/package.nix { };
             # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
             BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
             # JS bundles are built offline by adapters/*/build into the checkout.

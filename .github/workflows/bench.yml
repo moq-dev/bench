@@ -63,15 +63,9 @@ jobs:
       - name: Check that a finished run can be sealed
         run: nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/nothing.age" /dev/null
       # A capture has no route for downloads and no time to compile.
-      - name: Build and install what the video adapters need
-        if: env.SUITE == 'av'
-        run: |
-          nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
-          nix develop --command bun install --cwd adapters/webrtc-livekit-sfu --frozen-lockfile
-      - name: Build and install what the Voice adapters need
+      - name: Build the native Voice adapters
         if: env.SUITE == 'voice'
         run: |
-          nix develop --command bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile
           nix develop --command go build -C adapters/voice-webrtc-pion -o /dev/null .
           nix develop --command go build -C adapters/voice-websocket-tcp -o /dev/null .
           nix develop --command cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml

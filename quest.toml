@@ -5,7 +5,13 @@
 # Hosts read each other's test passes, and those with a write token upload theirs. Keys cover OS and arch but not the
 # kernel, so a netem pass can come from another kernel. Published measurements never run through `quest test`.
 task_cache = "public"
-shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package-lock.json", "grader/visqol.nix", "adapters/voice-moq-js/package.nix"]
+shell = [
+  "adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-livekit-sfu/client.nix",
+  "adapters/webrtc-livekit-sfu/package.json", "adapters/webrtc-livekit-sfu/bun.lock",
+  "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package.nix",
+  "adapters/webrtc-mediasoup-sfu/package.json", "adapters/webrtc-mediasoup-sfu/package-lock.json",
+  "grader/visqol.nix", "adapters/voice-moq-js/package.nix",
+]
 
 [tests.cache-scopes]
 tier = "pr"
@@ -96,7 +102,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 [tests.build-live]
 tier = "gate"
 paths = ["adapters/**", "runner/**", "grader/**", "profiles/**", "flake.lock"]
-run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
+run = "python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
 tier = "pr"
@@ -138,7 +144,7 @@ run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v ada
 tier = "gate"
 phase = "fast"
 paths = ["adapters/voice-webrtc-livekit/**", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
-run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
+run = "python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
