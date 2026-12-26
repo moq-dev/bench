@@ -47,8 +47,8 @@ const PLOTS: Plot[] = [
 		yMin: 0,
 	},
 	{
-		title: "Bitrate used vs. VMAF",
-		about: "Quality over arrived frames (vertical) against kernel-counted link rate (horizontal).",
+		title: "Delivered bitrate vs. VMAF",
+		about: "Quality over arrived frames (vertical) against post-drop wire rate (horizontal).",
 		xKey: "link.bitrate_bps",
 		yKey: "video.vmaf.mean",
 		yMin: 0,
@@ -65,9 +65,11 @@ const panels = PLOTS.map((plot) => {
 		const yv = readout(run, cell, plot.yKey);
 		const frames = readout(run, cell, FRAMES);
 		const frozen = readout(run, cell, "video.freeze_pct");
+		const offered = plot.yKey === "video.vmaf.mean" ? readout(run, cell, "link.offered_bitrate_bps") : null;
 		const details = ({ seed, index }: { seed: number; index: number }) =>
 			`Seed ${seed} · ${xv.seeds[index]}, ${yv.seeds[index]}, ${beside(frames, frames.seeds[index])}` +
-			(plot.yKey === frozen.key ? "" : `, ${beside(frozen, frozen.seeds[index])}`);
+			(plot.yKey === frozen.key ? "" : `, ${beside(frozen, frozen.seeds[index])}`) +
+			(offered ? `, ${beside(offered, offered.seeds[index])}` : "");
 		const lines = [
 			...points.map(details), ...missing.map((point) => `Partial outage · ${details(point)}`),
 			`${xMetric.label} · ${span(xv)}`, `${yMetric.label} · ${span(yv)}`,

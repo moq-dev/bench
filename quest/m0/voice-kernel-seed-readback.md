@@ -66,6 +66,6 @@ Implementation steps:
 
 ## Related
 
-- [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - touches `runner/voice/impairment.py`
+- [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](https://github.com/moq-dev/bench/pull/200) - touches `runner/voice/impairment.py`
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - exercises Voice impairment verification across the full matrix
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - runs `publish/voice.py` verification before upload

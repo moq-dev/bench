@@ -25,3 +25,5 @@ bits_per_second = 1000000
 
 [down]
 delay = "30ms"
+jitter = "5ms"
+jitter_model = "gaussian"
