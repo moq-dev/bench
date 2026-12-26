@@ -126,9 +126,8 @@ class Live(unittest.TestCase):
                  for row in rows for mode in ("sender", "receiver")]
         with ThreadPoolExecutor(COUNT) as pool:
             captures = {cell: pool.submit(record, cell) for cell in cells}
-        for cell, capture in captures.items():
-            with self.subTest(cell=cell):
-                capture.result()
+        for capture in captures.values():
+            capture.result()
 
     def captured(self, row, scenario, mode):
         work = self.root / f"{row}-{scenario}-{mode}"
