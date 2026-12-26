@@ -46,8 +46,9 @@ def merge(cell: Cell, impaired: dict, peer: dict):
             merged[key] = value
     if ROWS[cell.adapter].topology == "p2p":
         near, far = impaired.get("ice_pair"), peer.get("ice_pair")
-        if not near or not far or near != {"local": far.get("remote"), "remote": far.get("local")}:
-            raise mismatch("ice_pair", far, near, "roles selected different ICE pairs")
+        expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
+        if not near or not far or near != expected:
+            raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
     return {**merged, "peer": peer}
 
 
@@ -75,9 +76,9 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     if row.transport == "webrtc-udp":
         reported = manifest.get("cpu_limited_pct")
         if not simulcast.number(reported) or reported != cpu:
-            raise ValueError(f"cpu_limited_pct {reported} does not match observed durations ({cpu}%)")
+            raise mismatch("cpu_limited_pct", cpu, reported, "CPU limitation does not match observed durations")
         if cpu > 2:
-            raise ValueError(f"CPU limitation exceeds 2%: {cpu}%")
+            raise mismatch("cpu_limited_pct", "<= 2", cpu, "CPU limitation exceeds 2%")
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict):
@@ -153,7 +154,7 @@ def scored(cell: Cell, report: dict):
     return dict(scored_bytes=after - before, scored_ms=last["time_ms"] - first["time_ms"])
 
 
-def capture(cell: Cell, seed: int, source: Path, work: Path):
+def capture(cell: Cell, seed: int, source: Path, work: Path, *, keep_failed=False):
     """Measure a fresh pair of adapter roles and return their validated version pins."""
     evidence = work / "evidence"
     evidence.mkdir()
@@ -165,7 +166,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
                    ROOT / "adapters" / cell.adapter / "run", cell.mode, str(POLICY["warmup_s"]),
                    str(POLICY["duration_s"][cell.scenario]), source, work, control,
                    "" if min_ms is None else str(min_ms), "" if max_ms is None else str(max_ms)]
-        launch(command, source, evidence, POLICY["min_idle_pct"])
+        launch(command, source, evidence, POLICY["min_idle_pct"], keep_failed=keep_failed)
     try:
         manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
     except ValueError as error:

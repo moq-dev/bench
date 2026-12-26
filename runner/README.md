@@ -35,13 +35,17 @@ diagnostic. It never writes `index.json`. Diagnostics grade one seed at a time
 and save each accepted directory immediately. Add `--resume` to reuse it after
 a later failure. The runner compares the evidence hashes in `.verified.json`
 and rechecks the profile, transport, impairment and grades. It measures changed
-seeds again and refuses destinations containing `index.json`. Use a fresh
-destination to compare different builds.
+seeds again and refuses destinations containing `index.json`. Move notes and
+extra files outside a seed directory before resuming. The runner refuses to
+replace a seed containing unexpected entries. Use a fresh destination to
+compare different builds.
 
 With `--keep-failed`, inspect `<output>.failed/work/` for raw captures,
 timestamps and manifests, and `work/evidence/` for the profile, host log and
-supervisor and adapter stderr. Partial grades stay under `graded/`. A subsequent
-failure gets its own suffix. These directories may contain large raw media files.
+supervisor and adapter stderr. If validation fails after grading, the completed
+grades remain under `graded/`. A grader that fails midway can leave no output.
+A subsequent failure gets its own suffix. These directories may contain large
+raw media files.
 
 ## Batches
 

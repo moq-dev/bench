@@ -5,6 +5,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 from .host import monitor, sample
@@ -15,11 +16,11 @@ def ctimes(source: Path):
     return {file: file.stat().st_ctime_ns for file in source.rglob("*")}
 
 
-def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sample):
+def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sample, *, keep_failed=False):
     """Run a capture to its end, log the host beside its profile, and refuse a changed input."""
     profile = evidence / "profile.toml"
     before, text = ctimes(source), profile.read_text()
-    with (evidence / "stderr.log").open("wb") as log:
+    with (evidence / "stderr.log").open("w+b") if keep_failed else nullcontext() as log:
         try:
             with subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=log, start_new_session=True) as supervisor:
                 try:
@@ -31,8 +32,9 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
                     except ProcessLookupError:
                         pass
         except BaseException:
-            with (evidence / "stderr.log").open("rb") as captured:
-                shutil.copyfileobj(captured, sys.stderr.buffer)
+            if log is not None:
+                log.seek(0)
+                shutil.copyfileobj(log, sys.stderr.buffer)
             raise
     # Never grade against a reference that changed during capture.
     if ctimes(source) != before:

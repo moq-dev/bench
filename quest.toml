@@ -116,7 +116,7 @@ run = "grader/voice-calibrate --verify"
 
 [tests.voice-runner]
 tier = "pr"
-paths = ["runner/fixtures/voice", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["runner/fixtures/voice", "adapters/voice-*/run", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_voice"
 
 [tests.voice-netem]

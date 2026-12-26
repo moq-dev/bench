@@ -30,14 +30,14 @@ from .matrix import (
 )
 
 
-def capture(row, latency, source, work, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS):
+def capture(row, latency, source, work, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS, *, keep_failed=False):
     program = row.executable
     if not program.is_file() or not os.access(program, os.X_OK):
         raise FileNotFoundError(program)
     # A /proc of its own keeps Chromium's crash handler from hanging 5 s on PIDs it cannot find.
     command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network",
                program, row.name, str(latency), source, work, str(min_latency)]
-    launch(command, source, work / "evidence", POLICY["min_idle_pct"], sample)
+    launch(command, source, work / "evidence", POLICY["min_idle_pct"], sample, keep_failed=keep_failed)
 
 
 def _validate_role_assets(work: Path) -> None:
@@ -51,7 +51,7 @@ def _validate_role_assets(work: Path) -> None:
 
 @checked
 def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: float,
-           min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS):
+           min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS, *, keep_failed=False):
     """Capture one call and verify everything but its scores."""
     row = VOICE_ROWS[cell.adapter]
     policy = scenario_policy(cell.profile)
@@ -62,7 +62,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
     evidence = work / "evidence"
     evidence.mkdir()
     (evidence / "profile.toml").write_text(cell.profile_text(seed))
-    capture(row, latency, source, work, min_latency=floor)
+    capture(row, latency, source, work, min_latency=floor, keep_failed=keep_failed)
     backend = work / "backend.json"
     report = json.loads(backend.read_text())
     if report["backend"] != "linux-netem":
@@ -179,7 +179,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
 
         def captured(cell, seed, work):
-            record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms)
+            record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms, keep_failed=keep_failed)
             return source
 
         completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,

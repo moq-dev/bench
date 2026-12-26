@@ -122,7 +122,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
             """Capture one run and return the input it played."""
             source = sources[POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]]
             print(cell.path / str(seed), flush=True)
-            pins = capture(cell, seed, source, work)
+            pins = capture(cell, seed, source, work, keep_failed=keep_failed)
             if versions.setdefault(cell.adapter, pins) != pins:
                 raise ValueError(f"changed versions for {cell.adapter}")
             return source

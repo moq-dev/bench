@@ -95,7 +95,7 @@ class Runner(Folder):
                 if cpu <= 2:
                     self.verify()
                 else:
-                    with self.assertRaisesRegex(ValueError, "exceeds 2%"):
+                    with self.assertRaisesRegex(ValueError, r"exceeds 2%: field=cpu_limited_pct expected='<= 2' actual=2\.001"):
                         self.verify()
 
         clean = Cell(SENDER.adapter, "bufferbloat", "clean", "sender")
@@ -113,7 +113,7 @@ class Runner(Folder):
                     self.verify()
         for value in (False, None, 0.1):
             with self.subTest(value=value), patch.dict(self.manifest, cpu_limited_pct=value):
-                with self.assertRaisesRegex(ValueError, "cpu_limited_pct"):
+                with self.assertRaisesRegex(ValueError, r"field=cpu_limited_pct expected=0\.0 actual="):
                     self.verify()
         del self.manifest["quality_limitation_durations"]["cpu"]
         with self.assertRaisesRegex(ValueError, "limitation"):
@@ -159,6 +159,28 @@ class Runner(Folder):
         for invalid in ([], [0], [1, 4]):
             with self.assertRaises(ValueError):
                 bundle.selected_seeds(invalid, SEEDS)
+
+    def test_resume_preserves_unrelated_files_when_replacing_a_seed(self):
+        diagnostic = bundle.Diagnostic(self.root / "out", False, None, None)
+        seed = diagnostic.output / SENDER.path / "1"
+        seed.mkdir(parents=True)
+        graded = self.root / "graded"
+        graded.mkdir()
+        (graded / "comparison.mp4").write_bytes(b"new capture")
+        hashes = bundle.fingerprint(graded, ("comparison.mp4",))
+        with self.assertRaisesRegex(ValueError, "unrecognized diagnostic directory"):
+            diagnostic.save(graded, SENDER, 1, hashes)
+        (seed / ".verified.json").write_text("{}")
+        for name in ("notes.txt", "comparison.mp4/notes.txt"):
+            with self.subTest(name=name):
+                note = seed / name
+                note.parent.mkdir(exist_ok=True)
+                note.write_text("keep me")
+                with self.assertRaisesRegex(ValueError, "unexpected diagnostic entry"):
+                    diagnostic.save(graded, SENDER, 1, hashes)
+                self.assertEqual(note.read_text(), "keep me")
+                self.assertEqual((seed / ".verified.json").read_text(), "{}")
+                note.unlink()
 
     def test_diagnostic_flags_never_publish(self):
         from . import __main__ as runner
@@ -237,7 +259,10 @@ class Runner(Folder):
         self.assertEqual((merged["ice_pair"], merged["encoder"], merged["decoder"]), (PAIR, "x264", "lavc"))
         self.assertEqual(merged["versions"], dict(chromium="1.2.3", other="1.2.4"))
         self.assertEqual(merged["peer"], far)
-        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", PAIR), ("ice_pair", None)):
+        with self.assertRaisesRegex(ValueError, "roles selected different ICE pairs") as wrong_pair:
+            transport.merge(SENDER, near, {**far, "ice_pair": PAIR})
+        self.assertIn(f"expected={far['ice_pair']} actual={PAIR}", str(wrong_pair.exception))
+        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", None)):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "roles"):
                 transport.merge(SENDER, near, {**far, key: value})
         # An SFU's own peer uses the clean loopback, so only the impaired hop counts.
@@ -813,6 +838,7 @@ class Launch(Folder):
             file.write_text("same")
         with patch.object(supervisor, "monitor"):
             supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
+            self.assertFalse((evidence / "stderr.log").exists())
             with patch.object(supervisor, "monitor", lambda *_: change(source, evidence)):
                 supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
 
@@ -858,7 +884,7 @@ class Netns(unittest.TestCase):
               # Fixture runs publish no scores, so they do not need an idle host.
               patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
-            pins = transport.capture(cell, seed, source, work)
+            pins = transport.capture(cell, seed, source, work, keep_failed=True)
         self.assertEqual(pins, bend.get("versions", dict(chromium="145.0.0.1")))
         self.timestamps, self.presentation = (json.loads((work / name).read_text())
                                               for name in ("timestamps.json", "evidence/presentation.json"))

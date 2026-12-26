@@ -159,18 +159,22 @@ class Diagnostic:
         # An unsupported bound may leave no trace in the runtime manifest.
         return dict(evidence=hashes, min_latency_ms=self.min_latency_ms, max_latency_ms=self.max_latency_ms)
 
+    def seed_path(self, cell, seed):
+        path = self.output / cell.path / str(seed)
+        if path.resolve() != self.output.resolve() / cell.path / str(seed):
+            raise ValueError(f"symlink in diagnostic path: {path}")
+        receipt = path / ".verified.json"
+        if path.exists() and (not receipt.is_file() or receipt.is_symlink()):
+            raise ValueError(f"unrecognized diagnostic directory: {path}")
+        return path
+
     def pending(self, jobs, verify):
         """Reuse only previously accepted, unchanged evidence that passes today's checks."""
         for cell, seed in jobs:
-            path = self.output / cell.path / str(seed)
-            if path.resolve() != self.output.resolve() / cell.path / str(seed):
-                raise ValueError(f"symlink in diagnostic path: {path}")
+            path = self.seed_path(cell, seed)
             if path.exists():
-                receipt = path / ".verified.json"
-                if not receipt.is_file() or receipt.is_symlink():
-                    raise ValueError(f"unrecognized diagnostic directory: {path}")
                 try:
-                    saved = json.loads(receipt.read_text())
+                    saved = json.loads((path / ".verified.json").read_text())
                     if saved == self.receipt(verify(path, cell, seed)):
                         print(f"Reusing {path}", flush=True)
                         continue
@@ -180,9 +184,14 @@ class Diagnostic:
 
     def save(self, destination, cell, seed, hashes):
         (destination / ".verified.json").write_text(json.dumps(self.receipt(hashes)))
-        final = self.output / cell.path / str(seed)
+        final = self.seed_path(cell, seed)
         final.parent.mkdir(parents=True, exist_ok=True)
         if final.exists():
+            # Only discard files this suite produces, never a user's notes or nested captures.
+            allowed = {*hashes, ".verified.json"}
+            for entry in final.iterdir():
+                if entry.name not in allowed or entry.is_symlink() or not entry.is_file():
+                    raise ValueError(f"refusing to replace unexpected diagnostic entry: {entry}")
             final.rename(destination.parent / "invalid")
         destination.rename(final)
 
