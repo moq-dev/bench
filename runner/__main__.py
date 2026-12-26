@@ -72,9 +72,10 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         build(ROOT / "adapters" / cell.adapter / "run" for cell in cells)
         bundle = stage / "bundle"
         versions, sources = {}, {}
-        for seconds in {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells}:
-            source = stage / f"source-{seconds}"
-            subprocess.run([ROOT / "grader/stamp", source, "--duration", str(seconds)], check=True)
+        durations = sorted({POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells})
+        subprocess.run([ROOT / "grader/stamp", stage / "source", "--durations", *map(str, durations)], check=True)
+        for seconds in durations:
+            source = stage / "source" / str(seconds)
             if len(Video(source / "video.y4m")) != seconds * FPS:
                 raise ValueError("incomplete stamped input")
             for file in source.iterdir():

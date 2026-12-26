@@ -159,7 +159,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
             return source
 
         completed = measure(stage, product(cells, VOICE_SEEDS), lambda cell: cell.profile == "clean", captured,
-                            ROOT / "grader/voice/grade", (), accept)
+                            ROOT / "grader/voice/grade", (), accept, voice=True)
         if adapter is None and profile is None:
             (bundle / "index.json").write_text(json.dumps(index(bundle, completed), indent=2) + "\n")
 
