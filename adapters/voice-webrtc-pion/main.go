@@ -288,7 +288,12 @@ func (c *config) agent(ctx context.Context) error {
 		close(finished)
 		return handoffs[0], nil
 	})
-	controlSocket := filepath.Join(c.ControlDir, "signal.sock")
+	controlDir, err := os.Open(c.ControlDir)
+	if err != nil {
+		return err
+	}
+	defer controlDir.Close()
+	controlSocket := fmt.Sprintf("/proc/self/fd/%d/signal.sock", controlDir.Fd())
 	if err := os.Remove(controlSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -400,7 +405,12 @@ func (c *config) postControl(path string, in, out any) error {
 	client := http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(c.ControlDir, "signal.sock"))
+			controlDir, err := os.Open(c.ControlDir)
+			if err != nil {
+				return nil, err
+			}
+			defer controlDir.Close()
+			return (&net.Dialer{}).DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d/signal.sock", controlDir.Fd()))
 		},
 	}}
 	response, err := client.Post("http://control"+path, "application/json", bytes.NewReader(body))
