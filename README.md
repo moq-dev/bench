@@ -6,7 +6,7 @@ Open-source, reproducible end-to-end A/V media transport benchmark suite and pub
 
 | Transport | Topology | Adaptation |
 | --- | --- | --- |
-| MoQ Native Direct | Rust `moq` ↔ Rust `moq` (QUIC) | Single adaptive encoder (`kodecs-h264` / hardware) |
+| MoQ Native Direct | Rust `moq` ↔ Rust `moq` (QUIC) | Single adaptive encoder (`kodecs-h264`) |
 | MoQ Native Relay | Rust `moq` → `moq-relay` → Rust `moq` | Idiomatic ABR ladder |
 | MoQ JS Direct | Chromium `@moq/publish` ↔ Rust `moq` server (asymmetric direct, zero relay hop) | Single adaptive encoder (outbound + inbound `--listen` allocator) |
 | MoQ JS Relay | Chromium `@moq/publish` → `moq-relay` → Chromium `@moq/watch` | Idiomatic ABR ladder |
@@ -24,7 +24,7 @@ Relay and SFU rows run every limited scenario twice, with the sender and then th
 ## Black-Box Measurement & Anti-Tamper Guarantees
 
 - **Uniform black-box media boundary**: the harness stamps a 720p30 talking-head clip (`corpus.moq.dev`) with optical frame-ID barcodes and 48 kHz speech audio with sync markers, and grades captured output Y4M + WAV. Adapters never score themselves or inject custom rate controllers.
-- **Perceptual & raw metrics (paired with coverage)**: frame-matched VMAF + `frames_received_pct`, freeze % / max freeze, effective FPS, ViSQOL v3 full-band audio MOS + `audio_coverage_pct` + `silence_pct`, glass-to-glass audio/video latency (p50/p95), lip-sync offset (ms + ITU-R BT.1359 pass %), TTFF, and playable side-by-side MP4s.
+- **Perceptual & raw metrics (paired with coverage)**: frame-matched VMAF + `frames_received_pct`, freeze % / max freeze, effective FPS, ViSQOL v3 full-band audio MOS + `audio_coverage_pct` + `silence_pct`, glass-to-glass audio/video latency (p50/p95/p99), sustained recovery after capacity returns, lip-sync offset (ms + ITU-R BT.1359 pass %), TTFF, and playable side-by-side MP4s.
 - **Anti-tamper verification**: isolated network namespaces joined by one `tc netem`-impaired `veth`, raw kernel counters + media byte-floor anti-bypass check (`impairment.report.json`), runtime-observed `adapter.json` (actual transport/codecs/versions), Clean baseline sanity gate, 3 deterministic seeds per cell with exclusive host lock, epoch-locked profiles/formulas, and all-or-nothing publication.
 
 ## Development
@@ -32,6 +32,14 @@ Relay and SFU rows run every limited scenario twice, with the sender and then th
 [Stamp inputs and grade a capture](grader/README.md) with the shared timestamp contract and formulas.
 
 [Run the A/V matrix](runner/README.md) or check a single adapter against the epoch-1 profiles.
+
+After each suite’s first publication, these links follow its newest complete run.
+The JSON includes component versions, Clean measurements and immutable chart URLs.
+
+| Suite | Summary | Tables and recordings | Example chart |
+| --- | --- | --- | --- |
+| Video calls | [JSON](https://bench.moq.dev/latest/summary.json) | [Markdown](https://bench.moq.dev/latest/results.md) | [Cellular step timeline](https://bench.moq.dev/latest/charts/cellular-step-sender-timeline.svg) |
+| Voice AI | [JSON](https://bench.moq.dev/voice-latest/summary.json) | [Markdown](https://bench.moq.dev/voice-latest/results.md) | [Reply coverage and TTFA](https://bench.moq.dev/voice-latest/charts/tts-blackout-2000.svg) |
 
 [Publish a run](publish/README.md) to `bench.moq.dev`, or [work on the site](site/README.md) with synthetic data.
 

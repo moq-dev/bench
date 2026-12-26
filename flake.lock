@@ -197,6 +197,7 @@
     "quest_3": {
       "inputs": {
         "flake-utils": [
+          "moq",
           "flake-utils"
         ],
         "nixpkgs": "nixpkgs_3",
@@ -223,10 +224,6 @@
     },
     "root": {
       "inputs": {
-        "flake-utils": [
-          "moq",
-          "flake-utils"
-        ],
         "moq": "moq",
         "nixpkgs": [
           "quest",

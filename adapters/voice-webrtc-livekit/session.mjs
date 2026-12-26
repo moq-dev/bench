@@ -1,14 +1,13 @@
 // Run one LiveKit endpoint: the agent also owns the SFU.
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { calibrate, monotonic, open, openRoom, writeWav } from '../chromium/driver.mjs';
 import { peerHistory } from '../chromium/webrtc-stats.mjs';
@@ -30,18 +29,6 @@ function emit(event, monotonic_ms) {
 	appendFileSync(config.events_out, JSON.stringify({ event, monotonic_ms }) + '\n');
 }
 
-// Signaling stays off the impaired link: namespaces share the filesystem, so
-// a Unix socket joins the caller's loopback to the SFU's.
-async function relay(listen, connect) {
-	const server = net.createServer((near) => {
-		const far = net.connect(connect);
-		pipeline(near, far, near).catch(() => {});
-	});
-	server.listen(listen);
-	await once(server, 'listening');
-	return server;
-}
-
 function token(key, identity) {
 	const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 	const claims = { iss: 'bench', sub: identity, exp: Math.floor(Date.now() / 1000) + 300, video: { roomJoin: true, room: 'bench' } };
@@ -49,22 +36,14 @@ function token(key, identity) {
 	return body + '.' + createHmac('sha256', key).update(body).digest('base64url');
 }
 
-async function freePort(open) {
-	const socket = open();
-	await once(socket, 'listening');
-	const { port } = socket.address();
-	socket.close();
-	await once(socket, 'close');
-	return port;
-}
-
 async function startServer() {
 	const key = randomBytes(32).toString('hex');
-	const udp = await freePort(() => createSocket('udp4').bind(0, config.bind_ip));
-	const port = await freePort(() => net.createServer().listen(0, HOST));
+	// Each run owns the agent netns. Let LiveKit bind the same ports as the A/V SFU.
+	const port = 7880;
+	const udp = 7882;
 	const settings = {
 		port,
-		bind_addresses: [HOST],
+		bind_addresses: [HOST, config.bind_ip],
 		keys: { bench: key },
 		logging: { json: true, level: 'debug' },
 		rtc: { udp_port: udp, tcp_port: 0, use_external_ip: false, ips: { includes: [config.bind_ip + '/32'] } },
@@ -80,19 +59,20 @@ async function startServer() {
 		if (entry.msg === 'starting LiveKit server') started.resolve(entry.version);
 	});
 	server.on('exit', (code) => started.reject(Error('livekit-server exited: ' + code)));
-	return { key, port, udp, logs, version: await started.promise, kill: () => server.kill('SIGKILL') };
+	return { key, port, udp, logs, pid: server.pid, version: await started.promise, kill: () => server.kill('SIGKILL') };
 }
 
 async function openPage(speech, capture, room) {
 	const session = await open({
 		role: config.role,
 		page: HERE + '/page.mjs',
-		sdk: HERE + '/node_modules/livekit-client/dist/livekit-client.umd.js',
+		sdk: join(process.env.BENCH_LIVEKIT_CLIENT, 'dist/livekit-client.umd.js'),
 		files: { speech },
 		uploads: { capture: async (request) => writeWav(capture, Buffer.concat(await request.toArray())) },
 		room,
 	});
 	opened.resolve(session);
+	await session.call('prepare');
 	return { ...session, ...(await calibrate(session.page)) };
 }
 
@@ -107,6 +87,7 @@ async function report(page, name, clock, extra) {
 			mode,
 			topology: 'sfu',
 			encoder_backend: backend,
+			opus_mode: null,
 			decoder_backend: backend,
 			media_interface: interfaceOf(seen.hop.local.split(':')[0]),
 			clock_error_ms: page.rtt / 2,
@@ -121,7 +102,6 @@ async function report(page, name, clock, extra) {
 
 async function agent() {
 	const server = await startServer();
-	const signal = await relay('signal.sock', { host: HOST, port: server.port });
 	const page = await openPage(config.downlink, config.output_dir + '/audio.wav');
 	const url = `ws://${HOST}:${server.port}`;
 	const joined = page.call('join', { url, token: token(server.key, 'agent') });
@@ -135,7 +115,7 @@ async function agent() {
 	})();
 	const finished = Promise.withResolvers();
 	const routes = {
-		'/token': () => token(server.key, 'caller'),
+		'/token': () => ({ port: server.port, token: token(server.key, 'caller') }),
 		'/heard': () => page.call('heard'),
 		'/route': () => peerHistory(server.logs).at(-1).split(':')[0],
 		'/reply': () => listening.resolve(),
@@ -151,6 +131,7 @@ async function agent() {
 			config.metadata.burst_origin_ms = handoffs[0];
 			await report(page, 'timestamps', { origin_ms: origin, audio }, {
 				local: `${config.bind_ip}:${server.udp}`,
+				server_pid: server.pid,
 				peer_history: peerHistory(server.logs),
 				tts_handoff_ms: handoffs,
 				versions: { livekit: server.version, chromium: page.version },
@@ -173,7 +154,6 @@ async function agent() {
 	await Promise.race([finished.promise, Promise.all([joined, replied]).then(() => finished.promise)]);
 	await page.close();
 	control.close();
-	signal.close();
 	server.kill();
 }
 
@@ -187,16 +167,21 @@ async function post(path, value = null) {
 }
 
 async function caller() {
-	const signal = await relay({ host: HOST, port: 0 }, { path: 'signal.sock' });
 	// The AEC scenario replaces the synthetic track with a real audio device.
 	const room = config.impulse && (await openRoom(process.argv[2]));
 	const page = await openPage(config.uplink, config.output_dir + '/downlink.wav', room);
-	const url = `ws://${HOST}:${signal.address().port}`;
-	const options = { url, token: await post('/token'), device: Boolean(room), speaker: !room };
+	const { port, token } = await post('/token');
+	const host = config.impairment_endpoint.split(':')[0];
+	const options = { url: 'ws://' + host + ':' + port, token, device: Boolean(room), speaker: !room };
+	// Count only signaling connections that received a frame, omitting the URL's access token.
+	const signaling = [];
+	page.page.on('websocket', (socket) => {
+		socket.once('framereceived', () => signaling.push({ local: null, remote: new URL(socket.url()).host, monotonic_ms: monotonic() }));
+	});
 	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
 	let connect_ms;
-	if (config.scenario_kind === 'cold-connect') {
+	if (config.call_mode === 'cold-connect') {
 		// The caller is already talking when it dials.
 		[origin, connect_ms] = await Promise.all([speak(), page.call('join', options)]);
 	} else {
@@ -232,14 +217,13 @@ async function caller() {
 	}
 	// The agent takes the SFU down once it finishes, so observe the session first.
 	await report(page, 'downlink_timestamps', { origin_ms: began, audio }, {
-		connect_ms,
+		connect_ms, signaling,
 		// The room's tap hears its own device, so nothing was added.
 		...(room && { presentation: { device: 'room' } }),
 		versions: { chromium: page.version },
 	});
 	await post('/finish', origin);
 	await page.close();
-	signal.close();
 }
 
 const done = (config.role === 'agent' ? agent : caller)();

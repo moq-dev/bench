@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -122,6 +123,75 @@ def dialing(ip, port, bind):
             "--connect-tls-insecure", "--connect-websocket-enabled=false")
 
 
+def demand(stack, port, *, stdout=subprocess.DEVNULL):
+    """Keep the lower rungs wanted on the uplink without decoding or forwarding them over the veth."""
+    connection = dialing("127.0.0.1", port, "127.0.0.1")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("MOQ_")}
+    exporters = {}
+    # Both @moq/publish and moq import --rendition publish under video/.
+    for rung in ("video/low", "video/mid"):
+        command = [TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST,
+                   "export", "--video-name", rung, "--audio", "off", "h264"]
+        child = stack.enter_context(subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=stdout))
+        stack.callback(stop_export, child)
+        exporters[rung] = child
+    return exporters
+
+
+def verify_demand(exporters):
+    """Check before releasing the publisher. A closed broadcast can itself fail an export."""
+    for rung, child in exporters.items():
+        if (status := child.poll()) is not None:
+            raise RuntimeError(f"{rung} exporter exited before clip end (status {status})")
+
+
+def watch_demand(exporters, timing, control):
+    """Start native reporting on first output and watch both exporters through the last picture."""
+    with ExitStack() as stack:
+        def alarm(at_ms):
+            fd = os.timerfd_create(time.CLOCK_MONOTONIC)
+            stack.callback(os.close, fd)
+            os.timerfd_settime(fd, flags=os.TFD_TIMER_ABSTIME, initial=at_ms / 1000)
+            return fd
+
+        # The CLI ticks every second from process start, independently of frame 0.
+        # A bandwidth-limited mid rung may never emit. In that case open the
+        # reader at the first media-second boundary so it still sees the rest.
+        first = alarm(timing["origin_ms"] + 1000)
+        end = alarm(timing["last_frame_ms"])
+        exits = set()
+        for child in exporters.values():
+            fd = os.pidfd_open(child.pid)
+            stack.callback(os.close, fd)
+            exits.add(fd)
+        events = exits | {first, end}
+        pipes = {child.stdout.fileno() for child in exporters.values()}
+        pending = pipes.copy()
+        sink = stack.enter_context(open(os.devnull, "wb"))
+        while True:
+            ready = set(select.select(events | pipes, [], [])[0])
+            if ready & exits:
+                verify_demand(exporters)
+            for fd in ready & pipes:
+                # moq export h264 flushes each access unit. Discard its bytes
+                # in the kernel without parsing or decoding the video.
+                if os.splice(fd, sink.fileno(), sys.maxsize):
+                    pending.discard(fd)
+                else:
+                    pipes.remove(fd)
+            if first in events and (not pending or first in ready or end in ready):
+                publish(control / "report-ready", {})
+                events.remove(first)
+            if end in ready:
+                return
+
+
+def stop_export(child):
+    if child.poll() is None:
+        child.terminate()
+    child.wait()
+
+
 def session(process):
     """Read what a dialing process negotiated, and with what."""
     address = process.find(r"failover: connected addr=(\S+)")[1].replace("[::ffff:", "").replace("]", "")
@@ -132,12 +202,14 @@ def session(process):
 def hop(args, process):
     """Pair the dialed address with the socket the kernel and the listener both saw."""
     remote = session(process)["address"]
-    # This namespace holds one endpoint. The kernel hides its owner, since moq is not dumpable.
-    table = subprocess.check_output(["ss", "-Huan", "src", args.local_ip], text=True).splitlines()
-    local, = [line.split()[3] for line in table]
     seen = await_file(args.control_dir / "accepted.json")
-    if seen != dict(remote=local, local=remote):
-        raise ValueError(f"dialed {remote} from {local}, but the listener saw {seen}")
+    # QUIC binds unconnected UDP sockets. A second dial can still be open,
+    # so require the exact source port the listener accepted.
+    table = subprocess.check_output(["ss", "-Huan", "src", args.local_ip], text=True).splitlines()
+    locals_ = [line.split()[3] for line in table]
+    local = seen["remote"]
+    if seen["local"] != remote or locals_.count(local) != 1:
+        raise ValueError(f"dialed {remote} from sockets {locals_}, but the listener saw {seen}")
     return dict(local=local, remote=remote)
 
 
@@ -188,7 +260,14 @@ def start(args, publisher):
     # Both tracks start the instant either is subscribed. The catalog and report end in `.json`.
     stamp = publisher.find(r"^(\S+Z) .*publisher: subscribed started .* track=(?!\S+\.json )")[1]
     origin = monotonic(datetime.fromisoformat(stamp).timestamp() * 1000, [now()])
-    publish(args.control_dir / "origin.json", dict(origin_ms=float(origin)))
+    timing = dict(origin_ms=float(origin))
+    if args.relay and args.mode == "sender":
+        # The stamped tracks have the same duration. Read just the WAV header
+        # so indexing the Y4M cannot delay the lower-rung subscriptions.
+        with wave.open(str(args.input_audio), "rb") as audio:
+            duration = audio.getnframes() / audio.getframerate()
+        timing["last_frame_ms"] = float(origin) + (duration - 1 / FPS) * 1000
+    publish(args.control_dir / "origin.json", timing)
 
 
 def report(stack, work, publisher):
@@ -210,7 +289,10 @@ def sent(args, publisher, reader):
     encoders = set(re.findall(r'encoding the video file encoder="([^"]+)"', publisher.path.read_text()))
     encoder, = encoders
     timeline = reports(reader)
-    return dict(encoder=encoder, publisher_reports=timeline), timeline[-1]
+    final = timeline[-1]
+    audio, = [entry for name, entry in final["renditions"].items() if name.endswith(".opus")]
+    return dict(encoder=encoder, publisher_reports=timeline, audio_bitrate_bps=audio["bitrate"],
+                opus_mode=None), final
 
 
 def decoded(shown, video, relay):
@@ -275,6 +357,7 @@ def received(args, player, work, clocks, restamped=False):
     codec = played["video"]["codec"]
     result = dict(
         video_codec="h264" if codec.startswith(("avc1.", "avc3.")) else codec,
+        h264_profile=codec.partition(".")[2].lower(),
         audio_codec=played["audio"]["codec"],
         decoder=played["video"]["decoder"], audio_decoder=played["audio"]["decoder"],
         decoded_sizes=dict(Counter(f"{width}x{height}" for width, height in sizes)),
@@ -315,12 +398,11 @@ def run(args, stack, work):
     if args.role == "impaired":
         connection = dialing(args.peer_ip, await_file(control / "ready.json")["port"], args.local_ip)
     elif args.relay:
-        relay = Process(stack, "relay", work, TOOLS / "bin/moq-relay", *listening(args.local_ip),
+        relay = Process(stack, "relay", work, TOOLS / "bin/moq-relay", *listening("0.0.0.0"),
                         "--internal-listen", "127.0.0.1:0")
         metrics = relay.find(r'listening addr=(\S+) kind="internal"')[1]
         port = int(relay.find(r'listening addr=\S+:(\d+) kind="quic"')[1])
-        # The kernel keeps the unimpaired endpoint's packets to this local address on loopback.
-        connection = dialing(args.local_ip, port, args.local_ip)
+        connection = dialing("127.0.0.1", port, "127.0.0.1")
         publish(control / "ready.json", dict(port=port))
     else:
         connection = listening(args.local_ip)
@@ -347,11 +429,19 @@ def run(args, stack, work):
 
     if args.sending:
         start(args, endpoint)
+        if args.relay and direction == "up":
+            await_file(control / "report-ready")
         reader = report(stack, work, endpoint)
     if relay:
-        await_file(control / "origin.json")
+        manifest["server_pid"] = relay.child.pid
+        timing = await_file(control / "origin.json")
+        # Let the real player release frame 0 before adding demand.
+        if direction == "up":
+            exporters = demand(stack, port, stdout=subprocess.PIPE)
         catalog = fetch_catalog(stack, work, connection)
         publish(control / "catalog.json", catalog)
+        if direction == "up":
+            watch_demand(exporters, timing, control)
 
     if args.sending:
         observed, final = sent(args, endpoint, reader)

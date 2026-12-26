@@ -53,6 +53,7 @@ const config = {
 	</form>
 	<p class="note" aria-live="polite"></p>
 	<noscript><p>The charts need JavaScript. Every run below links to its JSON.</p></noscript>
+	<p class="pins" hidden>Ticks mark changes in observed component versions. Hover over a run or open the table for exact versions.</p>
 	<div class="panels"></div>
 	<details>
 		<summary>As a table</summary>
@@ -134,6 +135,17 @@ const config = {
 	.trends text.now {
 		fill: var(--ink);
 		font-weight: 600;
+	}
+
+	.trends .version {
+		stroke: var(--soft);
+		stroke-width: 1.5;
+	}
+
+	.tip span,
+	.trends .twin td small {
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 
 	.trends .edge {

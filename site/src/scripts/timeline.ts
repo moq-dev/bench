@@ -1,10 +1,12 @@
 // Draws a seed's timeline: what the link could carry, and what reached the viewer.
 
-import { finish, holds, parse, type Row, type Span, seconds, sizes } from "@/lib/timeline";
+import { finish, holds, type Interval, parse, type Row, type Span, seconds, sizes, wire } from "@/lib/timeline";
+import { get } from "./load";
 import { type Drawing, scrubber, type Timeline } from "./scrubber";
 import { drawing, ms, nice, node, size } from "./svg";
 
 interface Config {
+	direction: "up" | "down";
 	warmup: number;
 	duration: number;
 	/** Capacity from each moment, empty when the link has no limit. */
@@ -18,7 +20,15 @@ const signed = (value: number | null) =>
 	value === null ? "none" : `${Math.round(value) > 0 ? "+" : ""}${ms(value)}`.replace("-", "\u2212");
 const clock = (at: number) => `${at < 0 ? "\u2212" : ""}${Math.abs(at).toFixed(2)} s`;
 
-function draw(width: number, rows: Row[], still: Span[], start: number, end: number, steps: Config["steps"]): Drawing {
+function draw(
+	width: number,
+	rows: Row[],
+	still: Span[],
+	start: number,
+	end: number,
+	steps: Config["steps"],
+	samples: Interval[],
+): Drawing {
 	const x = (at: number) => LEFT + ((at - start) / (end - start)) * (width - LEFT - RIGHT);
 	const fresh = rows.filter((row) => row.fresh);
 
@@ -33,20 +43,27 @@ function draw(width: number, rows: Row[], still: Span[], start: number, end: num
 	};
 	const label = (text: string, at: number) => node(svg, "text", { x: LEFT - 8, y: at + 4, "text-anchor": "end" }, text);
 
-	if (steps.length) {
-		title("Link capacity");
-		const height = 46;
-		const top = Math.max(...steps.map((step) => step.bits));
-		const level = (bits: number) => y + height - (bits / top) * (height - 14);
-		const line = steps.map((step, i) => `${i ? `H${x(step.at)}V` : `M${x(start)} `}${level(step.bits)}`).join("");
-		node(svg, "path", { class: "capacity-fill", d: `${line}H${x(end)}V${y + height}H${x(start)}Z` });
-		node(svg, "path", { class: "capacity-line", d: `${line}H${x(end)}` });
-		steps.forEach((step, i) => {
-			const from = x(step.at);
-			const room = (steps[i + 1] ? x(steps[i + 1].at) : x(end)) - from;
-			if (room > 7 * step.label.length + 8) node(svg, "text", { x: from + 5, y: level(step.bits) - 4 }, step.label);
-		});
-		y += height + 16;
+	title(steps.length ? "Throughput and capacity" : "Throughput");
+	{
+		const height = 88;
+		const top = Math.max(1, ...steps.map((step) => step.bits), ...samples.map((sample) => sample.bps));
+		const level = (bits: number) => y + height - (bits / top) * (height - 8);
+		label((top / 1e6).toFixed(2), level(top));
+		label("Mbps", level(top / 2));
+		label("0", level(0));
+		if (steps.length) {
+			const line = steps.map((step, i) => `${i ? `H${x(step.at)}V` : `M${x(start)} `}${level(step.bits)}`).join("");
+			node(svg, "path", { class: "capacity-fill", d: `${line}H${x(end)}V${y + height}H${x(start)}Z` });
+			node(svg, "path", { class: "capacity-line", d: `${line}H${x(end)}` });
+		}
+		const line = samples.map(({ from, to, bps }) => `M${x(from)} ${level(bps)}H${x(to)}`).join("");
+		node(svg, "path", { class: "series throughput", d: line });
+		y += height + 5;
+		label("Drops", y + 5);
+		for (const { from, to, drops } of samples) {
+			if (drops) node(svg, "path", { class: "drop-tick", d: `M${x((from + to) / 2)} ${y}v10` });
+		}
+		y += 22;
 	}
 
 	/** Draw lines that break wherever the picture stood still for long or nothing matched. */
@@ -145,17 +162,26 @@ function draw(width: number, rows: Row[], still: Span[], start: number, end: num
 }
 
 async function read(file: Response, config: Config): Promise<Timeline> {
-	const all = parse(await file.text(), config.warmup);
+	const [frames, counters] = await Promise.all([
+		file.text(),
+		get(new URL("wire_series.jsonl", file.url)).then((response) => response.text()),
+	]);
+	const all = parse(frames, config.warmup);
+	const samples = wire(counters, config.warmup, config.direction);
+	const mbps = (bits: number) => `${(bits / 1e6).toFixed(2)} Mbps`;
 	// The player keeps repeating the last picture after scoring ends.
 	const last = finish(all, config.duration);
 	const rows = all.filter((row) => row.at <= last);
-	const [start, end] = [-config.warmup, finish(rows, config.duration)];
+	const [start, end] = [-config.warmup, Math.max(finish(rows, config.duration), samples[samples.length - 1].to)];
 	const still = holds(rows, start, end);
 	return {
-		at: rows.map((row) => row.at),
-		draw: (width) => draw(width, rows, still, start, end, config.steps),
+		at: rows.length ? rows.map((row) => row.at) : samples.map((sample) => sample.from),
+		draw: (width) => draw(width, rows, still, start, end, config.steps, samples),
 		describe: (index) => {
 			const row = rows[index];
+			const sample = row ? samples.find(({ from, to }) => from <= row.at && row.at < to) : samples[index];
+			const measured = sample ? [`Sent ${mbps(sample.bps)}`, `Drops ${sample.drops}`] : [];
+			if (!row) return [clock(samples[index].from), "No picture", ...measured];
 			const rate = config.steps.findLast((step) => step.at <= Math.max(0, row.at))?.label;
 			const hold = still.find(({ from, to }) => row.at > from && row.at < to);
 			return [
@@ -164,20 +190,28 @@ async function read(file: Response, config: Config): Promise<Timeline> {
 				`Audio ${ms(row.audio)}`,
 				`Lip sync ${signed(row.sync)}`,
 				hold ? `Frozen for ${ms(1000 * (row.at - hold.from))}` : `Picture ${row.size}`,
-				...(rate ? [`Link ${rate}`] : []),
+				...(rate ? [`Capacity ${rate}`] : []),
+				...measured,
 			];
 		},
 		table: {
-			head: ["Second", "New frames", "Video delay", "Audio delay", "Lip sync", "Frozen", "Size"],
-			rows: seconds(rows, start, end).map((found) => [
-				`${`${found.at}`.replace("-", "\u2212")}${found.at < 0 ? " (warmup)" : ""}`,
-				`${found.frames}`,
-				ms(found.video),
-				ms(found.audio),
-				signed(found.sync),
-				`${Math.round(1000 * found.frozen)} ms`,
-				found.size || "none",
-			]),
+			head: ["Second", "New frames", "Video delay", "Audio delay", "Lip sync", "Frozen", "Size", "Throughput", "Drops"],
+			rows: seconds(rows, start, end).map((found) => {
+				const intervals = samples.filter(({ from }) => found.at <= from && from < found.at + 1);
+				const elapsed = intervals.reduce((sum, part) => sum + part.to - part.from, 0);
+				const bits = intervals.reduce((sum, part) => sum + part.bps * (part.to - part.from), 0);
+				return [
+					`${`${found.at}`.replace("-", "\u2212")}${found.at < 0 ? " (warmup)" : ""}`,
+					`${found.frames}`,
+					ms(found.video),
+					ms(found.audio),
+					signed(found.sync),
+					`${Math.round(1000 * found.frozen)} ms`,
+					found.size || "none",
+					elapsed ? mbps(bits / elapsed) : "—",
+					elapsed ? String(intervals.reduce((sum, part) => sum + part.drops, 0)) : "—",
+				];
+			}),
 		},
 	};
 }

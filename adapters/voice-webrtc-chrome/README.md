@@ -13,14 +13,14 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
 | | `webrtc-chrome-default` | `webrtc-chrome-tuned` |
 | --- | --- | --- |
 | SDP | Untouched | `audio/red` first, `useinbandfec=1`, audio NACK added |
-| Jitter buffer | Chromium's own target | `jitterBufferTarget` at the scenario's `max_latency` |
+| Jitter buffer | Chromium's own target | `jitterBufferTarget` at a requested positive `min_latency_ms` |
 | Playout start | Immediate | After buffering that budget once |
 | AEC microphone | `audio: true` (AEC3, noise suppression, gain control) | AEC3 only |
 
 ## Call
 
-1. The agent offers, announces its ICE socket and waits. Descriptions travel
-   through `--control-dir`, so signaling adds no round trips.
+1. The agent gathers its host candidates and builds the offer before the caller dials, then announces its ICE socket and waits. The caller fetches the offer
+   and posts the answer over HTTP on the same veth address and port as UDP.
 2. The caller points the agent's host candidate at `--impairment-endpoint`.
    Any candidate outside the veth, or a second UDP one, voids the run.
 3. Both sides wait up to 8 s for a full second of playout at the jitter
@@ -31,8 +31,12 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
    and the caller interrupts the policy's `far_lead_ms` after the reply is first
    heard.
 
-On `nat-rebind` the caller restarts ICE as soon as Chromium reports the path
-gone. A restart binds a new agent port, so `local` and `hop` describe the first
+When the address changes and Chromium disconnects, the caller restarts ICE in the background on its first `disconnected`
+or `failed` event in any call. The agent listens for a restart offer until
+hangup. Neither side knows when the link changes. The caller checks for
+incoming RTP from the agent's continuously live microphone during the usual
+end-of-turn tail. If the path has gone away before Chromium detects the loss,
+the caller waits for traffic to resume before requesting the reply. A restart binds a new agent port, so `local` and `hop` describe the first
 path and `hop_history` lists each one. `renegotiated` stays false only while
 the media features are unchanged.
 
@@ -62,10 +66,10 @@ decoded track.
 - **`buffer_wait_ms`**: the mean jitter buffer wait over every 100 ms. Tuned can
   exceed its target here: after a long blackout, retransmitted speech queues
   behind it and drains at about 40 ms/s.
-- **`tts_handoff_ms`**: when each 20 ms chunk of the reply entered the agent's
+- **`tts_handoff_ms`**: when the second half of each 20 ms reply chunk entered the agent's
   track, in real time. The first one is `first_audio`.
 - **`connect_ms`**: ICE, DTLS and first playout, counted from when the caller
-  reads the offer.
+  requests the offer.
 - **`trace`**: both directions' RTP, loss, NACK, FEC and jitter buffer counters
   every 100 ms.
 - **`presentation`**: `audio_output_ms` is `AudioContext.outputLatency`, added to

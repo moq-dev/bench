@@ -264,6 +264,16 @@ class Waits:
         return worst
 
 
+def capture_pid(pid):
+    """The first namespace inside the host's, even for a browser that nested another."""
+    with open(f"/proc/{pid}/status", "rb") as status:
+        for line in status:
+            if line.startswith(b"NSpid:"):
+                _, host, *inner = line.split()
+                return int(inner[0]) if inner else None
+    raise ValueError(f"missing NSpid for process {pid}")
+
+
 def sample(waits: Waits):
     """Use cumulative CPU seconds so the last short interval is measurable."""
     times = psutil.cpu_times()
@@ -273,9 +283,10 @@ def sample(waits: Waits):
             proc = psutil.Process(pid)
             with proc.oneshot():
                 cpu = proc.cpu_times()
-                processes.append(dict(pid=pid, name=proc.name(), cpu_s=cpu.user + cpu.system,
+                processes.append(dict(pid=pid, ppid=proc.ppid(), ns_pid=capture_pid(pid),
+                                      name=proc.name(), cpu_s=cpu.user + cpu.system,
                                       wait_s=waits.wait_ns.get(pid, 0) / 1e9, rss_bytes=proc.memory_info().rss))
-        except psutil.NoSuchProcess:
+        except (psutil.NoSuchProcess, FileNotFoundError, ProcessLookupError):
             continue
     # Guest time is already included in Linux user/nice time.
     total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)

@@ -7,11 +7,246 @@ import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
-export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [11] }, voice: { 1: [16] } };
+export const KNOWN: Record<Suite, Record<number, readonly number[]>> = {
+	av: { 1: [10, 11, 12] },
+	voice: { 1: [15, 16, 17] },
+};
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 
+const V15_TRAILING: Metric = {
+	label: "Speech lost at the end",
+	unit: "ms",
+	better: "lower",
+	about: "Unavailable in Voice schema 15",
+	short: "lost at end",
+	unavailable: true,
+	with: ["uplink.end_of_turn_ms"],
+};
+
+/** Metrics introduced by schemas 11 and 12, shown as unavailable for retained runs. */
+const V12_AV_UNAVAILABLE: Record<string, Metric> = {
+	"video.latency_ms.p99": {
+		label: "Video delay, 99th percentile",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in the retained A/V schema",
+		short: "p99",
+		unavailable: true,
+		with: ["video.frames_received_pct", "video.freeze_pct"],
+	},
+	"audio.latency_ms.p99": {
+		label: "Audio delay, 99th percentile",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in the retained A/V schema",
+		short: "p99",
+		unavailable: true,
+		with: ["audio.audio_coverage_pct", "audio.silence_pct"],
+	},
+	"av_sync.lip_sync_ms.p99": {
+		label: "Lip sync offset, 99th percentile",
+		unit: "ms",
+		better: "zero",
+		about: "Unavailable in the retained A/V schema",
+		short: "p99",
+		unavailable: true,
+		with: ["video.frames_received_pct", "video.freeze_pct", "audio.audio_coverage_pct", "audio.silence_pct"],
+	},
+	"video.recovery.time_to_720p_ms": {
+		label: "Time back to 720p",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in the retained A/V schema",
+		unavailable: true,
+		with: ["video.frames_received_pct", "video.freeze_pct"],
+	},
+	"video.recovery.time_to_latency_ms": {
+		label: "Time back to baseline delay",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in the retained A/V schema",
+		unavailable: true,
+		with: ["video.frames_received_pct", "video.freeze_pct", "video.latency_ms.p95"],
+	},
+};
+const V10_AV_UNAVAILABLE: Record<string, Metric> = {
+	"video.cadence_jitter_ms": {
+		label: "Cadence jitter, 95th percentile",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in A/V schema 10",
+		short: "jitter",
+		unavailable: true,
+	},
+	"video.unreadable_frames": {
+		label: "Unreadable frame IDs",
+		unit: "",
+		better: "lower",
+		about: "Unavailable in A/V schema 10",
+		short: "unreadable",
+		unavailable: true,
+	},
+	"av_sync.lip_sync_ms.p05": {
+		label: "Lip sync offset, 5th percentile",
+		unit: "ms",
+		better: "zero",
+		about: "Unavailable in A/V schema 10",
+		short: "p05",
+		unavailable: true,
+	},
+	"av_sync.lip_sync_ms.abs_p95": {
+		label: "Absolute lip sync offset, 95th percentile",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in A/V schema 10",
+		short: "absolute p95",
+		unavailable: true,
+	},
+	...V12_AV_UNAVAILABLE,
+};
+
+/** Add the schema-16 ending metric as an explicit unavailable value to retained schema-15 runs. */
+function voiceSchema15(value: any): any {
+	if (value?.suite !== "voice" || value.epoch !== 1 || value.schema_version !== 15) return value;
+	const trailing = "uplink.trailing_lost_ms";
+	const metrics = { ...value.metrics, [trailing]: V15_TRAILING };
+	const scenarios = Object.fromEntries(
+		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
+			name,
+			{
+				...scenario,
+				metrics:
+					scenario.metrics.includes("uplink.end_of_turn_ms") && !scenario.metrics.includes(trailing)
+						? [...scenario.metrics, trailing]
+						: scenario.metrics,
+			},
+		]),
+	);
+	const cells = Object.fromEntries(
+		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
+			if (cell.status !== "ok") return [name, cell];
+			return [
+				name,
+				{
+					...cell,
+					summary: { ...cell.summary, [trailing]: null },
+					seeds: Object.fromEntries(
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{
+								...found,
+								metrics: {
+									...found.metrics,
+									[trailing]: null,
+								},
+							},
+						]),
+					),
+				},
+			];
+		}),
+	);
+	return { ...value, metrics, scenarios, cells };
+}
+
+/** Add the schema-17 p99 metric to retained Voice schemas. */
+function voiceLegacy(value: any): any {
+	if (value?.suite !== "voice" || value.epoch !== 1 || ![15, 16].includes(value.schema_version)) return value;
+	const key = "downlink.latency_ms.p99";
+	const metric: Metric = {
+		label: "Reply behind, 99th percentile",
+		unit: "ms",
+		better: "lower",
+		about: `Unavailable in Voice schema ${value.schema_version}`,
+		short: "p99",
+		unavailable: true,
+		with: ["downlink.audio_coverage_pct"],
+	};
+	const metrics = { ...value.metrics, [key]: metric };
+	const scenarios = Object.fromEntries(
+		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
+			name,
+			{
+				...scenario,
+				metrics:
+					scenario.metrics.includes("downlink.latency_ms.p95") && !scenario.metrics.includes(key)
+						? [...scenario.metrics, key]
+						: scenario.metrics,
+			},
+		]),
+	);
+	const cells = Object.fromEntries(
+		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
+			if (cell.status !== "ok") return [name, cell];
+			return [
+				name,
+				{
+					...cell,
+					summary: { ...cell.summary, [key]: null },
+					seeds: Object.fromEntries(
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{
+								...found,
+								metrics: { ...found.metrics, [key]: null },
+							},
+						]),
+					),
+				},
+			];
+		}),
+	);
+	return { ...value, metrics, scenarios, cells };
+}
+
+/** Add schema-11 metrics as explicit unavailable values to retained schema-10 A/V runs. */
+function avSchema10(value: any): any {
+	if (value?.suite !== "av" || value.epoch !== 1 || ![10, 11].includes(value.schema_version)) return value;
+	const unavailable = value.schema_version === 10 ? { ...V10_AV_UNAVAILABLE } : { ...V12_AV_UNAVAILABLE };
+	const metrics = { ...value.metrics, ...unavailable };
+	const scenarios = Object.fromEntries(
+		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => {
+			if (Array.isArray(scenario.metrics)) return [name, scenario];
+			const dynamic = Object.values(scenario.links ?? {}).some((mode: any) =>
+				Object.values(mode ?? {}).some((link: any) => (link?.steps?.length ?? 0) > 0),
+			);
+			const scored = Object.keys(metrics).filter((key) => dynamic || !key.startsWith("video.recovery."));
+			return [name, { ...scenario, metrics: scored }];
+		}),
+	);
+	const cells = Object.fromEntries(
+		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
+			if (cell.status !== "ok") return [name, cell];
+			return [
+				name,
+				{
+					...cell,
+					summary: {
+						...cell.summary,
+						...Object.fromEntries(Object.keys(unavailable).map((key) => [key, null])),
+					},
+					seeds: Object.fromEntries(
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{
+								...found,
+								metrics: {
+									...found.metrics,
+									...Object.fromEntries(Object.keys(unavailable).map((key) => [key, null])),
+								},
+							},
+						]),
+					),
+				},
+			];
+		}),
+	);
+	return { ...value, metrics, scenarios, cells };
+}
+
 export type Mode = "sender" | "receiver";
+export type ResourceRole = Mode | "caller" | "agent" | "server";
 /** `published` passed every check. `preview` is a partial local run. `synthetic` is made up. */
 export type Kind = "published" | "preview" | "synthetic";
 /** Three seeds in one row, or null when any seed could not be measured. */
@@ -29,6 +264,8 @@ export interface Metric {
 	scale?: [number, number];
 	/** What to call it in a few letters beside another metric. */
 	short?: string;
+	/** The metric was not recorded by a retained legacy schema. */
+	unavailable?: boolean;
 	/** Metrics that must be shown wherever this one is. */
 	with?: string[];
 }
@@ -44,6 +281,7 @@ export interface Link {
 }
 
 export interface Scenario {
+	metrics: string[];
 	label: string;
 	about: string;
 	duration_s: number;
@@ -58,7 +296,11 @@ export interface Adapter {
 	stack: string;
 	transport: string;
 	topology: string;
-	capabilities?: { min_latency: boolean; max_latency: boolean; decoupled_latency?: boolean };
+	capabilities?: {
+		min_latency: boolean;
+		max_latency: boolean;
+		decoupled_latency?: boolean;
+	};
 	versions: Record<string, string> | null;
 }
 
@@ -83,17 +325,31 @@ export interface Seed {
 	resolutions: Record<string, number>;
 	encoder: string;
 	decoder: string;
+	h264_profile: string;
+	audio_bitrate_bps: number;
+	opus_mode: "voip" | "audio" | null;
 	hop: { local?: string; remote: string };
 	presentation: "runner" | "browser";
 	encoded_bytes: number;
 	impaired_bytes: number;
 	layers:
-		| { name: string; width: number | null; height: number | null; frames_sent: number; bytes_sent: number }[]
+		| {
+				name: string;
+				width: number | null;
+				height: number | null;
+				frames_sent: number;
+				bytes_sent: number;
+		  }[]
 		| null;
 	latency_budget?: LatencyBudget | null;
+	cpu_limited_pct?: number | null;
 }
 
-export type Measured<S> = { status: "ok"; seeds: Record<string, S>; summary: Record<string, Spread | null> };
+export type Measured<S> = {
+	status: "ok";
+	seeds: Record<string, S>;
+	summary: Record<string, Spread | null>;
+};
 export type Cell<S = Seed> = Measured<S> | { status: "missing" | "void" | "failed"; reason: string };
 
 /** What every run has, whatever it measured. */
@@ -129,7 +385,9 @@ interface Runs {
 
 /** Accept a run only if this site knows how to read every field of its schema. */
 export function parse<S extends Suite>(value: unknown, path: string, suite: S): Runs[S] {
-	const run = value as Runs[Suite] & { format: number };
+	const run = avSchema10(voiceLegacy(voiceSchema15(value))) as Runs[Suite] & {
+		format: number;
+	};
 	if (run.format !== FORMAT || run.suite !== suite)
 		throw new Error(`${path}: unknown format ${run.format} for ${run.suite}`);
 	if (!KNOWN[suite][run.epoch]?.includes(run.schema_version)) {
@@ -141,13 +399,23 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 			if (!run.metrics[other]) throw new Error(`${path}: ${key} needs the missing metric ${other}`);
 		}
 	}
-	// A Voice scenario is scored only on what it tests, and a video call on everything.
-	const scored = (name: string) =>
-		"groups" in run ? run.scenarios[name.split("/")[1]].metrics : Object.keys(run.metrics);
+	// Each scenario names the metrics it actually scores. Retained bundles predate that list.
+	const scored = (name: string) => {
+		if ("groups" in run) return run.scenarios[name.split("/")[1]].metrics;
+		const scenario = run.scenarios[name.split("/").slice(1, -1).join("/")];
+		return scenario?.metrics.filter((key) => run.metrics[key]) ?? Object.keys(run.metrics);
+	};
 	for (const [name, cell] of Object.entries(run.cells)) {
 		if (cell.status === "ok") {
-			for (const key of scored(name).flatMap((key) => [key, ...(run.metrics[key].with ?? [])])) {
-				if (cell.summary[key] === undefined) throw new Error(`${path}: ${name} has no ${key}`);
+			const keys = scored(name);
+			for (const key of keys.flatMap((key) => [key, ...(run.metrics[key]?.with ?? [])])) {
+				if (
+					cell.summary[key] === undefined ||
+					Object.values(cell.seeds as Record<string, { metrics: Seed["metrics"] }>).some(
+						(seed) => seed.metrics[key] === undefined,
+					)
+				)
+					throw new Error(`${path}: ${name} has no ${key}`);
 			}
 		} else if (!["missing", "void", "failed"].includes(cell.status) || !cell.reason) {
 			throw new Error(`${path}: ${name} has the unknown state ${cell.status}`);
@@ -186,9 +454,15 @@ export function runs<S extends Suite = "av">(suite = "av" as S): Runs[S][] {
 }
 
 /** Where each suite with a run has its own copy of a page: videos at the root, and Voice under /voice/. */
-export function roots(): { params: { root?: string }; props: { suite: Suite } }[] {
+export function roots(): {
+	params: { root?: string };
+	props: { suite: Suite };
+}[] {
 	const found = (["av", "voice"] as const).filter((suite) => runs(suite).length);
-	return found.map((suite) => ({ params: { root: suite === "av" ? undefined : suite }, props: { suite } }));
+	return found.map((suite) => ({
+		params: { root: suite === "av" ? undefined : suite },
+		props: { suite },
+	}));
 }
 
 /** The newest run of a suite. Only a page's `getStaticPaths` can come before the first, and gets nothing. */
@@ -210,5 +484,12 @@ export interface CellRef {
 /** Split a cell's key into its parts. */
 export function ref(path: string): CellRef {
 	const [adapter, suite, scenario, mode] = path.split("/");
-	return { path, adapter, suite, scenario, mode: mode as Mode, href: `/${suite}/${scenario}/${mode}/${adapter}/` };
+	return {
+		path,
+		adapter,
+		suite,
+		scenario,
+		mode: mode as Mode,
+		href: `/${suite}/${scenario}/${mode}/${adapter}/`,
+	};
 }
