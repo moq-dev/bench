@@ -37,7 +37,6 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 - [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - rehearsal must exercise Voice `opus_mode` validation and packager metadata before `voice-epoch-1` locks
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - rehearsal must exercise the tightened `20 ms` `SpeakerClock` on Voice MoQ JS rows
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - rehearsal must exercise bidirectional Voice blackouts and the trimmed 26-scenario matrix
-- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - rehearsal must exercise final `voice-epoch-1` schema, ONNX DNSMOS/AECMOS grading, and packaging before publication
 
 ## Related
 

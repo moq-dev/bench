@@ -1,7 +1,6 @@
 // SDP crosses the impaired link. Only harness events use the control directory.
 import { once } from 'node:events';
 import http from 'node:http';
-import { networkInterfaces } from 'node:os';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -87,7 +86,6 @@ try {
 	await page.exposeFunction('signaled', (name) => published(join(config.control_dir, name)));
 	if (caller) {
 		await page.exposeFunction('exchange', exchange);
-		await page.exposeFunction('moved', () => !Object.values(networkInterfaces()).flat().some((a) => a.address === config.bind_ip));
 	} else {
 		await page.exposeFunction('offer', offer);
 		await page.exposeFunction('answer', () => answer.promise);

@@ -37,8 +37,8 @@ def main():
                     capture = Video(work / name)
                     frames = [video.Presentation(i * 1000 / 30, capture.width, capture.height)
                               for i in range(len(capture))]
-                    score, _, _ = video.measure(source, capture, frames,
-                                                [None] * (len(speech) // audio.STEP), work)
+                    rows = video.timeline(source, capture, frames, [None] * (len(speech) // audio.STEP), 0)
+                    score, _ = video.measure(source, capture, rows, work, 0)
                 print(codec, rate, score)
 
 

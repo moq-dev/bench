@@ -74,14 +74,12 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	};
 	const timing = {};
 	const states = [];
-	const restart = Promise.withResolvers();
+	let requestRecovery = () => {};
 	let connected = Promise.withResolvers();
 	pc.onconnectionstatechange = () => {
 		states.push({ monotonic_ms: stamp(now()), state: pc.connectionState });
 		if (pc.connectionState === 'connected') connected.resolve();
-		if (['disconnected', 'failed'].includes(pc.connectionState)) restart.resolve();
-		// ICE recovers from a disconnect by itself once a blackout ends.
-		if (pc.connectionState === 'failed') reportError(Error('connection failed'));
+		if (['disconnected', 'failed'].includes(pc.connectionState)) requestRecovery();
 	};
 	pc.oniceconnectionstatechange = () => {
 		if (pc.iceConnectionState === 'connected') timing.ice ??= now();
@@ -160,6 +158,8 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 
 	const pairs = [];
 	const trace = [];
+	const canReply = Promise.withResolvers();
+	let atEnd;
 	let polling = true;
 	const poll = (async () => {
 		while (polling) {
@@ -168,6 +168,11 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 			if (pair && JSON.stringify(pair) !== JSON.stringify(pairs.at(-1)?.pair))
 				pairs.push({ monotonic_ms: stamp(now()), pair });
 			trace.push({ monotonic_ms: stamp(now()), ...sample(stats, ({ type }) => (type === 'outbound-rtp' ? 'sent' : 'received')) });
+			if (caller && !aec && spoken !== undefined && now() >= spoken + clip_ms) {
+				const packets = trace.at(-1).received?.packetsReceived;
+				atEnd ??= packets;
+				if (packets > atEnd) canReply.resolve();
+			}
 			await sleep(100);
 		}
 	})();
@@ -188,6 +193,13 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 		++restarts;
 		await connected.promise;
 	}
+	let recovery;
+	requestRecovery = () => {
+		if (!recovery) {
+			recovery = recover().catch(reportError).finally(() => { recovery = undefined; });
+		}
+		return recovery;
+	};
 	async function follow() {
 		const offer = await restartOffer();
 		await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
@@ -213,14 +225,12 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 		} else if (!cold) {
 			await speak();
 		}
-		// Restart on a real address change. A transient blackout can recover on the old pair.
-		const recovery = restart.promise.then(async () => {
-			if (await moved()) await recover();
-		});
-		recovery.catch(reportError);
 		await sleep(spoken + clip_ms + TAIL_MS - now());
-		if (await moved()) await recovery;
-		if (!aec) await signal('turn');
+		if (!aec) {
+			await canReply.promise;
+			await recovery;
+			await signal('turn');
+		}
 		origin = (await signaled('reply')).origin_ms - shift;
 		const ended = Math.max(origin + peer_clip_ms + min_latency_ms, spoken + clip_ms);
 		// In `aec` the last speech or echo still has to cross the uplink.

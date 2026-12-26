@@ -19,7 +19,7 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
 
 ## Call
 
-1. The agent offers, announces its ICE socket and waits. The caller fetches the offer
+1. The agent gathers its host candidates and builds the offer before the caller dials, then announces its ICE socket and waits. The caller fetches the offer
    and posts the answer over HTTP on the same veth address and port as UDP.
 2. The caller points the agent's host candidate at `--impairment-endpoint`.
    Any candidate outside the veth, or a second UDP one, voids the run.

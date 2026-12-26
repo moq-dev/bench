@@ -32,6 +32,7 @@ type config struct {
 	OutputDir    string         `json:"output_dir"`
 	ManifestOut  string         `json:"manifest_out"`
 	EventsOut    string         `json:"events_out"`
+	ControlDir   string         `json:"control_dir"`
 	Uplink       string         `json:"uplink"`
 	Downlink     string         `json:"downlink"`
 	ScenarioKind string         `json:"scenario_kind"`
@@ -191,8 +192,9 @@ func (c *config) agent(ctx context.Context) error {
 
 	finished := make(chan struct{})
 	var signaling []string
-	routes := http.NewServeMux()
-	handle := func(path string, serve func(body []byte) (any, error)) {
+	sessionRoutes := http.NewServeMux()
+	controlRoutes := http.NewServeMux()
+	handle := func(routes *http.ServeMux, path string, serve func(body []byte) (any, error)) {
 		routes.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
 			if path == "/session" {
 				host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -217,7 +219,7 @@ func (c *config) agent(ctx context.Context) error {
 			}
 		})
 	}
-	handle("/session", func(body []byte) (any, error) {
+	handle(sessionRoutes, "/session", func(body []byte) (any, error) {
 		var offer webrtc.SessionDescription
 		if err := json.Unmarshal(body, &offer); err != nil {
 			return nil, err
@@ -237,7 +239,7 @@ func (c *config) agent(ctx context.Context) error {
 		return p.describe(answer)
 	})
 	replyChunks := (len(reply) + samples - 1) / samples
-	handle("/reply", func([]byte) (any, error) {
+	handle(controlRoutes, "/reply", func([]byte) (any, error) {
 		go func() {
 			replied <- p.send(ctx, time.Now(), frames(reply, false), func(at time.Time) error {
 				if len(handoffs) >= replyChunks {
@@ -252,7 +254,7 @@ func (c *config) agent(ctx context.Context) error {
 		}()
 		return nil, nil
 	})
-	handle("/finish", func(body []byte) (any, error) {
+	handle(controlRoutes, "/finish", func(body []byte) (any, error) {
 		var origin float64
 		if err := json.Unmarshal(body, &origin); err != nil {
 			return nil, err
@@ -286,12 +288,23 @@ func (c *config) agent(ctx context.Context) error {
 		close(finished)
 		return handoffs[0], nil
 	})
-	// Use the announced media port for TCP as well as UDP.
+	controlSocket := filepath.Join(c.ControlDir, "signal.sock")
+	if err := os.Remove(controlSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	controlListener, err := net.Listen("unix", controlSocket)
+	if err != nil {
+		return err
+	}
+	defer controlListener.Close()
+	controlServer := &http.Server{Handler: controlRoutes}
+	go controlServer.Serve(controlListener)
+	// Use the announced media port for TCP as well as UDP. Only SDP/ICE uses this path.
 	listener, err := net.Listen("tcp4", conn.LocalAddr().String())
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: routes}
+	server := &http.Server{Handler: sessionRoutes}
 	go server.Serve(listener)
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"ready": conn.LocalAddr().String()}); err != nil {
 		return err
@@ -300,6 +313,9 @@ func (c *config) agent(ctx context.Context) error {
 	case err := <-p.failed:
 		return err
 	case <-finished:
+		if err := controlServer.Shutdown(ctx); err != nil {
+			return err
+		}
 		return server.Shutdown(ctx)
 	}
 }
@@ -359,6 +375,35 @@ func (c *config) post(path string, in, out any) error {
 		return err
 	}
 	response, err := client.Post("http://"+c.Endpoint+path, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", path, raw)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func (c *config) postControl(path string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	client := http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(c.ControlDir, "signal.sock"))
+		},
+	}}
+	response, err := client.Post("http://control"+path, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -518,11 +563,11 @@ func (c *config) caller(ctx context.Context) error {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		if err := c.post("/reply", nil, nil); err != nil {
+		if err := c.postControl("/reply", nil, nil); err != nil {
 			failures <- err
 			return
 		}
-		failures <- c.post("/finish", monotonicMS(origin), &began)
+		failures <- c.postControl("/finish", monotonicMS(origin), &began)
 	}()
 	select {
 	case err := <-failures:
