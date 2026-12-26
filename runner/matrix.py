@@ -130,9 +130,9 @@ class Cell:
         """Mirror the complete link when the original bottleneck points the other way."""
         if self.scenario not in GROUPS.get(self.group, ()):
             raise ValueError(f"unknown A/V scenario {self.group}/{self.scenario}")
-        data = SCENARIOS[self.scenario].copy()
-        del data["group"]
-        name = data.pop("name", self.scenario)
+        scenario = SCENARIOS[self.scenario]
+        data = {k: v for k, v in scenario.items() if k not in ("group", "label", "about", "name")}
+        name = scenario.get("name", self.scenario)
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
         return tomli_w.dumps(dict(name=name, seed=seed, shared=True, **data))

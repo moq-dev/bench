@@ -342,7 +342,10 @@ class Video(Cases, unittest.TestCase):
         self.assertEqual(set(run.CATALOG["metrics"]), set(run.KEYS))
         self.assertEqual(run.CATALOG["adapters"].keys(), ROWS.keys())
         self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
-        self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
+        for group, names in GROUPS.items():
+            for name in names:
+                description = run.scenario(group, name)
+                self.assertTrue(description["label"] and description["about"])
         # Scores that only cover what arrived or trade off latency against freezes must name their pair.
         for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
                            ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),

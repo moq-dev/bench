@@ -15,7 +15,7 @@ from pathlib import Path
 
 from grader.report import EPOCH, SCHEMA_VERSION
 from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
-from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
+from runner.matrix import GROUPS, POLICY, ROWS, SCENARIOS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import verify
 
@@ -145,7 +145,7 @@ def scenario(group: str, name: str) -> dict:
         profile = tomllib.loads(Cell(next(iter(ROWS)), group, name, mode).profile(SEEDS[0]))
         links[mode] = {way: link(profile.get(way, {})) for way in ("up", "down")}
     min_ms, max_ms = scenario_budget(name)
-    return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name],
+    return dict(label=SCENARIOS[name]["label"], about=SCENARIOS[name]["about"], duration_s=POLICY["duration_s"][name],
                 preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
 
 

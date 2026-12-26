@@ -4,18 +4,6 @@
     "livetok-parity": {"label": "LiveTok parity", "about": "Loss, caps and a sudden drop, all behind a short queue."},
     "workloads": {"label": "Latency-budgeted workloads", "about": "Higher playout budgets for game streaming and screen sharing, where extra buffer absorbs congestion."}
   },
-  "scenarios": {
-    "bufferbloat/clean": {"label": "Clean", "about": "No impairment. The control for every other scenario."},
-    "bufferbloat/cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns."},
-    "bufferbloat/cellular-deep": {"label": "Cellular deep", "about": "A slow link with a two second queue."},
-    "bufferbloat/av-bloat": {"label": "A/V bloat", "about": "Capacity collapses behind a one second queue."},
-    "livetok-parity/3g": {"label": "3G", "about": "A slow, laggy link with light loss."},
-    "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, one packet in twenty lost."},
-    "livetok-parity/low-bw": {"label": "Low bandwidth", "about": "A tight cap and a short queue."},
-    "livetok-parity/bw-drop": {"label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds."},
-    "workloads/game-stream": {"label": "Game stream", "about": "A/V bloat with a 200 ms playout floor and 1 s ceiling, measuring what a 1 s latency budget buys."},
-    "workloads/screen-share": {"label": "Screen share", "about": "Cellular deep with a 1 s playout budget, modeling non-interactive screen sharing."}
-  },
   "adapters": {
     "moq-native-direct": {"label": "MoQ Native Direct", "stack": "Rust moq to Rust moq"},
     "moq-native-relay": {"label": "MoQ Native Relay", "stack": "Rust moq, moq-relay, Rust moq"},
