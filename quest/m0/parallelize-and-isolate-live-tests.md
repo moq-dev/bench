@@ -6,7 +6,7 @@ Cut uncached `just ci` wall time 2.5x–3x and eliminate self-contention between
 real-time browser/netns suites and builds by bounding concurrent live browser
 calls across processes, parallelizing sequential captures in `moq-native` and
 `voice-netem`, trimming redundant unscored uplink durations, and guarding
-`npm ci`/`bun install` behind lockfile hashes.
+`bun install` for the site behind its lockfile hash.
 
 ## Plan
 
