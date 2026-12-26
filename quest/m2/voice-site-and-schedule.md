@@ -68,3 +68,4 @@ Steps:
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks Voice `downlink.latency_ms.p99` and cleans up the stale `moq#13385` note before `voice-epoch-1` locks
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - tightens `SpeakerClock` discontinuity threshold to `20 ms` before `voice-epoch-1` locks
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - locks bidirectional Voice blackouts and the 26-scenario matrix before first publication
+- [Enforce WebRTC Voice signaling stays on the media veth](/quest/m0/enforce-voice-webrtc-veth-signaling.md) - enforces unified runtime WebRTC signaling observations on the impaired veth in runner and publish verification before `voice-epoch-1` locks
