@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from . import audio, perceptual, video
+from .voice import align
 from .grade import clocks, grade
 from .report import serialize
 from .stamp import USER_AGENT, fetch, stamp
@@ -374,6 +375,50 @@ class Golden(unittest.TestCase):
         self.assertLess(len(fake.intersection(matches)), len(fake.intersection(baseline)))
         self.assertTrue(any(value is not None for value in latency[:14]))
         self.assertTrue(any(value is not None for value in latency[-14:]))
+
+    def test_alignment_reacquires_after_voice_blackout_and_latency_jump(self):
+        from .test_voice import spoken
+
+        _, stamped = spoken(4)
+        start = 48_000 + 240
+        jump = 2 * 48_000
+        capture = np.concatenate((stamped[:start], np.zeros(jump, dtype=stamped.dtype), stamped[start:]))
+        clock = np.arange(len(capture)) / 48
+        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
+            matches = audio.locate(stamped, capture, clock)
+        before = [position for sample, position in matches.items() if sample < start]
+        after = [position for sample, position in matches.items() if sample >= start]
+        self.assertGreater(len(before), 100)
+        self.assertGreater(len(after), 100)
+        self.assertGreater(np.median(after) - np.median(before), jump / 2)
+
+        blackout_start = 2 * 48_000 + 120
+        blackout = 48_000
+        capture = stamped.copy()
+        capture[blackout_start : blackout_start + blackout] = 0
+        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
+            matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48)
+        self.assertTrue(any(sample < blackout_start for sample in matches))
+        self.assertTrue(any(sample >= blackout_start + blackout for sample in matches))
+
+    def test_long_alignment_matches_full_scan_reference(self):
+        from .test_voice import spoken
+
+        for seconds in (40, 70):
+            with self.subTest(seconds=seconds):
+                _, loop = spoken(5)
+                count = seconds * audio.RATE
+                stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count)
+                stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
+                capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
+                for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
+                    capture[start : start + 2_400] = 0
+                clock = np.arange(len(capture)) / 48
+                with patch.object(align, "FULL_SCAN_BLOCKS", 64):
+                    local = audio.locate(stamped, capture, clock)
+                with patch.object(align, "FULL_SCAN_BLOCKS", 10**9):
+                    full = audio.locate(stamped, capture, clock)
+                self.assertEqual(local, full)
 
     def test_missing_packet_and_concealment(self):
         pcm = self.speech.copy()
