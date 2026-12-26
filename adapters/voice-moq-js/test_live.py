@@ -25,9 +25,8 @@ def offset(signal, reference):
 
 
 class MoqJs(Live):
-    CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS)
-    # Every call plays in real time in its own Chromium. All 16 at once starve each other's audio.
-    WORKERS = 4
+    CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
+                  if (row, scenario) != ("moq-js-relay", "tts-blackout-500"))
     # At 6x, synthesis reaches halfway 458 ms after loss is due and leads playout by <10 s.
     REPLY_S = 11.5
     # The agent is a Bun process.

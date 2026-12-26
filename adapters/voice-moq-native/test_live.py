@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from adapters.live_slots import COUNT, live_slot
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
@@ -71,7 +72,7 @@ class Live(unittest.TestCase):
 
         def run_cell(cell):
             thread.cell = cell
-            with blame_host():
+            with live_slot(), blame_host():
                 run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
 
         # Unscored runs may share the host with each other and with real benchmarks.
@@ -80,7 +81,7 @@ class Live(unittest.TestCase):
                 voice_matrix=lambda: [thread.cell])):
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        with built(map(run.executable, ROWS)), ThreadPoolExecutor(len(cells)) as pool:
+        with built(map(run.executable, ROWS)), ThreadPoolExecutor(COUNT) as pool:
             list(pool.map(run_cell, cells))
 
     def folder(self, row, scenario):

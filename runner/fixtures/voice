@@ -49,7 +49,7 @@ def synthesize(start, chunks, speed, handoffs):
         handoffs.append(now())
 
 
-def echo(sock, tcp, done, events, synthesis):
+def echo(sock, tcp, done, events, synthesis, burst):
     """Echo until the caller signals completion, following it across addresses."""
     peers, sent, conn = [], 0, None
     if tcp:
@@ -74,7 +74,7 @@ def echo(sock, tcp, done, events, synthesis):
             if not sent:
                 threading.Thread(target=synthesis, args=(emit(events, "first_audio"),)).start()
                 # Whole payloads keep the echoed pattern intact.
-                data += PAYLOAD * int(os.environ.get("FIXTURE_BURST", 0))
+                data += PAYLOAD * burst
             for start in range(0, len(data), 1024):
                 part = data[start:start + 1024]
                 item.sendall(part) if tcp else item.sendto(part, peer)
@@ -149,7 +149,9 @@ def main():
     done = args.control_dir / "done"
     profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
     steps = [step for way in ("up", "down") for step in profile[way].get("steps", [])]
-    stop_early = "FIXTURE_STOP_EARLY" in os.environ
+    options = Path(args.input_dir, "fixture.json")
+    fixture = json.loads(options.read_text()) if options.exists() else {}
+    stop_early = fixture.get("stop_early", False)
     rebind = any(step.get("rebind") for step in steps) and not stop_early
     # Run past the last configured step so every phase sees live traffic.
     last = 0 if stop_early or rebind or not steps else max(float(step["at"].removesuffix("s")) for step in steps)
@@ -168,9 +170,10 @@ def main():
             print(json.dumps({"ready": local}), flush=True)
             with wave.open(str(Path(args.input_dir, f"{args.downlink_asset}.wav"))) as reply:
                 chunks = -(-reply.getnframes() // 960)
-            speed = float(os.environ.get("FIXTURE_TTS_SPEED", args.tts_speed))
+            speed = fixture.get("speed", args.tts_speed)
             handoffs = []
-            peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs))
+            peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs),
+                               fixture.get("burst", 0))
         record(args.output_dir, "audio.wav", "timestamps.json", handoffs[0])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}

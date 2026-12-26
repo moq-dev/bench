@@ -541,6 +541,7 @@ class VoiceRunner(Isolated):
             self.assertFalse(netns.on_schedule(0, 1000))
 
         with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
+              patch("adapters.voice_live.live_slot", nullcontext),
               patch.object(run, "run_voice", side_effect=check) as capture):
             Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
             capture.assert_called_once()
