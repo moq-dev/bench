@@ -8,6 +8,7 @@ from dataclasses import replace
 from itertools import product
 from pathlib import Path
 
+from grader import perceptual
 from grader.y4m import FPS, Video
 from .batch import measure
 from .build import build
@@ -107,6 +108,7 @@ def main():
     parser.add_argument("--min-latency-ms", type=int, help="override playout floor in ms (diagnostic)")
     parser.add_argument("--max-latency-ms", type=int, help="override playout ceiling in ms (diagnostic)")
     args = parser.parse_args()
+    perceptual.prefetch()
     run(args.output.resolve(), args.adapter, args.scenario, args.preset, args.min_latency_ms, args.max_latency_ms)
 
 
