@@ -103,8 +103,3 @@ Implementation steps:
 ## Hosts
 
 - linux - Chromium two-netns A/V and Voice live tests run on Linux
-
-## Related
-
-- [Enforce complete component version pins across all A/V and Voice adapters](/quest/m0/complete-adapter-version-pinning.md) - also reports `livekit-client` versions in `webrtc-livekit-sfu` and `voice-webrtc-livekit`
-- [Add post-launch conferencing AEC room stress suite](/quest/m3/conferencing-aec-stress-suite.md) - extends `openRoom()` for `voice-epoch-2`
