@@ -17,10 +17,6 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
   bumps (rejected: rely solely on hand-edited prose bullets).
 - ✅ Keep comparisons neutral (`AGENTS.md` Rule 7): stacks remain listed
   alphabetically without subjective winner badges or color-ranked trade-offs.
-- ✅ Require `/quest/m0/harness-diagnostics-and-voice-blindness.md` under
-  `## Required` so Step 3's copyable `--mode`/`--seed` cell repro receipts
-  cannot be published before `runner` implements those flags (rejected: leave
-  under `## Related` and risk publishing broken CLI recipes).
 
 Implementation steps:
 
@@ -62,13 +58,8 @@ Implementation steps:
      both A/V and Voice synthetic fixtures, and repro receipt formatting.
    - Run `just check` and `just ci`.
 
-## Required
-
-- [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md) - supplies the `--mode` and `--seed` flags used in cell repro receipts
-
 ## Related
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - surfaces comparator and cards on live runs
 - [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - populates live `h264_profile`, `audio_bitrate_bps`, and `opus_mode` fields shown on Methodology Cards
 - [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - supplies `--cache`, `just doctor`, and `just smoke` repro entry points
-- [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - provides static non-JS counterparts for `README.md` and `moq.dev`
