@@ -230,10 +230,11 @@ def timeline(data, root, scenario, mode, groups, link):
             if not sizes or sizes[-1][1] != row["height"]:
                 sizes.append((max(at, 0), row["height"]))
             if row["fresh"]:
-                if at > due:
+                late = at - due > 1e-6
+                if late:
                     holds.append((due, at))
                 if at >= 0 and row["latency_ms"] is not None:
-                    if not delay or at > due:
+                    if not delay or late:
                         delay.append([])
                     delay[-1].append((x(at), strip_top + delay_height - delay_height * row["latency_ms"] / peak))
                 due = max(start, at + 1 / FPS)
