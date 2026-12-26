@@ -1,5 +1,5 @@
 import { capture, monotonic, source } from './media.mjs'
-import { codecNames, encodedBytes, latencyBudget, media, reportedBytes } from './webrtc-stats.mjs'
+import { codecNames, encodedBytes, latencyBudget, liveKitPeers, media, reportedBytes } from './webrtc-stats.mjs'
 
 // Epoch 1's deepest queue holds 2 s, but a rate step can stretch it. Presentations
 // on cellular-deep have run 5.2 s late.
@@ -8,20 +8,7 @@ const TAIL_MS = 10000
 globalThis.run = async ({ mode, sending, url, token, min_latency_ms, max_latency_ms }) => {
   const { Room, RoomEvent, setLogLevel } = LivekitClient
   setLogLevel('warn')
-  // The SDK keeps its connection private. Hold on to it for getStats() and the SDP.
-  const connections = []
-  window.RTCPeerConnection = class extends RTCPeerConnection {
-    constructor(config) {
-      super(config)
-      connections.push(this)
-    }
-    setLocalDescription(desc) {
-      // The SDK appends stereo=1 on renegotiation even for mono publishers.
-      // Keep Opus's mono default for the shared 48 kHz track processor.
-      if (!sending && desc?.sdp) desc.sdp = desc.sdp.replace(/;stereo=1\b/g, '')
-      return super.setLocalDescription(desc)
-    }
-  }
+  const connections = liveKitPeers(!sending)
   const room = new Room({ dynacast: false })
   let closing = false
   for (const event of [RoomEvent.Reconnecting, RoomEvent.SignalReconnecting, RoomEvent.Disconnected]) {

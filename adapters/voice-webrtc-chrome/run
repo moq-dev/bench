@@ -23,6 +23,8 @@ def main():
         subprocess.run(["node", HERE / "session.mjs", path, result], check=True)
         observed = json.loads(result.read_text())
     interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
+    if observed["media_interface"] != interface:
+        raise ValueError("ICE left the media interface")
     manifest = build(config["adapter"], config["role"], config["impairment_endpoint"], interface, observed)
     metadata = config["metadata"] | ({"render_tap": True} if "room" in observed else {})
     if config["role"] == "agent":

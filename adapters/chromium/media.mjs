@@ -1,3 +1,4 @@
+import { recording } from './audio.mjs';
 import { SpeakerClock } from './speaker.mjs';
 
 // Chromium exposes the track interfaces on Window. Transfer their streams
@@ -313,5 +314,66 @@ export async function captureCanvas() {
 				},
 			};
 		},
+	};
+}
+
+// Keep voice pacing and reads off the signaling thread. A worker can fail while
+// the page is waiting on the other endpoint, so fail the whole page immediately.
+function voiceWorker(handlers, streams) {
+	const thread = new Worker(new URL('./voice-track.mjs', import.meta.url), { type: 'module' });
+	thread.onerror = (event) => reportError(Error(event.message));
+	thread.onmessage = ({ data }) => {
+		if (data.error) return reportError(Error(data.error));
+		for (const [key, value] of Object.entries(data)) handlers[key].resolve(value);
+	};
+	thread.postMessage(streams, Object.values(streams));
+	return thread;
+}
+
+// Load the clip before dialing. A live microphone sends silence until play().
+export async function voiceSource() {
+	const response = await fetch('clip');
+	if (!response.ok) throw Error('clip download failed');
+	const pcm = new Int16Array((await response.arrayBuffer()).slice(44));
+	const track = new MediaStreamTrackGenerator({ kind: 'audio' });
+	const started = Promise.withResolvers();
+	const handoffs = Promise.withResolvers();
+	const thread = voiceWorker({ started, handoffs }, { writable: track.writable });
+	return {
+		track,
+		play() {
+			thread.postMessage({ pcm }, [pcm.buffer]);
+			return started.promise;
+		},
+		handoffs: handoffs.promise,
+	};
+}
+
+export function voiceCapture(track) {
+	// As for A/V, allow two seconds of 10 ms blocks (cellular-deep).
+	const { readable } = new MediaStreamTrackProcessor({ track, maxBufferSize: 200 });
+	const first = Promise.withResolvers();
+	const blocks = Promise.withResolvers();
+	voiceWorker({ first, blocks }, { readable });
+	return {
+		started: first.promise,
+		stop() {
+			track.stop();
+			return blocks.promise;
+		},
+	};
+}
+
+// Cut preroll on the worker clock, then place the tap on CLOCK_MONOTONIC.
+// The caller's speaker plays later. The agent feeds a recognizer directly.
+export async function uploadVoiceCapture(blocks, origin, shift, output) {
+	const presentation = output && { audio_output_ms: output.outputLatency * 1000 };
+	if (output && (output.state !== 'running' || !(presentation.audio_output_ms > 0))) throw Error('unknown audio output latency');
+	const { audio, pcm } = recording(blocks, origin);
+	const response = await fetch('capture', { method: 'POST', body: pcm });
+	if (!response.ok) throw Error('capture upload failed');
+	return {
+		audio: audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: capture_ms + (presentation?.audio_output_ms ?? 0) + shift })),
+		presentation,
 	};
 }

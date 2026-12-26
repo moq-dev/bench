@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { calibrate, localHop, monotonic, open, publish, published, writeWav } from './driver.mjs';
+import { calibrate, driveVoice, localHop, monotonic, open, publish, published, writeWav } from './driver.mjs';
+import { mintToken, startLiveKit } from './livekit.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'driver-'));
 test.after(() => rmSync(work, { recursive: true }));
@@ -92,4 +93,30 @@ test('a capture is mono 48 kHz PCM16', () => {
 	writeWav(path, Buffer.alloc(960));
 	const wav = readFileSync(path);
 	assert.deepEqual([wav.length, wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt32LE(40)], [1004, 1, 48000, 960]);
+});
+
+
+test('LiveKit tokens contain the benchmark grants and verify with HS256', () => {
+	const token = mintToken('secret', 'caller', { roomJoin: true, canPublish: true });
+	const [header, body, signature] = token.split('.');
+	assert.deepEqual(JSON.parse(Buffer.from(header, 'base64url')), { alg: 'HS256', typ: 'JWT' });
+	assert.deepEqual(JSON.parse(Buffer.from(body, 'base64url')).video, { room: 'bench', roomJoin: true, canPublish: true });
+	assert.equal(signature.length, 43);
+});
+
+test('LiveKit startup rejects a child that exits before readiness', { timeout: 60_000 }, async () => {
+	await assert.rejects(startLiveKit({ ip: '127.0.0.1', voice: true, command: '/bin/false' }), /livekit-server exited/);
+});
+
+test('driveVoice emits event anchors and propagates page failures', { timeout: 60_000 }, async () => {
+	const configPath = file('voice.json', JSON.stringify({
+		role: 'caller', uplink: file('uplink.wav', ''), downlink: file('downlink.wav', ''),
+		output_dir: work, control_dir: work, events_out: file('events.jsonl', ''),
+	}));
+	const script = file('voice-page.mjs', "globalThis.boom = () => { throw Error('voice page failed') }");
+	await assert.rejects(driveVoice(configPath, () => ({ page: script }), async ({ call, signal }) => {
+		await signal('utterance', { origin_ms: monotonic() });
+		return call('boom');
+	}), /voice page failed/);
+	assert.match(readFileSync(join(work, 'events.jsonl'), 'utf8'), /utterance_started/);
 });

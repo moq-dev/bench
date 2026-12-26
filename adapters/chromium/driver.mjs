@@ -3,12 +3,14 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { createReadStream, createWriteStream, existsSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, createWriteStream, existsSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const { chromium } = createRequire(import.meta.url)(process.env.BENCH_PLAYWRIGHT);
 const HERE = import.meta.dirname;
@@ -91,6 +93,7 @@ export function localHop(endpoint, accepted, table = readFileSync('/proc/net/udp
 // Start the echo room of a Voice config (room.py), whose sound card replaces the synthetic microphone.
 export async function openRoom(config) {
 	const room = spawn('python3', ['-m', 'adapters.chromium.room', config], { cwd: join(HERE, '../..'), stdio: ['pipe', 'pipe', 'inherit'] });
+	const closed = new Promise((resolve) => room.once('close', resolve));
 	const lines = createInterface({ input: room.stdout })[Symbol.asyncIterator]();
 	const read = async () => {
 		const { value, done } = await lines.next();
@@ -105,7 +108,11 @@ export async function openRoom(config) {
 			room.stdin.write(name + '\n');
 			return read();
 		},
-		close: () => room.stdin.end(),
+		async close() {
+			room.stdin.end();
+			const code = await closed;
+			if (code !== 0) throw Error('echo room exited: ' + code);
+		},
 	};
 }
 
@@ -118,7 +125,7 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 	const fail = failure.reject;
 	const root = `/${randomUUID()}/`;
 	const served = {
-		...Object.fromEntries(['media.mjs', 'worker.mjs', 'audio.mjs', 'speaker.mjs', 'tap.mjs', 'webrtc-stats.mjs'].map((name) => [name, join(HERE, name)])),
+		...Object.fromEntries(['media.mjs', 'worker.mjs', 'voice-track.mjs', 'audio.mjs', 'speaker.mjs', 'tap.mjs', 'webrtc-stats.mjs'].map((name) => [name, join(HERE, name)])),
 		'page.js': script, ...(sdk && { 'sdk.js': sdk }), ...files,
 	};
 	const server = createServer(async (request, response) => {
@@ -143,17 +150,21 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 	});
 	server.listen(0, '127.0.0.1');
 	await once(server, 'listening');
-	const browser = await chromium.launch({
-		channel: 'chromium',
-		env: { ...process.env, ...ISOLATED, ...room?.env },
-		args: [...FLAGS, ...(room ? [] : ['--use-fake-device-for-media-stream']), ...flags],
-		ignoreDefaultArgs: ['--mute-audio'],
-	});
+	let browser;
 	const close = async () => {
-		await browser.close();
-		server.close();
+		try {
+			await browser?.close();
+		} finally {
+			server.close();
+		}
 	};
 	try {
+		browser = await chromium.launch({
+			channel: 'chromium',
+			env: { ...process.env, ...ISOLATED, ...room?.env },
+			args: [...FLAGS, ...(room ? [] : ['--use-fake-device-for-media-stream']), ...flags],
+			ignoreDefaultArgs: ['--mute-audio'],
+		});
 		const context = await browser.newContext();
 		// Chromium asks its user before a page dials a private address. Without a device permission it
 		// also hides host candidates behind mDNS names, and rounds the speaker delay to 8 ms.
@@ -226,6 +237,51 @@ export async function drive(describe, run) {
 	} finally {
 		await session.close();
 	}
+}
+
+// Resolve the current route, including after the caller changes address.
+export const interfaceOf = (ip) =>
+	Object.entries(networkInterfaces()).find(([, addresses]) => addresses.some((a) => a.address === ip))?.[0];
+
+export async function emitEvent(path, event, monotonic_ms) {
+	// The room can announce the caller's scheduled interruption in advance.
+	const remaining = monotonic_ms - monotonic();
+	if (remaining > 0) await sleep(remaining);
+	appendFileSync(path, JSON.stringify({ event, monotonic_ms }) + '\n');
+}
+
+// Both WebRTC Voice rows return the capture clock in host milliseconds.
+// In AEC the room owns downlink.wav and its clock, so never accept a page upload.
+export async function driveVoice(configPath, describe, run) {
+	const config = JSON.parse(readFileSync(configPath, 'utf8'));
+	const caller = config.role === 'caller';
+	const clip = caller ? config.uplink : config.downlink;
+	const wav = join(config.output_dir, caller ? 'downlink.wav' : 'audio.wav');
+	const timestamps = join(config.output_dir, caller ? 'downlink_timestamps.json' : 'timestamps.json');
+	const emit = (event, time) => emitEvent(config.events_out, event, time);
+	await using resources = new AsyncDisposableStack();
+	const room = config.impulse && (await openRoom(configPath));
+	if (room) resources.defer(room.close);
+	const session = await open({
+		role: config.role, ...describe(config), files: { clip }, room,
+		uploads: room ? {} : { capture: async (request) => writeWav(wav, Buffer.concat(await request.toArray())) },
+	});
+	resources.defer(session.close);
+	const file = (name) => join(config.control_dir, name);
+	const signal = async (name, value) => {
+		const interrupted = name === 'turn' && room?.command('interrupt');
+		publish(file(name), value);
+		if (['utterance', 'reply'].includes(name)) await emit(name === 'utterance' ? 'utterance_started' : 'first_audio', value.origin_ms);
+		if (interrupted) await signal('utterance', { origin_ms: (await interrupted).origin });
+	};
+	const signaled = (name, stop) => published(file(name), stop && file(stop));
+	let roomCapture;
+	await session.page.exposeFunction('signal', signal);
+	await session.page.exposeFunction('signaled', signaled);
+	if (room) await session.page.exposeFunction('stopRoom', async () => (roomCapture = await room.command('stop')));
+	const { rtt, offset } = await session.race(calibrate(session.page));
+	const { origin_ms, audio } = await session.race(run({ ...session, config, caller, clip, wav, room, emit, rtt, offset, signal, signaled }));
+	publish(timestamps, { origin_ms, audio: roomCapture?.audio ?? audio });
 }
 
 // Frame stdout for the Python writer. The worker awaits each acknowledgement, so nothing piles up.

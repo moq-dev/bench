@@ -37,7 +37,7 @@ test('a clip starts after it is requested and each block follows its last sample
 			return new Promise(() => {});
 		},
 	});
-	await import('./track.mjs');
+	await import('./voice-track.mjs');
 	self.onmessage({ data: { writable } });
 	await done.promise;
 

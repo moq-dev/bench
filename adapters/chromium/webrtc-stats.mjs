@@ -1,5 +1,25 @@
 // Read live WebRTC sessions, for every browser row: getStats() reports and the SDP behind them.
 
+// LiveKit keeps its peer connections private. Observe their public stats and
+// SDP, with no external ICE servers in the isolated namespaces.
+export function liveKitPeers(receiving, observe) {
+	const peers = [];
+	globalThis.RTCPeerConnection = class extends RTCPeerConnection {
+		constructor(config) {
+			super({ ...config, iceServers: [] });
+			peers.push(this);
+			observe?.(this);
+		}
+		setLocalDescription(description) {
+			// The SDK adds stereo=1 on renegotiation even for mono publishers.
+			// It signals this same object, so both ends see Opus's mono default.
+			if (receiving && description?.sdp) description.sdp = description.sdp.replace(/;stereo=1\b/g, '');
+			return super.setLocalDescription(description);
+		}
+	};
+	return peers;
+}
+
 function check(condition, message, value) {
 	if (!condition) throw Error(message + ' ' + JSON.stringify(value));
 }
