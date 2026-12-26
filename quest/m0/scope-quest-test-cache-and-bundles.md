@@ -73,4 +73,5 @@ Implementation steps:
 ## Related
 
 - [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - applies the same fixed-output Nix `node_modules` + offline `adapters/*/build` boundary to LiveKit and mediasoup
+- [Parallelize and isolate live netns test suites](/quest/m0/parallelize-and-isolate-live-tests.md) - cuts uncached wall time once cache keys are scoped
 - [Streamline bench.yml workflow and drop bun install from deploy](/quest/m1/streamline-bench-workflow.md) - applies similar Nix/install hygiene to GitHub Actions
