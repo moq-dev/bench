@@ -12,6 +12,11 @@ across both Bufferbloat and LiveTok-parity profiles, filing upstream
 
 ## Plan
 
+First bump `flake.lock`'s `moq` input past `48e03d09a7`
+([moq-dev/moq#13878](https://github.com/moq-dev/moq/pull/13878), closing
+[#13684](https://github.com/moq-dev/moq/issues/13684), which fixes the
+`moq-js-direct` Clean `receiver` lip-sync skew) and re-record all three seeds.
+
 Once the upgraded `m0` harness and all child MoQ adapter quests land, run a
 smoke sweep across all 4 MoQ rows through `runner/`, confirming two-netns
 `tc netem` anti-bypass checks (`impairment.report.json`), layer attribution
@@ -19,10 +24,6 @@ smoke sweep across all 4 MoQ rows through `runner/`, confirming two-netns
 side-by-side MP4s. Any real MoQ performance/adaptation/sync gap uncovered is
 filed as an issue on `moq-dev/moq` (never hidden by tweaking profiles or
 adapters).
-
-## Waiting
-
-- moq-dev/moq: [#13684](https://github.com/moq-dev/moq/issues/13684) fixed and in this repository's `moq` pin. Until then `moq-js-direct` fails Clean `receiver` lip sync on some seeds (one in three, twice over: -18 to -34 ms against ±30). Then record all three seeds again.
 
 ## Closes
 
