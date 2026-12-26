@@ -37,7 +37,9 @@ test("words, lateness and quality always come with what they cost or do not cove
 });
 
 test("speech that never came is never on time", () => {
-	const dead = measured.find(({ cell }) => Object.values(cell.seeds).filter((seed) => seed.metrics[LATE] === null).length === 1);
+	const dead = measured.find(
+		({ cell }) => Object.values(cell.seeds).filter((seed) => seed.metrics[LATE] === null).length === 1,
+	);
 	if (!dead) throw new Error("the synthetic run lost its dead cell");
 	const late = readout(run, dead.cell, LATE);
 	expect([late.text, beside(late)]).toEqual(["1 of 3 cut short", "1 of 3 cut short"]);
