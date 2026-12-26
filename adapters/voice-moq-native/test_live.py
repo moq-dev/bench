@@ -15,6 +15,7 @@ import numpy as np
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
+from runner import netns
 from runner.test_build import built
 from runner.test_voice import blame_host, good_report, graded_by, idle_sample
 from runner.voice import run
@@ -27,8 +28,8 @@ SCENARIOS = ("clean", "cold-connect-200", "pareto-1500-150", "pareto-1500-3000",
 def stamp(_, source):
     """Write band-limited noise, which Opus keeps and no two spans share."""
     source.mkdir()
-    # The utterance outlasts the 5 s address rotation, and the reply is the 8 s burst lookahead must hold.
-    for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 8))):
+    # The utterance outlasts the 5 s rotation. At 6x, half the reply remains 833 ms after loss is due.
+    for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 16))):
         noise = np.random.default_rng(seed).normal(0, 3000, seconds * RATE)
         write_wav(source / f"{POLICY[key]}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000))
     (source / "corpus.json").write_text(json.dumps({"assets": [
@@ -59,6 +60,7 @@ def grade(source, work, destination):
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(unittest.TestCase):
     @classmethod
+    @patch.object(netns, "STEP_LATE_MS", 1000)
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
