@@ -88,6 +88,12 @@ def manifest(cell: Cell, marked: bool) -> dict:
         value["ladder"] = dict(
             catalog_renditions=[dict(name=f"{height}p", codec="avc1.42c01f", width=width, height=height) for width, height in SIZES],
             active_renditions=[dict(name=f"{height}p", frames_sent=300, bytes_sent=90000 << i) for i, (_, height) in enumerate(SIZES)])
+        if cell.scenario == "clean" and cell.mode == "sender":
+            seconds = POLICY["warmup_s"] + POLICY["duration_s"]["clean"]
+            value["publisher_reports"] = [
+                dict(renditions={r["name"]: dict(frames=r["frames_sent"] * second // seconds)
+                                 for r in value["ladder"]["active_renditions"]})
+                for second in range(1, seconds + 1)]
     min_req, max_req = cell.latency_budget
     if min_req is not None or max_req is not None:
         fixed_only = not row.can_decoupled and min_req != max_req

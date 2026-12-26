@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -126,6 +127,7 @@ def demand(stack, port):
     """Keep the lower rungs wanted on the uplink without decoding or forwarding them over the veth."""
     connection = dialing("127.0.0.1", port, "127.0.0.1")
     env = {key: value for key, value in os.environ.items() if not key.startswith("MOQ_")}
+    exporters = {}
     # Both @moq/publish and moq import --rendition publish under video/.
     for rung in ("video/low", "video/mid"):
         command = [TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST,
@@ -133,6 +135,31 @@ def demand(stack, port):
         child = stack.enter_context(subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                                                       stdout=subprocess.DEVNULL))
         stack.callback(stop_export, child)
+        exporters[rung] = child
+    return exporters
+
+
+def verify_demand(exporters, last_frame_ms=None):
+    """Check before releasing the publisher. A closed broadcast can itself fail an export."""
+    if last_frame_ms is not None:
+        # Native video tracks finish at EOF, before the player drains. Watch both
+        # processes together until the last source picture is due.
+        with ExitStack() as stack:
+            # A relative select timeout can be coalesced past EOF by Linux.
+            end = os.timerfd_create(time.CLOCK_MONOTONIC)
+            stack.callback(os.close, end)
+            os.timerfd_settime(end, flags=os.TFD_TIMER_ABSTIME, initial=last_frame_ms / 1000)
+            fds = [end]
+            for child in exporters.values():
+                fd = os.pidfd_open(child.pid)
+                stack.callback(os.close, fd)
+                fds.append(fd)
+            ready, _, _ = select.select(fds, [], [])
+            if ready == [end]:
+                return
+    for rung, child in exporters.items():
+        if (status := child.poll()) is not None:
+            raise RuntimeError(f"{rung} exporter exited before clip end (status {status})")
 
 
 def stop_export(child):
@@ -207,7 +234,14 @@ def start(args, publisher):
     # Both tracks start the instant either is subscribed. The catalog and report end in `.json`.
     stamp = publisher.find(r"^(\S+Z) .*publisher: subscribed started .* track=(?!\S+\.json )")[1]
     origin = monotonic(datetime.fromisoformat(stamp).timestamp() * 1000, [now()])
-    publish(args.control_dir / "origin.json", dict(origin_ms=float(origin)))
+    timing = dict(origin_ms=float(origin))
+    if args.relay and args.mode == "sender":
+        # The stamped tracks have the same duration. Read just the WAV header
+        # so indexing the Y4M cannot delay the lower-rung subscriptions.
+        with wave.open(str(args.input_audio), "rb") as audio:
+            duration = audio.getnframes() / audio.getframerate()
+        timing["last_frame_ms"] = float(origin) + (duration - 1 / FPS) * 1000
+    publish(args.control_dir / "origin.json", timing)
 
 
 def report(stack, work, publisher):
@@ -371,12 +405,14 @@ def run(args, stack, work):
         start(args, endpoint)
         reader = report(stack, work, endpoint)
     if relay:
-        await_file(control / "origin.json")
+        timing = await_file(control / "origin.json")
         # Let the real player release frame 0 before adding demand.
         if direction == "up":
-            demand(stack, port)
+            exporters = demand(stack, port)
         catalog = fetch_catalog(stack, work, connection)
         publish(control / "catalog.json", catalog)
+        if direction == "up":
+            verify_demand(exporters, timing["last_frame_ms"])
 
     if args.sending:
         observed, final = sent(args, endpoint, reader)

@@ -106,8 +106,13 @@ path.
 }
 ```
 
-Video encoding and decoding must run on the CPU. Hardware backend names void
-the run. `h264_profile` is the six lowercase hex digits of the active H.264
+Video encoding and decoding must run on the CPU. The runner rejects known
+hardware backends by name where the stack reports one. MoQ JS reports only
+`WebCodecs VideoEncoder` and `WebCodecs VideoDecoder`. Those API names do
+not identify the backend, so the browser ends rely on Chromium's
+`--disable-gpu` flag.
+
+`h264_profile` is the six lowercase hex digits of the active H.264
 profile-level-id from WebRTC stats or the MoQ player's AVC codec string.
 `audio_bitrate_bps` records the final encoder target. In both A/V and Voice,
 `opus_mode` is the encoder application (`voip` or `audio`), null for PCM or
@@ -196,7 +201,9 @@ Relay rows report a `ladder` object from the live catalog and session stats.
 `height`). `active_renditions` lists those that
 transmitted (`name`, `frames_sent`, `bytes_sent`).
 In sender mode, the relay peer also requests the two lower rungs over loopback.
-All three must transmit on Clean. An impaired upload must transmit at least
+Both exporters must stay alive through the clip. On Clean all three rungs
+must transmit, and the lower two must keep advancing in the publisher's
+one-second reports during playback. An impaired upload must transmit at least
 the lowest rung and can leave only consecutive top rungs dormant. In receiver
 mode the player alone selects renditions and Clean requires 720p.
 

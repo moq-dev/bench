@@ -1,6 +1,6 @@
 """Runtime evidence that an SFU simulcast or relay ABR ladder was really offered."""
 
-from .matrix import ROWS, Cell
+from .matrix import POLICY, ROWS, Cell
 
 LIMITATIONS = ("bandwidth", "cpu", "none", "other")
 
@@ -11,7 +11,7 @@ def verify(cell: Cell, manifest: dict):
     if topology == "sfu":
         simulcast(cell, section(manifest, "simulcast"))
     elif topology == "relay":
-        ladder(cell, section(manifest, "ladder"))
+        ladder(cell, manifest)
 
 
 def simulcast(cell: Cell, observed: dict):
@@ -67,8 +67,9 @@ def simulcast(cell: Cell, observed: dict):
             raise ValueError("dormant simulcast RID without bandwidth limitation")
 
 
-def ladder(cell: Cell, observed: dict):
+def ladder(cell: Cell, manifest: dict):
     """Require the full catalog, and 720p delivery unless the link is impaired."""
+    observed = section(manifest, "ladder")
     catalog = records(observed, "catalog_renditions")
     offered = names(catalog, "catalog_renditions", "name")
     codecs = [rendition.get("codec") for rendition in catalog]
@@ -88,6 +89,21 @@ def ladder(cell: Cell, observed: dict):
         raise ValueError("1280x720 rendition inactive on clean")
     if cell.mode == "sender" and set(sent) != set(offered[:len(sent)]):
         raise ValueError("dormant relay rendition below a transmitting one")
+    if cell.mode == "sender" and cell.scenario == "clean":
+        # Both publishers sample once per second. The browser keeps reporting
+        # while playout drains, when the camera has already stopped.
+        seconds = int(POLICY["warmup_s"] + POLICY["duration_s"]["clean"])
+        reports = records(manifest, "publisher_reports")
+        if len(reports) < seconds:
+            raise ValueError("publisher_reports do not cover the Clean clip")
+        totals = {r["name"]: r["frames_sent"] for r in active}
+        for name in offered[:2]:
+            previous = 0
+            for second, report in enumerate(reports[:seconds], 1):
+                frames = section(section(report, "renditions"), name).get("frames")
+                if type(frames) is not int or not previous < frames <= totals[name]:
+                    raise ValueError(f"{name} invalid frame progress in publisher report {second}")
+                previous = frames
 
 
 def section(manifest, key):

@@ -28,6 +28,7 @@ await drive(describe, async ({ page, call, dials, config, signal, signaled }) =>
 	const { origin_ms } = await signaled("origin.json");
 	await signaled("sent");
 	const result = { ...(await call("watched", origin_ms)), ...observe() };
-	signal("received");
+	// In relay sender mode the peer checks the exporters before releasing the publisher.
+	if (!config.ladder || config.mode !== "sender") signal("received");
 	return result;
 });
