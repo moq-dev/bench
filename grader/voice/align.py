@@ -21,6 +21,7 @@ JITTER = 8
 PERIOD = (audio.RATE // 400, 15 * audio.RATE // 1000)
 REPEATS = 0.9
 SPLICE_STEPS = 5
+FULL_SCAN_BLOCKS = 64
 
 
 def _better(left, right):
@@ -128,9 +129,10 @@ def _candidates(reference, captured):
     # A short Voice turn has only a few overlap-save blocks, where the complete
     # correlation remains the most reliable and inexpensive search. Long A/V
     # captures follow the previous offset and periodically re-acquire globally.
-    full_scan = len(spectra) <= 64
+    full_scan = len(spectra) <= FULL_SCAN_BLOCKS
     probe = 128
     search = 2 * audio.RATE // 10 // 4
+    active = {}
     last_offset = None
     def target_norm(target):
         return max(np.linalg.norm(target), 1)
@@ -142,11 +144,11 @@ def _candidates(reference, captured):
                                     for peak in _peaks(target, norm, correlation))]
 
     def local_peaks(first, target):
-        if last_offset is None:
+        if not active:
             return []
-        center = (first * audio.STEP + last_offset + pad) // 4
-        low = max(center - search, 0)
-        high = min(center + search + width, len(norm))
+        centers = [(first * audio.STEP + offset + pad) // 4 for offset in active]
+        low = max(min(centers) - search, 0)
+        high = min(max(centers) + search + width, len(norm))
         if high <= low:
             return []
         correlation = np.zeros(high - low)
@@ -164,19 +166,25 @@ def _candidates(reference, captured):
 
     for first in range(0, steps - ANCHOR // audio.STEP + 1):
         target = anchors[first * step_size : first * step_size + width]
-        local = not full_scan and first and first % probe and last_offset is not None
+        local = not full_scan and first and first % probe and active
         peaks = local_peaks(first, target) if local else full_peaks(first, target)
+        fallback = False
         if local:
             best = max(peaks, key=lambda item: item[1], default=None)
             if best is None or best[1] < 0.5 or best[1] < 0.65 or (last_offset is not None and abs(best[0] - last_offset) > 2 * audio.STEP):
                 peaks = full_peaks(first, target)
+                fallback = True
         offsets = set()
         for offset, score in peaks:
             offsets.add(offset)
             for step in range(max(0, first - 4), min(steps, first + 8)):
                 found[step].add(offset)
         if offsets:
-            last_offset = min(offsets, key=lambda offset: abs(offset - (last_offset or offset)))
+            for offset, score in peaks:
+                active[offset] = max(score, active.get(offset, 0))
+            active = dict(sorted(active.items(), key=lambda item: item[1], reverse=True)[:16])
+            if not fallback or last_offset is None:
+                last_offset = max(peaks, key=lambda item: item[1])[0]
     # A shift inside the last anchor leaves less than one behind it, so search each final step
     # within 100 ms of the last known offsets. One step reaches 0.5 by chance over that range.
     tail = max(steps - 2 * ANCHOR // audio.STEP, 0)

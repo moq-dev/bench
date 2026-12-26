@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from . import audio, perceptual, video
+from .voice import align
 from .grade import clocks, grade
 from .report import serialize
 from .stamp import USER_AGENT, fetch, stamp
@@ -397,6 +398,20 @@ class Golden(unittest.TestCase):
         matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48)
         self.assertTrue(any(sample < blackout_start for sample in matches))
         self.assertTrue(any(sample >= blackout_start + blackout for sample in matches))
+
+    def test_long_alignment_matches_full_scan_reference(self):
+        from .test_voice import spoken
+
+        for seconds in (40, 70):
+            with self.subTest(seconds=seconds):
+                _, stamped = spoken(seconds)
+                capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
+                clock = np.arange(len(capture)) / 48
+                with patch.object(align, "FULL_SCAN_BLOCKS", 64):
+                    local = audio.locate(stamped, capture, clock)
+                with patch.object(align, "FULL_SCAN_BLOCKS", 10**9):
+                    full = audio.locate(stamped, capture, clock)
+                self.assertEqual(local, full)
 
     def test_missing_packet_and_concealment(self):
         pcm = self.speech.copy()
