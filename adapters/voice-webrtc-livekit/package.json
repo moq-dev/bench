@@ -1,8 +1,0 @@
-{
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "livekit-client": "2.26.3"
-  },
-  "trustedDependencies": []
-}
