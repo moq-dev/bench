@@ -1,0 +1,57 @@
+---
+import type { Cell, Run } from "@/lib/data";
+import type { VoiceRun } from "@/lib/voice/run";
+
+interface Props { run: Run | VoiceRun; scenario?: string; }
+const { run, scenario } = Astro.props;
+const av = "suites" in run;
+const ids = Object.keys(run.adapters).sort((a, b) => run.adapters[a].label.localeCompare(run.adapters[b].label, "en", { sensitivity: "base" }));
+const cellFor = (id: string) => Object.entries(run.cells).find(([path]) => path.startsWith(`${id}/${scenario ?? ""}/`) && (av ? path.endsWith("/sender") : true))?.[1];
+const firstSeed = (found: Cell | undefined): any => found?.status === "ok" ? Object.values(found.seeds)[0] : undefined;
+const shown = (value: unknown, fallback = "Not observed") => value == null || value === "" ? fallback : String(value);
+const versions = (value: Record<string, string> | null | undefined) => value && Object.entries(value).map(([name, version]) => `${name} ${version}`).join(", ");
+const layers = (seed: any) => seed?.layers?.length ? seed.layers.map((layer: any) => layer.width && layer.height ? `${layer.name} (${layer.width}×${layer.height})` : layer.name).join(", ") : undefined;
+const budget = (seed: any) => {
+	const found = seed?.latency_budget;
+	if (!found) return seed?.budget_ms == null ? undefined : `Applied ${seed.budget_ms} ms`;
+	return `Requested ${shown(found.requested_min_ms, "default")}–${shown(found.requested_max_ms, "default")}; applied ${shown(found.applied_min_ms, "not enforced")}–${shown(found.applied_max_ms, "not enforced")}`;
+};
+---
+<section class="method-cards" aria-labelledby="method-cards-title">
+	<h2 id="method-cards-title">Methodology Cards</h2>
+	<p>Observed configuration for each stack in this scenario. Values come from the run manifests and seed evidence.</p>
+	<div class="method-card-grid">
+		{ids.map((id) => {
+			const adapter: any = run.adapters[id];
+			const seed: any = firstSeed(cellFor(id));
+			return <article class="method-card" data-adapter={id}>
+				<h3>{adapter.label}</h3>
+				<dl>
+					<div><dt>Stack</dt><dd>{shown(adapter.stack)}</dd></div>
+					<div><dt>Transport & topology</dt><dd>{shown(adapter.transport)}, {shown(adapter.topology)}</dd></div>
+					<div><dt>Versions / SHAs</dt><dd>{shown(versions(adapter.versions))}</dd></div>
+					<div><dt>Video encoder / decoder</dt><dd>{shown(seed?.encoder)} / {shown(seed?.decoder)}</dd></div>
+					{av && <div><dt>H.264 profile</dt><dd>{shown(seed?.h264_profile)}</dd></div>}
+					<div><dt>Audio encoder</dt><dd>{av ? `${shown(seed?.opus_mode)}${seed?.audio_bitrate_bps == null ? "" : `, ${seed.audio_bitrate_bps} bps`}` : `${shown(seed?.codec?.name)}${seed?.codec?.bits_per_second == null ? "" : `, ${seed.codec.bits_per_second} bps`}`}</dd></div>
+					<div><dt>Shipped demand / observed layers</dt><dd>{av ? `${shown(seed?.audio_bitrate_bps, "No audio bitrate")}; ${shown(layers(seed), "No ladder or simulcast observed")}` : shown(seed?.codec?.bits_per_second, "No bitrate observed")}</dd></div>
+					<div><dt>Latency budget</dt><dd>{shown(budget(seed))}</dd></div>
+					<div><dt>Signaling / route</dt><dd>{shown(seed?.hop?.local ? `${seed.hop.local} → ${seed.hop.remote}` : seed?.hop?.remote)}</dd></div>
+					{av && <div><dt>Opus mode</dt><dd>{shown(seed?.opus_mode)}</dd></div>}
+					{seed?.cpu_limited_pct != null && <div><dt>CPU-limited encoding</dt><dd><span class="objective-badge">{seed.cpu_limited_pct}% of call time</span></dd></div>}
+					{!av && <div><dt>Scenario disclosure</dt><dd>{shown((run.scenarios as any)[scenario ?? ""]?.about)}</dd></div>}
+					{av && scenario === "bw-drop" && <div><dt>Scenario disclosure</dt><dd>Propagation delay is 0 ms for this profile.</dd></div>}
+				</dl>
+			</article>;
+		})}
+	</div>
+</section>
+<style>
+	.method-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+	.method-card { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem; background: var(--surface); }
+	.method-card h3 { margin-top: 0; }
+	.method-card dl { display: grid; gap: .45rem; margin: 0; }
+	.method-card dl div { display: grid; grid-template-columns: minmax(8rem, .8fr) minmax(0, 1.2fr); gap: .6rem; border-top: 1px solid var(--rule); padding-top: .4rem; }
+	.method-card dt { color: var(--soft); }
+	.method-card dd { margin: 0; overflow-wrap: anywhere; }
+	.objective-badge { background: var(--surface); border: 1px solid var(--axis); border-radius: 3px; padding: .1rem .35rem; }
+</style>

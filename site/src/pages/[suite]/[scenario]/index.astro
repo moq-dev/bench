@@ -2,6 +2,7 @@
 import AvTradeoff from "@/components/AvTradeoff.astro";
 import Bitrates from "@/components/Bitrates.astro";
 import Capacity from "@/components/Capacity.astro";
+import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import Page from "@/layouts/Page.astro";
@@ -32,6 +33,8 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 			<li>{scenario.duration_s} s scored after a {run.warmup_s} s warmup</li>
 		</ul>
 	</div>
+	<p><a href={`/${suite}/${name}/compare/`}>Open the synchronized two-stack comparator</a></p>
+	<MethodCards run={run} scenario={`${suite}/${name}`} />
 	{modes.map((mode, i) => (
 		<section aria-labelledby={mode}>
 			<h2 id={mode}>{MODES[mode].label}</h2>

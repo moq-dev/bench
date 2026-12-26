@@ -1,0 +1,32 @@
+---
+import type { Run } from "@/lib/data";
+import type { VoiceRun } from "@/lib/voice/run";
+
+interface Props { run: Run | VoiceRun; adapter: string; scenario: string; mode?: string; seed?: number; voice?: boolean; }
+const { run, adapter, scenario, mode = "sender", seed = run.seeds[0], voice = false } = Astro.props;
+const command = voice ? `nix develop --command python3 -m runner.voice .tmp/reproduce --adapter ${adapter} --profile ${scenario} --seed ${seed}` : `nix develop --command python3 -m runner .tmp/reproduce --adapter ${adapter} --scenario ${scenario} --mode ${mode} --seed ${seed}`;
+const anyRun: any = run;
+const manifest: any = anyRun.files ?? anyRun.file_hashes ?? {};
+const hash = (name: string) => manifest[name] ?? manifest[`${adapter}/${scenario}/${mode}/${seed}/${name}`] ?? manifest[`${adapter}/${scenario}/sender/${seed}/${name}`];
+const profileHash = hash("profile.toml") ?? hash("profile_sha256") ?? anyRun.profile_sha256;
+const corpusHash = hash("corpus") ?? hash("corpus_sha256") ?? anyRun.corpus_manifest_sha256;
+---
+<details class="receipt">
+	<summary>Reproduce this exact cell</summary>
+	<div class="receipt-body">
+		<p>Measured commit <a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit}</code></a></p>
+		<label>Command <textarea readonly rows="2">{command}</textarea></label>
+		<dl><div><dt>Profile SHA-256</dt><dd><code>{profileHash ?? "Verified in files.json"}</code></dd></div><div><dt>Corpus SHA-256</dt><dd><code>{corpusHash ?? "Verified in report.json"}</code></dd></div></dl>
+		<p>The complete verified hashes are recorded in <code>files.json</code> for this run.</p>
+	</div>
+</details>
+<style>
+	.receipt { margin: 1rem 0; border: 1px solid var(--rule); border-radius: 6px; padding: .8rem 1rem; background: var(--surface); }
+	.receipt summary { cursor: pointer; font-weight: 600; }
+	.receipt-body { display: grid; gap: .6rem; margin-top: .8rem; }
+	.receipt textarea { display: block; width: 100%; margin-top: .3rem; font: .85rem/1.4 ui-monospace, monospace; color: inherit; background: var(--paper); border: 1px solid var(--axis); border-radius: 4px; padding: .5rem; }
+	.receipt dl { display: grid; gap: .3rem; margin: 0; }
+	.receipt dl div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: .5rem; }
+	.receipt dt { color: var(--soft); }
+	.receipt dd { margin: 0; overflow-wrap: anywhere; }
+</style>

@@ -1,7 +1,9 @@
 ---
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
+import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
+import Reproduce from "@/components/Reproduce.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Seeds from "@/components/Seeds.astro";
 import Switch from "@/components/Switch.astro";
@@ -55,6 +57,8 @@ const raw = [
 		<p>{scenario.about}</p>
 		<ul class="facts">{conditions(scenario).map((fact) => <li>{fact}</li>)}</ul>
 	</div>
+	<Reproduce run={run} adapter={id} scenario={name} voice />
+	<MethodCards run={run} scenario={name} />
 
 	<Switch
 		label="Same call"

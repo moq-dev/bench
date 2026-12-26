@@ -1,0 +1,55 @@
+---
+import Page from "@/layouts/Page.astro";
+import { latest, type Mode } from "@/lib/data";
+import { media } from "@/lib/views";
+
+export function getStaticPaths() {
+	return Object.entries(latest()?.suites ?? {}).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
+}
+const run = latest();
+const { suite, scenario: name } = Astro.params;
+const scenario = run.scenarios[`${suite}/${name}`];
+const modes = (["sender", "receiver"] as const).filter((mode) => Object.keys(run.cells).some((path) => path.includes(`/${suite}/${name}/${mode}`)));
+const items = Object.keys(run.cells).filter((path) => path.includes(`/${suite}/${name}/`)).map((path) => {
+	const [adapter, , , mode] = path.split("/");
+	return { id: `${adapter}/${mode}`, label: run.adapters[adapter].label, evidence: `${run.base}${path}/`, wire: `${run.base}${path}/${run.seeds[0]}/wire_series.jsonl` };
+});
+const sorted = items.sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" }));
+const firstMode = modes[0] ?? "sender";
+const defaults = sorted.filter((item) => item.id.endsWith(`/${firstMode}`)).slice(0, 2);
+const config = { items, defaultA: defaults[0]?.id, defaultB: defaults[1]?.id, mode: firstMode, seed: run.seeds[0] };
+---
+<Page run={run} tab={suite} title={`Compare ${scenario.label} · bench.moq.dev`} description={`Neutral side-by-side comparison for ${scenario.label}.`}>
+	<div class="lede"><p class="crumbs"><a href={`/${suite}/${name}/`}>{scenario.label}</a></p><h1>Compare two stacks</h1><p>Playback and observed timelines stay synchronized so differences can be inspected without a ranked verdict.</p></div>
+	<section class="comparator" data-comparator aria-labelledby="compare-controls">
+		<script is:inline type="application/json" set:html={JSON.stringify(config).replaceAll("<", "\\u003c")} />
+		<div class="bar" id="compare-controls">
+			<label>Stack A <select name="a">{defaults[0] && <option value={defaults[0].id.split("/")[0]}>{defaults[0].label}</option>}</select></label>
+			<label>Stack B <select name="b">{defaults[1] && <option value={defaults[1].id.split("/")[0]}>{defaults[1].label}</option>}</select></label>
+			<label>Mode <select name="mode">{modes.map((mode) => <option selected={mode === firstMode}>{mode}</option>)}</select></label>
+			<label>Seed <select name="seed">{run.seeds.map((seed) => <option selected={seed === run.seeds[0]}>{seed}</option>)}</select></label>
+		</div>
+		<div class="compare-videos">{[0, 1].map((side) => <video data-side={side} controls preload="metadata" playsinline width="1280" height="360" aria-label={`Stack ${side === 0 ? "A" : "B"}`} />)}</div>
+		<p role="status">Loading the synchronized timeline</p>
+		<svg class="compare-timeline" aria-label="Dual-stack timeline"><title>Video delay, lip sync, freeze lanes and resolution observations for both stacks</title></svg>
+		<p class="legend">Stack A and Stack B use neutral line styles. Freeze marks show delivery completeness. Missing wire throughput evidence is omitted.</p>
+	</section>
+</Page>
+<script>import "@/scripts/comparator";</script>
+<style>
+	.comparator { display: grid; gap: 1rem; }
+	.comparator label { display: grid; gap: .25rem; }
+	.compare-videos { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+	.compare-videos video { width: 100%; height: auto; aspect-ratio: 32 / 9; background: #000; border-radius: 6px; }
+	.compare-timeline { width: 100%; min-height: 12rem; border: 1px solid var(--rule); background: var(--surface); }
+	.compare-timeline .series { fill: none; stroke: var(--pen); stroke-width: 2; }
+	.compare-timeline .side-1 { stroke: var(--pen-2); stroke-dasharray: 6 3; }
+	.compare-timeline .lip { fill: none; stroke: var(--soft); stroke-width: 1.5; }
+	.compare-timeline .resolution { fill: var(--axis); }
+	.compare-timeline .wire { fill: var(--ink); }
+	.compare-timeline .drop { stroke: var(--ink); stroke-width: 1.5; }
+	.compare-timeline .freeze { fill: var(--ink); }
+	.compare-timeline .axis { stroke: var(--rule); }
+	.legend { color: var(--soft); }
+	@media (max-width: 48rem) { .compare-videos { grid-template-columns: 1fr; } }
+</style>

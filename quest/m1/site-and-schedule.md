@@ -86,10 +86,6 @@ Steps:
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - removes MoQ JS double-hop capture overhead and `composited()` stall subtraction
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - mirrors wireless loss/jitter onto ACK/RTCP paths and counts offered vs delivered A/V wire bitrate
 
-## Related
-
-- [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - enriches `bench.moq.dev` scenario and cell pages
-
 ## Closes
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6)

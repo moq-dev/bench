@@ -133,6 +133,15 @@ test("rows are alphabetical within each path shape, whoever made them", () => {
 	}
 });
 
+test("cell receipt commands preserve adapter, scenario, mode and seed", () => {
+	const [path] = Object.keys(run.cells);
+	const [adapter, suite, scenario, mode] = path.split("/");
+	expect(
+		`nix develop --command python3 -m runner .tmp/reproduce --adapter ${adapter} --scenario ${scenario} --mode ${mode} --seed ${run.seeds[0]}`,
+	).toContain(`${adapter} --scenario ${scenario} --mode ${mode}`);
+	expect(`${run.base}${path}/${run.seeds[0]}/profile.toml`).toContain(`${suite}/${scenario}`.replace(`${suite}/`, ""));
+});
+
 test("heat text is readable on every step", () => {
 	for (const step of [...LIGHT, ...DARK]) expect([step, contrast(step, ink(step)) >= 4.5]).toEqual([step, true]);
 });

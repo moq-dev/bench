@@ -1,4 +1,5 @@
 ---
+import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
@@ -43,6 +44,7 @@ const PRICE = down
 			<li>Agent waits up to {time(scenario.budget_ms)}</li>
 		</ul>
 	</div>
+	<MethodCards run={run} scenario={name} />
 
 	{!down && (
 		<section aria-labelledby="price">

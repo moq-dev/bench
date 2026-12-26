@@ -182,6 +182,35 @@ test("synthetic pages say so and stay out of search", () => {
 	}
 });
 
+test("scenario pages expose the neutral comparator and observed methodology cards", () => {
+	for (const scenario of Object.keys(run.scenarios)) {
+		const source = page(`/${scenario}/`);
+		expect(source).toContain(`/${scenario}/compare/`);
+		expect(source).toContain("Methodology Cards");
+	}
+	for (const [path, source] of html) {
+		if (path.includes("/compare/")) {
+			expect(source).toContain("Stack A");
+			expect(source).toContain("Stack B");
+			expect(source).toContain("data-comparator");
+			expect(source).not.toMatch(/winner|best stack/i);
+		}
+	}
+	expect(texts(page("/voice/clean/moq-js-direct/"), ".method-cards")).not.toEqual([]);
+});
+
+test("cell pages include exact-cell reproduction receipts", () => {
+	const av = measured[0]?.at.href;
+	if (av) {
+		const source = page(av);
+		expect(source).toContain("Reproduce this exact cell");
+		expect(source).toContain("nix develop --command python3 -m runner");
+		expect(source).toContain(run.commit);
+	}
+	const voicePage = "/voice/clean/moq-js-direct/";
+	expect(page(voicePage)).toContain("nix develop --command python3 -m runner.voice");
+});
+
 test("A/V panels keep every seed, annotate frame loss on VMAF and list outages with coverage and freezes", () => {
 	let labels = 0;
 	let outages = 0;
