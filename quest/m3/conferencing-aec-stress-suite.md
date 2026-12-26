@@ -154,7 +154,6 @@ yet exercise:
 
 ## Required
 
-- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - provides AECMOS-48k, DNSMOS P.835, clicks/buzz, and True Peak scoring required by these stress rooms
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - locks `voice-epoch-1` before opening `voice-epoch-2`
 
 ## Related

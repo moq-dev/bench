@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .audio import RATE, read_wav, write_wav
+from .audio import RATE, VOICE_PILOT_AMPLITUDE, pilot, read_wav, write_wav
 from .y4m import FPS, Stream, Video, barcode
 
 VIDEO = (
@@ -44,7 +44,6 @@ VOICE_ASSETS = (
     ("rir-medium-room", "https://corpus.moq.dev/voice-epoch-1/rir-medium-room.wav", "4baf5c76b2f35439fb23475f463a85166287bd001ba286ecb8c08b3c9122fde1"),
     ("rir-large-room", "https://corpus.moq.dev/voice-epoch-1/rir-large-room.wav", "ff4d9eeabeba0c260a8f51d6c3f729d804eee9cae8abb6ed338a7072fc2abcaf"),
 )
-VOICE_PILOT_AMPLITUDE = 400
 VOICE_ROLES = {
     **{f"caller-turn-{i:02d}": ("caller_prompt", f"caller-turn-{i:02d}.wav") for i in range(1, 5)},
     **{f"downlink-reply-{i:02d}": ("downlink_reply", f"downlink-reply-{i:02d}.wav") for i in range(1, 3)},
@@ -80,11 +79,6 @@ def validate_voice_manifest(manifest: dict) -> None:
                 raise ValueError(f"invalid {key} for {asset['id']}")
     if seen != set(expected):
         raise ValueError("voice corpus asset set is incomplete")
-
-
-def pilot(samples: int) -> np.ndarray:
-    """Return the deterministic 6 kchip/s pilot sequence."""
-    return np.random.default_rng(1).choice([-VOICE_PILOT_AMPLITUDE, VOICE_PILOT_AMPLITUDE], (samples + 7) // 8).repeat(8)[:samples]
 
 
 def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
