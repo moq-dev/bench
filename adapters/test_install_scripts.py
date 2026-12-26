@@ -3,7 +3,6 @@
 import json
 import os
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,6 +12,17 @@ KNOWN = {"node_modules/esbuild", "node_modules/mediasoup"}
 
 
 class InstallScripts(unittest.TestCase):
+    def test_shell_supplies_pinned_sfu_packages(self):
+        livekit = Path(os.environ["BENCH_LIVEKIT_CLIENT"])
+        modules = Path(os.environ["BENCH_MEDIASOUP_SFU"]) / "node_modules"
+        for adapter in ("webrtc-livekit-sfu", "webrtc-mediasoup-sfu"):
+            pins = json.loads((ROOT / "adapters" / adapter / "package.json").read_text())["dependencies"]
+            for name, version in pins.items():
+                with self.subTest(package=name):
+                    folder = livekit if name == "livekit-client" else modules / name
+                    installed = json.loads((folder / "package.json").read_text())
+                    self.assertEqual((installed["name"], installed["version"]), (name, version))
+
     def test_every_package_turns_them_off(self):
         packages = subprocess.check_output(["git", "ls-files", "*package.json"], cwd=ROOT, text=True).split()
         self.assertTrue(packages)
@@ -26,33 +36,6 @@ class InstallScripts(unittest.TestCase):
                     self.assertIn("ignore-scripts=true", (folder / ".npmrc").read_text().splitlines())
                     lock = json.loads((folder / "package-lock.json").read_text())["packages"]
                     self.assertLessEqual({key for key, entry in lock.items() if entry.get("hasInstallScript")}, KNOWN)
-
-    def test_install_stamp(self):
-        for tool, lock in (("bun", "bun.lock"), ("npm", "package-lock.json")):
-            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                for name in (lock, "package.json", ".npmrc"):
-                    (root / name).touch()
-                installer = root / tool
-                installer.write_text('#!/bin/sh\nmkdir -p node_modules\necho run >> calls\ntest ! -f fail\n')
-                installer.chmod(0o755)
-
-                def install():
-                    subprocess.run([ROOT / "adapters/install-js", "."], cwd=root, check=True,
-                                   env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"})
-
-                install()
-                install()
-                self.assertEqual((root / "calls").read_text().split(), ["run"])
-                (root / lock).write_text("changed")
-                (root / "fail").touch()
-                with self.assertRaises(subprocess.CalledProcessError):
-                    install()
-                (root / "fail").unlink()
-                install()
-                (root / "package.json").write_text("stale")
-                install()
-                self.assertEqual((root / "calls").read_text().split(), ["run"] * 4)
 
 
 if __name__ == "__main__":

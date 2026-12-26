@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import run, synthetic, synthetic_voice, voice
+from . import diff, run, synthetic, synthetic_voice, voice
 from .store import Bucket, encode
 
 # Each suite has its own matrix, folder and pointer, so neither can hold up or change the other's results.
@@ -151,6 +151,11 @@ def main():
         command.add_argument("bundle", type=Path, help="runner output, in a folder named after its run ID")
     command.add_argument("host", type=Path, help="what `check` printed on the host that measured")
     add("pull", "download what the site builds from", suite=False).add_argument("output", type=Path)
+    command = add("diff", "compare two compatible runs and report non-overlapping seed-range shifts", suite=False)
+    command.add_argument("old_run", type=Path)
+    command.add_argument("new_run", type=Path)
+    command.add_argument("--out-json", type=Path)
+    command.add_argument("--out-md", type=Path)
     command = add("preview", "lay out diagnostic bundles for a local site")
     command.add_argument("output", type=Path)
     command.add_argument("bundles", type=Path, nargs="+")
@@ -171,6 +176,15 @@ def main():
             publish(suite, args.bundle, Bucket(), run_id, commit, run.handed_over(args.host.read_text()))
     elif args.command == "pull":
         pull(Bucket(), args.output)
+    elif args.command == "diff":
+        result = diff.compare(json.loads(args.old_run.read_text()), json.loads(args.new_run.read_text()))
+        if args.out_json:
+            write(args.out_json, result)
+        if args.out_md:
+            args.out_md.parent.mkdir(parents=True, exist_ok=True)
+            args.out_md.write_text(diff.markdown(result))
+        if not args.out_json and not args.out_md:
+            print(json.dumps(result, allow_nan=False))
     elif args.command == "preview":
         gaps = dict(gap(suite, text) for text in args.gap)
         preview(suite, args.output, args.bundles, gaps, args.run_id, named(args.run_id), args.seed)

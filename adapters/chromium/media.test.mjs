@@ -166,7 +166,7 @@ test('coalesced frames keep one ordered time each, between their neighbors', () 
 // Play one frame and one audio block through capture's real worker. Both tracks
 // already play before capture starts.
 // They are attached at 70 ms.
-async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, playing = 16, only, rate = 48000, named }) {
+async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, latency = 0.03, feedback = 0, playing = 16, interval = 16, only, rate = 48000, named }) {
 	const close = () => {};
 	const frames = {
 		video: {
@@ -211,13 +211,13 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 	};
 	let refreshes = 0;
 	let calls = 0;
-	// Most callbacks are late and skip a refresh.
+	// Some callbacks skip a refresh, and one arrives a millisecond after its predecessor.
 	globalThis.requestAnimationFrame = (callback) => {
 		if (screen.srcObject) return callback((refreshes += playing));
-		refreshes += calls++ % 5 === 1 ? 1 : 2;
+		refreshes += calls++ === 1 ? 1 : calls % 5 === 0 ? 2 * interval : interval;
 		// Measuring takes real time, which a playing track doesn't wait for.
-		clock = refreshes * 16;
-		setImmediate(callback, refreshes * 16);
+		clock = refreshes;
+		setImmediate(callback, refreshes);
 	};
 	const uploads = [];
 	replies = (path) => uploads.push(path) && { ok: true };
@@ -296,6 +296,11 @@ test('a page-fed frame always scans out, and a late compositor stays visible', a
 test('audio named at another rate is accepted', async () => {
 	const { timestamps } = await record({ timestamp: 0, mediaTime: 0, rate: 44100, named: 44100 });
 	assert.equal(timestamps.audio.length, 1);
+});
+
+test('a single early callback cannot hide a throttled display or shorten scanout', async () => {
+	const { presentation } = await record({ timestamp: 0, mediaTime: 0, interval: 32 });
+	assert.deepEqual([presentation.refresh_ms, presentation.scanout_ms], [32, 32]);
 });
 
 test('a display that slows down once video plays is reported', async () => {

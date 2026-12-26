@@ -231,13 +231,56 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 			`-m publish upload --suite ${suite} ${root}/run/x ${root}/run/host.json\n`,
 		);
 	}
-	// What each suite installs is there, and none of it is the other's.
-	const installs = jobs.measure.steps.filter((each) => each.if);
-	expect(installs.map((each) => each.if)).toEqual(suite.options.map((name) => `env.SUITE == '${name}'`));
-	installs.forEach(({ run = "" }, i) => {
-		for (const [, name] of run.matchAll(/ adapters\/([\w-]+)/g)) {
-			expect([name, name.startsWith("voice-")]).toEqual([name, suite.options[i] === "voice"]);
-			expect(existsSync(join(site, "../adapters", name))).toBeTrue();
+	// The shell supplies JS dependencies for both suites. Only Voice warms native builds.
+	expect(JSON.stringify(jobs.measure.steps)).not.toMatch(/\b(?:npm ci|bun install)\b/);
+	const builds = jobs.measure.steps.filter((each) => each.if?.includes("env.SUITE"));
+	expect(builds.map((each) => each.if)).toEqual(["env.SUITE == 'voice'"]);
+	for (const [, name] of (builds[0].run ?? "").matchAll(/ adapters\/([\w-]+)/g)) {
+		expect(name).toStartWith("voice-");
+		expect(existsSync(join(site, "../adapters", name))).toBeTrue();
+	}
+});
+
+test("publish compares the uploaded run with its immediate predecessor in the same suite", async () => {
+	const name = "Summarize changes since the previous run";
+	const steps = jobs.upload.steps;
+	const index = steps.findIndex((each) => each.name === name);
+	expect(steps[index].if).toBe("inputs.action != 'deploy'");
+	expect(steps[index]).toMatchObject({ env: { RUN_ID: "${{ needs.measure.outputs.run_id }}" } });
+	expect(steps[index - 1].run).toContain("publish pull");
+	expect(steps[index + 1].id).toBe("data");
+	for (const [suite, pointer] of Object.entries({ av: "latest.json", voice: "voice-latest.json" })) {
+		const root = join(temp, "diff", suite);
+		const data = join(root, "data");
+		const summary = join(root, "summary");
+		const run = (run_id: string, epoch = 1) => ({ run_id, epoch, schema_version: 1, run: `runs/${run_id}/run.json` });
+		const current = run("current");
+		const previous = run("before");
+		const compare = async (runs: ReturnType<typeof run>[]) => {
+			await Bun.write(join(data, pointer), JSON.stringify({ suite, runs }));
+			return step("upload", name, join(site, ".."), {
+				SUITE: suite,
+				RUN_ID: current.run_id,
+				RUNNER_TEMP: root,
+				GITHUB_STEP_SUMMARY: summary,
+			});
+		};
+		expect((await compare([current])).ok).toBeTrue();
+		expect((await compare([current, run("other", 2)])).ok).toBeTrue();
+		expect(existsSync(join(data, "diff.json"))).toBeFalse();
+		expect((await compare([previous])).ok).toBeFalse();
+		for (const entry of [current, previous]) {
+			await Bun.write(join(data, entry.run), JSON.stringify({ ...entry, suite, metrics: {}, cells: {}, adapters: {} }));
 		}
-	});
+		const result = await compare([run("later"), current, previous]);
+		expect(result).toEqual({ ok: true, output: "" });
+		expect(await Bun.file(join(data, "diff.json")).json()).toMatchObject({
+			suite,
+			old_run: "before",
+			new_run: "current",
+		});
+		const md = readFileSync(join(data, "diff.md"), "utf8");
+		expect(md).toContain("Component pin changes");
+		expect(readFileSync(summary, "utf8")).toEndWith(md);
+	}
 });
