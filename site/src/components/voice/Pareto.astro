@@ -57,12 +57,12 @@ const panels = drops.flatMap(({ title, names }) =>
 			const unplotted: number[] = [];
 			const points = cells.flatMap(({ name, budget, found }) => {
 				if (found?.status !== "ok") return [];
-				const [late, score, heard] = [readout(run, found, LATE), readout(run, found, key), readout(run, found, HEARD)];
+				const [late, score, heard, trailing] = [readout(run, found, LATE), readout(run, found, key), readout(run, found, HEARD), readout(run, found, "uplink.trailing_lost_ms")];
 				if (!late.spread || !score.spread) {
 					unplotted.push(budget);
 					return [];
 				}
-				return [{ name, budget, late, score, heard, x: x(late.spread.median), y: y(score.spread.median) }];
+				return [{ name, budget, late, score, heard, trailing, x: x(late.spread.median), y: y(score.spread.median) }];
 			});
 			// Budgets that end up in the same place share a dot and a label.
 			const dots: { x: number; y: number; points: typeof points }[] = [];
@@ -155,7 +155,7 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 									const [first] = dot.points;
 									const spans = [first.late.spread, first.score.spread];
 									return (
-										<g data-tip={`${adapter.label}, ${budgeted ? label(dot.points.map((point) => point.budget)).replace(/( budget)?$/, " budget") : FIXED}`} data-lines={dot.points.flatMap((point) => [`${dot.points.length > 1 ? `${time(point.budget)}: ` : ""}${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`]).join("|")}>
+									<g data-tip={`${adapter.label}, ${budgeted ? label(dot.points.map((point) => point.budget)).replace(/( budget)?$/, " budget") : FIXED}`} data-lines={dot.points.flatMap((point) => [`${dot.points.length > 1 ? `${time(point.budget)}: ` : ""}${[point.late, point.score, point.heard, point.trailing].map((value) => beside(value)).join(", ")}`]).join("|")}>
 											{spans[0] && <path class="range" d={`M${x(spans[0].min)} ${dot.y}H${x(spans[0].max)}`} />}
 											{spans[1] && <path class="range" d={`M${dot.x} ${y(spans[1].min)}V${y(spans[1].max)}`} />}
 											<circle class="hit" cx={dot.x} cy={dot.y} r="14" />

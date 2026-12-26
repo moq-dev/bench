@@ -74,7 +74,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	};
 	const timing = {};
 	const states = [];
-	let requestRecovery = () => {};
+	let requestRecovery = () => reportError(Error('connection failed'));
 	let connected = Promise.withResolvers();
 	pc.onconnectionstatechange = () => {
 		states.push({ monotonic_ms: stamp(now()), state: pc.connectionState });
@@ -195,6 +195,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	}
 	let recovery;
 	requestRecovery = () => {
+		if (restarts) return reportError(Error('multiple ICE restarts'));
 		if (!recovery) {
 			recovery = recover().catch(reportError).finally(() => { recovery = undefined; });
 		}

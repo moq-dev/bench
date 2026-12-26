@@ -453,7 +453,7 @@ class Voice(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("adapters", [])), catalog["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), catalog["metrics"].keys())
         # Words and lateness are one trade, so neither goes without the other, nor without what was heard.
-        for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
+        for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.speech_coverage_pct"}),
                            ("uplink.entity_accuracy_pct", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
                            ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
                            ("uplink.rebind_wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),

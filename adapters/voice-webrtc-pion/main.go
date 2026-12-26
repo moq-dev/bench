@@ -288,6 +288,7 @@ func (c *config) agent(ctx context.Context) error {
 		close(finished)
 		return handoffs[0], nil
 	})
+	// Resolve through the directory descriptor because Unix socket paths are limited to 108 bytes.
 	controlDir, err := os.Open(c.ControlDir)
 	if err != nil {
 		return err
