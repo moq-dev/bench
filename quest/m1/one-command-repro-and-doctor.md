@@ -94,5 +94,4 @@ Implementation steps:
 
 ## Related
 
-- [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - removes the manual `npm ci`/`bun install` step so `just smoke` works out of the box
 - [Replace the 400 Hz schedstat profiler in runner/host.py with a 1 Hz monitor](/quest/m0/simplify-host-monitor.md) - updates `doctor`'s `schedstat` check once removed

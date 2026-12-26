@@ -1,12 +1,12 @@
 # mediasoup SFU
 
-Run from the repository root. Install the pinned packages first, because the
-runner only bundles `peer.js` from them, once before the first capture. The install runs no scripts, so it
-does not download mediasoup's prebuilt worker. The [flake](worker.nix) pins that release
-by hash and names it in `MEDIASOUP_WORKER_BIN`.
+Run from the repository root on Linux. The dev shell supplies the [pinned
+packages](package.nix) in `BENCH_MEDIASOUP_SFU` with install scripts disabled.
+The [worker](worker.nix) is pinned separately in `MEDIASOUP_WORKER_BIN`.
+Before the first capture, the runner bundles the current `peer.js` offline
+into `.tmp/` with the pinned esbuild.
 
 ```sh
-quest gate nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
 quest gate nix develop --command python3 -m runner .tmp/mediasoup --adapter webrtc-mediasoup-sfu --scenario low-bw
 ```
 
@@ -26,7 +26,7 @@ two-channel RTP mapping with stereo disabled.
 
 The [shared Chromium I/O module](../chromium/) injects the stamped clip and
 captures decoded tracks. The sender waits for both legs to connect and for
-the receiver to attach its capture. Capture continues for six seconds after
+the receiver to attach its capture. Capture continues for ten seconds after
 the last frame, beyond epoch 1's longest queue.
 
 A fake microphone, opened after recording and never sent, makes Chromium name

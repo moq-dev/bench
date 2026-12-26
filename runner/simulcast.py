@@ -1,20 +1,38 @@
-"""Runtime evidence that an SFU simulcast or relay ABR ladder was really offered."""
+"""Runtime evidence for sending layers and WebRTC encoder limitations."""
 
 from .matrix import ROWS, Cell
 
 LIMITATIONS = ("bandwidth", "cpu", "none", "other")
 
 
-def verify(cell: Cell, manifest: dict):
-    """Reject a missing or collapsed ladder for topologies that require one."""
+def verify(cell: Cell, manifest: dict) -> float | None:
+    """Validate the offered layers and return the highest active WebRTC CPU percentage."""
     topology = ROWS[cell.adapter].topology
     if topology == "sfu":
-        simulcast(cell, section(manifest, "simulcast"))
+        return simulcast(cell, section(manifest, "simulcast"))
+    elif topology == "p2p":
+        return cpu_percent(cell, manifest)
     elif topology == "relay":
         ladder(cell, section(manifest, "ladder"))
 
 
-def simulcast(cell: Cell, observed: dict):
+def cpu_percent(cell: Cell, layer: dict) -> float:
+    """Use Chromium's four cumulative durations, even if the current reason changed."""
+    durations = section(layer, "quality_limitation_durations")
+    if (layer.get("quality_limitation_reason") not in LIMITATIONS
+            or not all(number(durations.get(reason)) for reason in LIMITATIONS)):
+        raise ValueError("invalid quality limitation observations")
+    bandwidth, cpu, none, other = (durations[key] for key in LIMITATIONS)
+    if cell.scenario == "clean" and cpu > 0:
+        raise ValueError("CPU limitation on Clean")
+    # Match the addition order in webrtc-stats.mjs for an exact cross-check.
+    total = bandwidth + cpu + none + other
+    if not number(total):
+        raise ValueError("invalid quality limitation total")
+    return 100 * cpu / total if total else 0.0
+
+
+def simulcast(cell: Cell, observed: dict) -> float:
     """Allow only bandwidth-limited top rungs of a shaped uplink to stay dormant."""
     encodings = records(observed, "encodings")
     rids = names(encodings, "encodings", "rid")
@@ -37,12 +55,9 @@ def simulcast(cell: Cell, observed: dict):
     # Encodings define the rung order, since getStats() does not promise one.
     layers = sorted(layers, key=lambda layer: rids.index(layer["rid"]))
     for layer in layers:
-        durations = layer.get("quality_limitation_durations")
-        if (layer.get("quality_limitation_reason") not in LIMITATIONS or not isinstance(durations, dict)
-                or not all(number(durations.get(reason)) for reason in LIMITATIONS)):
-            raise ValueError(f"missing quality limitation on {layer['rid']}")
         if layer.get("codec") not in (None, "video/h264"):
             raise ValueError(f"unexpected codec on {layer['rid']}")
+    percentages = [cpu_percent(cell, layer) for layer in layers]
     sending = [transmitted(layer, "rid") for layer in layers]
     active = [layer for layer, sent in zip(layers, sending) if sent]
     if not active:
@@ -65,6 +80,7 @@ def simulcast(cell: Cell, observed: dict):
             raise ValueError("dormant simulcast RID below a transmitting one")
         if not any(layer["quality_limitation_durations"]["bandwidth"] > 0 for layer in active):
             raise ValueError("dormant simulcast RID without bandwidth limitation")
+    return max(pct for pct, sent in zip(percentages, sending) if sent)
 
 
 def ladder(cell: Cell, observed: dict):
@@ -114,7 +130,7 @@ def names(entries, source, key):
 
 def number(value):
     """Accept a non-negative JSON number, which excludes booleans."""
-    return type(value) in (int, float) and value >= 0
+    return type(value) in (int, float) and 0 <= value < float("inf")
 
 
 def descending(values, strict=True):

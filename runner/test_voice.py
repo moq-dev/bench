@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from . import batch, host, supervisor
+from . import batch, host, netns, supervisor
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
@@ -496,13 +496,31 @@ class VoiceRunner(Isolated):
             with self.assertRaisesRegex(ValueError, "missing kernel counters"):
                 unsent_share(missing, 33_000)
 
+    def test_anchor_consumes_complete_lines_once(self):
+        started = time.monotonic()
+        offsets = {}
+        def poll():
+            return network._anchor_time(self.root, "first-audio", started, offsets)
+
+        self.assertIsNone(poll())
+        stamp = time.monotonic() * 1000
+        event = json.dumps(dict(event="first_audio", monotonic_ms=stamp)) + "\n"
+        (self.root / "caller.events.jsonl").write_text(event)
+        path = self.root / "agent.events.jsonl"
+        path.write_text('{"event":"listening"}\n' + event[:-2])
+        self.assertIsNone(poll())
+        with path.open("a") as stream:
+            stream.write(event[-2:])
+        self.assertEqual(poll(), stamp / 1000)
+        self.assertIsNone(poll())
+
     def test_anchor_must_share_the_capture_clock(self):
         started = time.monotonic()
         path = self.root / "caller.events.jsonl"
 
         def anchor(stamp):
             path.write_text(json.dumps({"event": "utterance_started", "monotonic_ms": stamp}) + "\n")
-            return network._anchor_time(self.root, "utterance", started)
+            return network._anchor_time(self.root, "utterance", started, {})
 
         now = time.monotonic() * 1000
         self.assertEqual(anchor(now), now / 1000)
@@ -532,6 +550,19 @@ class VoiceRunner(Isolated):
                 index(self.root, completed)
             with self.assertRaisesRegex(ValueError, "unsupported voice report"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
+
+    def test_only_live_capture_keeps_a_second_of_step_margin(self):
+        from adapters.voice_live import Live
+
+        def check(output, *, adapter):
+            self.assertTrue(netns.on_schedule(0, 999))
+            self.assertFalse(netns.on_schedule(0, 1000))
+
+        with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
+              patch.object(run, "run_voice", side_effect=check) as capture):
+            Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
+            capture.assert_called_once()
+            self.assertFalse(netns.on_schedule(0, 100))
 
     def test_byte_floor_rebind_and_backend(self):
         path = self.root / "impairment.report.json"

@@ -7,8 +7,8 @@ WebTransport. Run from the repository root on an idle benchmark host.
 quest gate nix develop --command python3 -m runner .tmp/js-relay --adapter moq-js-relay --scenario low-bw
 ```
 
-The dev shell bundles the page from the pinned `moq` input into
-`$BENCH_MOQ_JS_RELAY`, because the capture namespaces have no network. The relay
+Before capture the runner builds the shared page offline in `.tmp/moq-js-relay/`
+using the pinned MoQ sources, packages and libav from the dev shell. The relay
 is the native rows' `moq-relay`, from the same pin.
 
 [MoQ JS Direct](../moq-js-direct/) shares `browser.py`, `driver.mjs` and the page, all on the [shared driver](../chromium/).
@@ -25,6 +25,7 @@ The roles hand over through the control directory.
 | File | Meaning |
 | --- | --- |
 | `relay.json` | The relay's port and certificate hash, which both browsers pin |
+| `sessions.json` | Source sockets the relay reports as connected at the end of the clip |
 | `recording` | The receiver's audio graph runs, so the source clock can start |
 | `origin.json` | Frame 0 started playing |
 | `sent` | The source clip ended. Queued media still drains |
@@ -50,7 +51,8 @@ Both ends use the shared [track source and capture](../chromium/).
 
 Fields match [the native rows](../moq-native/) where both report the same thing.
 
-- `hop` pairs the URL Chromium dialed with its socket in `/proc/net/udp`. A
+- `hop` pairs the URL Chromium dialed with the one socket in `/proc/net/udp`
+  also present in the relay's live `/sessions` table. A
   WebSocket or a dial to any other host voids the run. `connection` counts dials
   and sessions per role.
 - `ladder.catalog_renditions` is the catalog the subscriber received.
