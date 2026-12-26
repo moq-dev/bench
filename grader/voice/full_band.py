@@ -1,4 +1,4 @@
-"""Frozen pre-v10 A/V baseline used only for Voice calibration and regression tests."""
+"""Frozen pre-v11 A/V baseline used only for Voice calibration and regression tests."""
 
 from bisect import bisect_right
 
