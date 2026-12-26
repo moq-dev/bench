@@ -132,6 +132,20 @@ INSTALL = ("package.json", "package-lock.json", "bun.lock", ".npmrc")
 
 # These files enter through scripts, CLI arguments and browser routes, outside language imports.
 def runtime_inputs(name):
+    if name == "quest-check":
+        yield from map(Path, ("quest.toml", "AGENTS.md", "CLAUDE.md", "flake.lock"))
+        for path in FILES:
+            if path.parts[0] in (".agents", ".claude") and path.name == "SKILL.md":
+                yield path
+            if path.parts[:2] == (".github", "workflows"):
+                yield path
+            if path.parts[0] == "quest" and path.suffix == ".md":
+                yield path
+                for link in re.findall(r"\]\(/([^#)]+)", (ROOT / path).read_text()):
+                    yield Path(link)
+    if name == "voice-websocket-tcp":
+        # TestScenarioKind opens policyPath relative to the Go module.
+        yield Path("profiles/voice-epoch-1/policy.toml")
     if name == "runner":
         yield from (p for p in FILES if p.parent == Path("runner/fixtures"))
     if name in ("voice-runner", "voice-netem"):

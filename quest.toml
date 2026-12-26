@@ -9,12 +9,12 @@ shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sf
 
 [tests.cache-scopes]
 tier = "pr"
-paths = ["test_cache.py", "quest.toml", "adapters/**", "grader/**", "runner/**", "site/**", "publish/**", "profiles/**", "flake.lock", ".github/workflows/**", "**/*.py", "**/*.rs", "**/*.js", "**/*.mjs", "**/*.ts", "**/Cargo.toml"]
+paths = ["test_cache.py", "quest.toml", "quest/**", "adapters/**", "grader/**", "runner/**", "site/**", "publish/**", "profiles/**", "flake.lock", ".github/workflows/**", "**/*.py", "**/*.rs", "**/*.js", "**/*.mjs", "**/*.ts", "**/Cargo.toml"]
 run = "python3 -m unittest -v test_cache"
 
 [tests.quest-check]
 tier = "pr"
-paths = ["quest/**", "quest.toml"]
+paths = ["quest/**", "quest.toml", ".agents/skills/**", ".claude/skills/**", "AGENTS.md", "CLAUDE.md", ".github/workflows/**", "flake.lock", "publish/README.md"]
 run = "quest check"
 
 [tests.grader]
@@ -147,7 +147,7 @@ run = "node --test adapters/voice-webrtc-chrome/track.test.mjs"
 
 [tests.voice-websocket-tcp]
 tier = "pr"
-paths = ["adapters/voice-websocket-tcp/**/*.go", "adapters/voice-websocket-tcp/go.mod", "adapters/voice-websocket-tcp/go.sum"]
+paths = ["adapters/voice-websocket-tcp/**/*.go", "adapters/voice-websocket-tcp/go.mod", "adapters/voice-websocket-tcp/go.sum", "profiles/voice-epoch-1/policy.toml"]
 run = "go test -C adapters/voice-websocket-tcp ./..."
 
 [tests.voice-websocket-tcp-netem]
