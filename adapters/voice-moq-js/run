@@ -149,10 +149,7 @@ def agent(args, work):
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:
-        native = os.environ.get("BENCH_MOQ_NATIVE")
-        if not native:
-            raise RuntimeError("BENCH_MOQ_NATIVE is required for moq-relay")
-        versions["moq-relay"] = (Path(native) / "revision").read_text().strip()
+        versions["moq-relay"] = (Path(os.environ["BENCH_MOQ_NATIVE"]) / "revision").read_text().strip()
     transport, = {session["transport"] for session in observed["sessions"]}
     rendition = observed["rendition"]
     manifest = {

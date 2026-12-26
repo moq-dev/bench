@@ -485,6 +485,10 @@ caller interrupts the reply `far_lead_ms` after it starts playing and echoes the
 profile's `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms` and `enr_db` in its
 metadata. Shared metadata fields must agree. The runner merges the observations before grading.
 
+Each role must report the component pins listed for that role in `VOICE_ROWS`.
+The merged manifest prefixes each pin with `caller.` or `agent.`. The `moq`
+and `moq-relay` pins must equal the locked `moq` revision from `flake.lock`.
+
 Voice cells emit `impairment.report.json`. Every transport uses the unprivileged
 two-network-namespace Linux `veth` and `tc netem` harness, with the same
 directional packet accounting, queueing, bursts, slots, and event-anchored phase
