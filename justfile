@@ -16,6 +16,6 @@ ci *args:
 voice-verify *args:
 	quest test --only voice-corpus-live {{args}}
 
-# Format Nix and shell scripts with treefmt.
+# Format Nix files and .envrc with treefmt.
 fix:
 	nix fmt

@@ -62,7 +62,7 @@
       python = false;
 
       perSystem =
-        { pkgs, system }:
+        { pkgs, system, ... }:
         let
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers.override {
             withFirefox = false;
