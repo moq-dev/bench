@@ -101,13 +101,22 @@ class Runner(Folder):
             with self.subTest(key=key), patch.dict(rows[-3]["down"], {key: value}), self.assertRaises(ValueError):
                 path.write_text("".join(json.dumps(row) + "\n" for row in rows))
                 transport.verify_wire(SENDER, self.impaired, path)
-        for broken in (rows[:-1], rows[:-2] + [rows[-3], rows[-1]]):
-            with self.assertRaises(ValueError):
+        for broken, message in ((rows[:-1], "scored sample"), (rows[:-3] + rows[-2:], "excessive gap")):
+            with self.assertRaisesRegex(ValueError, message):
                 path.write_text("".join(json.dumps(row) + "\n" for row in broken))
                 transport.verify_wire(SENDER, self.impaired, path)
         # Startup samples may be late or absent. Scored boundaries remain required.
         path.write_text("".join(json.dumps(row) + "\n" for row in rows[1:]))
         transport.verify_wire(SENDER, self.impaired, path)
+
+    def test_step_options(self):
+        from .__main__ import step_options
+        cell = Cell(RECEIVER.adapter, "bufferbloat", "cellular-step", "receiver")
+        (self.root / "evidence").mkdir()
+        steps = [dict(direction=way, applied_ms=at) for way, at in (("up", 45001), ("down", 45002), ("down", 55009))]
+        (self.root / "evidence/impairment.report.json").write_text(json.dumps(dict(origin_ms=5000, steps=steps)))
+        self.assertEqual(step_options(cell, self.root), ("--drop-ms", "40002", "--recovery-ms", "50009"))
+        self.assertEqual(step_options(SENDER, self.root), ())
 
     def test_directional_byte_floor(self):
         for cell, other in ((SENDER, "down"), (RECEIVER, "up")):
@@ -942,6 +951,9 @@ class Netns(unittest.TestCase):
         with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
               # Fixture runs publish no scores, so they do not need an idle host.
               patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
+              # The fixture also disables the host monitor, so synthetic supervisor
+              # scheduling is not evidence about the production wire bound.
+              patch.object(transport, "WIRE_GAP_MS", math.inf),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
             pins = transport.capture(cell, seed, source, work, keep_failed=True)
         self.assertEqual(pins, bend.get("versions", dict(chromium="145.0.0.1")))
