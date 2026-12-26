@@ -64,7 +64,7 @@ run = "node --test adapters/chromium/webrtc-stats.test.mjs"
 
 [tests.chromium-driver]
 tier = "pr"
-paths = ["adapters/chromium/driver.mjs", "adapters/chromium/driver.test.mjs", "adapters/chromium/webrtc-stats.mjs"]
+paths = ["adapters/chromium/driver.mjs", "adapters/chromium/driver.test.mjs", "adapters/chromium/webrtc-stats.mjs", "adapters/chromium/media.mjs"]
 run = "node --test adapters/chromium/driver.test.mjs"
 
 [tests.chromium-room]
