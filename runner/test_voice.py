@@ -556,35 +556,37 @@ class VoiceRunner(Isolated):
         from adapters.voice_live import Live
 
         def check(output, *, adapter):
-            self.assertTrue(netns.on_schedule(0, 999))
-            self.assertFalse(netns.on_schedule(0, 1000))
+            self.verify_rebind(scheduled_ms=0, timestamp_ms=999)
+            with self.assertRaisesRegex(ValueError, "delta_ms=1000 limit_ms=1000"):
+                self.verify_rebind(scheduled_ms=0, timestamp_ms=1000)
 
         with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
               patch.object(run, "run_voice", side_effect=check) as capture):
             Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
             capture.assert_called_once()
-            self.assertFalse(netns.on_schedule(0, 100))
+            with self.assertRaisesRegex(ValueError, "delta_ms=100 limit_ms=100"):
+                self.verify_rebind(scheduled_ms=0, timestamp_ms=100)
 
-    def test_byte_floor_rebind_and_backend(self):
+    def verify_rebind(self, *, scheduled_ms=0.5, timestamp_ms=1.0, **update):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
                   "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
-                  "phase_evidence": [{"phase": 0, "counter": 250, "scheduled_ms": 0.5, "timestamp_ms": 1.0}],
+                  "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
                   "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
-        def verify(**update):
-            path.write_text(json.dumps({**report, **update}))
-            return verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind",
-                                     seed=2, require_rebind=True)
-        self.assertTrue(verify().byte_floor)
+        path.write_text(json.dumps({**report, **update}))
+        return verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind",
+                                 seed=2, require_rebind=True)
+
+    def test_byte_floor_rebind_and_backend(self):
+        self.assertTrue(self.verify_rebind().byte_floor)
         for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):
-                verify(**bad)
+                self.verify_rebind(**bad)
         # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
-            phase = {**report["phase_evidence"][0], "scheduled_ms": scheduled}
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
-                verify(phase_evidence=[phase])
+                self.verify_rebind(scheduled_ms=scheduled)
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
