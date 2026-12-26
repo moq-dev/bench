@@ -157,6 +157,16 @@ class Live(Isolated):
         self.assertGreater(min(matched), 0)
         return latency
 
+    def assert_p2p_signaling(self, manifest, *addresses):
+        """Each HTTP exchange must be visible on both ends of the same TCP connection."""
+        caller, agent = manifest["signaling"], manifest["agent"]["signaling"]
+        self.assertEqual([s["local"].split(":")[0] for s in caller], list(addresses))
+        self.assertEqual([s["remote"] for s in caller], [manifest["hop"]["remote"]] * len(addresses))
+        self.assertEqual([(s["local"], s["remote"]) for s in caller], [(s["remote"], s["local"]) for s in agent])
+        for sockets in (caller, agent):
+            times = [s["monotonic_ms"] for s in sockets]
+            self.assertEqual(times, sorted(times))
+
     def assert_cold(self, folder, rtt_ms):
         """The caller talks through the handshake, so its first words are lost."""
         latency = self.track(folder, "uplink")

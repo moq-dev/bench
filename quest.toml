@@ -70,7 +70,7 @@ run = "node --test adapters/chromium/webrtc-stats.test.mjs"
 
 [tests.chromium-driver]
 tier = "pr"
-paths = ["adapters/chromium/driver.mjs", "adapters/chromium/driver.test.mjs", "adapters/chromium/webrtc-stats.mjs", "adapters/chromium/media.mjs"]
+paths = ["adapters/chromium/driver.mjs", "adapters/chromium/driver.test.mjs", "adapters/chromium/webrtc-stats.mjs", "adapters/chromium/media.mjs", "adapters/chromium/speaker.mjs", "adapters/chromium/tap.mjs"]
 run = "node --test adapters/chromium/driver.test.mjs"
 
 [tests.chromium-room]
@@ -91,12 +91,12 @@ run = "python3 -m unittest discover -v -s adapters/moq-native"
 
 [tests.chromium-audio]
 tier = "pr"
-paths = ["adapters/chromium/audio.mjs", "adapters/chromium/audio.test.mjs", "adapters/chromium/worker.mjs", "adapters/chromium/media.mjs"]
+paths = ["adapters/chromium/audio.mjs", "adapters/chromium/audio.test.mjs", "adapters/chromium/worker.mjs", "adapters/chromium/media.mjs", "adapters/chromium/speaker.mjs", "adapters/chromium/tap.mjs"]
 run = "node --test adapters/chromium/audio.test.mjs"
 
 [tests.chromium-media]
 tier = "pr"
-paths = ["adapters/chromium/media.mjs", "adapters/chromium/media.test.mjs", "adapters/chromium/worker.mjs", "adapters/chromium/audio.mjs"]
+paths = ["adapters/chromium/media.mjs", "adapters/chromium/media.test.mjs", "adapters/chromium/worker.mjs", "adapters/chromium/audio.mjs", "adapters/chromium/speaker.mjs", "adapters/chromium/tap.mjs"]
 run = "node --test adapters/chromium/media.test.mjs"
 
 [tests.chromium-webtransport]
@@ -169,10 +169,10 @@ phase = "fast"
 paths = ["adapters/voice-websocket-tcp/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-websocket-tcp"
 
-[tests.voice-moq-js-page]
+[tests.chromium-speaker]
 tier = "pr"
-paths = ["adapters/voice-moq-js/speaker*.mjs"]
-run = "node --test adapters/voice-moq-js/speaker.test.mjs"
+paths = ["adapters/chromium/speaker*.mjs"]
+run = "node --test adapters/chromium/speaker.test.mjs"
 
 # Browsers play audio in real time here, so run before the builds that would starve them.
 [tests.voice-moq-js]

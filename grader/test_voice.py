@@ -492,6 +492,33 @@ class VoiceTracking(unittest.TestCase):
         heard[[sample // STEP for sample in matches]] = True
         return 100 * heard[self.steps].mean(), matches
 
+    def test_locate_frontier_matches_quadratic_reference(self):
+        rng = np.random.default_rng(19)
+        nodes = []
+        for step in range(90):
+            for _ in range(rng.integers(1, 4)):
+                position = step * STEP + int(rng.integers(-2 * STEP, 8 * STEP))
+                nodes.append((step, position, float(rng.uniform(0.5, 1))))
+
+        steps, positions, scores = (np.array(column) for column in zip(*nodes))
+        offsets = positions - steps * STEP
+        totals = scores.copy()
+        previous = np.full(len(nodes), -1)
+        for node, first in enumerate(np.searchsorted(steps, steps)):
+            later = np.clip(np.ceil((offsets[node] - offsets[:first] - align.JITTER) / STEP), 0, 4)
+            before = np.where(positions[:first] + STEP - align.JITTER <= positions[node], totals[:first] - later, 0)
+            if len(before) and before.max() > 0:
+                previous[node] = before.argmax()
+                totals[node] += before.max()
+        expected = {}
+        node = int(totals.argmax())
+        while node >= 0:
+            expected[int(steps[node]) * STEP] = int(positions[node])
+            node = previous[node]
+
+        with patch.object(align, "_nodes", return_value=nodes), patch.object(align, "_spliced", return_value={}):
+            self.assertEqual(align.locate(np.zeros(STEP), np.zeros(STEP), np.zeros(STEP), np.zeros(STEP)), expected)
+
     def test_voip_mode_is_heard(self):
         for kbps in calibrate.VOIP_KBPS:
             with self.subTest(kbps=kbps):

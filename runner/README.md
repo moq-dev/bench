@@ -213,6 +213,10 @@ the device only with a schema bump, and never for one row.
 
 A browser player that cannot use the [shared capture](../adapters/chromium/) must still time
 both tracks at the user and report the same `receiver.presentation` fields.
+For MoQ browser receivers, the canvas provides no compositor feedback, so
+`display_feedback_ms` is null and every painted video needs a full measured
+refresh of scanout. The speaker tap includes the device delay. Its
+`speaker_withdrawn_ms` must be zero, just as for Voice.
 
 ### Simulcast and ABR ladders
 
@@ -476,7 +480,10 @@ rate, channels, and versions. The agent reports its bound `local` socket,
 `encoded_bytes.down`, and the ordered `peer_history` for every NAT-rebind flow.
 An agent hosting a relay or SFU also reports its live `server_pid` in the capture namespace.
 The caller reports `encoded_bytes.up`, selected hop, interface, and playout
-settings. Uplink profiles must emit a monotonic `utterance_started` or
+settings. WebRTC-UDP roles also report a non-empty `signaling` list of
+`{local, remote, monotonic_ms}` live-socket observations. P2P rows report it
+from both roles, and NAT-rebind rows include an observation at or after the
+supervisor's `rebound_ms`. Uplink profiles must emit a monotonic `utterance_started` or
 `speech_started` event. NAT-rebind callers bind the initial caller veth address
 and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output

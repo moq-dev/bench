@@ -29,10 +29,15 @@ class LiveKit(Live):
         self.assertEqual(manifest["bitrate_bps"], 32_000)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
         self.assert_cold(cells["cold-connect-200"], 200)
-        self.assertEqual(self.manifest(cells["cold-connect-200"])["signaling_hosts"], ["10.231.0.2"])
-        hosts = self.manifest(cells["nat-rebind"])["signaling_hosts"]
-        self.assertGreaterEqual(len(hosts), 2)
-        self.assertEqual(set(hosts), {"10.231.0.2"})
+        for profile in ("clean", "cold-connect-200", "nat-rebind"):
+            sockets = self.manifest(cells[profile])["signaling"]
+            self.assertEqual({(s["local"], s["remote"]) for s in sockets}, {(None, "10.231.0.2:7880")})
+            if profile == "nat-rebind":
+                phase, = json.loads((cells[profile] / "backend.json").read_text())["phase_evidence"]
+                self.assertLess(sockets[0]["monotonic_ms"], phase["rebound_ms"])
+                self.assertGreaterEqual(sockets[-1]["monotonic_ms"], phase["rebound_ms"])
+            else:
+                self.assertEqual(len(sockets), 1)
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
 

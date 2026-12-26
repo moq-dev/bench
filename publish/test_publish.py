@@ -741,6 +741,17 @@ class Voice(Cases, unittest.TestCase):
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
+    def test_publish_rejects_missing_or_off_veth_webrtc_signaling(self):
+        cell = next(c for c in voice.matrix() if c.adapter == "webrtc-chrome-default" and c.profile == "clean")
+        for mutate in (lambda value: value.pop("signaling"),
+                       lambda value: value["signaling"][0].update(remote="127.0.0.1:50000")):
+            root = self.copy()
+            path = root / cell.path / "1/adapter.json"
+            self.rewrite(path, mutate)
+            self.reindex(root)
+            with self.assertRaisesRegex(ValueError, "signaling"):
+                voice.check(root)
+
     def test_resources_only_during_call(self):
         root = self.copy()
         cell = next(c for c in self.cells if c.adapter == "moq-js-relay")
