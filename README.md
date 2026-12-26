@@ -44,7 +44,8 @@ nix develop --command just smoke
 ```
 
 Use `nix develop --command just prefetch` to download and verify all pinned media,
-Voice assets, and the Parakeet model before an offline run.
+Voice assets, perceptual weights, and the Parakeet model before offline media and
+grading work. Adapter build steps may still need their normal toolchain inputs.
 
 After each suite’s first publication, these links follow its newest complete run.
 The JSON includes component versions, Clean measurements and immutable chart URLs.

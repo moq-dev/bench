@@ -8,7 +8,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .batch import DISK_BYTES, MEMORY_BYTES
+from .batch import MEMORY_BYTES
+
+DOCTOR_DISK_BYTES = 7 * 10**9
 
 
 def _version(text: str) -> tuple[int, ...] | None:
@@ -91,13 +93,16 @@ def check(path: Path = Path.cwd()) -> bool:
     schedstat = Path("/proc/self/schedstat").is_file() if linux else False
     ok &= _line("schedstat", schedstat, "/proc/self/schedstat is present" if schedstat else "missing /proc/self/schedstat")
 
+    path = path.absolute()
+    while not path.exists() and path != path.parent:
+        path = path.parent
     try:
         disk = shutil.disk_usage(path).free
     except OSError as error:
         disk, ok = 0, False
         print(f"FAIL disk: {error}")
-    disk_ok = disk >= DISK_BYTES
-    ok &= _line("disk", disk_ok, f"{disk / 10**9:.1f} GB free (requires {DISK_BYTES / 10**9:.1f} GB)")
+    disk_ok = disk >= DOCTOR_DISK_BYTES
+    ok &= _line("disk", disk_ok, f"{disk / 10**9:.1f} GB free (requires {DOCTOR_DISK_BYTES / 10**9:.1f} GB)")
     if _tmpfs(path) == "tmpfs":
         print(f"WARN output path {path} is on tmpfs. Captures can exhaust volatile memory.")
 
@@ -109,11 +114,14 @@ def check(path: Path = Path.cwd()) -> bool:
         memory = psutil.virtual_memory().available
     except ImportError:
         memory = 0
-    required_memory = physical * MEMORY_BYTES
-    ok &= _line("memory", memory >= required_memory,
-                f"{memory / 10**9:.1f} GB available for {physical} physical cores "
-                f"(requires {required_memory / 10**9:.1f} GB, {MEMORY_BYTES / 10**9:.1f} GB/core)")
-    print("NOTE moq-native uses a monotonic media clock. NTP wall-clock stepping can still disturb logs and run timestamps.")
+    memory_ok = memory >= MEMORY_BYTES
+    ok &= _line("memory", memory_ok,
+                f"{memory / 10**9:.1f} GB available (requires {MEMORY_BYTES / 10**9:.1f} GB minimum)")
+    if memory < physical * MEMORY_BYTES:
+        print(f"WARN only {memory / 10**9:.1f} GB is available for {physical} physical cores. "
+              f"Batch grading will use fewer workers than {MEMORY_BYTES / 10**9:.1f} GB/core.")
+    print("NOTE moq-native uses wall-clock frame times. A wall-clock step during capture voids the run. "
+          "Slew NTP or pause stepping while measuring.")
     return bool(ok)
 
 

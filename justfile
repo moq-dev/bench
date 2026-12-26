@@ -26,7 +26,9 @@ voice *args:
 
 # Build synthetic site data locally.
 site *args:
-	python3 -m publish synthetic .tmp/site {{args}}
+	rm -rf .tmp/site-data site/dist
+	python3 -m publish synthetic .tmp/site-data
+	cd site && bun install --frozen-lockfile && BENCH_DATA=$PWD/../.tmp/site-data bun run build
 
 # Run PR-tier checks via quest test.
 check *args:

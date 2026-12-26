@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from grader import perceptual
 from grader.stamp import SPEECH, VIDEO, VOICE_ASSETS, VOICE_MANIFEST, default_cache, fetch
 from grader.voice.model import model_dir
 
@@ -21,6 +22,8 @@ def prefetch(suite: str = "all", cache: Path | None = None) -> None:
             fetch(cache, (url, digest))
         print("fetching voice Parakeet model")
         model_dir(cache)
+    print("fetching perceptual model weights")
+    perceptual.prefetch(cache, aec=suite != "av")
 
 
 def main(argv=None):
@@ -32,4 +35,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

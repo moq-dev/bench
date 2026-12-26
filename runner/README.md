@@ -21,7 +21,7 @@ nix develop --command just doctor
 nix develop --command just smoke
 ```
 
-Prefetch all pinned inputs for an offline run with
+Prefetch all pinned media, model and perceptual inputs for offline media and grading with
 `nix develop --command just prefetch`.
 
 A full run needs a new destination. It holds an exclusive host lock through

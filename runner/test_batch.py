@@ -214,10 +214,5 @@ with open(sys.argv[2]) as manifest:
             with self.assertRaisesRegex(ValueError, "no room"):
                 size(*short)
 
-    def test_host_budget_matches_doctor_requirement(self):
-        self.assertEqual(batch.DISK_BYTES, 7 * 10**9)
-        self.assertEqual(batch.MEMORY_BYTES, 2 * 10**9)
-
-
 if __name__ == "__main__":
     unittest.main()
