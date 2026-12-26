@@ -10,8 +10,8 @@ SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-early", "tts-blackout-2
 
 class WebSocket(Live):
     CELLS = tuple(VoiceCell(row, scenario) for row in ("ws-opus", "ws-pcm16") for scenario in SCENARIOS)
-    # The reply must outlast the loss as long as the pinned one does.
-    REPLY_S = 8
+    # At 6x, half the reply is still unsent 833 ms after the blackout is due.
+    REPLY_S = 16
 
     def test_clean(self):
         def check(folder, manifest, report):
