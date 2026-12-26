@@ -8,7 +8,7 @@ async function call(name, value) {
 	return signaled(name + '-reply');
 }
 
-const TAIL_MS = 6000;
+const TAIL_MS = 10000;
 
 function wire(transport, role) {
 	transport.on('connect', ({ dtlsParameters }, done, fail) => {

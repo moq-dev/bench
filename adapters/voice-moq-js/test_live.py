@@ -28,8 +28,8 @@ class MoqJs(Live):
     CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS)
     # Every call plays in real time in its own Chromium. All 16 at once starve each other's audio.
     WORKERS = 4
-    # The reply must outlast the loss as long as the pinned one does.
-    REPLY_S = 8
+    # At 6x, synthesis reaches halfway 458 ms after loss is due and leads playout by <10 s.
+    REPLY_S = 11.5
     # The agent is a Bun process.
     RUNTIMES = ("bun",)
 
@@ -42,7 +42,7 @@ class MoqJs(Live):
                 self.assertGreater(report["raw"]["raw"][way]["qdisc"]["bytes"], manifest["encoded_bytes"][way])
             self.assertEqual(manifest["dials"], [True])
             self.assertEqual(len(manifest["agent"]["peer_history"]), 1)
-            # The 8 s reply arrived long before it finished playing.
+            # Even the longer burst (1.92 s at 6x) arrives within the original 4 s.
             self.assertLess(manifest["agent"]["reply"]["delivered_ms"], 4000)
             self.assertEqual("agent.moq-relay" in manifest["versions"], manifest["adapter"] == "moq-js-relay")
 

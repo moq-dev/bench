@@ -114,6 +114,9 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 										]
 									: []),
 								["Encoder", seen.encoder],
+								...(seen.cpu_limited_pct == null ? [] : [
+									["CPU-limited encoding", format(seen.cpu_limited_pct, { unit: "%", better: "none" }) + " of call time" + (layers.length ? " (maximum across sending layers)" : "")] as [string, string],
+								]),
 								["Decoder", seen.decoder],
 								...resourceFacts(run, seen),
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],

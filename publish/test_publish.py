@@ -417,6 +417,27 @@ class Video(Cases, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a child"):
             run.capture(root, cell, 1)
 
+    def test_cpu_evidence_per_seed(self):
+        self.publish()
+        cells = self.held(f"{self.prefix}/run.json")["cells"]
+        for cell in self.cells:
+            for seed in cells[str(cell.path)]["seeds"].values():
+                if ROWS[cell.adapter].transport == "webrtc-udp":
+                    self.assertEqual(seed["cpu_limited_pct"], 0 if cell.scenario == "clean" else 1.25)
+                else:
+                    self.assertIsNone(seed.get("cpu_limited_pct"))
+
+    def test_recheck_sfu_cpu_limit(self):
+        root = self.copy()
+        cell = next(cell for cell in self.cells if cell.mode == "receiver" and ROWS[cell.adapter].topology == "sfu")
+        path = root / cell.path / "2/adapter.json"
+        self.rewrite(path, lambda value: value["simulcast"]["layers"][1]["quality_limitation_durations"].update(cpu=1, none=9))
+        with self.assertRaisesRegex(ValueError, "cpu_limited_pct"):
+            run.capture(root, cell, 2)
+        self.rewrite(path, lambda value: value.update(cpu_limited_pct=10))
+        with self.assertRaisesRegex(ValueError, "exceeds 2%"):
+            run.capture(root, cell, 2)
+
     def test_bitrate_is_what_the_kernel_counted(self):
         """It comes from the raw counters around the scored seconds, and no derived field can stand in for them."""
         root = self.copy()
