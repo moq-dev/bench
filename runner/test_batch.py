@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -109,6 +110,14 @@ class Batch(Folder):
             with self.subTest(fork=fork):
                 subprocess.run([sys.executable, "-c", INTERRUPTED, self.grader, self.root, str(fork)], check=True)
                 self.assert_all_gone()
+
+    def test_hold_interrupts_is_safe_in_worker_threads(self):
+        def enter_and_leave():
+            with batch.hold_interrupts():
+                return True
+
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            self.assertTrue(workers.submit(enter_and_leave).result())
 
     def test_no_grader_starts_after_the_runner_died(self):
         os.mkfifo(self.root / "go")

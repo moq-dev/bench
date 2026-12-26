@@ -1,9 +1,12 @@
 """Unprivileged Linux namespace pair joined by one veth, with tc netem impairment."""
 
 import json
+import os
 import platform
 import re
+import signal
 import subprocess
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -23,6 +26,43 @@ LINE_RATE = "100gbit"
 LINE_LIMIT = 100_000
 # Coarse, because the host monitor already voids a supervisor that waited for the CPU.
 STEP_LATE_MS = 1000
+
+# The shell refuses to start a child after its runner has died.  The parent-death
+# signal then covers the interval after that guard and the private namespace
+# reaps the complete process tree.
+ORPHAN_GUARD = '[ "$PPID" = "$0" ] || exit 1; exec "$@"'
+
+
+def orphan_guard(command):
+    """Prefix a command with parent-death reaping and the orphan guard."""
+    return ("setpriv", "--pdeathsig", "KILL", "sh", "-c", ORPHAN_GUARD,
+            str(os.getpid()), *command)
+
+
+@contextmanager
+def hold_interrupts():
+    """Deliver SIGINT and SIGTERM after a critical child spawn has completed.
+
+    Python only permits installing signal handlers from the main thread.  Live
+    captures are also launched from worker pools, where there is no handler to
+    mask and the context is therefore intentionally a no-op.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    held = []
+
+    def hold(signum, _frame):
+        held.append(signum)
+
+    previous = {signum: signal.signal(signum, hold) for signum in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if held:
+            signal.raise_signal(held[0])
 
 
 @dataclass(frozen=True)

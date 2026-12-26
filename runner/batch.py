@@ -12,6 +12,8 @@ from pathlib import Path
 
 import psutil
 
+from .netns import ORPHAN_GUARD, hold_interrupts, orphan_guard
+
 # Round up the measured 2.9 GB raw 70 s capture for audio scratch and the MP4.
 # VMAF reads both streams through pipes. Voice needs ~3 MB per call plus up to
 # 3.5 MB of replays and timelines in voice-verify, and scratch for ViSQOL.
@@ -21,7 +23,6 @@ VOICE_BATCH = 64
 # The kernel kills all that a grader started when the runner dies, however it dies. Without a
 # failure, `unshare` exits only after the last of those processes. The shell, given the runner's PID
 # as `$0`, stops a grader whose runner died before `setpriv` could ask for that.
-ORPHAN_GUARD = '[ "$PPID" = "$0" ] || exit 1; exec "$@"'
 ALONE = ("unshare", "-Ur", "--pid", "--fork", "--kill-child", "--mount-proc")
 
 
@@ -86,19 +87,6 @@ def size(stage: Path, voice: bool):
     return count, min(count, workers)
 
 
-@contextmanager
-def hold_interrupts():
-    """Deliver a Ctrl-C only after the block, since one inside `Popen` can lose a process it started."""
-    held = []
-    previous = signal.signal(signal.SIGINT, lambda *_: held.append(True))
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, previous)
-        if held:
-            signal.raise_signal(signal.SIGINT)
-
-
 def grade(grader, captures, *options, voice_workers=None):
     """Run isolated graders. The first failure stops them all."""
     if voice_workers is not None:
@@ -106,7 +94,7 @@ def grade(grader, captures, *options, voice_workers=None):
 
         directory = captures[0][1].parent
         captures = [("--batch", path) for path in manifests(directory, captures, voice_workers)]
-    alone = ("setpriv", "--pdeathsig", "KILL", "sh", "-c", ORPHAN_GUARD, str(os.getpid()), *ALONE)
+    alone = orphan_guard(ALONE)
     running = []
     try:
         with hold_interrupts():

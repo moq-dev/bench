@@ -161,7 +161,7 @@ def _anchor_time(work, anchor_name, started, offsets):
     return None
 
 
-def run(executable, adapter, latency, source, work, min_latency="0"):
+def run(executable, adapter, latency, source, work, min_latency="0", control=None):
     netns.check_support()
     agent_mac = setup()
     profile = tomllib.loads((work / "evidence/profile.toml").read_text())
@@ -170,8 +170,8 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
     direction = policy["direction"]
     anchor_name = policy.get("anchor")
     steps = profile[direction].get("steps", [])
-    control = work / "control"
-    control.mkdir()
+    control = Path(control) if control is not None else work / "control"
+    control.mkdir(parents=True, exist_ok=True)
     mode = policy["kind"] if policy["kind"] in ("cold-connect", "aec") else "normal"
     args = [executable, "--adapter", adapter, "--call-mode", mode,
             "--min-latency-ms", str(min_latency), "--max-latency-ms", latency,
@@ -221,7 +221,8 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         rebind_mode = None
         started = time.monotonic()
         max_step = max((netns.duration(step["at"]) for step in steps), default=0.0)
-        deadline = started + max(20.0, max_step + 40.0)
+        deadline = started + max(20.0, max_step + 40.0 +
+                                 (int(min_latency) + int(latency)) / 1000)
         with WireSeries(work / "wire_bytes_series.jsonl") as series:
             initial = last_phase_bytes = series.row[f"{direction}_bytes"]
             with process(command("caller", netns.IMPAIRED_IP, target)) as caller:
@@ -230,14 +231,12 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
                         raise TimeoutError("Voice capture exceeded its profile deadline")
                     series.check()
                     row = wire()
-                    if caller not in running:
-                        if phase < len(steps):
-                            break
-                        if agent not in running:
-                            break
+                    if not running:
+                        break
+                    if len(running) == 1:
                         drain_deadline = drain_deadline or time.monotonic() + 20
                         if time.monotonic() >= drain_deadline:
-                            raise TimeoutError("Voice agent did not drain after caller exit")
+                            raise TimeoutError("Voice role did not drain after peer exit")
                     if anchor is None:
                         anchor = _anchor_time(work, anchor_name, started, offsets)
                         if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
@@ -332,4 +331,4 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:5], Path(sys.argv[5]), *(sys.argv[6:7]))
+    run(*sys.argv[1:5], Path(sys.argv[5]), *(sys.argv[6:8]))

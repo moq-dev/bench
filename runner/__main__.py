@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import signal
 import subprocess
 from dataclasses import replace
 from itertools import product
@@ -17,6 +18,14 @@ from .bundle import (TRANSPORT, clean, diagnostic_flags, fingerprint, index, met
 from .host import exclusive
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .transport import capture, verify
+
+
+def install_sigterm_handler():
+    """Turn runner termination into ordinary unwinding of its context managers."""
+    def terminate(_signum, _frame):
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, terminate)
 
 
 def accept(cell, work: Path, destination: Path):
@@ -136,6 +145,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
 
 
 def main():
+    install_sigterm_handler()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--adapter", choices=ROWS, help="diagnostic only, omits index.json")

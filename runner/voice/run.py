@@ -3,7 +3,10 @@
 import argparse
 import json
 import os
+import shutil
+import signal
 import sys
+import tempfile
 from itertools import product
 from pathlib import Path
 
@@ -30,14 +33,24 @@ from .matrix import (
 )
 
 
+def install_sigterm_handler():
+    """Turn runner termination into ordinary unwinding of its context managers."""
+    def terminate(_signum, _frame):
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, terminate)
+
+
 def capture(row, latency, source, work, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS, *, keep_failed=False):
     program = row.executable
     if not program.is_file() or not os.access(program, os.X_OK):
         raise FileNotFoundError(program)
     # A /proc of its own keeps Chromium's crash handler from hanging 5 s on PIDs it cannot find.
-    command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network",
-               program, row.name, str(latency), source, work, str(min_latency)]
-    launch(command, source, work / "evidence", POLICY["min_idle_pct"], sample, keep_failed=keep_failed)
+    with tempfile.TemporaryDirectory(prefix="moq-bench-") as control:
+        command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network",
+                   program, row.name, str(latency), source, work, str(min_latency), control]
+        launch(command, source, work / "evidence", POLICY["min_idle_pct"], sample, keep_failed=keep_failed)
+        shutil.copytree(control, work / "control")
 
 
 def _validate_role_assets(work: Path) -> None:
@@ -192,6 +205,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
 
 
 def main():
+    install_sigterm_handler()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--adapter", choices=tuple(VOICE_ROWS))

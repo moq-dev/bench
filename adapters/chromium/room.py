@@ -78,7 +78,12 @@ def main():
     near = np.pad(near, (0, -len(near) % STEP)).reshape(-1, STEP)
     room = Room(np.fromfile(config["impulse"], "<f4"))
     # Pulse socket paths are limited to 108 bytes.
-    with tempfile.TemporaryDirectory(prefix="bench-") as directory:
+    # Keep PulseAudio's Unix socket under the runner-owned control tree.  The
+    # runner chooses a short /tmp/moq-bench-* tree, so killing this namespace
+    # cannot leave an unrelated /tmp/bench-* directory behind.
+    control = Path(config["control_dir"])
+    control.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="room-", dir=control) as directory:
         shape = "format=s16le rate=48000 channels=1"
         daemon = subprocess.Popen(
             ["pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1", "--log-target=stderr",

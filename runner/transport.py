@@ -254,7 +254,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     pending = sorted([(0,), (1000 * scored_s,), *transitions(profile)], key=lambda event: event[0])
     snapshots, readings = [snapshot()], []
     changed = set()
-    steps, origin, drained = [], None, math.inf
+    steps, origin, drained, deadline = [], None, math.inf, None
     started = now()
     with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
         for running in netns.watch(peer, impaired):
@@ -262,6 +262,11 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 origin = read_origin(control, started)
                 if origin is None and now() > started + STARTUP_MS:
                     raise TimeoutError("adapter did not start frame 0")
+                if origin is not None:
+                    deadline = origin + 1000 * (warmup_s + scored_s +
+                                                (min_latency_ms or 0) / 1000 + DRAIN_MS / 1000)
+            if deadline is not None and now() > deadline:
+                raise TimeoutError("capture exceeded its profile deadline")
             if not running:
                 break
             if len(running) == 1:
