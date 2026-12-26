@@ -6,6 +6,7 @@ import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -78,7 +79,7 @@ async function openPage(speech, capture, room) {
 	const session = await open({
 		role: config.role,
 		page: HERE + '/page.mjs',
-		sdk: HERE + '/node_modules/livekit-client/dist/livekit-client.umd.js',
+		sdk: join(process.env.BENCH_LIVEKIT_CLIENT, 'dist/livekit-client.umd.js'),
 		files: { speech },
 		uploads: { capture: async (request) => writeWav(capture, Buffer.concat(await request.toArray())) },
 		room,
@@ -187,7 +188,7 @@ async function caller() {
 	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
 	let connect_ms;
-	if (config.scenario_kind === 'cold-connect') {
+	if (config.call_mode === 'cold-connect') {
 		// The caller is already talking when it dials.
 		[origin, connect_ms] = await Promise.all([speak(), page.call('join', options)]);
 	} else {

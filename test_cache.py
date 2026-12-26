@@ -120,9 +120,6 @@ def entries(command):
         elif args[0] == "go":
             crate = Path(args[args.index("-C") + 1])
             yield from (p for p in FILES if p.is_relative_to(crate) and p.suffix in (".go", ".mod", ".sum"))
-        elif args[0] in ("bun", "npm"):
-            folder = Path(args[args.index("--cwd" if args[0] == "bun" else "--prefix") + 1])
-            yield from (p for p in FILES if p.parent == folder and p.name in INSTALL)
         elif args[0] != "quest":
             yield Path(args[0])
 
@@ -143,9 +140,6 @@ def runtime_inputs(name):
                 yield path
                 for link in re.findall(r"\]\(/([^#)]+)", (ROOT / path).read_text()):
                     yield Path(link)
-    if name == "voice-websocket-tcp":
-        # TestScenarioKind opens policyPath relative to the Go module.
-        yield Path("profiles/voice-epoch-1/policy.toml")
     if name == "runner":
         yield from (p for p in FILES if p.parent == Path("runner/fixtures"))
     if name in ("voice-runner", "voice-netem"):
@@ -192,9 +186,15 @@ class CacheScopes(unittest.TestCase):
                 self.assertEqual(sorted(str(p) for p in seen if not covers(task, p)), [])
 
     def test_scans(self):
-        for name in ("shipping-chromium", "build", "build-live", "install-scripts"):
+        for name in ("shipping-chromium", "build", "build-live", "install-scripts", "voice-runner"):
             task = CONFIG["tests"][name]
-            patterns = [f"**/{file}" for file in INSTALL] if name == "install-scripts" else ["adapters/**"]
+            if name == "install-scripts":
+                patterns = [f"**/{file}" for file in INSTALL]
+            elif name == "voice-runner":
+                # The registry checks execute permission without importing the launchers.
+                patterns = ["adapters/voice-*/run"]
+            else:
+                patterns = ["adapters/**"]
             with self.subTest(task=name):
                 self.assertFalse(task.get("exclude"))
                 self.assertLessEqual(set(patterns), set(task["paths"] + task.get("inputs", [])))

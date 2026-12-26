@@ -8,7 +8,7 @@ const here = import.meta.dirname;
 
 const describe = ({ role }) => ({
 	page: join(here, 'room.js'),
-	sdk: join(here, 'node_modules/livekit-client/dist/livekit-client.umd.js'),
+	sdk: join(process.env.BENCH_LIVEKIT_CLIENT, 'dist/livekit-client.umd.js'),
 	flags: role === 'peer' ? ['--allow-loopback-in-peer-connection'] : [],
 });
 
