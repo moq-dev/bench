@@ -14,6 +14,7 @@ import time
 import tomllib
 import unittest
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -66,6 +67,7 @@ class Runner(Folder):
                              quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
         queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
+                             pids=dict(impaired=2, peer=3),
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
@@ -159,6 +161,9 @@ class Runner(Folder):
 
     def test_bad_impairment(self):
         self.verify()
+        for pids in (None, dict(peer=2), dict(peer=2, impaired=2), dict(peer=True, impaired=2)):
+            with self.subTest(pids=pids), patch.dict(self.impaired, pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
+                self.verify()
         unseeded = dict(qdiscs=[{}, dict(options=dict(seed=2))])
         for key, value in (("backend", "moq-shaper"), ("profile", "3g"), ("seed", 2), ("seed", True),
                            ("up", {}), ("down", dict(bytes=0)), ("steps", [dict(direction="up", at_ms=0, bits_per_second=1)]),
@@ -1039,9 +1044,10 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
             with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
-                  patch.object(netns, "process")):
+                  patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
                 transport.supervise("fixture", "sender", 0, 1, work, work, work)
             report = json.loads((work / "impairment.json").read_text())
+            self.assertEqual(report["pids"], {"peer": 2, "impaired": 3})
             self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])
             self.assertEqual([row["time_ms"] for row in report["scored"]], [0, 1000])
 
@@ -1049,6 +1055,14 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         profile = cell.profile(1).replace('"10s"', '"300ms"').replace('"20s"', '"600ms"')
         actual = self.capture(cell, profile=profile, scored_s=0.9, seconds=1.1)
+        pids = actual["pids"]
+        self.assertEqual(set(pids), {"peer", "impaired"})
+        samples = (self.log.parent / "host.jsonl").read_text().splitlines()
+        trees = [{p["ns_pid"]: p for p in json.loads(line)["processes"]} for line in samples]
+        tree = next(row for row in trees if set(pids.values()) <= row.keys())
+        self.assertIsNone(tree[None]["ns_pid"])  # The outer unshare process.
+        for pid in pids.values():
+            self.assertEqual(tree[pid]["ppid"], tree[1]["pid"])
         for step, at, rate in zip(actual["steps"], (300, 600), (500_000, 2_000_000), strict=True):
             self.assertEqual((step["at_ms"], step["bits_per_second"]), (at, rate))
             self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 100 + at)

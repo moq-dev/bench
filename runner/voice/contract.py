@@ -9,7 +9,7 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..netns import mismatch
+from ..netns import mismatch, verify_server
 from .matrix import VoiceRow
 
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
@@ -67,6 +67,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     if not isinstance(data.get("agent"), dict):
         raise mismatch("agent", "object", data.get("agent", "missing"), "missing agent observations")
     endpoints = (data, data["agent"])
+    verify_server(expected.topology, data["agent"])
     for role in endpoints:
         opus_mode = role.get("opus_mode")
         if "opus_mode" not in role or opus_mode not in (None, "audio", "voip"):

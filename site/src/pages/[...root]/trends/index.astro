@@ -2,7 +2,7 @@
 import Trends from "@/components/Trends.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, roots, runs } from "@/lib/data";
-import { MODES, TABLES } from "@/lib/views";
+import { MODES, tablesFor } from "@/lib/views";
 import { groupOf, TABLES as VOICE_TABLES } from "@/lib/voice/run";
 
 export const getStaticPaths = roots;
@@ -13,7 +13,7 @@ function video() {
 	return {
 		title: "Trends",
 		description: "How each live video stack changed from run to run.",
-		tables: TABLES,
+		tables: tablesFor(run),
 		networks: Object.entries(run.suites).map(([suite, { label, scenarios }]) => ({
 			label,
 			options: scenarios.map((name) => ({ value: `${suite}/${name}`, label: run.scenarios[`${suite}/${name}`].label })),
@@ -29,7 +29,7 @@ function voice() {
 	return {
 		title: "Trends · Voice AI",
 		description: "How each voice stack changed from run to run.",
-		tables: VOICE_TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) })),
+		tables: tablesFor(run, VOICE_TABLES),
 		networks: Object.entries(run.groups).map(([id, { label, scenarios }]) => ({
 			label,
 			options: scenarios.filter((name) => groupOf(run, name) === id).map((name) => ({ value: name, label: run.scenarios[name].label })),

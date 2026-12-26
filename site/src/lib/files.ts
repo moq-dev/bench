@@ -68,6 +68,8 @@ const RULES = [
 	"Never compare runs whose `epoch` or `schema_version` differ.",
 	"Report the spread across seeds, not just the median.",
 	"Null means nothing was measured or the stack cannot enforce that latency bound. It is not zero.",
+	"Direct stacks have no relay or SFU, so `resources.server.*` is null.",
+	"Compare `resources.*` across runs only when `host` matches.",
 ];
 
 export const DOCS: Docs = {

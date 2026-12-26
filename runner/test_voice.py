@@ -123,6 +123,27 @@ def judged(test):
 
 
 class Isolated(Folder):
+    def assert_processes(self, folder):
+        """Join the inner role IDs (including the live relay or SFU) to one outer snapshot."""
+        pids = json.loads((folder / "backend.json").read_text())["pids"]
+        self.assertEqual(set(pids), {"caller", "agent"})
+        manifest = json.loads((folder / "adapter.json").read_text())
+        if manifest["topology"] in ("relay", "sfu"):
+            pids["server"] = manifest["agent"]["server_pid"]
+        self.assertEqual(len(set(pids.values())), len(pids))
+        for line in (folder / "host.jsonl").read_text().splitlines():
+            processes = json.loads(line)["processes"]
+            outer = {p["ns_pid"]: p["pid"] for p in processes}
+            if set(pids.values()) <= outer.keys():
+                parents = {p["pid"]: p["ppid"] for p in processes}
+                for role, pid in pids.items():
+                    parent = outer[pids["agent"]] if role == "server" else outer[1]
+                    child = outer[pid]
+                    while child != parent:
+                        child = parents[child]
+                return
+        self.fail(f"no host sample included {pids}")
+
     def setUp(self):
         super().setUp()
         # Fixture runs publish no scores, so they neither need an idle host nor
@@ -227,6 +248,7 @@ class VoiceRunner(Isolated):
                 cell = VoiceCell(name, "clean")
                 for seed in VOICE_SEEDS:
                     folder = output / cell.path / str(seed)
+                    self.assert_processes(folder)
                     report = json.loads((folder / "impairment.report.json").read_text())
                     self.assertEqual(report["seed"], seed)
                     self.assertGreater(report["media_bytes"], 0)
@@ -270,6 +292,8 @@ class VoiceRunner(Isolated):
 
         def verify(name, requested_min=0, **update):
             row = matrix.VOICE_ROWS[name]
+            if row.topology == "sfu":
+                update.setdefault("agent", dict(endpoint, server_pid=4))
             mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
             path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
                                         "codec": row.codec, "negotiated_codec": row.codec,
@@ -277,6 +301,8 @@ class VoiceRunner(Isolated):
                                         "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
                                         "topology": row.topology, **update}))
             return verify_adapter(path, row, mode="sender", max_latency_ms=750, min_latency_ms=requested_min)
+        with self.assertRaisesRegex(ValueError, "server_pid"):
+            verify("webrtc-livekit-sfu", agent=endpoint)
         for bad in (False, 1, "speech", "", {}, None):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "opus_mode"):
                 verify("ws-opus", opus_mode=bad)
@@ -366,6 +392,8 @@ class VoiceRunner(Isolated):
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
         self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
+        self.assertEqual(evidence["active_ms"][0], origin)
+        self.assertAlmostEqual(evidence["active_ms"][1], origin + max(up[-1], down[-1] + (30 if row.presentation == "runner" else 0)) + 959 / 48)
         self.assertEqual(uplink, raw["timestamps.json"])
         self.assertEqual(evidence["downlink"].get("raw_timestamps", raw["downlink_timestamps.json"]), raw["downlink_timestamps.json"])
         self.assertEqual((reply["origin_ms"], [block["sample"] for block in reply["audio"]]), (origin, [960 * i for i in range(len(down))]))
@@ -603,6 +631,7 @@ class VoiceRunner(Isolated):
     def verify_rebind(self, *, scheduled_ms=0.5, timestamp_ms=1.0, **update):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
+                  "pids": {"caller": 2, "agent": 3},
                   "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
                   "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
                   "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
@@ -612,6 +641,9 @@ class VoiceRunner(Isolated):
 
     def test_byte_floor_rebind_and_backend(self):
         self.assertTrue(self.verify_rebind().byte_floor)
+        for pids in (None, dict(caller=2, agent=0), dict(caller=2, agent=2), dict(impaired=2, peer=3)):
+            with self.subTest(pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
+                self.verify_rebind(pids=pids)
         for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):
