@@ -34,7 +34,10 @@ test("requires the new rate and two-way blackout only in the new schemas", () =>
 	expect(() => acceptVoice(call)).toThrow("both directions");
 });
 
-function omit(run: AnyRun & { scenarios: Record<string, { metrics: string[] }> }, key: string) {
+function omit(
+	run: Pick<AnyRun, "cells" | "metrics"> & { scenarios: Record<string, { metrics: string[] }> },
+	key: string,
+) {
 	delete run.metrics[key];
 	for (const metric of Object.values(run.metrics)) {
 		if (metric.with) metric.with = metric.with.filter((other) => other !== key);
