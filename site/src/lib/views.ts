@@ -43,6 +43,9 @@ export const TABLES = [
 			"link.bitrate_bps",
 			"video.latency_ms.p50",
 			"video.latency_ms.p95",
+			"video.latency_ms.p99",
+			"video.recovery.time_to_720p_ms",
+			"video.recovery.time_to_latency_ms",
 		],
 	},
 	{
@@ -62,6 +65,7 @@ export const TABLES = [
 			"audio.dnsmos_ovr",
 			"audio.latency_ms.p50",
 			"audio.latency_ms.p95",
+			"audio.latency_ms.p99",
 		],
 	},
 	{
@@ -69,6 +73,7 @@ export const TABLES = [
 		keys: [
 			"av_sync.lip_sync_ms.p50",
 			"av_sync.lip_sync_ms.p95",
+			"av_sync.lip_sync_ms.p99",
 			"av_sync.within_10ms_pct",
 			"av_sync.within_45ms_pct",
 			"startup.time_to_first_frame_ms",
@@ -77,6 +82,11 @@ export const TABLES = [
 		],
 	},
 ];
+
+/** A stationary link has no recovery to measure. */
+export function tables(scenario: Scenario) {
+	return TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => scenario.metrics.includes(key)) }));
+}
 
 export const MODES = {
 	sender: { label: "Sending", about: "The impaired client sends. Its uplink carries the media." },

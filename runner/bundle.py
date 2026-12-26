@@ -14,7 +14,7 @@ from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from .matrix import POLICY, SEEDS, Cell, matrix
 
-TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl")
+TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl", "wire_series.jsonl")
 EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
 # The rows of either suite when no media arrived.
 MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
@@ -22,14 +22,15 @@ MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
 METRICS = {
     "startup": STARTUP,
     "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "effective_fps",
-              "latency_ms.p50", "latency_ms.p95", "vmaf.mean", "vmaf.p05"),
+              "latency_ms.p50", "latency_ms.p95", "latency_ms.p99", "recovery.time_to_720p_ms",
+              "recovery.time_to_latency_ms", "vmaf.mean", "vmaf.p05"),
     "audio": ("audio_coverage_pct", "silence_pct", "underruns", "latency_ms.p50",
-              "latency_ms.p95", "visqol_mos", *perceptual.METRICS),
-    "av_sync": ("lip_sync_ms.p50", "lip_sync_ms.p95", "within_10ms_pct", "within_45ms_pct"),
+              "latency_ms.p95", "latency_ms.p99", "visqol_mos", *perceptual.METRICS),
+    "av_sync": ("lip_sync_ms.p50", "lip_sync_ms.p95", "lip_sync_ms.p99", "within_10ms_pct", "within_45ms_pct"),
 }
 
 
-def metrics(report):
+def metrics(report, dynamic=False):
     """Extract current-epoch scores, preserving unavailable measurements."""
     for field in ("schema_version", "epoch"):
         if type(report.get(field)) is not int or report[field] != (SCHEMA_VERSION if field == "schema_version" else EPOCH):
@@ -38,9 +39,13 @@ def metrics(report):
               dnsmos_model_sha256=report.get("dnsmos_model_sha256"))
     if report["startup"]["warmup_s"] != POLICY["warmup_s"]:
         raise ValueError("incompatible warmup_s")
+    if ("recovery" in report["video"]) != dynamic:
+        raise ValueError("recovery metrics required only on dynamic profiles")
     result = {}
     for section, paths in METRICS.items():
         for path in paths:
+            if path.startswith("recovery.") and not dynamic:
+                continue
             value = report[section]
             for field in path.split("."):
                 if value is not None:
@@ -131,6 +136,6 @@ def index(root: Path, completed: dict[tuple[Cell, int], dict]):
     """Only the runner adds a receipt after successful capture, verification and grading."""
     cells = {}
     for cell, found in reports(root, completed, matrix(), SEEDS, fingerprint):
-        runs = [metrics(report) for report in found]
+        runs = [metrics(report, cell.dynamic) for report in found]
         cells[str(cell.path)] = {key: summarize([run[key] for run in runs]) for key in runs[0]}
     return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY, cells=cells)

@@ -83,6 +83,45 @@ def playout_end(count, rows):
     return count * FRAME_MS + (last["latency_ms"] if last else 0)
 
 
+def recovery(scored, drop_ms, recovery_ms, end):
+    """Find the first full second of sustained recovery by presentation time."""
+    baseline = percentiles([row["latency_ms"] for row in scored if row["fresh"] and row["capture_ms"] < drop_ms])
+
+    def sustained(qualifies):
+        # Slide a half-open window over presentations. Repeats cannot add to
+        # the count, but a non-720p presentation still breaks the size test.
+        right = count = failures = 0
+        unbroken = False
+        for row in scored:
+            at = row["capture_ms"]
+            if at + 1000 > end:
+                break
+            while right < len(scored) and scored[right]["capture_ms"] < at + 1000:
+                count += scored[right]["fresh"]
+                failures += not qualifies(scored[right])
+                right += 1
+            if row["fresh"]:
+                passed = count >= 15 and failures == 0
+                if at < recovery_ms:
+                    # The last fresh picture before step-up must itself start
+                    # a qualifying second spanning the step to claim zero.
+                    unbroken = passed and at + 1000 > recovery_ms
+                elif passed:
+                    return 0 if unbroken else at - recovery_ms
+                else:
+                    unbroken = False
+            count -= row["fresh"]
+            failures -= not qualifies(row)
+        return None
+
+    return {
+        "time_to_720p_ms": sustained(lambda row: (row["width"], row["height"]) == (1280, 720)),
+        "time_to_latency_ms": None if baseline is None else sustained(
+            lambda row: not row["fresh"] or row["latency_ms"] <= baseline["p95"] + 50
+        ),
+    }
+
+
 def timeline(reference, captured, frames, audio_latency, warmup_s):
     """Pair audio and video by source time, never by capture array position."""
     warmup = warmup_s * FPS
@@ -125,7 +164,7 @@ def timeline(reference, captured, frames, audio_latency, warmup_s):
     return rows
 
 
-def measure(reference, captured, rows, temp, warmup_s, threads=None):
+def measure(reference, captured, rows, temp, warmup_s, threads=None, *, drop_ms=None, recovery_ms=None):
     """Score the advancing pairs and holds in the decoded timeline."""
     warmup = warmup_s * FPS
     scored = [row for row in rows if row["phase"] == "steady"]
@@ -154,6 +193,8 @@ def measure(reference, captured, rows, temp, warmup_s, threads=None):
         "effective_fps": 1000 * len(pairs) / elapsed,
         "resolution_histogram": dict(Counter(f"{row['width']}x{row['height']}" for row in scored)),
     }
+    if recovery_ms is not None:
+        video["recovery"] = recovery(scored, drop_ms, recovery_ms, end)
     sync = {"lip_sync_ms": percentiles(offsets)}
     for limit in (10, 45):
         passed = sum(abs(value) <= limit + 1e-6 for value in offsets)

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
-import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
+import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
 import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
 import { copies, rows, TABLES, VIEWS } from "@/lib/views";
 import { keep } from "@/scripts/load";
@@ -204,6 +204,18 @@ test("a missing end counts as frozen, however late the last picture came", () =>
 	expect(holds(found, 3.5, end).at(-1)?.to).toBe(5);
 	expect(seconds(found, 0, end).map(({ frozen }) => Number(frozen.toFixed(2)))).toEqual([1, 1, 1, 0.97, 1]);
 	expect(finish([], 3)).toBe(3);
+});
+
+test("wire rates use the media direction, observed sample spacing and warmup clock", () => {
+	const sample = (time_ms: number, bytes: number, drops: number) =>
+		JSON.stringify({ time_ms, up: { bytes: 20, drops: 1 }, down: { bytes, drops } });
+	const data = [sample(30000, 1000, 10), sample(30120, 16000, 12), sample(30200, 16000, 12)].join("\n");
+	expect(wire(data, 30, "down").map(({ bps, drops }) => [bps, drops])).toEqual([
+		[1000000, 2],
+		[0, 0],
+	]);
+	expect(wire(data, 30, "up")[0]).toMatchObject({ from: 0, bps: 0, drops: 0 });
+	expect(() => wire(data.split("\n").reverse().join("\n"), 30, "down")).toThrow();
 });
 
 test("the timeline refuses rows it does not know", () => {

@@ -11,7 +11,7 @@ import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
 import { format } from "@/lib/readout";
-import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, tables } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest()?.cells ?? {}).map((path) => {
@@ -81,15 +81,15 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 						<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
 					</p>
 				)}
-				<Timeline run={run} scenario={scenario} />
+				<Timeline run={run} scenario={scenario} mode={at.mode} />
 			</section>
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
-				<Seeds run={run} cell={cell} tables={TABLES} />
-				<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
+				<Seeds run={run} cell={cell} tables={tables(scenario)} />
+				<Notes run={run} notes={avNotes(run, suite, scenario.metrics, at.adapter)} bare />
 			</section>
 
 			<section aria-labelledby="ran">

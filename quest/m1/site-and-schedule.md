@@ -80,7 +80,6 @@ Steps:
 ## Required
 
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
-- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks `p99`, post-step recovery, and 100 ms link series into epoch 1 before first publication
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes server/client CPU and peak RSS in epoch 1
 - [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - removes 1-rung vs 3-rung relay uplink bias, blocks hardware decode asymmetry, and records live codec metadata
 - [Fix A/V freeze threshold, audio PLC alignment, lip-sync tails, effective FPS, and 180p barcode](/quest/m0/bias-av-grader-and-barcode.md) - fixes freeze/cadence, NetEq PLC credit, negative lip sync, effective FPS, and 180p barcode readability

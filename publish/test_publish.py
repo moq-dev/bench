@@ -94,14 +94,27 @@ class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 13)):
+        for suite, made_up, files in ((run, synthetic, 9), (voice, synthetic_voice, 13)):
             cells = list(suite.matrix())
             with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 made_up.bundle(root, marked=False)
                 captures, hashes = suite.check(root)
                 self.assertEqual((list(captures), len(hashes)), (cells, len(cells) * len(suite.SEEDS) * files))
-                self.assertEqual(len(suite.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(cells))
+                description = suite.describe(captures, {}, RUN, COMMIT, "published", HOST)
+                self.assertEqual(len(description["cells"]), len(cells))
+                for path, cell in description["cells"].items():
+                    name = "/".join(path.split("/")[1:-1])
+                    scenario = description["scenarios"][name]
+                    self.assertEqual(set(scenario["metrics"]), cell["summary"].keys())
+                    if suite == run:
+                        dynamic = name.split("/")[1] not in {"clean", "3g", "lossy-wifi", "low-bw"}
+                        for key in ("video.recovery.time_to_720p_ms", "video.recovery.time_to_latency_ms"):
+                            self.assertEqual(key in cell["summary"], dynamic)
+                        for key in ("video.latency_ms.p99", "audio.latency_ms.p99", "av_sync.lip_sync_ms.p99"):
+                            self.assertIn(key, cell["summary"])
+                    else:
+                        self.assertEqual("downlink.latency_ms.p99" in cell["summary"], scenario["kind"] != "aec")
                 rows = {cell.adapter: cell for cell in reversed(cells)}
                 for cell in {cells[0], cells[-1], *rows.values()}:
                     path = root / cell.path / str(suite.SEEDS[-1])
@@ -380,6 +393,21 @@ class Video(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("adapters", [])), run.CATALOG["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), run.CATALOG["metrics"].keys())
 
+    def test_wire_and_recovery_are_rechecked(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2"
+        wire = path / "wire_series.jsonl"
+        rows = wire.read_text().splitlines()
+        wire.unlink()
+        wire.write_text("\n".join(rows[:-1]))
+        with self.assertRaises(ValueError):
+            run.capture(root, self.impaired, 2)
+        wire.write_text("\n".join(rows))
+        self.rewrite(path / "report.json", lambda report: report["video"].update(
+            recovery=dict(time_to_720p_ms=None, time_to_latency_ms=None)))
+        with self.assertRaisesRegex(ValueError, "recovery"):
+            run.capture(root, self.impaired, 2)
+
     def test_cpu_evidence_per_seed(self):
         self.publish()
         cells = self.held(f"{self.prefix}/run.json")["cells"]
@@ -412,6 +440,13 @@ class Video(Cases, unittest.TestCase):
             last.update(bytes=first["bytes"] + 124_000 * seconds, backlog=first["backlog"] + 1000 * seconds)
 
         self.rewrite(path, count)
+        wire = path.with_name("wire_series.jsonl")
+        samples = wire.read_text().splitlines()
+        last = json.loads(samples[-1])
+        updated = json.loads(path.read_text())["scored"][-1][self.impaired.direction]["qdiscs"][0]
+        last[self.impaired.direction].update(bytes=updated["bytes"], backlog=updated["backlog"])
+        wire.unlink()
+        wire.write_text("\n".join([*samples[:-1], json.dumps(last)]) + "\n")
         with self.assertRaisesRegex(ValueError, "does not support its verdict"):
             run.capture(root, self.impaired, 2)
         self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds))
@@ -439,7 +474,7 @@ class Video(Cases, unittest.TestCase):
         """Lip sync offset is reported neutrally rather than gated on a symmetric Clean threshold."""
         root = self.copy()
         for seed in self.suite.SEEDS:
-            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
+            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95, p99=98)))
         self.reindex(root)
         self.publish(root)
 

@@ -64,7 +64,8 @@ export function between(low: number, high: number, metric: Pick<Metric, "unit" |
 }
 
 /** Moments that did not come. "None" would read as no delay at all. */
-const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn)|downlink\.(ttfa|latency))_ms/;
+const NEVER =
+	/^(startup\.time_to_720p|video\.recovery\.time_to_(720p|latency)|uplink\.(first_heard|end_of_turn)|downlink\.(ttfa|latency))_ms/;
 
 /** What an unmeasured value means for this metric. */
 export function absent(key: string): string {

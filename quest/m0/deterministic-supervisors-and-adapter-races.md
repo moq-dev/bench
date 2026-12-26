@@ -68,6 +68,5 @@ Implementation steps:
 
 ## Related
 
-- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - also samples the open `tc -batch` pipe in `runner/transport.py` every 100 ms
 - [Replace the 400 Hz schedstat profiler in runner/host.py with a 1 Hz monitor](/quest/m0/simplify-host-monitor.md) - tightens `STEP_LATE_MS` to 100 ms once the dedicated VM is online
 - [Take MoQ publish origin from the publisher's actual start instant](/quest/m0/moq-publish-origin.md) - eliminates `moq-native` log-scraped origin drift

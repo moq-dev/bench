@@ -204,6 +204,15 @@ Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
 transmitted layers. Reject missing counters.
 
+### Link samples
+
+Each A/V seed records `wire_series.jsonl` every 100 ms, including warmup. Each row
+has the actual `time_ms` relative to frame zero. Both `up` and `down` give the outer
+queue's cumulative transmitted `bytes`, its current `backlog` in bytes and the
+outer queue's cumulative `drops` counter. The chart divides transmitted bits by elapsed
+time. The scored bitrate also accounts for the change in queued bytes. Both
+use the same kernel readings at the start and end of scoring.
+
 ### Bitrate demand
 
 Each stack keeps the bitrates it ships, whether its library's default or its

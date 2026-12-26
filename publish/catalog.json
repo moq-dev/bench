@@ -12,7 +12,7 @@
     "livetok-parity/3g": {"label": "3G", "about": "A slow, laggy link with light loss."},
     "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, one packet in twenty lost."},
     "livetok-parity/low-bw": {"label": "Low bandwidth", "about": "A tight cap and a short queue."},
-    "livetok-parity/bw-drop": {"label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds."},
+    "livetok-parity/bw-drop": {"label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds. For exact LiveTok parity, propagation delay is 0 ms and the unloaded loopback RTT is about 0 ms."},
     "workloads/game-stream": {"label": "Game stream", "about": "A/V bloat with a 200 ms playout floor and 1 s ceiling, measuring what a 1 s latency budget buys."},
     "workloads/screen-share": {"label": "Screen share", "about": "Cellular deep with a 1 s playout budget, modeling non-interactive screen sharing."}
   },
@@ -32,6 +32,9 @@
     "video.effective_fps": {"label": "Frame rate", "unit": "fps", "better": "higher", "about": "New pictures per second. The source is 30.", "scale": [0, 30], "short": ""},
     "video.latency_ms.p50": {"label": "Video delay, median", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived.", "with": ["video.frames_received_pct", "video.freeze_pct"], "short": "median"},
     "video.latency_ms.p95": {"label": "Video delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived. Read beside freezes and frames received.", "with": ["video.frames_received_pct", "video.freeze_pct"], "short": "p95"},
+    "video.latency_ms.p99": {"label": "Video delay, 99th percentile", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived. Read beside freezes and frames received.", "with": ["video.frames_received_pct", "video.freeze_pct"], "short": "p99"},
+    "video.recovery.time_to_720p_ms": {"label": "Time back to 720p", "unit": "ms", "better": "lower", "dynamic": true, "about": "From capacity returning to the first full second with at least 15 new pictures and every picture at 1280×720. Zero means uninterrupted 720p across the step.", "with": ["video.frames_received_pct", "video.freeze_pct"]},
+    "video.recovery.time_to_latency_ms": {"label": "Time back to baseline delay", "unit": "ms", "better": "lower", "dynamic": true, "about": "From capacity returning to the first full second with at least 15 new pictures, each within 50 ms above this seed’s pre-drop 95th percentile delay or lower. Zero means delay stayed within that limit across the step.", "with": ["video.frames_received_pct", "video.freeze_pct"]},
     "video.vmaf.mean": {"label": "Picture quality (VMAF)", "unit": "", "better": "higher", "scale": [0, 100], "about": "Netflix VMAF of the frames that arrived. It says nothing about missing ones, or how many bits the picture took.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"]},
     "video.vmaf.p05": {"label": "VMAF, worst 5%", "unit": "", "better": "higher", "scale": [0, 100], "about": "The 5th percentile frame of those that arrived.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"]},
     "link.bitrate_bps": {"label": "Bitrate used", "unit": "bps", "better": "none", "about": "All that entered the impaired link in the media's direction, averaged over the scored seconds: video, sound, headers, resends and every size sent. The kernel counts it, the same way for every stack. What the link dropped is not in it.", "short": "used"},
@@ -40,6 +43,7 @@
     "audio.underruns": {"label": "Audio gaps", "unit": "", "better": "lower", "about": "Separate quiet stretches."},
     "audio.latency_ms.p50": {"label": "Audio delay, median", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"], "short": "median"},
     "audio.latency_ms.p95": {"label": "Audio delay, 95th percentile", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"], "short": "p95"},
+    "audio.latency_ms.p99": {"label": "Audio delay, 99th percentile", "unit": "ms", "better": "lower", "about": "Microphone to speaker, over the audio that arrived.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"], "short": "p99"},
     "audio.visqol_mos": {"label": "Voice quality (ViSQOL)", "unit": "MOS", "better": "higher", "scale": [1, 5], "about": "Google ViSQOL of the audio that arrived. It says nothing about missing audio or differing shipped Opus bitrates.", "with": ["audio.audio_coverage_pct", "audio.silence_pct"]},
     "audio.clicks": {"label": "Clicks", "unit": "", "better": "lower", "about": "Isolated jumps in the waveform. Spikes within one millisecond count as one click.", "short": "clicks"},
     "audio.buzz_ms": {"label": "Buzz", "unit": "ms", "better": "lower", "about": "Time with a repeating dip in noise energy every 128 samples, one Web Audio render quantum.", "short": "buzz"},
@@ -51,6 +55,7 @@
     "audio.dnsmos_ovr": {"label": "Overall quality (DNSMOS OVR)", "unit": "MOS", "better": "higher", "about": "Overall listening quality, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio.", "short": "overall quality", "scale": [1, 5], "with": ["audio.audio_coverage_pct", "audio.silence_pct"]},
     "av_sync.lip_sync_ms.p50": {"label": "Lip sync offset", "unit": "ms", "better": "zero", "about": "Median audio delay minus video delay. Positive means late audio. Human tolerance is asymmetric, so read as a raw offset rather than a verdict."},
     "av_sync.lip_sync_ms.p95": {"label": "Lip sync offset, 95th percentile", "unit": "ms", "better": "zero", "about": "Signed 95th percentile. Positive means late audio."},
+    "av_sync.lip_sync_ms.p99": {"label": "Lip sync offset, 99th percentile", "unit": "ms", "better": "zero", "about": "Signed 99th percentile. Positive means late audio.", "with": ["video.frames_received_pct", "video.freeze_pct", "audio.audio_coverage_pct", "audio.silence_pct"]},
     "av_sync.within_10ms_pct": {"label": "In sync within ±10 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within 10 ms.", "scale": [0, 100]},
     "av_sync.within_45ms_pct": {"label": "In sync within ±45 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within ±45 ms (ITU-R BT.1359 early-audio threshold; late audio is tolerated further).", "scale": [0, 100], "short": "within 45 ms"},
     "startup.time_to_first_frame_ms": {"label": "First picture", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "picture"},
@@ -58,6 +63,7 @@
     "startup.time_to_first_audio_ms": {"label": "First sound", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "sound"}
   },
   "notes": [
+    {"suites": ["livetok-parity", "bufferbloat"], "about": "For exact LiveTok parity, bw-drop adds 0 ms propagation delay (about 0 ms unloaded loopback RTT). Cellular step (cellular-step) adds 20 ms each way and A/V bloat (av-bloat) adds 10 ms each way."},
     {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks (32 kbps on Chrome P2P, mediasoup and browser MoQ JS; 48 kbps on LiveKit; 99 kbps stereo-coded Opus on MoQ native). Do not compare ViSQOL across different bitrates as transport quality."},
     {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside bitrate used and encoder."},
     {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "Server rows adapt differently: LiveKit uses 20 fps lower rungs with dynacast disabled, mediasoup sends all three simulcast rungs concurrently, and MoQ relays switch renditions on receiver demand."},

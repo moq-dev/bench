@@ -1,18 +1,21 @@
 ---
 // One seed over time. The script draws it from the raw timeline of the checked seed.
-import type { Run, Scenario } from "@/lib/data";
-import { media, rate } from "@/lib/views";
+import type { Mode, Run, Scenario } from "@/lib/data";
+import { rate } from "@/lib/views";
 import Scrubber from "./Scrubber.astro";
 
 interface Props {
 	run: Run;
 	scenario: Scenario;
+	mode: Mode;
 }
 
-const { run, scenario } = Astro.props;
-const link = media(scenario);
+const { run, scenario, mode } = Astro.props;
+const direction = mode === "sender" ? "up" : "down";
+const link = scenario.links[mode][direction];
 const steps = link.bits_per_second ? [{ at_s: 0, bits_per_second: link.bits_per_second }, ...link.steps] : [];
 const config = {
+	direction,
 	warmup: run.warmup_s,
 	duration: scenario.duration_s,
 	steps: steps.map((step) => ({ at: step.at_s, bits: step.bits_per_second, label: rate(step.bits_per_second) })),
@@ -21,6 +24,9 @@ const config = {
 
 <Scrubber class="timeline" config={config} label="Position in the timeline" file="timeline.jsonl" table={["As a table, second by second", "Timeline as a table"]}>
 	<ul class="legend">
+		{steps.length > 0 && <li><i class="capacity" />Capacity</li>}
+		<li><i class="throughput"></i>Throughput</li>
+		<li><i class="drop"></i>Drops</li>
 		<li><i class="video"></i>Video</li>
 		<li><i class="audio"></i>Audio</li>
 		<li><i class="ok"></i>±45 ms reference band (ITU-R BT.1359 early-audio threshold)</li>
@@ -45,6 +51,23 @@ const config = {
 		border-top: 2.5px solid var(--pen);
 		vertical-align: middle;
 		margin-right: 0.5rem;
+	}
+
+	.timeline .legend .capacity {
+		border-color: var(--soft);
+		border-top-style: dashed;
+	}
+
+	.timeline .legend .drop {
+		height: 0.8rem;
+		width: 0;
+		border: 0;
+		border-left: 2px solid var(--ink);
+	}
+
+	.timeline .drop-tick {
+		stroke: var(--ink);
+		stroke-width: 1.5;
 	}
 
 	.timeline .legend .audio {
@@ -88,6 +111,7 @@ const config = {
 	.timeline .capacity-line {
 		fill: none;
 		stroke: var(--soft);
+		stroke-dasharray: 5 3;
 		stroke-width: 1.5;
 	}
 

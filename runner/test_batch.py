@@ -144,6 +144,8 @@ class Batch(Folder):
 
         def grade(grader, captures, *options):
             self.assertEqual((grader, options), ("grader", ("--option", "--threads", "1")))
+            for _, work, destination, flag, value in captures:
+                self.assertEqual((flag, value), ("--capture", f"{destination.parent.name}/{work.name}"))
             events.append(("grade", len(captures)))
 
         def accept(cell, work, destination):
@@ -156,7 +158,8 @@ class Batch(Folder):
         with (patch.object(batch, "size", return_value=(2, 2)), patch.object(batch, "grade", grade),
               patch.object(batch.subprocess, "run", lambda command, check: events.append(command[0]))):
             completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, "grader",
-                                      ("--option",), accept)
+                                      ("--option",), accept,
+                                      per_capture=lambda cell, work: ("--capture", f"{cell.path}/{work.name}"))
         self.assertEqual(completed, {(cell, seed): (cell.path, seed) for cell, seed in jobs})
         expected = []
         for path in ("clean", "low-bw"):

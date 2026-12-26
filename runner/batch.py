@@ -25,7 +25,7 @@ ORPHAN_GUARD = '[ "$PPID" = "$0" ] || exit 1; exec "$@"'
 ALONE = ("unshare", "-Ur", "--pid", "--fork", "--kill-child", "--mount-proc")
 
 
-def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False):
+def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, per_capture=lambda cell, work: ()):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
     def impaired(job):
         return not clean(job[0])
@@ -43,12 +43,13 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
                     # No capture competes with writes that the stamper, a grader or another capture left behind.
                     subprocess.run(["sync", "-f", stage], check=True)
                     source = record(cell, seed, work)
-                    captures.append((source, work, stage / "bundle" / cell.path / str(seed)))
+                    captures.append((source, work, stage / "bundle" / cell.path / str(seed),
+                                     *per_capture(cell, work)))
                 if voice:
                     grade(grader, captures, *options, voice_workers=workers)
                 else:
                     grade(grader, captures, *options, "--threads", "1")
-                for (cell, seed), (_, work, destination) in zip(batch, captures):
+                for (cell, seed), (_source, work, destination, *_args) in zip(batch, captures):
                     completed[cell, seed] = accept(cell, work, destination)
     return completed
 

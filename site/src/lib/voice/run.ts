@@ -105,6 +105,7 @@ export const TABLES = [
 			"downlink.ttfa_ms",
 			"downlink.latency_ms.p50",
 			"downlink.latency_ms.p95",
+			"downlink.latency_ms.p99",
 			"downlink.speech_coverage_pct",
 			"downlink.audio_coverage_pct",
 			"downlink.silence_pct",

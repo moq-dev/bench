@@ -18,12 +18,22 @@ from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .transport import capture
 
 
+def step_options(cell, work):
+    """Give each grader the applied media-link steps on the same clock as the frames."""
+    if not cell.dynamic:
+        return ()
+    report = json.loads((work / "evidence/impairment.report.json").read_text())
+    drop, recovery = (step["applied_ms"] - report["origin_ms"] for step in report["steps"]
+                      if step["direction"] == cell.direction)
+    return "--drop-ms", str(drop), "--recovery-ms", str(recovery)
+
+
 def accept(cell, work: Path, destination: Path):
     """Move a graded capture's evidence beside its scores, and gate them."""
     for name in TRANSPORT:
         (work / "evidence" / name).rename(destination / name)
     report = json.loads((destination / "report.json").read_text())
-    values = metrics(report)
+    values = metrics(report, cell.dynamic)
     row = ROWS[cell.adapter]
     manifest = json.loads((destination / "adapter.json").read_text())
     if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
@@ -93,7 +103,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
             return source
 
         completed = measure(stage, product(cells, SEEDS), lambda cell: cell.scenario == "clean", record,
-                            ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept)
+                            ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept, per_capture=step_options)
         if adapter is None and scenario is None and not custom_latency:
             result = index(bundle, completed)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")

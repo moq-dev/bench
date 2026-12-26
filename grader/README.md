@@ -125,6 +125,17 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   matched pairs in presentation order after
   removing 48 top rows from both images for the barcode and filter bleed.
   Report mean and p05 alongside frame coverage, freeze percentage and maximum.
+- **Latency** reports p50, p95 and p99 over matched video, audio and Voice replies.
+  A/V v11 and Voice v16 add p99. A/V v11 also adds dynamic recovery.
+- **Recovery** applies only when the media link drops in capacity and steps back up.
+  Supply both `--drop-ms` and `--recovery-ms` as the applied step times in milliseconds
+  from frame zero. For each metric, start at the first new scored picture at or after
+  step-up that begins a full second with at least 15 new pictures. For 720p, every
+  presentation in that second must be 1280×720. For latency, each new picture must
+  arrive within the seed's pre-drop scored video p95 plus 50 ms. Report zero if
+  the last fresh picture before the step also starts a qualifying second spanning
+  the step. Null means the condition was never established, including when no
+  pre-drop baseline was available for latency.
 - **Audio** uses normalized cross-correlation of 100 ms anchors at 6 kHz
   (up to four peaks at or above 0.5), refined at 48 kHz. Evaluate offsets
   from the current and neighboring anchors for each 10 ms interval. Require
@@ -151,7 +162,7 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
 - **A/V sync** subtracts each advancing ID's video latency from audio latency at
   the nearest 10 ms source interval. Positive means audio is late. Report
-  signed p50/p95 and the fractions of paired observations within ±10 and
+  signed p50/p95/p99 and the fractions of paired observations within ±10 and
   ±45 ms, expressed as percentages.
 - **Evidence** includes `timeline.jsonl` with one record per captured
   presentation, including its native size and `warmup` or `steady` phase. An
@@ -163,7 +174,7 @@ audio and A/V sync cover only the frame IDs and source samples after it.
 
 ## Audio meters and listening estimates
 
-A/V report v10 adds these fields to `audio` after warmup. Voice report v15
+A/V report v11 adds these fields to `audio` after warmup. Voice report v16
 adds them to `uplink` and `downlink`. They describe the recording and never
 gate Clean. Read MOS estimates with the same direction's coverage and silence.
 

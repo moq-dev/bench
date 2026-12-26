@@ -20,6 +20,7 @@ PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 STARTUP_MS = 40_000
 # The other role must finish draining within the bind allowance too.
 DRAIN_MS = 20_000
+WIRE_MS = 100
 
 
 def endpoint(address, ip):
@@ -51,7 +52,48 @@ def merge(cell: Cell, impaired: dict, peer: dict):
     return {**merged, "peer": peer}
 
 
-def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict):
+def wire_sample(reading, origin):
+    """Cumulative bytes and drops, instantaneous queued bytes, from the same tc reads."""
+    sample = dict(time_ms=reading["time_ms"] - origin)
+    for direction in LINKS:
+        queues = reading[direction]["qdiscs"]
+        sample[direction] = dict(bytes=queues[0]["bytes"], backlog=queues[0]["backlog"],
+                                 drops=queues[0]["drops"])
+    return sample
+
+
+def verify_wire(cell, report, path):
+    """Require monotonic counters and timely samples at scored boundaries."""
+    begin = round(1000 * POLICY["warmup_s"])
+    end = begin + round(1000 * POLICY["duration_s"][cell.scenario])
+    boundaries = {due: wire_sample(reading, report["origin_ms"])
+                  for due, reading in zip((begin, end), report["scored"])}
+    previous = None
+    samples = [json.loads(line) for line in path.read_text().splitlines()]
+    for sample in samples:
+        at = sample.get("time_ms")
+        if type(at) not in (int, float) or (previous and at <= previous["time_ms"]):
+            raise ValueError("wire series is not monotonic")
+        if previous and at - previous["time_ms"] > WIRE_MS + netns.STEP_LATE_MS:
+            raise ValueError("wire series has an excessive gap")
+        for direction in LINKS:
+            counters = sample[direction]
+            for key in ("bytes", "backlog", "drops"):
+                value = counters[key]
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"invalid wire {direction} {key}")
+                if previous and key != "backlog" and value < previous[direction][key]:
+                    raise ValueError(f"decreasing wire {direction} {key}")
+        previous = sample
+    for due, boundary in boundaries.items():
+        match = next((sample for sample in samples if sample["time_ms"] >= due), None)
+        if match is None or match["time_ms"] > due + netns.STEP_LATE_MS:
+            raise ValueError(f"wire series has no scored sample near {due} ms")
+        if match != boundary:
+            raise ValueError("wire series disagrees with scored counters")
+
+
+def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict, wire: Path):
     """Cross-check the negotiated path, clocks and media counters with the kernel."""
     row = ROWS[cell.adapter]
     expected = dict(adapter=cell.adapter, mode=cell.mode, transport=row.transport,
@@ -121,14 +163,17 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
     if [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]] != schedule:
         raise ValueError("missing impairment steps")
-    if any(not netns.on_schedule(step["scheduled_ms"], step["applied_ms"]) for step in report["steps"]):
+    begin = report["origin_ms"] + 1000 * POLICY["warmup_s"]
+    if any(step["scheduled_ms"] != begin + step["at_ms"] or not netns.on_schedule(step["scheduled_ms"], step["applied_ms"])
+           for step in report["steps"]):
         raise ValueError("impairment step applied off schedule")
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
         raise ValueError(f"invalid or bypassed {cell.direction} media")
-    return dict(direction=cell.direction, encoded_bytes=encoded, impaired_bytes=crossed, byte_floor=True,
-                **scored(cell, report))
+    counts = scored(cell, report)
+    verify_wire(cell, report, wire)
+    return dict(direction=cell.direction, encoded_bytes=encoded, impaired_bytes=crossed, byte_floor=True, **counts)
 
 
 def scored(cell: Cell, report: dict):
@@ -165,7 +210,8 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
         launch(command, source, evidence, POLICY["min_idle_pct"])
     manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
     report = json.loads((work / "impairment.json").read_text())
-    report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()))
+    report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()),
+                               evidence / "wire_series.jsonl")
     shown = presentation.present(cell, seed, manifest, work)
     for name, value in (("adapter.json", manifest), ("impairment.report.json", report), ("presentation.json", shown)):
         (evidence / name).write_text(json.dumps(value, indent=2) + "\n")
@@ -231,11 +277,15 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         return args if role == "impaired" else ["ip", "netns", "exec", "peer", *args]
 
     # Read the counters as the warmup ends and as the clip does. No adapter is told of either.
-    pending = sorted([(0,), (1000 * scored_s,), *transitions(profile)], key=lambda event: event[0])
+    begin = round(1000 * warmup_s)
+    end = begin + round(1000 * scored_s)
+    pending = transitions(profile)
     snapshots, readings = [snapshot()], []
     steps, origin, drained = [], None, math.inf
     started = now()
-    with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
+    sample_ms = 0
+    with (netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired,
+          (work / "evidence/wire_series.jsonl").open("w") as wire):
         for running in netns.watch(peer, impaired):
             if origin is None:
                 origin = read_origin(control, started)
@@ -247,22 +297,31 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 drained = min(drained, now() + DRAIN_MS)
                 if now() > drained:
                     raise TimeoutError("one adapter role outlived the other")
-            if origin is not None and pending and now() >= origin + warmup_s * 1000 + pending[0][0]:
-                at, *step = pending.pop(0)
-                if step:
-                    direction, rate = step
-                    netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
-                    steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
-                                      scheduled_ms=origin + warmup_s * 1000 + at, applied_ms=now()))
-                    snapshots.append(snapshot())
-                    if sent(*snapshots[-2:], direction) <= 0:
-                        raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
-                else:
-                    readings.append(reading())
+            if origin is None:
+                continue
+            if pending and now() >= origin + begin + pending[0][0]:
+                at, direction, rate = pending.pop(0)
+                netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
+                steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
+                                  scheduled_ms=origin + begin + at, applied_ms=now()))
+                snapshots.append(snapshot())
+                if sent(*snapshots[-2:], direction) <= 0:
+                    raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
+            # Keep sampling until both scored boundaries have a reading, even
+            # when a late wakeup moved the nominal interval beyond the boundary.
+            if (sample_ms <= end or len(readings) < 2) and now() >= origin + min(sample_ms, end):
+                sample = reading()
+                row = wire_sample(sample, origin)
+                print(json.dumps(row), file=wire)
+                interval = int(row["time_ms"] // WIRE_MS) * WIRE_MS
+                if len(readings) < 2 and row["time_ms"] >= (begin, end)[len(readings)]:
+                    readings.append(sample)
+                sample_ms = interval + WIRE_MS
     if origin is None:
         raise ValueError("missing origin.json")
-    if pending:
-        raise ValueError(f"adapter exited before {len(pending)} steps or readings")
+    missing = len(pending) + 2 - len(readings)
+    if missing:
+        raise ValueError(f"adapter exited before {missing} steps or readings")
     snapshots.append(snapshot())
     if steps and sent(*snapshots[-2:], steps[-1]["direction"]) <= 0:
         raise ValueError("no traffic after the last impairment step")

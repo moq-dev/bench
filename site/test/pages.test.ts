@@ -42,6 +42,22 @@ test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence,
 	}
 });
 
+test("only dynamic media links show recovery on the cell and scenario pages", () => {
+	for (const { at, cell } of measured) {
+		const path = `${at.suite}/${at.scenario}`;
+		const dynamic = run.scenarios[path].links.sender.up.steps.length > 0;
+		for (const key of ["video.recovery.time_to_720p_ms", "video.recovery.time_to_latency_ms"]) {
+			expect(key in cell.summary).toBe(dynamic);
+			for (const source of [page(at.href), page(`/${path}/`)]) {
+				expect(source.includes(run.metrics[key].label)).toBe(dynamic);
+				expect(source).toContain("Video delay, 99th percentile");
+			}
+			if (dynamic && cell.summary[key] === null) expect(readout(run, cell, key).text).toContain("never");
+		}
+		expect(page(at.href)).toContain("wire_series.jsonl");
+	}
+});
+
 test("every other table does the same, for each seed", () => {
 	const captions = (key: string) => (run.metrics[key].with ?? []).map((other) => run.metrics[other].short ?? "");
 	for (const [path, source] of html) {
