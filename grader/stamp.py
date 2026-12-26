@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
@@ -149,28 +150,36 @@ def fetch(cache: Path, asset: tuple[str, str]) -> Path:
     return path
 
 
-def stamp(video: Video | Stream, speech: np.ndarray, output: Path):
+def stamp(video: Video | Stream, speech: np.ndarray, output: Path, durations=()):
     """Assign IDs after frame-rate conversion and mix a unique pilot into speech."""
     if (video.width, video.height, video.rate) != (1280, 720, "30:1"):
         raise ValueError("expected a nonempty 720p30 fixture")
     if not len(speech):
         raise ValueError("missing speech")
-    output.mkdir(parents=True, exist_ok=True)
+    # Each shorter fixture is a prefix of the longest, including the pilot.
+    targets = {seconds * FPS: output / str(seconds) for seconds in durations} or {None: output}
     frames = 0
-    with (output / "video.y4m").open("wb") as out:
-        out.write(b"YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n")
+    with ExitStack() as stack:
+        writers = {}
+        for limit, directory in targets.items():
+            directory.mkdir(parents=True, exist_ok=True)
+            out = stack.enter_context((directory / "video.y4m").open("wb"))
+            out.write(b"YUV4MPEG2 W1280 H720 F30:1 Ip A1:1 C420jpeg\n")
+            writers[limit] = out
         for index, frame in enumerate(video):
             strip = barcode(index, video.width)
-            out.write(b"FRAME\n")
-            out.write(strip)
-            out.write(frame[len(strip) :])
+            for limit, out in writers.items():
+                if limit is None or index < limit:
+                    out.write(b"FRAME\n")
+                    out.write(strip)
+                    out.write(memoryview(frame)[len(strip):])
             frames += 1
-    if not frames:
-        raise ValueError("expected a nonempty 720p30 fixture")
+    if not frames or (durations and frames != max(targets)):
+        raise ValueError("incomplete 720p30 fixture")
     count = frames * RATE // FPS
-    # A non-repeating 6 kchip/s pilot disambiguates loops and quiet passages.
-    pilot = np.random.default_rng(1).choice([-400, 400], count // 8).repeat(8)
-    write_wav(output / "audio.wav", np.resize(speech, count) * 0.98 + pilot)
+    samples = np.resize(speech, count) * 0.98 + pilot(count)
+    for limit, directory in targets.items():
+        write_wav(directory / "audio.wav", samples[:(limit or frames) * RATE // FPS])
 
 
 def main():
@@ -180,17 +189,19 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--voice", action="store_true", help="stamp the voice-epoch-1 corpus")
     mode.add_argument("--duration", type=int, help="loop the unstamped clip to this many seconds")
+    mode.add_argument("--durations", type=int, nargs="+", help="stamp each duration in its own numbered subdirectory")
     args = parser.parse_args()
     if args.voice:
         stamp_voice_from_cache(args.cache, args.output)
         return
     loop = []
     length = []
-    if args.duration is not None:
-        if not 0 < args.duration * FPS <= 2**16:
+    durations = args.durations or ([] if args.duration is None else [args.duration])
+    if durations:
+        if not all(0 < seconds * FPS <= 2**16 for seconds in durations):
             parser.error("duration must fit positive playback and 16-bit frame IDs")
         loop = ["-stream_loop", "-1"]
-        length = ["-frames:v", str(args.duration * FPS)]
+        length = ["-frames:v", str(max(durations) * FPS)]
     command = [
         "ffmpeg",
         "-v",
@@ -210,7 +221,7 @@ def main():
     speech = read_wav(fetch(args.cache, SPEECH))
     # Raw 720p is 41 MB/s, so stamp it as it is decoded instead of storing it twice.
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as decoder:
-        stamp(Stream(decoder.stdout), speech, args.output)
+        stamp(Stream(decoder.stdout), speech, args.output, args.durations or ())
     if decoder.returncode:
         raise subprocess.CalledProcessError(decoder.returncode, command)
 

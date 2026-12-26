@@ -19,7 +19,7 @@ def timecode(index):
     return f"{minutes // 60:02}:{minutes % 60:02}:{seconds:02},{milliseconds:03}"
 
 
-def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup_s=0):
+def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup_s=0, threads=None):
     """Replay the sender and receiver side by side with live timing measurements."""
     temp = path.parent.parent
     source = Video(reference / "video.y4m")
@@ -73,6 +73,7 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
         f"subtitles=hud.srt:fontsdir={font_dir}:force_style='FontName=DejaVu Sans Mono,"
         "FontSize=10,BorderStyle=3,Outline=1,Alignment=2'[out]"
     )
+    limit = ["-threads", str(threads)] if threads else []
     command = [
         "ffmpeg",
         "-v",
@@ -91,6 +92,7 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
         "pipe:0",
         "-i",
         "playback.wav",
+        *(["-filter_complex_threads", str(threads)] if threads else []),
         "-filter_complex",
         graph,
         "-map",
@@ -99,6 +101,7 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
         "2:a",
         "-c:v",
         "libx264",
+        *limit,
         "-preset",
         "veryfast",
         "-c:a",
