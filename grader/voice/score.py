@@ -5,6 +5,8 @@ import json
 import math
 import tempfile
 import wave
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -568,7 +570,7 @@ def _double_talk_text(asset, transcript, near, talk):
     return word_error_rate(text, hypothesis), _entity_accuracy(entities, hypothesis)
 
 
-def grade(reference_dir, capture_dir, output, *, cache=None):
+def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     """Atomically grade a stamped corpus asset and captured audio directory."""
     reference_dir, capture_dir, output = map(Path, (reference_dir, capture_dir, output))
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -594,7 +596,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
         temp = Path(directory)
         result_dir = temp / "result"
         result_dir.mkdir()
-        uplink, details = score_uplink(
+        up = partial(
+            score_uplink,
             reference,
             capture,
             uplink_corpus,
@@ -602,11 +605,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             metadata=metadata,
             cache=cache,
         )
-        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=corpus["manifest_sha256"])
-        report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
-                      scenario=metadata.get("scenario", "clean"), uplink=uplink,
-                      entities=uplink_asset.get("entities", []), **provenance)
-        scenario = report["scenario"]
+        scenario = metadata.get("scenario", "clean")
+        down = None
         downlink_path = capture_dir / "downlink.wav"
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
             raise ValueError(f"{scenario} capture requires downlink.wav")
@@ -620,12 +620,27 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             speaker = audio.read_wav(downlink_path)
             down_clock, down_origin = _clock(down_path, len(speaker))
             leaks = set()
-            downlink, down_latency = score_downlink(
+            down = partial(
+                score_downlink,
                 down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
                 burst_origin_ms=metadata.get("burst_origin_ms"),
                 wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
                 barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks,
             )
+        if down and parallel:
+            with ThreadPoolExecutor(1) as pool:
+                future = pool.submit(up)
+                downlink, down_latency = down()
+                uplink, details = future.result()
+        else:
+            uplink, details = up()
+            if down:
+                downlink, down_latency = down()
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=corpus["manifest_sha256"])
+        report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
+                      scenario=scenario, uplink=uplink,
+                      entities=uplink_asset.get("entities", []), **provenance)
+        if down:
             if scenario == "aec":
                 # The reply plays on whichever device feeds the room, not the shared speaker, so
                 # its timing compares with no other row.
@@ -718,14 +733,35 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
         result_dir.rename(output)
 
 
+def manifests(directory, captures, workers):
+    """Split triples evenly across workers, keeping each capture on one worker."""
+    for index in range(min(workers, len(captures))):
+        path = directory / f"worker-{index}.json"
+        path.write_text(json.dumps([list(map(str, job)) for job in captures[index::workers]]))
+        yield path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reference", type=Path)
-    parser.add_argument("capture", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("paths", type=Path, nargs="*", metavar="PATH", help="reference capture output")
+    parser.add_argument("--batch", type=Path, help="JSON array of [reference, capture, output] triples")
     parser.add_argument("--cache", type=Path)
-    args = parser.parse_args()
-    grade(args.reference, args.capture, args.output, cache=args.cache)
+    args = parser.parse_intermixed_args()
+    if args.batch is None:
+        if len(args.paths) != 3:
+            parser.error("expected reference, capture and output")
+        grade(*args.paths, cache=args.cache)
+        return
+    if args.paths:
+        parser.error("--batch cannot be combined with capture paths")
+    jobs = json.loads(args.batch.read_text())
+    if not isinstance(jobs, list) or not jobs or not all(
+        isinstance(job, list) and len(job) == 3 and all(isinstance(path, str) and path for path in job)
+        for job in jobs
+    ):
+        parser.error("expected a nonempty array of [reference, capture, output] paths")
+    for job in jobs:
+        grade(*job, cache=args.cache, parallel=False)
 
 
 if __name__ == "__main__":
