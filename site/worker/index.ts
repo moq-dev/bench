@@ -10,6 +10,7 @@ interface Env {
 const KEY = /^(?:(?:[a-z]+-)?latest\.json|runs\/[\w.-]+\/[\w./-]+\.(?:json|jsonl|toml|mp4|wav|svg|md))$/;
 
 const REPORT = /^(latest|voice-latest)\/(summary\.json|results\.md|charts\/[\w-]+\.svg)$/;
+const REPORT_FILE = /^(runs\/[\w.-]+\/[\w./-]+)\/(summary\.json|results\.md|charts\/[\w-]+\.svg)$/;
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -35,6 +36,12 @@ export default {
 			if (!run) return missing(key, headers);
 			key = run.replace(/run\.json$/, report[2]);
 		}
+		const reportFile = REPORT_FILE.exec(key);
+		if (reportFile) {
+			const manifest = await env.RUNS.get(`${reportFile[1]}/files.json`);
+			const files = await manifest?.json<Record<string, unknown>>();
+			if (!files?.[reportFile[2]]) return missing(key, headers);
+		}
 
 		if (request.method === "HEAD") {
 			const found = await env.RUNS.head(key);
@@ -58,7 +65,10 @@ export default {
 		if (!found) return missing(key, headers);
 		describe(found, headers, !!report);
 		// A failed precondition returns the object without a body.
-		if (!("body" in found)) return new Response(null, { status: 304, headers });
+		if (!("body" in found)) {
+			const failedWritePrecondition = request.headers.has("If-Match") || request.headers.has("If-Unmodified-Since");
+			return new Response(null, { status: failedWritePrecondition ? 412 : 304, headers });
+		}
 		if (!range) {
 			headers.set("Content-Length", String(found.size));
 			return new Response(found.body, { headers });

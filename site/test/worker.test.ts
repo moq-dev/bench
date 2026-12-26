@@ -40,6 +40,13 @@ beforeAll(async () => {
 				httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" },
 			});
 		}
+		await env.RUNS.put(
+			`${prefix}/files.json`,
+			JSON.stringify(Object.fromEntries(REPORTS.map(([file]) => [file, {}]))),
+			{
+				httpMetadata: { contentType: "application/json" },
+			},
+		);
 	}
 	await dispose();
 	const child = Bun.spawn(["bun", "wrangler", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", state], {
@@ -100,6 +107,10 @@ test("refuses a range past the end", async () => {
 test("saves a transfer when nothing changed", async () => {
 	const etag = (await ask(KEY)).headers.get("etag") ?? "";
 	expect((await ask(KEY, { headers: { "If-None-Match": etag } })).status).toBe(304);
+});
+
+test("returns the correct status for failed write preconditions", async () => {
+	expect((await ask(KEY, { headers: { "If-Match": '"missing"' } })).status).toBe(412);
 });
 
 test("answers a missing file as JSON, and a missing page as a page", async () => {

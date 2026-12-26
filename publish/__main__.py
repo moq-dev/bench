@@ -48,11 +48,16 @@ def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: d
     listing = {name: dict(sha256=value, bytes=(root / name).stat().st_size) for name, value in hashes.items()}
     for name, body in (("index.json", index), ("run.json", described)):
         listing[name] = dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
+    for name, body in generated.items():
+        listing[name] = dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
+    manifest_key = f"{prefix}/files.json"
+    existing, _ = bucket.read(manifest_key)
+    if existing is not None and existing != listing:
+        raise FileExistsError(f"{manifest_key} is already published with other contents")
     bucket.create_all({f"{prefix}/{name}": root / name for name in hashes})
     for name, body in generated.items():
         bucket.create(f"{prefix}/{name}", body)
-        listing[name] = dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
-    bucket.create(f"{prefix}/files.json", encode(listing))
+    bucket.create(manifest_key, encode(listing))
     bucket.create(f"{prefix}/index.json", index)
     # A run exists once run.json does, so an interrupted upload never looks finished.
     bucket.create(f"{prefix}/run.json", described)
