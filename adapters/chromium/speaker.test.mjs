@@ -32,6 +32,22 @@ test("a steady speaker needs one mark", () => {
 	assert.deepEqual(play({}).shifts, [[1, 0]]);
 });
 
+test("callback quantization through one Opus frame leaves the speaker in place", () => {
+	const { clock, shifts } = play({ stalls: { 25: 10, 100: 15, 200: 20 } });
+	assert.deepEqual(shifts, [[1, 0]]);
+	assert.equal(clock.withdrawn_ms, 0);
+});
+
+test("only confirmed shifts beyond one Opus frame move the speaker", () => {
+	assert.deepEqual(play({ skips: { 100: 20 } }).shifts, [[1, 0]]);
+	assert.deepEqual(play({ skips: { 100: 21 } }).shifts, [[1, 0], [100, 21]]);
+});
+
+test("a confirmed slip between 20 and 50 ms is withdrawn when the audio thread catches up", () => {
+	const { clock } = play({ stalls: { 100: 40 } });
+	assert.ok(clock.withdrawn_ms > 20);
+});
+
 test("audio the device skipped delays the rest for good", () => {
 	const { clock, shifts } = play({ skips: { 100: 80, 250: 120 } });
 	assert.deepEqual(shifts, [[1, 0], [100, 80], [250, 200]]);
@@ -41,7 +57,7 @@ test("audio the device skipped delays the rest for good", () => {
 test("a stalled audio thread moves nothing once it catches up", () => {
 	const { clock, shifts } = play({ stalls: { 100: 130 } });
 	assert.ok(clock.withdrawn_ms > 50, `${clock.withdrawn_ms}`);
-	for (const [, shift] of shifts) assert.ok(shift <= 50, JSON.stringify(shifts));
+	for (const [, shift] of shifts) assert.ok(shift <= 20, JSON.stringify(shifts));
 });
 
 test("no two samples ever share a time", () => {

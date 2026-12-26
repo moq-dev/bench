@@ -54,7 +54,6 @@ stdenvNoCC.mkDerivation {
       ./clock.ts
       ./synthesizer.ts
       ./page.js
-      ./speaker.mjs
     ];
   };
   dontFixup = true;
@@ -65,7 +64,8 @@ stdenvNoCC.mkDerivation {
     ln -s ${moq-libav} js/libav/dist
     # The upstream browser build owns the worklet and workspace resolution, for one page per name.
     cp $src/page.js bench/browser/page/media.ts
-    cp $src/speaker.mjs bench/browser/page/
+    mkdir bench/browser/chromium
+    cp ${../chromium/speaker.mjs} bench/browser/chromium/speaker.mjs
     bun bench/browser/build.ts dist voice=$PWD
     cp $src/{agent,clock,synthesizer}.ts test/interop/clients/js-native/
     # The agent starts the synthesizer as a worker, so it needs its own bundle.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { capture, composited, monotonic, presented, scanout, source } from './media.mjs';
+import { capture, captureCanvas, composited, monotonic, presented, scanout, source } from './media.mjs';
 
 const saved = {};
 let clock;
@@ -245,9 +245,9 @@ async function record({ coalesced = 0, rtpTimestamp, timestamp, mediaTime, laten
 
 for (const [name, shown_ms, frame] of [
 	['a WebRTC', 20108, { rtpTimestamp: 9000, timestamp: 36008286000, mediaTime: 0.017 }],
-	// Handed over at 92, composited at 95. Callbacks round its media time either way.
-	['a page-fed', 20111, { timestamp: 230833, mediaTime: 0.2308 }],
-	['a page-fed, rounded up,', 20111, { timestamp: 230833, mediaTime: 0.2309 }],
+	// Without an RTP timestamp the callback rounds media time either way.
+	['a non-RTP', 20108, { timestamp: 230833, mediaTime: 0.2308 }],
+	['a non-RTP, rounded up,', 20108, { timestamp: 230833, mediaTime: 0.2309 }],
 ]) {
 	test(`capture times ${name} track at display and audible playout on the host clock`, async () => {
 		const { timestamps, presentation } = await record(frame);
@@ -271,26 +271,11 @@ test('a display that reports its scanout is not delayed twice', async () => {
 	assert.deepEqual([scanout(-0.3, 16.7), scanout(16.3, 16.7)], [16.7, 0]);
 });
 
-test('a page-fed frame takes the next refresh, whatever Chromium expects', () => {
-	const at = (refresh, presentationTime) =>
-		composited(refresh, { presentationTime, expectedDisplayTime: 5000 }, 16);
-	assert.deepEqual(at(160, 150), { at: 160, feedback: 0 });
-	assert.deepEqual(at(160, 159.9), { at: 160, feedback: 0 });
-	assert.deepEqual(at(160, 160.1), { at: 160, feedback: 0 });
-	// The callback of a frame handed over just after a refresh can still name that refresh.
-	assert.deepEqual(at(160, 163), { at: 176, feedback: 0 });
-	// One handed over well after a refresh never snaps back to it.
-	assert.deepEqual(at(176, 160.25), { at: 176, feedback: 0 });
-	// A callback that coalesced two refreshes late.
-	assert.deepEqual(at(192, 150), { at: 160, feedback: 32 });
-	assert.deepEqual(composited(192, { rtpTimestamp: 1, presentationTime: 150, expectedDisplayTime: 151 }, 16), { at: 151, feedback: 1 });
-});
-
-test('a page-fed frame always scans out, and a late compositor stays visible', async () => {
-	// The runner refuses a refresh of feedback beside a refresh of scanout.
-	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, feedback: 20 });
-	assert.deepEqual([presentation.scanout_ms, presentation.display_feedback_ms], [16, 16]);
-	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20095) < 0.01);
+test('compositor timing comes from the reported display, even without RTP metadata', async () => {
+	assert.deepEqual(composited({ presentationTime: 150, expectedDisplayTime: 182 }), { at: 182, feedback: 32 });
+	const { timestamps, presentation } = await record({ timestamp: 0, mediaTime: 0, feedback: 16 });
+	assert.deepEqual([presentation.scanout_ms, presentation.display_feedback_ms], [0, 16]);
+	assert.ok(Math.abs(timestamps.video[0].capture_ms - 20092) < 0.01);
 });
 
 test('audio named at another rate is accepted', async () => {
@@ -316,4 +301,106 @@ test('an unreported output latency fails the capture', async () => {
 
 test('a capture without both tracks fails', async () => {
 	await assert.rejects(record({ timestamp: 0, mediaTime: 0, only: 'video' }), /expected audio and video/);
+});
+
+// Drive the canvas and speaker with separate clocks. The fake speaker starts
+// before origin, at 100 ms, and renders a 10 ms block on each reading.
+// Each paint supplies its time, the rAF frame start and the actual callback time.
+async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 720, 721]]) {
+	let refresh = 0;
+	globalThis.requestAnimationFrame = (callback) => callback(refresh += 16);
+	const output = await captureCanvas();
+	const frames = [];
+	let pcm;
+	replies = async (path, { body }) => {
+		const bytes = await body.arrayBuffer();
+		if (path === 'pcm') pcm = new Int16Array(bytes);
+		else frames.push([...new Uint16Array(bytes, 0, 2)]);
+		return { ok: true };
+	};
+	let stamp, tap;
+	globalThis.AudioWorkletNode = class {
+		port = {};
+	};
+	await output.listen({
+		context: {
+			state: 'running', outputLatency: 0.03, sampleRate: 48000,
+			audioWorklet: { async addModule() {} }, getOutputTimestamp: () => stamp,
+		},
+		connect(node) { tap = node; },
+		disconnect(node) { assert.equal(node, tap); },
+	});
+	for (const [i, shift] of shifts.entries()) {
+		const time = i / 100;
+		stamp = { performanceTime: 100 + i * 10 + shift, contextTime: time };
+		tap.port.onmessage({ data: { time, samples: new Float32Array(480).fill(i / 8) } });
+	}
+	const sizes = [[640, 360], [1280, 720], [320, 180]];
+	let closed = 0;
+	globalThis.requestAnimationFrame = (callback) => callback(refresh);
+	for (const [i, [width, height]] of sizes.entries()) {
+		const [painted, at, callback] = timing[i];
+		clock = painted;
+		refresh = at;
+		const visibleRect = { width, height };
+		output.paint({
+			visibleRect,
+			clone: () => ({
+				visibleRect, format: 'I420', allocationSize: () => 0, async copyTo() {}, close() { closed++; },
+			}),
+		});
+		clock = callback;
+		refresh += 16;
+		await Promise.resolve();
+	}
+	const result = await output.stop(105, -performance.timeOrigin);
+	assert.equal(closed, sizes.length);
+	assert.deepEqual(frames, sizes);
+	return { ...result, pcm };
+}
+
+test('canvas keeps native paints and scanout, speaker includes output delay exactly once', async () => {
+	const { timestamps, presentation, pcm } = await canvas([0, 0, 10, 15, 0, 0, 30, 30]);
+	assert.deepEqual(timestamps.video, [
+		{ capture_ms: 688, width: 640, height: 360 },
+		{ capture_ms: 688.001, width: 1280, height: 720 },
+		{ capture_ms: 736, width: 320, height: 180 },
+	]);
+	assert.deepEqual(presentation, {
+		refresh_ms: 16, playing_refresh_ms: 16, scanout_ms: 16, display_feedback_ms: null,
+		decoded_frames: 3, presented_frames: 2, estimated_frames: 1, audio_output_ms: 30, speaker_withdrawn_ms: 0,
+	});
+	assert.deepEqual(timestamps.audio, [{ sample: 0, capture_ms: 105 }, { sample: 2640, capture_ms: 190 }]);
+	assert.equal(pcm.length, 8 * 480 - 240);
+	assert.deepEqual([pcm[239], pcm[240]], [0, 4096]);
+});
+
+test('canvas advances a paint after the refresh that was already open', async () => {
+	const { timestamps, presentation } = await canvas([0, 0, 0], [
+		[163, 160, 164], [192, 192, 192], [208, 208, 208],
+	]);
+	assert.equal(timestamps.video[1].capture_ms, timestamps.video[0].capture_ms + 16);
+	assert.equal(presentation.playing_refresh_ms, 16);
+});
+
+test('canvas counts whole refreshes missed while a callback was blocked', async () => {
+	const { timestamps, presentation } = await canvas([0, 0, 0], [
+		[630, 640, 670], [694, 704, 754], [790, 800, 900],
+	]);
+	// With 16 ms refreshes, the 30/50/100 ms delays miss 1/3/6 ticks before scanout.
+	assert.deepEqual(timestamps.video.map((frame) => frame.capture_ms), [672, 768, 912]);
+	assert.equal(presentation.playing_refresh_ms, 16);
+});
+
+test('canvas never rewinds an early clock or double counts a missed open refresh', async () => {
+	const { timestamps } = await canvas([0, 0, 0], [
+		[630, 640, 639.99], [694, 704, 719.99], [771, 768, 800],
+	]);
+	assert.deepEqual(timestamps.video.map((frame) => frame.capture_ms), [656, 720, 816]);
+});
+
+test('canvas reports withdrawn speaker jumps and requires confirmed output timestamps', async () => {
+	const { presentation } = await canvas([0, 0, 25, 25, 0, 0]);
+	assert.equal(presentation.speaker_withdrawn_ms, 25);
+	await assert.rejects(canvas([0]), /unknown speaker timing/);
 });

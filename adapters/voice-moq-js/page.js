@@ -1,7 +1,7 @@
 // The caller's browser: @moq/publish for the microphone and @moq/watch for the speaker.
 import * as Publish from "@moq/publish";
 import * as Watch from "@moq/watch";
-import { SpeakerClock } from "./speaker.mjs";
+import { SpeakerClock } from "../chromium/speaker.mjs";
 
 const { Duration } = Publish.Clock;
 /** The speech corpus and Opus both run at 48 kHz. */
