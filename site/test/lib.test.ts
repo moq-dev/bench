@@ -154,7 +154,7 @@ test("rows are alphabetical within each path shape, whoever made them", () => {
 	}
 });
 
-test("comparator selection is alphabetical, mode-aware and validates wire counters", () => {
+test("comparator selection is alphabetical and respects the requested mode", () => {
 	const key = Object.keys(run.scenarios)[0];
 	const config = comparison(run, key);
 	const group = config.modes[0];
@@ -171,8 +171,14 @@ test("comparator selection is alphabetical, mode-aware and validates wire counte
 		group.stacks.slice(0, 2).map((stack) => stack.id),
 	);
 	expect(select({ ...config, modes: [] }, new URLSearchParams())).toBeUndefined();
-	expect(select({ ...config, modes: config.modes.filter(({ mode }) => mode !== "receiver") }, new URLSearchParams("mode=receiver"))).toBeUndefined();
-	expect(select(config, new URLSearchParams("mode=unsupported"))?.mode).toBe(config.modes[0].mode);
+	for (const mode of ["sender", "receiver"] as const) {
+		const only = { ...config, modes: [{ ...group, mode }] };
+		const missing = mode === "sender" ? "receiver" : "sender";
+		expect(select(only, new URLSearchParams({ mode: missing }))).toBeUndefined();
+		expect(select(only, new URLSearchParams({ mode }))?.mode).toBe(mode);
+		expect(select(only, new URLSearchParams())?.mode).toBe(mode);
+		expect(select(only, new URLSearchParams("mode=unsupported"))?.mode).toBe(mode);
+	}
 });
 
 test("the wire series uses origin-relative milliseconds and per-direction outermost counters", () => {
@@ -188,9 +194,9 @@ test("the wire series uses origin-relative milliseconds and per-direction outerm
 	});
 	expect(intervals([first, second].join("\n"), "sender", 1)).toEqual([{ from: 0, to: 0.125, bps: 6400, drops: 2 }]);
 	expect(intervals([first, second].join("\n"), "receiver", 1)).toEqual([{ from: 0, to: 0.125, bps: 16000, drops: 1 }]);
-	expect(() => intervals(first, "sender", 1)).toThrow("Incomplete");
-	expect(() => intervals([second, first].join("\n"), "sender", 1)).toThrow("Decreasing");
-	expect(() => intervals("{}", "sender", 1)).toThrow("Invalid");
+	expect(() => intervals(first, "sender", 1)).toThrow("Missing wire samples");
+	expect(() => intervals([second, first].join("\n"), "sender", 1)).toThrow("Wire counters went backwards");
+	expect(() => intervals('{"up":{}}', "sender", 1)).toThrow("Invalid wire counters");
 });
 
 test("receipt commands select the exact A/V and Voice cells", () => {

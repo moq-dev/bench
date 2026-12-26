@@ -7,7 +7,8 @@ const { run, path } = Astro.props;
 const published = run.kind === "published";
 ---
 <details class="receipt" data-base={run.base} data-manifest={published ? "yes" : "no"}>
-	<summary>Reproduce this exact cell</summary>
+	<summary>{run.kind === "preview" ? "Reproduce this local preview" : "Reproduce this exact cell"}</summary>
+	{run.kind === "preview" && <p>Local evidence can change after a rerun. Rebuild the preview to keep the results, links and hashes in sync.</p>}
 	<p>{run.kind === "synthetic" ? "Example command for synthetic data. The commit is fictional." : "Run from a clean checkout of the measured commit."} <a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit}</code></a></p>
 	{run.seeds.map(seed => (
 		<div class={`s s-${seed}`} data-folder={`${path}/${seed}/`}>

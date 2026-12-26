@@ -299,7 +299,18 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 	}
 	async function load(query: URLSearchParams) {
 		const selected = select(config, query);
-		if (!selected) return;
+		if (!selected) {
+			// A cell can link here even when it is the only stack measured in its mode.
+			const notice = document.createElement("p");
+			notice.textContent = `This run has no pair of measured stacks in ${query.get("mode")} mode.`;
+			const alternate = document.createElement("a");
+			const available = config.modes[0].mode;
+			query.set("mode", available);
+			alternate.href = "?" + query;
+			alternate.textContent = `Compare in ${available} mode`;
+			root.replaceChildren(notice, alternate);
+			return;
+		}
 		const version = ++revision;
 		pause();
 		play.disabled = seek.disabled = true;
