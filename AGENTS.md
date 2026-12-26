@@ -19,7 +19,7 @@ Never game, weaken, or silently alter benchmarks to make any transport (includin
 
 - Consume `moq` and `moq-relay` from the pinned `moq` Nix flake input (override locally with `--override-input moq path:../moq`).
 - Use pure-Rust `kodecs-h264` via `moq` on GPU-less hosts; do not add `openh264` to the Nix `moq` binary.
-- When adding Rust to `devShells.default`, keep `nixpkgs.follows = "quest/nixpkgs"` and restore `mbx`'s Cargo shim in `shellHook` per `repo-settings`.
+- When adding Rust to `devShells.default`, keep `nixpkgs.follows = "quest/nixpkgs"`. `quest.lib.mkFlake` supplies `mbx`'s Cargo shim.
 - Run `just check` (PR tier) and `just ci` (gate tier) before pushing.
 
 Quests: before any work, run `quest context` and follow it, unless this session already holds its rules.
