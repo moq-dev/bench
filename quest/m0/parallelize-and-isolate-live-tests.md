@@ -27,5 +27,5 @@ calls across processes, parallelizing sequential captures in `moq-native` and
 ## Related
 
 - [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - prevents unrelated commits from running these suites at all
-- [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - later replaces the LiveKit and mediasoup install steps with Nix fixed-output `node_modules` while `site` keeps its direct lockfile install
+- [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - later replaces the LiveKit and mediasoup install steps with Nix fixed-output `node_modules` while `site` keeps its lockfile guard
 - [moq-dev/bench#163](https://github.com/moq-dev/bench/issues/163) - busy-host impairment failures in live Voice suites
