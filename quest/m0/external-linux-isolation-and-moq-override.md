@@ -85,9 +85,10 @@ Implementation steps:
      `/quest/m3/retire-voice-moq-native-crate.md` retires that crate onto
      `$BENCH_MOQ_NATIVE`), fail loud in `runner/voice/run.py` if a user runs
      `moq-native-direct` or `moq-native-relay` while `BENCH_MOQ_REVISION`
-     differs from `flake.lock`'s `MOQ_REV`, pointing them to edit
-     `adapters/voice-moq-native/Cargo.toml` or test via `moq-js-*` / A/V rows
-     so they never silently measure stale crates.
+     differs from `flake.lock`'s `MOQ_REV`, pointing them to test via
+     `moq-js-*` / A/V rows or bump `adapters/voice-moq-native/Cargo.toml`
+     (`Cargo.lock`) and `flake.lock` together to a pushed commit so they never
+     silently measure stale crates.
    - Document in `README.md` that `--override-input moq path:../moq` works for
      diagnostic A/V and `voice-moq-js` runs (plus `publish preview`), note the
      `voice-moq-native` Cargo pin caveat, and explain how to update

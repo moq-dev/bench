@@ -96,9 +96,6 @@ Implementation steps:
 - Maintainer: should Voice derive a distinct reverse-path netem seed for `down` (matching the A/V reverse-path seed decision in [moq-dev/bench#200](https://github.com/moq-dev/bench/pull/200)), or keep `seed` identical on `up` and `down` in `voice-epoch-1`?
   - Keep `seed` identical on `up` and `down` in `voice-epoch-1` and enforce kernel readback on both (Recommended) - `voice-epoch-1` blackouts are deterministic 100% loss rather than stochastic fractional loss, avoids changing `runner/fixtures/tc.json` or conflicting with [moq-dev/bench#200](https://github.com/moq-dev/bench/pull/200), and closes the missing kernel-readback verification immediately.
   - Derive a distinct reverse-path seed (e.g. `seed + 1000`) on `down` now - decouples bidirectional PRNG streams ahead of `voice-epoch-2` lossy-downlink scenarios, at the cost of updating `runner/fixtures/tc.json` and coordinating with [moq-dev/bench#200](https://github.com/moq-dev/bench/pull/200).
-- Maintainer: should Voice kernel-readback seed verification gate the Voice rehearsal and first Voice publication, or stay non-blocking under `## Related`?
-  - Keep under `## Related` and land before publication without adding a launch gate (Recommended) - avoids blocking the 2027-01-05 schedule while closing the verification gap with zero schema change.
-  - Gate `epoch-1-verify.md` and `voice-site-and-schedule.md` under `## Required` (or split the small `verify_impairment` fix out to gate launch) - guarantees the first archived Voice run passes kernel seed readback on both directions before upload.
 
 ## Hosts
 
