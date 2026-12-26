@@ -13,6 +13,7 @@ from .build import build
 from .matrix import ROWS
 from .test_voice import Isolated
 from .voice import run as voice
+from .voice.matrix import VoiceRow
 
 
 def script(path, text):
@@ -61,7 +62,7 @@ class Build(Isolated):
     def test_voice(self):
         # Rows that share a program share its build.
         program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
-        with (patch.object(voice, "executable", lambda name: program),
+        with (patch.object(VoiceRow, "executable", program),
               patch.object(voice, "stamp_voice_from_cache", lambda *_: subprocess.run([stamp], check=True))):
             self.check([program], voice.run_voice)
 
