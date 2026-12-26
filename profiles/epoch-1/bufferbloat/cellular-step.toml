@@ -2,7 +2,7 @@
 # 500ms queue, down to 500 kbit/s at ten seconds and back at twenty.
 #
 # A sender has to see the queue build after the drop before it overflows, and
-# find the capacity again after the recovery. The way back is a plain delay.
+# find the capacity again after the recovery. Both directions see jitter.
 name = "cellular-step"
 seed = 5
 shared = true
@@ -27,3 +27,5 @@ bits_per_second = 2000000
 
 [down]
 delay = "20ms"
+jitter = "3ms"
+jitter_model = "gaussian"

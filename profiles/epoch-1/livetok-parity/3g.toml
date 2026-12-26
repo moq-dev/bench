@@ -13,3 +13,4 @@ queue = "100ms"
 
 [down]
 delay = "75ms"
+loss = 0.005

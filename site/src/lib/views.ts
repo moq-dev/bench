@@ -41,6 +41,7 @@ export const TABLES = [
 			"video.vmaf.mean",
 			"video.vmaf.p05",
 			"link.bitrate_bps",
+			"link.offered_bitrate_bps",
 			"video.latency_ms.p50",
 			"video.latency_ms.p95",
 		],

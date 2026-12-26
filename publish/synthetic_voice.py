@@ -32,11 +32,10 @@ ENCODED = 30_000
 RATE = 8000
 
 
-def report(cell: VoiceCell, seed: int, salt: str) -> dict:
+def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
     """Make up scores whose word error rate matches a made-up transcript. Clean passes its gates."""
     kind, wobble = scenario_policy(cell.profile)["kind"], draw(cell, seed, salt)
     bad = 0 if kind == "clean" else draw(cell, 0, salt).random() * (0.7 + 0.3 * wobble.random())
-    dead = bad > 0.96
     gone = len(WORDS) if dead else round(5 * bad**2)
     at = 0 if dead else wobble.randrange(len(WORDS) - gone + 1)
     heard = [*WORDS[:at], *(["mumble"] if 1 < gone < len(WORDS) else []), *WORDS[at + gone:]]
@@ -104,7 +103,8 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
 
 def backend(cell: VoiceCell, seed: int) -> dict:
     """Fill in the kernel counters and steps that the runner's verdict needs."""
-    steps = tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile)["direction"], {}).get("steps", [])
+    profile = tomllib.loads(cell.profile_text(seed))
+    steps = profile[scenario_policy(cell.profile)["direction"]].get("steps", [])
     counters = dict(tx_bytes=2 * ENCODED, qdisc=dict(kind="netem", bytes=2 * ENCODED))
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
@@ -112,6 +112,9 @@ def backend(cell: VoiceCell, seed: int) -> dict:
                         for at, step in enumerate(steps)],
         rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
+    if "blackout_ms" in scenario_policy(cell.profile):
+        for i, phase in enumerate(value["phase_evidence"]):
+            phase["loss_by_direction"] = {way: profile[way]["steps"][i]["loss"] for way in ("up", "down")}
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout":
         value["blackout"] = dict(
             {key: dict(bytes=0, packets=0) for key in ("loss_start_offered", "loss_end_delivered")},
@@ -178,13 +181,18 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             path.write_bytes(body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode())
             shared[path.name, key] = path
 
-    for cell in matrix():
+    # Exercise a completely lost turn on one seed, even as the scenario list changes.
+    # Draw the row by hash and keep it separate from the missing, void and failed cells.
+    cells = list(matrix())
+    outage = max((cell for cell in cells if cell.profile == "blackout-1500-end"),
+                 key=lambda cell: draw(cell, 0, salt).random(), default=None)
+    for cell in cells:
         policy, profile = scenario_policy(cell.profile), cell.profile
         plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", VOICE_ADAPTERS[cell.adapter][3])
         for seed in voice.SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
-            scores = report(cell, seed, salt)
+            scores = report(cell, seed, salt, dead=cell == outage and seed == voice.SEEDS[0])
             write(path / "adapter.json", cell, lambda: manifest(cell, marked))
             write(path / "backend.json", (profile, seed), lambda: backend(cell, seed))
             write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(

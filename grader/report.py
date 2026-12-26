@@ -1,4 +1,4 @@
-"""Schema v10 summaries shared by the grader and timeline."""
+"""A/V summaries shared by the grader and timeline."""
 
 import json
 import math
@@ -7,9 +7,9 @@ import numpy as np
 
 from . import perceptual
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 EPOCH = 1
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION)
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, SCHEMA_VERSION)
 STARTUP = ("time_to_first_frame_ms", "time_to_720p_ms", "time_to_first_audio_ms")
 
 

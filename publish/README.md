@@ -42,10 +42,11 @@ beside the numbers it touches. Reread it whenever an adapter changes.
 
 ### Bitrate
 
-A picture score never appears without `link.bitrate_bps`, which `run.py` works out again from the raw counters in
-`impairment.report.json`: all that entered the impaired link during the scored seconds, the same ones VMAF covers. The
-kernel counts it, so it means the same for every stack: video, sound, headers, resends, probing and every size sent.
-Packets the link dropped are not in it. The runner's README says [how the ends are cut](../runner/README.md#impairment).
+Picture scores come with two wire rates in the media direction. `run.py` recomputes both from the kernel
+counters in `impairment.report.json` over the scored seconds. Offered bitrate (`link.offered_bitrate_bps`)
+includes every packet entering the queue, including drops. Delivered bitrate (`link.bitrate_bps`) measures
+transmissions adjusted for the change in queue backlog. Both include audio, video, headers, retransmissions,
+probing and every size sent. The runner documents [how it samples the counters](../runner/README.md#impairment).
 
 `encoded_bytes` can't be that number. Each stack fills it from its own counters, always for the whole call and with Opus,
 but they count different things:

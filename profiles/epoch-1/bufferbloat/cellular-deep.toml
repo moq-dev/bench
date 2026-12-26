@@ -3,7 +3,7 @@
 #
 # A sender that waits for loss fills the buffer before it sees a drop, so this is
 # where one that reads delay keeps its latency and one that waits does not. The
-# way back is a plain delay.
+# way back has the same jitter.
 name = "cellular-deep"
 seed = 7
 shared = true
@@ -28,3 +28,5 @@ bits_per_second = 1000000
 
 [down]
 delay = "30ms"
+jitter = "5ms"
+jitter_model = "gaussian"

@@ -66,6 +66,10 @@ class VoiceCell:
         links = {way: policy[way] for way in ("up", "down")}
         if steps := _steps(policy):
             links[direction] = {**links[direction], "steps": steps}
+            if "blackout_ms" in policy:
+                reverse = "down" if direction == "up" else "up"
+                links[reverse] = {**links[reverse], "steps": [
+                    dict(at=step["at"], loss=step["loss"]) for step in steps]}
         aec = {key: policy[key] for key in AEC_KEYS if key in policy}
         return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 

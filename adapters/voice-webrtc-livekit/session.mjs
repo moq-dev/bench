@@ -15,7 +15,7 @@ import { peerHistory } from '../chromium/webrtc-stats.mjs';
 
 const HERE = import.meta.dirname;
 const HOST = '127.0.0.1';
-// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+// Keep recording for the original 2 s drain allowance after speech ends.
 const QUEUE_TAIL_MS = 2000;
 
 const config = JSON.parse(readFileSync(process.argv[2]));

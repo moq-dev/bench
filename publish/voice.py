@@ -150,12 +150,12 @@ def scenario(name: str) -> dict:
     if kind in ("uplink-blackout", "uplink-pareto"):
         gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy["placement"]]
         text = dict(label=f"{gone} dropout {place}",
-                    about=f"Everything the caller sends is lost for {gone}, {place} of the sentence.")
+                    about=f"Both directions lose every packet for {gone}, {place} of the sentence.")
         if kind == "uplink-pareto":
             text["label"] += f", {seconds(budget)} budget"
     elif kind == "downlink-blackout":
         gone = seconds(policy["blackout_ms"])
-        text = dict(label=f"{gone} dropout in the reply", about=f"Everything the agent sends is lost for {gone}, starting half a second in.")
+        text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting half a second in.")
     elif kind == "cold-connect":
         text = dict(label=f"{policy['rtt_ms']} ms round trip", about=f"The caller starts talking and dialing at once, {policy['rtt_ms']} ms away.")
     else:

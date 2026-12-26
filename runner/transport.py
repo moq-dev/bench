@@ -132,7 +132,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
 
 
 def scored(cell: Cell, report: dict):
-    """Count what entered the impaired link during the scored seconds, from the kernel's raw counters.
+    """Count offered and post-drop wire bytes from the kernel's raw counters.
 
     What waits in the link's queue when the warmup ends belongs to the warmup, and what waits there
     when the clip ends belongs to the score. Neither a long queue nor a slow exit changes the count.
@@ -147,7 +147,31 @@ def scored(cell: Cell, report: dict):
         reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
     if after <= before:
         raise ValueError(f"no {cell.direction} traffic during the scored seconds")
-    return dict(scored_bytes=after - before, scored_ms=last["time_ms"] - first["time_ms"])
+    offered = {}
+    for direction in LINKS:
+        start, end = (netns.offered(reading[direction]["filters"])["bytes"] for reading in (first, last))
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end:
+            raise ValueError(f"invalid {direction} offered bytes")
+        offered[direction] = end - start
+    if offered[cell.direction] < after - before:
+        raise ValueError("fewer offered bytes than delivered bytes")
+    return dict(scored_bytes=after - before, offered_bytes=offered[cell.direction], scored_ms=last["time_ms"] - first["time_ms"])
+
+
+def reading(start):
+    """Bracket the post-drop readings with egress counts in the same tc batches.
+
+    At the start read egress first, at the end last, so a concurrent send cannot
+    count as delivered without being counted as offered. Link.batch ends with a qdisc dump.
+    """
+    result = {}
+    for direction, link in LINKS.items():
+        if start:
+            filters, queues = link.batch(link.egress)
+        else:
+            queues, filters, _ = link.batch(("qdisc", "show", "dev", link.interface), link.egress)
+        result[direction] = dict(qdiscs=queues, filters=filters)
+    return dict(time_ms=now(), **result)
 
 
 def capture(cell: Cell, seed: int, source: Path, work: Path):
@@ -200,14 +224,10 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         raise ValueError("unsupported impairment profile")
     for direction, link in LINKS.items():
         netns.impair(link, profile.get(direction, {}), profile["seed"])
+        link.count_egress()
 
     def snapshot():
         return dict(time_ms=now(), **{direction: link.counters() for direction, link in LINKS.items()})
-
-    def reading():
-        """Read the queues through the open tc alone, which takes under 1 ms and starts no process."""
-        queues = {direction: dict(qdiscs=link.batch()[0]) for direction, link in LINKS.items()}
-        return dict(time_ms=now(), **queues)
 
     def sent(before, after, direction):
         """Count what left the queue and the interface since an earlier snapshot."""
@@ -258,7 +278,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                     if sent(*snapshots[-2:], direction) <= 0:
                         raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
                 else:
-                    readings.append(reading())
+                    readings.append(reading(start=not readings))
     if origin is None:
         raise ValueError("missing origin.json")
     if pending:
