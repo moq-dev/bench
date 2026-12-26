@@ -62,4 +62,3 @@ Implementation steps:
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - surfaces comparator and cards on live runs
 - [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - supplies `--cache`, `just doctor`, and `just smoke` repro entry points
-- [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - provides static non-JS counterparts for `README.md` and `moq.dev`

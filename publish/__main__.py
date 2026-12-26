@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import diff, run, synthetic, synthetic_voice, voice
+from . import diff, report, run, synthetic, synthetic_voice, voice
 from .store import Bucket, encode
 
 # Each suite has its own matrix, folder and pointer, so neither can hold up or change the other's results.
@@ -42,13 +42,22 @@ def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: d
     held, version = bucket.read(suite.LATEST)
     latest = pointer(suite, description, held)
     prefix = f"{suite.FOLDER}/{run_id}"
+    generated = report.build_report(description, root, prefix)
     index = (root / "index.json").read_bytes()
     described = encode(description)
     listing = {name: dict(sha256=value, bytes=(root / name).stat().st_size) for name, value in hashes.items()}
     for name, body in (("index.json", index), ("run.json", described)):
         listing[name] = dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
+    for name, body in generated.items():
+        listing[name] = dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
+    manifest_key = f"{prefix}/files.json"
+    existing, _ = bucket.read(manifest_key)
+    if existing is not None and existing != listing:
+        raise FileExistsError(f"{manifest_key} is already published with other contents")
     bucket.create_all({f"{prefix}/{name}": root / name for name in hashes})
-    bucket.create(f"{prefix}/files.json", encode(listing))
+    for name, body in generated.items():
+        bucket.create(f"{prefix}/{name}", body)
+    bucket.create(manifest_key, encode(listing))
     bucket.create(f"{prefix}/index.json", index)
     # A run exists once run.json does, so an interrupted upload never looks finished.
     bucket.create(f"{prefix}/run.json", described)
@@ -162,6 +171,9 @@ def main():
     command.add_argument("--run-id", required=True)
     command.add_argument("--seed", type=int, action="append", help="show only this seed. Repeat for more (default: all)")
     command.add_argument("--gap", action="append", default=[], metavar="CELL=STATUS:REASON")
+    command = add("report", "generate the newest static reports for each suite", suite=False)
+    command.add_argument("data_dir", type=Path)
+    command.add_argument("out_dir", type=Path)
     add("synthetic", "lay out made-up runs for tests and hosted previews", suite=False).add_argument("output", type=Path)
     args = parser.parse_args()
     suite = SUITES.get(getattr(args, "suite", None))
@@ -188,6 +200,8 @@ def main():
     elif args.command == "preview":
         gaps = dict(gap(suite, text) for text in args.gap)
         preview(suite, args.output, args.bundles, gaps, args.run_id, named(args.run_id), args.seed)
+    elif args.command == "report":
+        report.generate(args.data_dir, args.out_dir, SUITES.values())
     else:
         for made_up in (synthetic, synthetic_voice):
             made_up.site(args.output, lay_out)
