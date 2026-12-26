@@ -7,7 +7,6 @@ from .. import perceptual
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
 SCHEMA_VERSION = 18
-# v15–v17 runs remain readable by the site. New report assertions belong behind >= 18 gates.
 TURN_LOSS_MS = 200.0
 SUPPORTED_SCHEMA_VERSIONS = tuple(range(1, SCHEMA_VERSION + 1))
 EPOCH = 1

@@ -176,7 +176,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch(f"{direction}.bytes", "> 0", count, "missing impaired traffic")
         # The kernel's own account of the seed it draws loss and jitter from.
         observed = report["snapshots"][-1][direction]["qdiscs"][1]["options"].get("seed")
-        expected_seed = netns.netem_seed(seed, profile["name"], direction)
+        expected_seed = netns.netem_seed(profile, direction)
         if observed != expected_seed:
             raise mismatch(f"{direction}.seed", expected_seed, observed, "wrong netem seed")
     if timestamps.get("origin_ms") != report.get("origin_ms"):
@@ -219,10 +219,7 @@ def scored(cell: Cell, report: dict):
             raise mismatch(f"{direction}.offered_bytes", "non-decreasing integer counters", (start, end), "invalid offered bytes")
         offered[direction] = end - start
     delivered = after - before
-    # tc_fill_qdisc reads are not locked with the filter read. A packet can be
-    # visible in the queue before the preceding filter snapshot, so tolerate one
-    # wire frame of apparent offered-byte shortfall while retaining raw counters.
-    if offered[cell.direction] < delivered and delivered - offered[cell.direction] > netns.FRAME:
+    if delivered - offered[cell.direction] > netns.FRAME:
         raise mismatch("offered_bytes", f">= scored_bytes - {netns.FRAME}", offered[cell.direction],
                        "offered bytes trail delivered bytes by more than one wire frame")
     return dict(scored_bytes=delivered, offered_bytes=offered[cell.direction], scored_ms=last["time_ms"] - first["time_ms"])
@@ -273,13 +270,13 @@ def read_origin(control: Path, started: float):
     return origin
 
 
-
-def reading(start):
+def reading(start: bool):
     """Bracket queue and pre-drop egress counters in one open-tc batch.
 
-    The unlocked tc_fill_qdisc reads can expose at most one wire frame
-    (netns.FRAME bytes) on the opposite side of the bracket. scored()
-    preserves both raw counters and allows only that bounded shortfall.
+    Read the filter first at the start and last at the end. The unlocked
+    tc_fill_qdisc can sample bytes and backlog on opposite sides of a dequeue.
+    Keep the raw readings. scored() tolerates an apparent shortfall of only
+    one wire frame (netns.FRAME, 1,514 bytes).
     """
     result = {}
     for direction, link in LINKS.items():
@@ -290,6 +287,7 @@ def reading(start):
         result[direction] = dict(qdiscs=queues, filters=filters)
     return dict(time_ms=now(), **result)
 
+
 def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path,
               min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
@@ -299,7 +297,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     if profile.keys() - {"name", "seed", "shared", *LINKS} or profile["shared"] is not True:
         raise ValueError("unsupported impairment profile")
     for direction, link in LINKS.items():
-        netns.impair(link, profile.get(direction, {}), netns.netem_seed(profile["seed"], profile["name"], direction))
+        netns.impair(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
         link.count_egress()
 
     def snapshot():
@@ -358,7 +356,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 if direction in changed:
                     raise ValueError(f"simultaneous {direction} steps at {at / 1000:g}s")
                 changed.add(direction)
-                netns.step(LINKS[direction], profile[direction], rate, netns.netem_seed(profile["seed"], profile["name"], direction))
+                netns.step(LINKS[direction], profile[direction], rate, netns.netem_seed(profile, direction))
                 steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
                                   scheduled_ms=scheduled, applied_ms=now()))
                 snapshots.append(snapshot())

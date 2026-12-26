@@ -331,12 +331,17 @@ Changes due together share the preceding traffic window and run in one wakeup.
 from the start, every step and the end, plus bytes per direction and scheduled
 and applied step times.
 
-`scored` holds raw `tc` queue and egress filter counters as the warmup ends
+For Lossy Wi-Fi and 3G the rate-limited media path uses the cell seed.
+The reverse path uses `seed ^ 0x5A17` so feedback has a distinct loss
+sequence in both sender and receiver modes. The runner verifies both
+seeds against the kernel readback.
+
+In A/V schema 13, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
 and as the clip ends. Each veth has a `clsact` match-all pass action that counts
 bytes before drops. Its growth in the media direction is `verdict.offered_bytes`.
-The filter reads bracket the queue reads in the same two batches, so a packet
-sent between reads can count only on the offered side. The reads are not locked
-with `tc_fill_qdisc`, so an apparent `offered_bytes` shortfall of up to one wire
+The filter reads bracket the queue reads in the same two batches.
+The unlocked `tc_fill_qdisc` can read transmitted bytes and backlog on
+opposite sides of a dequeue, so an apparent `offered_bytes` shortfall of up to one wire
 frame (`netns.FRAME`, 1,514 bytes) is accepted. Raw counters remain unchanged,
 and a larger shortfall voids the seed. The post-drop count
 `verdict.scored_bytes` is the growth in the outermost queue's `bytes` plus

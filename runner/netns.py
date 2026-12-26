@@ -25,9 +25,10 @@ LINE_LIMIT = 100_000
 STEP_LATE_MS = 1000
 
 
-def netem_seed(seed: int, profile: str, direction: str) -> int:
+def netem_seed(profile: dict, direction: str) -> int:
     """Derive an independent reverse loss stream for wireless A/V profiles."""
-    if profile in {"3g", "lossy-wifi"} and direction == "down":
+    seed = profile["seed"]
+    if profile["name"] in {"3g", "lossy-wifi"} and "rate" not in profile[direction]:
         return seed ^ 0x5A17
     return seed
 

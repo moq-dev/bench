@@ -105,13 +105,13 @@
    "qdisc add dev veth-a clsact",
    "filter add dev veth-a egress matchall action pass",
    "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 75ms loss 0.5% rate 100gbit limit 100000 seed 3",
+   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 75ms loss 0.5% rate 100gbit limit 100000 seed 23060",
    "qdisc add dev veth-b clsact",
    "filter add dev veth-b egress matchall action pass"
   ],
   "livetok-parity/3g/receiver": [
    "qdisc add dev veth-a root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 75ms loss 0.5% rate 100gbit limit 100000 seed 3",
+   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 75ms loss 0.5% rate 100gbit limit 100000 seed 23060",
    "qdisc add dev veth-a clsact",
    "filter add dev veth-a egress matchall action pass",
    "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
@@ -127,13 +127,13 @@
    "qdisc add dev veth-a clsact",
    "filter add dev veth-a egress matchall action pass",
    "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 60ms loss 5% rate 100gbit limit 100000 seed 3",
+   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 60ms loss 5% rate 100gbit limit 100000 seed 23060",
    "qdisc add dev veth-b clsact",
    "filter add dev veth-b egress matchall action pass"
   ],
   "livetok-parity/lossy-wifi/receiver": [
    "qdisc add dev veth-a root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 60ms loss 5% rate 100gbit limit 100000 seed 3",
+   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 60ms loss 5% rate 100gbit limit 100000 seed 23060",
    "qdisc add dev veth-a clsact",
    "filter add dev veth-a egress matchall action pass",
    "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",

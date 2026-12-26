@@ -316,10 +316,17 @@ class Runner(Folder):
         for offered in ((1000, 999), (-1, 2000), (True, 2000)):
             with self.subTest(offered=offered), self.assertRaisesRegex(ValueError, "offered bytes"):
                 self.verify_scored(offered=offered)
-        # An unlocked tc_fill_qdisc read may lag by at most one 1,514-byte wire frame.
-        self.verify_scored(before=(700, 0), after=(3700, 0), offered=(1000, 2486))
-        with self.assertRaisesRegex(ValueError, "more than one wire frame"):
-            self.verify_scored(before=(700, 0), after=(3700, 0), offered=(1000, 2485))
+        delivered = 3 * netns.FRAME
+        for shortfall in (1, netns.FRAME, netns.FRAME + 1, 2 * netns.FRAME):
+            offered = delivered - shortfall
+            args = dict(before=(700, 0), after=(700 + delivered, 0), offered=(1000, 1000 + offered))
+            with self.subTest(shortfall=shortfall):
+                if shortfall <= netns.FRAME:
+                    verdict = self.verify_scored(**args)
+                    self.assertEqual((verdict["offered_bytes"], verdict["scored_bytes"]), (offered, delivered))
+                else:
+                    with self.assertRaisesRegex(ValueError, "more than one wire frame"):
+                        self.verify_scored(**args)
         # A late reading voids the capture, like a late step, and so does a link nothing entered.
         for reason, bend in (("off schedule", dict(late=(1000, 5))), ("off schedule", dict(late=(3, 1000))),
                              ("off schedule", dict(late=(-1, 5))), ("no up traffic", dict(before=(700, 1000)))):
@@ -887,22 +894,22 @@ class Commands(unittest.TestCase):
         found = []
         with patch.object(netns.Link, "batch", lambda _, *commands: found.extend(" ".join(map(str, command)) for command in commands) or []):
             for direction, link in links.items():
-                install(link, profile.get(direction, {}))
+                install(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
         return found
 
     def test_epoch_commands(self):
         expected = json.loads((FIXTURES / "tc.json").read_text())
 
-        def staged(link, config):
-            netns.impair(link, config, 3)
+        def staged(link, config, seed):
+            netns.impair(link, config, seed)
             link.count_egress()
             for step in config.get("steps", ()):
-                netns.step(link, config, step["bits_per_second"], 3)
+                netns.step(link, config, step["bits_per_second"], seed)
 
-        def flat(link, config):
-            netns.impair_packets(link, config, 3)
+        def flat(link, config, seed):
+            netns.impair_packets(link, config, seed)
             for step in config.get("steps", ()):
-                netns.impair_packets(link, config, 3, step)
+                netns.impair_packets(link, config, seed, step)
 
         self.maxDiff = None
         self.assertEqual({str(Path(*cell.path.parts[1:])): self.sent(transport.LINKS, tomllib.loads(cell.profile(3)), staged)
@@ -960,14 +967,6 @@ class Launch(Folder):
 
 @on_linux
 class Netns(unittest.TestCase):
-    def test_wireless_reverse_netem_seed_is_distinct(self):
-        for profile in ("3g", "lossy-wifi"):
-            with self.subTest(profile=profile):
-                self.assertEqual(netns.netem_seed(7, profile, "up"), 7)
-                self.assertEqual(netns.netem_seed(7, profile, "down"), 7 ^ 0x5A17)
-                self.assertNotEqual(netns.netem_seed(7, profile, "up"), netns.netem_seed(7, profile, "down"))
-        self.assertEqual(netns.netem_seed(7, "cellular-deep", "down"), 7)
-
     """Run the fixture roles, or raw datagrams, over the kernel's own queues."""
 
     def capture(self, cell=SENDER, seed=1, profile=None, scored_s=0.1, **bend):
@@ -1040,6 +1039,16 @@ class Netns(unittest.TestCase):
                 self.assertLess(actual["verdict"]["scored_bytes"], actual[cell.direction]["bytes"])
                 self.assertGreaterEqual(actual["verdict"]["offered_bytes"], actual["verdict"]["scored_bytes"])
 
+    def test_wireless_reverse_netem_seed_is_distinct(self):
+        for scenario in ("3g", "lossy-wifi"):
+            for base in (SENDER, RECEIVER):
+                cell = replace(base, scenario=scenario)
+                with self.subTest(cell=cell):
+                    profile = cell.profile_data(3)
+                    reverse = "down" if cell.direction == "up" else "up"
+                    self.assertEqual(netns.netem_seed(profile, cell.direction), 3)
+                    self.assertEqual(netns.netem_seed(profile, reverse), 3 ^ 0x5A17)
+
     def test_wireless_counters(self):
         # A fixed burst avoids depending on delivery of a final control datagram over a lossy link.
         script = """
@@ -1050,7 +1059,7 @@ netns.setup("peer", "veth-a", "veth-b")
 cell = Cell("webrtc-chrome-p2p", GROUP, SCENARIO, "sender")
 profile = tomllib.loads(cell.profile(1))
 for way, link in transport.LINKS.items():
-    netns.impair(link, profile[way], 1)
+    netns.impair(link, profile[way], netns.netem_seed(profile, way))
     link.count_egress()
 with socket.socket(type=socket.SOCK_DGRAM) as sock:
     first = transport.reading(start=True)
@@ -1069,6 +1078,7 @@ print(json.dumps([transport.scored(cell, report), last["down"]["qdiscs"][1]["opt
                 self.assertEqual(verdict["offered_bytes"], 100 * 1042)
                 if name == "lossy-wifi":
                     self.assertLess(verdict["scored_bytes"], verdict["offered_bytes"])
+                    self.assertEqual(reverse["seed"], 1 ^ 0x5A17)
                     self.assertAlmostEqual(reverse["loss-random"]["loss"], 0.05)
                 else:
                     self.assertEqual(verdict["scored_bytes"], verdict["offered_bytes"])
@@ -1144,22 +1154,10 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
 
             # Traffic on either side of both steps, none between them.
             links = {way: Mock() for way in transport.LINKS}
-            for way, link in links.items():
-                link.egress = ("filter", "show", "dev", f"veth-{way}", "egress")
+            for link in links.values():
                 link.counters.side_effect = list(map(sample, [0, 100, 100, 200]))
-                def batch(*commands):
-                    # count_egress installs filters without a readback. The two
-                    # reading forms then return filters plus queues, or queues,
-                    # filters, and the trailing qdisc confirmation.
-                    if commands and commands[0][0] == "filter":
-                        return [[{"options": {"actions": [{"stats": {"bytes": 100, "packets": 1}}]}}],
-                                [dict(bytes=100)]]
-                    if len(commands) > 1 and commands[0][0] == "qdisc" and commands[1][0] == "filter":
-                        return [[dict(bytes=200)],
-                                [{"options": {"actions": [{"stats": {"bytes": 200, "packets": 2}}]}}],
-                                [dict(bytes=200)]]
-                    return []
-                link.batch.side_effect = batch
+                link.batch.side_effect = [([], [dict(bytes=0)]), ([dict(bytes=200)], [], [dict(bytes=200)])]
+
             def watch(*children):
                 for clock in (0, 1000):
                     now.return_value = clock

@@ -285,7 +285,7 @@ class Reports(unittest.TestCase):
                     for label in (b"capacity", b"720p", b"360p", b'class="freeze"', b"Video delay"):
                         self.assertIn(label, chart)
             quality = files["latest/charts/clean-sender-bitrate-vmaf.svg"]
-            for label in [b"Frames received %", b"Frozen %", b"Kernel kb/s", b"VMAF", b"Video p95 ms", b'class="range"']:
+            for label in [b"Frames received %", b"Frozen %", b"Delivered kb/s", b"Offered kb/s", b"VMAF", b"Video p95 ms", b'class="range"']:
                 self.assertIn(label, quality)
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
@@ -694,7 +694,7 @@ class Video(Cases, unittest.TestCase):
         self.rewrite(path, count)
         with self.assertRaisesRegex(ValueError, "does not support its verdict"):
             run.capture(root, self.impaired, 2)
-        self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds))
+        self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds, offered_bytes=150_000 * seconds))
         wire = path.parent / "wire_series.jsonl"
         rows = [json.loads(line) for line in wire.read_text().splitlines()]
         report = json.loads(path.read_text())

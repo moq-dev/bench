@@ -8,7 +8,6 @@ import numpy as np
 from . import perceptual
 
 SCHEMA_VERSION = 13
-# v10–v12 runs remain readable by the site. New report assertions belong behind >= 13 gates.
 EPOCH = 1
 SUPPORTED_SCHEMA_VERSIONS = tuple(range(1, SCHEMA_VERSION + 1))
 STARTUP = ("time_to_first_frame_ms", "time_to_720p_ms", "time_to_first_audio_ms")

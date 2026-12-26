@@ -26,8 +26,7 @@ def setup():
     for link in LINKS.values():
         netns.split(link)
     # Counts each wire packet before netem, so a blackout cannot hide what it drops.
-    LINKS["down"].batch(("qdisc", "add", "dev", AGENT, "clsact"),
-                        ("filter", "add", "dev", AGENT, "egress", "matchall", "action", "pass"))
+    LINKS["down"].count_egress()
     # Read back the permanent neighbor and warm the caller's ip batch pipe.
     return LINKS["up"].ip(f"neigh show {REMOTE} dev {CALLER}")["lladdr"]
 
@@ -51,14 +50,14 @@ def apply_step(profile, direction, phase, transition):
     """Read back both queues before starting the blackout clock. Only the primary link is shaped."""
     step = profile[direction]["steps"][phase]
     if "loss" not in step:
-        netns.impair_packets(LINKS[direction], profile[direction], netns.netem_seed(profile["seed"], profile["name"], direction), step)
+        netns.impair_packets(LINKS[direction], profile[direction], profile["seed"], step)
         return
     reverse = "up" if direction == "down" else "down"
     # Keep the whole measured loss interval inside the reverse outage, including the reply probes.
     ways = (reverse, direction) if step["loss"] else (direction, reverse)
     losses = {}
     for way in ways:
-        change = LINKS[way], profile[way], netns.netem_seed(profile["seed"], profile["name"], way), profile[way]["steps"][phase]
+        change = LINKS[way], profile[way], profile["seed"], profile[way]["steps"][phase]
         if way == direction == "down":
             if step["loss"]:
                 filters, queues, current = netns.impair_packets(*change, after=OFFERED)
@@ -235,7 +234,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         # on the supervisor's stdout pipe.
         threading.Thread(target=agent.stdout.read, daemon=True).start()
         for way, link in LINKS.items():
-            netns.impair_packets(link, profile[way], netns.netem_seed(profile["seed"], profile["name"], way))
+            netns.impair_packets(link, profile[way], profile["seed"])
         phase = 0
         rebinds = 0
         anchor = None
