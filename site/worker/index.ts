@@ -7,13 +7,16 @@ interface Env {
 }
 
 /** Only what the publisher writes: the pointers, and files of a run. */
-const KEY = /^(?:(?:[a-z]+-)?latest\.json|runs\/[\w.-]+\/[\w./-]+\.(?:json|jsonl|toml|mp4|wav))$/;
+const KEY = /^(?:(?:[a-z]+-)?latest\.json|runs\/[\w.-]+\/[\w./-]+\.(?:json|jsonl|toml|mp4|wav|svg|md))$/;
+
+const REPORT = /^(latest|voice-latest)\/(summary\.json|results\.md|charts\/[\w-]+\.svg)$/;
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		const key = url.pathname.slice(1);
-		if (!KEY.test(key)) {
+		let key = url.pathname.slice(1);
+		const report = REPORT.exec(key);
+		if (!report && !KEY.test(key)) {
 			const page = await env.ASSETS.fetch(new Request(new URL("/404", url)));
 			return new Response(page.body, { status: 404, headers: page.headers });
 		}
@@ -24,10 +27,19 @@ export default {
 			return new Response("Method not allowed\n", { status: 405, headers });
 		}
 
+		// One conditional pointer write switches every alias, including charts added or retired this month.
+		if (report) {
+			const pointer = await env.RUNS.get(`${report[1]}.json`);
+			const latest = await pointer?.json<{ runs: { run: string }[] }>();
+			const run = latest?.runs[0]?.run;
+			if (!run) return missing(key, headers);
+			key = run.replace(/run\.json$/, report[2]);
+		}
+
 		if (request.method === "HEAD") {
 			const found = await env.RUNS.head(key);
 			if (!found) return missing(key, headers);
-			describe(found, headers);
+			describe(found, headers, !!report);
 			headers.set("Content-Length", String(found.size));
 			return new Response(null, { headers });
 		}
@@ -44,7 +56,7 @@ export default {
 			return new Response(null, { status: 416, headers });
 		}
 		if (!found) return missing(key, headers);
-		describe(found, headers);
+		describe(found, headers, !!report);
 		// A failed precondition returns the object without a body.
 		if (!("body" in found)) return new Response(null, { status: 304, headers });
 		if (!range) {
@@ -60,8 +72,9 @@ export default {
 };
 
 /** Copy the type and caching the publisher set, and offer ranges. */
-function describe(found: R2Object, headers: Headers) {
+function describe(found: R2Object, headers: Headers, alias: boolean) {
 	found.writeHttpMetadata(headers);
+	if (alias) headers.set("Cache-Control", "public, max-age=60");
 	headers.set("ETag", found.httpEtag);
 	headers.set("Accept-Ranges", "bytes");
 }

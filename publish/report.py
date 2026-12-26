@@ -1,0 +1,361 @@
+"""Portable reports for a suite's newest run, using the same evidence as the site."""
+
+import json
+import re
+from collections import defaultdict
+from html import escape
+from pathlib import Path
+from statistics import median
+
+from grader.video import playout_end, playout_start
+from grader.y4m import FPS
+
+from . import run
+from .store import encode
+
+SITE = "https://bench.moq.dev"
+DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
+RATE, VMAF = run.BITRATE, "video.vmaf.mean"
+TURN, WER, HEARD = "uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"
+TTFA, REPLY = "downlink.ttfa_ms", "downlink.speech_coverage_pct"
+DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received %"}
+QUALITY = {RATE: "Kernel kb/s", VMAF: "VMAF", **DELIVERY}
+CODEC = "codec.bits_per_second"
+SCALE = {RATE: .001, CODEC: .001, WER: 100}
+CALLER = {TURN: "End of turn ms", WER: "WER %", HEARD: "Speech heard %", "uplink.silence_pct": "Caller silent %", CODEC: "Codec kb/s"}
+ANSWER = {TTFA: "TTFA ms", REPLY: "Reply heard %", "downlink.silence_pct": "Silence %"}
+COLUMNS = {
+    "av": QUALITY | {"audio.latency_ms.p95": "Audio p95 ms", "audio.audio_coverage_pct": "Audio received %",
+                   "audio.silence_pct": "Silence %", "audio.visqol_mos": "ViSQOL",
+                   "startup.time_to_first_frame_ms": "First frame ms", "startup.time_to_720p_ms": "First 720p ms",
+                   "startup.time_to_first_audio_ms": "First audio ms"},
+    "voice": CALLER | ANSWER | {"downlink.audio_coverage_pct": "Reply audio %", "downlink.visqol_mos": "Reply ViSQOL"},
+}
+
+
+def number(value):
+    if abs(value) >= 1000:
+        return f"{value:.0f}"
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def metric(cell, key):
+    if cell["status"] != "ok":
+        return None
+    if key == CODEC:
+        return run.summarize([seed["codec"]["bits_per_second"] for seed in cell["seeds"].values()])
+    return cell["summary"].get(key)
+
+
+def spread(cell, key):
+    summary = metric(cell, key)
+    if not summary:
+        return "—"
+    scale = SCALE.get(key, 1)
+    mid, low, high = (number(summary[name] * scale) for name in ("median", "min", "max"))
+    return f"{mid} [{low}–{high}]"
+
+
+def text(x, y, value, style="", anchor="start"):
+    return f'<text x="{x:g}" y="{y:g}" class="{style}" text-anchor="{anchor}">{escape(str(value))}</text>'
+
+
+def svg(data, title, subtitle, height, content):
+    stamp = f'{data["kind"].upper()}   /   {data["run_id"]}'
+    return "\n".join([
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 {height}" role="img">',
+        f'<title>{escape(title)} · {escape(stamp)}</title>',
+        """<style>
+svg{color:#162942;color-scheme:light dark}.paper{fill:#fafbfd}
+text{fill:currentColor;font:14px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.marker{font-weight:700;paint-order:stroke;stroke:#fafbfd;stroke-width:3px}
+.heading{font-size:23px;font-weight:700}.label{font-weight:600}.small{font-size:13px}
+path{fill:none;stroke:currentColor;stroke-width:1.6}.grid{opacity:.16;stroke-width:1}
+.range{opacity:.5;stroke-width:2.5}.seed{opacity:.55}.dot{fill:currentColor}
+@media(prefers-color-scheme:dark){svg{color:#e4ebf7}.paper{fill:#101b2a}.marker{stroke:#101b2a}}
+</style><rect width="100%" height="100%" class="paper"/>""",
+        text(24, 36, title, "heading"), text(1096, 34, stamp, "label", "end"), text(24, 64, subtitle),
+        *content, "</svg>\n"
+    ]).encode()
+
+
+def medoid(points):
+    """Nearest observed seed to the coordinate medians in units of each axis's range."""
+    axes = [(median(v), max(v) - min(v) or 1) for v in zip(*points.values())]
+    return min(points, key=lambda s: (sum(abs(v - mid) / width for v, (mid, width) in zip(points[s], axes)), int(s)))
+
+
+def scatter(data, title, groups, columns):
+    """Label actual observations by row number. Keep missing seeds out of the numeric axes."""
+    xkey, ykey = list(columns)[:2]
+    rows = []
+    for adapter, paths in groups.items():
+        for path in paths:
+            cell = data["cells"][path]
+            points = {seed: (value["metrics"][xkey], value["metrics"][ykey]) for seed, value in cell.get("seeds", {}).items()}
+            rows.append((adapter, path, cell, points))
+    content = []
+    scales = []
+    for axis, key in enumerate((xkey, ykey)):
+        values = [pair[axis] for *_, points in rows for pair in points.values() if pair[axis] is not None]
+        low = min([0, *values])
+        high = max([100 if key in (VMAF, REPLY) else 0, *values]) or 1
+        scales.append((low, high))
+        for i in range(5):
+            value = (low + (high - low) * i / 4) * SCALE.get(key, 1)
+            if axis:
+                y = 380 - i * 65
+                content.extend([f'<path class="grid" d="M86 {y}H910"/>', text(75, y + 5, number(value), anchor="end")])
+            else:
+                x = 86 + i * 206
+                content.extend([f'<path class="grid" d="M{x} 120V380"/>', text(x, 409, number(value), anchor="middle")])
+    (xl, xh), (yl, yh) = scales
+    x = lambda v: 86 + 824 * (v - xl) / (xh - xl)
+    y = lambda v: 380 - 260 * (v - yl) / (yh - yl)
+    lane = "Dropped ending" if xkey == TURN else "Outage"
+    content.extend([text(86, 98, columns[ykey], "label"), text(498, 433, columns[xkey], "label", "middle"),
+                    text(1010, 98, lane, "label", "middle"), '<path class="grid" d="M1010 120V380"/>'])
+    step = 838 / len(columns)
+    for j, label in enumerate(["Stack / seed range", *columns.values()]):
+        content.append(text(24 if not j else 272 + (j - 1) * step, 469, label, "label"))
+    previous = {}
+    labels = defaultdict(list)
+    for i, (adapter, path, cell, points) in enumerate(rows, 1):
+        name = adapter
+        if xkey == TURN:
+            budget = data["scenarios"][path.split("/")[1]]["budget_ms"]
+            name += f" · {budget} ms" if data["adapters"][adapter]["budgeted"] else " · fixed"
+        complete = {s: p for s, p in points.items() if None not in p}
+        if len(complete) < len(points):
+            name += " ×"
+        content.append(text(24, 472 + 25 * i, f"{i}   {name}", "small"))
+        for j, key in enumerate(columns):
+            value = cell["status"] if j == 0 and not points else spread(cell, key)
+            content.append(text(272 + step * j, 472 + 25 * i, value, "small"))
+        content.append(f'<g><title>{escape(path)}</title>')
+        for seed, (vx, vy) in points.items():
+            if vx is None or vy is None:
+                cy = y(vy) if vy is not None else 380
+                content.append(f'<path class="outage" d="M1005 {cy-5:.1f}l10 10m0 -10l-10 10"/>')
+                labels[1010, round(cy)].append(i)
+            else:
+                content.append(f'<circle class="seed dot" cx="{x(vx):.1f}" cy="{y(vy):.1f}" r="3"/>')
+        if complete:
+            seed = medoid(complete)
+            cx, cy = x(complete[seed][0]), y(complete[seed][1])
+            xs, ys = zip(*complete.values())
+            content.append(f'<path class="range" d="M{x(min(xs)):.1f} {cy:.1f}H{x(max(xs)):.1f}M{cx:.1f} {y(min(ys)):.1f}V{y(max(ys)):.1f}"/>')
+            if adapter in previous:
+                px, py = previous[adapter]
+                content.append(f'<path class="seed" d="M{px:.1f} {py:.1f}L{cx:.1f} {cy:.1f}"/>')
+            previous[adapter] = cx, cy
+            content.append(f'<circle class="dot" data-medoid="{seed}" cx="{cx:.1f}" cy="{cy:.1f}" r="5"/>')
+            labels[round(cx), round(cy)].append(i)
+        else:
+            previous.pop(adapter, None)
+        content.append("</g>")
+    # Move close labels into separate rows and draw a leader back to each observation.
+    taken = []
+    for (cx, cy), indices in labels.items():
+        label = ",".join(map(str, dict.fromkeys(indices)))
+        width = 9 * len(label)
+        left = min(cx + 9, 1096 - width)
+        pos = min((v for v in range(116, 392, 17)
+                   if abs(v - cy - 4) >= 12 and all(abs(v - b) >= 17 or left > r or left + width < l for l, r, b in taken)),
+                  key=lambda v: abs(v - cy + 4), default=cy)
+        taken.append((left, left + width, pos))
+        content.extend([f'<path class="seed" d="M{cx} {cy}L{left} {pos-4}"/>', text(left, pos, label, "marker")])
+    return svg(data, title, "Dots show seeds. Large dots mark medoids. Bars span paired seeds. Table shows median [min–max]. × marks missing coordinates.",
+               496 + 25 * len(rows), content)
+
+
+def timeline(data, root, scenario, mode, groups, link):
+    """Share the scored clock across stacks. A held picture starts after its 30 fps frame interval."""
+    traces = {}
+    for adapter, (path,) in groups.items():
+        cell = data["cells"][path]
+        if cell["status"] != "ok":
+            continue
+        seeds = cell["seeds"]
+        # Choose the actual median delay observation, with unavailable measurements last.
+        ordered = sorted(seeds, key=lambda s: (seeds[s]["metrics"][DELAY] is None, seeds[s]["metrics"][DELAY] or 0, int(s)))
+        seed = ordered[len(ordered) // 2]
+        file = root / path / seed / "timeline.jsonl"
+        if not file.is_file():
+            continue
+        with file.open() as stream:
+            rows = [json.loads(line) for line in stream]
+        traces[adapter] = seed, rows
+    if not traces:
+        return None
+    duration = data["scenarios"][scenario]["duration_s"]
+    warmup = data["warmup_s"]
+    ends = {name: playout_end((duration + warmup) * FPS, rows) / 1000 - warmup
+            for name, (_, rows) in traces.items()}
+    stop = max(ends.values())
+    delays = [r["latency_ms"] for _, rows in traces.values() for r in rows if r["fresh"] and r["capture_ms"] >= 1000 * warmup]
+    peak = max([1, *delays])
+    x = lambda at: 226 + 858 * at / stop
+    out = [text(24, 109, "Link capacity · Mb/s", "label"), text(24, 193, "Video delay · ms", "label")]
+    for i in range(6):
+        at = duration * i / 5
+        out += [f'<path class="grid" d="M{x(at):.1f} 92V{397 + len(traces)*46}"/>', text(x(at), 372, f"{at:g} s", anchor="middle")]
+    rates = [(0, link["bits_per_second"]), *((s["at_s"], s["bits_per_second"]) for s in link["steps"])]
+    maximum = max(rate for _, rate in rates)
+    curve = ""
+    for at, rate in rates:
+        level = 158 - 43 * rate / maximum
+        curve += f'H{x(at):.1f}V{level:.1f}' if curve else f'M226 {level:.1f}'
+        out.append(text(x(at) + 5, level - 6, number(rate / 1e6)))
+    out.append(f'<path class="capacity" d="{curve}H{x(duration):.1f}"/>')
+    for i in range(3):
+        y = 344 - 75 * i
+        out += [text(210, y + 5, number(peak * i / 2), anchor="end"), f'<path class="grid" d="M226 {y}H1084"/>']
+    for i, (adapter, (seed, rows)) in enumerate(traces.items()):
+        # Dash patterns identify stacks without a color scale.
+        dash = ["none", "8 3", "2 2", "12 3 2 3", "5 5", "3 2 3 5", "12 5"][i % 7]
+        y = 407 + i * 46
+        end = ends[adapter]
+        delay, sizes, holds = [], [], []
+        start = playout_start(rows, warmup) / 1000 - warmup
+        due = start
+        for row in rows:
+            at = row["capture_ms"] / 1000 - warmup
+            if at > end:
+                break
+            if not sizes or sizes[-1][1] != row["height"]:
+                sizes.append((max(at, 0), row["height"]))
+            if row["fresh"]:
+                if at > due:
+                    holds.append((due, at))
+                if at >= 0:
+                    if not delay or at > due + 1 / FPS:
+                        delay.append([])
+                    delay[-1].append((x(at), 344 - 150 * row["latency_ms"] / peak))
+                due = max(start, at + 1 / FPS)
+        if due < end:
+            holds.append((due, end))
+        out += [text(24, y, adapter, "label"), text(90, y + 17, f"seed {seed}", "small"),
+                f'<g><title>{escape(adapter)}</title>']
+        line = f"M24 {y+12}h55"
+        for segment in delay:
+            # A moveto alone paints nothing. Show isolated updates without bridging the freeze.
+            if len(segment) == 1:
+                cx, cy = segment[0]
+                out.append(f'<circle class="dot" cx="{cx:.1f}" cy="{cy:.1f}" r="2"/>')
+            else:
+                line += "M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in segment)
+        out += [f'<path stroke-dasharray="{dash}" d="{line}"/>', "</g>"]
+        for (at, height), until in zip(sizes, [a for a, _ in sizes[1:]] + [end]):
+            if until <= at:
+                continue
+            h = 18 * height / 720
+            out.append(f'<rect fill="currentColor" opacity=".45" x="{x(at):.2f}" y="{y+5-h:.2f}" width="{x(until)-x(at):.2f}" height="{h:g}"><title>{height}p</title></rect>')
+            if x(until) - x(at) >= 50:
+                out.append(text(x(at) + 4, y + 1, f"{height}p", "small"))
+        for a, b in holds:
+            out.append(f'<path class="freeze" d="M{x(a):.2f} {y+12}H{x(b):.2f}" style="stroke-width:5"/>')
+    return svg(data, f"{scenario} · {mode}", "Median p95 delay seed per stack  /  seconds after warmup  /  band height = resolution  /  underline = frozen picture",
+               412 + 46 * len(traces), out)
+
+
+def charts(data, root):
+    by_test = defaultdict(dict)
+    for path in data["cells"]:
+        adapter, test = path.split("/", 1)
+        by_test[test][adapter] = [path]
+    if data["suite"] == "av":
+        for test, groups in by_test.items():
+            scenario, mode = test.rsplit("/", 1)
+            title = f"{scenario} · {mode}"
+            slug = f"{scenario.split('/')[-1]}-{mode}"
+            yield f"{slug}-latency-freeze", scatter(data, title + " · delay and freeze", groups, DELIVERY)
+            yield f"{slug}-bitrate-vmaf", scatter(data, title + " · bitrate and VMAF", groups, QUALITY)
+            link = data["scenarios"][scenario]["links"][mode]["up" if mode == "sender" else "down"]
+            if link["steps"] and (plot := timeline(data, root, scenario, mode, groups, link)):
+                yield f"{slug}-timeline", plot
+    else:
+        sweeps = defaultdict(lambda: defaultdict(list))
+        for name in data["groups"]["budget"]["scenarios"]:
+            scenario = data["scenarios"][name]
+            drop = scenario["blackout_ms"], scenario["start_ms"]
+            for adapter, paths in by_test.get(f"{name}/sender", {}).items():
+                sweeps[drop][adapter].extend(paths)
+        for (length, start), groups in sweeps.items():
+            title = f"WER and end of turn · {length} ms dropout at {start} ms"
+            yield f"budget-{length}-{start}", scatter(data, title, groups, CALLER)
+        if groups := by_test.get("tts-blackout-2000/sender"):
+            yield "tts-blackout-2000", scatter(data, "Reply speech and TTFA · 2 s dropout", groups, ANSWER)
+
+
+def markdown(data, base, pins):
+    suite = data["suite"]
+    columns = COLUMNS[suite]
+    media = "comparison.mp4" if suite == "av" else "conversation.wav"
+    host = data["host"]
+    lines = [f"# {suite.upper()} · {data['kind'].upper()} · {data['run_id']}", "",
+             f"Epoch {data['epoch']} · schema {data['schema_version']} · [run.json]({base}/run.json)", "",
+             f"Host {escape(host['cpu'])} · {escape(host['arch'])} · {host['cores']} cores · kernel {escape(host['kernel'])}", "", "## Components", ""]
+    for adapter, versions in pins.items():
+        components = ", ".join(f"{k} {escape(str(v))}" for k, v in (versions or {}).items())
+        lines.append(f"- {adapter} — {components or 'unavailable'}")
+    lines += ["", "## What differs between stacks", ""]
+    for note in data["notes"]:
+        scope = ", ".join(note.get("adapters", []))
+        lines.append(f"- {scope + ' — ' if scope else ''}{note['about']}")
+    lines += ["", "## Measurements", "", "Median [minimum–maximum] across seeds. A dash means a measurement is unavailable.",
+              "Evidence links identify each seed.", "", "| Stack | Scenario / mode | " + " | ".join(columns.values()) + " | Evidence |",
+              "|---|---|" + "---:|" * len(columns) + "---|"]
+    for path, cell in data["cells"].items():
+        adapter, test = path.split("/", 1)
+        values = " | ".join(spread(cell, key) for key in columns)
+        links = " ".join(f"[{seed}]({base}/{path}/{seed}/{media})" for seed in cell.get("seeds", {}))
+        lines.append(f"| {adapter} | {test} | {values} | {links or cell['status']} |")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def build_report(data, root, prefix):
+    """Use immutable URLs even when a reader opens the report through a latest alias."""
+    if any(not seed.isdecimal() for cell in data["cells"].values() for seed in cell.get("seeds", {})):
+        raise ValueError("invalid seed")
+    if any(not re.fullmatch(r"[\w-]+(?:/[\w-]+)+", path) for path in data["cells"]):
+        raise ValueError("invalid cell path")
+    base = f"{SITE}/{prefix}"
+    files = {f"charts/{name}.svg": body for name, body in charts(data, root)}
+    pins = {name: adapter["versions"] for name, adapter in data["adapters"].items()}
+    # Clean is common to all stacks. Include both A/V roles where measured.
+    def stats(cell, key):
+        values = metric(cell, key)
+        return {name: values[name] for name in ("median", "min", "max")} if values else None
+
+    headline = {path: {key: stats(cell, key) for key in COLUMNS[data["suite"]]}
+                if cell["status"] == "ok" else cell for path, cell in data["cells"].items() if "/clean/" in path}
+    summary = {key: data[key] for key in ("suite", "kind", "run_id", "epoch", "schema_version", "commit", "host", "seeds")}
+    summary.update(components=pins, notes=data["notes"], clean=headline, results=f"{base}/results.md", charts=[f"{base}/{key}" for key in files])
+    files["summary.json"] = encode(summary)
+    if len(files["summary.json"]) >= 20_000:
+        raise ValueError("summary.json exceeds the static report size limit")
+    files["results.md"] = markdown(data, base, pins)
+    return files
+
+
+def generate(data_dir: Path, out_dir: Path, suites):
+    """Follow each suite pointer. Empty histories have no report."""
+    for suite in suites:
+        pointer = json.loads((data_dir / suite.LATEST).read_text())
+        if not pointer["runs"]:
+            continue
+        entry = pointer["runs"][0]
+        run.started_at(entry["run_id"])
+        prefix = f"{suite.FOLDER}/{entry['run_id']}"
+        if entry["run"] != f"{prefix}/run.json":
+            raise ValueError("unexpected run location")
+        root = data_dir / prefix
+        data = json.loads((root / "run.json").read_text())
+        if (data["suite"] != suite.SUITE or data["run_id"] != entry["run_id"] or data["kind"] != pointer["kind"]
+                or data["epoch"] != suite.EPOCH or data["schema_version"] != suite.SCHEMA_VERSION):
+            raise ValueError("run does not match latest pointer")
+        for name, body in build_report(data, root, prefix).items():
+            path = out_dir / Path(suite.LATEST).stem / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)

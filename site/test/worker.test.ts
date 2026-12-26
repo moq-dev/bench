@@ -9,6 +9,15 @@ import { getPlatformProxy } from "wrangler";
 import { site } from "./fixture";
 
 const KEY = "runs/1/2020-01-01T0000Z-0000000/a/b/c/sender/1/comparison.mp4";
+const REPORTS = [
+	["summary.json", "application/json"],
+	["results.md", "text/markdown; charset=utf-8"],
+	["charts/delay.svg", "image/svg+xml"],
+];
+const SUITES = [
+	["latest", "runs/1/video"],
+	["voice-latest", "runs/voice-epoch-1/voice"],
+];
 const BODY = new Uint8Array(1000).map((_, i) => i % 251);
 let server: Bun.Subprocess;
 let origin = "";
@@ -22,7 +31,16 @@ beforeAll(async () => {
 	await env.RUNS.put(KEY, BODY, {
 		httpMetadata: { contentType: "video/mp4", cacheControl: "public, max-age=31536000, immutable" },
 	});
-	await env.RUNS.put("latest.json", "{}", { httpMetadata: { contentType: "application/json" } });
+	for (const [alias, prefix] of SUITES) {
+		await env.RUNS.put(`${alias}.json`, JSON.stringify({ runs: [{ run: `${prefix}/run.json` }] }), {
+			httpMetadata: { contentType: "application/json" },
+		});
+		for (const [file, contentType] of REPORTS) {
+			await env.RUNS.put(`${prefix}/${file}`, prefix, {
+				httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" },
+			});
+		}
+	}
 	await dispose();
 	const child = Bun.spawn(["bun", "wrangler", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", state], {
 		cwd: site,
@@ -101,5 +119,24 @@ test("serves the site's own pages", async () => {
 
 test("never writes", async () => {
 	for (const method of ["POST", "PUT", "DELETE"]) expect((await ask("latest.json", { method })).status).toBe(405);
-	expect(await (await ask("latest.json")).text()).toBe("{}");
+	expect(await (await ask("latest.json")).json()).toEqual({ runs: [{ run: "runs/1/video/run.json" }] });
+});
+
+test.each(SUITES)("serves immutable reports and resolves %s through its own pointer", async (alias, prefix) => {
+	for (const [file, type] of REPORTS) {
+		for (const key of [prefix, alias]) {
+			const url = `${key}/${file}`;
+			const found = await ask(url);
+			expect(found.status).toBe(200);
+			expect(found.headers.get("access-control-allow-origin")).toBe("*");
+			expect(found.headers.get("content-type")).toBe(type);
+			expect(found.headers.get("cache-control")).toContain(key === prefix ? "immutable" : "max-age=60");
+			expect(await found.text()).toBe(prefix);
+			const head = await ask(url, { method: "HEAD" });
+			expect(head.headers.get("content-length")).toBe(String(prefix.length));
+			expect(head.headers.get("etag")).toBe(found.headers.get("etag"));
+		}
+	}
+	expect((await ask(`${alias}/charts/retired.svg`)).status).toBe(404);
+	expect((await ask(`${alias}/run.json`)).status).toBe(404);
 });
