@@ -78,9 +78,15 @@ tier = "pr"
 paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "grader/voice/**"]
 run = "python3 -m unittest -v adapters.chromium.test_room"
 
+[tests.live-slots]
+tier = "pr"
+paths = ["adapters/live_slots.py", "adapters/test_live_slots.py"]
+run = "python3 -m unittest -v adapters.test_live_slots"
+
 [tests.moq-native]
 tier = "pr"
-paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "runner/*.py", "grader/*.py", "profiles/epoch-1/**", "flake.lock"]
+phase = "fast"
+paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "profiles/epoch-1/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/moq-native"
 
 [tests.chromium-audio]
@@ -116,12 +122,13 @@ run = "grader/voice-calibrate --verify"
 
 [tests.voice-runner]
 tier = "pr"
-paths = ["runner/fixtures/voice", "adapters/voice-*/run", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["runner/fixtures/voice", "adapters/voice-*/run", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_voice"
 
 [tests.voice-netem]
 tier = "pr"
-paths = ["runner/fixtures/voice", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+phase = "fast"
+paths = ["runner/fixtures/voice", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_voice_netem"
 
 [tests.shipping-chromium]
@@ -136,14 +143,14 @@ run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
 tier = "gate"
-paths = ["adapters/voice-webrtc-pion/**", "adapters/voice_session.py", "adapters/chromium/room.py", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-webrtc-pion/**", "adapters/voice_session.py", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
 
 # Chromium plays audio in real time here too, like voice-moq-js below.
 [tests.voice-webrtc-livekit-live]
 tier = "gate"
 phase = "fast"
-paths = ["adapters/voice-webrtc-livekit/**", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-webrtc-livekit/**", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
@@ -158,7 +165,8 @@ run = "go test -C adapters/voice-websocket-tcp ./..."
 
 [tests.voice-websocket-tcp-netem]
 tier = "pr"
-paths = ["adapters/voice-websocket-tcp/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+phase = "fast"
+paths = ["adapters/voice-websocket-tcp/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-websocket-tcp"
 
 [tests.voice-moq-js-page]
@@ -170,13 +178,13 @@ run = "node --test adapters/voice-moq-js/speaker.test.mjs"
 [tests.voice-moq-js]
 tier = "pr"
 phase = "fast"
-paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-js"
 
 [tests.voice-webrtc-chrome]
 tier = "pr"
 phase = "fast"
-paths = ["adapters/voice-webrtc-chrome/**", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-webrtc-chrome/**", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v adapters.voice-webrtc-chrome.test_adapter"
 
 [tests.voice-moq-native]
@@ -186,7 +194,7 @@ run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/C
 
 [tests.voice-moq-native-netem]
 tier = "pr"
-paths = ["adapters/voice-moq-native/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-moq-native/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 
 [tests.publish]
