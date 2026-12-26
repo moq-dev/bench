@@ -76,14 +76,14 @@ def script(transcript: dict) -> dict:
     return dict(text=transcript["reference"], words=words, key=sorted(key))
 
 
-def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
+def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path, policy, row = root / cell.path / str(seed), scenario_policy(cell.profile), VOICE_ROWS[cell.adapter]
     kind, direction = policy["kind"], policy["direction"]
     with run.judging(cell, seed):
         hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
             path, fingerprint, cell.profile_text(seed),
-            "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json")
+            "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c")

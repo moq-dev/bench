@@ -174,10 +174,19 @@ def merge_roles(work: Path, target: str) -> None:
     agent = json.loads((work / "agent.json").read_text())
     if caller.get("mode") != "sender" or agent.get("mode") not in ("agent", "receiver"):
         raise mismatch("mode", "sender and agent/receiver", (caller.get("mode"), agent.get("mode")), "invalid roles")
-    for key in ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms"):
-        if agent[key] != caller[key]:
-            raise mismatch(key, caller[key], agent[key], "endpoint disagreement")
-    for role, data in (("caller", caller), ("agent", agent)):
+    shared = ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms")
+    encoded = {}
+    for role, data, direction in (("caller", caller, "up"), ("agent", agent, "down")):
+        for key in shared:
+            if key not in data:
+                raise mismatch(f"{role}.{key}", "present", "missing", "missing endpoint observation")
+            if data[key] != caller[key]:
+                raise mismatch(f"{role}.{key}", caller[key], data[key], "endpoint disagreement")
+        counters = data.get("encoded_bytes")
+        count = counters.get(direction) if isinstance(counters, dict) else None
+        if type(count) is not int or count <= 0:
+            raise mismatch(f"{role}.encoded_bytes.{direction}", "> 0", count, "missing encoded byte count")
+        encoded[direction] = count
         if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
             raise mismatch(f"{role}.fallback/renegotiated", (False, False),
                            (data.get("fallback"), data.get("renegotiated")), "fallback or renegotiation invalidates the run")
@@ -193,9 +202,9 @@ def merge_roles(work: Path, target: str) -> None:
     for name in caller_versions.keys() & agent_versions.keys():
         if caller_versions[name] != agent_versions[name]:
             raise mismatch(f"versions.{name}", caller_versions[name], agent_versions[name], "endpoint disagreement")
-    if agent["local"] != target:
-        raise mismatch("local", target, agent["local"], "agent did not use the negotiated socket")
-    caller["encoded_bytes"] = {"up": caller["encoded_bytes"]["up"], "down": agent["encoded_bytes"]["down"]}
+    if agent.get("local") != target:
+        raise mismatch("agent.local", target, agent.get("local", "missing"), "agent did not use the negotiated socket")
+    caller["encoded_bytes"] = encoded
     caller["versions"] = {f"{role}.{name}": pin for role, data in (("caller", caller), ("agent", agent))
                           for name, pin in data["versions"].items()}
     caller["agent"] = agent

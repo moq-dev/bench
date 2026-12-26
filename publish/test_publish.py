@@ -293,6 +293,7 @@ class Cases:
             "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update(extra="1.2.3"))),
             "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
             "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
+            "diagnostic receipt": ("unexpected files", lambda root: (root / cell / ".verified.json").write_text("{}")),
             "extra file in a cell": ("unexpected files", lambda root: (root / cell / "video.y4m").write_text("hello")),
             "synthetic data": ("synthetic", lambda root: [self.rewrite(path, lambda value: value.update(synthetic=synthetic.NOTE)) for path in root.rglob("adapter.json")] and self.reindex(root)),
         } | self.voided(cell, self.cells[0].path / "2")
@@ -310,6 +311,17 @@ class Cases:
     def edit(self, path, change):
         """Change one JSON file, and let the index agree."""
         return lambda root: (self.rewrite(root / path, change), self.reindex(root))
+
+    def test_preview_one_diagnostic_seed(self):
+        diagnostic = bundle.Diagnostic(self.root / "diagnostic", False, None, None)
+        cell = self.impaired
+        graded = self.root / "graded"
+        shutil.copytree(self.good / cell.path / "1", graded)
+        diagnostic.save(graded, cell, 1, self.suite.fingerprint(graded))
+        preview(self.suite, self.root / "site", [diagnostic.output], {}, RUN, COMMIT, seeds=[1])
+        description = json.loads((self.root / "site" / self.prefix / "run.json").read_text())
+        self.assertEqual(description["seeds"], [1])
+        self.assertEqual(description["cells"][str(cell.path)]["status"], "ok")
 
     def test_preview_shows_every_gap(self):
         diagnostic = self.root / "diagnostic"

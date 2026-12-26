@@ -227,7 +227,7 @@ func TestMismatchedSessionsFail(t *testing.T) {
 		"latency": func(o *options) { o.latency = 1500 },
 	} {
 		t.Run(name, func(t *testing.T) {
-			agent := loopback(t, "ws-opus", "clean")
+			agent := loopback(t, "ws-opus", "normal")
 			caller := agent
 			change(&caller)
 			if a, c := converse(t, agent, caller); a == nil || c == nil {

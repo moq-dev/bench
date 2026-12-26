@@ -596,6 +596,20 @@ class VoiceRunner(Isolated):
         (self.root / "caller.json").write_text(json.dumps(caller))
         (self.root / "agent.json").write_text(json.dumps(agent))
 
+    def test_missing_role_observations_have_context(self):
+        for role, key, field in (("agent", "local", "local"), ("caller", "max_latency_ms", "max_latency_ms"),
+                                 ("agent", "max_latency_ms", "max_latency_ms"),
+                                 ("caller", "encoded_bytes", "encoded_bytes.up"),
+                                 ("agent", "encoded_bytes", "encoded_bytes.down")):
+            with self.subTest(role=role, key=key):
+                self.write_roles()
+                path = self.root / f"{role}.json"
+                data = json.loads(path.read_text())
+                del data[key]
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, f"field={role}.{field} expected=.* actual="):
+                    merge_roles(self.root, "10.231.0.2:1234")
+
     def test_agent_renegotiation_is_rejected(self):
         self.write_roles(renegotiated=True)
         for role in ("caller", "agent"):

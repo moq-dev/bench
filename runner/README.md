@@ -535,8 +535,8 @@ A reply counts from when the caller hears it, on the same 30 ms speaker as the
 [A/V rows](#presentation). A turn counts from when the agent's application takes the
 audio, with no device delay, because an agent feeds a recognizer and has no speaker.
 [`voice/presentation.py`](voice/presentation.py) applies this to every cell after the
-capture and before the grader. The last column of [the matrix](voice/matrix.py) says who
-adds the speaker's delay:
+capture and before the grader. `VoiceRow.presentation` in [the matrix](voice/matrix.py)
+identifies who adds the speaker's delay.
 
 | Value | `downlink_timestamps.json` from the caller | The runner |
 | --- | --- | --- |
