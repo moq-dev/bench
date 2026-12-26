@@ -305,7 +305,7 @@ test('a capture without both tracks fails', async () => {
 
 // Drive the canvas and speaker with separate clocks. The fake speaker starts
 // before origin, at 100 ms, and renders a 10 ms block on each reading.
-async function canvas(shifts, origin = 105) {
+async function canvas(shifts, origin = 105, openRefresh = false) {
 	let refresh = 0;
 	globalThis.requestAnimationFrame = (callback) => callback(refresh += 16);
 	const output = await captureCanvas();
@@ -340,6 +340,10 @@ async function canvas(shifts, origin = 105) {
 	globalThis.requestAnimationFrame = (callback) => callback(refresh);
 	for (const [i, [width, height]] of sizes.entries()) {
 		refresh = i === 2 ? 720 : 672;
+		if (openRefresh && i === 1) {
+			refresh = 160;
+			clock = 163;
+		}
 		const visibleRect = { width, height };
 		output.paint({
 			visibleRect,
@@ -372,6 +376,11 @@ test('canvas keeps native paints and scanout, speaker includes output delay exac
 	assert.deepEqual(timestamps.audio, [{ sample: 0, capture_ms: 105 }, { sample: 2640, capture_ms: 190 }]);
 	assert.equal(pcm.length, 8 * 480 - 240);
 	assert.deepEqual([pcm[239], pcm[240]], [0, 4096]);
+});
+
+test('canvas advances a paint after the refresh that was already open', async () => {
+	const { timestamps } = await canvas([0, 0, 0], 105, true);
+	assert.equal(timestamps.video[1].capture_ms, timestamps.video[0].capture_ms + 16.001);
 });
 
 test('canvas reports withdrawn speaker jumps and requires confirmed output timestamps', async () => {
