@@ -11,7 +11,7 @@ import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
 import { format, resourceFacts } from "@/lib/readout";
-import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, tablesFor } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest()?.cells ?? {}).map((path) => {
@@ -88,7 +88,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				<h2 id="numbers">Every seed</h2>
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
-				<Seeds run={run} cell={cell} tables={TABLES} />
+				<Seeds run={run} cell={cell} tables={tablesFor(run)} />
 				<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
 			</section>
 

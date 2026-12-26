@@ -86,6 +86,13 @@ export const TABLES = [
 	resources("sender", "receiver", "server"),
 ];
 
+/** Retained runs can predate a table or individual metrics in it. */
+export function tablesFor(run: AnyRun, tables = TABLES) {
+	return tables
+		.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) }))
+		.filter((table) => table.keys.length);
+}
+
 export const MODES = {
 	sender: { label: "Sending", about: "The impaired client sends. Its uplink carries the media." },
 	receiver: { label: "Receiving", about: "The impaired client receives. Its downlink carries the media." },
