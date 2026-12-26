@@ -64,9 +64,18 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("sample_rate_hz", rate, sample_rate, "unexpected negotiated sample rate")
     if type(channels) is not int or channels != 1:
         raise mismatch("channels", 1, channels, "Voice AI requires mono audio")
-    endpoints = (data, data["agent"]) if isinstance(data.get("agent"), dict) else (data,)
-    verify_server(expected.topology, data.get("agent", {}))
+    if not isinstance(data.get("agent"), dict):
+        raise mismatch("agent", "object", data.get("agent", "missing"), "missing agent observations")
+    endpoints = (data, data["agent"])
+    verify_server(expected.topology, data["agent"])
     for role in endpoints:
+        opus_mode = role.get("opus_mode")
+        if "opus_mode" not in role or opus_mode not in (None, "audio", "voip"):
+            raise mismatch("opus_mode", "null, voip or audio", role.get("opus_mode", "missing"), "invalid Opus mode")
+        if expected.codec == "pcm16" and opus_mode is not None:
+            raise mismatch("opus_mode", None, opus_mode, "PCM must report null opus_mode")
+        if expected.name in ("ws-opus", "webrtc-pion-p2p") and opus_mode is None:
+            raise mismatch("opus_mode", "voip or audio", opus_mode, "libopus application readback required")
         role_min = role.get("min_latency_ms")
         if role_min is not None:
             if type(role_min) is not int or role_min < 0:
@@ -82,7 +91,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         if "max_latency_ms" not in data or observed_latency is not None:
             raise mismatch("max_latency_ms", None, data.get("max_latency_ms", "missing"), "uncapped row requires null")
         if expected.transport == "webrtc-udp":
-            for role in (data, data.get("agent", {})):
+            for role in endpoints:
                 waits = role.get("buffer_wait_ms")
                 if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
                     raise mismatch("buffer_wait_ms", "non-negative waits", waits, "uncapped WebRTC needs both endpoints")

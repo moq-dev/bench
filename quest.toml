@@ -60,7 +60,7 @@ run = "python3 -m unittest -v grader.test_voice"
 
 [tests.moq-js-relay]
 tier = "pr"
-paths = ["adapters/moq-js-relay/**", "adapters/chromium/driver.mjs"]
+paths = ["adapters/moq-js-relay/**", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py"]
 run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.webrtc-stats]

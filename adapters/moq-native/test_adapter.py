@@ -2,16 +2,20 @@
 
 import json
 import math
+import os
 import subprocess
 import tempfile
 import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+import psutil
 import tomli_w
 
 import adapter
@@ -20,7 +24,7 @@ from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
-from runner import host
+from runner import host, transport
 from runner.matrix import POLICY, Cell
 from runner.netns import duration
 from runner.transport import capture
@@ -53,6 +57,40 @@ class Hop(unittest.TestCase):
 
 
 class Ladder(unittest.TestCase):
+    def test_report_subscription(self):
+        # Drive the two clocks independently of the real exporter pipes. A
+        # second write by one exporter must not stand in for the other.
+        for silent in (False, True):
+            with self.subTest(silent=silent), ExitStack() as stack:
+                control = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                signal = control / "report-ready"
+                exporters = {}
+                for rung in ("video/low", "video/mid"):
+                    read, write = os.pipe()
+                    stack.callback(os.close, write)
+                    stream = stack.enter_context(os.fdopen(read, "rb"))
+                    exporters[rung] = SimpleNamespace(pid=os.getpid(), stdout=stream, write=write)
+                low, mid = exporters.values()
+                clocks = {}
+
+                def arm(fd, *, flags, initial):
+                    clocks[initial] = fd
+
+                def events():
+                    for source in (low, low, None if silent else mid):
+                        self.assertFalse(signal.exists())
+                        if source:
+                            os.write(source.write, b"frame")
+                            yield [source.stdout.fileno()], [], []
+                        else:
+                            yield [clocks[1]], [], []
+                    self.assertTrue(signal.exists())
+                    yield [clocks[2]], [], []
+
+                with (patch.object(os, "timerfd_settime", arm),
+                      patch.object(adapter.select, "select", side_effect=events())):
+                    adapter.watch_demand(exporters, dict(origin_ms=0, last_frame_ms=2000), control)
+
     def test_reports_only_what_was_sent(self):
         catalog = {"video": {"renditions": {
             "0.avc3": dict(codec="avc3.42c020", codedWidth=1280, codedHeight=720),
@@ -170,6 +208,37 @@ class Live(unittest.TestCase):
                     self.assertGreaterEqual(len(audio), 96000)
                     self.assertGreater(np.max(audio), 0)
                     self.assertEqual(manifest["topology"], row.rsplit("-", 1)[1])
+                    self.assertEqual(manifest["h264_profile"], manifest["player"]["video"]["codec"].split(".")[1].lower())
+                    self.assertGreater(manifest["audio_bitrate_bps"], 0)
+                    if row == "moq-native-relay" and mode == "sender":
+                        self.assertEqual(len(manifest["ladder"]["active_renditions"]), 3)
+
+    def test_killed_exporter(self):
+        """Kill one real exporter after its rung has sent frames, before the clip ends."""
+        work = self.root / "killed"
+        work.mkdir()
+        report = work / "moq-impaired/report.out"
+        killed = False
+
+        def sample(waits):
+            nonlocal killed
+            snapshot = host.sample(waits)
+            if not killed and report.exists():
+                line, newline, _ = report.read_text().partition("\n")
+                if newline and json.loads(line)["renditions"]["video/mid"]["frames"] > 0:
+                    exporter, = [child for child in psutil.Process(waits.root).children(recursive=True)
+                                 if "video/mid" in child.cmdline()]
+                    exporter.kill()
+                    killed = True
+            return snapshot
+
+        cell = Cell("moq-native-relay", "bufferbloat", "clean", "sender")
+        with (live_slot(), patch.object(transport, "launch", partial(transport.launch, sample=sample)),
+              patch.dict(POLICY, duration_s={"clean": 6}),
+              self.assertRaises(subprocess.CalledProcessError)):
+            capture(cell, 1, self.root / "long", work, keep_failed=True)
+        self.assertTrue(killed)
+        self.assertIn("video/mid exporter exited before clip end", (work / "evidence/stderr.log").read_text())
 
     def test_drain(self):
         """The publisher must outlive what a slow link still queues when its files end."""

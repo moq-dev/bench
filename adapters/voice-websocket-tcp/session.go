@@ -154,7 +154,7 @@ func (o options) report(protocol string, latency int, f format, manifest, metada
 	shared := map[string]any{
 		"adapter": o.adapter, "transport": "websocket", "topology": "direct", "subprotocol": protocol,
 		"codec": f.Name, "negotiated_codec": f.Name, "sample_rate_hz": f.Rate, "channels": 1,
-		"bitrate_bps": f.Bitrate, "encoder_backend": f.Encoder, "decoder_backend": f.Decoder,
+		"bitrate_bps": f.Bitrate, "opus_mode": f.OpusMode, "encoder_backend": f.Encoder, "decoder_backend": f.Decoder,
 		// TCP delivers every byte in order: neither a skip ceiling nor a playout floor is enforced.
 		"min_latency_ms": nil, "max_latency_ms": nil, "requested_max_latency_ms": latency, "versions": versions,
 	}
