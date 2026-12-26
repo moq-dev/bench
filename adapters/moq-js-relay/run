@@ -3,75 +3,43 @@
 
 import json
 import os
-import re
-import subprocess
 import sys
 import tempfile
-import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
-from urllib.request import urlopen
 
-from browser import browse, leave, parse, received, sent
-from evidence import active, egress, offered
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from adapters.moq_relay import Relay  # noqa: E402
+from browser import browse, leave, parse, received, sent  # noqa: E402
+from evidence import active, offered  # noqa: E402
 
 PAGE, RELAY = (Path(os.environ[name]) for name in ("BENCH_MOQ_JS_RELAY", "BENCH_MOQ_NATIVE"))
-
-
-def start_relay(ip):
-    """Serve QUIC to both ends, and return it with its port, metrics addr, and certificate hash."""
-    # One listener covers the veth for the impaired role and loopback for this one.
-    relay = subprocess.Popen([RELAY / "bin/moq-relay", "--listen", "0.0.0.0:0", "--auth-public", "",
-                              "--listen-tls-generate", ip, "--web-http-listen", "127.0.0.1:0",
-                              "--internal-listen", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             # Plain logs keep the bind scrape independent of the caller's terminal.
-                             text=True, env=dict(os.environ, NO_COLOR="1"))
-    ports = {}
-    metrics = None
-    for line in relay.stdout:
-        print(line, file=sys.stderr, end="")
-        if match := re.search(r'listening addr=(\S+):(\d+) kind="(http|quic|internal)"', line):
-            if match[3] == "internal":
-                metrics = f"{match[1]}:{match[2]}"
-            else:
-                ports[match[3]] = int(match[2])
-        if len(ports) == 2 and metrics:
-            break
-    else:
-        raise RuntimeError("relay failed to bind")
-    threading.Thread(target=lambda: sys.stderr.writelines(relay.stdout), daemon=True).start()
-    with urlopen(f"http://127.0.0.1:{ports['http']}/certificate.sha256") as response:
-        pin = response.read().decode().strip()
-    return relay, {"port": ports["quic"], "pin": pin}, metrics
 
 
 def main():
     args = parse(__doc__)
     server = args.control_dir / "relay.json"
-    relay, versions, offered_bytes = None, {}, {}
+    versions, offered_bytes = {}, {}
     # The page's PCM passes through here, so keep it beside the output instead of in tmpfs.
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as directory:
         work = Path(directory)
-        try:
-            if args.role == "peer":
-                relay, address, metrics = start_relay(args.local_ip)
+        if args.role == "peer":
+            # One listener covers the impaired veth and this role's loopback.
+            with ExitStack() as stack:
+                relay = Relay(stack, work, RELAY / "bin/moq-relay", "0.0.0.0", web_ip=args.local_ip)
+                address = {"port": relay.port, "pin": relay.pin}
                 server.with_suffix(".tmp").write_text(json.dumps(address))
                 server.with_suffix(".tmp").replace(server)
                 observed, decoded = browse(args, "127.0.0.1", address, work, ladder=True)
                 versions["moq-relay"] = (RELAY / "revision").read_text()
                 if args.mode == "receiver":
                     # Count relay egress before downstream loss, never decoder input or QUIC retransmits.
-                    with urlopen(f"http://{metrics}/metrics") as response:
-                        offered_bytes = {"encoded_bytes": {"down": egress(response.read().decode())}}
-            else:
-                while not server.exists():
-                    time.sleep(0.01)
-                observed, decoded = browse(args, args.peer_ip, json.loads(server.read_text()), work, ladder=True)
-        finally:
-            if relay:
-                # Every observation is in, and a graceful stop waits for the browsers' dead sessions.
-                relay.kill()
-                relay.wait()
+                    offered_bytes = {"encoded_bytes": {"down": relay.metrics_bytes()}}
+        else:
+            while not server.exists():
+                time.sleep(0.01)
+            observed, decoded = browse(args, args.peer_ip, json.loads(server.read_text()), work, ladder=True)
         if args.sending:
             manifest = sent(args, observed) | {"ladder": {"active_renditions": active(observed["reports"][-1])}}
         else:

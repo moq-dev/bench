@@ -6,7 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from evidence import active, egress, encoded, estimates, offered  # noqa: E402
+from adapters.moq_relay import egress  # noqa: E402
+from evidence import active, encoded, estimates, offered  # noqa: E402
 
 
 def report(audio=10, rate=None, **video):

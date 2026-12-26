@@ -494,7 +494,7 @@ class VoiceRunner(Isolated):
                 unsent_share(missing, 33_000)
 
     def test_anchor_must_share_the_capture_clock(self):
-        started = time.monotonic()
+        started = time.monotonic() * 1000
         path = self.root / "caller.events.jsonl"
 
         def anchor(stamp):
@@ -502,7 +502,7 @@ class VoiceRunner(Isolated):
             return network._anchor_time(self.root, "utterance", started)
 
         now = time.monotonic() * 1000
-        self.assertEqual(anchor(now), now / 1000)
+        self.assertEqual(anchor(now), now)
         # performance.now() restarts per page, and Date.now() is wall time.
         for bad in (12.5, time.time() * 1000, None):
             with self.assertRaisesRegex(ValueError, "monotonic clock"):

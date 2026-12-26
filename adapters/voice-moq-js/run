@@ -6,7 +6,6 @@ import base64
 import hashlib
 import json
 import os
-import re
 import ssl
 import subprocess
 import sys
@@ -14,8 +13,8 @@ import tempfile
 import threading
 import time
 import tomllib
+from contextlib import ExitStack
 from pathlib import Path
-from urllib.request import urlopen
 
 import numpy as np
 
@@ -26,6 +25,7 @@ from adapters.chromium.room import echo_gain  # noqa: E402
 from evidence import RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from runner.voice.matrix import AEC_KEYS, scenario_policy  # noqa: E402
+from adapters.moq_relay import Relay  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
@@ -78,26 +78,6 @@ def certificate(work, ip):
     return hashlib.sha256(der).hexdigest()
 
 
-def start_relay(ip):
-    relay = subprocess.Popen(["moq-relay", "--listen", f"{ip}:0", "--auth-public", "", "--listen-tls-generate", ip,
-                              "--web-http-listen", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, env=dict(os.environ, NO_COLOR="1"))
-    ports = {}
-    for line in relay.stdout:
-        print(line, file=sys.stderr, end="")
-        if match := re.search(r'listening addr=([\d.]+:\d+) kind="(http|quic)"', line):
-            ports[match[2]] = match[1]
-        if len(ports) == 2:
-            break
-    else:
-        raise RuntimeError("relay failed to bind")
-    drain = threading.Thread(target=lambda: [print(line, file=sys.stderr, end="") for line in relay.stdout])
-    drain.start()
-    with urlopen(f"http://{ports['http']}/certificate.sha256") as response:
-        pin = response.read().decode().strip()
-    return relay, drain, ports["quic"], pin
-
-
 def agent(args, policy, work):
     ip = args.bind_ip
     peers = Peers(ip)
@@ -107,10 +87,11 @@ def agent(args, policy, work):
                   tts_speed=args.tts_speed,
                   overlap=policy["kind"] == "aec")
     relay = None
-    try:
+    with ExitStack() as stack:
         if args.adapter == "moq-js-relay":
-            relay, drain, target, pin = start_relay(ip)
-            config.update(connect=f"https://{target}/", pin=pin)
+            relay = Relay(stack, work, "moq-relay", ip, web_ip=ip, metrics=False)
+            pin = relay.pin
+            config.update(connect=f"https://{relay.address}/", pin=pin)
         else:
             pin = certificate(work, ip)
             config.update(listen=args.impairment_endpoint, cert=str(work / "cert.pem"), key=str(work / "key.pem"))
@@ -124,7 +105,7 @@ def agent(args, policy, work):
                 raise RuntimeError("agent failed to start")
             threading.Thread(target=lambda: [print(line, file=sys.stderr, end="") for line in endpoint.stdout],
                              daemon=True).start()
-            local = bound(ip) if relay is None else target
+            local = relay.address if relay else bound(ip)
             peers.watch(int(local.rpartition(":")[2]))
             publish(args.control_dir / "server", {"pin": pin})
             print(json.dumps({"ready": local}), flush=True)
@@ -137,12 +118,6 @@ def agent(args, policy, work):
         finally:
             endpoint.kill()
             endpoint.wait()
-    finally:
-        if relay:
-            # Every observation is in, and a graceful stop waits 10 s for the agent's dead session.
-            relay.kill()
-            relay.wait()
-            drain.join()
     observed = json.loads(result.read_text())
     spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))

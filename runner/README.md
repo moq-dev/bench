@@ -267,7 +267,7 @@ The runner requires:
 
 ## Profiles and publication
 
-[Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
+[Epoch 1](../profiles/epoch-1/scenarios.toml) snapshots MoQ's built-in cellular and
 near-zero profiles and its `av-bloat` profile from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other

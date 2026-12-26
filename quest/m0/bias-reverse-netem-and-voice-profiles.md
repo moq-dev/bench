@@ -98,4 +98,3 @@ Implementation steps:
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on reverse-path impairment and offered/delivered A/V bitrate accounting
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - exercises the 26-scenario bidirectional-blackout Voice matrix
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on bidirectional Voice blackouts and trimmed matrix
-- [Unify PhaseSupervisor, moq-relay launcher, and A/V scenario definitions](/quest/m3/unify-phase-supervisor-and-av-profiles.md) - preserves `clsact` counters and bidirectional step support when unifying `PhaseSupervisor`

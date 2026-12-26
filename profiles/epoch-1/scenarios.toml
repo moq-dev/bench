@@ -1,0 +1,170 @@
+# Declaration order sets the matrix order. Clean runs first.
+# The runner supplies the seed and shared link flag.
+
+# The control every other profile is graded against: the kernel queues sit in the
+# path but treat nothing.
+[scenarios.clean]
+group = "bufferbloat"
+name = "near-zero"  # Epoch 1 uses this name in profile.toml and impairment evidence.
+
+# A cellular uplink whose capacity drops and comes back: 2 Mbit/s behind a
+# 500ms queue, down to 500 kbit/s at ten seconds and back at twenty.
+#
+# A sender has to see the queue build after the drop before it overflows, and
+# find the capacity again after the recovery. The way back is a plain delay.
+[scenarios.cellular-step]
+group = "bufferbloat"
+[scenarios.cellular-step.up]
+delay = "20ms"
+jitter = "3ms"
+jitter_model = "gaussian"
+[scenarios.cellular-step.up.rate]
+bits_per_second = 2000000
+burst = 1500
+queue = "500ms"
+[[scenarios.cellular-step.up.steps]]
+at = "10s"
+bits_per_second = 500000
+[[scenarios.cellular-step.up.steps]]
+at = "20s"
+bits_per_second = 2000000
+[scenarios.cellular-step.down]
+delay = "20ms"
+
+# A cellular uplink with a deep buffer: 1 Mbit/s behind a 2s queue, down to
+# 300 kbit/s at ten seconds and back at twenty.
+#
+# A sender that waits for loss fills the buffer before it sees a drop, so this is
+# where one that reads delay keeps its latency and one that waits does not. The
+# way back is a plain delay.
+[scenarios.cellular-deep]
+group = "bufferbloat"
+[scenarios.cellular-deep.up]
+delay = "30ms"
+jitter = "5ms"
+jitter_model = "gaussian"
+[scenarios.cellular-deep.up.rate]
+bits_per_second = 1000000
+burst = 1500
+queue = "2s"
+[[scenarios.cellular-deep.up.steps]]
+at = "10s"
+bits_per_second = 300000
+[[scenarios.cellular-deep.up.steps]]
+at = "20s"
+bits_per_second = 1000000
+[scenarios.cellular-deep.down]
+delay = "30ms"
+
+# A downlink that bloats mid-run under audio and a video ladder: 4 Mbit/s behind a one second queue,
+# collapsing to 450 kbit/s from 10 s to 25 s, then back. Times are from the end of the warmup.
+#
+# 450 kbit/s carries the audio and the lowest video rung, but not the rung playing before the drop,
+# so the queue fills to its second of wait and drops the rest until the player steps down. Audio is
+# sent first, so it should play through while video freezes, skips, or steps down.
+[scenarios.av-bloat]
+group = "bufferbloat"
+[scenarios.av-bloat.up]
+delay = "10ms"
+[scenarios.av-bloat.down]
+delay = "10ms"
+[scenarios.av-bloat.down.rate]
+bits_per_second = 4000000
+burst = 1500
+queue = "1s"
+[[scenarios.av-bloat.down.steps]]
+at = "10s"
+bits_per_second = 450000
+[[scenarios.av-bloat.down.steps]]
+at = "25s"
+bits_per_second = 4000000
+
+[scenarios.3g]
+group = "livetok-parity"
+[scenarios.3g.up]
+delay = "75ms"
+loss = 0.005
+[scenarios.3g.up.rate]
+bits_per_second = 1500000
+burst = 1500
+queue = "100ms"
+[scenarios.3g.down]
+delay = "75ms"
+
+[scenarios.lossy-wifi]
+group = "livetok-parity"
+[scenarios.lossy-wifi.up]
+delay = "60ms"
+loss = 0.05
+[scenarios.lossy-wifi.up.rate]
+bits_per_second = 8000000
+burst = 1500
+queue = "100ms"
+[scenarios.lossy-wifi.down]
+delay = "60ms"
+
+[scenarios.low-bw]
+group = "livetok-parity"
+[scenarios.low-bw.up]
+delay = "40ms"
+[scenarios.low-bw.up.rate]
+bits_per_second = 700000
+burst = 1500
+queue = "100ms"
+[scenarios.low-bw.down]
+delay = "40ms"
+
+[scenarios.bw-drop]
+group = "livetok-parity"
+[scenarios.bw-drop.up.rate]
+bits_per_second = 4000000
+burst = 1500
+queue = "100ms"
+[[scenarios.bw-drop.up.steps]]
+at = "10s"
+bits_per_second = 700000
+[[scenarios.bw-drop.up.steps]]
+at = "30s"
+bits_per_second = 4000000
+[scenarios.bw-drop.down]
+
+# Game streaming workload (~1 s latency budget): same 4 Mbit/s -> 450 kbit/s -> 4 Mbit/s
+# collapse behind a 1 s queue as av-bloat, with an adaptive 200 ms to 1000 ms playout budget.
+[scenarios.game-stream]
+group = "workloads"
+[scenarios.game-stream.up]
+delay = "10ms"
+[scenarios.game-stream.down]
+delay = "10ms"
+[scenarios.game-stream.down.rate]
+bits_per_second = 4000000
+burst = 1500
+queue = "1s"
+[[scenarios.game-stream.down.steps]]
+at = "10s"
+bits_per_second = 450000
+[[scenarios.game-stream.down.steps]]
+at = "25s"
+bits_per_second = 4000000
+
+# Non-realtime screen-share / buffered viewing workload (1 s fixed latency budget): same
+# 1 Mbit/s -> 300 kbit/s -> 1 Mbit/s link behind a 2 s queue as cellular-deep, with a 1000 ms
+# min and max playout budget so stacks can absorb jitter and retransmissions without rushing.
+[scenarios.screen-share]
+group = "workloads"
+[scenarios.screen-share.up]
+delay = "30ms"
+jitter = "5ms"
+jitter_model = "gaussian"
+[scenarios.screen-share.up.rate]
+bits_per_second = 1000000
+burst = 1500
+queue = "2s"
+[[scenarios.screen-share.up.steps]]
+at = "10s"
+bits_per_second = 300000
+[[scenarios.screen-share.up.steps]]
+at = "20s"
+bits_per_second = 1000000
+[scenarios.screen-share.down]
+delay = "30ms"
