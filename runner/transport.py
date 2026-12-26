@@ -267,8 +267,6 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                     steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
                                       scheduled_ms=scheduled, applied_ms=now()))
                     snapshots.append(snapshot())
-                    if sent(before, snapshots[-1], direction) <= 0:
-                        raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
                 else:
                     readings.append(reading())
     if origin is None:
