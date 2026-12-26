@@ -14,7 +14,7 @@ run = "python3 -m unittest -v test_cache"
 
 [tests.quest-check]
 tier = "pr"
-paths = ["quest/**", "quest.toml", ".agents/skills/**", ".claude/skills/**", "AGENTS.md", "CLAUDE.md", ".github/workflows/**", "flake.lock", "publish/README.md"]
+paths = ["quest/**", "quest.toml", ".agents/skills/**", ".claude/skills/**", "AGENTS.md", "CLAUDE.md", ".github/workflows/**", "flake.nix", "flake.lock", "publish/README.md"]
 run = "quest check"
 
 [tests.grader]

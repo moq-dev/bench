@@ -133,7 +133,7 @@ INSTALL = ("package.json", "package-lock.json", "bun.lock", ".npmrc")
 # These files enter through scripts, CLI arguments and browser routes, outside language imports.
 def runtime_inputs(name):
     if name == "quest-check":
-        yield from map(Path, ("quest.toml", "AGENTS.md", "CLAUDE.md", "flake.lock"))
+        yield from map(Path, ("quest.toml", "AGENTS.md", "CLAUDE.md", "flake.nix", "flake.lock"))
         for path in FILES:
             if path.parts[0] in (".agents", ".claude") and path.name == "SKILL.md":
                 yield path
@@ -178,6 +178,9 @@ class CacheScopes(unittest.TestCase):
                 while todo:
                     path = todo.pop()
                     seen.add(path)
+                    if name == "quest-check":
+                        # Quest checks that link targets exist, without loading their imports.
+                        continue
                     todo.update(dependencies(path) - seen)
                     if path.suffix == ".py":
                         todo.update(p / "__init__.py" for p in path.parents
