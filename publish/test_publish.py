@@ -615,7 +615,11 @@ class RunDiff(unittest.TestCase):
         self.assertEqual(diff.compare(new, self.old)["neutral"][0]["change"], "measured")
         self.assertEqual(diff.compare(new, new)["neutral"], [])
         new["cells"][self.path] = dict(status="void", reason="No capture")
-        self.assertEqual(diff.compare(self.old, new)["neutral"], [])
+        result = diff.compare(self.old, new)
+        self.assertEqual(result["objective"][0]["change"], "unmeasured")
+        self.assertEqual(result["objective"][0]["cell_reason"], {"old": None, "new": "No capture"})
+        self.assertEqual(result["neutral"][0]["change"], "unmeasured")
+        self.assertIn("No capture", diff.markdown(result))
 
 
 if __name__ == "__main__":

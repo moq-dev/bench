@@ -34,16 +34,17 @@ def compare(old: dict, new: dict) -> dict:
 
     for path in sorted(old["cells"].keys() & new["cells"].keys()):
         cells = old["cells"][path], new["cells"][path]
-        if any(cell["status"] != "ok" for cell in cells):
-            continue
-        left, right = (cell["summary"] for cell in cells)
-        for key in sorted(left.keys() & right.keys()):
-            direction = shift(left[key], right[key])
+        left, right = (cell.get("summary", {}) if cell["status"] == "ok" else {} for cell in cells)
+        for key in sorted(left.keys() | right.keys()):
+            values = (left.get(key), right.get(key))
+            direction = shift(*values)
             if not direction:
                 continue
-            metric = new["metrics"][key]
-            pairs = [dict(metric=name, old=left[name], new=right[name]) for name in metric.get("with", [])]
-            event = dict(cell=path, metric=key, old=left[key], new=right[key], change=direction, paired=pairs)
+            metric = new["metrics"].get(key, old["metrics"].get(key, {}))
+            pairs = [dict(metric=name, old=left.get(name), new=right.get(name)) for name in metric.get("with", [])]
+            event = dict(cell=path, metric=key, old=values[0], new=values[1], change=direction, paired=pairs,
+                         cell_status=dict(old=cells[0]["status"], new=cells[1]["status"]),
+                         cell_reason=dict(old=cells[0].get("reason"), new=cells[1].get("reason")))
             if metric.get("objective") is True:
                 if direction in ("higher", "lower"):
                     event["change"] = "improvement" if direction == metric["better"] else "regression"
@@ -85,9 +86,15 @@ def markdown(result: dict) -> str:
         if not result[key]:
             lines.append("No shifts.")
             continue
-        lines += ["| Cell | Metric | Change | Old → new seed range | Paired ranges |", "| --- | --- | --- | --- | --- |"]
+        lines += ["| Cell | Metric | Change | Old → new seed range | Paired ranges | Cell status / reason |",
+                  "| --- | --- | --- | --- | --- | --- |"]
         for event in result[key]:
             paired = "<br>".join(f"{p['metric']} {span(p['old'])} → {span(p['new'])}" for p in event["paired"])
+            status = event.get("cell_status")
+            reason = event.get("cell_reason")
+            state = "—" if status is None else f"{status['old']} → {status['new']}"
+            if reason and (reason["old"] or reason["new"]):
+                state += f" ({code(reason['old'])} → {code(reason['new'])})"
             lines.append(f"| `{event['cell']}` | {event['metric']} | {event['change']} | "
-                         f"{span(event['old'])} → {span(event['new'])} | {paired or '—'} |")
+                         f"{span(event['old'])} → {span(event['new'])} | {paired or '—'} | {state} |")
     return "\n".join(lines) + "\n"
