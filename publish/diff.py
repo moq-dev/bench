@@ -16,7 +16,7 @@ def shift(old: dict | None, new: dict | None) -> str | None:
 
 
 def compare(old: dict, new: dict) -> dict:
-    """Only compare shared observations. A missing cell or metric is different from a null summary."""
+    """Compare shared cells, treating unavailable cells and absent metrics as null summaries."""
     for key in ("suite", "epoch", "schema_version"):
         if old[key] != new[key]:
             raise ValueError(f"cannot compare runs with different {key}")
@@ -70,7 +70,7 @@ def markdown(result: dict) -> str:
     lines = [f"## {result['suite']} · epoch {result['epoch']} · schema {result['schema_version']}",
              "", f"{code(result['old_run'])} → {code(result['new_run'])}", "",
              "Only disjoint seed ranges and changes in measurement availability are listed. "
-             "Paired metrics include overlapping ranges. A null means at least one seed had no measurement.",
+             "Paired metrics include overlapping ranges. A null means at least one seed had no measurement, or the cell was unavailable.",
              "",
              "With three seeds per run, about 1 in 10 unchanged continuous metrics will show disjoint ranges by chance. "
              "A shift is not proof of a change or its cause.",

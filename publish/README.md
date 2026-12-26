@@ -27,7 +27,9 @@ nix develop --command python3 -m publish diff old/run.json new/run.json --out-js
 
 With no output flags, `diff` prints JSON. Both runs must share a suite, epoch and schema version. The report lists
 component changes by adapter and compares shared metrics on cells measured in both runs. Closed seed ranges that
-touch or overlap are omitted. A transition to or from a null summary is a change in measurement availability.
+touch or overlap are omitted. Cells present in both runs are compared even when one is unavailable, and metrics
+present on only one side are treated as null. A transition to or from a null summary is a change in measurement
+availability.
 
 Only objective completeness metrics can register a regression or improvement. Other changes show direction and
 the ranges of their catalog companions, even when those ranges overlap. A version change and a shift in the
