@@ -57,7 +57,7 @@ def keep_capture(source, work, destination):
     """Stand in for the grader, keeping the captures for assertions."""
     shutil.copytree(work, destination, ignore=shutil.ignore_patterns("evidence"))
     shutil.copytree(source, destination / "source")
-    report = {**good_report(), "scenario": json.loads((work / "metadata.json").read_text())["scenario"]}
+    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
     (destination / "report.json").write_text(json.dumps(report))
     for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")

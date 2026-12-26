@@ -23,7 +23,7 @@ from .voice.contract import merge_roles, verify_adapter, verify_synthesis
 from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
-from grader.perceptual import DNSMOS_MODEL
+from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
@@ -36,14 +36,20 @@ ROOM = {"device": "room"}
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "voice"
 
 
-def good_report():
+def good_report(scenario="clean"):
     paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0,
                   clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
                   dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4)
-    return dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1, scenario="clean",
-                text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
-                uplink=dict(paired, wer=0, entity_accuracy_pct=100),
-                downlink=dict(paired, visqol_mos=4.6))
+    report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1,
+                  scenario=scenario, text_normalizer_version=TEXT_NORMALIZER_VERSION,
+                  asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
+                  uplink=dict(paired, wer=0, entity_accuracy_pct=100),
+                  downlink=dict(paired, visqol_mos=4.6))
+    if scenario == "aec":
+        report["aecmos_model_sha256"] = AECMOS_MODEL[1]
+        report["aec"] = dict(aecmos_echo=4, aecmos_deg=4, erle_db=30, false_barge_in_rate_pct=0,
+                             double_talk_wer=0, entity_accuracy_pct=100, speech_coverage_pct=100)
+    return report
 
 
 def stamp_reply(cache, source):
@@ -58,7 +64,7 @@ def fixture_grade(source, work, destination):
     if len({caller, agent, os.readlink("/proc/self/ns/net")}) != 3:
         raise AssertionError("endpoints share a network namespace")
     destination.mkdir(parents=True)
-    report = {**good_report(), "scenario": json.loads((work / "metadata.json").read_text())["scenario"]}
+    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
     (destination / "report.json").write_text(json.dumps(report))
     for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")

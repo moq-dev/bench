@@ -46,7 +46,7 @@ def coverage(source, work, key, capture, timestamps):
 
 def grade(source, work, destination):
     destination.mkdir(parents=True)
-    report = {**good_report(), "scenario": json.loads((work / "metadata.json").read_text())["scenario"]}
+    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
     (destination / "report.json").write_text(json.dumps(report))
     (destination / "coverage.json").write_text(json.dumps({
         "up": coverage(source, work, "uplink_asset_id", "audio.wav", "timestamps.json"),

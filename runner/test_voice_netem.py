@@ -7,7 +7,7 @@ import subprocess
 from unittest.mock import patch
 
 from .testing import in_netns, on_linux
-from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, good_report, graded_by, stamp_reply
+from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, graded_by, stamp_reply
 from .voice import run
 from .voice.matrix import VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
 
@@ -93,12 +93,6 @@ class VoiceNetem(Isolated):
     @patch.object(run, "VOICE_SEEDS", (1,))
     @patch.dict(os.environ, FIXTURE_SECONDS="6.5")
     def test_blackouts_drop_every_packet(self):
-        def grade(source, work, destination):
-            fixture_grade(source, work, destination)
-            report = good_report()
-            report["scenario"] = json.loads((work / "metadata.json").read_text())["scenario"]
-            (destination / "report.json").write_text(json.dumps(report))
-
         for name, profile, key in (("moq-native-direct", "blackout-1500-early", "up_bytes"),
                                    ("ws-opus", "blackout-1500-mid", "up_bytes"),
                                    ("moq-native-direct", "pareto-1500-1500", "up_bytes"),
@@ -111,7 +105,7 @@ class VoiceNetem(Isolated):
                     self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
                     capture(row, latency, source, work, min_latency)
 
-                with (patch.object(run, "voice_matrix", return_value=[cell]), graded_by(grade),
+                with (patch.object(run, "voice_matrix", return_value=[cell]), graded_by(fixture_grade),
                       patch.object(run, "capture", capture)):
                     run.run_voice(output, adapter=name, profile=profile)
                 folder = output / cell.path / "1"
