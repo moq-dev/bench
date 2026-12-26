@@ -60,9 +60,12 @@ Implementation steps:
    - On longer captures, track active candidate offsets across anchors and
      correlate each anchor only against the overlapping FFT blocks covering a
      generous local/causal search window around those tracked offsets — **and
-     fall back to full-clip correlation for any anchor that finds no peak
-     `>= 0.5` in the local window** so multi-second blackouts, sudden latency
-     jumps, or large initial clock offsets never miss an alignment.
+     fall back to full-clip correlation** whenever an anchor has no local peak
+     `>= 0.5`, its best local peak is weak or disagrees with neighboring
+     anchors (so self-similar voiced speech in the old window cannot mask a
+     multi-second jump), or on periodic full-clip probe anchors (e.g., every
+     few seconds) to re-acquire after large jumps, long blackouts, or initial
+     clock offsets.
    - Evaluate `float32` / `complex64` FFTs or batched target transforms where
      profiling shows further gain without shifting correlation peaks.
 
@@ -74,7 +77,8 @@ Implementation steps:
      - exact equivalence of the sub-quadratic DP against a reference quadratic
        implementation on randomized node graphs,
      - full-clip fallback recovery across a sudden multi-second latency jump
-       and long blackout,
+       landing inside voiced speech (where self-similar voicing can score
+       `0.5–0.6` in the old window) and across a long blackout,
      - match parity against the previous `align.locate()` across Voice corpus
        fixtures and 40 s / 70 s A/V fixtures (investigate and tighten fallback
        if any corpus clip's match set diverges, rather than accepting silent
