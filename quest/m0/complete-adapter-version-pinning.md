@@ -80,6 +80,12 @@ Implementation steps:
      Voice `moq-relay` SHA fails verification).
    - Run `just check` and `just ci`.
 
+## Waiting
+
+- Maintainer: should complete component version pinning (`livekit-client`, `mediasoup-client`, Voice `moq-relay` SHA, Pion `go`/`libopus`) gate the first public A/V and Voice launches (2027-01-05) or land non-blockingly under `## Related`?
+  - Keep under `## Related` and land before publication without adding a launch gate (Recommended) - avoids blocking the 2027-01-05 schedule while closing all version-pinning gaps as soon as this `[S]` quest merges.
+  - Gate `site-and-schedule.md` and `voice-site-and-schedule.md` under `## Required` - guarantees the very first archived immutable runs include `livekit-client` and the Voice `moq-relay` commit SHA.
+
 ## Hosts
 
 - linux - Voice and A/V adapter and contract verification tests run on Linux

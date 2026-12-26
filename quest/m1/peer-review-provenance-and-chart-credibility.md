@@ -6,10 +6,9 @@ Close every methodology-transparency and peer-review credibility gap across
 `run.json`, `summary.json`, `results.md`, standalone `charts/*.svg`, and
 `bench.moq.dev`: record full hardware/OS/kernel/TCP-CC host metadata (fixing
 macOS and ARM64 Linux detection), surface grader/shaper toolchain versions and
-pinned corpus/model SHA-256s at run level, preserve IQR and explicit sample
-counts (`n` and partial `k/n`), embed self-contained provenance and statistical
-interval disclosures in standalone SVGs and site charts, and mark host changes
-in `Trends`.
+pinned corpus/model SHA-256s at run level, report explicit sample counts (`n`
+and partial `k/n`) and statistical interval disclosures in reports, standalone
+SVGs, and site charts, and mark host changes in `Trends`.
 
 ## Plan
 
@@ -34,11 +33,10 @@ Methodology Cards and cell repro receipts):
   `aecmos_model_sha256`, and `text_normalizer_version` are absent from run-level
   JSON and from `site/src/components/Method.astro` / `voice/Method.astro` (which
   currently does not display even `run.host`).
-- **Missing `iqr`, sample count `n`, and statistical/provenance labels in
-  reports and standalone charts (`publish/report.py`, `site/`)**:
-  - `publish/report.py:build_report()` drops `iqr` from `summary.json` (leaving
-    only `median`/`min`/`max`, contradicting `AGENTS.md` Rule 5) and omits
-    measured sample counts `n`.
+- **Missing sample count `n` and statistical/provenance labels in reports and
+  standalone charts (`publish/report.py`, `site/`)**:
+  - `summary.json` omits measured sample counts `n` (for both complete and
+    partial-outage cells) alongside its existing `median`/`min`/`max`.
   - Standalone `charts/*.svg` (`publish/report.py:scatter()`, `timeline()`)
     omit `n=3` (and partial-outage `n=k/3`), omit host hardware/kernel, omit
     component versions/SHAs, omit epoch/schema, and do not clarify that bars
@@ -54,32 +52,45 @@ Methodology Cards and cell repro receipts):
 Implementation steps:
 
 1. **Expand cross-platform `host` and `toolchain` capture in `publish/run.py` and `publish/voice.py`**:
-   - Keep existing `host` keys (`cpu`, `arch`, `cores`, `kernel`) for backward
-     compatibility with retained runs, fix macOS (`sysctl`) and ARM64 Linux
-     (`lscpu` / `/sys/devices/system/cpu`) CPU model detection, and add
-     validated fields: `physical_cores`, `logical_cores`, `available_cores`,
-     `ram_gb`, `virtualization`, `kernel_full`, `os`, `cpu_governor`, and
-     `tcp_cc`.
+   - Keep existing `host` keys (`cpu`, `arch`, `cores`, `kernel`) as non-null
+     required fields for backward compatibility with retained runs, fix macOS
+     (`sysctl`) and ARM64 Linux (`lscpu` / `/sys/devices/system/cpu`) CPU model
+     detection, and add validated fields with explicit nullability rules for
+     VMs/containers that omit sysfs/topology data:
+     - Required non-null: `logical_cores` (`int`), `available_cores` (`int`),
+       `ram_gb` (`float | int`), `kernel_full` (`str`).
+     - Explicitly nullable (`type | None`): `physical_cores` (`int | None`,
+       since `psutil.cpu_count(logical=False)` can return `None` in VMs),
+       `virtualization` (`str | None`), `os` (`str | None`), `cpu_governor`
+       (`str | None`, absent on VMs without `cpufreq`), `tcp_cc` (`str | None`,
+       from `/proc/sys/net/ipv4/tcp_congestion_control`).
    - Record runtime-observed `toolchain` versions (`iproute2`, `ffmpeg`,
      `visqol`, `onnxruntime`, `sherpa_onnx` for Voice, and locked `nixpkgs`
-     rev from `flake.lock`) in `publish check` output (`host.json`) and validate
-     them safely in `handed_over()` without quoting untrusted input in errors.
+     rev from `flake.lock`) in `publish check` output (`host.json`, run inside
+     the full dev shell on the measuring host) and validate every key/nullable
+     type safely in `handed_over()` without quoting untrusted input in errors.
    - Add run-level `provenance` to `run.json` (and `summary.json`):
-     - A/V: `video_asset_sha256`, `speech_asset_sha256`, `dnsmos_model_sha256`
-       (verified against every seed's `report.json`).
+     - A/V: verify `dnsmos_model_sha256` against every seed's `report.json`,
+       and read pinned `video_asset_sha256` and `speech_asset_sha256` from
+       `grader/stamp.py` at the **measured commit** (`git show <commit>:grader/stamp.py`
+       or recorded during `publish check` at the measured commit, never copied
+       silently from a newer upload checkout's constants — unless the
+       maintainer chooses the per-seed `report.json` option below).
      - Voice: `corpus_manifest_sha256`, `asr_model_sha256`,
        `dnsmos_model_sha256`, `aecmos_model_sha256`, `text_normalizer_version`
-       (verified identical across every seed's `report.json`).
+       (all verified identical across every seed's `report.json`).
 
-2. **Preserve `iqr` and explicit sample counts `n` while keeping all-or-nothing null summaries**:
+2. **Report explicit sample counts `n` while keeping all-or-nothing null summaries**:
    - Keep `runner/bundle.py:summarize()` returning `None` whenever any seed is
-     missing (`AGENTS.md` Rule 5), and record measured sample counts cleanly
-     (`n` in non-null summaries or `measured_seeds` counts in `summary.json`,
-     `results.md`, and SVG charts) so partial-outage cells explicitly disclose
-     `n=k/3` instead of silently pairing a plotted medoid with `—`.
-   - Include `iqr` alongside `median`, `min`, `max`, and `n` in `summary.json`
-     and `results.md` (adjusting `publish/report.py`'s `summary.json` size
-     budget if needed while keeping it compact and bounded).
+     missing (`AGENTS.md` Rule 5), and expose measured sample counts (`n` for
+     complete summaries and `n=k/N` for partial-outage metrics) in
+     `summary.json`, `results.md`, and SVG charts so partial-outage cells never
+     pair a plotted medoid with an unexplained `—`.
+   - Keep `summary.json` compact within its 20 KB static report budget
+     (`median`, `min`, `max`, `n`, plus run-level `toolchain`/`provenance` and
+     concise `host`; omit redundant `iqr` from `summary.json` since `n=3`
+     median + min–max already captures the full 3-seed distribution, while
+     keeping `iqr` in `run.json` and `Seeds.astro`).
 
 3. **Embed self-contained provenance and statistical clarity in standalone SVGs (`publish/report.py`)**:
    - Update `publish/report.py:svg()`, `scatter()`, and `timeline()` to render
@@ -109,10 +120,12 @@ Implementation steps:
    - Update `publish/synthetic.py` and `publish/synthetic_voice.py` with the
      new host, toolchain, and provenance fields.
    - Add tests in `publish/test_publish.py` (cross-platform `machine()`,
-     `handed_over()` validation, `iqr`/`n`/provenance in `summary.json` and
-     `results.md`, SVG footer provenance and partial-outage `n=k/3` labels) and
-     `site/test/` (Method host/toolchain rendering, retained-run backward
-     compatibility, and `Trends` host-change markers).
+     VM-style null `cpu_governor`/`physical_cores` handling in `machine()` and
+     `handed_over()`, measured-commit A/V asset pin lookup, `n`/provenance in
+     `summary.json` and `results.md` within the 20 KB cap, SVG footer
+     provenance and partial-outage `n=k/3` labels) and `site/test/` (Method
+     host/toolchain rendering, retained-run backward compatibility, and `Trends`
+     host-change markers).
    - Run `just check` and `just ci`.
 
 ## Waiting
@@ -120,8 +133,8 @@ Implementation steps:
 - Maintainer: should this metadata and chart-provenance upgrade gate the first public A/V and Voice launches (2027-01-05) or land without blocking them?
   - Land before first publication when ready, without blocking launch on it (Recommended) - `run.json` additions (`host.*`, `toolchain`, `provenance`) and report/SVG metadata are additive and backward-compatible with retained runs, requiring no grader `SCHEMA_VERSION` or epoch bump.
   - Gate both first publications under `## Required` - guarantees the very first archived `run.json` and `charts/*.svg` on `bench.moq.dev` carry full hardware, TCP-CC, toolchain, and corpus provenance from day one.
-- Maintainer: should A/V per-seed `report.json` also record `video_asset_sha256` and `speech_asset_sha256` (mirroring Voice's `corpus_manifest_sha256`, which would require a pre-lock A/V `SCHEMA_VERSION` bump), or record them only at run level in `run.json` / `summary.json`?
-  - Record at run level in `run.json` / `summary.json` only (Recommended) - avoids an A/V grader schema bump while giving `Method & data`, `summary.json`, and `Reproduce` receipts exact verified fixture SHA-256s.
+- Maintainer: should A/V per-seed `report.json` also record `video_asset_sha256` and `speech_asset_sha256` (mirroring Voice's `corpus_manifest_sha256`, which would require a pre-lock A/V `SCHEMA_VERSION` bump), or record them at run level from the measured commit's `grader/stamp.py`?
+  - Record at run level from the measured commit's `grader/stamp.py` only (Recommended) - avoids an A/V grader schema bump while guaranteeing `run.json`, `summary.json`, and `Method & data` carry the measured commit's exact fixture SHA-256s.
   - Also record in per-seed A/V `report.json` before epoch 1 locks - makes each standalone A/V `report.json` self-describing like Voice's, at the cost of coordinating a schema bump with [moq-dev/bench#184](https://github.com/moq-dev/bench/pull/184) and [moq-dev/bench#200](https://github.com/moq-dev/bench/pull/200).
 
 ## Related
