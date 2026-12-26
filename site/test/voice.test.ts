@@ -28,6 +28,10 @@ test("words, lateness and quality always come with what they cost or do not cove
 		"downlink.latency_ms.p95": ["downlink.audio_coverage_pct"],
 		"downlink.latency_ms.p99": ["downlink.audio_coverage_pct"],
 		"downlink.ttfa_ms": ["downlink.speech_coverage_pct"],
+		"uplink.dnsmos_sig": ["uplink.audio_coverage_pct", "uplink.silence_pct"],
+		"downlink.dnsmos_ovr": ["downlink.audio_coverage_pct", "downlink.silence_pct"],
+		"aec.aecmos_echo": ["aec.speech_coverage_pct", "uplink.silence_pct"],
+		"aec.aecmos_deg": ["aec.speech_coverage_pct", "uplink.silence_pct"],
 		"aec.erle_db": ["aec.speech_coverage_pct", "aec.double_talk_wer"],
 	};
 	for (const [key, want] of Object.entries(pairs)) {

@@ -1,13 +1,15 @@
-"""Schema v10 summaries shared by the grader and timeline."""
+"""Schema v11 summaries shared by the grader and timeline."""
 
 import json
 import math
 
 import numpy as np
 
-SCHEMA_VERSION = 10
+from . import perceptual
+
+SCHEMA_VERSION = 11
 EPOCH = 1
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION)
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, SCHEMA_VERSION)
 STARTUP = ("time_to_first_frame_ms", "time_to_720p_ms", "time_to_first_audio_ms")
 
 
@@ -19,7 +21,7 @@ def percentiles(values):
     return {"p50": float(median), "p95": float(high), "p99": float(tail)}
 
 
-def serialize(startup, video, audio, sync):
+def serialize(startup, video, audio, sync, *, dnsmos_model_sha256):
     """Require startup, paired coverage and interruption metrics at the output boundary."""
     if not isinstance(startup, dict) or startup.keys() != {"warmup_s", *STARTUP}:
         raise ValueError("missing or invalid startup")
@@ -49,11 +51,15 @@ def serialize(startup, video, audio, sync):
                 raise ValueError(f"missing or invalid {key}")
             if key.endswith("_pct") and not 0 <= section[key] <= 100:
                 raise ValueError(f"invalid percentage for {key}")
+    perceptual.validate(audio)
+    if dnsmos_model_sha256 != perceptual.DNSMOS_MODEL[1]:
+        raise ValueError("missing or invalid dnsmos_model_sha256")
     return (
         json.dumps(
             {
                 "schema_version": SCHEMA_VERSION,
                 "epoch": EPOCH,
+                "dnsmos_model_sha256": dnsmos_model_sha256,
                 "startup": startup,
                 "video": video,
                 "audio": audio,

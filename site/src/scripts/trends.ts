@@ -45,6 +45,7 @@ function domain(all: Point[][], key: string): [number, number] {
 		return [-reach, reach];
 	}
 	const [low, high] = [Math.min(...seen), Math.max(...seen)];
+	if (low < 0) return [Math.floor(low), Math.max(0, Math.ceil(high))];
 	if (metric.better === "lower" || !metric.scale) {
 		const power = 10 ** Math.floor(Math.log10(high || 1));
 		return [0, power * ([1, 2, 5].find((step) => step * power >= high) ?? 10)];
