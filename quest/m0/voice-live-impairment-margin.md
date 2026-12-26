@@ -53,8 +53,8 @@ Implementation steps:
        `Live.REPLY_S` and `UTTERANCE_S = 6.5` (`far_lead_ms = 1000`), ensuring
        the longer reply still fits the microphone tail margin (or keep
        `Chrome.REPLY_S` shorter since `Chrome` does not run `tts-blackout-*`).
-     - Measure total suite runtime impact (especially `MoqJs`, which runs 16
-       real-time Chromium calls at `WORKERS = 4`) and keep it practical.
+     - Measure total suite runtime impact (especially `MoqJs`, which runs 15
+       real-time Chromium calls through the shared four-slot pool) and keep it practical.
 2. **Pin unscored live Voice suites to the 1,000 ms step-delay limit**:
    - Keep `runner/netns.py`'s `STEP_LATE_MS` contract unchanged for real runs
      (currently `1000` ms, tightening to `100` ms in
