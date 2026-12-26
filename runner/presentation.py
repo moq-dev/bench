@@ -7,7 +7,7 @@ from pathlib import Path
 from grader.audio import read_wav
 from grader.grade import clocks
 from grader.y4m import Video
-from .matrix import POLICY, SEEDS, Cell
+from .matrix import POLICY, ROWS, SEEDS, Cell
 
 DEVICE = POLICY["presentation"]
 REFRESH_MS = 1000 / DEVICE["refresh_hz"]
@@ -31,7 +31,7 @@ def speaker(blocks):
     return [{**block, "capture_ms": block["capture_ms"] + DEVICE["audio_output_ms"]} for block in blocks]
 
 
-def check(observed, frames):
+def check(observed, frames, *, canvas):
     """Require a browser to have played on the reference device."""
     check_speaker(observed)
     refresh, playing, scanout, feedback = (
@@ -42,7 +42,14 @@ def check(observed, frames):
             raise ValueError(f"expected a {REFRESH_MS:.2f} ms refresh, got {value}")
     if observed.get("decoded_frames") != frames:
         raise ValueError("receiver.presentation does not cover every frame in timestamps.json")
-    if feedback is None:
+    if canvas:
+        withdrawn = observed.get("speaker_withdrawn_ms")
+        if type(withdrawn) not in (int, float) or withdrawn != 0:
+            raise ValueError(f"expected zero speaker clock withdrawals, got {withdrawn}")
+        # A canvas has no video compositor timestamp. Its next rAF still needs a full scanout.
+        if feedback is not None or scanout != (refresh if frames else 0):
+            raise ValueError("expected one refresh of canvas scanout without display feedback")
+    elif feedback is None:
         # Without any video there is no display feedback to complete.
         if frames or scanout != 0:
             raise ValueError("missing display feedback")
@@ -79,7 +86,7 @@ def present(cell: Cell, seed: int, manifest: dict, work: Path):
     observed = receiver.get("presentation") if isinstance(receiver, dict) else None
     evidence = dict(plane="user", source=cell.presentation, device=DEVICE)
     if cell.presentation == "browser":
-        check(observed, len(log["video"]))
+        check(observed, len(log["video"]), canvas=ROWS[cell.adapter].transport == "webtransport")
         return {**evidence, "observed": observed}
     if observed is not None:
         raise ValueError("a native row must log hand-off times and leave output delay to the runner")
