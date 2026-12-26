@@ -64,15 +64,18 @@ export function between(low: number, high: number, metric: Pick<Metric, "unit" |
 }
 
 /** Moments that did not come. "None" would read as no delay at all. */
-const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn)|downlink\.(ttfa|latency))_ms/;
+const NEVER = /^(startup\.time_to_720p|uplink\.first_heard|downlink\.(ttfa|latency))_ms/;
 
 /** What an unmeasured value means for this metric. */
-export function absent(key: string): string {
+export function absent(key: string, metric?: Pick<Metric, "unavailable">): string {
+	if (metric?.unavailable) return "unavailable";
+	if (key === "uplink.end_of_turn_ms") return "cut short";
 	return NEVER.test(key) ? "never" : "none";
 }
 
 /** Say a value in a few words beside another one, or one of its seeds. Nothing that never came was "never late". */
 export function beside({ text, short }: Value, one = text): string {
+	if (one.endsWith("cut short")) return one;
 	const words = one.endsWith("never") ? "arrived" : one === "1" ? short.replace(/s$/, "") : short;
 	return `${one} ${words}`.trim();
 }
@@ -90,8 +93,8 @@ function value(run: Labels, cell: Scored, key: string): Value {
 		text: spread
 			? format(spread.median, metric)
 			: lost === seeds.length
-				? absent(key)
-				: `${lost} of ${seeds.length} ${absent(key)}`,
+				? absent(key, metric)
+				: `${lost} of ${seeds.length} ${absent(key, metric)}`,
 		range: !spread
 			? ""
 			: same
@@ -100,7 +103,7 @@ function value(run: Labels, cell: Scored, key: string): Value {
 					: `all ${seeds.length} seeds`
 				: between(spread.min, spread.max, metric),
 		iqr: spread ? format(spread.iqr, { ...metric, better: "lower" }) : "",
-		seeds: seeds.map((seed) => (seed === null ? absent(key) : format(seed, metric))),
+		seeds: seeds.map((seed) => (seed === null ? absent(key, metric) : format(seed, metric))),
 		spread,
 	};
 }

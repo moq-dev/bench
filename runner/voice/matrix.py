@@ -20,8 +20,6 @@ VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 TTS_SPEED = POLICY["tts_speed"]
-
-
 @dataclass(frozen=True)
 class VoiceRow:
     """One executable's runtime contract and supported playout controls."""
@@ -46,8 +44,7 @@ class VoiceRow:
 
     @property
     def budgeted(self) -> bool:
-        # Pion caps playout, but without NACK/FEC/RED no uplink burst survives to skip.
-        return self.can_cap_max and self.transport != "webrtc-udp"
+        return self.can_cap_max
 
 
 VOICE_ROWS = {row.name: row for row in (
@@ -60,7 +57,8 @@ VOICE_ROWS = {row.name: row for row in (
     VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser"),
     VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True),
     VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser"),
-    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True, can_cap_max=True),
+    # Pion does not impose a playout queue ceiling. It reports a null max budget.
+    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True),
 )}
 
 

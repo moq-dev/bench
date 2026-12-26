@@ -63,9 +63,11 @@ const panels = drops.flatMap(({ title, names }) =>
 				if (found.status !== "ok") return [];
 				const { points, missing } = observations(found, LATE, key);
 				const [late, score, heard] = [readout(run, found, LATE), readout(run, found, key), readout(run, found, HEARD)];
+				const trailing = readout(run, found, TRAILING);
 				const name = budgeted ? time(budget) : FIXED;
 				const title = budgeted ? `${name} budget` : FIXED;
 				const detail = (index: number) => [late, score, heard].map((value) => beside(value, value.seeds[index])).join(", ");
+				const detailWithTrailing = (index: number) => [late, score, heard, trailing].map((value) => beside(value, value.seeds[index])).join(", ");
 				const dots = points.map((point) => ({ seed: point.seed, x: x(point.x), y: y(point.y) }));
 				const dropped = missing.flatMap(({ y: value, seed, metrics, index }) => {
 					if (value == null) return [];
@@ -75,7 +77,7 @@ const panels = drops.flatMap(({ title, names }) =>
 					return [{ seed, y: y(value), summary, line: `Seed ${seed} · dropped ending, ${detail(index)}${tail}` }];
 				});
 				const lines = [
-					...points.map(({ seed, index }) => `Seed ${seed} · ${detail(index)}`),
+					...points.map(({ seed, index }) => `Seed ${seed} · ${detailWithTrailing(index)}`),
 					...dropped.map(({ line }) => line),
 					...missing.filter(({ y }) => y == null).map(({ seed, index }) => `Seed ${seed} · ${detail(index)}`),
 					`${late.label} · ${span(late)}`, `${score.label} · ${span(score)}`,
@@ -175,6 +177,7 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 															<b>{beside(readout(run, found, LATE))}</b>
 															<small>{beside(readout(run, found, key))}</small>
 															<small>{beside(readout(run, found, HEARD))}</small>
+											<small>{beside(readout(run, found, TRAILING))}</small>
 															{[LATE, key].map((axis) => <small>{run.metrics[axis].label} · {span(readout(run, found, axis))}</small>)}
 														</Fragment>
 													) : <b>{GAPS[found?.status ?? "missing"]}</b>}

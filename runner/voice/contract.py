@@ -89,8 +89,8 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     if not expected.can_cap_max:
         if "max_latency_ms" not in data or observed_latency is not None:
             raise mismatch("max_latency_ms", None, data.get("max_latency_ms", "missing"), "uncapped row requires null")
-        if expected.transport == "webrtc-udp":
-            for role in endpoints:
+        if expected.transport == "webrtc-udp" and expected.presentation == "browser":
+            for role in (data, data.get("agent", {})):
                 waits = role.get("buffer_wait_ms")
                 if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
                     raise mismatch("buffer_wait_ms", "non-negative waits", waits, "uncapped WebRTC needs both endpoints")
