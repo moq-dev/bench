@@ -34,13 +34,13 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
 Implementation steps:
 
 1. **Mirror A/V reverse-path wireless/cellular loss and jitter**:
-   - Update A/V profiles under `profiles/epoch-1/`:
-     - `livetok-parity/lossy-wifi.toml`: mirror `loss = 0.05` on `[down]`.
-     - `livetok-parity/3g.toml`: mirror `loss = 0.005` on `[down]`.
-     - `bufferbloat/cellular-step.toml`: mirror `jitter = "3ms"` and
-       `jitter_model = "gaussian"` on `[down]`.
-     - `bufferbloat/cellular-deep.toml` and `workloads/screen-share.toml`:
-       mirror `jitter = "5ms"` and `jitter_model = "gaussian"` on `[down]`.
+   - Update the reverse links in `profiles/epoch-1/scenarios.toml`.
+     - Mirror `loss = 0.05` in `[scenarios.lossy-wifi.down]`.
+     - Mirror `loss = 0.005` in `[scenarios.3g.down]`.
+     - Mirror `jitter = "3ms"` and `jitter_model = "gaussian"` in
+       `[scenarios.cellular-step.down]`.
+     - Mirror `jitter = "5ms"` and `jitter_model = "gaussian"` in
+       `[scenarios.cellular-deep.down]` and `[scenarios.screen-share.down]`.
    - Keep `clean`, `low-bw`, `bw-drop`, `av-bloat`, and `game-stream` reverse
      links unchanged (rate shaping remains on the media direction; only
      wireless loss/jitter is mirrored so ACK/RTCP feedback sees realistic
