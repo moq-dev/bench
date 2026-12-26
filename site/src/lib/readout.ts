@@ -39,7 +39,7 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	const digits =
 		suffix === "ms" || suffix === "kbps" || (!metric.unit && !metric.scale && Number.isInteger(number))
 			? 0
-			: suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
+			: suffix === "cores" || suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
 				? 2
 				: !level && (Math.abs(number) >= 99.95 || number === 0)
 					? 0
@@ -48,9 +48,21 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	// Never round a shortfall up to a perfect score.
 	if (suffix === "%" && Math.abs(number) < 100 && Number(text) === 100) text = "99.9";
 	if (suffix === "%" && number !== 0 && Number(text) === 0) return "<0.1%";
+	if (suffix === "cores" && number > 0 && Number(text) === 0) text = "<0.01";
+	if (suffix === "cores" && text === "1.00") suffix = "core";
 	const sign = Number(text) === 0 ? "" : number < 0 ? MINUS : metric.better === "zero" || level ? "+" : "";
 	const gap = suffix === "%" ? "" : "\u00a0";
 	return `${sign}${text}${unit && suffix ? gap + suffix : ""}`;
+}
+
+/** Omit the server on direct calls, where neither value was measured. */
+export function resourceFacts(run: Labels, seed: Pick<Seed, "metrics">): [string, string][] {
+	const facts: [string, string][] = [];
+	for (const [key, metric] of Object.entries(run.metrics)) {
+		const value = seed.metrics[key];
+		if (key.startsWith("resources.") && value !== null) facts.push([metric.label, format(value, metric)]);
+	}
+	return facts;
 }
 
 /** Where a unit gives way to the next one up. */
@@ -64,15 +76,20 @@ export function between(low: number, high: number, metric: Pick<Metric, "unit" |
 }
 
 /** Moments that did not come. "None" would read as no delay at all. */
-const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn)|downlink\.(ttfa|latency))_ms/;
+const NEVER = /^(startup\.time_to_720p|uplink\.first_heard|downlink\.(ttfa|latency))_ms/;
 
 /** What an unmeasured value means for this metric. */
-export function absent(key: string): string {
+export function absent(key: string, metric?: Pick<Metric, "unavailable">): string {
+	if (metric?.unavailable) return "unavailable";
+	if (key === "uplink.end_of_turn_ms") return "cut short";
+	if (key === "video.cadence_jitter_ms") return "too few frames";
+	if (key.startsWith("av_sync.")) return "no pairs";
 	return NEVER.test(key) ? "never" : "none";
 }
 
 /** Say a value in a few words beside another one, or one of its seeds. Nothing that never came was "never late". */
 export function beside({ text, short }: Value, one = text): string {
+	if (one.endsWith("cut short")) return one;
 	const words = one.endsWith("never") ? "arrived" : one === "1" ? short.replace(/s$/, "") : short;
 	return `${one} ${words}`.trim();
 }
@@ -90,8 +107,8 @@ function value(run: Labels, cell: Scored, key: string): Value {
 		text: spread
 			? format(spread.median, metric)
 			: lost === seeds.length
-				? absent(key)
-				: `${lost} of ${seeds.length} ${absent(key)}`,
+				? absent(key, metric)
+				: `${lost} of ${seeds.length} ${absent(key, metric)}`,
 		range: !spread
 			? ""
 			: same
@@ -100,7 +117,7 @@ function value(run: Labels, cell: Scored, key: string): Value {
 					: `all ${seeds.length} seeds`
 				: between(spread.min, spread.max, metric),
 		iqr: spread ? format(spread.iqr, { ...metric, better: "lower" }) : "",
-		seeds: seeds.map((seed) => (seed === null ? absent(key) : format(seed, metric))),
+		seeds: seeds.map((seed) => (seed === null ? absent(key, metric) : format(seed, metric))),
 		spread,
 	};
 }

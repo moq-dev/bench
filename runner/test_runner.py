@@ -14,6 +14,7 @@ import time
 import tomllib
 import unittest
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -46,13 +47,13 @@ def report():
         startup=dict(warmup_s=POLICY["warmup_s"], time_to_first_frame_ms=50, time_to_720p_ms=24253,
                      time_to_first_audio_ms=60),
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
-                   max_freeze_ms=100, effective_fps=29, vmaf=dict(mean=99, p05=95),
+                   max_freeze_ms=200, cadence_jitter_ms=2, unreadable_frames=0, effective_fps=29, vmaf=dict(mean=99, p05=95),
                    latency_ms=dict(p50=50, p95=70)),
         audio=dict(audio_coverage_pct=100, silence_pct=0, underruns=0, visqol_mos=4.7,
                    clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
                    dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4,
                    latency_ms=dict(p50=60, p95=80)),
-        av_sync=dict(lip_sync_ms=dict(p50=-30, p95=10), within_10ms_pct=50, within_45ms_pct=100),
+        av_sync=dict(lip_sync_ms=dict(p05=-50, p50=-30, p95=10, abs_p95=50), within_10ms_pct=50, within_45ms_pct=100),
     )
 
 
@@ -60,12 +61,14 @@ class Runner(Folder):
     def setUp(self):
         super().setUp()
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
-                             video_codec="h264", audio_codec="opus", encoder="hardware", decoder="libavcodec",
+                             video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec",
+                             h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None,
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
                              quality_limitation_reason="none", cpu_limited_pct=0,
                              quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
         queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
+                             pids=dict(impaired=2, peer=3),
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
@@ -135,8 +138,33 @@ class Runner(Folder):
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
 
+    def test_cpu_only_video(self):
+        for key in ("encoder", "decoder"):
+            for backend in ("VAAPI", "VA-API", "NVDEC", "nvenc", "V4L2", "VideoToolbox", "MediaCodec", "D3D11", "CUDA"):
+                with self.subTest(key=key, backend=backend), patch.dict(self.manifest, {key: f"h264_{backend}"}):
+                    with self.assertRaisesRegex(ValueError, f"hardware {key}"):
+                        self.verify()
+
+    def test_codec_settings(self):
+        for mode in ("audio", "voip", None):
+            with patch.dict(self.manifest, opus_mode=mode):
+                self.verify()
+        for key, invalid in (("h264_profile", (None, 42, "avc1.42e01f", "xxxxxx", "")),
+                             ("audio_bitrate_bps", (True, 0, -1, "32000", 1.5, None)),
+                             ("opus_mode", ("voice", False, 1, []))):
+            for value in invalid:
+                with self.subTest(key=key, value=value), patch.dict(self.manifest, {key: value}):
+                    with self.assertRaisesRegex(ValueError, key):
+                        self.verify()
+            with patch.dict(self.manifest), self.assertRaisesRegex(ValueError, key):
+                del self.manifest[key]
+                self.verify()
+
     def test_bad_impairment(self):
         self.verify()
+        for pids in (None, dict(peer=2), dict(peer=2, impaired=2), dict(peer=True, impaired=2)):
+            with self.subTest(pids=pids), patch.dict(self.impaired, pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
+                self.verify()
         unseeded = dict(qdiscs=[{}, dict(options=dict(seed=2))])
         for key, value in (("backend", "moq-shaper"), ("profile", "3g"), ("seed", 2), ("seed", True),
                            ("up", {}), ("down", dict(bytes=0)), ("steps", [dict(direction="up", at_ms=0, bits_per_second=1)]),
@@ -288,7 +316,7 @@ class Runner(Folder):
         # Subjective lip sync offset and cadence do not fail the objective Clean integrity gate.
         relaxed = report()
         relaxed["video"]["effective_fps"] = 28.5
-        relaxed["av_sync"].update(lip_sync_ms={"p50": 60, "p95": 95}, within_45ms_pct=50)
+        relaxed["av_sync"].update(lip_sync_ms={"p05": 20, "p50": 60, "p95": 95, "abs_p95": 95}, within_45ms_pct=50)
         bundle.clean(relaxed, bundle.metrics(relaxed))
         for section, key, value in (
             ("startup", "time_to_first_frame_ms", None), ("startup", "time_to_first_audio_ms", None),
@@ -1029,9 +1057,10 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
             with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
-                  patch.object(netns, "process")):
+                  patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
                 transport.supervise("fixture", "sender", 0, 1, work, work, work)
             report = json.loads((work / "impairment.json").read_text())
+            self.assertEqual(report["pids"], {"peer": 2, "impaired": 3})
             self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])
             self.assertEqual([row["time_ms"] for row in report["scored"]], [0, 1000])
 
@@ -1039,6 +1068,14 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         profile = cell.profile(1).replace('"10s"', '"300ms"').replace('"20s"', '"600ms"')
         actual = self.capture(cell, profile=profile, scored_s=0.9, seconds=1.1)
+        pids = actual["pids"]
+        self.assertEqual(set(pids), {"peer", "impaired"})
+        samples = (self.log.parent / "host.jsonl").read_text().splitlines()
+        trees = [{p["ns_pid"]: p for p in json.loads(line)["processes"]} for line in samples]
+        tree = next(row for row in trees if set(pids.values()) <= row.keys())
+        self.assertIsNone(tree[None]["ns_pid"])  # The outer unshare process.
+        for pid in pids.values():
+            self.assertEqual(tree[pid]["ppid"], tree[1]["pid"])
         for step, at, rate in zip(actual["steps"], (300, 600), (500_000, 2_000_000), strict=True):
             self.assertEqual((step["at_ms"], step["bits_per_second"]), (at, rate))
             self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 100 + at)

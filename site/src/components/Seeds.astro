@@ -31,7 +31,7 @@ const { run, cell, tables } = Astro.props;
 						<tr>
 							<th scope="row">{found.label}<small>{run.metrics[key].about}</small></th>
 							<td><b>{found.text}</b>{found.paired.map((other) => <small>{beside(other)}</small>)}</td>
-							<td>{found.iqr || absent(key)}{found.paired.map((other) => <small>{beside(other, other.iqr || absent(other.key))}</small>)}</td>
+							<td>{found.iqr || absent(key, run.metrics[key])}{found.paired.map((other) => <small>{beside(other, other.iqr || absent(other.key, run.metrics[other.key]))}</small>)}</td>
 							{run.seeds.map((_, i) => <td>{found.seeds[i]}{found.paired.map((other) => <small>{beside(other, other.seeds[i])}</small>)}</td>)}
 						</tr>
 					);

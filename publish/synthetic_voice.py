@@ -11,7 +11,7 @@ from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
-from grader.voice.report import EPOCH, SCHEMA_VERSION
+from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.netns import IMPAIRED_IP, PEER_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
@@ -19,7 +19,7 @@ from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
 )
 from . import run, voice
-from .synthetic import NOTE, RUNS, draw, sound
+from .synthetic import NOTE, RUNS, draw, host_log, sound
 
 matrix = voice.matrix
 SENTENCE = "Made up: book a table for four at seven on Friday, under the name Baker."
@@ -41,6 +41,7 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
     heard = [*WORDS[:at], *(["mumble"] if 1 < gone < len(WORDS) else []), *WORDS[at + gone:]]
     wer = len(word_errors(WORDS, heard)) / len(WORDS)
     right = 100 * sum(word in heard for word in ENTITIES) / len(ENTITIES)
+    trailing = 10 * round(100 * LASTS["up"] * gone / len(WORDS)) if at + gone == len(WORDS) else 0
     late = 80 + 2500 * wobble.random() * bad
 
     def section(share):
@@ -50,7 +51,8 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
         schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, scenario=cell.profile, entities=ENTITIES,
         dnsmos_model_sha256=DNSMOS_MODEL[1], text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256="0" * 64, corpus_manifest_sha256="0" * 64,
         uplink=dict(section(1 - gone / len(WORDS)), wer=wer, entity_accuracy_pct=right, hypothesis=" ".join(heard).capitalize(),
-                    intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0, end_of_turn_ms=None if dead else late),
+                    intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0,
+                    trailing_lost_ms=trailing, end_of_turn_ms=None if trailing >= TURN_LOSS_MS else late),
         downlink=dict(section(1 - 0.4 * bad), visqol_mos=4.6 - 2 * bad * wobble.random()))
     if kind == "nat-rebind":
         value["uplink"].update(rebind_words_lost=min(gone, 3), rebind_wer=min(gone, 3) / 3)
@@ -92,6 +94,9 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
         versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
         hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+    if topology in ("relay", "sfu"):
+        value["agent"]["server_pid"] = 4
+    value["opus_mode"] = value["agent"]["opus_mode"] = "voip" if cell.adapter in ("ws-opus", "webrtc-pion-p2p") else None
     if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
@@ -108,6 +113,7 @@ def backend(cell: VoiceCell, seed: int) -> dict:
     counters = dict(tx_bytes=2 * ENCODED, qdisc=dict(kind="netem", bytes=2 * ENCODED))
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
+        pids=dict(caller=2, agent=3),
         phase_evidence=[dict(phase=at, counter=at, scheduled_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
                         for at, step in enumerate(steps)],
         rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
@@ -180,7 +186,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
 
     for cell in matrix():
         policy, profile = scenario_policy(cell.profile), cell.profile
-        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", VOICE_ROWS[cell.adapter].presentation)
+        row = VOICE_ROWS[cell.adapter]
+        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", row.presentation)
         for seed in voice.SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
@@ -190,7 +197,9 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
                 require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
-            write(path / "presentation.json", source, lambda: dict(uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source)))
+            write(path / "presentation.json", source, lambda: dict(
+                uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source),
+                active_ms=[0, 1000 * sum(LASTS.values())]))
             write(path / "report.json", (cell, seed), lambda: scores)
             write(path / "transcript.json", (cell, seed), lambda: dict(
                 reference=SENTENCE, hypothesis=scores["uplink"]["hypothesis"], entities=ENTITIES, text_normalizer_version=TEXT_NORMALIZER_VERSION))
@@ -199,8 +208,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                 speed = pace(cell, way)
                 write(path / log, (profile, speed), lambda: timeline(profile, way, speed))
                 write(path / sound, gap(profile, way, speed), lambda: conversation(profile, way, speed))
-            for name in ("host.jsonl", "wire_bytes_series.jsonl"):
-                write(path / name, None, lambda: json.dumps(dict(note=NOTE)) + "\n")
+            write(path / "host.jsonl", (cell, seed), lambda: host_log(cell, seed, row.topology, 0, sum(LASTS.values())))
+            write(path / "wire_bytes_series.jsonl", None, lambda: json.dumps(dict(note=NOTE)) + "\n")
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 

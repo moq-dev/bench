@@ -43,7 +43,7 @@ def good_report(scenario="clean"):
     report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1,
                   scenario=scenario, text_normalizer_version=TEXT_NORMALIZER_VERSION,
                   asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
-                  uplink=dict(paired, wer=0, entity_accuracy_pct=100),
+                  uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, trailing_lost_ms=0),
                   downlink=dict(paired, visqol_mos=4.6))
     if scenario == "aec":
         report["aecmos_model_sha256"] = AECMOS_MODEL[1]
@@ -123,6 +123,27 @@ def judged(test):
 
 
 class Isolated(Folder):
+    def assert_processes(self, folder):
+        """Join the inner role IDs (including the live relay or SFU) to one outer snapshot."""
+        pids = json.loads((folder / "backend.json").read_text())["pids"]
+        self.assertEqual(set(pids), {"caller", "agent"})
+        manifest = json.loads((folder / "adapter.json").read_text())
+        if manifest["topology"] in ("relay", "sfu"):
+            pids["server"] = manifest["agent"]["server_pid"]
+        self.assertEqual(len(set(pids.values())), len(pids))
+        for line in (folder / "host.jsonl").read_text().splitlines():
+            processes = json.loads(line)["processes"]
+            outer = {p["ns_pid"]: p["pid"] for p in processes}
+            if set(pids.values()) <= outer.keys():
+                parents = {p["pid"]: p["ppid"] for p in processes}
+                for role, pid in pids.items():
+                    parent = outer[pids["agent"]] if role == "server" else outer[1]
+                    child = outer[pid]
+                    while child != parent:
+                        child = parents[child]
+                return
+        self.fail(f"no host sample included {pids}")
+
     def setUp(self):
         super().setUp()
         # Fixture runs publish no scores, so they neither need an idle host nor
@@ -143,8 +164,7 @@ class VoiceRunner(Isolated):
             self.assertTrue(os.access(row.executable, os.X_OK))
         self.assertEqual({name for name, row in rows.items() if row.can_floor_min},
                          {"webrtc-pion-p2p", "webrtc-chrome-tuned"})
-        self.assertEqual({name for name, row in rows.items() if row.can_cap_max and not row.budgeted},
-                         {"webrtc-pion-p2p"})
+        self.assertEqual({name for name, row in rows.items() if row.can_cap_max and not row.budgeted}, set())
         self.assertEqual({name for name, row in rows.items() if row.budgeted},
                          {"moq-native-direct", "moq-native-relay", "moq-js-direct", "moq-js-relay"})
 
@@ -228,6 +248,7 @@ class VoiceRunner(Isolated):
                 cell = VoiceCell(name, "clean")
                 for seed in VOICE_SEEDS:
                     folder = output / cell.path / str(seed)
+                    self.assert_processes(folder)
                     report = json.loads((folder / "impairment.report.json").read_text())
                     self.assertEqual(report["seed"], seed)
                     self.assertGreater(report["media_bytes"], 0)
@@ -259,7 +280,7 @@ class VoiceRunner(Isolated):
 
     def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
         path = self.root / "adapter.json"
-        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5]}
+        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5], "opus_mode": None}
         manifest = {
             **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
             "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
@@ -271,11 +292,28 @@ class VoiceRunner(Isolated):
 
         def verify(name, requested_min=0, **update):
             row = matrix.VOICE_ROWS[name]
+            if row.topology == "sfu":
+                update.setdefault("agent", dict(endpoint, server_pid=4))
+            mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
             path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
                                         "codec": row.codec, "negotiated_codec": row.codec,
+                                        "opus_mode": mode, "agent": {**endpoint, "opus_mode": mode},
                                         "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
                                         "topology": row.topology, **update}))
             return verify_adapter(path, row, mode="sender", max_latency_ms=750, min_latency_ms=requested_min)
+        with self.assertRaisesRegex(ValueError, "server_pid"):
+            verify("webrtc-livekit-sfu", agent=endpoint)
+        for bad in (False, 1, "speech", "", {}, None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "opus_mode"):
+                verify("ws-opus", opus_mode=bad)
+        for bad in (dict(opus_mode="voip"), dict(agent={}), dict(agent=dict(opus_mode="audio"))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "opus_mode"):
+                verify("ws-pcm16", **bad)
+        verify("ws-opus", opus_mode="audio")
+        for name in ("ws-opus", "webrtc-pion-p2p"):
+            for bad, field in ((None, "agent"), ([], "agent"), ({}, "opus_mode"), ({"opus_mode": None}, "opus_mode")):
+                with self.subTest(name=name, agent=bad), self.assertRaisesRegex(ValueError, f"field={field}"):
+                    verify(name, max_latency_ms=750 if name == "webrtc-pion-p2p" else None, agent=bad)
         for name in ("webrtc-livekit-sfu", "webrtc-chrome-default", "webrtc-chrome-tuned"):
             self.assertIsNone(verify(name).max_latency_ms)
             for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
@@ -300,11 +338,13 @@ class VoiceRunner(Isolated):
             verify("webrtc-chrome-default", min_latency_ms=200)
         # TCP rows report max_latency_ms: null without requiring WebRTC jitter-buffer waits.
         for name in ("ws-opus", "ws-pcm16"):
-            self.assertIsNone(verify(name, buffer_wait_ms=None, agent={}).max_latency_ms)
+            self.assertIsNone(verify(name, buffer_wait_ms=None, agent={"opus_mode": "voip" if name == "ws-opus" else None}).max_latency_ms)
             with self.assertRaisesRegex(ValueError, "uncapped"):
                 verify(name, max_latency_ms=750)
-        self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
-        for bad in (None, 749):
+        pion = verify("webrtc-pion-p2p", requested_min=200, min_latency_ms=200, buffer_wait_ms=None,
+                      agent={"min_latency_ms": 200, "max_latency_ms": None, "opus_mode": "voip"})
+        self.assertIsNone(pion.max_latency_ms)
+        for bad in (750, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify("webrtc-pion-p2p", max_latency_ms=bad)
         with self.assertRaisesRegex(ValueError, "must not exceed"):
@@ -352,6 +392,8 @@ class VoiceRunner(Isolated):
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
         self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
+        self.assertEqual(evidence["active_ms"][0], origin)
+        self.assertAlmostEqual(evidence["active_ms"][1], origin + max(up[-1], down[-1] + (30 if row.presentation == "runner" else 0)) + 959 / 48)
         self.assertEqual(uplink, raw["timestamps.json"])
         self.assertEqual(evidence["downlink"].get("raw_timestamps", raw["downlink_timestamps.json"]), raw["downlink_timestamps.json"])
         self.assertEqual((reply["origin_ms"], [block["sample"] for block in reply["audio"]]), (origin, [960 * i for i in range(len(down))]))
@@ -589,6 +631,7 @@ class VoiceRunner(Isolated):
     def verify_rebind(self, *, scheduled_ms=0.5, timestamp_ms=1.0, **update):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
+                  "pids": {"caller": 2, "agent": 3},
                   "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
                   "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
                   "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
@@ -598,6 +641,9 @@ class VoiceRunner(Isolated):
 
     def test_byte_floor_rebind_and_backend(self):
         self.assertTrue(self.verify_rebind().byte_floor)
+        for pids in (None, dict(caller=2, agent=0), dict(caller=2, agent=2), dict(impaired=2, peer=3)):
+            with self.subTest(pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
+                self.verify_rebind(pids=pids)
         for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):

@@ -18,12 +18,14 @@ from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import verify
+from . import resources
 
 FORMAT = 1
 SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 BITRATE = "link.bitrate_bps"
-KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE]
+KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE,
+        *resources.keys("sender", "receiver")]
 # Why a cell has no numbers. A published run has none of these.
 GAPS = ("missing", "void", "failed")
 # What a description of the machine that measured holds.
@@ -75,13 +77,22 @@ def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, 
         if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
             raise ValueError("presentation.json names the wrong plane or source")
         values = metrics(report)
+        if values["video.unreadable_frames"] > sum(report["video"]["resolution_histogram"].values()):
+            raise ValueError("more unreadable_frames than scored presentations")
         if cell.scenario == "clean":
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
         values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
+        start = impairment["origin_ms"] + 1000 * POLICY["warmup_s"]
+        peer = "receiver" if cell.mode == "sender" else "sender"
+        pids = impairment["pids"]
+        values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer,
+                                        manifest["peer"].get("server_pid"), (start, start + 1000 * POLICY["duration_s"][cell.scenario])))
     return hashes, dict(
         metrics=values, resolutions=report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],
+        h264_profile=manifest["h264_profile"], audio_bitrate_bps=manifest["audio_bitrate_bps"],
+        opus_mode=manifest["opus_mode"],
         hop=manifest.get("ice_pair") or manifest.get("hop"), presentation=presentation["source"],
         encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
         layers=layers(manifest), latency_budget=manifest.get("latency_budget"),

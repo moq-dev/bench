@@ -6,7 +6,7 @@ import VoiceMethod from "@/components/voice/Method.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, roots } from "@/lib/data";
 import { DOCS } from "@/lib/files";
-import { TABLES } from "@/lib/views";
+import { tablesFor } from "@/lib/views";
 import { VOICE_DOCS } from "@/lib/voice/files";
 import { TABLES as VOICE_TABLES } from "@/lib/voice/run";
 
@@ -15,7 +15,7 @@ export const getStaticPaths = roots;
 const { suite } = Astro.props;
 const run = latest(suite);
 const voice = suite === "voice";
-const tables = voice ? VOICE_TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) })).filter((table) => table.keys.length) : TABLES;
+const tables = tablesFor(run, voice ? VOICE_TABLES : undefined);
 ---
 
 <Page

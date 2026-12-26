@@ -18,7 +18,7 @@ const connection = () => ({
 	near: { type: 'local-candidate', candidateType: 'host', protocol: 'udp', address: '10.231.0.1', port: 4000 },
 	far: { type: 'remote-candidate', candidateType: 'host', protocol: 'udp', address: '10.231.0.2', port: 5000 },
 	opus: { type: 'codec', mimeType: 'audio/opus', payloadType: 111, sdpFmtpLine: OPUS, transportId: 'transport' },
-	h264: { type: 'codec', mimeType: 'video/H264', transportId: 'transport' },
+	h264: { type: 'codec', mimeType: 'video/H264', transportId: 'transport', sdpFmtpLine: 'packetization-mode=1;profile-level-id=42E01F' },
 });
 
 const outbound = { type: 'outbound-rtp', transportId: 'transport', bytesSent: 110, retransmittedBytesSent: 10 };
@@ -38,7 +38,7 @@ function call({ sending, rids = [undefined] }) {
 		},
 	]);
 	return report({
-		...connection(), audio: { ...rtp, kind: 'audio', mid: '5', codecId: 'opus', remoteId: 'sr-audio' }, ...Object.fromEntries(video),
+		...connection(), audio: { ...rtp, kind: 'audio', mid: '5', codecId: 'opus', remoteId: 'sr-audio', targetBitrate: 41000 }, ...Object.fromEntries(video),
 		...(!sending && {
 			probator: { ...rtp, kind: 'video', mid: 'probator', codecId: undefined },
 			'sr-audio': { type: 'remote-outbound-rtp', bytesSent: 90 }, 'sr-video': { type: 'remote-outbound-rtp', bytesSent: 90 },
@@ -62,7 +62,8 @@ test('each end of a peer call reports its own media and path', () => {
 	const common = { transport: 'webrtc-udp', video_codec: 'h264', audio_codec: 'opus', ice_pair: PATH };
 	const sent = media({ stats: call({ sending: true }), sending: true });
 	assert.deepEqual(sent.manifest, {
-		...common, encoder: 'encoder', quality_limitation_reason: 'none',
+		...common, encoder: 'encoder', h264_profile: '42e01f', audio_bitrate_bps: 41000, opus_mode: null,
+		quality_limitation_reason: 'none',
 		quality_limitation_durations: { bandwidth: 0, cpu: 0, none: 1, other: 0 }, cpu_limited_pct: 0,
 	});
 	assert.equal(encodedBytes(sent.streams), 200);

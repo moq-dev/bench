@@ -41,6 +41,7 @@ let room;
 let output;
 let presentation;
 let restarts = 0;
+let pcm;
 let speech;
 let spoken;
 
@@ -57,15 +58,15 @@ async function microphone(track) {
 		if (speech) {
 			speech.origin ??= at;
 			// Two blocks make one 20 ms synthesized chunk.
+			data.set(pcm.subarray(speech.sent, (speech.sent += STEP)));
 			if (speech.sent % (2 * STEP) === 0) speech.handoffs.push(performance.now());
-			data.set(speech.pcm.subarray(speech.sent, (speech.sent += STEP)));
 		}
 		await writer.write(
 			new AudioData({ format: 's16', sampleRate: RATE, numberOfChannels: 1, numberOfFrames: STEP, timestamp: Math.round(at * 1000), data }),
 		);
 		if (!speech) continue;
-		if (speech.sent === STEP) speech.began.resolve({ origin: speech.origin, sent: speech.handoffs[0] });
-		if (speech.sent >= speech.pcm.length) {
+		if (speech.sent === 2 * STEP) speech.began.resolve({ origin: speech.origin, sent: speech.handoffs[0] });
+		if (speech.sent >= pcm.length && speech.sent % (2 * STEP) === 0) {
 			spoken.resolve(speech.handoffs);
 			speech = undefined;
 		}
@@ -115,11 +116,15 @@ Object.assign(globalThis, {
 		return connected;
 	},
 	heard: () => heard.promise,
-	// Resolves once the first block is written, with when it entered the track.
-	async speak() {
-		const pcm = new Int16Array((await (await fetch('speech')).arrayBuffer()).slice(44));
+	// Finish local file I/O before dialing, even when the caller speaks immediately.
+	async prepare() {
+		const response = await fetch('speech');
+		if (!response.ok) throw Error('speech download failed');
+		pcm = new Int16Array((await response.arrayBuffer()).slice(44));
+	},
+	speak() {
 		spoken = Promise.withResolvers();
-		speech = { pcm, sent: 0, handoffs: [], began: Promise.withResolvers() };
+		speech = { sent: 0, handoffs: [], began: Promise.withResolvers() };
 		return speech.began.promise;
 	},
 	// Resolves with the time each synthesized chunk entered the track.
