@@ -174,7 +174,8 @@ class Reports(unittest.TestCase):
                                         for at in (900, 1100, *range(1133, 30001, 33), 30000)))
             link = data["scenarios"][scenario]["links"]["sender"]["up"]
             chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
-            self.assertEqual(len(chart.findall(".//{*}path[@class='freeze']")), 1)
+            freezes = chart.findall(".//{*}path[@class='freeze']")
+            self.assertTrue(any(path.attrib["d"].startswith("M226.00 ") for path in freezes))
 
     def test_on_grid_frames_stay_in_one_delay_segment(self):
         scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
