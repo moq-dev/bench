@@ -22,37 +22,57 @@ ORPHAN_GUARD = '[ "$PPID" = "$0" ] || exit 1; exec "$@"'
 ALONE = ("unshare", "-Ur", "--pid", "--fork", "--kill-child", "--mount-proc")
 
 
-def measure(stage: Path, jobs, clean, record, grader, options, accept):
+@contextmanager
+def workspace(stage, diagnostic):
+    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        try:
+            yield Path(tmp)
+        except BaseException as error:
+            if diagnostic and diagnostic.keep_failed:
+                output = diagnostic.output
+                failed = output.with_name(output.name + ".failed")
+                if os.path.lexists(failed):
+                    failed = output.with_name(f"{output.name}.{Path(tmp).name}.failed")
+                Path(tmp).rename(failed)
+                error.add_note(f"Kept failed capture in {failed}")
+            raise
+
+
+def measure(stage: Path, jobs, clean, record, grader, options, accept, *, diagnostic=None):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
     def impaired(job):
         return not clean(job[0])
 
     completed = {}
     for _, group in groupby(sorted(jobs, key=impaired), key=impaired):
-        while batch := list(islice(group, size(stage))):
-            with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        # Close a diagnostic seed before the next capture can fail.
+        while batch := list(islice(group, size(stage, diagnostic))):
+            with workspace(stage, diagnostic) as tmp:
                 captures = []
                 for number, (cell, seed) in enumerate(batch):
-                    work = Path(tmp, str(number))
+                    work = tmp / ("work" if diagnostic else str(number))
                     work.mkdir()
                     # No capture competes with writes that the stamper, a grader or another capture left behind.
                     subprocess.run(["sync", "-f", stage], check=True)
                     source = record(cell, seed, work)
-                    captures.append((source, work, stage / "bundle" / cell.path / str(seed)))
+                    destination = tmp / "graded" if diagnostic else stage / "bundle" / cell.path / str(seed)
+                    captures.append((source, work, destination))
                 grade(grader, captures, *options)
                 for (cell, seed), (_, work, destination) in zip(batch, captures):
-                    completed[cell, seed] = accept(cell, work, destination)
+                    hashes = completed[cell, seed] = accept(cell, work, destination)
+                    if diagnostic:
+                        diagnostic.save(destination, cell, seed, hashes)
     return completed
 
 
-def size(stage: Path):
+def size(stage: Path, diagnostic=None):
     """One capture per physical core, or as many as the free disk and memory can take."""
     disk, memory = shutil.disk_usage(stage).free, psutil.virtual_memory().available
     room = min(disk // DISK_BYTES, memory // MEMORY_BYTES)
     if not room:
         raise ValueError(f"no room to grade a capture: {disk} bytes of disk and {memory} of memory are free, "
                          f"but it takes {DISK_BYTES} and {MEMORY_BYTES}")
-    return min(room, psutil.cpu_count(logical=False))
+    return 1 if diagnostic else min(room, psutil.cpu_count(logical=False))
 
 
 @contextmanager

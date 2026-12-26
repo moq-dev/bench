@@ -289,5 +289,5 @@ func runCaller(ctx context.Context, o options) error {
 		"media_interface": c.iface.Name, "aec_mode": "none",
 		"encoded_bytes": map[string]int{"up": sent, "down": received}, "payload_bitrate_bps": observed(sent, frames),
 		"connections": c.history, "tcp": stats,
-	}, map[string]any{"scenario": o.scenario, "scenario_kind": o.kind})
+	}, map[string]any{})
 }

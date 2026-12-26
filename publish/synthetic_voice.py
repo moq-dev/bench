@@ -13,10 +13,9 @@ from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_erro
 from grader.voice.report import EPOCH, SCHEMA_VERSION
 from runner.netns import IMPAIRED_IP, PEER_IP, duration
 from runner.voice.bundle import fingerprint, index
-from runner.voice.contract import _FLOOR_CAPABLE, _UNCAPPED
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
+    TTS_SPEED, VOICE_ROWS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
 )
 from . import run, voice
 from .synthetic import NOTE, RUNS, draw
@@ -73,15 +72,16 @@ def aec_mode(cell: VoiceCell) -> str:
 
 def pace(cell: VoiceCell, way: str) -> float:
     """How many times faster than it plays a turn goes out. A WebRTC track takes a reply only as fast as it plays."""
-    return TTS_SPEED if way == "down" and VOICE_ADAPTERS[cell.adapter][0] != "webrtc-udp" else 1
+    return TTS_SPEED if way == "down" and VOICE_ROWS[cell.adapter].transport != "webrtc-udp" else 1
 
 
 def manifest(cell: VoiceCell, marked: bool) -> dict:
     """Fill in the runtime observations the runner demands of this row."""
-    transport, codec, topology, _ = VOICE_ADAPTERS[cell.adapter]
-    policy, uncapped = scenario_policy(cell.profile), cell.adapter in _UNCAPPED
+    row = VOICE_ROWS[cell.adapter]
+    transport, codec, topology = row.transport, row.codec, row.topology
+    policy, uncapped = scenario_policy(cell.profile), not row.can_cap_max
     floor = min_latency_budget(policy)
-    applied_min = floor if (cell.adapter == "webrtc-pion-p2p" or (cell.adapter in _FLOOR_CAPABLE and floor > 0)) else None
+    applied_min = floor if (row.can_floor_min and (row.can_cap_max or floor > 0)) else None
     value = dict(
         adapter=cell.adapter, mode=cell.mode, transport=transport, codec=codec, negotiated_codec=codec, topology=topology,
         sample_rate_hz=24_000 if codec == "pcm16" else 48_000, channels=1, bitrate_bps=384_000 if codec == "pcm16" else 32_000,
@@ -178,7 +178,7 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
 
     for cell in matrix():
         policy, profile = scenario_policy(cell.profile), cell.profile
-        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", VOICE_ADAPTERS[cell.adapter][3])
+        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", VOICE_ROWS[cell.adapter].presentation)
         for seed in voice.SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)

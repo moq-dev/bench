@@ -196,7 +196,7 @@ async function caller() {
 	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
 	let connect_ms;
-	if (config.scenario_kind === 'cold-connect') {
+	if (config.call_mode === 'cold-connect') {
 		// The caller is already talking when it dials.
 		[origin, connect_ms] = await Promise.all([speak(), page.call('join', options)]);
 	} else {

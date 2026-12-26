@@ -55,14 +55,14 @@ def synthetic_corpus(cache, source, reply_s):
 
 def keep_capture(source, work, destination):
     """Stand in for the grader, keeping the captures for assertions."""
-    shutil.copytree(work, destination)
+    shutil.copytree(work, destination, ignore=shutil.ignore_patterns("evidence"))
     shutil.copytree(source, destination / "source")
     report = {**good_report(), "scenario": json.loads((work / "metadata.json").read_text())["scenario"]}
     (destination / "report.json").write_text(json.dumps(report))
     for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")
     # The runner moves its own evidence in after grading.
-    for name in ("profile.toml", "adapter.json", "backend.json", "host.jsonl", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
+    for name in ("adapter.json", "backend.json", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
         (destination / name).unlink()
 
 
@@ -98,7 +98,7 @@ class Live(Isolated):
                 run.run_voice(output, adapter=cell.adapter)
             return output / cell.path / "1"
 
-        with (built({run.executable(cell.adapter) for cell in cells}, cls.RUNTIMES),
+        with (built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
                              stamp_voice_from_cache=partial(synthetic_corpus, reply_s=cls.REPLY_S)),
               ThreadPoolExecutor(cls.WORKERS or len(cells)) as pool):

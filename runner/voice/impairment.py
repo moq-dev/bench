@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..netns import on_schedule
+from ..netns import STEP_LATE_MS, check_schedule, mismatch
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ class ImpairmentReport:
 def _counter(report: dict, direction: str) -> int:
     value = report.get(direction, {}).get("bytes")
     if type(value) is not int:
-        raise ValueError(f"missing {direction}.bytes in impairment report")
+        raise mismatch(f"{direction}.bytes", "integer", value, "missing bytes in impairment report")
     return value
 
 
@@ -61,11 +61,11 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
             for key in ("loss_start_offered", "loss_end_offered", "loss_end_delivered", "end_delivered"))
         drops = blackout["drops"]
     except (KeyError, TypeError) as error:
-        raise ValueError("missing kernel counters around the downlink blackout") from error
+        raise mismatch("blackout", "kernel counters", blackout, "missing kernel counters around the downlink blackout") from error
     if any(type(value) is not int or value < 0 for value in (*lost, *restored, *drained, *end, drops)):
-        raise ValueError("invalid kernel counters around the downlink blackout")
+        raise mismatch("blackout", "non-negative counts", blackout, "invalid kernel counters around the downlink blackout")
     if restored[0] <= lost[0] or drops <= 0:
-        raise ValueError("the downlink blackout hit an idle link")
+        raise mismatch("blackout", "live drops", blackout, "the downlink blackout hit an idle link")
     # Bytes still queued when the loss began escaped it, however late they arrive.
     escaped = [max(pair) for pair in zip(drained, lost)]
     during, after = (late[0] - early[0] - HEADERS * (late[1] - early[1])
@@ -73,7 +73,7 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
     # Dropped bytes are offered again once retransmitted, so count only the larger side.
     share = max(during, after) / encoded_bytes
     if share < 0.5:
-        raise ValueError(f"only {max(share, 0):.0%} of the reply was unsent when the downlink blackout began")
+        raise mismatch("unsent_share", ">= 0.5", share, "too little reply unsent when the downlink blackout began")
     return share
 
 
@@ -83,42 +83,43 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     report = json.loads(Path(path).read_text())
     backend = report.get("backend")
     if backend != "linux-netem":
-        raise ValueError("unsupported impairment backend")
+        raise mismatch("backend", "linux-netem", backend, "unsupported impairment backend")
     if report.get("profile") != profile or type(report.get("seed")) is not int or report["seed"] != seed:
-        raise ValueError("wrong impairment profile or seed")
+        raise mismatch("profile/seed", (profile, seed), (report.get("profile"), report.get("seed")),
+                       "wrong impairment profile or seed")
     if report.get("exit_code") != 0 or report.get("verify") is not True:
-        raise ValueError("impairment backend did not pass verify")
+        raise mismatch("exit_code/verify", (0, True), (report.get("exit_code"), report.get("verify")),
+                       "impairment backend did not pass verify")
     if not isinstance(report.get("raw"), dict) or not report["raw"]:
-        raise ValueError("missing raw impairment backend counters")
+        raise mismatch("raw", "kernel counters", report.get("raw"), "missing raw impairment backend counters")
     phases = report.get("phase_evidence")
     if not isinstance(phases, list):
-        raise ValueError("missing impairment phase evidence")
+        raise mismatch("phase_evidence", "list", phases, "missing impairment phase evidence")
     previous = -1
     for phase in phases:
         if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
-            raise ValueError("invalid Linux netem phase evidence")
-        if type(phase.get("counter")) is not int or type(phase.get("timestamp_ms")) not in (int, float):
-            raise ValueError("incomplete Linux netem phase evidence")
+            raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
+        if type(phase.get("counter")) is not int:
+            raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
         # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
-        if type(phase.get("scheduled_ms")) not in (int, float) or not on_schedule(phase["scheduled_ms"], phase["timestamp_ms"]):
-            raise ValueError("impairment step applied off schedule")
+        check_schedule(f"impairment step {phase['phase']}", phase.get("scheduled_ms"), phase.get("timestamp_ms"), STEP_LATE_MS)
         previous = phase["phase"]
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
-        raise ValueError("invalid encoded media byte count")
+        raise mismatch("encoded_bytes", "> 0", encoded_bytes, "invalid encoded media byte count")
     counters = report.get("veth", {})
     wire = counters.get(f"{direction}_bytes")
     if type(wire) is not int or 2 * wire < encoded_bytes:
-        raise ValueError("impaired veth byte floor failed")
+        raise mismatch(f"veth.{direction}_bytes", f">= {encoded_bytes / 2}", wire, "impaired veth byte floor failed")
     raw = report["raw"].get(direction, {})
     qdisc = raw.get("qdisc", {})
     if qdisc.get("kind") != "netem" or type(raw.get("tx_bytes")) is not int:
-        raise ValueError("missing kernel netem counters")
+        raise mismatch(direction, "kernel netem counters", raw, "missing kernel netem counters")
     impaired = min(raw["tx_bytes"], _counter({"qdisc": qdisc}, "qdisc"))
     if 2 * impaired < encoded_bytes:
-        raise ValueError("impaired netem byte floor failed")
+        raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
     if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
-        raise ValueError("missing live rebind transition")
+        raise mismatch("rebinds", f">= {int(require_rebind)}", rebinds, "missing live rebind transition")
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
     return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
 

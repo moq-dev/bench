@@ -6,7 +6,7 @@ from pathlib import Path
 from grader.audio import read_wav
 from grader.voice.score import _clock
 from ..presentation import DEVICE, check_speaker, speaker
-from .contract import VoiceAdapter
+from .matrix import VoiceRow
 
 SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}
 
@@ -23,7 +23,7 @@ def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> 
     return log
 
 
-def present(row: VoiceAdapter, kind: str, manifest: dict, work: Path) -> None:
+def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
     """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
     first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
     window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]

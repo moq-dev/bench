@@ -19,7 +19,7 @@ from grader.voice.normalize import word_errors
 from runner import bundle
 from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle
-from runner.voice.matrix import VOICE_ADAPTERS, voice_profiles
+from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
 from . import run, synthetic, synthetic_voice, voice
 from .__main__ import SUITES, gap, lay_out, preview, publish, pull
@@ -408,7 +408,7 @@ class Voice(Cases, unittest.TestCase):
 
     def test_catalog_covers_the_matrix(self):
         catalog = voice.CATALOG
-        self.assertEqual(catalog["adapters"].keys(), VOICE_ADAPTERS.keys())
+        self.assertEqual(catalog["adapters"].keys(), VOICE_ROWS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
         grouped = {name: group["scenarios"] for name, group in voice.groups(described).items()}

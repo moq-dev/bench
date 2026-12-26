@@ -40,10 +40,13 @@ export function publish(path, value = {}) {
 }
 
 // Wait for the other role to publish this file. The runner owns every deadline.
-export async function published(path) {
+export async function published(path, stop) {
 	const watcher = watch(dirname(path));
 	try {
-		while (!existsSync(path)) await once(watcher, 'change');
+		while (!existsSync(path)) {
+			if (stop && existsSync(stop)) return null;
+			await once(watcher, 'change');
+		}
 	} finally {
 		watcher.close();
 	}

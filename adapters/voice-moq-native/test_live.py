@@ -78,7 +78,7 @@ class Live(unittest.TestCase):
                 voice_matrix=lambda: [thread.cell])):
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        with built(map(run.executable, ROWS)), ThreadPoolExecutor(len(cells)) as pool:
+        with built(run.VOICE_ROWS[name].executable for name in ROWS), ThreadPoolExecutor(len(cells)) as pool:
             list(pool.map(run_cell, cells))
 
     def folder(self, row, scenario):

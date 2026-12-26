@@ -128,6 +128,22 @@ class Chrome(Live):
     CELLS = STOCK, REBIND, ROOM = (VoiceCell("webrtc-chrome-default", "cold-connect-80"),
                                    VoiceCell("webrtc-chrome-tuned", "nat-rebind"), VoiceCell("webrtc-chrome-tuned", "aec"))
 
+    @judged
+    def test_impairments_share_a_blind_normal_call(self):
+        folders = self.run_cells(self.REBIND.adapter, "blackout-1500-mid")
+        folders[self.REBIND.profile], _ = self.result(self.REBIND)
+        for profile, folder in folders.items():
+            for role in ("agent", "caller"):
+                config = json.loads((folder / "control" / f"{role}.config.json").read_text())
+                self.assertEqual(config["call_mode"], "normal")
+                self.assertIsNone(config.get("aec_params"))
+                self.assertFalse({"scenario", "scenario_kind"} & config.keys())
+                self.assertFalse({"scenario", "scenario_kind"} & config["metadata"].keys())
+            metadata = json.loads((folder / "metadata.json").read_text())
+            self.assertEqual(metadata["scenario"], profile)
+            self.assertEqual(metadata["scenario_kind"], scenario_policy(profile)["kind"])
+            self.track(folder, "downlink")
+
     def result(self, cell):
         folder = self.folders[cell]
         self.calls.append(folder)
