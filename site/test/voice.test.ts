@@ -123,7 +123,7 @@ test("a stack without a budget has one result per dropout, and says so", () => {
 			.map((chart) => chart.split('class="dot"').length - 1);
 		expect([id, dots.length]).toEqual([id, 2 * drops]);
 		if (budgeted) {
-			const labels = texts(home, `.pareto svg[aria-label^="${label}: "] text.name`);
+			const labels = texts(at("/voice/"), `.pareto svg[aria-label^="${label}: "] text.name`);
 			const budgets = own
 				.filter((name) => run.cells[cellOf(id, name)].status === "ok")
 				.flatMap((name) => Array(2).fill(time(run.scenarios[name].budget_ms)));
