@@ -705,19 +705,39 @@ class VoiceRunner(Isolated):
         for pids in (None, dict(caller=2, agent=0), dict(caller=2, agent=2), dict(impaired=2, peer=3)):
             with self.subTest(pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
                 self.verify_rebind(pids=pids)
-        for bad in (dict(veth={"up_bytes": 249, "down_bytes": 250}), dict(veth={"up_bytes": 250, "down_bytes": 0}),
-                    dict(rebinds=0), dict(exit_code=-15),
-                    dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249, "options": {"seed": 2}}}}),
-                    dict(raw={"down": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 250, "options": {"seed": 1}}}}),
-                    dict(raw={"down": {"tx_bytes": 0, "qdisc": {"kind": "netem", "bytes": 250, "options": {"seed": 2}}}}),
-                    dict(raw={way: {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250, "options": {"seed": 2 if way == "down" else None}}}
-                               for way in ("up", "down")})):
+        for bad in (dict(rebinds=0), dict(exit_code=-15)):
             with self.assertRaises(ValueError):
                 self.verify_rebind(**bad)
         # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
                 self.verify_rebind(scheduled_ms=scheduled)
+
+    def test_netem_seed_readback(self):
+        for way in ("up", "down"):
+            for options in ({}, {"seed": 1}, {"seed": True}, {"seed": 2.0}):
+                raw = self.verify_rebind().raw["raw"]
+                raw[way]["qdisc"]["options"] = options
+                with self.subTest(way=way, options=options), self.assertRaisesRegex(ValueError, f"{way}.qdisc.options.seed"):
+                    self.verify_rebind(raw=raw)
+
+    def test_traffic_in_both_directions(self):
+        # The primary direction must carry half the encoded bytes. One byte suffices on the reverse path.
+        for way, short in (("up", 249), ("down", 0)):
+            for field in ("veth", "tx_bytes", "qdisc"):
+                report = self.verify_rebind().raw
+                reading = report["raw"][way]
+                if field == "veth":
+                    report["veth"][f"{way}_bytes"] = short
+                    update = {"veth": report["veth"]}
+                elif field == "tx_bytes":
+                    reading["tx_bytes"] = short
+                    update = {"raw": report["raw"]}
+                else:
+                    reading["qdisc"]["bytes"] = short
+                    update = {"raw": report["raw"]}
+                with self.subTest(way=way, field=field), self.assertRaisesRegex(ValueError, f"field=.*{way}"):
+                    self.verify_rebind(**update)
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
