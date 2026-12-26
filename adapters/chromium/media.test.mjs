@@ -305,7 +305,8 @@ test('a capture without both tracks fails', async () => {
 
 // Drive the canvas and speaker with separate clocks. The fake speaker starts
 // before origin, at 100 ms, and renders a 10 ms block on each reading.
-async function canvas(shifts, origin = 105, openRefresh = false) {
+// Each paint supplies its time, the rAF frame start and the actual callback time.
+async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 720, 721]]) {
 	let refresh = 0;
 	globalThis.requestAnimationFrame = (callback) => callback(refresh += 16);
 	const output = await captureCanvas();
@@ -334,16 +335,13 @@ async function canvas(shifts, origin = 105, openRefresh = false) {
 		stamp = { performanceTime: 100 + i * 10 + shift, contextTime: time };
 		tap.port.onmessage({ data: { time, samples: new Float32Array(480).fill(i / 8) } });
 	}
-	// The first two paints share a late refresh. Neither is backdated or lost.
 	const sizes = [[640, 360], [1280, 720], [320, 180]];
 	let closed = 0;
 	globalThis.requestAnimationFrame = (callback) => callback(refresh);
 	for (const [i, [width, height]] of sizes.entries()) {
-		refresh = i === 2 ? 720 : 672;
-		if (openRefresh) {
-			refresh = [160, 192, 208][i];
-			clock = [163, 192, 208][i];
-		}
+		const [painted, at, callback] = timing[i];
+		clock = painted;
+		refresh = at;
 		const visibleRect = { width, height };
 		output.paint({
 			visibleRect,
@@ -351,12 +349,11 @@ async function canvas(shifts, origin = 105, openRefresh = false) {
 				visibleRect, format: 'I420', allocationSize: () => 0, async copyTo() {}, close() { closed++; },
 			}),
 		});
-		if (!i) {
-			refresh += 16;
-			await Promise.resolve();
-		}
+		clock = callback;
+		refresh += 16;
+		await Promise.resolve();
 	}
-	const result = await output.stop(origin, -performance.timeOrigin);
+	const result = await output.stop(105, -performance.timeOrigin);
 	assert.equal(closed, sizes.length);
 	assert.deepEqual(frames, sizes);
 	return { ...result, pcm };
@@ -379,9 +376,27 @@ test('canvas keeps native paints and scanout, speaker includes output delay exac
 });
 
 test('canvas advances a paint after the refresh that was already open', async () => {
-	const { timestamps, presentation } = await canvas([0, 0, 0], 105, true);
+	const { timestamps, presentation } = await canvas([0, 0, 0], [
+		[163, 160, 164], [192, 192, 192], [208, 208, 208],
+	]);
 	assert.equal(timestamps.video[1].capture_ms, timestamps.video[0].capture_ms + 16);
 	assert.equal(presentation.playing_refresh_ms, 16);
+});
+
+test('canvas counts whole refreshes missed while a callback was blocked', async () => {
+	const { timestamps, presentation } = await canvas([0, 0, 0], [
+		[630, 640, 670], [694, 704, 754], [790, 800, 900],
+	]);
+	// With 16 ms refreshes, the 30/50/100 ms delays miss 1/3/6 ticks before scanout.
+	assert.deepEqual(timestamps.video.map((frame) => frame.capture_ms), [672, 768, 912]);
+	assert.equal(presentation.playing_refresh_ms, 16);
+});
+
+test('canvas never rewinds an early clock or double counts a missed open refresh', async () => {
+	const { timestamps } = await canvas([0, 0, 0], [
+		[630, 640, 639.99], [694, 704, 719.99], [771, 768, 800],
+	]);
+	assert.deepEqual(timestamps.video.map((frame) => frame.capture_ms), [656, 720, 816]);
 });
 
 test('canvas reports withdrawn speaker jumps and requires confirmed output timestamps', async () => {

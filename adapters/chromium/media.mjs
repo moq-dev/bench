@@ -264,11 +264,14 @@ export async function captureCanvas() {
 			const { width, height } = frame.visibleRect;
 			const copy = frame.clone();
 			output.thread.postMessage({ command: 'attach', frame: copy }, [copy]);
-			// rAF's timestamp names the refresh start. If the player paints after
-			// that start, use the following refresh instead of backdating it.
 			const painted = performance.now();
 			const tick = new Promise(requestAnimationFrame);
-			const refresh = tick.then((at) => (at < painted - 0.1 ? at + refresh_ms : at));
+			const refresh = tick.then((at) => {
+				// rAF reports the frame start even if the main thread stalled.
+				// Skip whole missed refreshes and any refresh open before paint.
+				const missed = Math.max(0, Math.floor((performance.now() - at) / refresh_ms));
+				return at + Math.max(at < painted - 0.1 ? 1 : 0, missed) * refresh_ms;
+			});
 			if (paints.length % 30 === 0)
 				refreshes.push(tick.then(async (first) => (await new Promise(requestAnimationFrame)) - first));
 			paints.push({ width, height, refresh });
