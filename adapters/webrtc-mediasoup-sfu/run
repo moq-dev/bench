@@ -15,9 +15,9 @@ BUNDLE = HERE.parents[1] / ".tmp/webrtc-mediasoup-sfu.js"
 
 def main():
     args = parse(__doc__)
-    # mediasoup would otherwise look for a worker that some earlier install downloaded.
-    if not os.environ.get("MEDIASOUP_WORKER_BIN"):
-        raise SystemExit("run in the flake's dev shell, which pins mediasoup-worker as MEDIASOUP_WORKER_BIN")
+    for variable in ("BENCH_MEDIASOUP_SFU", "MEDIASOUP_WORKER_BIN"):
+        if not os.environ.get(variable):
+            raise SystemExit(f"run in the flake's dev shell, which sets {variable}")
     # Stock ICE gathers only the veth address, which reaches the SFU's 127.0.0.1 over loopback.
     sfu = None if args.role == "impaired" else ["127.0.0.1"]
     with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as work:

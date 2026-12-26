@@ -103,8 +103,8 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         if type(phase.get("counter")) is not int:
             raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
         # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
-        netns.check_schedule(f"impairment step {phase['phase']}", phase.get("scheduled_ms"),
-                             phase.get("timestamp_ms"), netns.STEP_LATE_MS)
+        label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
+        netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
         previous = phase["phase"]
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise mismatch("encoded_bytes", "> 0", encoded_bytes, "invalid encoded media byte count")
