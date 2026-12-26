@@ -85,6 +85,13 @@ downloaded and cached bytes must match the SHA-256 pins in [stamp.py](stamp.py).
 Use `grader/stamp --duration 30 .tmp/source` for longer scenarios. The
 stamper loops the raw clip before assigning unique frame IDs and generates
 one continuous pilot for the requested number of whole seconds.
+`grader/stamp .tmp/sources --durations 40 60 65 70` decodes once and writes
+the same fixtures under `.tmp/sources/40`, `.tmp/sources/60` and so on.
+
+`grader/grade --threads 1` limits VMAF, FFmpeg filters and x264 to one thread
+each for parallel grading. Omit the flag for four VMAF threads and automatic
+encoder threading. Thread count can change the encoded bytes of
+`comparison.mp4` while preserving its frame count, report and timeline.
 
 ## Output and formulas
 
@@ -184,6 +191,13 @@ Late packets count as in A/V. The Voice graders differ from the other rules abov
   the microphone recording must span every scored step.
 
 ## Voice corpus
+
+`grader/voice/grade REFERENCE CAPTURE OUTPUT` scores both directions concurrently.
+For multiple calls, `grader/voice/grade --batch jobs.json` takes a nonempty JSON
+array of `[reference, capture, output]` path triples relative to the working
+directory or absolute. It grades them in order with a shared recognizer and
+stops at the first failure. Each completed output is atomic. The runner stages
+the whole batch before publishing.
 
 `grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`.

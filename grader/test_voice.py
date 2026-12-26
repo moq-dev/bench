@@ -5,13 +5,13 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
-from .voice import align, calibrate
+from .voice import align, calibrate, model, score
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
@@ -693,6 +693,35 @@ class VoiceCorpus(CorpusFixture):
         """Return the two channels of a clip that run_grade wrote."""
         with wave.open(str(self.root / "result" / name)) as file:
             return np.frombuffer(file.readframes(file.getnframes()), "<i2").reshape(-1, 2).T
+
+    def test_recognizer_reuses_model_but_not_streams(self):
+        sherpa = Mock()
+        load = sherpa.OfflineRecognizer.from_transducer
+        with patch.dict("sys.modules", sherpa_onnx=sherpa), patch.object(model, "model_dir", side_effect=lambda path: path):
+            for cache in ("a", "a", "b"):
+                model.transcribe(np.zeros(1600), self.root / cache)
+        self.assertEqual(load.call_count, 2)
+        self.assertEqual(load.return_value.create_stream.call_count, 3)
+
+    def test_batch_matches_single_capture_evidence(self):
+        self.conversation()
+        self.run_grade(self.mic)
+        outputs = [self.root / name for name in ("first", "second")]
+        jobs = [(self.stamped, self.capture, output) for output in outputs]
+        manifest, = score.manifests(self.root, jobs, 1)
+        with patch("sys.argv", ["grade", "--batch", str(manifest)]), patch.object(score, "transcribe", return_value=self.asr):
+            score.main()
+        for output in outputs:
+            self.assertEqual(calibrate.evidence_differences(self.root / "result", output), [])
+        # The existing output fails the second job. No later capture should run.
+        before, after = self.root / "before", self.root / "after"
+        jobs = [(self.stamped, self.capture, output) for output in (before, outputs[0], after)]
+        manifest, = score.manifests(self.root, jobs, 1)
+        with patch("sys.argv", ["grade", "--batch", str(manifest)]), patch.object(score, "transcribe", return_value=self.asr):
+            with self.assertRaisesRegex(ValueError, "output already exists"):
+                score.main()
+        self.assertTrue(before.exists())
+        self.assertFalse(after.exists())
 
     def test_clips_keep_the_waits_and_both_turns(self):
         self.conversation()

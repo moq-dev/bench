@@ -1,5 +1,6 @@
 """Deterministic media defects exercised through the production scorers."""
 
+import filecmp
 import hashlib
 import json
 import subprocess
@@ -115,7 +116,9 @@ class Golden(unittest.TestCase):
         return Video(path)
 
     def picture(self, ids, times, latency, warmup_s=0):
-        return video.measure(self.frames, self.capture(ids), shown(times), latency, self.temp, warmup_s)
+        cap = self.capture(ids)
+        rows = video.timeline(self.frames, cap, shown(times), latency, warmup_s)
+        return *video.measure(self.frames, cap, rows, self.temp, warmup_s), rows
 
     def sound(self, pcm, warmup_s=0):
         # ViSQOL appends to an existing score file.
@@ -143,6 +146,19 @@ class Golden(unittest.TestCase):
     def clean(self, report):
         with patch.dict(POLICY, warmup_s=1):
             bundle.clean(report, bundle.metrics(report))
+
+    def test_stamped_prefixes(self):
+        raw = Video(self.root / "source.y4m")
+        stamp(raw, self.speech[:48000], self.temp, (3, 1))
+        single = self.temp / "single"
+        stamp(raw, self.speech[:48000], single)
+        for name in ("audio.wav", "video.y4m"):
+            self.assertTrue(filecmp.cmp(single / name, self.temp / "3" / name, shallow=False))
+        short = self.temp / "1"
+        np.testing.assert_array_equal(audio.read_wav(short / "audio.wav"), audio.read_wav(single / "audio.wav")[:48000])
+        frames = Video(short / "video.y4m")
+        self.assertEqual(len(frames), 30)
+        np.testing.assert_array_equal(frames.data, self.frames.data[:len(frames.data)])
 
     def test_warmup_ramp_passes_clean(self):
         sizes = [(320, 180)] * 10 + [(640, 360)] * 10 + [(1280, 720)] * 70
@@ -443,6 +459,16 @@ class Golden(unittest.TestCase):
         (self.temp / "timestamps.json").write_text(json.dumps(log))
         result = self.temp / "result"
         subprocess.run(["grader/grade", self.ref, self.temp, result], check=True)
+        serial = self.temp / "serial"
+        subprocess.run(["grader/grade", self.ref, self.temp, serial, "--threads", "1"], check=True)
+        for name in ("report.json", "timeline.jsonl"):
+            self.assertEqual((serial / name).read_bytes(), (result / name).read_bytes())
+        for folder in (serial, result):
+            frames = subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "v", "-count_frames",
+                "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", folder / "comparison.mp4",
+            ])
+            self.assertEqual(int(frames), 105)
         durations = subprocess.check_output(
             [
                 "ffprobe",
@@ -520,7 +546,8 @@ class Golden(unittest.TestCase):
                     f.write(bytes(425))
         other = self.temp / "masked"
         other.mkdir()
-        damaged, _, _ = video.measure(self.frames, cap, shown(times), [80] * 300, other)
+        rows = video.timeline(self.frames, cap, shown(times), [80] * 300, 0)
+        damaged, _ = video.measure(self.frames, cap, rows, other, 0)
         self.assertEqual(damaged, clean)
 
     def test_strip_damage(self):
