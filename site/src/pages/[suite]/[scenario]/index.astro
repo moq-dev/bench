@@ -6,16 +6,16 @@ import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
-import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, tablesFor } from "@/lib/views";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, tables as scenarioTables, tablesFor } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.entries(latest()?.suites ?? {}).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
 }
 
 const run = latest();
-const tables = tablesFor(run);
 const { suite, scenario: name } = Astro.params;
 const scenario = run.scenarios[`${suite}/${name}`];
+const tables = scenarioTables(scenario);
 const link = media(scenario);
 const paths = Object.keys(run.cells).filter((path) => path.includes(`/${suite}/${name}/`));
 const once = Object.keys(run.adapters).some((id) => !paths.includes(`${id}/${suite}/${name}/receiver`));
@@ -42,7 +42,7 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 			<AvTradeoff run={run} suite={suite} scenario={name} mode={mode} />
 			<Numbers
 				run={run}
-				tables={tables}
+				tables={tablesFor(run, tables)}
 				about={MODES[mode].label.toLowerCase()}
 				at={(adapter) => ref(`${adapter}/${suite}/${name}/${mode}`)}
 				aside={(adapter, table) => table === "Video" ? copies(run.cells[`${adapter}/${suite}/${name}/${mode}`], mode).map((part) => part.replaceAll(" ", "\u00a0")).join(", ") : undefined}

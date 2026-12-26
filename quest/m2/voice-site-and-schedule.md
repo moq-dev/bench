@@ -65,5 +65,4 @@ Steps:
 ## Required
 
 - [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
-- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks Voice `downlink.latency_ms.p99` and cleans up the stale `moq#13385` note before `voice-epoch-1` locks
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - locks bidirectional Voice blackouts and the 26-scenario matrix before first publication

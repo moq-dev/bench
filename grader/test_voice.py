@@ -238,8 +238,8 @@ class VoiceGolden(unittest.TestCase):
         self.assertIsNone(scores["end_of_turn_ms"])
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (16, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (17, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 18)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -263,7 +263,7 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, schema_version=15, scenario="clean", uplink=perceptual_section,
                       corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                       dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1]))
-        current = dict(report, schema_version=16, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
+        current = dict(report, schema_version=17, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
                        corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         validate(current)
@@ -842,7 +842,8 @@ class VoiceCorpus(CorpusFixture):
         self.clock("timestamps.json", 1000, [(0, 1080), (300, 3380)])
         self.clock("downlink_timestamps.json", 990, [(0, 1040), (300, 3340)])
         write_wav(self.capture / "downlink.wav", self.render)
-        self.run_grade(self.mic, lead_in=0)
+        report, _ = self.run_grade(self.mic, lead_in=0)
+        self.assertAlmostEqual(report["downlink"]["latency_ms"]["p99"], 2050)
         for name, sent, transit in (("conversation.wav", self.mic, 80), ("reply.wav", self.render, 50)):
             said, heard = self.clip(name)
             first, second = transit * 48, (transit + 2300) * 48

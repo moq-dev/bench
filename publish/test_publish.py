@@ -95,7 +95,7 @@ class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 13)):
+        for suite, made_up, files in ((run, synthetic, 9), (voice, synthetic_voice, 13)):
             cells = list(suite.matrix())
             with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -589,7 +589,7 @@ class Video(Cases, unittest.TestCase):
 
         def update(report):
             report["video"].update(cadence_jitter_ms=33.3, unreadable_frames=7)
-            report["av_sync"].update(lip_sync_ms=dict(p05=-80, p50=-20, p95=10, abs_p95=80))
+            report["av_sync"].update(lip_sync_ms=dict(p05=-80, p50=-20, p95=10, p99=12, abs_p95=80))
 
         self.rewrite(path, update)
         _, measured = run.capture(root, self.impaired, 2)
@@ -600,6 +600,21 @@ class Video(Cases, unittest.TestCase):
         self.assertEqual(values["av_sync.lip_sync_ms.abs_p95"], 80)
         self.rewrite(path, lambda report: report["video"].update(unreadable_frames=301))
         with self.assertRaisesRegex(ValueError, "unreadable_frames"):
+            run.capture(root, self.impaired, 2)
+
+    def test_wire_and_recovery_are_rechecked(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2"
+        wire = path / "wire_series.jsonl"
+        rows = wire.read_text().splitlines()
+        wire.unlink()
+        wire.write_text("\n".join(rows[:-1]))
+        with self.assertRaises(ValueError):
+            run.capture(root, self.impaired, 2)
+        wire.write_text("\n".join(rows))
+        self.rewrite(path / "report.json", lambda report: report["video"].update(
+            recovery=dict(time_to_720p_ms=None, time_to_latency_ms=None)))
+        with self.assertRaisesRegex(ValueError, "recovery"):
             run.capture(root, self.impaired, 2)
 
     def test_resource_trees_during_scored_seconds(self):
@@ -677,6 +692,18 @@ class Video(Cases, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not support its verdict"):
             run.capture(root, self.impaired, 2)
         self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds))
+        wire = path.parent / "wire_series.jsonl"
+        rows = [json.loads(line) for line in wire.read_text().splitlines()]
+        report = json.loads(path.read_text())
+        begin = round(1000 * POLICY["warmup_s"])
+        end = begin + round(1000 * POLICY["duration_s"][self.impaired.scenario])
+        for row, reading in zip((row for row in rows if row["time_ms"] in (begin, end)), report["scored"]):
+            counters = reading[self.impaired.direction]["qdiscs"][0]
+            row[self.impaired.direction].update(bytes=counters["bytes"], backlog=counters["backlog"])
+        # `copy()` hard-links the fixture files. Replace this evidence file instead
+        # of writing through the link and changing the class-wide baseline.
+        wire.unlink()
+        wire.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual(measured["metrics"]["link.bitrate_bps"], 1_000_000)
 
@@ -701,7 +728,7 @@ class Video(Cases, unittest.TestCase):
         """Lip sync offset is reported neutrally rather than gated on a symmetric Clean threshold."""
         root = self.copy()
         for seed in self.suite.SEEDS:
-            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p05=85, p50=90, p95=95, abs_p95=95)))
+            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p05=85, p50=90, p95=95, p99=98, abs_p95=95)))
         self.reindex(root)
         self.publish(root)
 

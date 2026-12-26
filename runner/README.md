@@ -268,6 +268,15 @@ Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
 transmitted layers. Reject missing counters.
 
+### Link samples
+
+Each A/V seed records `wire_series.jsonl` every 100 ms, including warmup. Each row
+has the actual `time_ms` relative to frame zero. Both `up` and `down` give the outer
+queue's cumulative transmitted `bytes`, its current `backlog` in bytes and the
+outer queue's cumulative `drops` counter. The chart divides transmitted bits by elapsed
+time. The scored bitrate also accounts for the change in queued bytes. Both
+use the same kernel readings at the start and end of scoring.
+
 ### Bitrate demand
 
 Each stack keeps the bitrates it ships, whether its library's default or its
@@ -555,7 +564,7 @@ the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitt
 floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
 rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
 
-Voice schema 16 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+Voice schema 17 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 

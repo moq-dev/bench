@@ -41,7 +41,7 @@ def workspace(stage, diagnostic):
             raise
 
 
-def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, diagnostic=None):
+def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, diagnostic=None, per_capture=lambda cell, work: ()):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
     def impaired(job):
         return not clean(job[0])
@@ -62,12 +62,12 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
                     subprocess.run(["sync", "-f", stage], check=True)
                     source = record(cell, seed, work)
                     destination = tmp / "graded" if diagnostic else stage / "bundle" / cell.path / str(seed)
-                    captures.append((source, work, destination))
+                    captures.append((source, work, destination, *per_capture(cell, work)))
                 if voice:
                     grade(grader, captures, *options, voice_workers=workers)
                 else:
                     grade(grader, captures, *options, "--threads", "1")
-                for (cell, seed), (_, work, destination) in zip(batch, captures):
+                for (cell, seed), (_, work, destination, *_) in zip(batch, captures):
                     hashes = completed[cell, seed] = accept(cell, work, destination)
                     if diagnostic:
                         diagnostic.save(destination, cell, seed, hashes)
@@ -111,7 +111,11 @@ def grade(grader, captures, *options, voice_workers=None):
     try:
         with hold_interrupts():
             for capture in captures:
-                running.append(subprocess.Popen([*alone, grader, *capture, *options], stdin=subprocess.DEVNULL,
+                if len(capture) >= 3:
+                    args = [*capture[:3], *options, *capture[3:]]
+                else:
+                    args = [*capture, *options]
+                running.append(subprocess.Popen([*alone, grader, *args], stdin=subprocess.DEVNULL,
                                                 process_group=running[0].pid if running else 0))
         waiting = set(running)
         while waiting:
