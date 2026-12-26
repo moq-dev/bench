@@ -375,6 +375,29 @@ class Golden(unittest.TestCase):
         self.assertTrue(any(value is not None for value in latency[:14]))
         self.assertTrue(any(value is not None for value in latency[-14:]))
 
+    def test_alignment_reacquires_after_voice_blackout_and_latency_jump(self):
+        from .test_voice import spoken
+
+        _, stamped = spoken(4)
+        start = 48_000 + 240
+        jump = 2 * 48_000
+        capture = np.concatenate((stamped[:start], np.zeros(jump, dtype=stamped.dtype), stamped[start:]))
+        clock = np.arange(len(capture)) / 48
+        matches = audio.locate(stamped, capture, clock)
+        before = [position for sample, position in matches.items() if sample < start]
+        after = [position for sample, position in matches.items() if sample >= start]
+        self.assertGreater(len(before), 100)
+        self.assertGreater(len(after), 100)
+        self.assertGreater(np.median(after) - np.median(before), jump / 2)
+
+        blackout_start = 2 * 48_000 + 120
+        blackout = 48_000
+        capture = stamped.copy()
+        capture[blackout_start : blackout_start + blackout] = 0
+        matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48)
+        self.assertTrue(any(sample < blackout_start for sample in matches))
+        self.assertTrue(any(sample >= blackout_start + blackout for sample in matches))
+
     def test_missing_packet_and_concealment(self):
         pcm = self.speech.copy()
         # Conceal two 20 ms packets by repeating the preceding samples.

@@ -1,5 +1,7 @@
 """Track Voice speech through codecs and jitter buffers without crediting concealment."""
 
+from bisect import bisect_left, bisect_right
+
 import numpy as np
 
 from .. import audio
@@ -19,6 +21,71 @@ JITTER = 8
 PERIOD = (audio.RATE // 400, 15 * audio.RATE // 1000)
 REPEATS = 0.9
 SPLICE_STEPS = 5
+
+
+def _better(left, right):
+    """Choose the larger score, retaining the earlier node on ties."""
+    if left is None:
+        return right
+    if right is None or left[0] > right[0] or (left[0] == right[0] and left[1] < right[1]):
+        return left
+    return right
+
+
+class _DominanceMax:
+    """Dynamic 2-D prefix maxima, indexed by offset and then playout position."""
+
+    def __init__(self, offsets, positions):
+        self.offsets = np.unique(offsets).tolist()
+        leaves = max(1, len(self.offsets))
+        self.size = 1 << (leaves - 1).bit_length()
+        self.positions = [[] for _ in range(2 * self.size)]
+        for offset, position in zip(offsets, positions):
+            node = self.size + bisect_left(self.offsets, int(offset))
+            while node:
+                self.positions[node].append(int(position))
+                node //= 2
+        self.values = []
+        for values in self.positions:
+            coordinates = sorted(set(values))
+            values[:] = coordinates
+            self.values.append([None] * (len(coordinates) + 1))
+
+    def update(self, offset, position, score, node_index):
+        node = self.size + bisect_left(self.offsets, int(offset))
+        item = (score, node_index)
+        while node:
+            index = bisect_left(self.positions[node], int(position)) + 1
+            values = self.values[node]
+            while index < len(values):
+                values[index] = _better(values[index], item)
+                index += index & -index
+            node //= 2
+
+    def _prefix(self, node, position):
+        index = bisect_right(self.positions[node], int(position))
+        result = None
+        while index:
+            result = _better(result, self.values[node][index])
+            index -= index & -index
+        return result
+
+    def query(self, low, high, position):
+        first = 0 if low is None else bisect_left(self.offsets, int(low))
+        last = len(self.offsets) if high is None else bisect_right(self.offsets, int(high))
+        first += self.size
+        last += self.size
+        result = None
+        while first < last:
+            if first & 1:
+                result = _better(result, self._prefix(first, position))
+                first += 1
+            if last & 1:
+                last -= 1
+                result = _better(result, self._prefix(last, position))
+            first //= 2
+            last //= 2
+        return result
 
 
 def _band(samples):
@@ -58,12 +125,58 @@ def _candidates(reference, captured):
     spectra = np.fft.rfft([padded[start : start + size] for start in range(0, len(norm), hop)])
     steps = len(reference) // audio.STEP
     found = [set() for _ in range(steps)]
+    # A short Voice turn has only a few overlap-save blocks, where the complete
+    # correlation remains the most reliable and inexpensive search. Long A/V
+    # captures follow the previous offset and periodically re-acquire globally.
+    full_scan = len(spectra) <= 64
+    probe = 128
+    search = 2 * audio.RATE // 10 // 4
+    last_offset = None
+    def target_norm(target):
+        return max(np.linalg.norm(target), 1)
+
+    def full_peaks(first, target):
+        correlation = np.fft.irfft(spectra * np.conj(np.fft.rfft(target, size)), size)[:, :hop].reshape(-1)[: len(norm)]
+        return [(4 * peak - pad - first * audio.STEP, score)
+                for peak, score in ((peak, correlation[peak] / (norm[peak] * target_norm(target)))
+                                    for peak in _peaks(target, norm, correlation))]
+
+    def local_peaks(first, target):
+        if last_offset is None:
+            return []
+        center = (first * audio.STEP + last_offset + pad) // 4
+        low = max(center - search, 0)
+        high = min(center + search + width, len(norm))
+        if high <= low:
+            return []
+        correlation = np.zeros(high - low)
+        target_spectrum = np.fft.rfft(target, size)
+        first_block = max(low // hop, 0)
+        last_block = min((high - 1) // hop, len(spectra) - 1)
+        for block in range(first_block, last_block + 1):
+            values = np.fft.irfft(spectra[block] * np.conj(target_spectrum), size)[:hop]
+            start = block * hop
+            left, right = max(low - start, 0), min(high - start, hop)
+            correlation[start + left - low : start + right - low] = values[left:right]
+        peaks = _peaks(target, norm[low:high], correlation)
+        return [(4 * (low + peak) - pad - first * audio.STEP,
+                 correlation[peak] / (norm[low + peak] * target_norm(target))) for peak in peaks]
+
     for first in range(0, steps - ANCHOR // audio.STEP + 1):
         target = anchors[first * step_size : first * step_size + width]
-        correlation = np.fft.irfft(spectra * np.conj(np.fft.rfft(target, size)), size)[:, :hop].reshape(-1)[: len(norm)]
-        for peak in _peaks(target, norm, correlation):
+        local = not full_scan and first and first % probe and last_offset is not None
+        peaks = local_peaks(first, target) if local else full_peaks(first, target)
+        if local:
+            best = max(peaks, key=lambda item: item[1], default=None)
+            if best is None or best[1] < 0.5 or best[1] < 0.65 or (last_offset is not None and abs(best[0] - last_offset) > 2 * audio.STEP):
+                peaks = full_peaks(first, target)
+        offsets = set()
+        for offset, score in peaks:
+            offsets.add(offset)
             for step in range(max(0, first - 4), min(steps, first + 8)):
-                found[step].add(4 * peak - pad - first * audio.STEP)
+                found[step].add(offset)
+        if offsets:
+            last_offset = min(offsets, key=lambda offset: abs(offset - (last_offset or offset)))
     # A shift inside the last anchor leaves less than one behind it, so search each final step
     # within 100 ms of the last known offsets. One step reaches 0.5 by chance over that range.
     tail = max(steps - 2 * ANCHOR // audio.STEP, 0)
@@ -146,15 +259,34 @@ def locate(reference, speech, captured, clock):
     offsets = positions - steps * audio.STEP
     totals = scores.copy()
     previous = np.full(len(nodes), -1)
-    for node, first in enumerate(np.searchsorted(steps, steps)):
-        # Steady voicing also matches itself a pitch period later. Sliding there could claim up to
-        # one lost step per 10 ms, so it costs that much. A real delay outlives the cost.
-        later = np.clip(np.ceil((offsets[node] - offsets[:first] - JITTER) / audio.STEP), 0, ANCHOR // audio.STEP)
-        # The best path to any earlier step that finished playing before this one starts.
-        before = np.where(positions[:first] + audio.STEP - JITTER <= positions[node], totals[:first] - later, 0)
-        if len(before) and before.max() > 0:
-            previous[node] = before.argmax()
-            totals[node] += before.max()
+    frontier = _DominanceMax(offsets, positions)
+    period_steps = ANCHOR // audio.STEP
+    node = 0
+    while node < len(nodes):
+        first = node
+        step = steps[node]
+        while node < len(nodes) and steps[node] == step:
+            node += 1
+        for current in range(first, node):
+            limit = positions[current] - audio.STEP + JITTER
+            boundary = offsets[current] - JITTER
+            best = None
+            for later in range(period_steps + 1):
+                if later == 0:
+                    low, high = boundary, None
+                elif later == period_steps:
+                    low, high = None, boundary - (later - 1) * audio.STEP - 1
+                else:
+                    low = boundary - later * audio.STEP
+                    high = boundary - (later - 1) * audio.STEP - 1
+                item = frontier.query(low, high, limit)
+                if item is not None:
+                    best = _better(best, (item[0] - later, item[1]))
+            if best is not None and best[0] > 0:
+                totals[current] += best[0]
+                previous[current] = best[1]
+        for current in range(first, node):
+            frontier.update(offsets[current], positions[current], totals[current], current)
     matches, node = {}, int(totals.argmax())
     while node >= 0:
         matches[int(steps[node]) * audio.STEP] = int(positions[node])
