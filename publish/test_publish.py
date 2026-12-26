@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from grader import perceptual
 from grader.voice.normalize import word_errors
 from runner import bundle
 from runner.matrix import GROUPS, POLICY, ROWS
@@ -161,6 +162,30 @@ class Cases:
 
     def held(self, key):
         return json.loads(self.server.objects[f"/test/{key}"])
+
+    def test_audio_measurements_are_paired_and_neutral(self):
+        catalog = self.suite.CATALOG["metrics"]
+        for section in (("audio",) if self.suite is run else ("uplink", "downlink")):
+            for field in perceptual.METRICS:
+                metric = catalog[f"{section}.{field}"]
+                self.assertNotIn("objective", metric)
+                if field in perceptual.DNSMOS:
+                    self.assertIn("Microsoft DNSMOS P.835 (CC BY 4.0)", metric["about"])
+                    self.assertEqual(metric["with"], [f"{section}.audio_coverage_pct", f"{section}.silence_pct"])
+        if self.suite is voice:
+            for key in ("aec.aecmos_echo", "aec.aecmos_deg"):
+                self.assertNotIn("objective", catalog[key])
+                self.assertIn("MIT", catalog[key]["about"])
+                self.assertEqual(catalog[key]["kinds"], ["aec"])
+                self.assertEqual(catalog[key]["with"], ["aec.speech_coverage_pct", "uplink.silence_pct"])
+        for field in ("dnsmos_model_sha256", "aecmos_model_sha256"):
+            if self.suite is run and field == "aecmos_model_sha256":
+                continue
+            cell = self.impaired if field == "dnsmos_model_sha256" else next(c for c in self.cells if c.profile == "aec")
+            root = self.copy()
+            self.rewrite(root / cell.path / "1/report.json", lambda report: report.update({field: "0" * 64}))
+            with self.assertRaisesRegex(ValueError, field):
+                self.suite.capture(root, cell, 1)
 
     def test_publish_twice(self):
         self.publish()
@@ -354,6 +379,27 @@ class Video(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("suites", [])), run.CATALOG["suites"].keys())
             self.assertLessEqual(set(note.get("adapters", [])), run.CATALOG["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), run.CATALOG["metrics"].keys())
+
+    def test_cpu_evidence_per_seed(self):
+        self.publish()
+        cells = self.held(f"{self.prefix}/run.json")["cells"]
+        for cell in self.cells:
+            for seed in cells[str(cell.path)]["seeds"].values():
+                if ROWS[cell.adapter].transport == "webrtc-udp":
+                    self.assertEqual(seed["cpu_limited_pct"], 0 if cell.scenario == "clean" else 1.25)
+                else:
+                    self.assertIsNone(seed.get("cpu_limited_pct"))
+
+    def test_recheck_sfu_cpu_limit(self):
+        root = self.copy()
+        cell = next(cell for cell in self.cells if cell.mode == "receiver" and ROWS[cell.adapter].topology == "sfu")
+        path = root / cell.path / "2/adapter.json"
+        self.rewrite(path, lambda value: value["simulcast"]["layers"][1]["quality_limitation_durations"].update(cpu=1, none=9))
+        with self.assertRaisesRegex(ValueError, "cpu_limited_pct"):
+            run.capture(root, cell, 2)
+        self.rewrite(path, lambda value: value.update(cpu_limited_pct=10))
+        with self.assertRaisesRegex(ValueError, "exceeds 2%"):
+            run.capture(root, cell, 2)
 
     def test_bitrate_is_what_the_kernel_counted(self):
         """It comes from the raw counters around the scored seconds, and no derived field can stand in for them."""

@@ -104,7 +104,7 @@ run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
 [tests.voice-corpus-live]
 tier = "nightly"
-paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]
+paths = ["grader/voice/**", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py"]
 run = "grader/voice-calibrate --verify"
 
 [tests.voice-runner]

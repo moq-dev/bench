@@ -23,6 +23,7 @@ from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _alignment, _clock
+from runner import netns
 from runner.test_build import built
 from runner.test_voice import Isolated, blame_host, good_report, graded_by, idle_sample
 from runner.voice import run
@@ -80,7 +81,8 @@ def keep_capture(source, work, destination):
 class Live(Isolated):
     # Cells to capture once for the whole class. Tests may also run their own with `run_cells`.
     CELLS = ()
-    REPLY_S = 4.5
+    # At real-time WebRTC playout, 5.5 s remain after the 500 ms lead and 2 s blackout.
+    REPLY_S = 8
     # Build tools that the adapter also runs its shipped code with.
     RUNTIMES = ()
 
@@ -93,6 +95,7 @@ class Live(Isolated):
     @classmethod
     @graded_by(keep_capture)
     # Unscored runs may share the host with each other and with real benchmarks.
+    @patch.object(netns, "STEP_LATE_MS", 1000)
     @patch.multiple(run, VOICE_SEEDS=(1,), exclusive=nullcontext, sample=idle_sample)
     def capture(cls, root, cells):
         """Run each cell once and return its evidence directory by cell."""

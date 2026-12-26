@@ -27,8 +27,8 @@ def offset(signal, reference):
 class MoqJs(Live):
     CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
                   if (row, scenario) != ("moq-js-relay", "tts-blackout-500"))
-    # The reply must outlast the loss as long as the pinned one does.
-    REPLY_S = 8
+    # At 6x, synthesis reaches halfway 458 ms after loss is due and leads playout by <10 s.
+    REPLY_S = 11.5
     # The agent is a Bun process.
     RUNTIMES = ("bun",)
 

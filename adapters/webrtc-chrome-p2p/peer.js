@@ -1,7 +1,7 @@
 import { capture, monotonic, source } from './media.mjs';
 import { encodedBytes, latencyBudget, media, sample } from './webrtc-stats.mjs';
 
-const TAIL_MS = 6000;
+const TAIL_MS = 10000;
 const codecs = { audio: 'audio/opus', video: 'video/H264' };
 const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
 
