@@ -21,7 +21,7 @@ from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle
 from runner.voice.matrix import VOICE_ADAPTERS, voice_profiles
 from . import __main__ as main
-from . import run, synthetic, synthetic_voice, voice
+from . import diff, run, synthetic, synthetic_voice, voice
 from .__main__ import SUITES, gap, lay_out, preview, publish, pull
 from .store import Bucket
 
@@ -522,6 +522,50 @@ class Runs(unittest.TestCase):
             main.git("checkout", "-q", f"{measured}~1")
             with self.assertRaisesRegex(ValueError, "does not contain"):
                 main.measured(run_id)
+
+
+class RunDiff(unittest.TestCase):
+    path = "stack/scenario/sender"
+
+    def description(self, name, coverage, quality):
+        summary = {"video.frames_received_pct": coverage, "video.vmaf.mean": quality,
+                   "video.freeze_pct": bundle.summarize([0, 1, 2]), run.BITRATE: bundle.summarize([10, 20, 30])}
+        return dict(suite=run.SUITE, epoch=run.EPOCH, schema_version=run.SCHEMA_VERSION, run_id=name,
+                    metrics=run.CATALOG["metrics"], adapters={"stack": dict(versions=dict(moq=name))},
+                    cells={self.path: dict(status="ok", summary=summary)})
+
+    def setUp(self):
+        self.old = self.description(RUN, bundle.summarize([89, 90, 91]), bundle.summarize([60, 61, 62]))
+
+    def test_incompatible(self):
+        for key, value in (("suite", "voice"), ("epoch", run.EPOCH + 1), ("schema_version", run.SCHEMA_VERSION + 1)):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                diff.compare(self.old, self.old | {key: value})
+
+    def test_disjoint_and_paired(self):
+        new = self.description(NEXT, bundle.summarize([70, 80, 82]), bundle.summarize([63, 64, 65]))
+        result = diff.compare(self.old, new)
+        self.assertEqual(result["component_pin_changes"], [dict(adapter="stack", component="moq", old=RUN, new=NEXT)])
+        objective, = result["objective"]
+        neutral, = result["neutral"]
+        self.assertEqual((objective["change"], neutral["change"]), ("regression", "higher"))
+        self.assertEqual(neutral["old"], self.old["cells"][self.path]["summary"]["video.vmaf.mean"])
+        table = diff.markdown(result).split("### Neutral trade-off shifts")[1]
+        for pair in ("video.frames_received_pct [89, 91] → [70, 82]", "video.freeze_pct [0, 2] → [0, 2]",
+                     "link.bitrate_bps [10, 30] → [10, 30]"):
+            self.assertIn(pair, table)
+        self.assertEqual(diff.compare(new, self.old)["objective"][0]["change"], "improvement")
+
+    def test_null_touching_and_overlapping(self):
+        new = self.description(NEXT, bundle.summarize([91, 92, 93]), bundle.summarize([59, 60, 61]))
+        result = diff.compare(self.old, new)
+        self.assertEqual((result["objective"], result["neutral"]), ([], []))
+        new["cells"][self.path]["summary"]["video.vmaf.mean"] = None
+        self.assertEqual(diff.compare(self.old, new)["neutral"][0]["change"], "unmeasured")
+        self.assertEqual(diff.compare(new, self.old)["neutral"][0]["change"], "measured")
+        self.assertEqual(diff.compare(new, new)["neutral"], [])
+        new["cells"][self.path] = dict(status="void", reason="No capture")
+        self.assertEqual(diff.compare(self.old, new)["neutral"], [])
 
 
 if __name__ == "__main__":

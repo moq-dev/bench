@@ -3,7 +3,7 @@ import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
-import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
+import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
 import { copies, rows, TABLES, VIEWS } from "@/lib/views";
 import { keep } from "@/scripts/load";
 import { run, runs } from "./fixture";
@@ -145,11 +145,29 @@ test("heat follows distance from perfect on objective completeness metrics, and 
 
 const point = (id: number, epoch: number, schema_version: number, value: number | null = 1): Point => ({
 	run_id: `${id}`,
+	runIndex: id,
 	at: `2020-0${id}-01T00:00:00Z`,
 	epoch,
 	schema_version,
 	gap: null,
+	versions: null,
 	values: { x: value === null ? null : [value, value, value] },
+});
+
+test("only consecutive observed pins in one epoch and schema can change", () => {
+	const first = { ...point(1, 1, 4), versions: { moq: "a", chromium: "1" } };
+	const changed = { ...point(2, 1, 4), versions: { moq: "b", chromium: "2" } };
+	const same = { ...point(3, 1, 4), versions: { ...changed.versions } };
+	const schema = { ...point(4, 1, 5), versions: { moq: "c" } };
+	const epoch = { ...point(5, 2, 5), versions: { moq: "d" } };
+	const added = { ...point(6, 2, 5), versions: { livekit: "3" } };
+	const unknown = point(7, 2, 5);
+	const last = { ...point(8, 2, 5), versions: { livekit: "4" } };
+	expect(versionTransitions([first, same]).size).toBe(0);
+	expect([...versionTransitions([first, changed, same, schema, epoch, added, unknown, last])]).toEqual([
+		[changed, { names: ["chromium", "moq"], lines: ["chromium: 1 → 2", "moq: a → b"] }],
+		[added, { names: ["livekit", "moq"], lines: ["livekit: — → 3", "moq: d → —"] }],
+	]);
 });
 
 test("a line never crosses an epoch or a schema version", () => {
@@ -174,6 +192,7 @@ test("history keeps gaps and orders runs oldest first", () => {
 	const [adapter, suite, scenario, mode] = (name ?? "").split("/");
 	const points = history(runs, `${suite}/${scenario}`)[mode as "sender"][adapter];
 	expect(points.map((found) => found.run_id)).toEqual(runs.map((found) => found.run_id).reverse());
+	expect(points.map((p) => p.versions)).toEqual(runs.map((r) => r.adapters[adapter].versions).reverse());
 	expect(points.at(-1)).toMatchObject({ gap: cell?.status, values: {} });
 });
 

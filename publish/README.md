@@ -19,6 +19,24 @@ Name a bundle's folder after its run ID: the UTC start and the commit it measure
 a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<reason>` explains one). Its output, like
 `synthetic`'s, can never be uploaded, and the public site build refuses it.
 
+## Comparing runs
+
+```bash
+nix develop --command python3 -m publish diff old/run.json new/run.json --out-json diff.json --out-md diff.md
+```
+
+With no output flags, `diff` prints JSON. Both runs must share a suite, epoch and schema version. The report lists
+component changes by adapter and compares shared metrics on cells measured in both runs. Closed seed ranges that
+touch or overlap are omitted. A transition to or from a null summary is a change in measurement availability.
+
+Only objective completeness metrics can register a regression or improvement. Other changes show direction and
+the ranges of their catalog companions, even when those ranges overlap. A version change and a shift in the
+same run do not establish cause.
+
+After upload, the workflow compares the run to its immediate predecessor in the suite's history. The first
+run of a new epoch or schema starts a fresh baseline. Both reports travel in the `data` artifact, and Markdown
+appears in the job summary when it fits [GitHub's step limit](https://docs.github.com/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits).
+
 ## Layout
 
 ```text
