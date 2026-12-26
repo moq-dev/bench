@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { AnyRun } from "@/lib/data";
 import { readout } from "@/lib/readout";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, texts, voice, whole } from "./fixture";
 
@@ -33,7 +34,7 @@ test("requires the new rate and two-way blackout only in the new schemas", () =>
 	expect(() => acceptVoice(call)).toThrow("both directions");
 });
 
-function omit(run: ReturnType<typeof raw> | ReturnType<typeof rawVoice>, key: string) {
+function omit(run: AnyRun & { scenarios: Record<string, { metrics: string[] }> }, key: string) {
 	delete run.metrics[key];
 	for (const metric of Object.values(run.metrics)) {
 		if (metric.with) metric.with = metric.with.filter((other) => other !== key);

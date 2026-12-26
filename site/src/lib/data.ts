@@ -418,10 +418,11 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 			}
 		}
 	}
-	if (run.suite === "voice" && run.schema_version >= 18) {
+	if ("groups" in run && run.schema_version >= 18) {
 		for (const [name, scenario] of Object.entries(run.scenarios)) {
 			if (!scenario.blackout_ms) continue;
-			for (const link of Object.values(scenario.links)) {
+			for (const way of ["up", "down"] as const) {
+				const link = scenario.links[way];
 				const [loss, restored] = link.steps;
 				if (link.steps.length !== 2 || loss.loss_pct !== 100 || restored.loss_pct !== 0)
 					throw new Error(`${path}: ${name} needs a blackout and restoration in both directions`);
