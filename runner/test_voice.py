@@ -43,7 +43,7 @@ def good_report(scenario="clean"):
     report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1,
                   scenario=scenario, text_normalizer_version=TEXT_NORMALIZER_VERSION,
                   asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
-                  uplink=dict(paired, wer=0, entity_accuracy_pct=100),
+                  uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, trailing_lost_ms=0),
                   downlink=dict(paired, visqol_mos=4.6))
     if scenario == "aec":
         report["aecmos_model_sha256"] = AECMOS_MODEL[1]
@@ -164,8 +164,7 @@ class VoiceRunner(Isolated):
             self.assertTrue(os.access(row.executable, os.X_OK))
         self.assertEqual({name for name, row in rows.items() if row.can_floor_min},
                          {"webrtc-pion-p2p", "webrtc-chrome-tuned"})
-        self.assertEqual({name for name, row in rows.items() if row.can_cap_max and not row.budgeted},
-                         {"webrtc-pion-p2p"})
+        self.assertEqual({name for name, row in rows.items() if row.can_cap_max and not row.budgeted}, set())
         self.assertEqual({name for name, row in rows.items() if row.budgeted},
                          {"moq-native-direct", "moq-native-relay", "moq-js-direct", "moq-js-relay"})
 
@@ -342,8 +341,10 @@ class VoiceRunner(Isolated):
             self.assertIsNone(verify(name, buffer_wait_ms=None, agent={"opus_mode": "voip" if name == "ws-opus" else None}).max_latency_ms)
             with self.assertRaisesRegex(ValueError, "uncapped"):
                 verify(name, max_latency_ms=750)
-        self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
-        for bad in (None, 749):
+        pion = verify("webrtc-pion-p2p", requested_min=200, min_latency_ms=200, buffer_wait_ms=None,
+                      agent={"min_latency_ms": 200, "max_latency_ms": None, "opus_mode": "voip"})
+        self.assertIsNone(pion.max_latency_ms)
+        for bad in (750, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify("webrtc-pion-p2p", max_latency_ms=bad)
         with self.assertRaisesRegex(ValueError, "must not exceed"):

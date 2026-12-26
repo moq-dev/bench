@@ -30,7 +30,7 @@ const once = run.groups[group].scenarios.find((each) => groupOf(run, each) !== g
 const clip = down ? "reply.wav" : "conversation.wav";
 const PRICE = down
 	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
-	: ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
+	: ["uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 ---
 
 <Page run={run} tab="results" title={`${scenario.label} · Voice AI · bench.moq.dev`} description={`${scenario.about} What each ${down ? "caller" : "agent"} heard, and how late.`}>

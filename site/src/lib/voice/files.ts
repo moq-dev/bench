@@ -6,6 +6,7 @@ export const VOICE_DOCS: Docs = {
 	example: `run=$(curl -s https://bench.moq.dev/voice-latest.json | jq -r '.runs[0].run')
 curl -s "https://bench.moq.dev/$run" | jq '.cells
   | map_values(.summary // {} | {late: ."uplink.end_of_turn_ms".median,
+      trailing_lost_ms: ."uplink.trailing_lost_ms".median,
       wrong: ."uplink.wer".median, heard: ."uplink.speech_coverage_pct".median})'`,
 	evidence: {
 		"report.json": "The grader's metrics for this seed",
@@ -61,7 +62,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"epoch, schema_version": "Compare runs only when both match.",
 	},
 	rules: [
-		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Waiting buys words with time.",
+		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Report `uplink.trailing_lost_ms` alongside both. A null delay means no speech arrived or the ending lost at least 200 ms of speech.",
 		"Never quote ViSQOL, word error rate or a delay without the metrics in its `with` list. They cover only what arrived.",
 		"Never compare runs whose `epoch` or `schema_version` differ.",
 		"Report the spread across seeds, not just the median.",

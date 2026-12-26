@@ -35,6 +35,7 @@ export function history(runs: AnyRun[], network: string): History {
 			const values: Record<string, Mark> = {};
 			if (cell.status === "ok") {
 				for (const [key, spread] of Object.entries(cell.summary)) {
+					if (run.metrics[key]?.unavailable) continue;
 					values[key] =
 						spread && ([spread.median, spread.min, spread.max].map((value) => Number(value.toPrecision(6))) as Mark);
 				}
