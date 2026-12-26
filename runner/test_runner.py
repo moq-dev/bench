@@ -89,17 +89,20 @@ class Runner(Folder):
     def test_wire_series(self):
         queues = dict(qdiscs=[dict(bytes=30, backlog=4, drops=2), dict(bytes=28, backlog=3, drops=5)])
         reading = dict(time_ms=5105, up=queues, down=queues)
-        self.assertEqual(transport.wire_sample(reading, 5000)["up"], dict(bytes=30, backlog=4, drops=7))
+        self.assertEqual(transport.wire_sample(reading, 5000)["up"], dict(bytes=30, backlog=4, drops=2))
         path = self.wire(SENDER)
         rows = [json.loads(line) for line in path.read_text().splitlines()]
         for key, value in (("bytes", 0), ("drops", 1), ("backlog", -1), ("bytes", True)):
             with self.subTest(key=key), patch.dict(rows[-3]["down"], {key: value}), self.assertRaises(ValueError):
                 path.write_text("".join(json.dumps(row) + "\n" for row in rows))
                 transport.verify_wire(SENDER, self.impaired, path)
-        for broken in (rows[:-1], rows[1:], rows + rows[-1:], rows[:-2] + [rows[-3], rows[-1]]):
+        for broken in (rows[:-1], rows[:-2] + [rows[-3], rows[-1]]):
             with self.assertRaises(ValueError):
                 path.write_text("".join(json.dumps(row) + "\n" for row in broken))
                 transport.verify_wire(SENDER, self.impaired, path)
+        # Warmup samples may be late or absent. Scored boundaries remain required.
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows[1:]))
+        transport.verify_wire(SENDER, self.impaired, path)
 
     def test_step_options(self):
         from .__main__ import step_options

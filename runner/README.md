@@ -195,8 +195,8 @@ transmitted layers. Reject missing counters.
 
 Each A/V seed records `wire_series.jsonl` every 100 ms, including warmup. Each row
 has the actual `time_ms` relative to frame zero. Both `up` and `down` give the outer
-queue's cumulative transmitted `bytes`, its current `backlog` in bytes and the sum
-of cumulative `drops` across qdiscs. The chart divides transmitted bits by elapsed
+queue's cumulative transmitted `bytes`, its current `backlog` in bytes and the
+outer queue's cumulative `drops` counter. The chart divides transmitted bits by elapsed
 time. The scored bitrate also accounts for the change in queued bytes. Both
 use the same kernel readings at the start and end of scoring.
 

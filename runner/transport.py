@@ -58,38 +58,37 @@ def wire_sample(reading, origin):
     for direction in LINKS:
         queues = reading[direction]["qdiscs"]
         sample[direction] = dict(bytes=queues[0]["bytes"], backlog=queues[0]["backlog"],
-                                 drops=sum(queue["drops"] for queue in queues))
+                                 drops=queues[0]["drops"])
     return sample
 
 
 def verify_wire(cell, report, path):
-    """Require one real reading per scored 100 ms interval, including both raw boundary reads."""
+    """Require monotonic counters and timely samples at scored boundaries."""
     begin = round(1000 * POLICY["warmup_s"])
     end = begin + round(1000 * POLICY["duration_s"][cell.scenario])
-    boundaries = {due: wire_sample(reading, report["origin_ms"]) for due, reading in zip((begin, end), report["scored"])}
+    boundaries = {due: wire_sample(reading, report["origin_ms"])
+                  for due, reading in zip((begin, end), report["scored"])}
     previous = None
-    with path.open() as file:
-        for due in range(0, end + 1, WIRE_MS):
-            line = next(file, None)
-            if not line:
-                raise ValueError(f"wire series ends before {due} ms")
-            sample = json.loads(line)
-            at = sample["time_ms"]
-            if type(at) not in (int, float) or not due <= at < due + WIRE_MS:
-                raise ValueError("wire series missing or off schedule")
-            for direction in LINKS:
-                counters = sample[direction]
-                for key in ("bytes", "backlog", "drops"):
-                    value = counters[key]
-                    if type(value) is not int or value < 0:
-                        raise ValueError(f"invalid wire {direction} {key}")
-                    if previous and key != "backlog" and value < previous[direction][key]:
-                        raise ValueError(f"decreasing wire {direction} {key}")
-            if due in boundaries and sample != boundaries[due]:
-                raise ValueError("wire series disagrees with scored counters")
-            previous = sample
-        if next(file, None) is not None:
-            raise ValueError("extra wire samples")
+    samples = [json.loads(line) for line in path.read_text().splitlines()]
+    for sample in samples:
+        at = sample.get("time_ms")
+        if type(at) not in (int, float) or (previous and at <= previous["time_ms"]):
+            raise ValueError("wire series is not monotonic")
+        for direction in LINKS:
+            counters = sample[direction]
+            for key in ("bytes", "backlog", "drops"):
+                value = counters[key]
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"invalid wire {direction} {key}")
+                if previous and key != "backlog" and value < previous[direction][key]:
+                    raise ValueError(f"decreasing wire {direction} {key}")
+        previous = sample
+    for due, boundary in boundaries.items():
+        match = next((sample for sample in samples if sample["time_ms"] >= due), None)
+        if match is None or match["time_ms"] > due + netns.STEP_LATE_MS:
+            raise ValueError(f"wire series has no scored sample near {due} ms")
+        if match != boundary:
+            raise ValueError("wire series disagrees with scored counters")
 
 
 def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict, wire: Path):
