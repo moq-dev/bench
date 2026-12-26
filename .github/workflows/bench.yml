@@ -157,6 +157,37 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: nix develop .#publish --command python3 -m publish pull "$RUNNER_TEMP/data"
+      - name: Summarize changes since the previous run
+        if: inputs.action != 'deploy'
+        run: |
+          data="$RUNNER_TEMP/data"
+          # The only directory in the opened bundle names the upload, even on a repeat of an older run.
+          run_id=$(basename "$RUNNER_TEMP"/run/*/)
+          python3 - "$data" "$SUITE" "$run_id" > "$RUNNER_TEMP/pair" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          root, suite, run_id = sys.argv[1:]
+          pointer = {"av": "latest.json", "voice": "voice-latest.json"}[suite]
+          runs = json.loads((Path(root) / pointer).read_text())["runs"]
+          i = next(i for i, entry in enumerate(runs) if entry["run_id"] == run_id)
+          if i + 1 < len(runs):
+              current, previous = runs[i:i+2]
+              if all(current[key] == previous[key] for key in ("epoch", "schema_version")):
+                  print(previous["run"], current["run"], sep="\n")
+          PYTHON
+          mapfile -t pair < "$RUNNER_TEMP/pair"
+          if [ "${#pair[@]}" -eq 0 ]; then
+            echo "No previous run in this epoch and schema." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          nix develop .#publish --command python3 -m publish diff "$data/${pair[0]}" "$data/${pair[1]}" \
+            --out-json "$data/diff.json" --out-md "$data/diff.md"
+          # GitHub limits each step summary to 1 MiB. Both complete reports travel in the data artifact.
+          if [ "$(wc -c < "$data/diff.md")" -le 1048576 ]; then
+            cat "$data/diff.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The diff exceeds 1 MiB. See diff.md and diff.json in the data artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: data
         with:

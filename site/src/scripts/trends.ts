@@ -2,7 +2,7 @@
 
 import type { Metric, Mode } from "@/lib/data";
 import { absent, between, format, GAPS } from "@/lib/readout";
-import { type History, lanes, type Mark, type Point, segments, strokes } from "@/lib/trend";
+import { type History, lanes, type Mark, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
 import { get, keep, why } from "./load";
 import { drawing, node } from "./svg";
 
@@ -16,8 +16,9 @@ const root = document.querySelector<HTMLElement>(".trends");
 const form = root?.querySelector("form");
 const panels = root?.querySelector<HTMLElement>(".panels");
 const note = root?.querySelector<HTMLElement>(".note");
+const pins = root?.querySelector<HTMLElement>(".pins");
 const twin = root?.querySelector<HTMLElement>(".twin");
-if (!root || !form || !panels || !note || !twin) throw new Error("the trends markup changed");
+if (!root || !form || !panels || !note || !twin || !pins) throw new Error("the trends markup changed");
 const config: { base: string; metrics: Record<string, Metric>; adapters: { id: string; label: string }[] } = JSON.parse(
 	root.querySelector("script")?.textContent ?? "",
 );
@@ -55,7 +56,13 @@ function domain(all: Point[][], key: string): [number, number] {
 	return [bottom + step * Math.min(9, Math.floor((low - bottom) / step)), top];
 }
 
-function draw(points: Point[], keys: string[], domains: [number, number][]): SVGSVGElement {
+interface Row {
+	label: string;
+	points: Point[];
+	changes: ReturnType<typeof versionTransitions>;
+}
+
+function draw({ points, changes }: Row, keys: string[], domains: [number, number][]): SVGSVGElement {
 	const svg = drawing();
 	const times = points.map((point) => Date.parse(point.at));
 	const [first, last] = [Math.min(...times), Math.max(...times)];
@@ -109,6 +116,23 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 		y += HEAD + height + 12;
 	});
 	const bottom = y - 6;
+	// Give pin changes their own strip below the date and epoch labels.
+	const base = bottom + (split.length > 1 ? 36 : 20);
+	// Fit labels from newest to oldest. Keep the tick and hover details even if labels collide.
+	let right = WIDTH;
+	for (const [point, { names }] of [...changes].reverse()) {
+		const cx = x(point);
+		node(svg, "path", { class: "version", d: `M${cx} ${bottom - 6}v8 M${cx} ${base}v6` });
+		const label = names.join(", ");
+		// A 12px monospace label uses about 7px per glyph, fixed here with SVG textLength.
+		const width = label.length * 7;
+		const left = Math.max(0, Math.min(cx - width / 2, WIDTH - width));
+		if (left + width <= right) {
+			node(svg, "text", { x: left, y: base + 18, "font-family": "monospace", textLength: width }, label);
+			right = left - 7;
+		}
+	}
+	const height = base + (changes.size ? 22 : 0);
 	for (const [i, segment] of split.entries()) {
 		if (!i) continue;
 		const middle = (x(split[i - 1].at(-1) as Point) + x(segment[0])) / 2;
@@ -128,12 +152,13 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 		const lines = point.gap
 			? [GAPS[point.gap]]
 			: keys.map((key) => `${config.metrics[key].label}: ${say(key, point.values[key])}`);
+		lines.push(...(changes.get(point)?.lines ?? []));
 		node(svg, "rect", {
 			class: "hit",
 			x: left,
 			y: 20,
 			width: right - left,
-			height: bottom - 20,
+			height: height - 20,
 			"data-tip": `${date(point.at)}, epoch ${point.epoch}, schema ${point.schema_version}`,
 			"data-lines": lines.join("|"),
 		});
@@ -147,11 +172,11 @@ function draw(points: Point[], keys: string[], domains: [number, number][]): SVG
 			date(point.at),
 		);
 	});
-	svg.setAttribute("viewBox", `0 0 ${WIDTH} ${bottom + (split.length > 1 ? 36 : 20)}`);
+	svg.setAttribute("viewBox", `0 0 ${WIDTH} ${height}`);
 	return svg;
 }
 
-function table(rows: { label: string; points: Point[] }[], keys: string[]): HTMLTableElement {
+function table(rows: Row[], keys: string[]): HTMLTableElement {
 	const made = document.createElement("table");
 	made.className = "numbers";
 	const runs = [...new Map(rows.flatMap(({ points }) => points).map((point) => [point.run_id, point])).values()].sort(
@@ -171,21 +196,21 @@ function table(rows: { label: string; points: Point[] }[], keys: string[]): HTML
 	cell(head, "th", ["Stack"], "col");
 	for (const run of runs) cell(head, "th", [date(run.at), `epoch ${run.epoch}, schema ${run.schema_version}`], "col");
 	const body = made.createTBody();
-	for (const { label, points } of rows) {
+	for (const { label, points, changes } of rows) {
 		const row = body.insertRow();
 		cell(row, "th", [label], "row");
 		for (const run of runs) {
 			const point = points.find((found) => found.run_id === run.run_id);
-			if (!point) cell(row, "td", [GAPS.missing]);
-			else if (point.gap) cell(row, "td", [GAPS[point.gap]]);
-			else
-				cell(
-					row,
-					"td",
-					keys.map((key, i) =>
+			if (!point) {
+				cell(row, "td", [GAPS.missing]);
+				continue;
+			}
+			const lines = point.gap
+				? [GAPS[point.gap]]
+				: keys.map((key, i) =>
 						i ? `${config.metrics[key].label}: ${say(key, point.values[key])}` : say(key, point.values[key]),
-					),
-				);
+					);
+			cell(row, "td", [...lines, ...(changes.get(point)?.lines ?? [])]);
 		}
 	}
 	return made;
@@ -196,7 +221,7 @@ const pickers = [...form.querySelectorAll("select")];
 const pick = (name: string) => pickers.find((found) => found.name === name)?.value;
 
 async function update() {
-	if (!panels || !note || !twin) return;
+	if (!panels || !note || !twin || !pins) return;
 	const mine = ++turn;
 	const [metric = "", network = "", mode = "sender"] = ["metric", "network", "mode"].map(pick);
 	note.textContent = config.metrics[metric].about;
@@ -205,7 +230,7 @@ async function update() {
 		if (mine !== turn) return;
 		const rows = config.adapters
 			.filter(({ id }) => history[id])
-			.map(({ id, label }) => ({ label, points: history[id] }));
+			.map(({ id, label }) => ({ label, points: history[id], changes: versionTransitions(history[id]) }));
 		const keys = lanes(config.metrics, metric);
 		const domains = keys.map((key) =>
 			domain(
@@ -214,15 +239,16 @@ async function update() {
 			),
 		);
 		panels.replaceChildren(
-			...rows.map(({ label, points }) => {
+			...rows.map((row) => {
 				const figure = document.createElement("figure");
 				const caption = document.createElement("figcaption");
-				caption.textContent = label;
+				caption.textContent = row.label;
 				figure.className = "card";
-				figure.append(caption, draw(points, keys, domains));
+				figure.append(caption, draw(row, keys, domains));
 				return figure;
 			}),
 		);
+		pins.hidden = !rows.some((row) => row.changes.size);
 		twin.replaceChildren(table(rows, keys));
 		// A metric that this network is not scored on is in no run at all.
 		if (!rows.some(({ points }) => points.some((point) => point.gap || metric in point.values)))

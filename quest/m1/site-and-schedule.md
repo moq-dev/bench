@@ -94,7 +94,6 @@ Steps:
 
 - [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - publishes portable charts and `summary.json` for `README.md` and `moq.dev`
 - [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - enriches `bench.moq.dev` scenario and cell pages
-- [Annotate trends with component versions and emit run-over-run regression diffs](/quest/m1/version-trends-and-regression-diff.md) - adds version markers and CI regression diffs across published runs
 
 ## Closes
 
