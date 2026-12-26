@@ -9,7 +9,7 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..netns import mismatch, verify_server
+from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from .matrix import VoiceRow
 
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
@@ -33,17 +33,63 @@ class VoiceManifest:
     raw: dict
 
 
-def _endpoint(value, *, allow_missing=False):
+def _endpoint(value, *, allow_missing=False, field="endpoint"):
     if value is None and allow_missing:
         return None
     if not isinstance(value, str) or not re.fullmatch(r"10\.231\.0\.[123]:[1-9][0-9]{0,4}", value):
-        raise mismatch("endpoint", "media-veth address", value, "invalid voice media endpoint")
+        raise mismatch(field, "media-veth address", value, "invalid voice media endpoint")
     return value
+
+
+def rebound_ms(backend: dict) -> float | None:
+    """Use the supervisor's host clock, not the utterance-relative rebind_ms."""
+    phases = backend.get("phase_evidence")
+    if isinstance(phases, list):
+        times = [step.get("rebound_ms") for step in phases if isinstance(step, dict) and step.get("rebind") is True]
+        if len(times) == 1:
+            return times[0]
+    return None
+
+
+def _signaling(data, media, p2p, rebind_at_ms):
+    # P2P serves HTTP and UDP on the same port. LiveKit has a separate WebSocket port.
+    target = media if p2p else f"{PEER_IP}:7880"
+    if media.split(":")[0] != PEER_IP:
+        raise mismatch("signaling", PEER_IP, media, "wrong media peer")
+    for role, side in (("caller", data), ("agent", data["agent"])):
+        if role == "agent" and not p2p and "signaling" not in side:
+            continue
+        field = f"{role}.signaling"
+        entries = side.get("signaling")
+        if not isinstance(entries, list) or not entries:
+            raise mismatch(field, "non-empty list", entries, "missing live signaling sockets")
+        before = after = False
+        for entry in entries:
+            if not isinstance(entry, dict) or "local" not in entry:
+                raise mismatch(field, "socket observation", entry, "invalid signaling observation")
+            local = _endpoint(entry["local"], allow_missing=not p2p and role == "caller", field=f"{field}.local")
+            remote = _endpoint(entry.get("remote"), field=f"{field}.remote")
+            caller, peer = (local, remote) if role == "caller" else (remote, local)
+            ip = caller and caller.split(":")[0]
+            if (peer != target or (caller and ip not in (IMPAIRED_IP, REBOUND_IP))
+                    or any(int(addr.split(":")[1]) > 65535 for addr in (peer, caller) if addr)):
+                raise mismatch(field, f"caller veth to {target}", entry, "signaling left the media veth")
+            at = entry.get("monotonic_ms")
+            if type(at) not in (int, float) or not 0 <= at < math.inf:
+                raise mismatch(field, "finite non-negative monotonic_ms", at, "invalid signaling timestamp")
+            if rebind_at_ms is not None:
+                if p2p and ip == IMPAIRED_IP and at < rebind_at_ms:
+                    before = True
+                if at >= rebind_at_ms and (not p2p or (before and ip == REBOUND_IP)):
+                    after = True
+        if rebind_at_ms is not None and not after:
+            raise mismatch(field, f"rebind at {rebind_at_ms} ms", entries, "missing post-rebind signaling")
 
 
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
-                   expected_interface: str | None = None) -> VoiceManifest:
+                   expected_interface: str | None = None, require_rebind: bool = False,
+                   rebind_at_ms: float | None = None) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
@@ -130,6 +176,10 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     if expected_remote is not None and hop["remote"] != expected_remote:
         raise mismatch("hop.remote", expected_remote, hop["remote"], "wrong impairment endpoint")
     _endpoint(hop.get("local"), allow_missing=expected.transport in ("webtransport", "websocket"))
+    if expected.transport == "webrtc-udp":
+        if require_rebind and (type(rebind_at_ms) not in (int, float) or not 0 <= rebind_at_ms < math.inf):
+            raise mismatch("phase_evidence.rebound_ms", "finite non-negative timestamp", rebind_at_ms, "invalid rebind time")
+        _signaling(data, hop["remote"], expected.topology == "p2p", rebind_at_ms if require_rebind else None)
     if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
         raise mismatch("fallback/renegotiated", (False, False), (data.get("fallback"), data.get("renegotiated")),
                        "Voice adapter fallback or renegotiation invalidates the run")

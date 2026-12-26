@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -105,6 +106,17 @@ func pionVersion() (string, error) {
 	return "", errors.New("no pinned Pion version in build info")
 }
 
+type signal struct {
+	route
+	MonotonicMS float64 `json:"monotonic_ms"`
+}
+
+func (p *peer) observeSignal(local net.Addr, remote string) {
+	p.Lock()
+	defer p.Unlock()
+	p.signaling = append(p.signaling, signal{route{local.String(), remote}, monotonicMS(time.Now())})
+}
+
 // report writes the capture and everything this role observed.
 func (c *config) report(p *peer, name string, origin float64, extra map[string]any) error {
 	clock := map[string]string{"audio": "timestamps", "downlink": "downlink_timestamps"}[name]
@@ -146,7 +158,7 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
 		"sdp_features": negotiated(p.CurrentLocalDescription().SDP, p.CurrentRemoteDescription().SDP),
 		"versions":     map[string]string{"pion": version}, "media_interface": media,
-		"hop": last, "ice_pairs": p.routes, "ice_restarts": p.restarts,
+		"signaling": p.signaling, "hop": last, "ice_pairs": p.routes, "ice_restarts": p.restarts,
 		"received_payload_bytes": p.received, "rtcp_packets": p.readRTCP,
 	}
 	for k, v := range extra {
@@ -190,21 +202,19 @@ func (c *config) agent(ctx context.Context) error {
 		listening <- p.listen(capture)
 	}()
 
+	// Use the announced media port for TCP as well as UDP. Only SDP/ICE uses this path.
+	listener, err := net.Listen("tcp4", conn.LocalAddr().String())
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
 	finished := make(chan struct{})
-	var signaling []string
 	sessionRoutes := http.NewServeMux()
 	controlRoutes := http.NewServeMux()
 	handle := func(routes *http.ServeMux, path string, serve func(body []byte) (any, error)) {
 		routes.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
 			if path == "/session" {
-				host, _, err := net.SplitHostPort(r.RemoteAddr)
-				if err != nil {
-					p.fail(err)
-					return
-				}
-				p.Lock()
-				signaling = append(signaling, host)
-				p.Unlock()
+				p.observeSignal(listener.Addr(), r.RemoteAddr)
 			}
 			body, err := io.ReadAll(r.Body)
 			if err == nil {
@@ -275,12 +285,11 @@ func (c *config) agent(ctx context.Context) error {
 			}
 		}
 		sent := p.sent
-		peers := signaling
 		p.Unlock()
 		// Reply latency counts from the first synthesized chunk.
 		c.Metadata["burst_origin_ms"] = handoffs[0]
 		if err := c.report(p, "audio", origin, map[string]any{
-			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history, "signaling_peers": peers,
+			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
 			"encoded_bytes": map[string]int{"down": sent}, "tts_handoff_ms": handoffs,
 		}); err != nil {
 			return nil, err
@@ -305,11 +314,6 @@ func (c *config) agent(ctx context.Context) error {
 	defer controlListener.Close()
 	controlServer := &http.Server{Handler: controlRoutes}
 	go controlServer.Serve(controlListener)
-	// Use the announced media port for TCP as well as UDP. Only SDP/ICE uses this path.
-	listener, err := net.Listen("tcp4", conn.LocalAddr().String())
-	if err != nil {
-		return err
-	}
 	server := &http.Server{Handler: sessionRoutes}
 	go server.Serve(listener)
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"ready": conn.LocalAddr().String()}); err != nil {
@@ -373,14 +377,24 @@ func ipv4Of(ifaceName string) (string, error) {
 	return "", nil
 }
 
-func (c *config) post(path string, in, out any) error {
+func (c *config) post(p *peer, path string, in, out any) error {
 	// Never reuse a TCP connection tied to a previous ICE address.
 	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	response, err := client.Post("http://"+c.Endpoint+path, "application/json", bytes.NewReader(body))
+	request, err := http.NewRequest("POST", "http://"+c.Endpoint+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			p.observeSignal(info.Conn.LocalAddr(), info.Conn.RemoteAddr().String())
+		},
+	}))
+	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
@@ -442,7 +456,7 @@ func (c *config) negotiate(p *peer, options *webrtc.OfferOptions) error {
 		return err
 	}
 	var answer webrtc.SessionDescription
-	if err := c.post("/session", local, &answer); err != nil {
+	if err := c.post(p, "/session", local, &answer); err != nil {
 		return err
 	}
 	return p.SetRemoteDescription(answer)

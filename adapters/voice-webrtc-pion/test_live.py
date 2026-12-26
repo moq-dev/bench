@@ -18,8 +18,9 @@ class Pion(Live):
         self.assertEqual(manifest["ice_restarts"], 0)
         for endpoint in (manifest, manifest["agent"]):
             self.assertIsNone(endpoint["max_latency_ms"])
-        self.assertEqual(self.manifest(cells["cold-connect-200"])["agent"]["signaling_peers"], ["10.231.0.1"])
-        self.assertEqual(self.manifest(cells["nat-rebind"])["agent"]["signaling_peers"], ["10.231.0.1", "10.231.0.3"])
+        self.assert_p2p_signaling(manifest, "10.231.0.1")
+        self.assert_p2p_signaling(self.manifest(cells["cold-connect-200"]), "10.231.0.1")
+        self.assert_p2p_signaling(self.manifest(cells["nat-rebind"]), "10.231.0.1", "10.231.0.3")
         # The runner adds the caller's speaker.
         self.assertNotIn("presentation", manifest)
         self.assert_cold(cells["cold-connect-200"], 200)

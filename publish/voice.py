@@ -11,7 +11,7 @@ from pathlib import Path
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import verify_adapter
+from runner.voice.contract import rebound_ms, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
@@ -84,11 +84,13 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
             path, fingerprint, cell.profile_text(seed),
             "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
+        rebind = kind == "nat-rebind"
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
-                                  expected_remote=backend["endpoint"], expected_interface="veth-c")
+                                  expected_remote=backend["endpoint"], expected_interface="veth-c",
+                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-                                    profile=cell.profile, seed=seed, require_rebind=kind == "nat-rebind",
+                                    profile=cell.profile, seed=seed, require_rebind=rebind,
                                     require_live_reply=kind == "downlink-blackout")
         if verdict.as_dict() != impairment:
             raise ValueError("impairment.report.json does not support its verdict")
