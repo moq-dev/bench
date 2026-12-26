@@ -15,8 +15,9 @@ quest gate nix develop --command python3 -m runner .tmp/smoke --adapter moq-nati
 | `moq-native-direct` | `moq --connect` ↔ `moq --listen` | One adaptive 720p encoder |
 | `moq-native-relay` | `moq` → `moq-relay` → `moq` | 720p, 360p and 180p renditions; the player's ABR picks |
 
-The impaired role always dials. The peer role listens on `10.231.0.2`, or hosts
-the relay there and reaches it over its own loopback.
+The impaired role always dials `10.231.0.2`. The direct peer listens on that
+address. The relay listens on all addresses in the peer namespace so the
+unimpaired player or publisher and the exporters can dial `127.0.0.1`.
 
 ## Settings
 

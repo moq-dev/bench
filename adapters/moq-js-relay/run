@@ -8,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from contextlib import ExitStack
 from pathlib import Path
 from urllib.request import urlopen
@@ -17,7 +16,7 @@ from browser import browse, leave, parse, received, sent
 from evidence import active, egress, offered
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "moq-native"))
-from adapter import demand, publish, verify_demand  # noqa: E402
+from adapter import await_file, demand, publish, verify_demand  # noqa: E402
 
 PAGE, RELAY = (Path(os.environ[name]) for name in ("BENCH_MOQ_JS_RELAY", "BENCH_MOQ_NATIVE"))
 
@@ -59,8 +58,7 @@ def main():
         try:
             if args.role == "peer":
                 relay, address, metrics = start_relay(args.local_ip)
-                server.with_suffix(".tmp").write_text(json.dumps(address))
-                server.with_suffix(".tmp").replace(server)
+                publish(server, address)
                 with ExitStack() as stack:
                     if args.mode == "sender":
                         exporters = demand(stack, address["port"])
@@ -68,15 +66,17 @@ def main():
                     if args.mode == "sender":
                         verify_demand(exporters)
                         publish(args.control_dir / "received", {})
+                        # Keep the relay up through the publisher's final stats and socket read.
+                        await_file(args.control_dir / "left")
                 versions["moq-relay"] = (RELAY / "revision").read_text()
                 if args.mode == "receiver":
                     # Count relay egress before downstream loss, never decoder input or QUIC retransmits.
                     with urlopen(f"http://{metrics}/metrics") as response:
                         offered_bytes = {"encoded_bytes": {"down": egress(response.read().decode())}}
             else:
-                while not server.exists():
-                    time.sleep(0.01)
-                observed, decoded = browse(args, args.peer_ip, json.loads(server.read_text()), work, ladder=True)
+                observed, decoded = browse(args, args.peer_ip, await_file(server), work, ladder=True)
+                if args.mode == "sender":
+                    publish(args.control_dir / "left", {})
         finally:
             if relay:
                 # Every observation is in, and a graceful stop waits for the browsers' dead sessions.

@@ -58,8 +58,9 @@ roles crosses the impaired link. All file paths are absolute.
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
-   itself requires it. Publish files with an atomic rename. Bind an SFU or
-   relay on `10.231.0.2` and connect its unimpaired peer over `127.0.0.1`.
+   itself requires it. Publish files with an atomic rename. Reach the SFU or
+   relay at `10.231.0.2` across the veth and at `127.0.0.1` locally. A relay
+   can bind both by listening on all addresses in the peer namespace.
 2. The impaired role connects in both modes. Stock ICE gathers and selects
    the two `veth` addresses. Never rewrite candidates.
 3. As frame 0 starts playing, the sending role writes
@@ -114,6 +115,8 @@ not identify the backend, so the browser ends rely on Chromium's
 
 `h264_profile` is the six lowercase hex digits of the active H.264
 profile-level-id from WebRTC stats or the MoQ player's AVC codec string.
+On MoQ relay rows it describes the last played rendition. Its level can
+change when the player switches rungs.
 `audio_bitrate_bps` records the final encoder target. In both A/V and Voice,
 `opus_mode` is the encoder application (`voip` or `audio`), null for PCM or
 when the stack exposes no application readback. Pion and WebSocket Opus

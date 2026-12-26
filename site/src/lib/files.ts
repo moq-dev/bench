@@ -44,7 +44,7 @@ const FIELDS = {
 	"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
 	'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
 	'cells[…].seeds["<seed>"]':
-		"`metrics`, plus the observed encoder, decoder, route, byte counts, layers and `latency_budget`.",
+		"`metrics`, plus the observed encoder, decoder, route, byte counts, layers, `h264_profile`, `audio_bitrate_bps`, `opus_mode` and `latency_budget`.",
 	'metrics["<metric>"]':
 		"`label`, `unit`, `better` (`lower`, `higher`, `zero`, or `none` for a cost that is not a score), `objective` (true only for delivery completeness) and `with`: metrics you must report beside it.",
 	'scenarios["<suite>/<scenario>"]':
@@ -58,7 +58,7 @@ const RULES = [
 	"Never quote VMAF or ViSQOL without the metrics in its `with` list. They score only what arrived.",
 	"Never quote `video.freeze_pct` without `video.latency_ms.p95` (or vice versa): buffering trades delay for smoothness.",
 	"Never quote VMAF without `link.bitrate_bps`. Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
-	"Never compare `audio.visqol_mos` across different shipped Opus bitrates (32/48/64/99 kbps) as transport quality.",
+	"Check each seed’s `audio_bitrate_bps`. Never compare `audio.visqol_mos` across different Opus targets as transport quality.",
 	"Never rank stacks by VMAF per bit. VMAF levels off as the bitrate rises, so that favors whoever sends least.",
 	"Do not declare a subjective winner on latency, freezes, lip sync or VMAF without subjective tests; report paired trade-offs neutrally.",
 	"`encoded_bytes` and `layers` are each stack's own counts over the whole call, and do not all count the same things. Never compare stacks by them.",

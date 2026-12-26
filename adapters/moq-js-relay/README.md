@@ -33,6 +33,7 @@ The roles hand over through the control directory.
 | `origin.json` | Frame 0 started playing |
 | `sent` | The source clip ended. Queued media still drains |
 | `received` | The receiver finished its playout tail, so both browsers can stop |
+| `left` | In sender mode the publisher collected its final report and closed its browser, so the relay can stop |
 | `written` | The receiver wrote its media, so both roles can exit together |
 
 ## Media
