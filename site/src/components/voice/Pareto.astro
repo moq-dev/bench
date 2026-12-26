@@ -140,15 +140,9 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 									const spot = dots.length > 0 && label(dots[0], name);
 									return (
 										<g data-tip={`${adapter.label}, ${title}`} data-lines={lines.join("|")}>
-										<SeedDots points={dots} />
-										{spot && (
-											<Fragment>
-												{Math.hypot(spot.x - dots[0].x, spot.y - dots[0].y) > 15 && (
-													<path class="leader" d={`M${dots[0].x} ${dots[0].y}L${spot.x - 2} ${spot.y - 5}`} />
-												)}
-												<text class="name" x={spot.x} y={spot.y}>{name}</text>
-											</Fragment>
-										)}
+											{spot && <path class="leader" d={`M${dots[0].x} ${dots[0].y}L${spot.x + 3 * name.length} ${spot.y - 4}`} />}
+											<SeedDots points={dots} />
+											{spot && <text class="name" x={spot.x} y={spot.y}>{name}</text>}
 											{dropped.map((point, j) => (
 												<g class="dropped" data-seed={point.seed} transform={`translate(${edge + 41 + (i - (results.length - 1) / 2) * 12 + (j - (dropped.length - 1) / 2) * 4} ${point.y})`}>
 													<circle r="5" fill="var(--surface)" stroke="var(--pen)" />
