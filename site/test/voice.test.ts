@@ -98,7 +98,8 @@ test("the results page has a row for every stack in every test it charts", () =>
 		const inChart = found.some(
 			(text) => text.startsWith(label) && [late.text, wrong.text, beside(heard)].every((part) => text.includes(part)),
 		);
-		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)}`);
+		const trailing = readout(run, cell, "uplink.trailing_lost_ms");
+		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)} ${beside(trailing)}`);
 		expect([label, scenario, inChart || inTable]).toEqual([label, scenario, true]);
 	}
 });
