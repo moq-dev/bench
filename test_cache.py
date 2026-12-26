@@ -120,9 +120,6 @@ def entries(command):
         elif args[0] == "go":
             crate = Path(args[args.index("-C") + 1])
             yield from (p for p in FILES if p.is_relative_to(crate) and p.suffix in (".go", ".mod", ".sum"))
-        elif args[0] in ("bun", "npm"):
-            folder = Path(args[args.index("--cwd" if args[0] == "bun" else "--prefix") + 1])
-            yield from (p for p in FILES if p.parent == folder and p.name in INSTALL)
         elif args[0] != "quest":
             yield Path(args[0])
 
