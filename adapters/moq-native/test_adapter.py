@@ -2,11 +2,13 @@
 
 import json
 import math
+import os
 import subprocess
 import tempfile
 import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,6 +57,40 @@ class Hop(unittest.TestCase):
 
 
 class Ladder(unittest.TestCase):
+    def test_report_subscription(self):
+        # Drive the two clocks independently of the real exporter pipes. A
+        # second write by one exporter must not stand in for the other.
+        for silent in (False, True):
+            with self.subTest(silent=silent), ExitStack() as stack:
+                control = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                signal = control / "report-ready"
+                exporters = {}
+                for rung in ("video/low", "video/mid"):
+                    read, write = os.pipe()
+                    stack.callback(os.close, write)
+                    stream = stack.enter_context(os.fdopen(read, "rb"))
+                    exporters[rung] = SimpleNamespace(pid=os.getpid(), stdout=stream, write=write)
+                low, mid = exporters.values()
+                clocks = {}
+
+                def arm(fd, *, flags, initial):
+                    clocks[initial] = fd
+
+                def events():
+                    for source in (low, low, None if silent else mid):
+                        self.assertFalse(signal.exists())
+                        if source:
+                            os.write(source.write, b"frame")
+                            yield [source.stdout.fileno()], [], []
+                        else:
+                            yield [clocks[1]], [], []
+                    self.assertTrue(signal.exists())
+                    yield [clocks[2]], [], []
+
+                with (patch.object(os, "timerfd_settime", arm),
+                      patch.object(adapter.select, "select", side_effect=events())):
+                    adapter.watch_demand(exporters, dict(origin_ms=0, last_frame_ms=2000), control)
+
     def test_reports_only_what_was_sent(self):
         catalog = {"video": {"renditions": {
             "0.avc3": dict(codec="avc3.42c020", codedWidth=1280, codedHeight=720),

@@ -251,9 +251,9 @@ In sender mode, the relay peer also requests the two lower rungs over loopback.
 Both exporters must stay alive through the clip. On Clean all three rungs
 must transmit, and the lower two must keep advancing in the publisher's
 one-second reports during playback, including warmup. The first report must
-show frames on both lower rungs. Native reports follow the publisher clock,
-so the first interval can be short. A tick before lower-rung demand reaches
-the publisher voids the capture even if later reports show progress.
+show frames on both lower rungs. The native peer signals the report reader
+when both exporters deliver media or the first media second ends, whichever
+comes first. The publisher keeps its own clock and reports final totals at EOF.
 An impaired upload must transmit at least the lowest rung and can leave only
 consecutive top rungs dormant. In receiver mode the player alone selects
 renditions and Clean requires 720p.

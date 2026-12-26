@@ -40,7 +40,12 @@ defaults. The rest:
 
 The publisher's media report is read by a second local `moq`. `moq` exits when
 any of its stages ends, so reading it in the same process would cut the linger
-short.
+short. The publisher's one-second clock starts before frame 0. In relay
+sender mode the peer signals the reader once both exporters produce H.264,
+so a tick during subscription setup cannot become the first sample. The
+first media second also releases the reader if congestion suppresses a
+rung. The publisher sends final counters at EOF. The runner still requires
+a full clip's worth of advancing reports on Clean, including warmup.
 
 Timestamps are `moq play`'s own hand-off times. The runner adds the
 [display and speaker delay](../../runner/README.md#presentation).

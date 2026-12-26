@@ -123,7 +123,7 @@ def dialing(ip, port, bind):
             "--connect-tls-insecure", "--connect-websocket-enabled=false")
 
 
-def demand(stack, port):
+def demand(stack, port, *, stdout=subprocess.DEVNULL):
     """Keep the lower rungs wanted on the uplink without decoding or forwarding them over the veth."""
     connection = dialing("127.0.0.1", port, "127.0.0.1")
     env = {key: value for key, value in os.environ.items() if not key.startswith("MOQ_")}
@@ -132,34 +132,58 @@ def demand(stack, port):
     for rung in ("video/low", "video/mid"):
         command = [TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST,
                    "export", "--video-name", rung, "--audio", "off", "h264"]
-        child = stack.enter_context(subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
-                                                      stdout=subprocess.DEVNULL))
+        child = stack.enter_context(subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=stdout))
         stack.callback(stop_export, child)
         exporters[rung] = child
     return exporters
 
 
-def verify_demand(exporters, last_frame_ms=None):
+def verify_demand(exporters):
     """Check before releasing the publisher. A closed broadcast can itself fail an export."""
-    if last_frame_ms is not None:
-        # Native video tracks finish at EOF, before the player drains. Watch both
-        # processes together until the last source picture is due.
-        with ExitStack() as stack:
-            # A relative select timeout can be coalesced past EOF by Linux.
-            end = os.timerfd_create(time.CLOCK_MONOTONIC)
-            stack.callback(os.close, end)
-            os.timerfd_settime(end, flags=os.TFD_TIMER_ABSTIME, initial=last_frame_ms / 1000)
-            fds = [end]
-            for child in exporters.values():
-                fd = os.pidfd_open(child.pid)
-                stack.callback(os.close, fd)
-                fds.append(fd)
-            ready, _, _ = select.select(fds, [], [])
-            if ready == [end]:
-                return
     for rung, child in exporters.items():
         if (status := child.poll()) is not None:
             raise RuntimeError(f"{rung} exporter exited before clip end (status {status})")
+
+
+def watch_demand(exporters, timing, control):
+    """Start native reporting on first output and watch both exporters through the last picture."""
+    with ExitStack() as stack:
+        def alarm(at_ms):
+            fd = os.timerfd_create(time.CLOCK_MONOTONIC)
+            stack.callback(os.close, fd)
+            os.timerfd_settime(fd, flags=os.TFD_TIMER_ABSTIME, initial=at_ms / 1000)
+            return fd
+
+        # The CLI ticks every second from process start, independently of frame 0.
+        # A bandwidth-limited mid rung may never emit. In that case open the
+        # reader at the first media-second boundary so it still sees the rest.
+        first = alarm(timing["origin_ms"] + 1000)
+        end = alarm(timing["last_frame_ms"])
+        exits = set()
+        for child in exporters.values():
+            fd = os.pidfd_open(child.pid)
+            stack.callback(os.close, fd)
+            exits.add(fd)
+        events = exits | {first, end}
+        pipes = {child.stdout.fileno() for child in exporters.values()}
+        pending = pipes.copy()
+        sink = stack.enter_context(open(os.devnull, "wb"))
+        while True:
+            ready = set(select.select(events | pipes, [], [])[0])
+            if ready & exits:
+                verify_demand(exporters)
+            for fd in ready & pipes:
+                # moq export h264 flushes each access unit. Discard its bytes
+                # in the kernel without parsing or decoding the video.
+                if os.splice(fd, sink.fileno(), sys.maxsize):
+                    pending.discard(fd)
+                else:
+                    pipes.remove(fd)
+            if first in events and (not pending or first in ready or end in ready):
+                publish(control / "report-ready", {})
+                events.remove(first)
+            if end in ready:
+                return
 
 
 def stop_export(child):
@@ -405,16 +429,18 @@ def run(args, stack, work):
 
     if args.sending:
         start(args, endpoint)
+        if args.relay and direction == "up":
+            await_file(control / "report-ready")
         reader = report(stack, work, endpoint)
     if relay:
         timing = await_file(control / "origin.json")
         # Let the real player release frame 0 before adding demand.
         if direction == "up":
-            exporters = demand(stack, port)
+            exporters = demand(stack, port, stdout=subprocess.PIPE)
         catalog = fetch_catalog(stack, work, connection)
         publish(control / "catalog.json", catalog)
         if direction == "up":
-            verify_demand(exporters, timing["last_frame_ms"])
+            watch_demand(exporters, timing, control)
 
     if args.sending:
         observed, final = sent(args, endpoint, reader)
