@@ -15,14 +15,20 @@ runCommand "mediasoup-sfu-${pin}"
       cacert
     ];
     outputHashMode = "recursive";
-    # Include every optional esbuild binary so the hash is independent of the host platform.
-    outputHash = "sha256-6i80qJeAxzR06vqr23OgyRHnncnSv5ATjtLoj0EyTrI=";
+    # npm installs the host's optional esbuild binary.
+    outputHash =
+      {
+        aarch64-linux = "sha256-kWTJZCf8e9tvv/CT1bQzuRhEz6oorsi04i5XKoKzXzw=";
+        x86_64-linux = "sha256-cS6ZHHxrZzhHtGECsJSb+g0hWcAaZtFMKxqxQIq+1H0=";
+        aarch64-darwin = "sha256-/EKZio5RKI7UQ69aFRYafaw1txl24T+Nj3Ljyew1sgk=";
+      }
+      .${stdenvNoCC.hostPlatform.system};
   }
   ''
     export HOME=$TMPDIR
     cp ${./package.json} package.json
     cp ${./package-lock.json} package-lock.json
-    npm ci --ignore-scripts --no-audit --no-fund --os '*' --cpu '*'
+    npm ci --ignore-scripts --no-audit --no-fund
     mkdir $out
     mv node_modules $out/
   ''
