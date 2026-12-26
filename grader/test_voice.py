@@ -10,9 +10,10 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from . import audio, perceptual
-from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
+from .audio import STEP, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
 from .voice import align, calibrate, model, score
+from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned

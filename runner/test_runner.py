@@ -45,13 +45,13 @@ def report():
         startup=dict(warmup_s=POLICY["warmup_s"], time_to_first_frame_ms=50, time_to_720p_ms=24253,
                      time_to_first_audio_ms=60),
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
-                   max_freeze_ms=100, effective_fps=29, vmaf=dict(mean=99, p05=95),
+                   max_freeze_ms=200, cadence_jitter_ms=2, unreadable_frames=0, effective_fps=29, vmaf=dict(mean=99, p05=95),
                    latency_ms=dict(p50=50, p95=70)),
         audio=dict(audio_coverage_pct=100, silence_pct=0, underruns=0, visqol_mos=4.7,
                    clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
                    dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4,
                    latency_ms=dict(p50=60, p95=80)),
-        av_sync=dict(lip_sync_ms=dict(p50=-30, p95=10), within_10ms_pct=50, within_45ms_pct=100),
+        av_sync=dict(lip_sync_ms=dict(p05=-50, p50=-30, p95=10, abs_p95=50), within_10ms_pct=50, within_45ms_pct=100),
     )
 
 
@@ -206,7 +206,7 @@ class Runner(Folder):
         # Subjective lip sync offset and cadence do not fail the objective Clean integrity gate.
         relaxed = report()
         relaxed["video"]["effective_fps"] = 28.5
-        relaxed["av_sync"].update(lip_sync_ms={"p50": 60, "p95": 95}, within_45ms_pct=50)
+        relaxed["av_sync"].update(lip_sync_ms={"p05": 20, "p50": 60, "p95": 95, "abs_p95": 95}, within_45ms_pct=50)
         bundle.clean(relaxed, bundle.metrics(relaxed))
         for section, key, value in (
             ("startup", "time_to_first_frame_ms", None), ("startup", "time_to_first_audio_ms", None),

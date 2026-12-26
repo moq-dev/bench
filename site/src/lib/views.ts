@@ -13,14 +13,29 @@ export interface View {
 
 /** Objective completeness views come first; subjective trade-offs follow as neutral stats with paired context. */
 export const VIEWS: View[] = [
-	{ id: "frames", label: "Frames received", key: "video.frames_received_pct", also: ["video.effective_fps"] },
+	{
+		id: "frames",
+		label: "Frames received",
+		key: "video.frames_received_pct",
+		also: ["video.effective_fps", "video.unreadable_frames"],
+	},
 	{ id: "sound", label: "Sound received", key: "audio.audio_coverage_pct", also: ["audio.silence_pct"] },
-	{ id: "freeze", label: "Frozen picture", key: "video.freeze_pct", also: ["video.max_freeze_ms"] },
+	{
+		id: "freeze",
+		label: "Frozen picture",
+		key: "video.freeze_pct",
+		also: ["video.max_freeze_ms", "video.cadence_jitter_ms"],
+	},
 	{ id: "video-delay", label: "Video delay", key: "video.latency_ms.p95", also: ["video.latency_ms.p50"] },
 	{ id: "picture", label: "Picture quality", key: "video.vmaf.mean", also: [] },
 	{ id: "voice", label: "Voice quality", key: "audio.visqol_mos", also: [] },
 	{ id: "audio-delay", label: "Audio delay", key: "audio.latency_ms.p95", also: ["audio.latency_ms.p50"] },
-	{ id: "sync", label: "Lip sync", key: "av_sync.lip_sync_ms.p50", also: ["av_sync.within_45ms_pct"] },
+	{
+		id: "sync",
+		label: "Lip sync",
+		key: "av_sync.lip_sync_ms.p50",
+		also: ["av_sync.lip_sync_ms.abs_p95", "av_sync.within_45ms_pct"],
+	},
 	{
 		id: "startup",
 		label: "Time to 720p",
@@ -36,6 +51,8 @@ export const TABLES = [
 		keys: [
 			"video.freeze_pct",
 			"video.max_freeze_ms",
+			"video.cadence_jitter_ms",
+			"video.unreadable_frames",
 			"video.frames_received_pct",
 			"video.effective_fps",
 			"video.vmaf.mean",
@@ -67,8 +84,10 @@ export const TABLES = [
 	{
 		label: "Lip sync and cold start",
 		keys: [
+			"av_sync.lip_sync_ms.p05",
 			"av_sync.lip_sync_ms.p50",
 			"av_sync.lip_sync_ms.p95",
+			"av_sync.lip_sync_ms.abs_p95",
 			"av_sync.within_10ms_pct",
 			"av_sync.within_45ms_pct",
 			"startup.time_to_first_frame_ms",

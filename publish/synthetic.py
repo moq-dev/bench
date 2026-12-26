@@ -13,6 +13,7 @@ from pathlib import Path
 
 from grader.perceptual import DNSMOS_MODEL
 from grader.report import EPOCH, SCHEMA_VERSION
+from grader.video import freeze
 from runner.bundle import fingerprint, index
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
 from runner.netns import IMPAIRED_IP, PEER_IP
@@ -55,14 +56,17 @@ def report(cell: Cell, seed: int, salt: str) -> dict:
                      time_to_720p_ms=None if dead or late else 9000 * jig + 14000 * bad,
                      time_to_first_audio_ms=None if dead else 150 * jig + 500 * bad),
         video=dict(frames_received_pct=received, freeze_pct=100.0 if dead else 45 * bad * jig,
-                   max_freeze_ms=10000.0 if dead else 30 + 3000 * bad * jig, effective_fps=0.3 * received,
+                   max_freeze_ms=10000.0 if dead else 150 + 3000 * bad * jig if bad else 0,
+                   cadence_jitter_ms=None if dead else 35 * bad * jig, unreadable_frames=0 if dead else int(5 * bad * jig),
+                   effective_fps=0.3 * received,
                    latency_ms=None if dead else spread(delay, 1.6 * delay),
                    vmaf=None if dead else dict(mean=95 - 40 * bad * jig, p05=85 - 55 * bad * jig),
                    resolution_histogram={"1280x720": 300} if not bad else {} if dead else {"1280x720": 90, "640x360": 210}),
         audio=dict(sound(bad, dead), audio_coverage_pct=0.0 if dead else 100 - 25 * bad * jig, silence_pct=100.0 if dead else 20 * bad * jig,
                    underruns=int(12 * bad), latency_ms=None if dead else spread(delay - 5, 1.3 * delay),
                    visqol_mos=None if dead else 4.4 - 1.8 * bad * jig),
-        av_sync=dict(lip_sync_ms=None if dead else dict(p50=(wobble.random() - 0.5) * (20 + 80 * bad), p95=25 + 90 * bad),
+        av_sync=dict(lip_sync_ms=None if dead else dict(p05=-20 - 100 * bad, p50=(wobble.random() - 0.5) * (20 + 80 * bad),
+                                                      p95=25 + 90 * bad, abs_p95=30 + 110 * bad),
                      within_10ms_pct=None if dead else 90 - 60 * bad, within_45ms_pct=None if dead else 100 - 50 * bad))
 
 
@@ -141,7 +145,7 @@ def timeline(seconds: int, warmup: int) -> bytes:
         rows.append(json.dumps(dict(
             capture_index=index_, phase="steady" if shown >= 30 * warmup else "warmup", frame_id=shown, capture_ms=round(at + delay, 3),
             latency_ms=round(at + delay - shown * 1000 / 30, 3), lip_sync_ms=round(shift, 3), fresh=fresh,
-            freeze_ms=0 if fresh else round(max(0, at + delay - changed - 1000 / 30), 3), width=width, height=height)))
+            freeze_ms=0 if fresh else round(freeze(changed, at + delay, 0), 3), width=width, height=height)))
     return ("\n".join(rows) + "\n").encode()
 
 

@@ -7,6 +7,8 @@ import struct
 import tempfile
 import unittest
 
+from PIL import Image
+
 from grader.y4m import Video, barcode, decode
 from . import y4m
 
@@ -32,7 +34,10 @@ class TestCapture(unittest.TestCase):
     def test_every_size_fills_the_canvas(self):
         # An odd layer, one with another aspect and one under the reader's own minimum included.
         sizes = [(320, 180), (1280, 720), (480, 270), (240, 135), (320, 176), (160, 90), (1280, 720), (320, 180)]
-        frames = [i420(w, h, barcode(i, w)[: w * round(h * 36 / 720)].ljust(w * h, b'Y')) for i, (w, h) in enumerate(sizes)]
+        frames = []
+        for i, (w, h) in enumerate(sizes):
+            source = Image.frombytes("L", (1280, 720), barcode(i, 1280).ljust(1280 * 720, b'Y'))
+            frames.append(i420(w, h, source.resize((w, h), Image.Resampling.BILINEAR).tobytes()))
         histogram, video = self.capture(frames)
         self.assertEqual(histogram, {f"{w}x{h}": sizes.count((w, h)) for w, h in sizes})
         self.assertEqual([decode(video, i) for i in range(len(video))], list(range(len(sizes))))

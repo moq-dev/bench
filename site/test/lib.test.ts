@@ -71,12 +71,24 @@ test("a seed that measured nothing never becomes a number", () => {
 		seeds: ["none", "none", "none"],
 		spread: null,
 	});
+	expect(readout(run, cell, "video.cadence_jitter_ms").text).toBe("too few frames");
+	expect(readout(run, cell, "av_sync.lip_sync_ms.abs_p95").text).toBe("no pairs");
+	expect(readout(run, cell, "video.unreadable_frames").text).toBe("0");
 	const late = structuredClone(cell);
 	late.summary["startup.time_to_720p_ms"] = null;
 	late.seeds["1"].metrics["startup.time_to_720p_ms"] = null;
 	late.seeds["2"].metrics["startup.time_to_720p_ms"] = 9000;
 	late.seeds["3"].metrics["startup.time_to_720p_ms"] = null;
 	expect(readout(run, late, "startup.time_to_720p_ms").text).toBe("2 of 3 never");
+});
+
+test("shows signed lip sync tails and an unsigned magnitude alongside cadence and frame loss", () => {
+	expect(format(-82, run.metrics["av_sync.lip_sync_ms.p05"])).toBe("−82 ms");
+	expect(format(82, run.metrics["av_sync.lip_sync_ms.abs_p95"])).toBe("82 ms");
+	const context = (id: string) => VIEWS.find((view) => view.id === id)?.also;
+	expect(context("sync")).toContain("av_sync.lip_sync_ms.abs_p95");
+	expect(context("freeze")).toContain("video.cadence_jitter_ms");
+	expect(context("frames")).toContain("video.unreadable_frames");
 });
 
 test("every metric is in a table, heat is restricted to objective completeness, and view pairings are satisfied", () => {
@@ -191,7 +203,11 @@ test("the timeline counts frozen time as the grader does", () => {
 	const found = parse(text, 1);
 	expect(found[0]).toMatchObject({ at: 0, video: 100, audio: 120, sync: 20, size: "1280\u00d7720" });
 	const still = holds(found, 0, 0.5);
-	expect(still.reduce((sum, { from, to }) => sum + to - from, 0)).toBeCloseTo(0.4332, 3);
+	expect(still).toHaveLength(1);
+	expect(still[0].to - still[0].from).toBeCloseTo(0.5 - 0.0334 - 1 / 30, 9);
+	const cadence = parse([0, 2, 3, 5].map((i) => row((i * 1000) / 30)).join("\n"), 0);
+	expect(holds(cadence, 0, 0.2)).toEqual([]);
+	expect(holds(cadence, 0, 0.35)).toHaveLength(1);
 	expect(sizes(found, 0.6).map(({ size }) => size)).toEqual(["1280\u00d7720", "640\u00d7360"]);
 	expect(seconds(found, 0, 1)[0]).toMatchObject({ frames: 3, video: 100, audio: 120 });
 });

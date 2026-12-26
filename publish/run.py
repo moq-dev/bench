@@ -73,6 +73,8 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
         if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
             raise ValueError("presentation.json names the wrong plane or source")
         values = metrics(report)
+        if values["video.unreadable_frames"] > sum(report["video"]["resolution_histogram"].values()):
+            raise ValueError("more unreadable_frames than scored presentations")
         if cell.scenario == "clean":
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).

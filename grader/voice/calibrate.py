@@ -18,6 +18,7 @@ import numpy as np
 from .. import audio, perceptual
 from ..stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice_from_cache
 from .align import PERIOD, REPEATS, SPLICE_STEPS
+from .full_band import locate as full_band_locate
 from .model import ASR_MODEL_SHA256, model_dir
 from .report import EVIDENCE, validate
 from .rir import derive_masks, score_aec, synthesize_echo
@@ -282,13 +283,13 @@ def alignment_row(job):
                        credited=int(found[fake].sum()), limit=0)
             if kind in ("opus PLC", "repeat"):
                 # Concealment extends real voicing, so any waveform matcher credits some of it.
-                row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in audio.locate(reference, capture, np.arange(len(capture)) / MS))
+                row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in full_band_locate(reference, capture, np.arange(len(capture)) / MS))
             losses.append(row)
     return dict(asset=name, stretched=stretched, quality=quality, losses=losses)
 
 
 def alignment_checks(stamped, assets):
-    """Require time-stretched speech to pass Clean, and faked speech to earn no more than m0's matcher gives it."""
+    """Require time-stretched speech to pass Clean, and faked speech to earn no more than the original full-band matcher gives it."""
     with ProcessPoolExecutor(GRADE_JOBS) as pool:
         rows = list(pool.map(alignment_row, ((name, stamped[name], assets[name]) for name in CALLERS + REPLIES)))
     floor = POLICY["min_speech_coverage_pct"]
