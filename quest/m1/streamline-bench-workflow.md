@@ -39,5 +39,4 @@ Implementation steps:
 
 ## Related
 
-- [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - optimizes local `quest test` and dev-shell caching
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - runs `bench.yml` for the first publication

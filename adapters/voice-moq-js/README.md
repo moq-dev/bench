@@ -9,9 +9,9 @@ One pair of endpoints serves both rows of the [Voice runner](../../runner/README
 
 The caller is Chromium with `@moq/publish` as the microphone and `@moq/watch` as
 the speaker. The agent is a Bun process with `@moq/net`, `@moq/hang` and libopus
-(libav.js). The relay hop is the only difference between the rows. All packages
-are built from the pinned `moq` input into `$BENCH_VOICE_MOQ_JS`, because the
-capture namespaces have no network.
+(libav.js). The relay hop is the only difference between the rows. Before capture the runner
+builds the page, agent and worker offline in `.tmp/voice-moq-js/` using the
+pinned MoQ sources, packages and libav from the dev shell.
 
 Run from the repository root.
 

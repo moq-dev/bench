@@ -7,8 +7,8 @@ WebTransport. Run from the repository root on an idle benchmark host.
 quest gate nix develop --command python3 -m runner .tmp/js-relay --adapter moq-js-relay --scenario low-bw
 ```
 
-The dev shell bundles the page from the pinned `moq` input into
-`$BENCH_MOQ_JS_RELAY`, because the capture namespaces have no network. The relay
+Before capture the runner builds the shared page offline in `.tmp/moq-js-relay/`
+using the pinned MoQ sources, packages and libav from the dev shell. The relay
 is the native rows' `moq-relay`, from the same pin.
 
 [MoQ JS Direct](../moq-js-direct/) shares `browser.py`, `driver.mjs` and the page, all on the [shared driver](../chromium/).

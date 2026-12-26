@@ -76,4 +76,3 @@ Implementation steps:
 ## Related
 
 - [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - relies on zero-install `nix develop` for out-of-the-box local runs
-- [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - shares the fixed-output `node_modules` in Nix + offline `adapters/*/build` bundle boundary

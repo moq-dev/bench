@@ -77,10 +77,6 @@
               "kodecs-h264-encode"
             ];
           };
-          voice-moq-js = pkgs.callPackage ./adapters/voice-moq-js/package.nix {
-            inherit moq;
-            inherit (moq.packages.${system}) moq-libav;
-          };
           moq-native = pkgs.runCommand "moq-native" { } ''
             mkdir -p $out/bin
             ln -s ${moq-cli}/bin/moq ${moq.packages.${system}.moq-relay}/bin/moq-relay $out/bin/
@@ -94,12 +90,11 @@
             BENCH_PLAYWRIGHT = pkgs.playwright-driver;
             # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
             BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
-            BENCH_VOICE_MOQ_JS = voice-moq-js;
-            BENCH_MOQ_JS_RELAY = pkgs.callPackage ./adapters/moq-js-relay/package.nix {
-              inherit moq;
-              inherit (moq.packages.${system}) moq-libav;
-              inherit (voice-moq-js) workspace modules;
-            };
+            # JS bundles are built offline by adapters/*/build into the checkout.
+            BENCH_MOQ_SRC = moq.outPath;
+            BENCH_MOQ_MODULES = pkgs.callPackage ./adapters/voice-moq-js/package.nix { inherit moq; };
+            BENCH_MOQ_LIBAV = moq.packages.${system}.moq-libav;
+            BENCH_MOQ_REVISION = moq.rev or "unpinned";
             GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
             MEDIASOUP_WORKER_BIN = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${
               pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/worker.nix { }
@@ -145,6 +140,8 @@
               age
               bun
               nodejs_24
+              # Both publish and site tests render synthetic clips with drawtext and libx264.
+              ffmpeg-headless
               git
               (python3.withPackages (ps: [
                 ps.boto3
