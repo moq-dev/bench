@@ -21,6 +21,10 @@ test("formats without hiding a shortfall or a trace", () => {
 	expect(format(12.4, { unit: "ms", better: "zero" })).toBe("+12\u00a0ms");
 	expect(between(850, 1230, { unit: "ms", better: "lower" })).toBe("850\u00a0ms to 1.23\u00a0s");
 	expect(between(1050, 1230, { unit: "ms", better: "lower" })).toBe("1.05 to 1.23\u00a0s");
+	expect(format(-23, run.metrics["audio.loudness_lufs"])).toBe("−23.0\u00a0LUFS");
+	expect(format(0.08, run.metrics["audio.true_peak_dbtp"])).toBe("+0.1\u00a0dBTP");
+	expect(format(-0.01, run.metrics["audio.true_peak_dbtp"])).toBe("0.0\u00a0dBTP");
+	expect(between(-5.26, 0.23, run.metrics["audio.true_peak_dbtp"])).toBe("−5.3 to +0.2\u00a0dBTP");
 	const bits: Metric = { ...percent, unit: "bps", better: "none" };
 	expect([0, 64_400, 999_400, 2_345_000, 12_340_000].map((value) => format(value, bits))).toEqual([
 		"0\u00a0kbps",

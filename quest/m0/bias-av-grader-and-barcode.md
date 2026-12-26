@@ -114,4 +114,3 @@ Implementation steps:
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on these epoch-1 grader fixes
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - parallel A/V schema update; whichever lands second bumps `SCHEMA_VERSION` +1 over `main`
-- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - parallel A/V schema update sharing `grader/audio.py` pilot-cancellation and schema bump coordination

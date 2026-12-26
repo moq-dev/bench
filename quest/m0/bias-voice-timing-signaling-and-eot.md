@@ -35,7 +35,7 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
   `max_latency_ms: null` (`AGENTS.md` Rules 1, 3, 8). Keep the shipped
   `MAX_WAIT_MS = 2` rule in `grader/audio.py:unbroken()` untouched so audible
   `>= 2 ms` gaps on bufferless stacks stay aligned with
-  `perceptual-audio-and-aecmos-graders.md` and A/V grading stays unaffected
+  the perceptual audio graders and A/V grading stays unaffected
   (delegated maintainer decision).
 
 Implementation steps:
@@ -119,4 +119,3 @@ Implementation steps:
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - exercises Voice schema + in-band signaling before launch
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on these Voice bias fixes
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - parallel Voice schema update; whichever lands second bumps Voice `SCHEMA_VERSION` +1 over `main`
-- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - parallel Voice schema update; both preserve `grader/audio.py:MAX_WAIT_MS = 2`
