@@ -103,7 +103,11 @@ class Live(Isolated):
             thread.cell = cell
             output = root / cell.adapter / cell.profile
             with live_slot(), blame_host():
-                run.run_voice(output, adapter=cell.adapter)
+                try:
+                    run.run_voice(output, adapter=cell.adapter)
+                except Exception as error:
+                    error.add_note(str(cell))
+                    raise
             return output / cell.path / "1"
 
         def stamp(cache, source):
