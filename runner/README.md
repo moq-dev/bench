@@ -531,4 +531,6 @@ adds the speaker's delay:
   `downlink_timestamps.json` must be the first hand-off too.
 
 `presentation.json` records both planes, the caller's own hand-off times with the delay
-applied, or what the browser reported.
+applied, or what the browser reported. Its `active_ms` pair bounds the resource
+window on the monotonic clock, from the first turn's origin through the last
+audio sample in either direction.
