@@ -27,7 +27,7 @@ from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
 from .testing import Folder, in_netns, on_linux, receipts
 from .voice import network
-from .voice.matrix import VOICE_ADAPTERS, VoiceCell, voice_profiles
+from .voice.matrix import VOICE_ROWS, VoiceCell, voice_profiles
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
@@ -95,7 +95,7 @@ class Runner(Folder):
                 if cpu <= 2:
                     self.verify()
                 else:
-                    with self.assertRaisesRegex(ValueError, "exceeds 2%"):
+                    with self.assertRaisesRegex(ValueError, r"exceeds 2%: field=cpu_limited_pct expected='<= 2' actual=2\.001"):
                         self.verify()
 
         clean = Cell(SENDER.adapter, "bufferbloat", "clean", "sender")
@@ -113,7 +113,7 @@ class Runner(Folder):
                     self.verify()
         for value in (False, None, 0.1):
             with self.subTest(value=value), patch.dict(self.manifest, cpu_limited_pct=value):
-                with self.assertRaisesRegex(ValueError, "cpu_limited_pct"):
+                with self.assertRaisesRegex(ValueError, r"field=cpu_limited_pct expected=0\.0 actual="):
                     self.verify()
         del self.manifest["quality_limitation_durations"]["cpu"]
         with self.assertRaisesRegex(ValueError, "limitation"):
@@ -145,6 +145,80 @@ class Runner(Folder):
         with self.assertRaisesRegex(ValueError, "disagree on origin_ms"):
             self.verify(origin=5001)
 
+    def test_diagnostics_select_only_matching_jobs_and_baselines(self):
+        from . import __main__ as runner
+
+        cells = runner.select("webrtc-livekit-sfu", "livetok-parity", None, "receiver")
+        self.assertEqual([(cell.scenario, cell.mode) for cell in cells],
+                         [("clean", "sender"), *((name, "receiver") for name in GROUPS["livetok-parity"])])
+        cells = runner.select("moq-js-direct", "livetok-parity", "3g", "receiver")
+        self.assertEqual([(cell.scenario, cell.mode) for cell in cells], [("clean", "receiver"), ("3g", "receiver")])
+        self.assertFalse(runner.select(None, "workloads", "3g", None))
+        self.assertFalse(runner.select(SENDER.adapter, None, None, "receiver"))
+        self.assertEqual(bundle.selected_seeds([2, 3, 2], SEEDS), (2, 3))
+        for invalid in ([], [0], [1, 4]):
+            with self.assertRaises(ValueError):
+                bundle.selected_seeds(invalid, SEEDS)
+
+    def test_resume_preserves_unrelated_files_when_replacing_a_seed(self):
+        diagnostic = bundle.Diagnostic(self.root / "out", False, None, None)
+        seed = diagnostic.output / SENDER.path / "1"
+        seed.mkdir(parents=True)
+        graded = self.root / "graded"
+        graded.mkdir()
+        (graded / "comparison.mp4").write_bytes(b"new capture")
+        hashes = bundle.fingerprint(graded, ("comparison.mp4",))
+        with self.assertRaisesRegex(ValueError, "unrecognized diagnostic directory"):
+            diagnostic.save(graded, SENDER, 1, hashes)
+        (seed / ".verified.json").write_text("{}")
+        for name in ("notes.txt", "comparison.mp4/notes.txt"):
+            with self.subTest(name=name):
+                note = seed / name
+                note.parent.mkdir(exist_ok=True)
+                note.write_text("keep me")
+                with self.assertRaisesRegex(ValueError, "unexpected diagnostic entry"):
+                    diagnostic.save(graded, SENDER, 1, hashes)
+                self.assertEqual(note.read_text(), "keep me")
+                self.assertEqual((seed / ".verified.json").read_text(), "{}")
+                note.unlink()
+
+    def test_diagnostic_flags_never_publish(self):
+        from . import __main__ as runner
+
+        def stamp(command, check):
+            self.assertEqual(command[2], "--durations")
+            for seconds in command[3:]:
+                (command[1] / seconds).mkdir(parents=True)
+
+        def measure(stage, jobs, *args, diagnostic):
+            measured.extend(jobs)
+            self.assertEqual(diagnostic.output, output)
+            self.assertEqual(diagnostic.keep_failed, "--keep-failed" in flags)
+
+        def video(path):
+            seconds = int(path.parent.name)
+            return range(seconds * runner.FPS)
+
+        for flags in (["--suite", "workloads"], ["--mode", "receiver"], ["--seed", "2", "--seed", "3"],
+                      ["--keep-failed"], ["--resume"]):
+            output, measured = self.root / flags[0], []
+            with (self.subTest(flags=flags), patch.object(sys, "argv", ["runner", str(output), *flags]),
+                  patch.object(runner.perceptual, "prefetch"), patch.object(runner, "exclusive"),
+                  patch.object(runner, "build"), patch.object(runner, "Video", video),
+                  patch.object(runner.subprocess, "run", stamp), patch.object(runner, "measure", measure),
+                  patch.object(runner, "index", side_effect=AssertionError("diagnostic publication"))):
+                runner.main()
+                self.assertTrue(measured)
+                self.assertEqual({seed for _, seed in measured}, {2, 3} if "--seed" in flags else set(SEEDS))
+                self.assertFalse((output / "index.json").exists())
+
+    def test_contract_error_names_requested_cell_and_observation(self):
+        self.manifest["video_codec"] = "vp8"
+        with self.assertRaises(ValueError) as error:
+            self.verify()
+        for item in (f"cell={SENDER.path}", "seed=1", "field=video_codec", "expected='h264'", "actual='vp8'"):
+            self.assertIn(item, str(error.exception))
+
     def test_step_schedule(self):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         steps = [dict(direction="up", at_ms=at, bits_per_second=rate, scheduled_ms=35000 + at, applied_ms=35001 + at)
@@ -154,6 +228,10 @@ class Runner(Folder):
         for bad in (steps[:1], steps[::-1], [steps[0], {**steps[1], "bits_per_second": 1}],
                     [steps[0], {**steps[1], "applied_ms": 54999}], [steps[0], {**steps[1], "applied_ms": 56000}]):
             with self.subTest(steps=bad), patch.dict(self.impaired, steps=bad), self.assertRaisesRegex(ValueError, "step"):
+                self.verify(cell)
+
+        with patch.dict(self.impaired, steps=[steps[0], {**steps[1], "applied_ms": 54999}]):
+            with self.assertRaisesRegex(ValueError, "due_ms=55000 actual_ms=54999 delta_ms=-1 limit_ms=1000"):
                 self.verify(cell)
 
     def test_scored_bytes(self):
@@ -181,7 +259,10 @@ class Runner(Folder):
         self.assertEqual((merged["ice_pair"], merged["encoder"], merged["decoder"]), (PAIR, "x264", "lavc"))
         self.assertEqual(merged["versions"], dict(chromium="1.2.3", other="1.2.4"))
         self.assertEqual(merged["peer"], far)
-        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", PAIR), ("ice_pair", None)):
+        with self.assertRaisesRegex(ValueError, "roles selected different ICE pairs") as wrong_pair:
+            transport.merge(SENDER, near, {**far, "ice_pair": PAIR})
+        self.assertIn(f"expected={far['ice_pair']} actual={PAIR}", str(wrong_pair.exception))
+        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", None)):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "roles"):
                 transport.merge(SENDER, near, {**far, key: value})
         # An SFU's own peer uses the clean loopback, so only the impaired hop counts.
@@ -732,7 +813,7 @@ class Commands(unittest.TestCase):
         self.maxDiff = None
         self.assertEqual({str(Path(*cell.path.parts[1:])): self.sent(transport.LINKS, tomllib.loads(cell.profile(3)), staged)
                           for cell in matrix()}, expected["av"])
-        self.assertEqual({name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ADAPTERS)), name).profile_text(3)), flat)
+        self.assertEqual({name: self.sent(network.LINKS, tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(3)), flat)
                           for name in voice_profiles()}, expected["voice"])
 
     def test_bad_packet_queues(self):
@@ -757,6 +838,7 @@ class Launch(Folder):
             file.write_text("same")
         with patch.object(supervisor, "monitor"):
             supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
+            self.assertFalse((evidence / "stderr.log").exists())
             with patch.object(supervisor, "monitor", lambda *_: change(source, evidence)):
                 supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
 
@@ -797,19 +879,43 @@ class Netns(unittest.TestCase):
         executable = root / "adapters" / cell.adapter / "run"
         executable.parent.mkdir(parents=True)
         executable.symlink_to(FIXTURES / "av")
-        self.log = root / "log"
+        self.log = work / "evidence/stderr.log"
         with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
               # Fixture runs publish no scores, so they do not need an idle host.
               patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
-              self.log.open("w") as log,
-              patch.object(supervisor.subprocess, "Popen", lambda *args, popen=subprocess.Popen, **options:
-                           popen(*args, stderr=log, **options)),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
-            pins = transport.capture(cell, seed, source, work)
+            pins = transport.capture(cell, seed, source, work, keep_failed=True)
         self.assertEqual(pins, bend.get("versions", dict(chromium="145.0.0.1")))
         self.timestamps, self.presentation = (json.loads((work / name).read_text())
                                               for name in ("timestamps.json", "evidence/presentation.json"))
         return json.loads((work / "evidence/impairment.report.json").read_text())
+
+    def test_resume_rechecks_the_kernel_evidence_even_with_matching_hashes(self):
+        from . import __main__ as runner
+
+        cell = replace(SENDER, adapter=NATIVE["adapter"])
+        self.capture(cell, seed=2, **NATIVE)
+        work = self.log.parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            diagnostic = bundle.Diagnostic(root / "out", False, None, None)
+            graded = root / "graded"
+            graded.mkdir()
+            for name in ("timeline.jsonl", "comparison.mp4"):
+                (graded / name).write_bytes(b"test-only")
+            (graded / "report.json").write_text(json.dumps(report()))
+            hashes = runner.accept(cell, work, graded)
+            diagnostic.save(graded, cell, 2, hashes)
+            jobs = [(cell, 2)]
+            # Recheck the network using the fixture's abbreviated capture clock.
+            with patch.object(transport, "POLICY", dict(warmup_s=0.1, duration_s={cell.scenario: 0.1})):
+                self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), [])
+                path = diagnostic.output / cell.path / "2"
+                impairment = json.loads((path / "impairment.report.json").read_text())
+                impairment["seed"] = 3
+                (path / "impairment.report.json").write_text(json.dumps(impairment))
+                (path / ".verified.json").write_text(json.dumps(diagnostic.receipt(bundle.fingerprint(path))))
+                self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), jobs)
 
     def test_both_modes(self):
         # The fixture also requires isolated loopbacks and no route but the veth.

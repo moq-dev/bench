@@ -21,11 +21,6 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
 - ✅ Keep full published runs strictly all-or-nothing and no-retry (`AGENTS.md`
   Rule 5); any selective flag (`--suite`, `--mode`, `--seed`, `--keep-failed`)
   remains diagnostic-only and omits `index.json`.
-- ✅ Require `/quest/m0/harness-diagnostics-and-voice-blindness.md` under
-  `## Required` because Step 2 delegates `--suite`, `--mode`, `--seed`,
-  `--keep-failed`, and `--resume` to it while Step 3's `just smoke` recipe and
-  repro docs invoke those flags (rejected: leave under `## Related` and risk
-  parallel dispatch implementing `just smoke` before those flags exist).
 
 Implementation steps:
 
@@ -48,11 +43,8 @@ Implementation steps:
    - Support `--cache <DIR>` and `BENCH_CACHE_DIR` across `runner/__main__.py`,
      `runner/voice/run.py`, `grader/stamp.py`, and `grader/voice/model.py`
      (defaulting to `$XDG_CACHE_HOME/moq-bench` or `~/.cache/moq-bench`).
-   - Selective diagnostic flags (`--suite`, `--mode`, `--seed`, `--keep-failed`,
-     `--resume`) are owned by
-     [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md)
-     so all diagnostic CLI flags land once with one interface; reuse them in
-     the `just` recipes and README below.
+   - Reuse the runner's diagnostic flags (`--suite`, `--mode`, `--seed`, `--keep-failed`,
+     `--resume`) in the `just` recipes and README below.
    - Keep the single fixed host-wide lock path `LOCK = Path("/tmp/moq-bench.lock")`
      in `runner/host.py` so every user and service on the host shares one
      mutual-exclusion lock (`AGENTS.md` Rule 5), and fix multi-user
@@ -87,10 +79,6 @@ Implementation steps:
 ## Hosts
 
 - linux - netns `doctor` and runner tests run on Linux
-
-## Required
-
-- [Add diagnostic runner flags, typed VoiceRow, and Voice black-box blindness](/quest/m0/harness-diagnostics-and-voice-blindness.md) - supplies `--suite`, `--mode`, `--seed`, `--keep-failed`, and `--resume` used by `just smoke` and the repro docs
 
 ## Related
 
