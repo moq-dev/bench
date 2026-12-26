@@ -159,6 +159,10 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 
 	const pairs = [];
 	const trace = [];
+	// The agent sends silence continuously. Its RTP proves the return path
+	// survived the end of the utterance, even before ICE notices a dead pair.
+	const canReply = Promise.withResolvers();
+	let atEnd;
 	let polling = true;
 	const poll = (async () => {
 		while (polling) {
@@ -167,6 +171,11 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 			if (pair && JSON.stringify(pair) !== JSON.stringify(pairs.at(-1)?.pair))
 				pairs.push({ monotonic_ms: stamp(now()), pair });
 			trace.push({ monotonic_ms: stamp(now()), ...sample(stats, ({ type }) => (type === 'outbound-rtp' ? 'sent' : 'received')) });
+			if (caller && !aec && spoken !== undefined && now() >= spoken + clip_ms) {
+				const packets = trace.at(-1).received?.packetsReceived;
+				atEnd ??= packets;
+				if (packets > atEnd) canReply.resolve();
+			}
 			await sleep(100);
 		}
 	})();
@@ -217,7 +226,11 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 		}
 		recover().catch(reportError);
 		await sleep(spoken + clip_ms + TAIL_MS - now());
-		if (!aec) await signal('turn');
+		if (!aec) {
+			await canReply.promise;
+			await connected.promise;
+			await signal('turn');
+		}
 		origin = (await signaled('reply')).origin_ms - shift;
 		const ended = Math.max(origin + peer_clip_ms + min_latency_ms, spoken + clip_ms);
 		// In `aec` the last speech or echo still has to cross the uplink.

@@ -33,7 +33,10 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
 
 The caller restarts ICE in the background on Chromium's first `disconnected`
 or `failed` event in any call. The agent listens for a restart offer until
-hangup. Neither side knows when the link changes. A restart binds a new agent port, so `local` and `hop` describe the first
+hangup. Neither side knows when the link changes. The caller checks for
+incoming RTP from the agent's continuously live microphone during the usual
+end-of-turn tail. If the path has gone away before Chromium detects the loss,
+the caller waits for traffic to resume before requesting the reply. A restart binds a new agent port, so `local` and `hop` describe the first
 path and `hop_history` lists each one. `renegotiated` stays false only while
 the media features are unchanged.
 

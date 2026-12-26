@@ -133,6 +133,8 @@ class Chrome(Live):
         folders = self.run_cells(self.REBIND.adapter, "blackout-1500-mid")
         folders[self.REBIND.profile], _ = self.result(self.REBIND)
         for profile, folder in folders.items():
+            with self.subTest(profile=profile):
+                self.track(folder, "downlink")
             for role in ("agent", "caller"):
                 config = json.loads((folder / "control" / f"{role}.config.json").read_text())
                 self.assertEqual(config["call_mode"], "normal")
@@ -142,7 +144,6 @@ class Chrome(Live):
             metadata = json.loads((folder / "metadata.json").read_text())
             self.assertEqual(metadata["scenario"], profile)
             self.assertEqual(metadata["scenario_kind"], scenario_policy(profile)["kind"])
-            self.track(folder, "downlink")
 
     def result(self, cell):
         folder = self.folders[cell]
