@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from adapters.live_slots import live_slot
 from grader.stamp import stamp
 from grader.y4m import Video
 from runner import host, transport
@@ -37,7 +38,8 @@ class Live(unittest.TestCase):
             def record(name):
                 work = root / name
                 work.mkdir()
-                transport.capture(Cell(name, "livetok-parity", "low-bw", "sender"), 1, root / "source", work)
+                with live_slot():
+                    transport.capture(Cell(name, "livetok-parity", "low-bw", "sender"), 1, root / "source", work)
 
             with (built(ROOT / "adapters" / name / "run" for name in names), ThreadPoolExecutor(len(names)) as pool):
                 captures = {name: pool.submit(record, name) for name in names}

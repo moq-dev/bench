@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export BENCH_DATA=$work/data WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true ASTRO_TELEMETRY_DISABLED=1
-bun install --cwd site --frozen-lockfile
+adapters/install-js site
 python3 -m publish synthetic "$BENCH_DATA"
 cd site
 bun run build

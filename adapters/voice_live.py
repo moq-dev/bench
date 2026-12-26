@@ -13,12 +13,12 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
+from adapters.live_slots import COUNT, live_slot
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
 from grader.voice.report import EVIDENCE
@@ -26,19 +26,29 @@ from grader.voice.score import _alignment, _clock
 from runner.test_build import built
 from runner.test_voice import Isolated, blame_host, good_report, graded_by, idle_sample
 from runner.voice import run
-from runner.voice.matrix import AEC, POLICY, VoiceCell
+from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
 # The utterance must outlast the 5 s address rotation.
 UTTERANCE_S = 6.5
 ROOM = VOICE_ROLES[AEC["rir_asset_id"]][1]
 
 
-def synthetic_corpus(cache, source, reply_s):
+def utterance_s(profile):
+    kind = scenario_policy(profile)["kind"]
+    if kind in ("clean", "cold-connect", "downlink-blackout"):
+        return 2.5
+    if kind == "uplink-pareto":
+        # The mid-turn loss ends at 3 s. Keep a full second of recovery.
+        return 4
+    return UTTERANCE_S
+
+
+def synthetic_corpus(cache, source, profile, reply_s):
     """Write syllable-like noise bursts under the pinned asset IDs."""
     source.mkdir()
     noise = np.random.default_rng(3)
     assets = []
-    for asset_id, seconds in ((POLICY["uplink_asset_id"], UTTERANCE_S), (POLICY["downlink_asset_id"], reply_s)):
+    for asset_id, seconds in ((POLICY["uplink_asset_id"], utterance_s(profile)), (POLICY["downlink_asset_id"], reply_s)):
         count = int(seconds * RATE)
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
@@ -70,8 +80,6 @@ def keep_capture(source, work, destination):
 class Live(Isolated):
     # Cells to capture once for the whole class. Tests may also run their own with `run_cells`.
     CELLS = ()
-    # How many calls run together. None runs them all.
-    WORKERS = None
     REPLY_S = 4.5
     # Build tools that the adapter also runs its shipped code with.
     RUNTIMES = ()
@@ -94,14 +102,17 @@ class Live(Isolated):
         def run_cell(cell):
             thread.cell = cell
             output = root / cell.adapter / cell.profile
-            with blame_host():
+            with live_slot(), blame_host():
                 run.run_voice(output, adapter=cell.adapter)
             return output / cell.path / "1"
 
+        def stamp(cache, source):
+            synthetic_corpus(cache, source, thread.cell.profile, cls.REPLY_S)
+
         with (built({run.executable(cell.adapter) for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
-                             stamp_voice_from_cache=partial(synthetic_corpus, reply_s=cls.REPLY_S)),
-              ThreadPoolExecutor(cls.WORKERS or len(cells)) as pool):
+                             stamp_voice_from_cache=stamp),
+              ThreadPoolExecutor(COUNT) as pool):
             return dict(zip(cells, pool.map(run_cell, cells)))
 
     def run_cells(self, adapter, *profiles):

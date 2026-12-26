@@ -4,7 +4,13 @@ import json
 import os
 import shutil
 import subprocess
+import threading
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from unittest.mock import patch
+
+import tomli_w
 
 from .testing import in_netns, on_linux
 from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, good_report, graded_by, stamp_reply
@@ -13,68 +19,88 @@ from .voice.matrix import VOICE_ADAPTERS, VoiceCell, latency_budget, scenario_po
 from .voice.contract import VoiceAdapter
 
 
+class Early(VoiceCell):
+    def profile_text(self, seed):
+        """Move the fixture's rotation and mid-turn loss earlier. Keep the full kernel loss window."""
+        data = tomllib.loads(super().profile_text(seed))
+        policy = scenario_policy(self.profile)
+        steps = data[policy["direction"]]["steps"]
+        if "rebind_ms" in policy:
+            steps[0]["at"] = "0.5s"
+        elif policy.get("start_ms") == 1500:
+            # Half the lead-in still leaves over half the stream outside the blackout.
+            steps[0]["at"] = "0.75s"
+            steps[1]["at"] = f"{0.75 + policy['blackout_ms'] / 1000:g}s"
+        return tomli_w.dumps(data)
+
+
 class VoiceNetem(Isolated):
-    @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
-    @graded_by(fixture_grade)
-    @patch.dict(os.environ, FIXTURE_STOP_EARLY="1")
-    def test_missing_live_rebind_aborts_run(self):
-        # The executable exits before the 5 s step. Neither backend can claim a rebind.
-        for name in ("moq-native-direct", "ws-opus"):
-            output = self.root / name
-            with patch.object(run, "voice_matrix", return_value=[VoiceCell(name, "nat-rebind")]):
-                with self.assertRaises(subprocess.CalledProcessError):
-                    run.run_voice(output, adapter=name, profile="nat-rebind")
-            self.assertFalse(output.exists())
-            self.assertEqual(list(self.root.iterdir()), [])
+    def calls(self, cases):
+        """Run one matrix per worker. Only the main thread enters subTest and inspects results."""
+        thread = threading.local()
 
-    @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
-    @graded_by(fixture_grade)
-    @patch.object(run, "VOICE_SEEDS", (1,))
-    @blame_host()
-    def test_live_rebind(self):
-        for name in ("moq-native-direct", "ws-opus"):
-            output = self.root / name
-            cell = VoiceCell(name, "nat-rebind")
-            with patch.object(run, "voice_matrix", return_value=[cell]):
-                run.run_voice(output, adapter=name, profile="nat-rebind")
-            folder = output / cell.path / "1"
-            self.assertEqual(json.loads((folder / "impairment.report.json").read_text())["rebinds"], 1)
-            first, second = json.loads((folder / "adapter.json").read_text())["agent"]["peer_history"]
-            self.assertNotEqual(first, second)
-            self.assertTrue(first.startswith("10.231.0.1:"))
-            self.assertTrue(second.startswith("10.231.0.3:"))
+        def stamp(cache, source):
+            stamp_reply(cache, source)
+            (source / "fixture.json").write_text(json.dumps(thread.options))
 
-    @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
-    @patch.object(run, "VOICE_SEEDS", (1,))
-    def test_blackouts_drop_every_packet(self):
         def grade(source, work, destination):
             fixture_grade(source, work, destination)
             report = good_report()
             report["scenario"] = json.loads((work / "metadata.json").read_text())["scenario"]
             (destination / "report.json").write_text(json.dumps(report))
 
-        for name, profile, key in (("moq-native-direct", "blackout-1500-early", "up_bytes"),
-                                   ("ws-opus", "blackout-1500-mid", "up_bytes"),
-                                   ("moq-native-direct", "pareto-1500-1500", "up_bytes"),
-                                   ("ws-opus", "tts-blackout-2000", "down_bytes")):
-            with self.subTest(name=name, profile=profile), blame_host():
-                output = self.root / f"{name}-{profile}"
-                cell = VoiceCell(name, profile)
+        def record(index, cell, options):
+            thread.cell, thread.options = cell, options
+            output = self.root / str(index)
+            with blame_host():
+                run.run_voice(output, adapter=cell.adapter, profile=cell.profile)
+            return output / cell.path / "1"
 
-                def capture(row, latency, source, work, *, min_latency=0, capture=run.capture):
-                    self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
-                    capture(row, latency, source, work, min_latency)
+        with (graded_by(grade), patch.multiple(
+                run, executable=lambda name: FIXTURE, voice_matrix=lambda: [thread.cell],
+                stamp_voice_from_cache=stamp, exclusive=nullcontext, VOICE_SEEDS=(1,)),
+              ThreadPoolExecutor(len(cases)) as pool):
+            return [pool.submit(record, index, *case) for index, case in enumerate(cases)]
 
-                with (patch.object(run, "voice_matrix", return_value=[cell]), graded_by(grade),
-                      patch.object(run, "capture", capture)):
-                    run.run_voice(output, adapter=name, profile=profile)
-                folder = output / cell.path / "1"
+    @on_linux
+    def test_missing_live_rebind_aborts_run(self):
+        # The executable exits before the 5 s step. Neither backend can claim a rebind.
+        cases = [(VoiceCell(name, "nat-rebind"), {"stop_early": True}) for name in ("moq-native-direct", "ws-opus")]
+        for (cell, _), result in zip(cases, self.calls(cases)):
+            with self.subTest(cell=cell), self.assertRaises(subprocess.CalledProcessError):
+                result.result()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    @on_linux
+    def test_live_rebind(self):
+        cases = [(Early(name, "nat-rebind"), {}) for name in ("moq-native-direct", "ws-opus")]
+        for (cell, _), result in zip(cases, self.calls(cases)):
+            with self.subTest(cell=cell):
+                folder = result.result()
+                self.assertEqual(json.loads((folder / "impairment.report.json").read_text())["rebinds"], 1)
+                first, second = json.loads((folder / "adapter.json").read_text())["agent"]["peer_history"]
+                self.assertNotEqual(first, second)
+                self.assertTrue(first.startswith("10.231.0.1:"))
+                self.assertTrue(second.startswith("10.231.0.3:"))
+
+    @on_linux
+    def test_blackouts_drop_every_packet(self):
+        cases = [(Early(name, profile), {}) for name, profile in (
+            ("moq-native-direct", "blackout-1500-early"), ("ws-opus", "blackout-1500-mid"),
+            ("moq-native-direct", "pareto-1500-1500"), ("ws-opus", "tts-blackout-2000"))]
+
+        def capture(row, latency, source, work, *, min_latency=0, capture=run.capture):
+            profile = tomllib.loads((work / "profile.toml").read_text())["name"]
+            self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
+            capture(row, latency, source, work, min_latency)
+
+        with patch.object(run, "capture", capture):
+            results = self.calls(cases)
+        for (cell, _), result in zip(cases, results):
+            with self.subTest(cell=cell):
+                folder = result.result()
+                profile = cell.profile
+                key = "down_bytes" if profile == "tts-blackout-2000" else "up_bytes"
                 raw = json.loads((folder / "impairment.report.json").read_text())["raw"]
                 lost, restored = raw["phase_evidence"]
                 rows = [json.loads(line) for line in (folder / "wire_bytes_series.jsonl").read_text().splitlines()]
@@ -114,19 +140,16 @@ class VoiceNetem(Isolated):
         self.assertLess(restored["timestamp_ms"] - lost["timestamp_ms"], policy["blackout_ms"] + 500)
 
     @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
-    @patch.object(run, "VOICE_SEEDS", (1,))
     def test_unfair_replies_void_the_run(self):
         # With 50 payloads sent up front, less than half of the reply is left for the loss.
-        for name, change, reason in (("moq-native-direct", {"FIXTURE_BURST": "50"}, "unsent when the downlink blackout began"),
-                                     ("moq-native-direct", {"FIXTURE_TTS_SPEED": "1000"}, "outran the shared schedule"),
-                                     ("ws-opus", {"FIXTURE_TTS_SPEED": "1"}, "fell behind the shared schedule")):
-            cell = VoiceCell(name, "tts-blackout-2000")
-            with (self.subTest(change), blame_host(), patch.object(run, "voice_matrix", return_value=[cell]), patch.dict(os.environ, change),
-                  self.assertRaisesRegex(ValueError, reason)):
-                run.run_voice(self.root / "output", adapter=name, profile=cell.profile)
-            self.assertEqual(list(self.root.iterdir()), [])
+        cases = [(VoiceCell("moq-native-direct", "tts-blackout-2000"), {"burst": 50}),
+                 (VoiceCell("moq-native-direct", "tts-blackout-2000"), {"speed": 1000}),
+                 (VoiceCell("ws-opus", "tts-blackout-2000"), {"speed": 1})]
+        reasons = ("unsent when the downlink blackout began", "outran the shared schedule", "fell behind the shared schedule")
+        for (_, change), reason, result in zip(cases, reasons, self.calls(cases), strict=True):
+            with self.subTest(change), self.assertRaisesRegex(ValueError, reason):
+                result.result()
+        self.assertEqual(list(self.root.iterdir()), [])
 
     @on_linux
     def test_queue_entries_are_wire_packets(self):

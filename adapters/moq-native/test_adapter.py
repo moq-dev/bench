@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +15,7 @@ import numpy as np
 import tomli_w
 
 import adapter
+from adapters.live_slots import COUNT, live_slot
 from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
@@ -76,10 +78,22 @@ class Decoded(unittest.TestCase):
             adapter.decoded(whole, self.video(2, 640, 360), True)
 
 
+class ShortCell(Cell):
+    def profile(self, seed):
+        """Drop the rate at 2 s and restore it at 4 s, a fifth of the real scenario's times."""
+        profile = super().profile(seed)
+        if self.scenario != "cellular-step":
+            return profile
+        data = tomllib.loads(profile)
+        for step in data[self.direction]["steps"]:
+            step["at"] = f"{duration(step['at']) / 5:g}s"
+        return tomli_w.dumps(data)
+
+
 class Live(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Nothing here is graded, so it needs no lock, idle host or warmup.
+        # Nothing here is graded, so it needs no benchmark lock, idle host or warmup.
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
         cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
@@ -89,13 +103,32 @@ class Live(unittest.TestCase):
                             f"testsrc2=size=1280x720:rate=30:duration={seconds}", raw], check=True)
             stamp(Video(raw), 10000 * np.sin(np.arange(48000 * seconds) * 0.1), cls.root / name)
 
-    def capture(self, row, scenario, mode, source="source"):
+        # Set all durations before starting workers. The runner reads the same policy
+        # both when it launches a capture and when it verifies its counters.
+        clips = {"cellular-step": "long", "clean": "source", "low-bw": "source"}
+        POLICY["duration_s"] = {scenario: len(Video(cls.root / name / "video.y4m")) / 30
+                                for scenario, name in clips.items()}
+
+        def record(cell):
+            work = cls.root / f"{cell.adapter}-{cell.scenario}-{cell.mode}"
+            work.mkdir()
+            with live_slot():
+                try:
+                    capture(cell, 1, cls.root / clips[cell.scenario], work)
+                except Exception as error:
+                    error.add_note(str(cell))
+                    raise
+
+        cells = [ShortCell(row, GROUPS[scenario], scenario, mode)
+                 for scenario, rows in (("cellular-step", ("moq-native-relay",)),
+                                        ("low-bw", ("moq-native-direct",)),
+                                        ("clean", ("moq-native-direct", "moq-native-relay")))
+                 for row in rows for mode in ("sender", "receiver")]
+        with ThreadPoolExecutor(COUNT) as pool:
+            list(pool.map(record, cells))
+
+    def captured(self, row, scenario, mode):
         work = self.root / f"{row}-{scenario}-{mode}"
-        work.mkdir()
-        # These clips are shorter than a scored one, and the runner reads its counters as they end.
-        seconds = len(Video(self.root / source / "video.y4m")) / 30
-        with patch.dict(POLICY, duration_s={scenario: seconds}):
-            capture(Cell(row, GROUPS[scenario], scenario, mode), 1, self.root / source, work)
         video, audio = Video(work / "video.y4m"), read_wav(work / "audio.wav")
         shown, _ = clocks(work / "timestamps.json", len(video), len(audio))
         # The adapter logs hand-off. Only the runner adds the display and speaker.
@@ -110,7 +143,7 @@ class Live(unittest.TestCase):
         for row in ("moq-native-direct", "moq-native-relay"):
             for mode in ("sender", "receiver"):
                 with self.subTest(row=row, mode=mode):
-                    frames, audio, shown, manifest = self.capture(row, "clean", mode)
+                    frames, audio, shown, manifest = self.captured(row, "clean", mode)
                     # A busy host may cost late frames, which only the Clean gate grades.
                     self.assertEqual(frames, sorted(set(frames)))
                     self.assertEqual(frames[-1], 59)
@@ -123,24 +156,15 @@ class Live(unittest.TestCase):
         """The publisher must outlive what a slow link still queues when its files end."""
         for mode in ("sender", "receiver"):
             with self.subTest(mode=mode):
-                frames, audio, _, _ = self.capture("moq-native-direct", "low-bw", mode)
+                frames, audio, _, _ = self.captured("moq-native-direct", "low-bw", mode)
                 self.assertEqual(frames[-1], 59)
                 self.assertGreaterEqual(len(audio), 96000)
 
     def test_rendition_switch(self):
         """The player's own ABR changes rendition, and every picture keeps the size it was decoded at."""
-        profile = Cell.profile
-
-        def early(cell, seed):
-            """Drop the rate at 2 s and restore it at 4 s, a fifth of the real scenario's times."""
-            data = tomllib.loads(profile(cell, seed))
-            for step in data[cell.direction]["steps"]:
-                step["at"] = f"{duration(step['at']) / 5:g}s"
-            return tomli_w.dumps(data)
-
         for mode in ("sender", "receiver"):
-            with self.subTest(mode=mode), patch.object(Cell, "profile", early):
-                frames, _, shown, manifest = self.capture("moq-native-relay", "cellular-step", mode, "long")
+            with self.subTest(mode=mode):
+                frames, _, shown, manifest = self.captured("moq-native-relay", "cellular-step", mode)
                 self.assertEqual(frames, sorted(set(frames)))
                 rungs = {(entry["width"], entry["height"]) for entry in manifest["ladder"]["catalog_renditions"]}
                 sizes = {entry[1:] for entry in shown}
