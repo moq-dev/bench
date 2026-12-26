@@ -247,19 +247,24 @@ test("publish compares the uploaded run with its immediate predecessor in the sa
 	const steps = jobs.upload.steps;
 	const index = steps.findIndex((each) => each.name === name);
 	expect(steps[index].if).toBe("inputs.action != 'deploy'");
+	expect(steps[index]).toMatchObject({ env: { RUN_ID: "${{ needs.measure.outputs.run_id }}" } });
 	expect(steps[index - 1].run).toContain("publish pull");
 	expect(steps[index + 1].id).toBe("data");
 	for (const [suite, pointer] of Object.entries({ av: "latest.json", voice: "voice-latest.json" })) {
 		const root = join(temp, "diff", suite);
 		const data = join(root, "data");
 		const summary = join(root, "summary");
-		mkdirSync(join(root, "run", "current"), { recursive: true });
 		const run = (run_id: string, epoch = 1) => ({ run_id, epoch, schema_version: 1, run: `runs/${run_id}/run.json` });
 		const current = run("current");
 		const previous = run("before");
 		const compare = async (runs: ReturnType<typeof run>[]) => {
 			await Bun.write(join(data, pointer), JSON.stringify({ suite, runs }));
-			return step("upload", name, join(site, ".."), { SUITE: suite, RUNNER_TEMP: root, GITHUB_STEP_SUMMARY: summary });
+			return step("upload", name, join(site, ".."), {
+				SUITE: suite,
+				RUN_ID: current.run_id,
+				RUNNER_TEMP: root,
+				GITHUB_STEP_SUMMARY: summary,
+			});
 		};
 		expect((await compare([current])).ok).toBeTrue();
 		expect((await compare([current, run("other", 2)])).ok).toBeTrue();

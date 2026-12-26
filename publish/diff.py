@@ -70,6 +70,9 @@ def markdown(result: dict) -> str:
              "", f"{code(result['old_run'])} → {code(result['new_run'])}", "",
              "Only disjoint seed ranges and changes in measurement availability are listed. "
              "Paired metrics include overlapping ranges. A null means at least one seed had no measurement.",
+             "",
+             "With three seeds per run, about 1 in 10 unchanged continuous metrics will show disjoint ranges by chance. "
+             "A shift is not proof of a change or its cause.",
              "", "### Component pin changes", ""]
     if result["component_pin_changes"]:
         lines += ["| Adapter | Component | Old | New |", "| --- | --- | --- | --- |"]

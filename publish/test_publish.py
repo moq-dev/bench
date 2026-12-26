@@ -596,7 +596,11 @@ class RunDiff(unittest.TestCase):
         neutral, = result["neutral"]
         self.assertEqual((objective["change"], neutral["change"]), ("regression", "higher"))
         self.assertEqual(neutral["old"], self.old["cells"][self.path]["summary"]["video.vmaf.mean"])
-        table = diff.markdown(result).split("### Neutral trade-off shifts")[1]
+        report = diff.markdown(result)
+        header = report.split("### Component pin changes")[0]
+        self.assertIn("With three seeds per run, about 1 in 10 unchanged continuous metrics will show disjoint ranges "
+                      "by chance. A shift is not proof of a change or its cause.", header)
+        table = report.split("### Neutral trade-off shifts")[1]
         for pair in ("video.frames_received_pct [89, 91] → [70, 82]", "video.freeze_pct [0, 2] → [0, 2]",
                      "link.bitrate_bps [10, 30] → [10, 30]"):
             self.assertIn(pair, table)

@@ -159,11 +159,11 @@ jobs:
         run: nix develop .#publish --command python3 -m publish pull "$RUNNER_TEMP/data"
       - name: Summarize changes since the previous run
         if: inputs.action != 'deploy'
+        env:
+          RUN_ID: ${{ needs.measure.outputs.run_id }}
         run: |
           data="$RUNNER_TEMP/data"
-          # The only directory in the opened bundle names the upload, even on a repeat of an older run.
-          run_id=$(basename "$RUNNER_TEMP"/run/*/)
-          python3 - "$data" "$SUITE" "$run_id" > "$RUNNER_TEMP/pair" <<'PYTHON'
+          python3 - "$data" "$SUITE" "$RUN_ID" > "$RUNNER_TEMP/pair" <<'PYTHON'
           import json, sys
           from pathlib import Path
           root, suite, run_id = sys.argv[1:]
