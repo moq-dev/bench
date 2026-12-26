@@ -114,4 +114,3 @@ Implementation steps:
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on these epoch-1 grader fixes
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - parallel A/V schema update; whichever lands second bumps `SCHEMA_VERSION` +1 over `main`
-- [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - consumes updated A/V freeze and coverage metrics

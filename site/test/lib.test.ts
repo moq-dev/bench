@@ -3,6 +3,7 @@ import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
+import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes } from "@/lib/trend";
 import { copies, rows, TABLES, VIEWS } from "@/lib/views";
 import { keep } from "@/scripts/load";
@@ -221,4 +222,27 @@ test("a file that did not load is asked for again, and one that did is not", asy
 	const file = keep(() => answers[asked++]);
 	await expect(file("1")).rejects.toThrow("HTTP 500");
 	expect([await file("1"), await file("1"), asked]).toEqual(["rows", "rows", 2]);
+});
+
+function sample(...pairs: [number, number | null, number | null][]) {
+	const seeds = Object.fromEntries(pairs.map(([id, x, y]) => [id, { metrics: { x, y } }]));
+	return observations({ seeds }, "x", "y");
+}
+
+test("correlated and anti-correlated clusters select an observed seed after scaling both axes", () => {
+	// The two marginal medians never occur together. Raw L1 would prefer the seed at x=4000.
+	for (const sign of [1, -1]) {
+		const { points } = sample([1, 0, 5], [2, 4000, 5 - 5 * sign], [3, 10000, 5 + 5 * sign]);
+		expect(points[0]).toMatchObject({ seed: 1, x: 0, y: 5 });
+		expect(points.some(({ x, y }) => x === 4000 && y === 5)).toBe(false);
+	}
+});
+
+test("ties, constant axes and partial seeds retain their numeric seed identities", () => {
+	const { points, missing } = sample([10, 9, 1], [2, 9, 7], [1, null, 0], [5, 2, null]);
+	expect(points.map(({ seed }) => seed)).toEqual([2, 10]);
+	expect(missing.map(({ seed }) => seed)).toEqual([1, 5]);
+	expect(sample([10, 2, 2], [3, 2, 2], [20, 2, 2]).points[0].seed).toBe(3);
+	expect(sample([1, null, 1], [2, 2, null]).points).toEqual([]);
+	expect(sample([1, null, 1], [5, 0, 0]).points[0]).toMatchObject({ seed: 5, x: 0, y: 0 });
 });

@@ -30,8 +30,8 @@ Implementation steps:
      - **Portable light/dark SVG trade-off frontiers** (inline CSS
        `prefers-color-scheme`, crisp viewBox, zero JS):
        - A/V per scenario/mode: `Video p95 latency vs Picture frozen %` and
-         `Kernel link bitrate vs VMAF` (medians, min–max seed whiskers, and
-         paired `frames_received_pct` annotations).
+         `Kernel link bitrate vs VMAF` with visible `frames_received_pct`
+         annotations and a partial-outage lane for missing coordinates.
        - Voice: `WER vs End-of-Turn Latency` Pareto sweeps driven from
          `run.json`'s `groups["budget"].scenarios` (mirroring
          `site/src/components/voice/Pareto.astro` and `publish/voice.py:groups()`,
@@ -39,6 +39,10 @@ Implementation steps:
          6 `UNBUDGETED` WebRTC/WebSocket rows on the matching `blackout-*`
          scenarios plus MoQ's default 750 ms point and swept budgets—plot
          together), and `tts-blackout-2000` reply speech coverage vs TTFA.
+         Show dropped endings in a separate lane at their observed WER.
+       - Mirror `site/src/lib/tradeoff.ts` on both suites. Plot each seed's
+         paired coordinates, highlighting the seed nearest the two medians
+         by range-normalized L1 distance, breaking ties by seed number.
      - **Multi-stack overlaid dynamic timeline SVGs**: for dynamic A/V profiles
        (`cellular-step`, `cellular-deep`, `av-bloat`, `bw-drop`, `game-stream`,
        `screen-share`), read each stack's median-seed `timeline.jsonl` (when
@@ -76,6 +80,5 @@ Implementation steps:
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - produces the first live artifacts once published
 - [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - complementary interactive views on `bench.moq.dev`
-- [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - defines the medoid per-seed plotting and partial-outage / dropped-ending lane semantics that static SVGs should mirror
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - adds kernel-counted offered wire bitrate beside delivered wire bitrate on A/V reports
 - [Annotate trends with component versions and emit run-over-run regression diffs](/quest/m1/version-trends-and-regression-diff.md) - complementary run-over-run diff reporting
