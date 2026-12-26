@@ -52,9 +52,14 @@ export default {
 		}
 
 		const range = parse(request.headers.get("Range"));
+		// R2 returns the same bodyless object for every failed condition. Leave
+		// cache revalidation to R2 and check the 412 conditions on that same version.
+		const onlyIf = new Headers(request.headers);
+		onlyIf.delete("If-Match");
+		onlyIf.delete("If-Unmodified-Since");
 		let found: R2Object | R2ObjectBody | null;
 		try {
-			found = await env.RUNS.get(key, { range, onlyIf: request.headers });
+			found = await env.RUNS.get(key, { range, onlyIf });
 		} catch (error) {
 			// R2 throws on a range outside the object.
 			const held = range && (await env.RUNS.head(key));
@@ -64,11 +69,11 @@ export default {
 		}
 		if (!found) return missing(key, headers);
 		describe(found, headers, !!report);
-		// A failed precondition returns the object without a body.
-		if (!("body" in found)) {
-			const failedWritePrecondition = request.headers.has("If-Match") || request.headers.has("If-Unmodified-Since");
-			return new Response(null, { status: failedWritePrecondition ? 412 : 304, headers });
+		if (preconditionFailed(request.headers, found)) {
+			if ("body" in found) await found.body.cancel();
+			return new Response(null, { status: 412, headers });
 		}
+		if (!("body" in found)) return new Response(null, { status: 304, headers });
 		if (!range) {
 			headers.set("Content-Length", String(found.size));
 			return new Response(found.body, { headers });
@@ -80,6 +85,14 @@ export default {
 		return new Response(found.body, { status: 206, headers });
 	},
 };
+
+/** RFC 9110 §13.2.2 gives a strong If-Match comparison priority over the date. */
+function preconditionFailed(headers: Headers, found: R2Object) {
+	const match = headers.get("If-Match");
+	if (match !== null) return match !== "*" && !match.split(",").some((tag) => tag.trim() === found.httpEtag);
+	const since = headers.get("If-Unmodified-Since");
+	return since !== null && Math.floor(found.uploaded.getTime() / 1000) > Date.parse(since) / 1000;
+}
 
 /** Copy the type and caching the publisher set, and offer ranges. */
 function describe(found: R2Object, headers: Headers, alias: boolean) {

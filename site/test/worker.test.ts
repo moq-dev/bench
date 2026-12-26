@@ -113,6 +113,17 @@ test("returns the correct status for failed write preconditions", async () => {
 	expect((await ask(KEY, { headers: { "If-Match": '"missing"' } })).status).toBe(412);
 });
 
+test("evaluates report preconditions before cache revalidation", async () => {
+	const path = "latest/summary.json";
+	const etag = (await ask(path)).headers.get("etag") ?? "";
+	const past = new Date(0).toUTCString();
+	const status = async (headers: Record<string, string>) => (await ask(path, { headers })).status;
+	expect(await status({ "If-Match": etag, "If-None-Match": etag })).toBe(304);
+	expect(await status({ "If-Match": '"missing"', "If-None-Match": etag })).toBe(412);
+	expect(await status({ "If-Unmodified-Since": past, "If-None-Match": etag })).toBe(412);
+	expect(await status({ "If-Match": etag, "If-Unmodified-Since": past })).toBe(200);
+});
+
 test("answers a missing file as JSON, and a missing page as a page", async () => {
 	const file = await ask("runs/1/nope/run.json");
 	expect([file.status, await file.json()]).toEqual([404, { error: "runs/1/nope/run.json does not exist" }]);
