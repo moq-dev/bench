@@ -74,9 +74,14 @@ def manifest(cell: Cell, marked: bool) -> dict:
              "video_codec": "h264", "audio_codec": "opus", "encoder": "synthetic encoder", "decoder": "synthetic decoder",
              "versions": {name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in row.components},
              "encoded_bytes": {cell.direction: 1_000_000}, "ice_pair" if row.transport == "webrtc-udp" else "hop": hop}
+    if row.transport == "webrtc-udp":
+        cpu = 0 if cell.scenario == "clean" else 0.125
+        limits = dict(quality_limitation_reason="none", quality_limitation_durations=dict(bandwidth=0, cpu=cpu, none=10 - cpu, other=0))
+        value["cpu_limited_pct"] = 10 * cpu
+        if row.topology == "p2p":
+            value.update(limits)
     if row.topology == "sfu":
         rids = ["q", "h", "f"]
-        limits = dict(quality_limitation_reason="none", quality_limitation_durations=dict(bandwidth=0, cpu=0, none=9, other=0))
         value["simulcast"] = dict(
             encodings=[dict(rid=rid, active=True, scale_resolution_down_by=4 >> i) for i, rid in enumerate(rids)],
             sdp_rids=rids, sdp_video_codecs=["h264"], sfu_rids=rids,

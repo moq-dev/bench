@@ -122,6 +122,9 @@ path.
   "topology": "p2p", "transport": "webrtc-udp",
   "video_codec": "h264", "audio_codec": "opus",
   "encoder": "VideoToolbox", "decoder": "VideoToolbox",
+  "quality_limitation_reason": "none",
+  "quality_limitation_durations": {"bandwidth": 0, "cpu": 0, "none": 60, "other": 0},
+  "cpu_limited_pct": 0,
   "ice_pair": {"local": "10.231.0.1:43127", "remote": "10.231.0.2:48430"},
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224},
@@ -142,6 +145,16 @@ remain constant across all seeds and scenarios for a row. Additional
 diagnostics are preserved. The runner can check consistency with independent
 kernel counters and grader measurements. Adapter reviews must still verify
 the origin of runtime observations.
+
+WebRTC senders report the final quality limitation reason and cumulative
+durations in seconds from outbound video RTP stats. P2P reports them at the
+top level and SFUs report them for each simulcast layer. For each transmitting
+layer, divide CPU seconds by the sum of all four durations (zero share if
+all are zero). The highest share as a percentage is `cpu_limited_pct` in
+`adapter.json` and the corresponding seed in `run.json`. The runner checks
+the calculation and voids Clean on any CPU time and impaired captures above
+2%. Every browser A/V row drains for ten seconds plus its requested playout
+floor, including on Clean, so queued media can finish playing.
 
 Chromium WebRTC adapters must include the native `decoded_sizes` histogram
 returned by [the track writer](../adapters/chromium/), for example

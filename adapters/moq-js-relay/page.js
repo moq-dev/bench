@@ -5,7 +5,7 @@ import * as Watch from "@moq/watch";
 const name = Publish.Net.Path.from("bench.hang");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Epoch 1's deepest queue holds 2 s, but a rate step can stretch it. The LiveKit row waits as long.
-const TAIL_MS = 6000;
+const TAIL_MS = 10000;
 // The halving ladder of the SFU rows, as shares of the pixels. Without a relay, only its top encodes.
 const LADDER = { low: 0.0625, mid: 0.25, high: 1 };
 
