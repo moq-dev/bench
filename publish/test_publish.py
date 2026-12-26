@@ -524,6 +524,7 @@ class Voice(Cases, unittest.TestCase):
         return {
             "voided: speech bypassed the link": ("byte floor", edit(cell / "adapter.json", lambda value: value["encoded_bytes"].update(up=3_000_000))),
             "voided: fallback transport": ("expected runtime transport", edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
+            "voided: missing agent": ("field=agent", edit(cell / "adapter.json", lambda value: value.pop("agent"))),
             "voided: fell back": ("fallback", edit(cell / "adapter.json", lambda value: value.update(fallback=True))),
             "voided: other budget": ("max_latency_ms", edit(cell / "adapter.json", lambda value: value.update(max_latency_ms=1500))),
             "voided: wrong seed": ("wrong impairment", edit(cell / "backend.json", lambda value: value.update(seed=1))),

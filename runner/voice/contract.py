@@ -64,7 +64,9 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("sample_rate_hz", rate, sample_rate, "unexpected negotiated sample rate")
     if type(channels) is not int or channels != 1:
         raise mismatch("channels", 1, channels, "Voice AI requires mono audio")
-    endpoints = (data, data["agent"]) if isinstance(data.get("agent"), dict) else (data,)
+    if not isinstance(data.get("agent"), dict):
+        raise mismatch("agent", "object", data.get("agent", "missing"), "missing agent observations")
+    endpoints = (data, data["agent"])
     for role in endpoints:
         opus_mode = role.get("opus_mode")
         if "opus_mode" not in role or opus_mode not in (None, "audio", "voip"):
@@ -88,7 +90,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         if "max_latency_ms" not in data or observed_latency is not None:
             raise mismatch("max_latency_ms", None, data.get("max_latency_ms", "missing"), "uncapped row requires null")
         if expected.transport == "webrtc-udp":
-            for role in (data, data.get("agent", {})):
+            for role in endpoints:
                 waits = role.get("buffer_wait_ms")
                 if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
                     raise mismatch("buffer_wait_ms", "non-negative waits", waits, "uncapped WebRTC needs both endpoints")

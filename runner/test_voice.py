@@ -285,6 +285,10 @@ class VoiceRunner(Isolated):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "opus_mode"):
                 verify("ws-pcm16", **bad)
         verify("ws-opus", opus_mode="audio")
+        for name in ("ws-opus", "webrtc-pion-p2p"):
+            for bad, field in ((None, "agent"), ([], "agent"), ({}, "opus_mode"), ({"opus_mode": None}, "opus_mode")):
+                with self.subTest(name=name, agent=bad), self.assertRaisesRegex(ValueError, f"field={field}"):
+                    verify(name, max_latency_ms=750 if name == "webrtc-pion-p2p" else None, agent=bad)
         for name in ("webrtc-livekit-sfu", "webrtc-chrome-default", "webrtc-chrome-tuned"):
             self.assertIsNone(verify(name).max_latency_ms)
             for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
