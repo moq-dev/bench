@@ -1,206 +1,305 @@
-type Item = { id: string; label: string; evidence: string };
-type Config = { items: Item[]; defaultA: string; defaultB: string; seed: number; mode: string };
+import { type Comparison, intervals, select } from "@/lib/compare";
+import { finish, holds, parse, sizes } from "@/lib/timeline";
+import { get, why } from "./load";
+import { drawing, ms, node, size } from "./svg";
 
-const root = document.querySelector<HTMLElement>("[data-comparator]");
-if (root) {
-	const config = JSON.parse(root.querySelector("script")?.textContent ?? "{}") as Config;
-	const videos = [...root.querySelectorAll<HTMLVideoElement>("video[data-side]")];
-	const a = root.querySelector<HTMLSelectElement>("select[name=a]");
-	const b = root.querySelector<HTMLSelectElement>("select[name=b]");
-	const mode = root.querySelector<HTMLSelectElement>("select[name=mode]");
-	const seed = root.querySelector<HTMLSelectElement>("select[name=seed]");
-	const chart = root.querySelector<SVGSVGElement>("svg");
-	const status = root.querySelector<HTMLElement>("[role=status]");
-	const item = (id: string) => config.items.find((found) => found.id === id);
-	const choices = () => {
-		const found = config.items.filter((each) => each.id.endsWith(`/${mode?.value ?? config.mode}`));
-		return found.length ? found : config.items;
-	};
-	const updateQuery = () => {
-		const query = new URLSearchParams({
-			a: a?.value ?? config.defaultA,
-			b: b?.value ?? config.defaultB,
-			mode: mode?.value ?? config.mode,
-			seed: seed?.value ?? String(config.seed),
-		});
-		history.replaceState(null, "", `${location.pathname}?${query}`);
-	};
-	const fill = () => {
-		const found = choices();
-		for (const select of [a, b]) {
-			if (!select) continue;
-			const previous = select.value;
-			select.replaceChildren(
-				...[...new Map(found.map((each) => [each.id.split("/")[0], each])).values()]
-					.sort((x, y) => x.label.localeCompare(y.label, "en", { sensitivity: "base" }))
-					.map((each) => new Option(each.label, each.id.split("/")[0])),
-			);
-			if ([...select.options].some((option) => option.value === previous)) select.value = previous;
-		}
-	};
-	const current = () => {
-		const ids = choices();
-		const selected = [a?.value, b?.value].map((id, i) => item(`${id}/${mode?.value ?? config.mode}`) ?? ids[i]);
-		return selected.map((found) => found && { ...found, seed: Number(seed?.value ?? config.seed) });
-	};
-	const draw = async () => {
-		if (!chart) return;
-		chart.replaceChildren();
-		const selected = current();
-		if (selected.some((found) => !found)) return;
-		const rows = await Promise.all(
-			selected.map(async (found) => {
-				try {
-					const response = await fetch(`${found.evidence}${found.seed}/timeline.jsonl`);
-					return response.ok ? response.text() : "";
-				} catch {
-					return "";
-				}
-			}),
-		);
-		const parsed = rows.map((text) =>
-			text
-				.trim()
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line) as Record<string, unknown>)
-				.filter((row) => typeof row.capture_ms === "number"),
-		);
-		const wires = await Promise.all(
-			selected.map(async (found) => {
-				try {
-					const response = await fetch(`${found.evidence}${found.seed}/wire_series.jsonl`);
-					return response.ok
-						? (await response.text())
-								.trim()
-								.split("\n")
-								.filter(Boolean)
-								.map((line) => JSON.parse(line) as Record<string, any>)
-						: [];
-				} catch {
+type Selection = NonNullable<ReturnType<typeof select>>;
+
+async function evidence({ pair, mode }: Selection, { warmup, duration }: Comparison) {
+	return Promise.all(
+		pair.map(async ({ label, folder }) => {
+			const wire = async () => {
+				const response = await fetch(folder + "wire_series.jsonl");
+				if (response.status === 404) return [];
+				if (!response.ok) throw new Error("HTTP " + response.status);
+				return intervals(await response.text(), mode, warmup);
+			};
+			let warning = "";
+			const [frames, link] = await Promise.all([
+				get(folder + "timeline.jsonl")
+					.then((response) => response.text())
+					.then((text) => parse(text, warmup)),
+				wire().catch((error) => {
+					warning = why(error);
 					return [];
-				}
-			}),
-		);
-		const duration = Math.max(1, ...parsed.flatMap((each) => each.map((row) => Number(row.capture_ms) / 1000)));
-		chart.setAttribute("viewBox", `0 0 1000 180`);
-		for (const [side, values] of parsed.entries()) {
-			const fresh = values.filter((row) => row.fresh !== false);
-			const path = fresh
-				.map(
-					(row, i) =>
-						`${i ? "L" : "M"}${(Number(row.capture_ms) / 1000 / duration) * 980 + 10} ${25 + side * 65 - Math.min(20, Number(row.latency_ms ?? 0) / 20)}`,
-				)
-				.join(" ");
-			const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-			line.setAttribute("d", path);
-			line.setAttribute("class", `series side-${side}`);
-			chart.append(line);
-			const lip = document.createElementNS("http://www.w3.org/2000/svg", "path");
-			lip.setAttribute(
-				"d",
-				fresh
-					.map(
-						(row, i) =>
-							`${i ? "L" : "M"}${(Number(row.capture_ms) / 1000 / duration) * 980 + 10} ${45 + side * 65 - Math.min(15, Math.abs(Number(row.lip_sync_ms ?? 0)) / 10)}`,
-					)
-					.join(" "),
-			);
-			lip.setAttribute("class", `lip side-${side}`);
-			chart.append(lip);
-			for (const [i, row] of values.entries()) {
-				if (i === 0 || row.width == null || row.height == null) continue;
-				const band = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-				band.setAttribute("x", String((Number(row.capture_ms) / 1000 / duration) * 980 + 10));
-				band.setAttribute("y", String(58 + side * 65));
-				band.setAttribute("width", "3");
-				band.setAttribute("height", String(Number(row.height) >= 720 ? 5 : Number(row.height) >= 360 ? 3 : 1));
-				band.setAttribute("class", `resolution side-${side}`);
-				chart.append(band);
-			}
-			for (const row of values) {
-				if (row.fresh !== false) continue;
-				const freeze = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-				freeze.setAttribute("x", String((Number(row.capture_ms) / 1000 / duration) * 980 + 10));
-				freeze.setAttribute("y", String(50 + side * 70));
-				freeze.setAttribute("width", "3");
-				freeze.setAttribute("height", "12");
-				freeze.setAttribute("class", "freeze");
-				chart.append(freeze);
-			}
-			for (const row of wires[side]) {
-				const sample = row.up ?? row.down;
-				if (!sample) continue;
-				const wireLine = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-				wireLine.setAttribute("cx", String((Number(row.time_ms) / 1000 / duration) * 980 + 10));
-				wireLine.setAttribute("cy", String(68 + side * 65 - Math.min(12, Number(sample.bytes ?? 0) / 1000000)));
-				wireLine.setAttribute("r", "1.5");
-				wireLine.setAttribute("class", `wire side-${side}`);
-				chart.append(wireLine);
-				if (sample.drops) {
-					const drop = document.createElementNS("http://www.w3.org/2000/svg", "path");
-					drop.setAttribute("d", `M${(Number(row.time_ms) / 1000 / duration) * 980 + 10} ${70 + side * 65}v8`);
-					drop.setAttribute("class", "drop");
-					chart.append(drop);
-				}
-			}
-		}
-		for (const y of [20, 90, 160]) {
-			const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-			line.setAttribute("d", `M10 ${y}H990`);
-			line.setAttribute("class", "axis");
-			chart.append(line);
-		}
-	};
-	const load = () => {
-		const selected = current();
-		for (const [i, video] of videos.entries()) {
-			const found = selected[i];
-			if (!found) continue;
-			video.src = `${found.evidence}${found.seed}/comparison.mp4`;
-			video.load();
-		}
-		updateQuery();
-		void draw();
-	};
-	const sync = (source: HTMLVideoElement) =>
-		videos.forEach((video) => {
-			if (video !== source && Math.abs(video.currentTime - source.currentTime) > 0.08)
-				video.currentTime = source.currentTime;
-		});
-	for (const video of videos) {
-		video.addEventListener("play", () =>
-			videos.forEach((each) => {
-				if (each !== video) void each.play();
-			}),
-		);
-		video.addEventListener("pause", () =>
-			videos.forEach((each) => {
-				if (each !== video) each.pause();
-			}),
-		);
-		video.addEventListener("timeupdate", () => sync(video));
-		video.addEventListener("ratechange", () =>
-			videos.forEach((each) => {
-				each.playbackRate = video.playbackRate;
-			}),
+				}),
+			]);
+			const end = finish(frames, duration);
+			const rows = frames.filter((row) => row.at <= end);
+			return { label, rows, end, link, warning, still: holds(rows, -warmup, end), bands: sizes(rows, end) };
+		}),
+	);
+}
+
+type Tracks = Awaited<ReturnType<typeof evidence>>;
+
+function draw(tracks: Tracks, width: number, start: number) {
+	const svg = drawing();
+	const end = Math.max(...tracks.map((track) => track.end));
+	const x = (t: number) => 120 + ((width - 140) * (t - start)) / (end - start);
+	const hasLink = tracks.some((track) => track.link.length);
+	const bottom = hasLink ? 400 : 290;
+	size(svg, width, bottom + 30);
+	const label = (y: number, text: string) => node(svg, "text", { x: 4, y }, text);
+	for (const t of [start, 0, end]) {
+		node(svg, "path", { class: "grid", d: `M${x(t)} 0V${bottom}` });
+		node(
+			svg,
+			"text",
+			{ x: x(t), y: bottom + 18, "text-anchor": t === end ? "end" : t === start ? "start" : "middle" },
+			`${+t.toFixed(2)} s`,
 		);
 	}
-	for (const control of [a, b, mode, seed])
-		control?.addEventListener("change", () => {
-			fill();
-			load();
-		});
-	fill();
-	const query = new URLSearchParams(location.search);
-	if (mode && ["sender", "receiver"].includes(query.get("mode") ?? "")) mode.value = query.get("mode") as string;
-	fill();
-	if (a && query.get("a") && [...a.options].some((option) => option.value === query.get("a")))
-		a.value = query.get("a") as string;
-	if (b && query.get("b") && [...b.options].some((option) => option.value === query.get("b")))
-		b.value = query.get("b") as string;
-	if (seed && query.get("seed") && [...seed.options].some((option) => option.value === query.get("seed")))
-		seed.value = query.get("seed") as string;
-	load();
-	if (status) status.textContent = "Two stacks share playback controls and a synchronized timeline.";
+	// One scale per metric, shared across the two stacks. Preserve signed sync and gaps.
+	function lines(top: number, title: string, series: { at: number; value: number | null; to?: number }[][]) {
+		const values = series.flat().flatMap(({ value }) => (value === null ? [] : [value]));
+		const lo = Math.min(0, ...values),
+			hi = Math.max(0, ...values);
+		const y = (value: number) => top + 60 - (55 * (value - lo)) / (hi - lo || 1);
+		label(top + 18, title);
+		label(top + 39, values.length ? `${+lo.toFixed(2)} to ${+hi.toFixed(2)}` : "No samples");
+		node(svg, "path", { class: "axis", d: `M120 ${y(0)}H${x(end)}` });
+		for (const [i, points] of series.entries()) {
+			let move = true;
+			let d = "";
+			for (const { at, value, to } of points) {
+				if (at < start || at > end || value === null) {
+					move = true;
+					continue;
+				}
+				d += `${move ? "M" : "L"}${x(at)} ${y(value)}`;
+				if (to != null) d += `H${x(Math.min(to, end))}`;
+				move = false;
+			}
+			node(svg, "path", {
+				d,
+				fill: "none",
+				stroke: "currentColor",
+				"stroke-width": 1.6,
+				"stroke-dasharray": i ? "6 4" : "none",
+			});
+		}
+	}
+	const metric = (key: "sync" | "video") =>
+		tracks.map(({ rows }) => rows.map((row) => ({ at: row.at, value: row.fresh ? row[key] : null })));
+	lines(0, "Video delay (ms)", metric("video"));
+	lines(76, "Lip sync (ms)", metric("sync"));
+	if (hasLink)
+		lines(
+			285,
+			"Link (Mbps)",
+			tracks.map(({ link }) => link.map(({ from, to, bps }) => ({ at: from, to, value: bps / 1e6 }))),
+		);
+	const maxHeight = Math.max(1, ...tracks.flatMap((track) => track.bands.map((band) => band.height)));
+	for (const [i, { still, bands, link, end: stop }] of tracks.entries()) {
+		const side = i ? "B" : "A";
+		const lane = (y: number, title: string) => {
+			label(y + 12, title + " " + side);
+			node(svg, "path", { class: "axis", d: `M120 ${y + 16}H${x(stop)}` });
+		};
+		const freeze = 150 + i * 26,
+			resolution = 216 + i * 28;
+		lane(freeze, "Frozen");
+		lane(resolution, "Resolution");
+		for (const { from, to } of still)
+			node(svg, "rect", { x: x(from), y: freeze, width: x(to) - x(from), height: 14, fill: "currentColor" });
+		for (const { from, to, height, size } of bands) {
+			const h = (16 * height) / maxHeight;
+			const band = node(svg, "rect", {
+				x: x(from),
+				y: resolution + 16 - h,
+				width: x(to) - x(from),
+				height: h,
+				fill: "var(--soft)",
+			});
+			node(band, "title", {}, size);
+		}
+		if (link.length) {
+			const y = 355 + i * 22;
+			lane(y, "Drops");
+			for (const { from, to, drops } of link)
+				if (drops && to <= end && from >= start) {
+					const mark = node(svg, "path", { d: `M${x(to)} ${y}v16`, stroke: "currentColor" });
+					node(mark, "title", {}, String(drops));
+				}
+		}
+	}
+	const cross = node(svg, "path", { d: `M0 0V${bottom}`, stroke: "currentColor", "stroke-width": 2 });
+	return {
+		svg,
+		point: (time: number) => cross.setAttribute("transform", `translate(${x(time)} 0)`),
+		time: (px: number) => start + ((px - 120) * (end - start)) / (width - 140),
+	};
+}
+
+function describe(track: Tracks[number], time: number) {
+	const { label, rows, still, link, end } = track;
+	const frame = rows.findLast((row) => row.at <= time);
+	const frozen = still.some((span) => span.from <= time && span.to > time);
+	const wire = link.find((span) => span.from <= time && span.to > time);
+	const video =
+		time > end
+			? "Scoring ended"
+			: [
+					frozen ? "Frozen" : "",
+					frame?.size,
+					"Delay " + ms(frame?.video ?? null),
+					"Lip sync " + ms(frame?.sync ?? null),
+				]
+					.filter(Boolean)
+					.join(" · ");
+	return [label, video, wire && `${(wire.bps / 1e6).toFixed(2)} Mbps · ${wire.drops} drops`]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) {
+	function find<T extends HTMLElement>(selector: string) {
+		const el = root.querySelector<T>(selector);
+		if (!el) throw new Error("Missing " + selector);
+		return el;
+	}
+	const config: Comparison = JSON.parse(find("script").textContent ?? "");
+	const [a, b, mode, seed, speed, sound] = ["a", "b", "mode", "seed", "speed", "sound"].map((key) =>
+		find<HTMLSelectElement>(`select[name=${key}]`),
+	);
+	const clips = [...root.querySelectorAll("video")];
+	const [clock, other] = clips;
+	const play = find<HTMLButtonElement>("[data-play]"),
+		seek = find<HTMLInputElement>("[data-seek]");
+	const status = find("[role=status]"),
+		alert = find("[role=alert]"),
+		plot = find(".plot"),
+		readings = find(".readings"),
+		output = find("output");
+	let tracks: Tracks | undefined, graph: ReturnType<typeof draw> | undefined;
+	let revision = 0,
+		playing = false;
+	function point() {
+		const time = clock.currentTime - config.warmup;
+		output.textContent = time.toFixed(2) + " s";
+		seek.value = String(clock.currentTime);
+		graph?.point(time);
+		if (tracks)
+			readings.replaceChildren(
+				...tracks.map((track) => {
+					const p = document.createElement("p");
+					p.textContent = describe(track, time);
+					return p;
+				}),
+			);
+	}
+	function render() {
+		if (!tracks) return;
+		graph = draw(tracks, Math.max(540, plot.clientWidth), -config.warmup);
+		plot.replaceChildren(graph.svg);
+		point();
+	}
+	new ResizeObserver(render).observe(plot);
+	function jump(value: number) {
+		if (seek.disabled) return;
+		for (const clip of clips) clip.currentTime = Math.max(0, Math.min(value, Number(seek.max)));
+		point();
+	}
+	plot.onclick = (event) => {
+		if (graph) jump(graph.time(event.clientX - graph.svg.getBoundingClientRect().left) + config.warmup);
+	};
+	seek.oninput = () => jump(seek.valueAsNumber);
+	speed.onchange = () => {
+		for (const clip of clips) clip.playbackRate = Number(speed.value);
+	};
+	sound.onchange = () => {
+		for (const [i, clip] of clips.entries()) clip.muted = sound.selectedIndex !== i + 1;
+	};
+	function pause() {
+		playing = false;
+		play.textContent = "Play both";
+		for (const clip of clips) clip.pause();
+	}
+	play.onclick = async () => {
+		if (playing) return pause();
+		if (clips.some((clip) => clip.ended)) jump(0);
+		const version = revision;
+		playing = true;
+		play.textContent = "Pause both";
+		try {
+			await Promise.all(clips.map((clip) => clip.play()));
+		} catch (error) {
+			if (version !== revision || !playing) return;
+			pause();
+			alert.textContent = "Playback failed (" + why(error) + ").";
+		}
+	};
+	clock.ontimeupdate = () => {
+		// Correct drift beyond one 30 fps source frame. Only A advances the shared clock.
+		if (playing && !other.seeking && Math.abs(other.currentTime - clock.currentTime) > 1 / 30)
+			other.currentTime = clock.currentTime;
+		point();
+	};
+	for (const clip of clips) {
+		clip.onloadedmetadata = () => {
+			if (!clips.every((c) => Number.isFinite(c.duration))) return;
+			seek.max = String(Math.min(...clips.map((c) => c.duration)));
+			play.disabled = seek.disabled = false;
+		};
+		clip.onended = pause;
+		clip.onpause = () => {
+			if (playing && clip.paused) pause();
+		};
+		clip.onerror = () => {
+			pause();
+			play.disabled = seek.disabled = true;
+			alert.textContent = "A comparison clip could not load. Check the individual cell evidence.";
+		};
+	}
+	async function load(query: URLSearchParams) {
+		const selected = select(config, query);
+		if (!selected) return;
+		const version = ++revision;
+		pause();
+		play.disabled = seek.disabled = true;
+		seek.value = "0";
+		output.textContent = -config.warmup + " s";
+		alert.textContent = "";
+		status.textContent = "Loading timelines…";
+		plot.replaceChildren();
+		readings.replaceChildren();
+		tracks = graph = undefined;
+		mode.value = selected.mode;
+		seed.value = String(selected.seed);
+		for (const [i, stack] of selected.pair.entries()) {
+			const picker = [a, b][i];
+			picker.replaceChildren(...selected.stacks.map(({ label, id }) => new Option(label, id, false, id === stack.id)));
+			root.querySelectorAll<HTMLAnchorElement>(".side a")[i].href = stack.href;
+			const clip = clips[i];
+			clip.setAttribute("aria-label", stack.label);
+			clip.defaultPlaybackRate = Number(speed.value);
+			clip.src = stack.folder + "comparison.mp4";
+			clip.load();
+		}
+		history.replaceState(
+			null,
+			"",
+			"?" + new URLSearchParams({ a: a.value, b: b.value, mode: mode.value, seed: seed.value }),
+		);
+		try {
+			const data = await evidence(selected, config);
+			if (version !== revision) return;
+			tracks = data;
+			status.textContent = data
+				.filter((t) => !t.link.length)
+				.map((t) => `${t.label} · Link samples unavailable${t.warning ? " (" + t.warning + ")" : ""}.`)
+				.join(" ");
+			render();
+		} catch (error) {
+			if (version === revision) status.textContent = "Timeline unavailable (" + why(error) + ").";
+		}
+	}
+	for (const picker of [a, b, seed, mode])
+		picker.onchange = () => {
+			const query = new URLSearchParams({ a: a.value, b: b.value, mode: mode.value, seed: seed.value });
+			if (a.value === b.value) query.delete(picker === b ? "a" : "b");
+			void load(query);
+		};
+	void load(new URLSearchParams(location.search));
 }

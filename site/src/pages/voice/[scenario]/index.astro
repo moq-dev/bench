@@ -44,7 +44,6 @@ const PRICE = down
 			<li>Agent waits up to {time(scenario.budget_ms)}</li>
 		</ul>
 	</div>
-	<MethodCards run={run} scenario={name} />
 
 	{!down && (
 		<section aria-labelledby="price">
@@ -90,6 +89,7 @@ const PRICE = down
 		/>
 		<Notes run={run} notes={notes(run, group, scenario.metrics)} />
 	</section>
+	<MethodCards run={run} scenario={name} />
 </Page>
 
 <style>

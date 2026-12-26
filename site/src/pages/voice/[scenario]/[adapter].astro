@@ -57,7 +57,6 @@ const raw = [
 		<p>{scenario.about}</p>
 		<ul class="facts">{conditions(scenario).map((fact) => <li>{fact}</li>)}</ul>
 	</div>
-	<Reproduce run={run} adapter={id} scenario={name} voice />
 	<MethodCards run={run} scenario={name} />
 
 	<Switch
@@ -93,6 +92,8 @@ const raw = [
 					{i === 0 && <Delay run={run} scenario={scenario} />}
 				</section>
 			))}
+
+			<Reproduce run={run} path={cell(id, name)} />
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>

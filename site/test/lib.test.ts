@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { comparison, intervals, select } from "@/lib/compare";
 import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
+import { command } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
@@ -131,6 +133,54 @@ test("rows are alphabetical within each path shape, whoever made them", () => {
 		const labels = adapters.map((adapter) => adapter.label);
 		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
 	}
+});
+
+test("comparator selection is alphabetical, mode-aware and validates wire counters", () => {
+	const key = Object.keys(run.scenarios)[0];
+	const config = comparison(run, key);
+	const group = config.modes[0];
+	expect(group.stacks.map((stack) => stack.label)).toEqual(
+		[...group.stacks.map((stack) => stack.label)].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+	);
+	const picked = select(
+		config,
+		new URLSearchParams({ mode: group.mode, a: group.stacks[1].id, b: group.stacks[0].id, seed: "2" }),
+	);
+	expect(picked?.pair.map((stack) => stack.id)).toEqual([group.stacks[1].id, group.stacks[0].id]);
+	expect(picked?.pair[0].folder).toContain(`/${group.mode}/2/`);
+	expect(
+		intervals(
+			JSON.stringify({
+				time_ms: 1000,
+				up: { qdiscs: [{ bytes: 100, drops: 1 }] },
+				down: { qdiscs: [{ bytes: 0, drops: 0 }] },
+			}) +
+				"\n" +
+				JSON.stringify({
+					time_ms: 1100,
+					up: { qdiscs: [{ bytes: 200, drops: 3 }] },
+					down: { qdiscs: [{ bytes: 0, drops: 0 }] },
+				}),
+			"sender",
+			1,
+		),
+	).toEqual([{ from: 0, to: 0.10000000000000009, bps: 8000, drops: 2 }]);
+	expect(() =>
+		intervals(
+			JSON.stringify({ time_ms: 1000, up: { qdiscs: [{ bytes: 2, drops: 0 }] }, down: { qdiscs: [] } }),
+			"sender",
+			1,
+		),
+	).toThrow("Incomplete");
+});
+
+test("receipt commands select the exact A/V and Voice cells", () => {
+	expect(command("av", "moq-js-direct/livetok-parity/low-bw/sender", 3)).toContain(
+		"runner .tmp/reproduce --adapter moq-js-direct --suite livetok-parity --scenario low-bw --mode sender --seed 3",
+	);
+	expect(command("voice", "moq-js-direct/nat-rebind/sender", 2)).toContain(
+		"runner.voice .tmp/reproduce --adapter moq-js-direct --profile nat-rebind --seed 2",
+	);
 });
 
 test("cell receipt commands preserve adapter, scenario, mode and seed", () => {

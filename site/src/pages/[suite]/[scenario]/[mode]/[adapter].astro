@@ -2,7 +2,6 @@
 import Bitrates from "@/components/Bitrates.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
-import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
 import Reproduce from "@/components/Reproduce.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
@@ -54,9 +53,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		<p>{scenario.about}{modes.length > 1 ? ` ${MODES[at.mode].about}` : limited(media(scenario)) && ` This stack runs once. ${ONCE}`}</p>
 		<ul class="facts">{[...facts(media(scenario)), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}</ul>
 	</div>
-	<p><a href={`/${suite}/${name}/compare/`}>Compare this stack with another stack</a></p>
-	<Reproduce run={run} adapter={at.adapter} scenario={name} mode={at.mode} />
-	<MethodCards run={run} scenario={`${suite}/${name}`} />
+	<p><a href={`/${suite}/${name}/compare/`}>Compare stacks</a></p>
 
 	<Switch
 		label="Same network"
@@ -88,6 +85,8 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				)}
 				<Timeline run={run} scenario={scenario} />
 			</section>
+
+			<Reproduce run={run} path={at.path} />
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>

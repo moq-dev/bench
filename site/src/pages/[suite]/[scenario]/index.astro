@@ -34,7 +34,6 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 		</ul>
 	</div>
 	<p><a href={`/${suite}/${name}/compare/`}>Open the synchronized two-stack comparator</a></p>
-	<MethodCards run={run} scenario={`${suite}/${name}`} />
 	{modes.map((mode, i) => (
 		<section aria-labelledby={mode}>
 			<h2 id={mode}>{MODES[mode].label}</h2>
@@ -52,4 +51,5 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 		</section>
 	))}
 	<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics))} />
+	<MethodCards run={run} scenario={`${suite}/${name}`} />
 </Page>
