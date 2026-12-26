@@ -467,7 +467,10 @@ rate, channels, and versions. The agent reports its bound `local` socket,
 `encoded_bytes.down`, and the ordered `peer_history` for every NAT-rebind flow.
 An agent hosting a relay or SFU also reports its live `server_pid` in the capture namespace.
 The caller reports `encoded_bytes.up`, selected hop, interface, and playout
-settings. Uplink profiles must emit a monotonic `utterance_started` or
+settings. WebRTC-UDP roles also report a non-empty `signaling` list of
+`{local, remote, monotonic_ms}` live-socket observations. P2P rows report it
+from both roles, and NAT-rebind rows include an observation at or after the
+supervisor's `rebound_ms`. Uplink profiles must emit a monotonic `utterance_started` or
 `speech_started` event. NAT-rebind callers bind the initial caller veth address
 and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
