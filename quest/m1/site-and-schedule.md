@@ -87,7 +87,6 @@ Steps:
 - [Fix A/V freeze threshold, audio PLC alignment, lip-sync tails, effective FPS, and 180p barcode](/quest/m0/bias-av-grader-and-barcode.md) - fixes freeze/cadence, NetEq PLC credit, negative lip sync, effective FPS, and 180p barcode readability
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - removes MoQ JS double-hop capture overhead and `composited()` stall subtraction
 - [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - replaces synthetic cross-seed medians with real per-seed medoid points, visible coverage labels, and outage markers
-- [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - locks non-gating clicks/buzz, True Peak/LUFS, and DNSMOS P.835 into epoch 1 before first publication
 
 ## Related
 

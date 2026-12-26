@@ -9,6 +9,7 @@ import wave
 from functools import cache
 from pathlib import Path
 
+from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION
 from runner.netns import IMPAIRED_IP, PEER_IP, duration
@@ -19,7 +20,7 @@ from runner.voice.matrix import (
     TTS_SPEED, VOICE_ADAPTERS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
 )
 from . import run, voice
-from .synthetic import NOTE, RUNS, draw
+from .synthetic import NOTE, RUNS, draw, sound
 
 matrix = voice.matrix
 SENTENCE = "Made up: book a table for four at seven on Friday, under the name Baker."
@@ -43,18 +44,19 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
     late = 80 + 2500 * wobble.random() * bad
 
     def section(share):
-        return dict(speech_coverage_pct=100 * share, audio_coverage_pct=99.9 * share, silence_pct=100 * (1 - share), underruns=round(9 * (1 - share)))
+        return dict(sound(1 - share, share == 0), speech_coverage_pct=100 * share, audio_coverage_pct=99.9 * share, silence_pct=100 * (1 - share), underruns=round(9 * (1 - share)))
 
     value = dict(
         schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, scenario=cell.profile, entities=ENTITIES,
-        text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256="0" * 64, corpus_manifest_sha256="0" * 64,
+        dnsmos_model_sha256=DNSMOS_MODEL[1], text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256="0" * 64, corpus_manifest_sha256="0" * 64,
         uplink=dict(section(1 - gone / len(WORDS)), wer=wer, entity_accuracy_pct=right, hypothesis=" ".join(heard).capitalize(),
                     intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0, end_of_turn_ms=None if dead else late),
         downlink=dict(section(1 - 0.4 * bad), visqol_mos=4.6 - 2 * bad * wobble.random()))
     if kind == "nat-rebind":
         value["uplink"].update(rebind_words_lost=min(gone, 3), rebind_wer=min(gone, 3) / 3)
     if kind == "aec":
-        value["aec"] = dict(erle_db=30 * (1 - bad), false_barge_in_rate_pct=60 * bad, double_talk_wer=bad, entity_accuracy_pct=100 * (1 - bad),
+        value["aecmos_model_sha256"] = AECMOS_MODEL[1]
+        value["aec"] = dict(aecmos_echo=4.6 - 3 * bad, aecmos_deg=4.3 - bad, erle_db=30 * (1 - bad), false_barge_in_rate_pct=60 * bad, double_talk_wer=bad, entity_accuracy_pct=100 * (1 - bad),
                             speech_coverage_pct=100 - 30 * bad)
     else:
         value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad))

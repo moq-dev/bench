@@ -3,10 +3,11 @@
 import json
 import math
 
+from .. import perceptual
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
-SCHEMA_VERSION = 15
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+SCHEMA_VERSION = 16
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, SCHEMA_VERSION)
 EPOCH = 1
 SUITE = "voice"
 # Every file a graded cell holds.
@@ -31,6 +32,8 @@ def validate(report):
                 raise ValueError(f"invalid voice percentage {key}")
         if type(section["underruns"]) is not int or section["underruns"] < 0:
             raise ValueError("invalid voice underruns")
+        if version >= 15:
+            perceptual.validate(section)
         if version == 1:
             continue
         for key in ("barge_in_stop_ms", "barge_in_post_stop_leak_ms", "post_interrupt_wire_bytes", "post_interrupt_tail_wire_bytes"):
@@ -46,10 +49,20 @@ def validate(report):
             if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
                 raise ValueError(f"missing or invalid voice provenance {key}")
     aec = report.get("aec")
+    if version >= 15:
+        if report.get("dnsmos_model_sha256") != perceptual.DNSMOS_MODEL[1]:
+            raise ValueError("missing or invalid dnsmos_model_sha256")
+        if (report.get("scenario") == "aec") != (aec is not None):
+            raise ValueError("AEC report does not match scenario")
+        if aec is not None and report.get("aecmos_model_sha256") != perceptual.AECMOS_MODEL[1]:
+            raise ValueError("missing or invalid aecmos_model_sha256")
     if aec is not None:
         if not isinstance(aec, dict):
             raise ValueError("invalid AEC report")
-        for key in ("erle_db", "false_barge_in_rate_pct", "double_talk_wer", "entity_accuracy_pct", "speech_coverage_pct"):
+        required = ("erle_db", "false_barge_in_rate_pct", "double_talk_wer", "entity_accuracy_pct", "speech_coverage_pct")
+        if version >= 15:
+            required += ("aecmos_echo", "aecmos_deg")
+        for key in required:
             if key not in aec or aec[key] is None or type(aec[key]) not in (int, float) or not math.isfinite(aec[key]):
                 raise ValueError(f"missing paired AEC metric {key}")
         if not 0 <= aec["false_barge_in_rate_pct"] <= 100 or not 0 <= aec["entity_accuracy_pct"] <= 100 or not 0 <= aec["speech_coverage_pct"] <= 100:

@@ -18,16 +18,17 @@ invocation. Start over with a fresh matrix.
 
 ## Batches
 
-Both suites capture a few runs in a row, then stop capturing and grade them all
-at once, one grader each ([`batch.py`](batch.py)). Nothing is graded while a
-capture runs, so no capture shares a core, cache or memory bandwidth with a
-grader. The scores and the comparison video don't depend on the batch.
+Both suites [capture a batch](batch.py) before starting any graders. Each
+batch uses at most one worker per physical core and budgets 2 GB of available
+memory per worker. No grader competes with a live capture.
 
-- **Size.** One capture per physical core, read for each batch. Free disk and
-  memory lower it: each capture needs 7 GB of disk until its scores are done
-  (2.9 GB of raw A/V and 3.3 GB of frames for VMAF at most) and 2 GB of memory
-  (a Voice grader peaks at 1.6 GB). With 8 cores, keep 56 GB of disk free beyond
-  the 10 GB of stamped inputs and the results, and 16 GB of memory.
+- **A/V.** Each worker grades one capture with one thread each for VMAF and
+  x264. Matched frames go straight to FFmpeg through pipes. Allow 4 GB per
+  capture for raw media (2.9 GB at 70 s), temporary audio and evidence.
+  Eight workers need 32 GB free beyond the stamped inputs and past results.
+- **Voice.** Each batch holds up to 64 captures, allowing 10 MB each for
+  audio, logs, scratch and evidence. Workers split the batch evenly. Each
+  loads Parakeet once and starts a fresh stream per call.
 - **Failures.** All Clean captures are graded and gated before the first impaired
   one starts, and never share a batch with one. A failed capture still ends the run at
   once. A failed grade ends it after the rest of its batch was captured. Either
@@ -37,9 +38,6 @@ grader. The scores and the comparison video don't depend on the batch.
 - **Interrupts.** The kernel kills every grader with the runner. A run stopped by
   anything but Ctrl-C leaves its staging directory, named `tmp*`, beside the output.
   The workflow removes it before the next run. After a manual run, remove it yourself.
-
-On 8 cores, grading takes about 1 hour of a full A/V run instead of 2.7, and
-15 minutes of a full Voice run instead of 1.4 hours.
 
 ## Adapter contract
 
