@@ -69,8 +69,10 @@ def startup(rows, latency, warmup_s):
     }
 
 
-def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
+def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threads: int | None = None):
     """Score media after the warmup, emitting evidence only after all backends succeed."""
+    if threads is not None and (type(threads) is not int or threads < 1):
+        raise ValueError("threads must be a positive integer")
     ref = Video(reference / "video.y4m")
     cap = Video(capture / "video.y4m")
     # Enlarging here as well would score a picture by who enlarged it.
@@ -96,15 +98,17 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
         result = temp / "result"
         result.mkdir()
         matches, latency = audio.align(speech, pcm, clock)
-        # Run the single-threaded audio models alongside video grading.
+        # The renderer needs the timeline, but not the perceptual scores.
         with ThreadPoolExecutor() as pool:
             sound = pool.submit(audio.score, speech, pcm, clock, matches, latency, temp, warmup_s)
-            picture, sync, rows = video.measure(ref, cap, shown, latency, temp, warmup_s)
+            rows = video.timeline(ref, cap, shown, latency, warmup_s)
+            visual = pool.submit(video.measure, ref, cap, rows, temp, warmup_s, threads)
             with (result / "timeline.jsonl").open("w") as file:
                 for row in rows:
                     print(json.dumps(row, allow_nan=False), file=file)
             audio_end = audio.window(latency, clock, warmup_s * audio.RATE // audio.STEP)[1]
-            render(reference, cap, rows, pcm, clock, audio_end, result / "comparison.mp4", warmup_s)
+            render(reference, cap, rows, pcm, clock, audio_end, result / "comparison.mp4", warmup_s, threads)
+        picture, sync = visual.result()
         report = serialize(startup(rows, latency, warmup_s), picture, sound.result(), sync,
                            dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         (result / "report.json").write_text(report)
@@ -117,8 +121,9 @@ def main():
     parser.add_argument("capture", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--warmup", type=int, default=0, help="unscored leading seconds")
+    parser.add_argument("--threads", type=int, help="threads per VMAF filter and video encoder")
     args = parser.parse_args()
-    grade(args.reference, args.capture, args.output, args.warmup)
+    grade(args.reference, args.capture, args.output, args.warmup, args.threads)
 
 
 if __name__ == "__main__":
