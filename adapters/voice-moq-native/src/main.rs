@@ -39,6 +39,12 @@ impl Adapter {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum CallMode {
+    Normal,
+    ColdConnect,
+}
+
 #[derive(Parser)]
 struct Args {
     #[arg(long)]
@@ -46,7 +52,7 @@ struct Args {
     #[arg(long)]
     adapter: Adapter,
     #[arg(long)]
-    scenario: String,
+    call_mode: CallMode,
     #[arg(long, default_value_t = 0)]
     min_latency_ms: u64,
     #[arg(long)]
@@ -76,18 +82,6 @@ struct Args {
 }
 
 impl Args {
-    /// The kind of impairment the epoch policy gives this scenario.
-    fn scenario_kind(&self) -> anyhow::Result<String> {
-        let policy: toml::Table =
-            include_str!("../../../profiles/voice-epoch-1/policy.toml").parse()?;
-        let kind = policy["scenarios"]
-            .get(&self.scenario)
-            .and_then(|scenario| scenario["kind"].as_str());
-        Ok(kind
-            .with_context(|| format!("unknown scenario {}", self.scenario))?
-            .to_owned())
-    }
-
     fn wav(&self, id: &str) -> anyhow::Result<Vec<i16>> {
         let corpus: Value = read_json(&self.input_dir.join("corpus.json"))?;
         let assets = corpus["assets"]
@@ -167,10 +161,6 @@ fn moq_revision() -> anyhow::Result<&'static str> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    anyhow::ensure!(
-        args.scenario_kind()? != "aec",
-        "this row plays into no room, so it cancels no echo"
-    );
     match args.role {
         Role::Agent => agent::run(args).await,
         Role::Caller => caller::run(args).await,

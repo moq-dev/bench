@@ -47,7 +47,7 @@ def coverage(source, work, key, capture, timestamps):
 
 def grade(source, work, destination):
     destination.mkdir(parents=True)
-    report = {**good_report(), "scenario": json.loads((work / "metadata.json").read_text())["scenario"]}
+    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
     (destination / "report.json").write_text(json.dumps(report))
     (destination / "coverage.json").write_text(json.dumps({
         "up": coverage(source, work, "uplink_asset_id", "audio.wav", "timestamps.json"),
@@ -80,7 +80,7 @@ class Live(unittest.TestCase):
                 voice_matrix=lambda: [thread.cell])):
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        with built(map(run.executable, ROWS)), ThreadPoolExecutor(len(cells)) as pool:
+        with built(run.VOICE_ROWS[name].executable for name in ROWS), ThreadPoolExecutor(len(cells)) as pool:
             list(pool.map(run_cell, cells))
 
     def folder(self, row, scenario):

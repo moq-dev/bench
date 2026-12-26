@@ -13,7 +13,6 @@ import sys
 import tempfile
 import threading
 import time
-import tomllib
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -25,7 +24,7 @@ sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from adapters.chromium.room import echo_gain  # noqa: E402
 from evidence import RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
-from runner.voice.matrix import AEC_KEYS, scenario_policy  # noqa: E402
+from adapters.voice_session import parse_call  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
@@ -98,14 +97,14 @@ def start_relay(ip):
     return relay, drain, ports["quic"], pin
 
 
-def agent(args, policy, work):
+def agent(args, work):
     ip = args.bind_ip
     peers = Peers(ip)
     result, pcm = work / "result.json", work / "uplink.pcm"
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
                   reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
                   tts_speed=args.tts_speed,
-                  overlap=policy["kind"] == "aec")
+                  overlap=args.call_mode == "aec")
     relay = None
     try:
         if args.adapter == "moq-js-relay":
@@ -174,21 +173,21 @@ def agent(args, policy, work):
 
 def echo(args):
     """Describe the live room between the rendered reply and the microphone."""
-    profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
+    profile = args.aec_params
     room = asset(args, profile["rir_asset_id"])
     near, reply = (read_wav(asset(args, name)) for name in (args.uplink_asset, args.downlink_asset))
     gain = echo_gain(near, reply, read_wav(room), profile["acoustic_delay_ms"], profile["enr_db"])
     return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"],
              "lead_ms": profile["far_lead_ms"]},
-            {key: profile[key] for key in AEC_KEYS} | {"render_tap": True})
+            profile | {"render_tap": True})
 
 
-def caller(args, policy, work):
+def caller(args, work):
     server = await_file(args.control_dir / "server")
     call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(asset(args, args.uplink_asset)),
-            "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": policy["kind"] == "cold-connect"}
+            "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": args.call_mode == "cold-connect"}
     metadata = {}
-    if policy["kind"] == "aec":
+    if args.call_mode == "aec":
         call["echo"], metadata = echo(args)
     result, pcm = work / "result.json", work / "downlink.pcm"
     # argv cannot hold the audio.
@@ -242,24 +241,24 @@ def caller(args, policy, work):
         "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
-    return manifest, metadata | {"scenario": args.scenario, "scenario_kind": policy["kind"]}
+    return manifest, metadata
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adapter", choices=TOPOLOGY, required=True)
     parser.add_argument("--role", choices=("agent", "caller"), required=True)
-    for name in ("scenario", "bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
+    for name in ("bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
         parser.add_argument(f"--{name}", required=True)
     for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--min-latency-ms", type=int, default=0)
     parser.add_argument("--max-latency-ms", type=int, required=True)
     parser.add_argument("--tts-speed", type=float, required=True)
-    args = parser.parse_args()
+    args = parse_call(parser)
     with tempfile.TemporaryDirectory() as directory:
         manifest, metadata = (agent if args.role == "agent" else caller)(
-            args, scenario_policy(args.scenario), Path(directory))
+            args, Path(directory))
     manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"]}
     metadata |= {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
     args.manifest_out.write_text(json.dumps(manifest))

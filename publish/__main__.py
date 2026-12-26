@@ -75,7 +75,7 @@ def preview(suite, output: Path, bundles: list[Path], gaps: dict, run_id: str, c
     for bundle in bundles:
         for cell in suite.matrix():
             if all((bundle / cell.path / str(seed)).is_dir() for seed in seeds):
-                captures[cell] = {seed: suite.capture(bundle, cell, seed)[1] for seed in seeds}
+                captures[cell] = {seed: suite.capture(bundle, cell, seed, preview=True)[1] for seed in seeds}
                 sources[cell] = bundle / cell.path
     gaps = {cell: dict(status="missing", reason="Not in this run") for cell in suite.matrix() if cell not in captures} | gaps
     lay_out(suite, output, suite.describe(captures, gaps, run_id, commit, "preview", run.machine(), seeds), sources)

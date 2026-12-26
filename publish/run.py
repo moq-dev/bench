@@ -48,10 +48,12 @@ def judging(cell, seed: int):
         raise ValueError(f"{cell.path}/{seed}: {error}") from error
 
 
-def evidence(path: Path, fingerprint, profile: str, *names: str) -> tuple[dict[str, str], list]:
+def evidence(path: Path, fingerprint, profile: str, *names: str, preview=False) -> tuple[dict[str, str], list]:
     """Hash exactly the evidence that ships, from a capture of this profile. Return the named files' JSON too."""
     hashes = fingerprint(path)
     extra = {file.name for file in path.iterdir()} - hashes.keys()
+    if preview:
+        extra.discard(".verified.json")
     if extra:
         raise ValueError(f"unexpected files: {sorted(extra)}")
     if (path / "profile.toml").read_text() != profile:
@@ -59,13 +61,13 @@ def evidence(path: Path, fingerprint, profile: str, *names: str) -> tuple[dict[s
     return hashes, [json.loads((path / name).read_text()) for name in names]
 
 
-def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
+def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path = root / cell.path / str(seed)
     with judging(cell, seed):
         hashes, (manifest, impairment, presentation, report) = evidence(
             path, fingerprint, cell.profile(seed),
-            "adapter.json", "impairment.report.json", "presentation.json", "report.json")
+            "adapter.json", "impairment.report.json", "presentation.json", "report.json", preview=preview)
         verdict = impairment.pop("verdict", None)
         # The runner compared origin_ms with timestamps.json, which is too large to publish.
         if verdict != verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms"))):

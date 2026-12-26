@@ -11,10 +11,10 @@ from pathlib import Path
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import VoiceAdapter, verify_adapter
+from runner.voice.contract import verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    TTS_SPEED, UNBUDGETED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell,
+    TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import run
@@ -76,14 +76,14 @@ def script(transcript: dict) -> dict:
     return dict(text=transcript["reference"], words=words, key=sorted(key))
 
 
-def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
+def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
-    path, policy, row = root / cell.path / str(seed), scenario_policy(cell.profile), VoiceAdapter(cell.adapter, *VOICE_ADAPTERS[cell.adapter])
+    path, policy, row = root / cell.path / str(seed), scenario_policy(cell.profile), VOICE_ROWS[cell.adapter]
     kind, direction = policy["kind"], policy["direction"]
     with run.judging(cell, seed):
         hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
             path, fingerprint, cell.profile_text(seed),
-            "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json")
+            "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c")
@@ -116,7 +116,7 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"]),
         encoder=raw["encoder_backend"], decoder=raw["decoder_backend"],
         min_latency_ms=manifest.min_latency_ms,
-        budget_ms=None if cell.adapter in UNBUDGETED else manifest.max_latency_ms,
+        budget_ms=manifest.max_latency_ms if row.budgeted else None,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
         caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
@@ -146,7 +146,7 @@ def scenario(name: str) -> dict:
     """Describe one test: its link each way, and the settings that set it apart from others of its kind."""
     policy = scenario_policy(name)
     kind, budget = policy["kind"], latency_budget(policy)
-    profile = tomllib.loads(VoiceCell(next(iter(VOICE_ADAPTERS)), name).profile_text(SEEDS[0]))
+    profile = tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(SEEDS[0]))
     if kind in ("uplink-blackout", "uplink-pareto"):
         gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy["placement"]]
         text = dict(label=f"{gone} dropout {place}",
@@ -206,8 +206,9 @@ def describe(captures: dict[VoiceCell, dict[int, dict]], gaps: dict[VoiceCell, d
         run.header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds, host=host,
         caller=dict(caller or {}, seconds=lengths["caller"]), reply=dict(seconds=lengths["reply"], speed=TTS_SPEED),
         metrics=metrics, groups=present, scenarios=scenarios,
-        adapters={name: dict(CATALOG["adapters"][name], budgeted=name not in UNBUDGETED, transport=transport, codec=codec, topology=topology, versions=versions.get(name))
-                  for name, (transport, codec, topology, _) in VOICE_ADAPTERS.items()},
+        adapters={name: dict(CATALOG["adapters"][name], budgeted=row.budgeted, transport=row.transport,
+                             codec=row.codec, topology=row.topology, versions=versions.get(name))
+                  for name, row in VOICE_ROWS.items()},
         notes=[note for note in CATALOG["notes"]
                if set(note.get("groups", present)) & present.keys() and set(note.get("metrics", metrics)) & metrics.keys()],
         cells=cells)

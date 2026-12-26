@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import netns, presentation, simulcast
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
-from .netns import now
+from .netns import mismatch, now
 from .supervisor import launch
 
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
@@ -26,7 +26,7 @@ def endpoint(address, ip):
     """Accept only a bound port on the expected end of the impaired veth."""
     host, _, port = str(address).partition(":")
     if host != ip or not port.isascii() or not port.isdecimal() or not 0 < int(port) <= 65535:
-        raise ValueError(f"expected media endpoint on {ip}, got {address}")
+        raise mismatch("endpoint", ip, address, "expected media endpoint on veth")
 
 
 def merge(cell: Cell, impaired: dict, peer: dict):
@@ -38,19 +38,20 @@ def merge(cell: Cell, impaired: dict, peer: dict):
             merged[key] = value
         elif isinstance(known, dict) and isinstance(value, dict):
             if any(known.get(name, item) != item for name, item in value.items()):
-                raise ValueError(f"roles disagree on {key}")
+                raise mismatch(key, known, value, "roles disagree")
             merged[key] = {**known, **value}
         elif known != value:
-            raise ValueError(f"roles disagree on {key}")
+            raise mismatch(key, known, value, "roles disagree")
         else:
             merged[key] = value
     if ROWS[cell.adapter].topology == "p2p":
         near, far = impaired.get("ice_pair"), peer.get("ice_pair")
         if not near or not far or near != {"local": far.get("remote"), "remote": far.get("local")}:
-            raise ValueError("roles selected different ICE pairs")
+            raise mismatch("ice_pair", far, near, "roles selected different ICE pairs")
     return {**merged, "peer": peer}
 
 
+@netns.checked
 def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict):
     """Cross-check the negotiated path, clocks and media counters with the kernel."""
     row = ROWS[cell.adapter]
@@ -58,18 +59,18 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
                     topology=row.topology, video_codec="h264", audio_codec="opus")
     for key, value in expected.items():
         if manifest.get(key) != value:
-            raise ValueError(f"expected {key}={value}")
+            raise mismatch(key, value, manifest.get(key), f"expected {key}={value}")
     for key in ("encoder", "decoder"):
         name = manifest.get(key)
         if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
-            raise ValueError(f"missing {key} backend")
+            raise mismatch(key, "observed backend", name, f"missing {key} backend")
     versions = manifest.get("versions")
     for component in row.components:
         pin = versions.get(component) if isinstance(versions, dict) else None
         if not isinstance(pin, str) or not PIN.fullmatch(pin):
-            raise ValueError(f"missing pin for {component}")
+            raise mismatch(f"versions.{component}", "version or commit", pin, f"missing pin for {component}")
         if component in ("moq", "moq-relay") and pin != MOQ_REV:
-            raise ValueError(f"wrong {component} revision")
+            raise mismatch(f"versions.{component}", MOQ_REV, pin, f"wrong {component} revision")
     cpu = simulcast.verify(cell, manifest)
     if row.transport == "webrtc-udp":
         reported = manifest.get("cpu_limited_pct")
@@ -80,7 +81,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict):
-        raise ValueError("missing selected media hop")
+        raise mismatch("hop", "selected address pair", hop, "missing selected media hop")
     endpoint(hop.get("remote"), netns.PEER_IP)
     if row.transport != "webtransport" or "local" in hop:
         endpoint(hop.get("local"), netns.IMPAIRED_IP)
@@ -89,44 +90,47 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     budget = manifest.get("latency_budget")
     if min_req is not None or max_req is not None or budget is not None:
         if not isinstance(budget, dict):
-            raise ValueError("missing latency_budget observations")
+            raise mismatch("latency_budget", (min_req, max_req), budget, "missing latency_budget observations")
         if budget.get("requested_min_ms") != min_req or budget.get("requested_max_ms") != max_req:
-            raise ValueError("latency_budget requested bounds do not match cell")
+            raise mismatch("latency_budget", (min_req, max_req), budget, "requested bounds do not match cell")
         applied_min = budget.get("applied_min_ms")
         applied_max = budget.get("applied_max_ms")
         for label, value, allowed in (("applied_min_ms", applied_min, row.can_floor_min),
                                       ("applied_max_ms", applied_max, row.can_cap_max)):
             if value is not None:
                 if type(value) is not int or value < 0:
-                    raise ValueError(f"invalid latency_budget.{label}")
+                    raise mismatch(f"latency_budget.{label}", "non-negative integer", value, "invalid latency_budget")
                 if not allowed:
-                    raise ValueError(f"{cell.adapter} cannot enforce {label}")
+                    raise mismatch(label, None, value, f"{cell.adapter} cannot enforce {label}")
         if applied_min is not None and applied_max is not None and applied_min > applied_max:
-            raise ValueError("latency_budget applied_min_ms exceeds applied_max_ms")
+            raise mismatch("applied_min_ms", f"<= {applied_max}", applied_min, "floor exceeds ceiling")
 
     profile = tomllib.loads(cell.profile(seed))
     if report.get("backend") != "linux-netem":
-        raise ValueError("unsupported impairment backend")
+        raise mismatch("backend", "linux-netem", report.get("backend"), "unsupported impairment backend")
     if report.get("profile") != profile["name"] or type(report.get("seed")) is not int or report["seed"] != seed:
-        raise ValueError("wrong impairment profile or seed")
+        raise mismatch("profile/seed", (profile["name"], seed), (report.get("profile"), report.get("seed")),
+                       "wrong impairment profile or seed")
     for direction in LINKS:
         count = report.get(direction, {}).get("bytes")
         if type(count) is not int or count <= 0:
-            raise ValueError(f"missing impaired traffic on {direction}")
+            raise mismatch(f"{direction}.bytes", "> 0", count, "missing impaired traffic")
         # The kernel's own account of the seed it draws loss and jitter from.
-        if report["snapshots"][-1][direction]["qdiscs"][1]["options"].get("seed") != seed:
-            raise ValueError(f"netem is not seeded with {seed} on {direction}")
+        observed = report["snapshots"][-1][direction]["qdiscs"][1]["options"].get("seed")
+        if observed != seed:
+            raise mismatch(f"{direction}.seed", seed, observed, "wrong netem seed")
     if timestamps.get("origin_ms") != report.get("origin_ms"):
-        raise ValueError("timestamps.json and origin.json disagree on origin_ms")
+        raise mismatch("origin_ms", report.get("origin_ms"), timestamps.get("origin_ms"), "clocks disagree on origin_ms")
     schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
-    if [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]] != schedule:
-        raise ValueError("missing impairment steps")
-    if any(not netns.on_schedule(step["scheduled_ms"], step["applied_ms"]) for step in report["steps"]):
-        raise ValueError("impairment step applied off schedule")
+    observed = [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]]
+    if observed != schedule:
+        raise mismatch("steps", schedule, observed, "missing impairment steps")
+    for i, step in enumerate(report["steps"]):
+        netns.check_schedule(f"impairment step {i}", step.get("scheduled_ms"), step.get("applied_ms"), netns.STEP_LATE_MS)
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
-        raise ValueError(f"invalid or bypassed {cell.direction} media")
+        raise mismatch(f"encoded_bytes.{cell.direction}", f"0 < bytes <= {2 * crossed}", encoded, "invalid or bypassed media")
     return dict(direction=cell.direction, encoded_bytes=encoded, impaired_bytes=crossed, byte_floor=True,
                 **scored(cell, report))
 
@@ -140,13 +144,12 @@ def scored(cell: Cell, report: dict):
     begin = report["origin_ms"] + 1000 * POLICY["warmup_s"]
     first, last = report["scored"]
     for reading, due in ((first, begin), (last, begin + 1000 * POLICY["duration_s"][cell.scenario])):
-        if not netns.on_schedule(due, reading["time_ms"]):
-            raise ValueError("scored seconds read off schedule")
+        netns.check_schedule("scored seconds read", due, reading.get("time_ms"), netns.STEP_LATE_MS)
     # The outermost queue's backlog includes the queues inside it.
     before, after = (queue["bytes"] + queue["backlog"] for queue in (
         reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
     if after <= before:
-        raise ValueError(f"no {cell.direction} traffic during the scored seconds")
+        raise mismatch("scored_bytes", "> 0", after - before, f"no {cell.direction} traffic during the scored seconds")
     return dict(scored_bytes=after - before, scored_ms=last["time_ms"] - first["time_ms"])
 
 
@@ -163,11 +166,15 @@ def capture(cell: Cell, seed: int, source: Path, work: Path):
                    str(POLICY["duration_s"][cell.scenario]), source, work, control,
                    "" if min_ms is None else str(min_ms), "" if max_ms is None else str(max_ms)]
         launch(command, source, evidence, POLICY["min_idle_pct"])
-    manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
+    try:
+        manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
+    except ValueError as error:
+        raise ValueError(f"cell={cell.path} seed={seed} {error}") from error
+    (evidence / "adapter.json").write_text(json.dumps(manifest, indent=2) + "\n")
     report = json.loads((work / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()))
     shown = presentation.present(cell, seed, manifest, work)
-    for name, value in (("adapter.json", manifest), ("impairment.report.json", report), ("presentation.json", shown)):
+    for name, value in (("impairment.report.json", report), ("presentation.json", shown)):
         (evidence / name).write_text(json.dumps(value, indent=2) + "\n")
     return manifest["versions"]
 

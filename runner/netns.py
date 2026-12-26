@@ -7,7 +7,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, wraps
 
 # The private PID namespace reaps every process in the tree with its first one.
 UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
@@ -255,9 +255,31 @@ def on_clock(stamp_ms, started_ms):
     return type(stamp_ms) in (int, float) and started_ms <= stamp_ms <= now()
 
 
-def on_schedule(due_ms, actual_ms):
-    """Whether something happened when it was due, and not before."""
-    return 0 <= actual_ms - due_ms < STEP_LATE_MS
+def check_schedule(label, due_ms, actual_ms, limit_ms):
+    """Keep the lower edge inclusive and the lateness limit exclusive."""
+    delta = actual_ms - due_ms if all(type(v) in (float, int) for v in (due_ms, actual_ms)) else None
+    if delta is None or not 0 <= delta < limit_ms:
+        raise ValueError(f"{label} off schedule: field=time_ms expected={due_ms} actual={actual_ms} "
+                         f"due_ms={due_ms} actual_ms={actual_ms} delta_ms={delta} limit_ms={limit_ms}")
+
+
+def mismatch(field, expected, actual, reason):
+    return ValueError(f"{reason}: field={field} expected={expected!r} actual={actual!r}")
+
+
+def checked(function):
+    """Keep the requested seed and cell in errors, even when the evidence names another."""
+    @wraps(function)
+    def check(cell, seed, *args, **kwargs):
+        try:
+            return function(cell, seed, *args, **kwargs)
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+            context = f"cell={cell.path} seed={seed}"
+            if isinstance(error, ValueError) and type(error) is not ValueError:
+                error.add_note(context)
+                raise
+            raise ValueError(f"{context} {error}") from error
+    return check
 
 
 @contextmanager

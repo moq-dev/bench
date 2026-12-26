@@ -19,11 +19,11 @@ from . import batch, host, netns, supervisor
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
-from .voice.contract import VoiceAdapter, merge_roles, verify_adapter, verify_synthesis
+from .voice.contract import merge_roles, verify_adapter, verify_synthesis
 from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
-from grader.perceptual import DNSMOS_MODEL
+from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
@@ -36,14 +36,20 @@ ROOM = {"device": "room"}
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "voice"
 
 
-def good_report():
+def good_report(scenario="clean"):
     paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0,
                   clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
                   dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4)
-    return dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1, scenario="clean",
-                text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
-                uplink=dict(paired, wer=0, entity_accuracy_pct=100),
-                downlink=dict(paired, visqol_mos=4.6))
+    report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1,
+                  scenario=scenario, text_normalizer_version=TEXT_NORMALIZER_VERSION,
+                  asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
+                  uplink=dict(paired, wer=0, entity_accuracy_pct=100),
+                  downlink=dict(paired, visqol_mos=4.6))
+    if scenario == "aec":
+        report["aecmos_model_sha256"] = AECMOS_MODEL[1]
+        report["aec"] = dict(aecmos_echo=4, aecmos_deg=4, erle_db=30, false_barge_in_rate_pct=0,
+                             double_talk_wer=0, entity_accuracy_pct=100, speech_coverage_pct=100)
+    return report
 
 
 def stamp_reply(cache, source):
@@ -58,7 +64,8 @@ def fixture_grade(source, work, destination):
     if len({caller, agent, os.readlink("/proc/self/ns/net")}) != 3:
         raise AssertionError("endpoints share a network namespace")
     destination.mkdir(parents=True)
-    (destination / "report.json").write_text(json.dumps(good_report()))
+    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
+    (destination / "report.json").write_text(json.dumps(report))
     for name in EVIDENCE[1:]:
         (destination / name).write_bytes(b"test-only")
 
@@ -129,6 +136,18 @@ class Isolated(Folder):
 
 
 class VoiceRunner(Isolated):
+    def test_voice_row_capabilities(self):
+        rows = matrix.VOICE_ROWS
+        for name, row in rows.items():
+            self.assertEqual(name, row.name)
+            self.assertTrue(os.access(row.executable, os.X_OK))
+        self.assertEqual({name for name, row in rows.items() if row.can_floor_min},
+                         {"webrtc-pion-p2p", "webrtc-chrome-tuned"})
+        self.assertEqual({name for name, row in rows.items() if row.can_cap_max and not row.budgeted},
+                         {"webrtc-pion-p2p"})
+        self.assertEqual({name for name, row in rows.items() if row.budgeted},
+                         {"moq-native-direct", "moq-native-relay", "moq-js-direct", "moq-js-relay"})
+
     def test_epoch_profiles_and_seeds(self):
         cells = list(voice_matrix())
         self.assertEqual(VOICE_SEEDS, (1, 2, 3))
@@ -170,7 +189,7 @@ class VoiceRunner(Isolated):
             rows.setdefault(cell.adapter, set()).add(cell.profile)
         swept = {name for name in matrix.voice_profiles() if scenario_policy(name)["kind"] == "uplink-pareto"}
         for name, profiles in rows.items():
-            self.assertEqual(profiles & swept, set() if name in matrix.UNBUDGETED else swept, name)
+            self.assertEqual(profiles & swept, set() if not matrix.VOICE_ROWS[name].budgeted else swept, name)
             self.assertLessEqual({"blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"}, profiles)
         copy = {**matrix.POLICY["scenarios"], "pareto-500-350": {**scenario_policy("pareto-500-350"), "max_latency_ms": 750}}
         with patch.dict(matrix.POLICY, scenarios=copy), self.assertRaisesRegex(ValueError, "repeats another: pareto-500-350"):
@@ -198,7 +217,7 @@ class VoiceRunner(Isolated):
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @graded_by(fixture_grade)
     def test_run_voice_media_paths(self):
         for name in ("ws-opus", "moq-native-direct", "moq-js-direct"):
@@ -235,7 +254,7 @@ class VoiceRunner(Isolated):
                     wrong = self.root / "wrong.json"
                     wrong.write_text(json.dumps({**data, field: bad}))
                     with self.assertRaises(ValueError):
-                        verify_adapter(wrong, VoiceAdapter(name, *run.VOICE_ADAPTERS[name]),
+                        verify_adapter(wrong, matrix.VOICE_ROWS[name],
                                        mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
     def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
@@ -251,7 +270,7 @@ class VoiceRunner(Isolated):
         }
 
         def verify(name, requested_min=0, **update):
-            row = VoiceAdapter(name, *run.VOICE_ADAPTERS[name])
+            row = matrix.VOICE_ROWS[name]
             path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
                                         "codec": row.codec, "negotiated_codec": row.codec,
                                         "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
@@ -300,7 +319,7 @@ class VoiceRunner(Isolated):
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
     @blame_host()
     def test_aec_runs_require_the_locked_lead(self):
@@ -329,7 +348,7 @@ class VoiceRunner(Isolated):
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
         (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
         manifest = dict(agent=dict(tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
-        row = VoiceAdapter(name, *matrix.VOICE_ADAPTERS[name])
+        row = matrix.VOICE_ROWS[name]
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
         self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
@@ -343,8 +362,8 @@ class VoiceRunner(Isolated):
 
     def test_every_row_shares_the_speaker(self):
         native = {"ws-opus", "ws-pcm16", "moq-native-direct", "moq-native-relay", "webrtc-pion-p2p"}
-        self.assertEqual({name for name, row in matrix.VOICE_ADAPTERS.items() if row[-1] == "runner"}, native)
-        for name in matrix.VOICE_ADAPTERS:
+        self.assertEqual({name for name, row in matrix.VOICE_ROWS.items() if row.presentation == "runner"}, native)
+        for name in matrix.VOICE_ROWS:
             with self.subTest(name=name):
                 if name in native:
                     evidence, heard = self.present(name)
@@ -396,7 +415,7 @@ class VoiceRunner(Isolated):
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
     def test_the_grader_hears_the_shared_speaker(self):
         heard = []
@@ -426,8 +445,8 @@ class VoiceRunner(Isolated):
         # Every other pair of row and profile stays, but for the budgets that a row has none of.
         others = [name for name in matrix.voice_profiles() if name != "aec"]
         swept = sum(scenario_policy(name)["kind"] == "uplink-pareto" for name in others)
-        self.assertEqual(len(cells), len(matrix.VOICE_ADAPTERS) * len(others) - len(matrix.UNBUDGETED) * swept + len(rows))
-        for name in matrix.VOICE_ADAPTERS.keys() - rows:
+        self.assertEqual(len(cells), len(matrix.VOICE_ROWS) * len(others) - sum(not row.budgeted for row in matrix.VOICE_ROWS.values()) * swept + len(rows))
+        for name in matrix.VOICE_ROWS.keys() - rows:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "no Voice cell"):
                 run.run_voice(self.root / name, adapter=name, profile="aec")
         # A listed row that skips it leaves the matrix incomplete.
@@ -537,46 +556,48 @@ class VoiceRunner(Isolated):
         from adapters.voice_live import Live
 
         def check(output, *, adapter):
-            self.assertTrue(netns.on_schedule(0, 999))
-            self.assertFalse(netns.on_schedule(0, 1000))
+            self.verify_rebind(scheduled_ms=0, timestamp_ms=999)
+            with self.assertRaisesRegex(ValueError, "delta_ms=1000 limit_ms=1000"):
+                self.verify_rebind(scheduled_ms=0, timestamp_ms=1000)
 
         with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
               patch.object(run, "run_voice", side_effect=check) as capture):
             Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
             capture.assert_called_once()
-            self.assertFalse(netns.on_schedule(0, 100))
+            with self.assertRaisesRegex(ValueError, "delta_ms=100 limit_ms=100"):
+                self.verify_rebind(scheduled_ms=0, timestamp_ms=100)
 
-    def test_byte_floor_rebind_and_backend(self):
+    def verify_rebind(self, *, scheduled_ms=0.5, timestamp_ms=1.0, **update):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
                   "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
-                  "phase_evidence": [{"phase": 0, "counter": 250, "scheduled_ms": 0.5, "timestamp_ms": 1.0}],
+                  "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
                   "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
-        def verify(**update):
-            path.write_text(json.dumps({**report, **update}))
-            return verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind",
-                                     seed=2, require_rebind=True)
-        self.assertTrue(verify().byte_floor)
+        path.write_text(json.dumps({**report, **update}))
+        return verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind",
+                                 seed=2, require_rebind=True)
+
+    def test_byte_floor_rebind_and_backend(self):
+        self.assertTrue(self.verify_rebind().byte_floor)
         for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):
-                verify(**bad)
+                self.verify_rebind(**bad)
         # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
-            phase = {**report["phase_evidence"][0], "scheduled_ms": scheduled}
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
-                verify(phase_evidence=[phase])
+                self.verify_rebind(scheduled_ms=scheduled)
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
-    @patch.object(run, "executable", lambda name: FIXTURE)
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @graded_by(fixture_grade)
     @patch.object(run, "VOICE_SEEDS", (1,))
     def test_stalled_caller_audio_is_void(self):
         run.run_voice(self.root / "good", adapter="moq-js-direct", profile="clean")
         path = self.root / "good" / VoiceCell("moq-js-direct", "clean").path / "1/adapter.json"
         data = json.loads(path.read_text())
-        row = VoiceAdapter("moq-js-direct", *matrix.VOICE_ADAPTERS["moq-js-direct"])
+        row = matrix.VOICE_ROWS["moq-js-direct"]
         for playout, reason in (({"speaker_withdrawn_ms": 0}, None), ({"speaker_withdrawn_ms": 51}, "fell 51 ms behind"),
                                 ({}, "speaker clock"), ({"speaker_withdrawn_ms": -1}, "speaker clock")):
             path.write_text(json.dumps({**data, "playout": playout}))
@@ -598,6 +619,20 @@ class VoiceRunner(Isolated):
         }
         (self.root / "caller.json").write_text(json.dumps(caller))
         (self.root / "agent.json").write_text(json.dumps(agent))
+
+    def test_missing_role_observations_have_context(self):
+        for role, key, field in (("agent", "local", "local"), ("caller", "max_latency_ms", "max_latency_ms"),
+                                 ("agent", "max_latency_ms", "max_latency_ms"),
+                                 ("caller", "encoded_bytes", "encoded_bytes.up"),
+                                 ("agent", "encoded_bytes", "encoded_bytes.down")):
+            with self.subTest(role=role, key=key):
+                self.write_roles()
+                path = self.root / f"{role}.json"
+                data = json.loads(path.read_text())
+                del data[key]
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, f"field={role}.{field} expected=.* actual="):
+                    merge_roles(self.root, "10.231.0.2:1234")
 
     def test_agent_renegotiation_is_rejected(self):
         self.write_roles(renegotiated=True)
@@ -656,20 +691,21 @@ class VoiceRunner(Isolated):
                                 ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
             process = MagicMock(returncode=None, pid=os.getpid())
             with (self.subTest(reason=reason), tempfile.TemporaryDirectory(dir=self.root) as work,
-                  patch.object(run, "executable", return_value=FIXTURE),
+                  patch.object(matrix.VoiceRow, "executable", FIXTURE),
                   patch.object(supervisor.subprocess, "Popen") as spawn,
                   patch.object(run, "sample", side_effect=samples),
                   patch.object(supervisor.os, "killpg") as cleanup):
-                Path(work, "profile.toml").touch()
+                Path(work, "evidence").mkdir()
+                Path(work, "evidence/profile.toml").touch()
                 spawn.return_value.__enter__.return_value = process
                 with self.assertRaisesRegex(host.ContendedHost, reason):
-                    run.capture(VoiceAdapter("ws-opus", *matrix.VOICE_ADAPTERS["ws-opus"]), 750, Path(work), Path(work))
+                    run.capture(matrix.VOICE_ROWS["ws-opus"], 750, Path(work), Path(work))
                 cleanup.assert_called_once()
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
     def test_failed_bind_cleans_stage(self):
-        with patch.object(run, "executable", return_value=Path(sys.executable)):
+        with patch.object(matrix.VoiceRow, "executable", Path(sys.executable)):
             with self.assertRaises(subprocess.CalledProcessError):
                 run.run_voice(self.root / "output", adapter="ws-opus", profile="clean")
         self.assertEqual(list(self.root.iterdir()), [])

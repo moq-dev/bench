@@ -97,7 +97,6 @@ async fn connected(
 pub async fn run(args: Args) -> anyhow::Result<()> {
     let args = Arc::new(args);
     let prompt = args.wav(&args.uplink_asset)?;
-    let kind = args.scenario_kind()?;
     let interface = interface(args.bind_ip)?;
     let traffic = Arc::new(Traffic::new());
     let (outgoing, incoming) = (moq_tokio::origin::spawn(), moq_tokio::origin::spawn());
@@ -119,13 +118,13 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
 
     let call = async {
         // A call is normally up before the caller speaks. In a cold connect they already are.
-        let settings = match kind.as_str() {
-            "cold-connect" => {
+        let settings = match args.call_mode {
+            crate::CallMode::ColdConnect => {
                 let (settings, ()) =
                     tokio::try_join!(settings, speak(&args, &mut speech, &prompt))?;
                 settings
             }
-            _ => {
+            crate::CallMode::Normal => {
                 let settings = settings.await?;
                 speak(&args, &mut speech, &prompt).await?;
                 settings
@@ -190,8 +189,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let metadata = json!({
         "uplink_asset_id": args.uplink_asset,
         "downlink_asset_id": args.downlink_asset,
-        "scenario": args.scenario,
-        "scenario_kind": kind,
     });
     args.report(&manifest, &metadata)
 }

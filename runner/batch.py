@@ -25,7 +25,23 @@ ORPHAN_GUARD = '[ "$PPID" = "$0" ] || exit 1; exec "$@"'
 ALONE = ("unshare", "-Ur", "--pid", "--fork", "--kill-child", "--mount-proc")
 
 
-def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False):
+@contextmanager
+def workspace(stage, diagnostic):
+    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        try:
+            yield Path(tmp)
+        except BaseException as error:
+            if diagnostic and diagnostic.keep_failed:
+                output = diagnostic.output
+                failed = output.with_name(output.name + ".failed")
+                if os.path.lexists(failed):
+                    failed = output.with_name(f"{output.name}.{Path(tmp).name}.failed")
+                Path(tmp).rename(failed)
+                error.add_note(f"Kept failed capture in {failed}")
+            raise
+
+
+def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, diagnostic=None):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
     def impaired(job):
         return not clean(job[0])
@@ -34,22 +50,27 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
     for _, group in groupby(sorted(jobs, key=impaired), key=impaired):
         for first in group:
             count, workers = size(stage, voice)
+            if diagnostic:  # Save a verified seed before the next capture can fail.
+                count = workers = 1
             batch = [first, *islice(group, count - 1)]
-            with tempfile.TemporaryDirectory(dir=stage) as tmp:
+            with workspace(stage, diagnostic) as tmp:
                 captures = []
                 for number, (cell, seed) in enumerate(batch):
-                    work = Path(tmp, str(number))
+                    work = tmp / ("work" if diagnostic else str(number))
                     work.mkdir()
                     # No capture competes with writes that the stamper, a grader or another capture left behind.
                     subprocess.run(["sync", "-f", stage], check=True)
                     source = record(cell, seed, work)
-                    captures.append((source, work, stage / "bundle" / cell.path / str(seed)))
+                    destination = tmp / "graded" if diagnostic else stage / "bundle" / cell.path / str(seed)
+                    captures.append((source, work, destination))
                 if voice:
                     grade(grader, captures, *options, voice_workers=workers)
                 else:
                     grade(grader, captures, *options, "--threads", "1")
                 for (cell, seed), (_, work, destination) in zip(batch, captures):
-                    completed[cell, seed] = accept(cell, work, destination)
+                    hashes = completed[cell, seed] = accept(cell, work, destination)
+                    if diagnostic:
+                        diagnostic.save(destination, cell, seed, hashes)
     return completed
 
 

@@ -12,30 +12,58 @@ from grader import perceptual
 from grader.y4m import FPS, Video
 from .batch import measure
 from .build import build
-from .bundle import TRANSPORT, clean, fingerprint, index, metrics, native_resolution, staged
+from .bundle import (TRANSPORT, clean, diagnostic_flags, fingerprint, index, metrics, native_resolution,
+                     Diagnostic, selected_seeds, staged)
 from .host import exclusive
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
-from .transport import capture
+from .transport import capture, verify
 
 
 def accept(cell, work: Path, destination: Path):
     """Move a graded capture's evidence beside its scores, and gate them."""
-    for name in TRANSPORT:
-        (work / "evidence" / name).rename(destination / name)
     report = json.loads((destination / "report.json").read_text())
     values = metrics(report)
     row = ROWS[cell.adapter]
-    manifest = json.loads((destination / "adapter.json").read_text())
+    manifest = json.loads((work / "evidence/adapter.json").read_text())
     if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
         timestamps = json.loads((work / "timestamps.json").read_text())
         native_resolution(timestamps, manifest.get("decoded_sizes"))
     if cell.scenario == "clean":
         clean(report, values)
+    for name in TRANSPORT:
+        (work / "evidence" / name).rename(destination / name)
     return fingerprint(destination)
 
 
-def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None):
-    """Start with an empty staging directory. A failed run cannot be resumed."""
+def recheck(path, cell, seed):
+    hashes = fingerprint(path)
+    if (path / "profile.toml").read_text() != cell.profile(seed):
+        raise ValueError("wrong diagnostic profile")
+    manifest = json.loads((path / "adapter.json").read_text())
+    impairment = json.loads((path / "impairment.report.json").read_text())
+    verdict = impairment.pop("verdict")
+    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]}):
+        raise ValueError("wrong impairment verdict")
+    report = json.loads((path / "report.json").read_text())
+    values = metrics(report)
+    if cell.scenario == "clean":
+        clean(report, values)
+    return hashes
+
+
+def select(adapter, suite, scenario, mode):
+    cells = [cell for cell in matrix() if adapter is None or cell.adapter == adapter]
+    selected = {cell for cell in cells if (suite is None or cell.group == suite)
+                and (scenario is None or cell.scenario == scenario) and (mode is None or cell.mode == mode)}
+    # A relay has just one Clean baseline, even for receiver diagnostics.
+    rows = {cell.adapter for cell in selected}
+    return [cell for cell in cells if cell in selected or
+            (cell.adapter in rows and cell.scenario == "clean" and
+             (mode is None or cell.mode == mode or mode not in ROWS[cell.adapter].modes("clean")))]
+
+
+def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None,
+        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False):
     if preset is not None:
         bound = PRESETS[preset]
         if min_latency_ms is None:
@@ -49,10 +77,11 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
     if min_latency_ms is not None and max_latency_ms is not None and min_latency_ms > max_latency_ms:
         raise ValueError("min_latency_ms must not exceed max_latency_ms")
     custom_latency = preset is not None or min_latency_ms is not None or max_latency_ms is not None
-    cells = [cell for cell in matrix() if not adapter or cell.adapter == adapter]
-    if scenario is not None:
-        rows = {cell.adapter for cell in cells if cell.scenario == scenario}
-        cells = [cell for cell in cells if cell.adapter in rows and cell.scenario in ("clean", scenario)]
+    cells = select(adapter, suite, scenario, mode)
+    diagnostic = None
+    if custom_latency or keep_failed or resume or any(value is not None for value in (adapter, suite, mode, scenario, seeds)):
+        diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms)
+    requested = selected_seeds(seeds, SEEDS)
     if custom_latency:
         cells = [
             cell if cell.scenario == "clean" else replace(cell, min_latency_ms=min_latency_ms, max_latency_ms=max_latency_ms)
@@ -69,7 +98,13 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         if not executable.is_file() or not os.access(executable, os.X_OK):
             raise FileNotFoundError(executable)
 
-    with exclusive(), staged(output) as stage:
+    with exclusive(), staged(output, diagnostic=diagnostic, resume=resume) as stage:
+        jobs = product(cells, requested)
+        if resume:
+            jobs = list(diagnostic.pending(jobs, recheck))
+            if not jobs:
+                return
+            cells = {cell for cell, _ in jobs}
         build(ROOT / "adapters" / cell.adapter / "run" for cell in cells)
         bundle = stage / "bundle"
         versions, sources = {}, {}
@@ -92,9 +127,10 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
                 raise ValueError(f"changed versions for {cell.adapter}")
             return source
 
-        completed = measure(stage, product(cells, SEEDS), lambda cell: cell.scenario == "clean", record,
-                            ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept)
-        if adapter is None and scenario is None and not custom_latency:
+        completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,
+                            ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept,
+                            diagnostic=diagnostic)
+        if not diagnostic:
             result = index(bundle, completed)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
 
@@ -107,9 +143,13 @@ def main():
     parser.add_argument("--preset", choices=tuple(PRESETS), help="override non-Clean playout latency bounds (diagnostic)")
     parser.add_argument("--min-latency-ms", type=int, help="override playout floor in ms (diagnostic)")
     parser.add_argument("--max-latency-ms", type=int, help="override playout ceiling in ms (diagnostic)")
+    parser.add_argument("--suite", choices=GROUPS, help="A/V scenario group, includes Clean (diagnostic)")
+    parser.add_argument("--mode", choices=("sender", "receiver"), help="impaired role (diagnostic)")
+    diagnostic_flags(parser, SEEDS)
     args = parser.parse_args()
     perceptual.prefetch()
-    run(args.output.resolve(), args.adapter, args.scenario, args.preset, args.min_latency_ms, args.max_latency_ms)
+    args.output = args.output.absolute()
+    run(**vars(args))
 
 
 if __name__ == "__main__":

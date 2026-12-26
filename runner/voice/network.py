@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import check_exit, now, process
-from .matrix import POLICY, TTS_SPEED, scenario_policy
+from .matrix import AEC_KEYS, POLICY, TTS_SPEED, scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -159,7 +159,7 @@ def _anchor_time(work, anchor_name, started):
 def run(executable, adapter, latency, source, work, min_latency="0"):
     netns.check_support()
     setup()
-    profile = tomllib.loads((work / "profile.toml").read_text())
+    profile = tomllib.loads((work / "evidence/profile.toml").read_text())
     scenario = profile["name"]
     policy = scenario_policy(scenario)
     direction = policy["direction"]
@@ -167,11 +167,14 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
     steps = profile[direction].get("steps", [])
     control = work / "control"
     control.mkdir()
-    args = [executable, "--adapter", adapter, "--scenario", scenario,
+    mode = policy["kind"] if policy["kind"] in ("cold-connect", "aec") else "normal"
+    args = [executable, "--adapter", adapter, "--call-mode", mode,
             "--min-latency-ms", str(min_latency), "--max-latency-ms", latency,
             "--input-dir", source, "--output-dir", work, "--control-dir", control,
             "--uplink-asset", POLICY["uplink_asset_id"], "--downlink-asset", POLICY["downlink_asset_id"],
             "--tts-speed", str(TTS_SPEED)]
+    if mode == "aec":
+        args += ["--aec-params", json.dumps({key: profile[key] for key in AEC_KEYS})]
 
     def command(role, ip, endpoint):
         return [*args, "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,

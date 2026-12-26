@@ -3,9 +3,11 @@
 import hashlib
 import json
 import math
+import os
 import re
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import median, quantiles
 from tempfile import TemporaryDirectory
@@ -117,14 +119,72 @@ def reports(root: Path, completed: dict, cells, seeds, fingerprint):
 
 
 @contextmanager
-def staged(output: Path):
-    """Yield an empty folder. Its `bundle` becomes the output, whole, once the block succeeds."""
-    if output.exists():
-        raise FileExistsError(output)
+def staged(output: Path, *, diagnostic=False, resume=False):
+    """Only a complete unfiltered run renames its entire bundle into place."""
+    if os.path.lexists(output):
+        if not resume:
+            raise FileExistsError(output)
+        if output.is_symlink() or not output.is_dir() or os.path.lexists(output / "index.json"):
+            raise ValueError(f"cannot resume a published or invalid destination: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as folder:
         yield Path(folder)
-        Path(folder, "bundle").rename(output)
+        if not diagnostic and not resume:
+            Path(folder, "bundle").rename(output)
+
+
+def selected_seeds(requested, allowed):
+    if requested is None:
+        return allowed
+    if not requested or not set(requested) <= set(allowed):
+        raise ValueError(f"select deterministic seeds from {allowed}")
+    return tuple(dict.fromkeys(requested))
+
+
+def diagnostic_flags(parser, seeds):
+    parser.add_argument("--seed", dest="seeds", action="append", type=int, choices=seeds,
+                        help="measure only this seed (repeatable, diagnostic)")
+    parser.add_argument("--keep-failed", action="store_true", help="retain failed work beside output (diagnostic)")
+    parser.add_argument("--resume", action="store_true", help="reuse verified diagnostic seeds, never publish")
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    output: Path
+    keep_failed: bool
+    min_latency_ms: int | None
+    max_latency_ms: int | None
+
+    def receipt(self, hashes):
+        # An unsupported bound may leave no trace in the runtime manifest.
+        return dict(evidence=hashes, min_latency_ms=self.min_latency_ms, max_latency_ms=self.max_latency_ms)
+
+    def pending(self, jobs, verify):
+        """Reuse only previously accepted, unchanged evidence that passes today's checks."""
+        for cell, seed in jobs:
+            path = self.output / cell.path / str(seed)
+            if path.resolve() != self.output.resolve() / cell.path / str(seed):
+                raise ValueError(f"symlink in diagnostic path: {path}")
+            if path.exists():
+                receipt = path / ".verified.json"
+                if not receipt.is_file() or receipt.is_symlink():
+                    raise ValueError(f"unrecognized diagnostic directory: {path}")
+                try:
+                    saved = json.loads(receipt.read_text())
+                    if saved == self.receipt(verify(path, cell, seed)):
+                        print(f"Reusing {path}", flush=True)
+                        continue
+                except (ValueError, KeyError, TypeError, IndexError, AttributeError, FileNotFoundError) as error:
+                    print(f"Rechecking {path} failed: {error}", flush=True)
+            yield cell, seed
+
+    def save(self, destination, cell, seed, hashes):
+        (destination / ".verified.json").write_text(json.dumps(self.receipt(hashes)))
+        final = self.output / cell.path / str(seed)
+        final.parent.mkdir(parents=True, exist_ok=True)
+        if final.exists():
+            final.rename(destination.parent / "invalid")
+        destination.rename(final)
 
 
 def index(root: Path, completed: dict[tuple[Cell, int], dict]):

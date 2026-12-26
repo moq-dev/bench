@@ -11,10 +11,37 @@ quest gate nix develop --command python3 -m runner runs/1/new-run
 quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-chrome-p2p --scenario low-bw
 ```
 
-The destination must be new. Either filter makes a diagnostic run, which
-includes Clean and never writes an index. The runner holds an exclusive
-host lock through grading and publication. A failed seed stops the entire
-invocation. Start over with a fresh matrix.
+A full run needs a new destination. It holds an exclusive host lock through
+grading and publishes the whole matrix by rename only after every seed passes.
+Start a failed full run again in a new directory.
+
+## Diagnostics
+
+Both runners accept `--adapter`, repeatable `--seed 1|2|3`, `--keep-failed` and
+`--resume`. Select a Voice scenario with `--profile`. For A/V, combine
+`--suite bufferbloat|livetok-parity|workloads`, `--scenario` and
+`--mode sender|receiver`. An empty intersection is an error. The runner checks
+Clean first for the selected rows and seeds. A relay or SFU uses its shared
+sender Clean baseline even for a receiver run. Omitting `--seed` selects all three.
+
+```sh
+quest gate nix develop --command python3 -m runner .tmp/av --suite livetok-parity --adapter moq-js-direct --mode receiver --seed 2
+quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1 --keep-failed
+quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1 --resume
+```
+
+Any filter, A/V latency override, `--keep-failed` or `--resume` makes the run
+diagnostic. It never writes `index.json`. Diagnostics grade one seed at a time
+and save each accepted directory immediately. Add `--resume` to reuse it after
+a later failure. The runner compares the evidence hashes in `.verified.json`
+and rechecks the profile, transport, impairment and grades. It measures changed
+seeds again and refuses destinations containing `index.json`. Use a fresh
+destination to compare different builds.
+
+With `--keep-failed`, inspect `<output>.failed/work/` for raw captures,
+timestamps and manifests, and `work/evidence/` for the profile, host log and
+supervisor and adapter stderr. Partial grades stay under `graded/`. A subsequent
+failure gets its own suffix. These directories may contain large raw media files.
 
 ## Batches
 
@@ -387,6 +414,14 @@ All transports bind the agent veth. The caller connects to the endpoint supplied
 by the runner, and every media packet crosses the dedicated veth path.
 Both processes exit zero after media drain.
 
+The runner passes `--call-mode normal` for every ordinary call, including
+blackouts and address changes. Use `--call-mode cold-connect` to speak while
+dialing and `--call-mode aec` for overlapping speech in the echo room. Only
+`aec` receives `--aec-params`, a JSON object with `rir_asset_id`,
+`acoustic_delay_ms`, `far_lead_ms` and `enr_db`. Neither role receives a
+scenario name or reads the policy or runner-private `work/evidence/profile.toml`.
+The runner stamps `scenario` and `scenario_kind` into merged metadata.
+
 Write separate observations to each role's `--manifest-out` and `--events-out`.
 Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
 rate, channels, and versions. The agent reports its bound `local` socket,
@@ -446,7 +481,7 @@ packets were dropped and the agent still sent at least half of the reply's encod
 bytes after the loss began, not counting packet headers. `impairment.report.json`
 records this as `unsent_share`, beside the raw counters in `raw.blackout`.
 
-`aec` runs only on the browser rows, `AEC_ROWS` in
+`aec` runs only on the browser rows, `VoiceRow.aec` in
 [the matrix](voice/matrix.py), because only they play into the simulated room. The
 Chrome and LiveKit rows cancel its echo with libwebrtc's AEC3. MoQ JS cancels
 nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-baseline"`).
@@ -464,7 +499,7 @@ browser `performance.now()` readings before writing them.
 
 Every adapter runs a scenario at the same `max_latency` budget. The `pareto-*` scenarios repeat
 dropout cells at other budgets. The end of a turn has its own test because `webrtc-chrome-tuned`
-pays less for a bigger budget there. Rows without an uplink skip ceiling, `UNBUDGETED` in
+pays less for a bigger budget there. Rows with `VoiceRow.budgeted` false in
 [the matrix](voice/matrix.py), skip `pareto-*`, which would only repeat their dropout cells.
 The runner refuses two scenarios with the same link and budget.
 
@@ -511,8 +546,8 @@ A reply counts from when the caller hears it, on the same 30 ms speaker as the
 [A/V rows](#presentation). A turn counts from when the agent's application takes the
 audio, with no device delay, because an agent feeds a recognizer and has no speaker.
 [`voice/presentation.py`](voice/presentation.py) applies this to every cell after the
-capture and before the grader. The last column of [the matrix](voice/matrix.py) says who
-adds the speaker's delay:
+capture and before the grader. `VoiceRow.presentation` in [the matrix](voice/matrix.py)
+identifies who adds the speaker's delay.
 
 | Value | `downlink_timestamps.json` from the caller | The runner |
 | --- | --- | --- |
