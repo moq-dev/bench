@@ -89,6 +89,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch("cpu_limited_pct", cpu, reported, "CPU limitation does not match observed durations")
         if cpu > 2:
             raise mismatch("cpu_limited_pct", "<= 2", cpu, "CPU limitation exceeds 2%")
+    netns.verify_server(row.topology, manifest.get("peer", {}))
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict):
@@ -119,6 +120,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     profile = tomllib.loads(cell.profile(seed))
     if report.get("backend") != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unsupported impairment backend")
+    netns.verify_pids(report.get("pids"), {"impaired", "peer"})
     if report.get("profile") != profile["name"] or type(report.get("seed")) is not int or report["seed"] != seed:
         raise mismatch("profile/seed", (profile["name"], seed), (report.get("profile"), report.get("seed")),
                        "wrong impairment profile or seed")
@@ -297,6 +299,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             raise ValueError("no traffic after the last impairment step")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
+                  pids=dict(impaired=impaired.pid, peer=peer.pid),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     (work / "impairment.json").write_text(json.dumps(report))
 
