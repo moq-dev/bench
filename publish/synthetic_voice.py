@@ -183,7 +183,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
 
     for cell in matrix():
         policy, profile = scenario_policy(cell.profile), cell.profile
-        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", VOICE_ROWS[cell.adapter].presentation)
+        row = VOICE_ROWS[cell.adapter]
+        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", row.presentation)
         for seed in voice.SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
@@ -204,7 +205,7 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                 speed = pace(cell, way)
                 write(path / log, (profile, speed), lambda: timeline(profile, way, speed))
                 write(path / sound, gap(profile, way, speed), lambda: conversation(profile, way, speed))
-            write(path / "host.jsonl", (cell, seed), lambda: host_log(cell, seed, VOICE_ADAPTERS[cell.adapter][2], 0, sum(LASTS.values())))
+            write(path / "host.jsonl", (cell, seed), lambda: host_log(cell, seed, row.topology, 0, sum(LASTS.values())))
             write(path / "wire_bytes_series.jsonl", None, lambda: json.dumps(dict(note=NOTE)) + "\n")
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))

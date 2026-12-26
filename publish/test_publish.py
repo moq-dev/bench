@@ -667,6 +667,8 @@ class Voice(Cases, unittest.TestCase):
         samples = [json.loads(line) for line in log.read_text().splitlines()]
         # All roles exist during browser launch and shutdown. Neither is active speech.
         outside = [dict(p, rss_bytes=10**10) for p in samples[0]["processes"]]
+        # A walk missing the relay cannot contribute a peak for either endpoint.
+        samples.insert(1, dict(time_ns=10**9, processes=[p for p in outside if p["ns_pid"] != 4]))
         samples.insert(0, dict(time_ns=-10**9, processes=outside))
         samples.append(dict(time_ns=samples[-1]["time_ns"] + 10**9, processes=outside))
         log.unlink()

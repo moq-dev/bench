@@ -95,8 +95,9 @@ seconds since the first sample divided by elapsed seconds through the last sampl
 so one busy core reads as 1. Peak RSS is the largest simultaneous sum of resident
 bytes divided by 1,000,000. Shared pages can count once per process. Sampling once a
 second misses peaks and processes between samples and work after a child's last reading.
-At least two snapshots in the window must contain every role root. Endpoint figures
-include adapter drivers, media capture and any simulated room, which vary by row.
+Only snapshots with every role root count, and the window must contain at least two.
+The first and last complete snapshots can span less than the full media window.
+Endpoint figures include adapter drivers, media capture and any simulated room, which vary by row.
 
 ### Bitrate
 
