@@ -5,12 +5,8 @@ import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
 import { cards, extras } from "@/lib/method";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
-<<<<<<< HEAD
 import { command, hashes } from "@/lib/reproduce";
-import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
-=======
 import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
->>>>>>> origin/main
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
 import { copies, rows, TABLES, VIEWS } from "@/lib/views";
