@@ -47,7 +47,7 @@ def synthesize(start, chunks, speed, handoffs):
         handoffs.append(now())
 
 
-def echo(sock, tcp, done, events, synthesis):
+def echo(sock, tcp, done, events, synthesis, burst):
     """Echo until the caller signals completion, following it across addresses."""
     peers, sent, conn = [], 0, None
     if tcp:
@@ -72,7 +72,7 @@ def echo(sock, tcp, done, events, synthesis):
             if not sent:
                 threading.Thread(target=synthesis, args=(emit(events, "first_audio"),)).start()
                 # Whole payloads keep the echoed pattern intact.
-                data += PAYLOAD * int(os.environ.get("FIXTURE_BURST", 0))
+                data += PAYLOAD * burst
             for start in range(0, len(data), 1024):
                 part = data[start:start + 1024]
                 item.sendall(part) if tcp else item.sendto(part, peer)
@@ -152,6 +152,8 @@ def main():
     tcp = transport == "websocket"
     done = args.control_dir / "done"
     seconds = float(os.environ.get("FIXTURE_SECONDS", "1"))
+    options = Path(args.input_dir, "fixture.json")
+    fixture = json.loads(options.read_text()) if options.exists() else {}
     common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus", "codec": "opus",
               "topology": "direct-browser-server" if transport == "webtransport" else "direct",
               "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
@@ -167,9 +169,10 @@ def main():
             print(json.dumps({"ready": local}), flush=True)
             with wave.open(str(Path(args.input_dir, f"{args.downlink_asset}.wav"))) as reply:
                 chunks = -(-reply.getnframes() // 960)
-            speed = float(os.environ.get("FIXTURE_TTS_SPEED", args.tts_speed))
+            speed = fixture.get("speed", args.tts_speed)
             handoffs = []
-            peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs))
+            peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs),
+                               fixture.get("burst", 0))
         record(args.output_dir, "audio.wav", "timestamps.json", handoffs[0])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}
