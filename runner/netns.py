@@ -260,6 +260,16 @@ def on_schedule(due_ms, actual_ms):
     return 0 <= actual_ms - due_ms < STEP_LATE_MS
 
 
+def verify_server(topology, role):
+    """Only a relay or SFU has a separate server process inside the capture namespace."""
+    pid = role.get("server_pid")
+    if topology in ("relay", "sfu"):
+        if type(pid) is not int or pid <= 0:
+            raise ValueError("missing or invalid server_pid")
+    elif pid is not None:
+        raise ValueError("unexpected server_pid on a direct call")
+
+
 @contextmanager
 def process(command, **kwargs):
     """Kill the child if the supervisor stops first."""

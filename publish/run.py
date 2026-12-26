@@ -82,8 +82,8 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
         start = impairment["origin_ms"] + 1000 * POLICY["warmup_s"]
         peer = "receiver" if cell.mode == "sender" else "sender"
         pids = impairment["pids"]
-        values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer, manifest,
-                                        window_ms=(start, start + 1000 * POLICY["duration_s"][cell.scenario])))
+        values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer,
+                                        manifest["peer"].get("server_pid"), (start, start + 1000 * POLICY["duration_s"][cell.scenario])))
     return hashes, dict(
         metrics=values, resolutions=report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],

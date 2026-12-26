@@ -44,7 +44,8 @@ beside the numbers it touches. Reread it whenever an adapter changes.
 
 Each seed carries `resources.<role>.cpu_per_s` and `resources.<role>.peak_rss_mb`.
 A/V measures sender and receiver after warmup through the end of the scored clip.
-Voice measures caller and agent while both are running. The server is the separate
+Voice uses `active_ms` in `presentation.json`, from the first turn's origin to the
+last sample presented in either direction. The server is the separate
 relay or SFU worker. Its values are null on direct calls.
 
 The publisher joins the capture PIDs to `ns_pid` in `host.jsonl`. Each sampled process
@@ -53,6 +54,8 @@ seconds since the first sample divided by elapsed seconds through the last sampl
 so one busy core reads as 1. Peak RSS is the largest simultaneous sum of resident
 bytes divided by 1,000,000. Shared pages can count once per process. Sampling once a
 second misses peaks and processes between samples and work after a child's last reading.
+At least two snapshots in the window must contain every role root. Endpoint figures
+include adapter drivers, media capture and any simulated room, which vary by row.
 
 ### Bitrate
 

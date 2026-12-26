@@ -35,6 +35,7 @@ class MoqJs(Live):
 
     def test_clean(self):
         def check(folder, manifest, report):
+            self.assert_processes(folder)
             for way, capture in (("up", "uplink"), ("down", "downlink")):
                 self.track(folder, capture)
                 # QUIC framing only adds to the payload that crossed netem.

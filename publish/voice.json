@@ -67,6 +67,7 @@
     "resources.server.peak_rss_mb": {"label": "Server peak RSS", "unit": "MB", "better": "none", "about": "Largest sampled sum of resident memory for the relay or SFU and its children, over the active call. Shared pages count in each process."}
   },
   "notes": [
+    {"metrics": ["resources.caller.cpu_per_s", "resources.agent.cpu_per_s"], "about": "Endpoint CPU and memory include the adapter drivers, audio capture and any simulated room. That work varies by stack."},
     {"metrics": ["downlink.visqol_mos"], "adapters": ["moq-js-direct", "moq-js-relay"], "about": "MoQ JS encodes the reply in Opus's general audio mode, and every other Opus row uses the speech mode. On this reply that favors MoQ JS by about 0.04 MOS, or 0.05 when the line drops.", "url": "https://github.com/moq-dev/moq/issues/13582"},
     {"groups": ["reply"], "adapters": ["webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p"], "about": "The agent makes speech six times faster than it plays. MoQ and WebSocket send it as fast as it is made, so the caller may already hold seconds of it when the line drops. A WebRTC track takes speech only as fast as it plays, so nothing is saved up. That is a real limit of WebRTC, but it is not the same test."},
     {"groups": ["reply"], "adapters": ["ws-pcm16"], "about": "WebSocket PCM16 sends uncompressed audio: 2.3 Mbps of new speech into a 1 Mbps link."},

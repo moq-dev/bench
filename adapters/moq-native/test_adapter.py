@@ -141,6 +141,14 @@ class Live(unittest.TestCase):
         for mode in ("sender", "receiver"):
             with self.subTest(mode=mode), patch.object(Cell, "profile", early):
                 frames, _, shown, manifest = self.capture("moq-native-relay", "cellular-step", mode, "long")
+                evidence = self.root / f"moq-native-relay-cellular-step-{mode}/evidence"
+                pids = json.loads((evidence / "impairment.report.json").read_text())["pids"]
+                samples = (evidence / "host.jsonl").read_text().splitlines()
+                trees = [{p["ns_pid"]: p for p in json.loads(line)["processes"]} for line in samples]
+                server = manifest["peer"]["server_pid"]
+                tree = next(t for t in trees if {server, *pids.values()} <= t.keys())
+                self.assertEqual(tree[server]["name"], "moq-relay")
+                self.assertEqual(tree[server]["ppid"], tree[pids["peer"]]["pid"])
                 self.assertEqual(frames, sorted(set(frames)))
                 rungs = {(entry["width"], entry["height"]) for entry in manifest["ladder"]["catalog_renditions"]}
                 sizes = {entry[1:] for entry in shown}

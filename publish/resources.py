@@ -22,35 +22,39 @@ def owner(pid, processes, roots):
     return None  # Monitor, supervisor or other harness process.
 
 
-def measure(path: Path, endpoints: dict, hosting: str, manifest: dict, *, window_ms=None) -> dict:
-    """Measure over scored A/V snapshots or the shared lifetime of the Voice roles."""
+def measure(path: Path, endpoints: dict, hosting: str, server_pid: int | None, window_ms) -> dict:
+    """Measure simultaneous role samples within the scored clip or active call."""
+    start, end = window_ms
+    if not all(type(t) in (int, float) and math.isfinite(t) for t in window_ms) or start >= end:
+        raise ValueError("invalid resource window")
     expected = dict(endpoints)
-    if manifest["topology"] in ("relay", "sfu"):
-        expected["server"] = manifest["peer" if window_ms else "agent"]["server_pid"]
+    if server_pid is not None:
+        expected["server"] = server_pid
     if any(type(pid) is not int or pid <= 0 for pid in expected.values()) or len(set(expected.values())) != len(expected):
         raise ValueError("invalid or duplicate capture root PID")
 
     cpu, peak = dict.fromkeys(expected, 0), dict.fromkeys(expected, 0)
     identities, previous = {}, {}
     first = last = None
-    ended = False
+    existing = set()
     with (path / "host.jsonl").open() as samples:
         for line in samples:
             sample = json.loads(line)
             stamp = sample["time_ns"]
-            if window_ms and not window_ms[0] <= stamp / 1e6 <= window_ms[1]:
+            if stamp / 1e6 < start:
+                existing.update(p["pid"] for p in sample["processes"])
+                continue
+            if stamp / 1e6 > end:
                 continue
             processes = {p["pid"]: p for p in sample["processes"]}
             inner = {p["ns_pid"]: p["pid"] for p in processes.values() if p["ns_pid"] is not None}
             if len(processes) != len(sample["processes"]) or len(inner) != sum(p["ns_pid"] is not None for p in processes.values()):
                 raise ValueError("duplicate process in host.jsonl")
-            missing = [role for role, pid in expected.items() if pid not in inner]
-            if missing:
-                if window_ms:
-                    raise ValueError(f"missing {', '.join(missing)} root in scored host.jsonl")
-                ended = first is not None
+            if any(pid not in inner for pid in expected.values()):
+                if first is None:
+                    existing.update(processes)
                 continue
-            if ended or (last is not None and stamp <= last):
+            if last is not None and stamp <= last:
                 raise ValueError("discontinuous host.jsonl samples")
             roots = {inner[pid]: role for role, pid in expected.items()}
             if identities and roots != identities:
@@ -72,7 +76,8 @@ def measure(path: Path, endpoints: dict, hosting: str, manifest: dict, *, window
                     raise ValueError("invalid host CPU or RSS")
                 # Pay only the delta for processes alive at the baseline. Keep the last reading
                 # of an exited child, and count a child born later even if sampled only once.
-                delta = seconds - previous.get(pid, 0)
+                # A warmup process missed by the baseline walk starts at its first scored reading.
+                delta = seconds - previous.get(pid, seconds if pid in existing else 0)
                 if delta < 0:
                     raise ValueError("host CPU counter regressed")
                 if first is not None:

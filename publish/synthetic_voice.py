@@ -191,7 +191,9 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
                 require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
-            write(path / "presentation.json", source, lambda: dict(uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source)))
+            write(path / "presentation.json", source, lambda: dict(
+                uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source),
+                active_ms=[0, 1000 * sum(LASTS.values())]))
             write(path / "report.json", (cell, seed), lambda: scores)
             write(path / "transcript.json", (cell, seed), lambda: dict(
                 reference=SENTENCE, hypothesis=scores["uplink"]["hypothesis"], entities=ENTITIES, text_normalizer_version=TEXT_NORMALIZER_VERSION))

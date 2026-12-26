@@ -11,24 +11,24 @@ from .contract import VoiceAdapter
 SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}
 
 
-def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> dict:
+def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> tuple[dict, float]:
     """Read one endpoint's own capture times, rejecting a bad clock before a delay could hide it."""
     for name in (capture, stamps):
         if not (work / name).is_file():
             raise ValueError(f"missing Voice capture {name}")
-    _clock(work / stamps, len(read_wav(work / capture)))
+    clock, origin = _clock(work / stamps, len(read_wav(work / capture)))
     log = json.loads((work / stamps).read_text())
-    if any(not window[0] <= block["capture_ms"] <= window[1] for block in log["audio"]):
+    if not window[0] <= origin <= window[1] or any(not window[0] <= block["capture_ms"] <= window[1] for block in log["audio"]):
         raise ValueError(f"{stamps} is not on the capture's monotonic clock")
-    return log
+    return log, origin + clock[-1] if len(clock) else origin
 
 
 def present(row: VoiceAdapter, kind: str, manifest: dict, work: Path) -> None:
     """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
     first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
     window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]
-    _log(work, "audio.wav", "timestamps.json", window)
-    reply = _log(work, "downlink.wav", "downlink_timestamps.json", window)
+    caller, heard = _log(work, "audio.wav", "timestamps.json", window)
+    reply, played = _log(work, "downlink.wav", "downlink_timestamps.json", window)
     metadata = json.loads((work / "metadata.json").read_text())
     handoff = manifest["agent"]["tts_handoff_ms"][0]
     if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
@@ -49,8 +49,12 @@ def present(row: VoiceAdapter, kind: str, manifest: dict, work: Path) -> None:
         raise ValueError("a native row must log hand-off times and leave output delay to the runner")
     else:
         downlink.update(applied=dict(audio_output_ms=DEVICE["audio_output_ms"]), raw_timestamps=reply)
+        if reply["audio"]:
+            played += DEVICE["audio_output_ms"]
+    # The reply can start first in echo tests. Exclude browser launch and shutdown at both ends.
+    active_ms = [min(caller["origin_ms"], reply["origin_ms"]), max(heard, played)]
     # Presenting twice would delay the reply twice, so the evidence can only be written once.
     with (work / "presentation.json").open("x") as evidence:
-        json.dump(dict(uplink=dict(plane="agent", source="hand-off"), downlink=downlink), evidence)
+        json.dump(dict(uplink=dict(plane="agent", source="hand-off"), downlink=downlink, active_ms=active_ms), evidence)
     if "applied" in downlink:
         (work / "downlink_timestamps.json").write_text(json.dumps({**reply, "audio": speaker(reply["audio"])}))

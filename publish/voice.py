@@ -104,7 +104,8 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         reply = (path / "reply-timeline.jsonl").read_text().splitlines()
         values = scores(report, kind, rows)
         pids = backend["pids"]
-        values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent", manifest.raw))
+        values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
+                                        manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
         if kind == "clean":
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])

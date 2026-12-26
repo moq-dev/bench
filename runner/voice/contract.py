@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from ..matrix import Presentation
+from ..netns import verify_server
 
 # Stacks that cannot enforce a max_latency_ms skip ceiling report null: Chromium's jitterBufferTarget
 # is a minimum floor only, and TCP delivers every byte in order.
@@ -79,6 +80,7 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     if type(channels) is not int or channels != 1:
         raise ValueError("Voice AI requires mono audio")
     endpoints = (data, data["agent"]) if isinstance(data.get("agent"), dict) else (data,)
+    verify_server(expected.topology, data.get("agent", {}))
     for role in endpoints:
         role_min = role.get("min_latency_ms")
         if role_min is not None:

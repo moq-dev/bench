@@ -71,6 +71,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         if component in ("moq", "moq-relay") and pin != MOQ_REV:
             raise ValueError(f"wrong {component} revision")
     simulcast.verify(cell, manifest)
+    netns.verify_server(row.topology, manifest.get("peer", {}))
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict):

@@ -19,7 +19,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"adapter.json": "Transport, codec, route, repair features and versions, as observed while running",
 		"backend.json": "Raw kernel counters for the link, and when each step was applied",
 		"impairment.report.json": "The verdict that the speech crossed the impaired link",
-		"presentation.json": "Where the reply was captured",
+		"presentation.json": "Where the reply was captured and the active call window in monotonic milliseconds",
 		"wire_bytes_series.jsonl": "Bytes on the link over time",
 		"profile.toml": "The network profile and its seed",
 		"host.jsonl": "Host CPU and memory while it ran",
@@ -51,7 +51,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 			"`{word, heard}` for word number `word` of `caller.words`, where `heard` is null if it is gone, or `{before, heard}` for a word nobody said.",
 		caller: "The sentence every caller says, split into `words`. `key` lists the ones that carry its facts.",
 		'metrics["<metric>"]':
-			"`label`, `unit`, `better` (`lower` or `higher`) and `with`: metrics you must report beside it. A `ratio` of 0.1 is 10%.",
+			"`label`, `unit`, `better` (`lower`, `higher` or `none` for a neutral cost) and `with` (metrics to report beside it). A `ratio` of 0.1 is 10%.",
 		'adapters["<adapter>"].budgeted':
 			"Whether the stack has a latency budget to set. One without has no cell in the tests that change it.",
 		'scenarios["<scenario>"]':
@@ -66,6 +66,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"Never compare runs whose `epoch` or `schema_version` differ.",
 		"Report the spread across seeds, not just the median.",
 		"Null means nothing was measured. It is not zero.",
+		"Direct stacks have no relay or SFU, so `resources.server.*` is null.",
 		"Read `notes` first. Some rows are not set up the same way.",
 	],
 };

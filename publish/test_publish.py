@@ -386,7 +386,7 @@ class Video(Cases, unittest.TestCase):
             self.assertEqual(metrics[f"resources.{role}.cpu_per_s"], cores)
             self.assertEqual(metrics[f"resources.{role}.peak_rss_mb"], mb)
         self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=99))
-        with self.assertRaisesRegex(ValueError, "missing server root"):
+        with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
             run.capture(root, cell, 1)
         self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=1))
         with self.assertRaisesRegex(ValueError, "not a child"):
@@ -453,9 +453,10 @@ class Voice(Cases, unittest.TestCase):
         self.assertGreater(before["resources.agent.peak_rss_mb"], 0)
         self.assertGreater(before["resources.caller.cpu_per_s"], 0)
         samples = [json.loads(line) for line in log.read_text().splitlines()]
-        agent = dict(samples[0]["processes"][1], rss_bytes=10**10)
-        samples.insert(0, dict(time_ns=-1, processes=[agent]))
-        samples.append(dict(time_ns=samples[-1]["time_ns"] + 1, processes=[agent]))
+        # All roles exist during browser launch and shutdown. Neither is active speech.
+        outside = [dict(p, rss_bytes=10**10) for p in samples[0]["processes"]]
+        samples.insert(0, dict(time_ns=-10**9, processes=outside))
+        samples.append(dict(time_ns=samples[-1]["time_ns"] + 10**9, processes=outside))
         log.unlink()
         log.write_text("".join(json.dumps(sample) + "\n" for sample in samples))
         self.assertEqual(voice.capture(root, cell, 1)[1]["metrics"], before)

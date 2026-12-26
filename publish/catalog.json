@@ -56,6 +56,7 @@
     "resources.server.peak_rss_mb": {"label": "Server peak RSS", "unit": "MB", "better": "none", "about": "Largest sampled sum of resident memory for the relay or SFU and its children, over the scored seconds. Shared pages count in each process."}
   },
   "notes": [
+    {"metrics": ["resources.sender.cpu_per_s", "resources.receiver.cpu_per_s"], "about": "Endpoint CPU and memory include the adapter drivers and media capture. That work varies by stack."},
     {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks (32 kbps on Chrome P2P, mediasoup and browser MoQ JS; 48 kbps on LiveKit; 99 kbps stereo-coded Opus on MoQ native). Do not compare ViSQOL across different bitrates as transport quality."},
     {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside bitrate used and encoder."},
     {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "Server rows adapt differently: LiveKit uses 20 fps lower rungs with dynacast disabled, mediasoup sends all three simulcast rungs concurrently, and MoQ relays switch renditions on receiver demand."},
