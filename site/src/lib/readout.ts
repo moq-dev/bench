@@ -38,7 +38,7 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	const digits =
 		suffix === "ms" || suffix === "kbps" || (!metric.unit && !metric.scale && Number.isInteger(number))
 			? 0
-			: suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
+			: suffix === "cores" || suffix === "MOS" || (suffix === "s" && Math.abs(number) < 9.995)
 				? 2
 				: Math.abs(number) >= 99.95 || number === 0
 					? 0
@@ -47,9 +47,21 @@ export function format(value: number, metric: Pick<Metric, "unit" | "better" | "
 	// Never round a shortfall up to a perfect score.
 	if (suffix === "%" && Math.abs(number) < 100 && Number(text) === 100) text = "99.9";
 	if (suffix === "%" && number !== 0 && Number(text) === 0) return "<0.1%";
+	if (suffix === "cores" && number > 0 && Number(text) === 0) text = "<0.01";
+	if (suffix === "cores" && text === "1.00") suffix = "core";
 	const sign = Number(text) === 0 ? "" : number < 0 ? MINUS : metric.better === "zero" ? "+" : "";
 	const gap = suffix === "%" ? "" : "\u00a0";
 	return `${sign}${text}${unit && suffix ? gap + suffix : ""}`;
+}
+
+/** Omit the server on direct calls, where neither value was measured. */
+export function resourceFacts(run: Labels, seed: Pick<Seed, "metrics">): [string, string][] {
+	const facts: [string, string][] = [];
+	for (const [key, metric] of Object.entries(run.metrics)) {
+		const value = seed.metrics[key];
+		if (key.startsWith("resources.") && value !== null) facts.push([metric.label, format(value, metric)]);
+	}
+	return facts;
 }
 
 /** Where a unit gives way to the next one up. */

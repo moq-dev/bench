@@ -37,6 +37,7 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 			<h2 id={mode}>{MODES[mode].label}</h2>
 			<p>{limited(link) ? MODES[mode].about : "Nothing is impaired, so each stack runs once, except where its two ends differ."} Table strips plot one dot per seed.{limited(link) && once && mode === "receiver" && ` Most direct stacks run only above. ${ONCE}`}</p>
 			{i === 0 && <p><Bitrates /></p>}
+			{i === 0 && <p>Resources cover the scored seconds. CPU is the average number of cores used. Peak RSS is the largest resident memory total sampled for each role. The relay or SFU counts separately.</p>}
 			<AvTradeoff run={run} suite={suite} scenario={name} mode={mode} />
 			<Numbers
 				run={run}

@@ -17,7 +17,7 @@ from runner.voice.matrix import (
     TTS_SPEED, UNBUDGETED, VOICE_ADAPTERS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
-from . import run
+from . import resources, run
 
 SUITE, LATEST, FOLDER, SEEDS = "voice", "voice-latest.json", f"runs/voice-epoch-{EPOCH}", list(VOICE_SEEDS)
 CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text())
@@ -48,7 +48,7 @@ def scores(report: dict, kind: str, rows: list[dict]) -> dict:
         for name, value in report.get(section, {}).items():
             nested = value if isinstance(value, dict) else {None: value}
             found.update({".".join(filter(None, (section, name, inner))): each for inner, each in nested.items()})
-    wanted = keys(kind)
+    wanted = [key for key in keys(kind) if not key.startswith("resources.")]
     extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in UNSHOWN]
     if extra:
         raise ValueError(f"no label for {', '.join(extra)}")
@@ -103,6 +103,8 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
         rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
         reply = (path / "reply-timeline.jsonl").read_text().splitlines()
         values = scores(report, kind, rows)
+        pids = backend["pids"]
+        values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent", manifest.raw))
         if kind == "clean":
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])

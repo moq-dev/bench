@@ -47,7 +47,13 @@
     "av_sync.within_45ms_pct": {"label": "In sync within ±45 ms", "unit": "%", "better": "higher", "about": "Share of frames with sound within ±45 ms (ITU-R BT.1359 early-audio threshold; late audio is tolerated further).", "scale": [0, 100], "short": "within 45 ms"},
     "startup.time_to_first_frame_ms": {"label": "First picture", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "picture"},
     "startup.time_to_720p_ms": {"label": "First 720p picture", "unit": "ms", "better": "lower", "about": "From the start of the clip, under the same impairment."},
-    "startup.time_to_first_audio_ms": {"label": "First sound", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "sound"}
+    "startup.time_to_first_audio_ms": {"label": "First sound", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "sound"},
+    "resources.sender.cpu_per_s": {"label": "Sender CPU", "unit": "cores", "better": "none", "about": "Average CPU cores used by the sender and its children, excluding any relay or SFU, over the scored seconds."},
+    "resources.sender.peak_rss_mb": {"label": "Sender peak RSS", "unit": "MB", "better": "none", "about": "Largest sampled sum of resident memory for the sender and its children, excluding any relay or SFU, over the scored seconds. Shared pages count in each process."},
+    "resources.receiver.cpu_per_s": {"label": "Receiver CPU", "unit": "cores", "better": "none", "about": "Average CPU cores used by the receiver and its children, excluding any relay or SFU, over the scored seconds."},
+    "resources.receiver.peak_rss_mb": {"label": "Receiver peak RSS", "unit": "MB", "better": "none", "about": "Largest sampled sum of resident memory for the receiver and its children, excluding any relay or SFU, over the scored seconds. Shared pages count in each process."},
+    "resources.server.cpu_per_s": {"label": "Server CPU", "unit": "cores", "better": "none", "about": "Average CPU cores used by the relay or SFU and its children, over the scored seconds."},
+    "resources.server.peak_rss_mb": {"label": "Server peak RSS", "unit": "MB", "better": "none", "about": "Largest sampled sum of resident memory for the relay or SFU and its children, over the scored seconds. Shared pages count in each process."}
   },
   "notes": [
     {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks (32 kbps on Chrome P2P, mediasoup and browser MoQ JS; 48 kbps on LiveKit; 99 kbps stereo-coded Opus on MoQ native). Do not compare ViSQOL across different bitrates as transport quality."},

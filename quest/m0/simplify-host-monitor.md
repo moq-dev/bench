@@ -69,7 +69,6 @@ Implementation steps:
 ## Related
 
 - [Lengthen live Voice synthetic replies and keep 1,000 ms step margin](/quest/m0/voice-live-impairment-margin.md) - keeps unscored live Voice suites at 1,000 ms step-delay tolerance while real runs tighten to 100 ms
-- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - relies on `ppid` and `ns_pid` staying in `host.jsonl` per-process entries
 - [moq-dev/bench#61](https://github.com/moq-dev/bench/issues/61) - busy-host contention flake on `voice-moq-native`
 - [moq-dev/bench#64](https://github.com/moq-dev/bench/issues/64) - busy-host contention flake on `voice-moq-js`
 - [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) - keep other work off the benchmark host

@@ -113,6 +113,27 @@ def judged(test):
 
 
 class Isolated(Folder):
+    def assert_processes(self, folder):
+        """Join the inner role IDs (including the live relay or SFU) to one outer snapshot."""
+        pids = json.loads((folder / "backend.json").read_text())["pids"]
+        self.assertEqual(set(pids), {"caller", "agent"})
+        manifest = json.loads((folder / "adapter.json").read_text())
+        if manifest["topology"] in ("relay", "sfu"):
+            pids["server"] = manifest["agent"]["server_pid"]
+        self.assertEqual(len(set(pids.values())), len(pids))
+        for line in (folder / "host.jsonl").read_text().splitlines():
+            processes = json.loads(line)["processes"]
+            outer = {p["ns_pid"]: p["pid"] for p in processes}
+            if set(pids.values()) <= outer.keys():
+                parents = {p["pid"]: p["ppid"] for p in processes}
+                for role, pid in pids.items():
+                    parent = outer[pids["agent"]] if role == "server" else outer[1]
+                    child = outer[pid]
+                    while child != parent:
+                        child = parents[child]
+                return
+        self.fail(f"no host sample included {pids}")
+
     def setUp(self):
         super().setUp()
         # Fixture runs publish no scores, so they neither need an idle host nor
@@ -206,6 +227,7 @@ class VoiceRunner(Isolated):
                 cell = VoiceCell(name, "clean")
                 for seed in VOICE_SEEDS:
                     folder = output / cell.path / str(seed)
+                    self.assert_processes(folder)
                     report = json.loads((folder / "impairment.report.json").read_text())
                     self.assertEqual(report["seed"], seed)
                     self.assertGreater(report["media_bytes"], 0)

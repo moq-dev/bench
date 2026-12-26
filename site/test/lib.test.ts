@@ -31,6 +31,11 @@ test("formats without hiding a shortfall or a trace", () => {
 	expect(between(850_000, 1_230_000, bits)).toBe("850\u00a0kbps to 1.2\u00a0Mbps");
 	expect(between(1_120_000, 1_230_000, bits)).toBe("1.1 to 1.2\u00a0Mbps");
 	expect(format(2, { unit: "", better: "lower" })).toBe("2");
+	const cpu = run.metrics["resources.server.cpu_per_s"];
+	expect(format(0.001, cpu)).toBe("<0.01\u00a0cores");
+	expect(format(1, cpu)).toBe("1.00\u00a0core");
+	expect(format(1.25, cpu)).toBe("1.25\u00a0cores");
+	expect(format(128, run.metrics["resources.sender.peak_rss_mb"])).toBe("128\u00a0MB");
 	const gaps = { ...({} as Value), short: "gaps" };
 	expect(["0", "1", "2"].map((count) => beside(gaps, count))).toEqual(["0 gaps", "1 gap", "2 gaps"]);
 });

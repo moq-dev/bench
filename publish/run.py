@@ -18,12 +18,14 @@ from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import verify
+from . import resources
 
 FORMAT = 1
 SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 BITRATE = "link.bitrate_bps"
-KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE]
+KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE,
+        *resources.keys("sender", "receiver")]
 # Why a cell has no numbers. A published run has none of these.
 GAPS = ("missing", "void", "failed")
 # What a description of the machine that measured holds.
@@ -77,6 +79,11 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
         values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
+        start = impairment["origin_ms"] + 1000 * POLICY["warmup_s"]
+        peer = "receiver" if cell.mode == "sender" else "sender"
+        pids = impairment["pids"]
+        values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer, manifest,
+                                        window_ms=(start, start + 1000 * POLICY["duration_s"][cell.scenario])))
     return hashes, dict(
         metrics=values, resolutions=report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],

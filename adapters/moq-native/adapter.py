@@ -349,6 +349,7 @@ def run(args, stack, work):
         start(args, endpoint)
         reader = report(stack, work, endpoint)
     if relay:
+        manifest["server_pid"] = relay.child.pid
         await_file(control / "origin.json")
         catalog = fetch_catalog(stack, work, connection)
         publish(control / "catalog.json", catalog)

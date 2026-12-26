@@ -80,7 +80,7 @@ async function startServer() {
 		if (entry.msg === 'starting LiveKit server') started.resolve(entry.version);
 	});
 	server.on('exit', (code) => started.reject(Error('livekit-server exited: ' + code)));
-	return { key, port, udp, logs, version: await started.promise, kill: () => server.kill('SIGKILL') };
+	return { key, port, udp, logs, pid: server.pid, version: await started.promise, kill: () => server.kill('SIGKILL') };
 }
 
 async function openPage(speech, capture, room) {
@@ -151,6 +151,7 @@ async function agent() {
 			config.metadata.burst_origin_ms = handoffs[0];
 			await report(page, 'timestamps', { origin_ms: origin, audio }, {
 				local: `${config.bind_ip}:${server.udp}`,
+				server_pid: server.pid,
 				peer_history: peerHistory(server.logs),
 				tts_handoff_ms: handoffs,
 				versions: { livekit: server.version, chromium: page.version },

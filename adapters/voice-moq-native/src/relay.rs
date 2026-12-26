@@ -13,7 +13,7 @@ pub struct Relay {
     pub version: String,
     internal: SocketAddr,
     /// Killed when this drops.
-    _child: Child,
+    pub child: Child,
 }
 
 impl Relay {
@@ -71,7 +71,7 @@ impl Relay {
             addr: quic.unwrap(),
             internal: internal.unwrap(),
             version,
-            _child: child,
+            child,
         })
     }
 

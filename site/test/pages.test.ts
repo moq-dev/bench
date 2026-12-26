@@ -20,6 +20,37 @@ const gaps = Object.entries(run.cells).flatMap(([path, cell]) =>
 );
 const suite = (name: string) => page(name === Object.keys(run.suites)[0] ? "/" : `/${name}/`);
 
+test("both suites show neutral resource tables and the selected seed's role costs", () => {
+	for (const data of [run, voices[0]]) {
+		for (const served of [true, false]) {
+			const [path, cell] =
+				Object.entries(data.cells).find(
+					([name, cell]) =>
+						cell.status === "ok" && ["relay", "sfu"].includes(data.adapters[name.split("/")[0]].topology) === served,
+				) ?? [];
+			if (!path || cell?.status !== "ok") throw new Error("missing resource fixture");
+			const [adapter, scenario] = path.split("/");
+			const av = data.suite === "av";
+			const href = av ? ref(path).href : `/voice/${scenario}/${adapter}/`;
+			const index = av ? `/${scenario}/${ref(path).scenario}/` : `/voice/${scenario}/`;
+			const table = texts(page(index), '.sheet[aria-label^="Resources,"]');
+			const facts = texts(page(href), ".ran.s-1 dl div");
+			const keys = Object.keys(data.metrics).filter((key) => key.startsWith("resources."));
+			expect(keys).toHaveLength(6);
+			for (const key of keys) {
+				const metric = data.metrics[key];
+				expect(metric.better).toBe("none");
+				expect(metric.objective).toBeFalsy();
+				const value = readout(data, cell, key);
+				expect(table.some((text) => text.includes(metric.label) && text.includes(value.text))).toBeTrue();
+				const shown = facts.find((fact) => fact.startsWith(metric.label));
+				if (!served && key.startsWith("resources.server.")) expect(shown).toBeUndefined();
+				else expect(shown).toContain(value.seeds[0]);
+			}
+		}
+	}
+});
+
 test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence, and VMAF beside its bitrate", () => {
 	for (const { at, cell } of measured) {
 		for (const [view, key] of [

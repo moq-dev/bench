@@ -10,7 +10,7 @@ import Timeline from "@/components/Timeline.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
-import { format } from "@/lib/readout";
+import { format, resourceFacts } from "@/lib/readout";
 import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
 
 export function getStaticPaths() {
@@ -115,6 +115,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 									: []),
 								["Encoder", seen.encoder],
 								["Decoder", seen.decoder],
+								...resourceFacts(run, seen),
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Screen capture", CAPTURE[seen.presentation]],
 								["Media by its own count, whole call", mb(seen.encoded_bytes)],

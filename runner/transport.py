@@ -262,6 +262,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         raise ValueError("no traffic after the last impairment step")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
+                  pids=dict(impaired=impaired.pid, peer=peer.pid),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     (work / "impairment.json").write_text(json.dumps(report))
 

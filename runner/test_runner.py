@@ -820,6 +820,14 @@ class Netns(unittest.TestCase):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         profile = cell.profile(1).replace('"10s"', '"300ms"').replace('"20s"', '"600ms"')
         actual = self.capture(cell, profile=profile, scored_s=0.9, seconds=1.1)
+        pids = actual["pids"]
+        self.assertEqual(set(pids), {"peer", "impaired"})
+        samples = (self.log.parent / "work/evidence/host.jsonl").read_text().splitlines()
+        trees = [{p["ns_pid"]: p for p in json.loads(line)["processes"]} for line in samples]
+        tree = next(row for row in trees if set(pids.values()) <= row.keys())
+        self.assertIsNone(tree[None]["ns_pid"])  # The outer unshare process.
+        for pid in pids.values():
+            self.assertEqual(tree[pid]["ppid"], tree[1]["pid"])
         for step, at, rate in zip(actual["steps"], (300, 600), (500_000, 2_000_000), strict=True):
             self.assertEqual((step["at_ms"], step["bits_per_second"]), (at, rate))
             self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 100 + at)
