@@ -1,8 +1,10 @@
 ---
 // What waiting longer buys: each stack's own path from its shortest budget to its longest, over everyone else's.
 // Every panel shares one scale, and the best corner is always the bottom left.
+import SeedDots from "@/components/SeedDots.astro";
 import type { Cell } from "@/lib/data";
 import { beside, format, GAPS, readout } from "@/lib/readout";
+import { observations, place, span } from "@/lib/tradeoff";
 import { rows } from "@/lib/views";
 import { cell, dropout, page, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
 import Picker from "./Picker.astro";
@@ -27,58 +29,69 @@ const drops = [...Map.groupBy(scenarios, (name) => dropout(run.scenarios[name]))
 	names: names.sort((a, b) => run.scenarios[a].budget_ms - run.scenarios[b].budget_ms),
 }));
 const stacks = rows(run).flatMap((group) => group.adapters);
-const spreads = (key: string) =>
-	scenarios.flatMap((name) =>
-		stacks.flatMap(({ id: adapter }) => {
-			const found = run.cells[cell(adapter, name)];
-			const spread = found?.status === "ok" && found.summary[key];
-			return spread ? [spread] : [];
-		}),
-	);
+const TRAILING = "uplink.trailing_lost_ms";
+// A single dropped ending nulls the aggregate. The remaining seeds still set the scale.
+const seeds = scenarios.flatMap((name) =>
+	stacks.flatMap(({ id }) => {
+		const found = run.cells[cell(id, name)];
+		return found?.status === "ok" ? Object.values(found.seeds) : [];
+	}),
+);
+const values = (key: string) => seeds.map(({ metrics }) => metrics[key]).filter((value) => value != null);
+const lane = seeds.some(({ metrics }) => metrics[LATE] === null);
+const edge = WIDTH - RIGHT - (lane ? 67 : 0);
 /** Say how much of the speech arrived over a stack's budgets, or why nobody knows. */
 function sum(heard: number[], first?: Cell<unknown>): string {
 	if (!heard.length) return first?.status === "ok" ? "Nothing arrived" : GAPS[first?.status ?? "missing"];
 	const [low, high] = [Math.min(...heard), Math.max(...heard)].map((value) => format(value, run.metrics[HEARD]));
 	return `Heard ${low === high ? low : `${low} to ${high}`} of the speech`;
 }
-const latest = tidy(Math.max(0, ...spreads(LATE).map((spread) => spread.max)));
+const latest = tidy(Math.max(0, ...values(LATE)));
 /** How far a score falls short of perfect, which is what the height shows. */
 const short = (key: string, value: number) => (run.metrics[key].better === "higher" ? (run.metrics[key].scale?.[1] ?? 0) - value : value);
 
 const panels = drops.flatMap(({ title, names }) =>
 	SCORES.map((key) => {
 		const metric = run.metrics[key];
-		const worst = tidy(Math.max(...spreads(key).flatMap((spread) => [short(key, spread.min), short(key, spread.max)]), metric.unit === "ratio" ? 0.1 : 10));
-		const x = (value: number) => LEFT + (value / latest) * (WIDTH - LEFT - RIGHT);
+		const worst = tidy(Math.max(...values(key).map((value) => short(key, value)), metric.unit === "ratio" ? 0.1 : 10));
+		const x = (value: number) => LEFT + (value / latest) * (edge - LEFT);
 		const y = (value: number) => HEIGHT - BOTTOM - (short(key, value) / worst) * (HEIGHT - TOP - BOTTOM);
 		const paths = stacks.map((adapter) => {
-			// A stack without a budget has one result per dropout, so it gets one dot.
+			const budgeted = run.adapters[adapter.id].budgeted;
 			const cells = names.filter((name) => run.cells[cell(adapter.id, name)]).map((name) => ({ name, budget: run.scenarios[name].budget_ms, found: run.cells[cell(adapter.id, name)] }));
-			const unplotted: number[] = [];
-			const points = cells.flatMap(({ name, budget, found }) => {
-				if (found?.status !== "ok") return [];
+			const results = cells.flatMap(({ budget, found }) => {
+				if (found.status !== "ok") return [];
+				const { points, missing } = observations(found, LATE, key);
 				const [late, score, heard] = [readout(run, found, LATE), readout(run, found, key), readout(run, found, HEARD)];
-				if (!late.spread || !score.spread) {
-					unplotted.push(budget);
-					return [];
-				}
-				return [{ name, budget, late, score, heard, x: x(late.spread.median), y: y(score.spread.median) }];
+				const name = budgeted ? time(budget) : FIXED;
+				const title = budgeted ? `${name} budget` : FIXED;
+				const detail = (index: number) => [late, score, heard].map((value) => beside(value, value.seeds[index])).join(", ");
+				const dots = points.map((point) => ({ seed: point.seed, x: x(point.x), y: y(point.y) }));
+				const dropped = missing.flatMap(({ y: value, seed, metrics, index }) => {
+					if (value == null) return [];
+					const lost = metrics[TRAILING];
+					const tail = lost == null ? "" : `, ${format(lost, run.metrics[LATE])} lost at the end`;
+					const summary = `${name}, seed ${seed} · dropped ending, ${beside(heard, heard.seeds[index])}${tail}`;
+					return [{ seed, y: y(value), summary, line: `Seed ${seed} · dropped ending, ${detail(index)}${tail}` }];
+				});
+				const lines = [
+					...points.map(({ seed, index }) => `Seed ${seed} · ${detail(index)}`),
+					...dropped.map(({ line }) => line),
+					...missing.filter(({ y }) => y == null).map(({ seed, index }) => `Seed ${seed} · ${detail(index)}`),
+					`${late.label} · ${span(late)}`, `${score.label} · ${span(score)}`,
+				];
+				return [{ name, title, dots, dropped, lines, heard, unscored: missing.some(({ y }) => y == null) }];
 			});
-			// Budgets that end up in the same place share a dot and a label.
-			const dots: { x: number; y: number; points: typeof points }[] = [];
-			for (const point of points) {
-				const near = dots.find((dot) => Math.hypot(dot.x - point.x, dot.y - point.y) < 13);
-				if (near) near.points.push(point);
-				else dots.push({ x: point.x, y: point.y, points: [point] });
-			}
-			const baseHeard = sum(points.flatMap(({ heard }) => (heard.spread ? [heard.spread.median] : [])), cells[0]?.found);
-			const summary =
-				points.length > 0 && unplotted.length > 0
-					? `${baseHeard} (unplotted: ${unplotted.map(time).join(", ")})`
-					: baseHeard;
-			return { adapter, budgeted: run.adapters[adapter.id].budgeted, cells, points, dots, heard: summary };
+			const anchors = results.flatMap(({ dots }) => dots.slice(0, 1));
+			const label = place(results.flatMap(({ dots }) => dots), LEFT + 3, edge + 3, HEIGHT - BOTTOM);
+			const heard = sum(results.flatMap(({ heard }) => heard.spread ? [heard.spread.median] : []), cells[0]?.found);
+			const summary = results.flatMap((result) => [
+				...result.dropped.map(({ summary }) => summary),
+				...(result.unscored ? [`${result.name} · missing score`] : []),
+			]);
+			return { adapter, budgeted, cells, results, anchors, label, heard, summary };
 		});
-		return { title, key, metric, worst, x, y, names, paths };
+		return { title, key, metric, worst, x, names, paths };
 	}),
 );
 const pickers = [
@@ -86,46 +99,13 @@ const pickers = [
 	{ label: "Score", options: SCORES.map((key) => run.metrics[key].label) },
 ];
 const choices = Object.fromEntries(panels.map(({ title, key }) => [`${title} ${key}`, [title, run.metrics[key].label]]));
-const every = [...new Set(scenarios.map((name) => run.scenarios[name].budget_ms))].sort((a, b) => a - b);
-/** Name some budgets, joining neighbors. */
-function label(budgets: number[]): string {
-	if (budgets.length === every.length) return "any budget";
-	const spans: number[][] = [];
-	for (const budget of budgets) {
-		const last = spans.at(-1);
-		if (last && every.indexOf(budget) === every.indexOf(last.at(-1) as number) + 1) last.push(budget);
-		else spans.push([budget]);
-	}
-	return spans.map((span) => (span.length > 1 ? `${time(span[0])} to ${time(span.at(-1) as number)}` : time(span[0]))).join(", ");
-}
-interface Dot {
-	x: number;
-	y: number;
-}
-/** Put each label where it covers no other label and no dot. */
-function place(dots: Dot[], texts: string[]) {
-	const taken = dots.map((dot) => ({ left: dot.x - 6, right: dot.x + 6, top: dot.y - 6, bottom: dot.y + 6 }));
-	return dots.map((dot, i) => {
-		const width = 6.6 * texts[i].length;
-		const spots = [-9, 17, -22, 30].flatMap((dy) => [
-			{ left: dot.x + 8, right: dot.x + 8 + width, bottom: dot.y + dy + 2 },
-			{ left: dot.x - 8 - width, right: dot.x - 8, bottom: dot.y + dy + 2 },
-		]).map((spot) => ({ ...spot, top: spot.bottom - 12 }));
-		const free = spots.find(
-			(spot) =>
-				spot.left > LEFT + 2 && spot.right < WIDTH - 2 && spot.top > 0 && spot.bottom < HEIGHT - BOTTOM + 1 &&
-				taken.every((other) => spot.right < other.left || spot.left > other.right || spot.bottom < other.top || spot.top > other.bottom),
-		) ?? spots[0];
-		taken.push(free);
-		return { x: free.left, y: free.bottom - 2 };
-	});
-}
 const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${points.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join("L")}` : "");
 ---
 
 <div class="pareto" id={id}>
+	<p>Each dot is one observed seed. The large dot is the seed nearest both medians after scaling each axis. The line connects these seeds in budget order.{lane && " Crosses show dropped endings at their measured score."}</p>
 	<Picker id={id} pickers={pickers} choices={choices} start={`${dropout(run.scenarios[start])} ${SCORES[0]}`} />
-	{panels.map(({ key, metric, worst, x, y, paths, names }, panel) => {
+	{panels.map(({ key, metric, worst, x, paths, names }, panel) => {
 		const base = HEIGHT - BOTTOM;
 		const best = metric.better === "higher" ? (metric.scale?.[1] ?? 0) : 0;
 		const ticks = [0, 0.5, 1].map((part) => ({ at: base - part * (base - TOP), text: tick(best + (metric.better === "higher" ? -1 : 1) * part * worst, metric) }));
@@ -133,34 +113,42 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 			<div class={`panel ${id}-${panel}`}>
 				<svg width="0" height="0" aria-hidden="true" class="defs">
 					<symbol id={`${id}-all-${panel}`} viewBox={`0 0 ${WIDTH} ${HEIGHT}`}>
-						{paths.map(({ dots }) => <Fragment>{dots.map((dot) => <circle cx={dot.x.toFixed(1)} cy={dot.y.toFixed(1)} r="3" fill="currentColor" />)}<path d={line(dots)} fill="none" stroke="currentColor" /></Fragment>)}
+						{paths.map(({ anchors }) => <Fragment>{anchors.map((dot) => <circle cx={dot.x.toFixed(1)} cy={dot.y.toFixed(1)} r="3" fill="currentColor" />)}<path d={line(anchors)} fill="none" stroke="currentColor" /></Fragment>)}
 					</symbol>
 				</svg>
 				<ul>
-					{paths.map(({ adapter, budgeted, points, dots, heard }) => {
-						const names = dots.map((dot) => (budgeted ? label(dot.points.map((point) => point.budget)) : FIXED));
-						const spots = place(dots, names);
+					{paths.map(({ adapter, results, anchors, label, heard, summary }) => {
+						const description = results.map(({ title, lines }) => `${title}, ${lines.join(", ")}`).join("; ");
 						return (
 						<li class="card">
 							<h3>{adapter.label}</h3>
-							<p>{heard}</p>
-							<svg class="chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${adapter.label}: ${points.map((point) => `${budgeted ? `${time(point.budget)} budget` : FIXED}, ${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`).join("; ") || "no result"}`}>
-								{ticks.map((tick) => <Fragment><path class="grid" d={`M${LEFT} ${tick.at}H${WIDTH - RIGHT}`} /><text x={LEFT - 6} y={tick.at + 4} text-anchor="end">{tick.text}</text></Fragment>)}
+							<p>{heard}{summary.map((text) => <small>{text}</small>)}</p>
+							<svg class="chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${adapter.label}: Each dot is an observed seed, with the medoid enlarged. ${description || "no result"}`}>
+								{ticks.map((tick) => <Fragment><path class="grid" d={`M${LEFT} ${tick.at}H${edge}`} /><text x={LEFT - 6} y={tick.at + 4} text-anchor="end">{tick.text}</text></Fragment>)}
 								{[0, 0.5, 1].map((part) => <text x={x(part * latest)} y={HEIGHT - 18} text-anchor={part === 0 ? "start" : part === 1 ? "end" : "middle"}>{part ? tick(part * latest, run.metrics[LATE]) : "0"}</text>)}
-								<text x={WIDTH - RIGHT} y={HEIGHT - 3} text-anchor="end">turn ends late</text>
-								<path class="axis" d={`M${LEFT} ${TOP}V${base}H${WIDTH - RIGHT}`} />
+								<text x={edge} y={HEIGHT - 3} text-anchor="end">turn ends late</text>
+								<path class="axis" d={`M${LEFT} ${TOP}V${base}H${edge}`} />
 								<use href={`#${id}-all-${panel}`} width={WIDTH} height={HEIGHT} class="all" />
-								<path class="path" d={line(dots)} />
-								{dots.map((dot, i) => {
-									const [first] = dot.points;
-									const spans = [first.late.spread, first.score.spread];
+								<path class="path" d={line(anchors)} />
+								{lane && (
+									<Fragment>
+										<path class="axis" d={`M${edge + 10} ${TOP}V${base}`} stroke-dasharray="3 3" />
+										<text x={edge + 41} y={HEIGHT - 18} text-anchor="middle">dropped<tspan x={edge + 41} dy="15">ending</tspan></text>
+									</Fragment>
+								)}
+								{results.map(({ name, title, dots, dropped, lines }, i) => {
+									const spot = dots.length > 0 && label(dots[0], name);
 									return (
-										<g data-tip={`${adapter.label}, ${budgeted ? label(dot.points.map((point) => point.budget)).replace(/( budget)?$/, " budget") : FIXED}`} data-lines={dot.points.flatMap((point) => [`${dot.points.length > 1 ? `${time(point.budget)}: ` : ""}${[point.late, point.score, point.heard].map((value) => beside(value)).join(", ")}`]).join("|")}>
-											{spans[0] && <path class="range" d={`M${x(spans[0].min)} ${dot.y}H${x(spans[0].max)}`} />}
-											{spans[1] && <path class="range" d={`M${dot.x} ${y(spans[1].min)}V${y(spans[1].max)}`} />}
-											<circle class="hit" cx={dot.x} cy={dot.y} r="14" />
-											<circle class="dot" cx={dot.x} cy={dot.y} r="5" />
-											<text class="name" x={spots[i].x} y={spots[i].y}>{names[i]}</text>
+										<g data-tip={`${adapter.label}, ${title}`} data-lines={lines.join("|")}>
+											{spot && <path class="leader" d={`M${dots[0].x} ${dots[0].y}L${spot.x + 3 * name.length} ${spot.y - 4}`} />}
+											<SeedDots points={dots} />
+											{spot && <text class="name" x={spot.x} y={spot.y}>{name}</text>}
+											{dropped.map((point, j) => (
+												<g class="dropped" data-seed={point.seed} transform={`translate(${edge + 41 + (i - (results.length - 1) / 2) * 12 + (j - (dropped.length - 1) / 2) * 4} ${point.y})`}>
+													<circle r="5" fill="var(--surface)" stroke="var(--pen)" />
+													<path d="M-4 -4L4 4M-4 4L4 -4" stroke="var(--pen)" stroke-width="1.5" />
+												</g>
+											))}
 										</g>
 									);
 								})}
@@ -187,6 +175,7 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 															<b>{beside(readout(run, found, LATE))}</b>
 															<small>{beside(readout(run, found, key))}</small>
 															<small>{beside(readout(run, found, HEARD))}</small>
+															{[LATE, key].map((axis) => <small>{run.metrics[axis].label} · {span(readout(run, found, axis))}</small>)}
 														</Fragment>
 													) : <b>{GAPS[found?.status ?? "missing"]}</b>}
 												</a>
@@ -265,11 +254,13 @@ const line = (points: { x: number; y: number }[]) => (points.length > 1 ? `M${po
 		stroke-linejoin: round;
 	}
 
-	.pareto .range {
-		stroke: var(--pen);
-		stroke-width: 5;
-		stroke-linecap: round;
-		opacity: 0.25;
+	.pareto .leader {
+		stroke: var(--axis);
+		pointer-events: none;
+	}
+
+	.pareto li small {
+		display: block;
 	}
 
 	.pareto td a {
