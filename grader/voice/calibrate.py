@@ -22,7 +22,7 @@ from .full_band import locate as full_band_locate
 from .model import ASR_MODEL_SHA256, model_dir
 from .report import EVIDENCE, validate
 from .rir import synthesize_echo
-from .score import _activity, _active_steps, _alignment, _unstamp, score_uplink
+from .score import _activity, _active_steps, _alignment, _unstamp, manifests, score_uplink
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION = 1
@@ -373,8 +373,8 @@ IMPAIRMENTS = {
 }
 
 
-def _grade(reference, work, name, capture, cache):
-    """Grade one capture through the production CLI and decode its replay."""
+def _prepare(reference, work, name, capture):
+    """Write a capture for the production batch CLI."""
     root = work / name
     source = root / "capture"
     source.mkdir(parents=True)
@@ -382,9 +382,7 @@ def _grade(reference, work, name, capture, cache):
     audio.write_wav(source / "downlink.wav", capture.speaker)
     (source / "metadata.json").write_text(json.dumps(dict(uplink_asset_id=capture.caller, downlink_asset_id=capture.reply, **capture.metadata)))
     (source / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=-capture.lead_ms)])))
-    result = root / "result"
-    subprocess.run([ROOT / "grader/voice/grade", reference, source, result, "--cache", cache], check=True)
-    return validate(json.loads((result / "report.json").read_text()))
+    return reference, source, root / "result"
 
 
 def verify(cache, work):
@@ -400,8 +398,15 @@ def verify(cache, work):
     alignment, missed = alignment_checks(stamped, assets)
     failures += missed
     jobs = captures(stamped, {name: audio.read_wav(reference / f"{name}.wav") for name in ("rir-small-room", "rir-large-room")}, corpus)
+    triples = [_prepare(reference, work / "grades", name, capture) for name, capture in jobs.items()]
+
+    def run(manifest):
+        subprocess.run([ROOT / "grader/voice/grade", "--batch", manifest, "--cache", cache], check=True)
+
     with ThreadPoolExecutor(GRADE_JOBS) as pool:
-        reports = dict(zip(jobs, pool.map(lambda name: _grade(reference, work / "grades", name, jobs[name], cache), jobs)))
+        list(pool.map(run, manifests(work, triples, GRADE_JOBS)))
+    reports = {name: validate(json.loads((result / "report.json").read_text()))
+               for name, (_, _, result) in zip(jobs, triples)}
     clean = {}
     for name, report in reports.items():
         condition, _, caller = name.partition("/")
