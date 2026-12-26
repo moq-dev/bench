@@ -25,25 +25,36 @@ function voiceSchema15(value: any): any {
 	if (value?.suite !== "voice" || value.epoch !== 1 || value.schema_version !== 15) return value;
 	const trailing = "uplink.trailing_lost_ms";
 	const metrics = { ...value.metrics, [trailing]: V15_TRAILING };
-	const scenarios = Object.fromEntries(Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
-		name,
-		{
-			...scenario,
-			metrics: scenario.metrics.includes("uplink.end_of_turn_ms") && !scenario.metrics.includes(trailing)
-				? [...scenario.metrics, trailing]
-				: scenario.metrics,
-		},
-	]));
-	const cells = Object.fromEntries(Object.entries(value.cells).map(([name, cell]: [string, any]) => {
-		if (cell.status !== "ok") return [name, cell];
-		return [name, {
-			...cell,
-			summary: { ...cell.summary, [trailing]: null },
-			seeds: Object.fromEntries(Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
-				seed, { ...found, metrics: { ...found.metrics, [trailing]: null } },
-			])),
-		}];
-	}));
+	const scenarios = Object.fromEntries(
+		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
+			name,
+			{
+				...scenario,
+				metrics:
+					scenario.metrics.includes("uplink.end_of_turn_ms") && !scenario.metrics.includes(trailing)
+						? [...scenario.metrics, trailing]
+						: scenario.metrics,
+			},
+		]),
+	);
+	const cells = Object.fromEntries(
+		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
+			if (cell.status !== "ok") return [name, cell];
+			return [
+				name,
+				{
+					...cell,
+					summary: { ...cell.summary, [trailing]: null },
+					seeds: Object.fromEntries(
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{ ...found, metrics: { ...found.metrics, [trailing]: null } },
+						]),
+					),
+				},
+			];
+		}),
+	);
 	return { ...value, metrics, scenarios, cells };
 }
 
