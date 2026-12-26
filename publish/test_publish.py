@@ -258,7 +258,7 @@ class Reports(unittest.TestCase):
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
             sweep = files["voice-latest/charts/budget-500-2500.svg"]
-            for label in [*VOICE_ADAPTERS, "750 ms", "350 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", 'class="outage"']:
+            for label in [*VOICE_ROWS, "750 ms", "350 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
             self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
