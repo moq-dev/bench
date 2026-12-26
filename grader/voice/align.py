@@ -180,7 +180,7 @@ def _candidates(reference, captured):
         fallback = False
         if local:
             best = max(peaks, key=lambda item: item[1], default=None)
-            if best is None or best[1] < 0.5 or best[1] < 0.65 or (last_offset is not None and abs(best[0] - last_offset) > 2 * audio.STEP):
+            if best is None or best[1] < 0.65 or (last_offset is not None and abs(best[0] - last_offset) > 2 * audio.STEP):
                 peaks = full_peaks(first, target)
                 fallback = True
         offsets = set()
@@ -195,6 +195,9 @@ def _candidates(reference, captured):
             active = {offset: value for offset, value in active.items() if first - value[1] <= 256}
             active = dict(sorted(active.items(), key=lambda item: item[1][0], reverse=True)[:16])
             if not fallback or last_offset is None:
+                last_offset = max(peaks, key=lambda item: item[1])[0]
+            elif max(score for _, score in peaks) >= 0.65:
+                # A strong fallback has reacquired the stream after a real latency jump.
                 last_offset = max(peaks, key=lambda item: item[1])[0]
     # A shift inside the last anchor leaves less than one behind it, so search each final step
     # within 100 ms of the last known offsets. One step reaches 0.5 by chance over that range.
@@ -290,6 +293,9 @@ def locate(reference, speech, captured, clock):
             limit = positions[current] - audio.STEP + JITTER
             boundary = offsets[current] - JITTER
             best = None
+            # Steady voicing also matches itself a pitch period later. Sliding there could claim up to
+            # one lost step per 10 ms, so it costs that much. A real delay outlives the cost.
+            # The five offset bands cover the exact clipped `later` values from the quadratic DP.
             for later in range(period_steps + 1):
                 if later == 0:
                     low, high = boundary, None

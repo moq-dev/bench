@@ -384,7 +384,8 @@ class Golden(unittest.TestCase):
         jump = 2 * 48_000
         capture = np.concatenate((stamped[:start], np.zeros(jump, dtype=stamped.dtype), stamped[start:]))
         clock = np.arange(len(capture)) / 48
-        matches = audio.locate(stamped, capture, clock)
+        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
+            matches = audio.locate(stamped, capture, clock)
         before = [position for sample, position in matches.items() if sample < start]
         after = [position for sample, position in matches.items() if sample >= start]
         self.assertGreater(len(before), 100)
@@ -395,7 +396,8 @@ class Golden(unittest.TestCase):
         blackout = 48_000
         capture = stamped.copy()
         capture[blackout_start : blackout_start + blackout] = 0
-        matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48)
+        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
+            matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48)
         self.assertTrue(any(sample < blackout_start for sample in matches))
         self.assertTrue(any(sample >= blackout_start + blackout for sample in matches))
 
