@@ -74,6 +74,8 @@ def verify_wire(cell, report, path):
         at = sample.get("time_ms")
         if type(at) not in (int, float) or (previous and at <= previous["time_ms"]):
             raise ValueError("wire series is not monotonic")
+        if previous and at - previous["time_ms"] > WIRE_MS + netns.STEP_LATE_MS:
+            raise ValueError("wire series has an excessive gap")
         for direction in LINKS:
             counters = sample[direction]
             for key in ("bytes", "backlog", "drops"):
