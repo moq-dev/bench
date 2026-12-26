@@ -138,7 +138,7 @@ test("objective completeness views are shaded, subjective views are neutral, and
 		const source = page(`/${scenario}/`);
 		expect(source).toContain('class="av-tradeoff"');
 		expect(source).toContain("Video delay vs. frozen picture");
-		expect(source).toContain("Bitrate used vs. VMAF");
+		expect(source).toContain("Delivered bitrate vs. VMAF");
 	}
 	const dataPage = page("/data/");
 	for (const note of run.notes ?? []) {

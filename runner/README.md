@@ -210,7 +210,8 @@ rungs and Opus. Below that, the stack's congestion control decides.
 
 On a fast link, part of a row's picture and audio quality is therefore the
 bitrate its stack ships, not its transport. Read them beside the kernel's byte
-counts in `impairment.report.json`, which the site shows as `link.bitrate_bps`.
+counts in `impairment.report.json`, which the site shows as
+`link.bitrate_bps` (delivered) and `link.offered_bitrate_bps` (offered).
 Each stack's `encoded_bytes` [counts different things](../publish/README.md#bitrate).
 
 ## Impairment
@@ -244,15 +245,19 @@ process to get a CPU.
 from the start, every step and the end, plus bytes per direction and scheduled
 and applied step times.
 
-`scored` holds the same `tc` counters read twice more, as the warmup ends and
-as the clip ends. What entered the link in between is the growth of the
-outermost queue's `bytes` plus `backlog`, in `verdict.scored_bytes`. So what
+`scored` holds raw `tc` queue and egress filter counters as the warmup ends
+and as the clip ends. Each veth has a `clsact` match-all pass action that counts
+bytes before drops. Its growth in the media direction is `verdict.offered_bytes`.
+The filter reads bracket the queue reads in the same two batches, so a packet
+sent between reads can count only on the offered side. The post-drop count
+`verdict.scored_bytes` is the growth in the outermost queue's `bytes` plus
+`backlog`. So what
 waits in the link's queue as the warmup ends is not charged to the score, what
 waits there as the clip ends is, and how long a stack takes to exit changes
 nothing. What a stack holds back in its own buffers counts once it sends it, at
 both ends alike. Dividing by `scored_ms`, the time between the two readings,
-keeps a few ms of lateness out of the rate. A reading takes the `tc` that is
-already open, under 1 ms and no new process, and changes nothing on the link.
+keeps a few ms of lateness out of the rate. Both readings use the open `tc`
+process and change nothing on the link.
 
 The runner requires:
 
@@ -271,7 +276,9 @@ The runner requires:
 near-zero profiles and its `av-bloat` profile from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
-way. LiveTok-parity applies the cap and loss on the media path with equal
+way. Wireless loss on Lossy Wi-Fi and 3G and Gaussian jitter on Cellular
+step, Cellular deep and Screen share apply both ways, including ACKs and
+RTCP. Only the media path carries the cap. LiveTok-parity uses equal
 propagation delays each way and moq-shaper's default 1500-byte burst and
 100 ms queue. The bandwidth drop starts at 10 s into the scored window, like cellular-step, and
 recovers at 30 s. Every output includes the exact seeded TOML.
@@ -416,7 +423,9 @@ monotonic `first_audio` event at the first one, on every row. The runner voids a
 capture that hands over any chunk before it exists, misses a chunk, falls more
 than 100 ms behind at the median chunk, or stalls for more than 500 ms.
 
-`tts-blackout-*` drops everything the agent sends from 500 ms after `first_audio`.
+All Voice blackouts drop every packet in both directions. The runner reads
+both loss settings back from the kernel at each transition. The rate cap stays
+on the direction under test. For `tts-blackout-*` loss starts 500 ms after `first_audio`.
 By then 37% of the reply exists. The rows do not all face the same test:
 
 - **WebSocket and MoQ Opus** send each chunk as it is synthesized, so their player can

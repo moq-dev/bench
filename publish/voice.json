@@ -1,20 +1,16 @@
 {
   "groups": {
     "control": {"kind": "clean", "label": "Nothing goes wrong", "about": "No loss, no limit and 1 ms of delay each way. The control for every other test."},
-    "dropout": {"kind": "uplink-blackout", "label": "The line drops while the caller talks", "about": "Every packet from the caller is lost for a moment, then the line returns."},
+    "dropout": {"kind": "uplink-blackout", "label": "The line drops while the caller talks", "about": "Both directions lose every packet for a moment, then the line returns."},
     "budget": {"kind": "uplink-pareto", "label": "How long to wait for lost speech", "about": "The same dropout again, with the agent told to wait a little or a lot for what is missing."},
-    "reply": {"kind": "downlink-blackout", "label": "The line drops while the agent talks", "about": "Every packet to the caller is lost, starting half a second into the agent's reply."},
+    "reply": {"kind": "downlink-blackout", "label": "The line drops while the agent talks", "about": "Both directions lose every packet starting half a second into the agent's reply."},
     "connect": {"kind": "cold-connect", "label": "Talking before the call connects", "about": "The caller speaks at once, while the call is still being set up."},
     "rebind": {"kind": "nat-rebind", "label": "Changing networks mid-sentence", "about": "The caller's address changes 5 seconds in, as it does when a phone leaves Wi-Fi."},
-    "cellular": {"kind": "uplink-bufferbloat", "label": "Slow mobile links", "about": "The caller's link slows down for two seconds, and a queue builds."},
     "echo": {"kind": "aec", "label": "Talking over the agent on a loudspeaker", "about": "The caller interrupts the reply, and the microphone hears both."},
     "barge-in": {"kind": "barge-in", "label": "Interrupting the agent", "about": "The caller cuts in, and the agent has to go quiet."}
   },
   "scenarios": {
     "clean": {"label": "Clean", "about": "No impairment."},
-    "cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns."},
-    "cellular-bursty": {"label": "Cellular bursty", "about": "Capacity halves, and packets leave in scheduler grants."},
-    "cellular-deep": {"label": "Cellular deep", "about": "Capacity falls to 300 kbps behind a two second queue."},
     "nat-rebind": {"label": "New address", "about": "The caller's address changes mid-sentence. Every connection tied to the old one dies."},
     "aec": {"label": "Echo", "about": "The reply comes out of a loudspeaker in a small room, as loud as the caller, who talks over it."}
   },

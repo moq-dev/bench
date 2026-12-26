@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..netns import on_schedule
+from .matrix import scenario_policy
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,9 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         if type(phase.get("scheduled_ms")) not in (int, float) or not on_schedule(phase["scheduled_ms"], phase["timestamp_ms"]):
             raise ValueError("impairment step applied off schedule")
         previous = phase["phase"]
+    if "blackout_ms" in scenario_policy(profile):
+        if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
+            raise ValueError("missing bidirectional blackout or restoration")
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise ValueError("invalid encoded media byte count")
     counters = report.get("veth", {})

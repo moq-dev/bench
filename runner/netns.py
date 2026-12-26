@@ -59,12 +59,27 @@ class Link:
         """Change this end's queue, failing on anything the kernel rejects."""
         self.batch(("qdisc", action, "dev", self.interface, *args))
 
+    def count_egress(self):
+        """Count wire bytes before any queue can drop them."""
+        self.batch(("qdisc", "add", "dev", self.interface, "clsact"),
+                   ("filter", "add", "dev", self.interface, "egress", "matchall", "action", "pass"))
+
+    @property
+    def egress(self):
+        return ("filter", "show", "dev", self.interface, "egress")
+
     def counters(self):
         """Read the raw interface and queue counters, outermost queue first."""
         link, = json.loads(subprocess.check_output(
             ["ip", *self._args(), "-j", "-s", "link", "show", "dev", self.interface]))
         queues, = self.batch()
         return dict(link=link, qdiscs=queues)
+
+
+def offered(filters):
+    """Read the single egress action's pre-drop counters."""
+    action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
+    return {key: action["stats"][key] for key in ("bytes", "packets")}
 
 
 def check_support():

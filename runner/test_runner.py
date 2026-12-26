@@ -63,11 +63,14 @@ class Runner(Folder):
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
-    def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5)):
+    def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5), offered=(1000, 2400)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
-        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(zip(("bytes", "backlog"), read))]) for way in ("up", "down")}}
-                for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
+        def reading(read, count):
+            return dict(qdiscs=[dict(zip(("bytes", "backlog"), read))],
+                        filters=[dict(options=dict(actions=[dict(stats=dict(bytes=count, packets=2))]))])
+        return [dict(time_ms=due + ms, up=reading(read, count), down=reading(read, count))
+                for due, ms, read, count in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after), offered)]
 
     def verify(self, cell=SENDER, origin=5000):
         return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
@@ -126,6 +129,10 @@ class Runner(Folder):
             with self.subTest(before=before, after=after):
                 verdict = self.verify_scored(before=before, after=after)
                 self.assertEqual((verdict["scored_bytes"], verdict["scored_ms"]), (want, 10_002))
+                self.assertEqual(verdict["offered_bytes"], 1400)
+        for offered in ((1000, 999), (1000, 1999), (-1, 2000), (True, 2000)):
+            with self.subTest(offered=offered), self.assertRaisesRegex(ValueError, "offered bytes"):
+                self.verify_scored(offered=offered)
         # A late reading voids the capture, like a late step, and so does a link nothing entered.
         for reason, bend in (("off schedule", dict(late=(1000, 5))), ("off schedule", dict(late=(3, 1000))),
                              ("off schedule", dict(late=(-1, 5))), ("no up traffic", dict(before=(700, 1000)))):
@@ -684,6 +691,7 @@ class Commands(unittest.TestCase):
 
         def staged(link, config):
             netns.impair(link, config, 3)
+            link.count_egress()
             for step in config.get("steps", ()):
                 netns.step(link, config, step["bits_per_second"], 3)
 
@@ -790,6 +798,41 @@ class Netns(unittest.TestCase):
                     self.assertGreaterEqual(reading["time_ms"], actual["origin_ms"] + due)
                 self.assertEqual(actual["verdict"]["scored_ms"], last["time_ms"] - first["time_ms"])
                 self.assertLess(actual["verdict"]["scored_bytes"], actual[cell.direction]["bytes"])
+                self.assertGreaterEqual(actual["verdict"]["offered_bytes"], actual["verdict"]["scored_bytes"])
+
+    def test_wireless_counters(self):
+        # A fixed burst avoids depending on delivery of a final control datagram over a lossy link.
+        script = """
+import json, socket, tomllib
+from runner import netns, transport
+from runner.matrix import Cell, POLICY
+netns.setup("peer", "veth-a", "veth-b")
+cell = Cell("webrtc-chrome-p2p", GROUP, SCENARIO, "sender")
+profile = tomllib.loads(cell.profile(1))
+for way, link in transport.LINKS.items():
+    netns.impair(link, profile[way], 1)
+    link.count_egress()
+with socket.socket(type=socket.SOCK_DGRAM) as sock:
+    first = transport.reading(start=True)
+    sock.setsockopt(socket.IPPROTO_UDP, 103, 1000)  # UDP_SEGMENT
+    for _ in range(10):
+        sock.sendto(bytes(10000), (netns.PEER_IP, 5000))
+    last = transport.reading(start=False)
+POLICY["duration_s"][cell.scenario] = 0
+report = dict(origin_ms=first["time_ms"] - POLICY["warmup_s"] * 1000, scored=[first, last])
+print(json.dumps([transport.scored(cell, report), last["down"]["qdiscs"][1]["options"]]))
+"""
+        for group, name in (("livetok-parity", "lossy-wifi"), ("bufferbloat", "cellular-deep")):
+            with self.subTest(scenario=name):
+                args = f"GROUP, SCENARIO = {group!r}, {name!r}\n"
+                verdict, reverse = json.loads(in_netns("-c", args + script))
+                self.assertEqual(verdict["offered_bytes"], 100 * 1042)
+                if name == "lossy-wifi":
+                    self.assertLess(verdict["scored_bytes"], verdict["offered_bytes"])
+                    self.assertAlmostEqual(reverse["loss-random"]["loss"], 0.05)
+                else:
+                    self.assertEqual(verdict["scored_bytes"], verdict["offered_bytes"])
+                    self.assertEqual(reverse["delay"]["jitter"], 0.005)
 
     def test_one_plane(self):
         """Hand-off times reach the grader delayed exactly once, and a browser's untouched."""

@@ -344,8 +344,8 @@ class Video(Cases, unittest.TestCase):
         self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
         self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
         # Scores that only cover what arrived or trade off latency against freezes must name their pair.
-        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
-                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
+        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"}),
+                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"}),
                            ("video.freeze_pct", {"video.latency_ms.p95", "video.frames_received_pct"}),
                            ("video.latency_ms.p95", {"video.frames_received_pct", "video.freeze_pct"}),
                            ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
@@ -362,15 +362,22 @@ class Video(Cases, unittest.TestCase):
         seconds = POLICY["duration_s"][self.impaired.scenario]
 
         def count(report):
-            first, last = (reading[self.impaired.direction]["qdiscs"][0] for reading in report["scored"])
+            readings = [reading[self.impaired.direction] for reading in report["scored"]]
+            first, last = (reading["qdiscs"][0] for reading in readings)
             last.update(bytes=first["bytes"] + 124_000 * seconds, backlog=first["backlog"] + 1000 * seconds)
+            start, end = (reading["filters"][0]["options"]["actions"][0]["stats"] for reading in readings)
+            end.update(bytes=start["bytes"] + 150_000 * seconds)
 
         self.rewrite(path, count)
         with self.assertRaisesRegex(ValueError, "does not support its verdict"):
             run.capture(root, self.impaired, 2)
         self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds))
+        with self.assertRaisesRegex(ValueError, "does not support its verdict"):
+            run.capture(root, self.impaired, 2)
+        self.rewrite(path, lambda report: report["verdict"].update(offered_bytes=150_000 * seconds))
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual(measured["metrics"]["link.bitrate_bps"], 1_000_000)
+        self.assertEqual(measured["metrics"]["link.offered_bitrate_bps"], 1_200_000)
 
     def voided(self, cell, clean):
         """Name what only A/V evidence can get wrong."""
@@ -411,6 +418,13 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ADAPTERS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
+        self.assertEqual(len(described), 26)
+        self.assertNotIn("cellular", catalog["groups"])
+        for scenario in described.values():
+            if "blackout_ms" in scenario:
+                for way, link in scenario["links"].items():
+                    self.assertEqual([step["loss_pct"] for step in link["steps"]], [100, 0])
+                    self.assertEqual(link["bits_per_second"] is None, way != scenario["direction"])
         grouped = {name: group["scenarios"] for name, group in voice.groups(described).items()}
         # The sweep borrows its default budget from the dropout tests. Nothing else is in two groups.
         borrowed = ["blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"]
@@ -456,6 +470,7 @@ class Voice(Cases, unittest.TestCase):
             "voided: other budget": ("max_latency_ms", edit(cell / "adapter.json", lambda value: value.update(max_latency_ms=1500))),
             "voided: wrong seed": ("wrong impairment", edit(cell / "backend.json", lambda value: value.update(seed=1))),
             "voided: step applied late": ("off schedule", edit(cell / "backend.json", lambda value: value["phase_evidence"][0].update(timestamp_ms=9000))),
+            "voided: one-way blackout": ("bidirectional", edit(cell / "backend.json", lambda value: value["phase_evidence"][0]["loss_by_direction"].update(down=0))),
             "voided: address never changed": ("rebind", edit(rebind / "backend.json", lambda value: value.update(rebinds=0))),
             "voided: reply already sent": ("unsent", edit(reply / "backend.json", lambda value: value["blackout"].update(end_delivered=dict(bytes=0, packets=0), loss_end_offered=dict(bytes=100, packets=1)))),
             "voided: edited verdict": ("does not support", edit(cell / "impairment.report.json", lambda value: value.update(impaired_bytes=1))),

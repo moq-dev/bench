@@ -57,7 +57,7 @@ const FIELDS = {
 const RULES = [
 	"Never quote VMAF or ViSQOL without the metrics in its `with` list. They score only what arrived.",
 	"Never quote `video.freeze_pct` without `video.latency_ms.p95` (or vice versa): buffering trades delay for smoothness.",
-	"Never quote VMAF without `link.bitrate_bps`. Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
+	"Quote VMAF with delivered `link.bitrate_bps` and pre-drop `link.offered_bitrate_bps`. Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
 	"Never compare `audio.visqol_mos` across different shipped Opus bitrates (32/48/64/99 kbps) as transport quality.",
 	"Never rank stacks by VMAF per bit. VMAF levels off as the bitrate rises, so that favors whoever sends least.",
 	"Do not declare a subjective winner on latency, freezes, lip sync or VMAF without subjective tests; report paired trade-offs neutrally.",

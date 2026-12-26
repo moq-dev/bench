@@ -98,7 +98,9 @@ def impairment(cell: Cell, seed: int, observed: dict) -> dict:
     per_ms = (0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8000
 
     def reading(ms):
-        queues = dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0), dict(options=dict(seed=seed))])
+        offered = int(per_ms * ms / (1 - profile.get(cell.direction, {}).get("loss", 0)))
+        queues = dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0), dict(options=dict(seed=seed))],
+                      filters=[dict(options=dict(actions=[dict(stats=dict(bytes=offered, packets=offered // 1200))]))])
         return dict(time_ms=5000 + ms, up=queues, down=queues)
 
     warmup, whole = 1000 * POLICY["warmup_s"], 1000 * (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])

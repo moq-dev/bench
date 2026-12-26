@@ -25,25 +25,47 @@ def setup():
     netns.setup("agent", CALLER, AGENT)
     for link in LINKS.values():
         netns.split(link)
-    # Counts each wire packet before netem, so a blackout cannot hide what it drops.
-    LINKS["down"].batch(("qdisc", "add", "dev", AGENT, "clsact"),
-                        ("filter", "add", "dev", AGENT, "egress", "matchall", "action", "pass"))
+    LINKS["down"].count_egress()
 
 
 # What the agent has offered to its impaired queue, dropped packets included, and the queue itself.
-OFFERED = (("filter", "show", "dev", AGENT, "egress"), ("qdisc", "show", "dev", AGENT))
+OFFERED = (LINKS["down"].egress, ("qdisc", "show", "dev", AGENT))
 
 
 def offered(filters, queues):
     """Read the counters around a downlink blackout's edge."""
-    action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
-    return {"offered": {key: action["stats"][key] for key in ("bytes", "packets")}, "drops": netem(queues)["drops"]}
+    return {"offered": netns.offered(filters), "drops": netem(queues)["drops"]}
 
 
 def netem(queues):
     """Pick the impaired queue out of an interface's."""
     queue, = [item for item in queues if item["kind"] == "netem"]
     return queue
+
+
+def apply_step(profile, direction, phase, transition):
+    """Read back both queues before starting the blackout clock. Only the primary link is shaped."""
+    step = profile[direction]["steps"][phase]
+    if "loss" not in step:
+        netns.impair_packets(LINKS[direction], profile[direction], profile["seed"], step)
+        return
+    reverse = "up" if direction == "down" else "down"
+    # Keep the whole measured loss interval inside the reverse outage, including the reply probes.
+    ways = (reverse, direction) if step["loss"] else (direction, reverse)
+    losses = {}
+    for way in ways:
+        change = LINKS[way], profile[way], profile["seed"], profile[way]["steps"][phase]
+        if way == direction == "down":
+            if step["loss"]:
+                filters, queues, current = netns.impair_packets(*change, after=OFFERED)
+            else:
+                transition["delivered"] = delivered()
+                filters, queues, current = netns.impair_packets(*change, before=OFFERED)
+            transition.update(offered(filters, queues))
+        else:
+            current, = netns.impair_packets(*change)
+        losses[way] = netem(current)["options"].get("loss-random", {}).get("loss", 0)
+    transition["loss_by_direction"] = losses
 
 
 def counters(direction):
@@ -255,15 +277,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
                                 "rebind": bool(step.get("rebind", False)),
                                 "loss": step.get("loss", 0.0),
                             }
-                            change = LINKS[direction], profile[direction], profile["seed"], step
-                            if policy["kind"] != "downlink-blackout":
-                                netns.impair_packets(*change)
-                            # Count outside the blackout's edges, so it never claims a packet it missed.
-                            elif step["loss"]:
-                                transition.update(offered(*netns.impair_packets(*change, after=OFFERED)[:2]))
-                            else:
-                                transition["delivered"] = delivered()
-                                transition.update(offered(*netns.impair_packets(*change, before=OFFERED)[:2]))
+                            apply_step(profile, direction, phase, transition)
                             transition["timestamp_ms"] = wire()["timestamp_ms"]
                             if step.get("rebind"):
                                 rotate()

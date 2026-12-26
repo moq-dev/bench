@@ -36,7 +36,7 @@ test("formats without hiding a shortfall or a trace", () => {
 });
 
 test("VMAF and ViSQOL always come with what they do not cover, and VMAF with what it cost", () => {
-	const pairs = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"];
+	const pairs = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"];
 	for (const [name, cell] of Object.entries(run.cells)) {
 		if (cell.status !== "ok") continue;
 		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {

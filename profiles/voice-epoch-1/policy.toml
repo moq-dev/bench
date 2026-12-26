@@ -1,5 +1,5 @@
 epoch = 1
-schema_version = 14
+schema_version = 15
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
@@ -201,49 +201,6 @@ placement = "end"
 up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
 down = { delay = "30ms" }
 
-[scenarios.cellular-bursty]
-kind = "uplink-bufferbloat"
-direction = "up"
-anchor = "utterance"
-down = { delay = "20ms" }
-[scenarios.cellular-bursty.up]
-delay = "20ms"
-jitter = "5ms"
-jitter_model = "gaussian"
-rate = { bits_per_second = 2000000, burst = 1500, queue = "500ms" }
-batch = { count = 5, window = "20ms" }
-steps = [
-  { at = "2s", bits_per_second = 1000000 },
-  { at = "4s", bits_per_second = 2000000 },
-]
-[scenarios.cellular-deep]
-kind = "uplink-bufferbloat"
-direction = "up"
-anchor = "utterance"
-down = { delay = "30ms" }
-[scenarios.cellular-deep.up]
-delay = "30ms"
-jitter = "5ms"
-jitter_model = "gaussian"
-rate = { bits_per_second = 1000000, burst = 1500, queue = "2s" }
-steps = [
-  { at = "2s", bits_per_second = 300000 },
-  { at = "4s", bits_per_second = 1000000 },
-]
-[scenarios.cellular-step]
-kind = "uplink-bufferbloat"
-direction = "up"
-anchor = "utterance"
-down = { delay = "20ms" }
-[scenarios.cellular-step.up]
-delay = "20ms"
-jitter = "3ms"
-jitter_model = "gaussian"
-rate = { bits_per_second = 2000000, burst = 1500, queue = "500ms" }
-steps = [
-  { at = "2s", bits_per_second = 500000 },
-  { at = "4s", bits_per_second = 2000000 },
-]
 [scenarios.tts-blackout-500]
 anchor = "first-audio"
 kind = "downlink-blackout"

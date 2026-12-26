@@ -128,6 +128,9 @@ class Isolated(Folder):
 class VoiceRunner(Isolated):
     def test_epoch_profiles_and_seeds(self):
         cells = list(voice_matrix())
+        self.assertEqual(len(cells), 201)
+        self.assertEqual(len(matrix.voice_profiles()), 26)
+        self.assertFalse(any(name.startswith("cellular-") for name in matrix.voice_profiles()))
         self.assertEqual(VOICE_SEEDS, (1, 2, 3))
         self.assertIn("nat-rebind", {cell.profile for cell in cells})
         self.assertIn("pareto-500-150", {cell.profile for cell in cells})
@@ -151,9 +154,14 @@ class VoiceRunner(Isolated):
         dropout = lambda start, end: [dict(at=start, bits_per_second=1_000_000, loss=1.0), dict(at=end, bits_per_second=1_000_000, loss=0.0)]
         self.assertEqual(steps("blackout-200-end"), dropout("5.8s", "6s"))
         self.assertEqual(steps("tts-blackout-2000", "down"), dropout("0.5s", "2.5s"))
-        self.assertEqual(steps("tts-blackout-2000"), [])
+        for name in matrix.voice_profiles():
+            policy = scenario_policy(name)
+            if "blackout_ms" in policy:
+                reverse = "up" if policy["direction"] == "down" else "down"
+                self.assertEqual(steps(name, reverse), [dict(at=step["at"], loss=step["loss"])
+                                                        for step in steps(name, policy["direction"])])
         self.assertEqual(steps("nat-rebind"), [dict(at="5s", rebind=True)])
-        self.assertEqual(steps("cellular-deep"), [dict(at="2s", bits_per_second=300_000), dict(at="4s", bits_per_second=1_000_000)])
+        self.assertEqual(steps("nat-rebind", "down"), [])
         self.assertEqual(tomllib.loads(VoiceCell("ws-opus", "clean").profile_text(2)),
                          dict(name="clean", seed=2, shared=True, up=dict(delay="1ms"), down=dict(delay="1ms")))
         both = {**scenario_policy("nat-rebind"), "up": dict(delay="30ms", steps=[dict(at="1s", rebind=True)])}

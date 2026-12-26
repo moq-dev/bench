@@ -39,9 +39,9 @@ Steps:
 - Reread the notes in `publish/voice.json`, which the site prints beside the
   numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
   setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
-- Run the full `voice-epoch-1` matrix (10 adapters × 29 scenarios, less 5 echo
-  cells without a browser and 36 budget cells on the 4 rows with no budget to set, × 3 seeds:
-  747 captures, about 4 hours with grading on 8 cores) by dispatching
+- Run the full `voice-epoch-1` matrix (10 adapters × 26 scenarios, less 5 echo
+  cells without a browser and 54 budget cells on the 6 unbudgeted rows,
+  giving 201 cells × 3 seeds = 603 captures) by dispatching
   `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
   complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
@@ -69,7 +69,6 @@ Steps:
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes Voice server/client CPU and peak RSS in `voice-epoch-1`
 - [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - locks Voice `opus_mode` runtime contract and packager metadata before `voice-epoch-1` locks
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - tightens `SpeakerClock` discontinuity threshold to `20 ms` before `voice-epoch-1` locks
-- [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - locks bidirectional Voice blackouts and the 26-scenario matrix before first publication
 - [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - locks null-EoT/`trailing_lost_ms`, in-band WebRTC signaling, and timing/contract parity before first publication
 - [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - renders real per-seed medoid Pareto points and explicit dropped-ending markers on `bench.moq.dev/voice`
 - [Add zero-human perceptual audio, artifact, and AECMOS-48k graders](/quest/m0/perceptual-audio-and-aecmos-graders.md) - locks non-gating clicks/buzz, True Peak/LUFS, DNSMOS P.835, and AECMOS-48k into `voice-epoch-1` before first publication

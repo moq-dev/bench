@@ -19,6 +19,19 @@ const measured = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [{
 const gaps = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [] : [{ ...rest, cell }]));
 const [LATE, WRONG, HEARD] = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 
+test("the Voice matrix drops cellular scenarios and blackouts cover both directions", () => {
+	expect(Object.keys(run.scenarios)).toHaveLength(26);
+	expect(cells).toHaveLength(201);
+	expect(run.groups.cellular).toBeUndefined();
+	for (const [name, scenario] of Object.entries(run.scenarios)) {
+		if (!scenario.blackout_ms) continue;
+		for (const link of Object.values(scenario.links)) {
+			expect(link.steps.map((step) => step.loss_pct)).toEqual([100, 0]);
+		}
+		expect(at(page(name))).toContain("Both directions");
+	}
+});
+
 test("words, lateness and quality always come with what they cost or do not cover", () => {
 	const pairs = {
 		[WRONG]: [HEARD, LATE],
