@@ -340,9 +340,9 @@ async function canvas(shifts, origin = 105, openRefresh = false) {
 	globalThis.requestAnimationFrame = (callback) => callback(refresh);
 	for (const [i, [width, height]] of sizes.entries()) {
 		refresh = i === 2 ? 720 : 672;
-		if (openRefresh && i === 1) {
-			refresh = 160;
-			clock = 163;
+		if (openRefresh) {
+			refresh = [160, 160, 192][i];
+			clock = [0, 163, 192][i];
 		}
 		const visibleRect = { width, height };
 		output.paint({
@@ -380,7 +380,7 @@ test('canvas keeps native paints and scanout, speaker includes output delay exac
 
 test('canvas advances a paint after the refresh that was already open', async () => {
 	const { timestamps } = await canvas([0, 0, 0], 105, true);
-	assert.equal(timestamps.video[1].capture_ms, timestamps.video[0].capture_ms + 16.001);
+	assert.equal(timestamps.video[1].capture_ms, timestamps.video[0].capture_ms + 16);
 });
 
 test('canvas reports withdrawn speaker jumps and requires confirmed output timestamps', async () => {
