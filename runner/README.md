@@ -152,6 +152,10 @@ the device only with a schema bump, and never for one row.
 
 A browser player that cannot use the [shared capture](../adapters/chromium/) must still time
 both tracks at the user and report the same `receiver.presentation` fields.
+For MoQ browser receivers, the canvas provides no compositor feedback, so
+`display_feedback_ms` is null and every painted video needs a full measured
+refresh of scanout. The speaker tap includes the device delay. Its
+`speaker_withdrawn_ms` must be zero, just as for Voice.
 
 ### Simulcast and ABR ladders
 

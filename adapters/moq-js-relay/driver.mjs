@@ -5,8 +5,6 @@ import { drive, localHop } from "../chromium/driver.mjs";
 const describe = ({ endpoint }) => ({
 	page: join(process.env.BENCH_MOQ_JS_RELAY, "page.js"),
 	endpoint,
-	// Room for the player's canvas and the video that the shared capture plays, one above the other.
-	viewport: { width: 1280, height: 1440 },
 });
 
 await drive(describe, async ({ page, call, dials, config, signal, signaled }) => {

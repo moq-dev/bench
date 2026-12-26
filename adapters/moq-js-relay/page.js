@@ -117,7 +117,7 @@ window.publish = async (ladder) => {
 window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	const decoder = observe(VideoDecoder, "decode");
 	const audioDecoder = observe(AudioDecoder, "decode");
-	const output = await media.capture();
+	const output = await media.captureCanvas();
 	const canvas = document.createElement("canvas");
 	canvas.style.cssText = "width:1280px;height:720px";
 	document.body.append(canvas);
@@ -133,31 +133,19 @@ window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	});
 	for (const { out } of [player.video, player.audio, player.renderer]) failed(out.error);
 
-	// The player paints the moment its clock releases a picture, for the display's next refresh. Give
-	// the shared capture that same picture at that moment, still at the size the decoder produced.
-	const screen = new MediaStreamTrackGenerator({ kind: "video" });
-	const writer = screen.writable.getWriter();
-	let painted = 0;
-	player.renderer.painted.subscribe((frame) => {
-		if (!frame) return;
-		painted++;
-		writer.write(frame.clone()).catch((error) => void Promise.reject(error));
+	// Reject outside the signal if cloning or transferring a decoded frame fails.
+	const unsubscribe = player.renderer.painted.subscribe(async (frame) => {
+		if (frame) output.paint(frame);
 	});
-	output.attach(screen);
-
-	// The speaker's samples, as the player renders them. The source is mono.
 	const speaker = await until(player.audio.out.root, Boolean);
-	const tap = new MediaStreamAudioDestinationNode(speaker.context, { channelCount: 1, channelCountMode: "explicit" });
-	speaker.connect(tap);
+	await output.listen(speaker);
 	const { sampleRate } = speaker.context;
-	output.attach(tap.stream.getAudioTracks()[0], sampleRate);
 
 	window.watched = async (origin_ms) => {
 		await wait(TAIL_MS + (fixed ?? 0));
+		unsubscribe();
 		const { timestamps, presentation } = await output.stop(origin_ms, offset);
 		if (player.audio.out.root.peek() !== speaker) throw Error("the player replaced its audio graph");
-		if (timestamps.video.length !== painted)
-			throw Error(`captured ${timestamps.video.length} of the ${painted} pictures the player painted`);
 		const { accelerated, trimmed, ...audio } = player.audio.out.stats.peek();
 		const { delay, maxDelay } = player.sync.out;
 		const latencyBudget =

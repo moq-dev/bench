@@ -80,6 +80,44 @@ async function send({ video, audio }) {
 	return {};
 }
 
+async function pixels(frame) {
+	const { width, height } = frame.visibleRect;
+	try {
+		const data = new Uint8Array(4 + frame.allocationSize());
+		new Uint16Array(data.buffer, 0, 2).set([width, height]);
+		if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
+		await frame.copyTo(data.subarray(4));
+		return data;
+	} finally {
+		frame.close();
+	}
+}
+
+// A typed-array POST makes DevTools copy each raw frame into its network events.
+const upload = (data) => transfer('frame', new Blob([data]));
+
+// Canvas paints are pushed synchronously. Drain every transferred frame in paint order.
+async function canvas() {
+	let count = 0;
+	let queue;
+	const frames = new ReadableStream({
+		start(controller) { queue = controller; },
+	}, { highWaterMark: 2 * 30 });
+	const stop = command('stop', ({ frame }) => {
+		// The same two seconds of backlog as the track processor. Never drop a paint.
+		if (queue.desiredSize <= 0) throw Error('canvas capture fell behind');
+		queue.enqueue(frame);
+	}).then(() => queue.close());
+	const drain = frames.pipeTo(new WritableStream({
+		async write(frame) {
+			await upload(await pixels(frame));
+			count++;
+		},
+	}));
+	await Promise.all([stop, drain]);
+	return { count };
+}
+
 async function receive() {
 	// Tracks can start long before their streams arrive, so read each at once.
 	const streams = { video: Promise.withResolvers(), audio: Promise.withResolvers() };
@@ -97,22 +135,12 @@ async function receive() {
 			const time = now();
 			const id = frameId(frame.metadata().rtpTimestamp, frame.timestamp);
 			const { width, height } = frame.visibleRect;
-			let data;
-			try {
-				data = new Uint8Array(4 + frame.allocationSize());
-				new Uint16Array(data.buffer, 0, 2).set([width, height]);
-				if (frame.format !== 'I420') throw Error('expected decoded I420, got ' + frame.format);
-				await frame.copyTo(data.subarray(4));
-			} finally {
-				frame.close();
-			}
+			const data = await pixels(frame);
 			decoded.push({ time, id, width, height });
 			controller.enqueue(data);
 		},
 	}, { highWaterMark: 2 * 30 }).pipeTo(new WritableStream({
-		// A typed-array POST makes DevTools copy each raw frame into its
-		// network events. Blob keeps the same bytes off the debugger pipe.
-		write: (data) => transfer('frame', new Blob([data])),
+		write: upload,
 	}));
 	async function samples() {
 		const reader = await sound;
@@ -156,7 +184,7 @@ function command(name, attach) {
 }
 
 self.onmessage = ({ data }) => {
-	const result = data.job === 'send' ? send(data) : receive();
+	const result = { send, receive, canvas }[data.job](data);
 	result
 		.catch((error) => ({ error: error.stack ?? String(error) }))
 		.then((value) => {

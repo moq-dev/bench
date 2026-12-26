@@ -114,7 +114,7 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 	const fail = failure.reject;
 	const root = `/${randomUUID()}/`;
 	const served = {
-		...Object.fromEntries(['media.mjs', 'worker.mjs', 'audio.mjs', 'webrtc-stats.mjs'].map((name) => [name, join(HERE, name)])),
+		...Object.fromEntries(['media.mjs', 'worker.mjs', 'audio.mjs', 'speaker.mjs', 'tap.mjs', 'webrtc-stats.mjs'].map((name) => [name, join(HERE, name)])),
 		'page.js': script, ...(sdk && { 'sdk.js': sdk }), ...files,
 	};
 	const server = createServer(async (request, response) => {

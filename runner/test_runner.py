@@ -33,6 +33,7 @@ RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 # What headless Chromium reports for two frames.
 BROWSER = dict(refresh_ms=16.6, playing_refresh_ms=16.7, scanout_ms=16.6, display_feedback_ms=-0.2, audio_output_ms=30, decoded_frames=2)
+CANVAS = dict(BROWSER, display_feedback_ms=None, speaker_withdrawn_ms=0)
 PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
 # What a native row reports in place of the browser's defaults.
 NATIVE = dict(adapter="moq-native-direct", transport="quic", topology="direct", versions=dict(moq=transport.MOQ_REV))
@@ -337,13 +338,25 @@ class Runner(Folder):
                     with self.assertRaisesRegex(ValueError, "hand-off"):
                         self.present(cell, observed=BROWSER)
                 else:
-                    evidence, shown = self.present(cell, observed=BROWSER)
+                    observed = CANVAS if cell.adapter.startswith("moq-js-") else BROWSER
+                    evidence, shown = self.present(cell, observed=observed)
                     self.assertEqual(shown, [[5, 40], [7]])
-                    self.assertEqual(evidence["observed"], BROWSER)
+                    self.assertEqual(evidence["observed"], observed)
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
         self.assertEqual(sources, dict(runner=4, browser=8))
+
+    def test_canvas_requires_scanout_and_an_uninterrupted_speaker(self):
+        for adapter in ("moq-js-relay", "moq-js-direct"):
+            cell = Cell(adapter, "bufferbloat", "clean", "receiver")
+            self.present(cell, observed=dict(CANVAS, decoded_frames=0, scanout_ms=0, playing_refresh_ms=None), video=())
+            for bad in (dict(scanout_ms=0), dict(display_feedback_ms=16.6, scanout_ms=0), dict(playing_refresh_ms=33),
+                        dict(speaker_withdrawn_ms=0.01), dict(speaker_withdrawn_ms=False), dict(speaker_withdrawn_ms=None)):
+                with self.subTest(adapter=adapter, bad=bad), self.assertRaises(ValueError):
+                    self.present(cell, observed=CANVAS | bad)
+            with self.assertRaisesRegex(ValueError, "speaker clock"):
+                self.present(cell, observed=BROWSER)
 
     def test_reference_display(self):
         cell = Cell(NATIVE["adapter"], SENDER.group, SENDER.scenario, SENDER.mode)

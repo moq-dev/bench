@@ -41,8 +41,10 @@ Both ends use the shared [track source and capture](../chromium/).
   Chromium's own `WebTransport.getStats()` estimate.
 - **Watch.** The player keeps its automatic delay and rendition choice. Each
   picture goes to the capture the moment the player paints it, at the size the
-  decoder produced. Its speaker samples go too, silence included,
-  at the rate of Chromium's fake speaker. `run` resamples them to 48 kHz.
+  decoder produced. The next animation callback and one measured scanout
+  date the frame. An AudioWorklet records the player's speaker samples,
+  silence included, at the device rate. `getOutputTimestamp()` dates the
+  samples and `run` resamples them to 48 kHz.
 
 ## Evidence
 

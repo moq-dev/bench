@@ -8,7 +8,7 @@ Everything the browser rows share. Each adapter adds only its page and its topol
 | [`browser.py`](browser.py) | Run an A/V row's driver under the [runner's contract](../../runner/README.md#adapter-contract), and save its capture |
 | [`webrtc-stats.mjs`](webrtc-stats.mjs) | Read `getStats()` and SDP the same way for every WebRTC row |
 | [`room.py`](room.py) | The live [echo room](#echo-room) for Voice |
-| `media.mjs`, `worker.mjs`, `audio.mjs`, `y4m.py` | [Track I/O](#track-io) |
+| `media.mjs`, `worker.mjs`, `audio.mjs`, `tap.mjs`, `speaker.mjs`, `y4m.py` | [Track I/O](#track-io) |
 
 ## Driver
 
@@ -53,15 +53,15 @@ The workers resolve the following endpoints relative to `worker.mjs`.
 
 1. Await `source()` before negotiating. Publish its `stream`. The sender
    worker has validated the Y4M header and read frame zero.
-2. Await `capture()` on the subscriber before media flows. It measures the
-   display for half a second. Call it from a visible page with a body and allow
-   autoplay, because it plays both tracks. Then call `output.attach(track)` for
-   each of the two tracks the moment it exists. Attaching is synchronous, so a
-   track that is already playing, as an SFU may announce it, is read at once.
-   Whatever it played before that is lost and never timed. WebAudio renders at
-   the device's rate, 44.1 kHz for the fake speaker. Name it, as in
-   `output.attach(track, context.sampleRate)`, and resample the PCM and the
-   `sample` counts to 48 kHz before grading. Any rate not named fails.
+2. Prepare the subscriber before media flows. Both capture modes measure
+   the display for half a second and require a visible page with autoplay.
+   - WebRTC calls `await capture()`, then `output.attach(track)` immediately
+     for each track. Attaching is synchronous. An SFU track may already be
+     playing when announced, and anything it played earlier is lost.
+   - MoQ calls `await captureCanvas()`, forwards each player paint to
+     `output.paint(frame)` and calls `await output.listen(root)` on the player's
+     speaker node. Keep the context's sample rate for the PCM and its sample
+     counts. The Python writer converts both to 48 kHz before grading.
 3. Await `monotonic()` in each browser before playback. It returns the one
    offset from that browser's performance clock to `CLOCK_MONOTONIC`.
 4. Once both peers are connected, await `input.play()` on the source handle.
@@ -76,10 +76,9 @@ The workers resolve the following endpoints relative to `worker.mjs`.
    origin or its first later sample and has a new entry after each lost block.
    Report its `presentation` delays in `adapter.json`.
 
-Both tracks carry Chromium's own schedule for reaching a user, because the
-processor delivers them earlier.
+The timing source depends on what Chromium plays.
 
-- **Video** uses `expectedDisplayTime` from `requestVideoFrameCallback`,
+- **WebRTC video** uses `expectedDisplayTime` from `requestVideoFrameCallback`,
   matched by `rtpTimestamp` for WebRTC and by the frame timestamp for any other
   track, which the callback rounds to 100 µs. Those callbacks coalesce, so a decoded frame without one is kept. It
   takes the last observed delay after its delivery, no later than the next
@@ -92,14 +91,19 @@ processor delivers them earlier.
   `playing_refresh_ms` once a second during it, because an experiment can halve
   the display's rate while a lone video plays. The runner refuses either one off
   60 Hz.
-- **Page-fed video**, as from a player that paints a canvas, has no such schedule:
-  `expectedDisplayTime` wanders by whole refreshes. Capture takes the next refresh
-  after `presentationTime`, when the page handed the frame over, and adds the same
-  scanout. In a screencast of Chromium's own output, that is when a canvas painted at
-  the same moment appears. `display_feedback_ms` is then how much later than that
-  refresh Chromium composited the frame. A callback that runs just ahead of that refresh
-  counts as zero, because the screencast shows its frame no sooner or later.
-- **Audio** follows the track's sample clock, [placed](audio.mjs) by when the
+- **MoQ video** copies the native decoded picture at the canvas paint and
+  timestamps the next `requestAnimationFrame` plus one measured scanout.
+  Canvas has no video compositor feedback (`display_feedback_ms: null`).
+  A delayed refresh stays delayed. Pictures replaced within a refresh share
+  its time in paint order, and count as estimates. The capture measures
+  cadence during playback using pairs of animation callbacks.
+- **MoQ audio** taps the speaker with an outputless AudioWorklet. The
+  [speaker clock](speaker.mjs) shared with Voice maps context time through
+  `getOutputTimestamp()`, which includes `audio_output_ms`. Two distinct
+  readings must confirm a jump larger than one 20 ms Opus frame. A jump
+  that recedes means the audio thread fell behind the speaker, so the runner
+  rejects any nonzero `speaker_withdrawn_ms`.
+- **WebRTC audio** follows the track's sample clock, [placed](audio.mjs) by when the
   processor typically delivers a block. One block cannot place it, because a
   device that just opened pulls its first ones at once and any read can be late.
   A gap is a lasting step in processor timestamps against that clock. Those
