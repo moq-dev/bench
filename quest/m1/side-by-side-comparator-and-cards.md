@@ -69,7 +69,6 @@ Implementation steps:
 ## Related
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - surfaces comparator and cards on live runs
-- [Enforce WebRTC CPU-limitation gates and widen browser drain tail](/quest/m0/cpu-limitation-and-drain-hardening.md) - populates `cpu_limited_pct` displayed on Methodology Cards when present
 - [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - populates live `h264_profile`, `audio_bitrate_bps`, and `opus_mode` fields shown on Methodology Cards
 - [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - supplies `--cache`, `just doctor`, and `just smoke` repro entry points
 - [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - provides static non-JS counterparts for `README.md` and `moq.dev`

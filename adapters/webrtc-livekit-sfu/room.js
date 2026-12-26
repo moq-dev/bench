@@ -3,7 +3,7 @@ import { codecNames, encodedBytes, latencyBudget, media, reportedBytes } from '.
 
 // Epoch 1's deepest queue holds 2 s, but a rate step can stretch it. Presentations
 // on cellular-deep have run 5.2 s late.
-const TAIL_MS = 6000
+const TAIL_MS = 10000
 
 globalThis.run = async ({ mode, sending, url, token, min_latency_ms, max_latency_ms }) => {
   const { Room, RoomEvent, setLogLevel } = LivekitClient

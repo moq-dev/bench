@@ -26,7 +26,7 @@ two-channel RTP mapping with stereo disabled.
 
 The [shared Chromium I/O module](../chromium/) injects the stamped clip and
 captures decoded tracks. The sender waits for both legs to connect and for
-the receiver to attach its capture. Capture continues for six seconds after
+the receiver to attach its capture. Capture continues for ten seconds after
 the last frame, beyond epoch 1's longest queue.
 
 A fake microphone, opened after recording and never sent, makes Chromium name

@@ -46,8 +46,7 @@ Implementation steps:
      4 s for `pareto-1500-*`, 6.5 s for `nat-rebind`/`aec`) and remove the
      redundant `moq-js-relay` `tts-blackout-500` call in
      `adapters/voice-moq-js/test_live.py` (retaining `tts-blackout-2000` on both
-     rows and `tts-blackout-500` on `moq-js-direct`), leaving reply-length
-     margins to `/quest/m0/voice-live-impairment-margin.md`.
+     rows and `tts-blackout-500` on `moq-js-direct`), keeping the synthetic reply lengths.
    - Guard `bun install --cwd site --frozen-lockfile` in `site/test/run` with
      a SHA-256 stamp of the site lockfile in `site/node_modules/` so an
      unchanged lockfile skips the reinstall.
@@ -62,5 +61,4 @@ Implementation steps:
 ## Related
 
 - [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - prevents unrelated commits from running these suites at all
-- [Lengthen live Voice synthetic replies and keep 1,000 ms step margin](/quest/m0/voice-live-impairment-margin.md) - coordinates live Voice synthetic clip lengths
 - [moq-dev/bench#163](https://github.com/moq-dev/bench/issues/163) - busy-host impairment failures in live Voice suites
