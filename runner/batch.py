@@ -12,9 +12,12 @@ from pathlib import Path
 
 import psutil
 
-# The most one capture needs until its scores are done, rounded up from measurements: 2.9 GB of raw
-# A/V plus 3.3 GB of frames for VMAF, and 1.6 GB of memory for a Voice grader.
-DISK_BYTES, MEMORY_BYTES = 7 * 10**9, 2 * 10**9
+# Round up the measured 2.9 GB raw 70 s capture for audio scratch and the MP4.
+# VMAF reads both streams through pipes. Voice needs ~3 MB per call plus up to
+# 3.5 MB of replays and timelines in voice-verify, and scratch for ViSQOL.
+DISK_BYTES, VOICE_DISK_BYTES = 4 * 10**9, 10 * 10**6
+MEMORY_BYTES = 2 * 10**9  # A Voice worker peaks at 1.6 GB.
+VOICE_BATCH = 64
 # The kernel kills all that a grader started when the runner dies, however it dies. Without a
 # failure, `unshare` exits only after the last of those processes. The shell, given the runner's PID
 # as `$0`, stops a grader whose runner died before `setpriv` could ask for that.
@@ -38,15 +41,18 @@ def workspace(stage, diagnostic):
             raise
 
 
-def measure(stage: Path, jobs, clean, record, grader, options, accept, *, diagnostic=None):
+def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, diagnostic=None):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
     def impaired(job):
         return not clean(job[0])
 
     completed = {}
     for _, group in groupby(sorted(jobs, key=impaired), key=impaired):
-        # Close a diagnostic seed before the next capture can fail.
-        while batch := list(islice(group, size(stage, diagnostic))):
+        for first in group:
+            count, workers = size(stage, voice)
+            if diagnostic:  # Save a verified seed before the next capture can fail.
+                count = workers = 1
+            batch = [first, *islice(group, count - 1)]
             with workspace(stage, diagnostic) as tmp:
                 captures = []
                 for number, (cell, seed) in enumerate(batch):
@@ -57,7 +63,10 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, diagno
                     source = record(cell, seed, work)
                     destination = tmp / "graded" if diagnostic else stage / "bundle" / cell.path / str(seed)
                     captures.append((source, work, destination))
-                grade(grader, captures, *options)
+                if voice:
+                    grade(grader, captures, *options, voice_workers=workers)
+                else:
+                    grade(grader, captures, *options, "--threads", "1")
                 for (cell, seed), (_, work, destination) in zip(batch, captures):
                     hashes = completed[cell, seed] = accept(cell, work, destination)
                     if diagnostic:
@@ -65,14 +74,16 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, diagno
     return completed
 
 
-def size(stage: Path, diagnostic=None):
-    """One capture per physical core, or as many as the free disk and memory can take."""
+def size(stage: Path, voice: bool):
+    """Disk bounds queued captures. Only simultaneous workers need cores and memory."""
     disk, memory = shutil.disk_usage(stage).free, psutil.virtual_memory().available
-    room = min(disk // DISK_BYTES, memory // MEMORY_BYTES)
-    if not room:
+    per_capture = VOICE_DISK_BYTES if voice else DISK_BYTES
+    workers = min(memory // MEMORY_BYTES, psutil.cpu_count(logical=False))
+    count = min(disk // per_capture, VOICE_BATCH if voice else workers)
+    if not count or not workers:
         raise ValueError(f"no room to grade a capture: {disk} bytes of disk and {memory} of memory are free, "
-                         f"but it takes {DISK_BYTES} and {MEMORY_BYTES}")
-    return 1 if diagnostic else min(room, psutil.cpu_count(logical=False))
+                         f"but it takes {per_capture} and {MEMORY_BYTES}")
+    return count, min(count, workers)
 
 
 @contextmanager
@@ -88,8 +99,13 @@ def hold_interrupts():
             signal.raise_signal(signal.SIGINT)
 
 
-def grade(grader, captures, *options):
-    """Run one grader per (source, capture, destination). The first failure stops them all."""
+def grade(grader, captures, *options, voice_workers=None):
+    """Run isolated graders. The first failure stops them all."""
+    if voice_workers is not None:
+        from grader.voice.score import manifests
+
+        directory = captures[0][1].parent
+        captures = [("--batch", path) for path in manifests(directory, captures, voice_workers)]
     alone = ("setpriv", "--pdeathsig", "KILL", "sh", "-c", ORPHAN_GUARD, str(os.getpid()), *ALONE)
     running = []
     try:

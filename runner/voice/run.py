@@ -9,6 +9,7 @@ from pathlib import Path
 
 from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, stamp_voice_from_cache
+from grader import perceptual
 from grader.voice.model import model_dir
 from grader.voice.report import SCHEMA_VERSION, validate
 from ..batch import measure
@@ -182,7 +183,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
             return source
 
         completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
-                            ROOT / "grader/voice/grade", (), accept,
+                            ROOT / "grader/voice/grade", (), accept, voice=True,
                             diagnostic=diagnostic)
         if not diagnostic:
             (bundle / "index.json").write_text(json.dumps(index(bundle, completed), indent=2) + "\n")
@@ -199,4 +200,5 @@ def main():
     args = parser.parse_args()
     with exclusive():
         model_dir()  # Unpack once, before parallel graders share it.
+        perceptual.prefetch(aec=args.profile in (None, "aec"))
     run_voice(**vars(args))
