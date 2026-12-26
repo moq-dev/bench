@@ -83,7 +83,7 @@ test("only dynamic media links show recovery on the cell and scenario pages", ()
 				expect(source.includes(run.metrics[key].label)).toBe(dynamic);
 				expect(source).toContain("Video delay, 99th percentile");
 			}
-			if (dynamic && cell.summary[key] === null) expect(readout(run, cell, key).text).toContain("none");
+			if (dynamic && cell.summary[key] === null) expect(readout(run, cell, key).text).toContain("never");
 		}
 		expect(page(at.href)).toContain("wire_series.jsonl");
 	}

@@ -602,6 +602,21 @@ class Video(Cases, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreadable_frames"):
             run.capture(root, self.impaired, 2)
 
+    def test_wire_and_recovery_are_rechecked(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2"
+        wire = path / "wire_series.jsonl"
+        rows = wire.read_text().splitlines()
+        wire.unlink()
+        wire.write_text("\n".join(rows[:-1]))
+        with self.assertRaises(ValueError):
+            run.capture(root, self.impaired, 2)
+        wire.write_text("\n".join(rows))
+        self.rewrite(path / "report.json", lambda report: report["video"].update(
+            recovery=dict(time_to_720p_ms=None, time_to_latency_ms=None)))
+        with self.assertRaisesRegex(ValueError, "recovery"):
+            run.capture(root, self.impaired, 2)
+
     def test_resource_trees_during_scored_seconds(self):
         root = self.copy()
         cell = next(c for c in self.cells if c.adapter == "moq-native-relay" and c.mode == "receiver")

@@ -205,6 +205,16 @@ function avSchema10(value: any): any {
 	if (value?.suite !== "av" || value.epoch !== 1 || ![10, 11].includes(value.schema_version)) return value;
 	const unavailable = value.schema_version === 10 ? { ...V10_AV_UNAVAILABLE } : { ...V12_AV_UNAVAILABLE };
 	const metrics = { ...value.metrics, ...unavailable };
+	const scenarios = Object.fromEntries(
+		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => {
+			if (Array.isArray(scenario.metrics)) return [name, scenario];
+			const dynamic = Object.values(scenario.links ?? {}).some((mode: any) =>
+				Object.values(mode ?? {}).some((link: any) => (link?.steps?.length ?? 0) > 0),
+			);
+			const scored = Object.keys(metrics).filter((key) => dynamic || !key.startsWith("video.recovery."));
+			return [name, { ...scenario, metrics: scored }];
+		}),
+	);
 	const cells = Object.fromEntries(
 		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
 			if (cell.status !== "ok") return [name, cell];
@@ -232,7 +242,7 @@ function avSchema10(value: any): any {
 			];
 		}),
 	);
-	return { ...value, metrics, cells };
+	return { ...value, metrics, scenarios, cells };
 }
 
 export type Mode = "sender" | "receiver";

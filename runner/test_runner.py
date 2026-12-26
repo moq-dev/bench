@@ -77,8 +77,37 @@ class Runner(Folder):
         return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(bytes=read[0], backlog=read[1], drops=0)]) for way in ("up", "down")}}
                 for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
 
+    def wire(self, cell):
+        path = self.root / "wire_series.jsonl"
+        first, last = (transport.wire_sample(reading, 5000) for reading in self.impaired["scored"])
+        begin = 1000 * POLICY["warmup_s"]
+        end = begin + 1000 * POLICY["duration_s"][cell.scenario]
+        with path.open("w") as file:
+            for at in range(0, end + 1, 100):
+                sample = last if at == end else first
+                print(json.dumps(sample if at in (begin, end) else dict(sample, time_ms=at)), file=file)
+        return path
+
     def verify(self, cell=SENDER, origin=5000):
         return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
+
+    def test_wire_series(self):
+        queues = dict(qdiscs=[dict(bytes=30, backlog=4, drops=2), dict(bytes=28, backlog=3, drops=5)])
+        reading = dict(time_ms=5105, up=queues, down=queues)
+        self.assertEqual(transport.wire_sample(reading, 5000)["up"], dict(bytes=30, backlog=4, drops=2))
+        path = self.wire(SENDER)
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for key, value in (("bytes", 0), ("drops", 1), ("backlog", -1), ("bytes", True)):
+            with self.subTest(key=key), patch.dict(rows[-3]["down"], {key: value}), self.assertRaises(ValueError):
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                transport.verify_wire(SENDER, self.impaired, path)
+        for broken in (rows[:-1], rows[:-2] + [rows[-3], rows[-1]]):
+            with self.assertRaises(ValueError):
+                path.write_text("".join(json.dumps(row) + "\n" for row in broken))
+                transport.verify_wire(SENDER, self.impaired, path)
+        # Startup samples may be late or absent. Scored boundaries remain required.
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows[1:]))
+        transport.verify_wire(SENDER, self.impaired, path)
 
     def test_directional_byte_floor(self):
         for cell, other in ((SENDER, "down"), (RECEIVER, "up")):
@@ -404,6 +433,8 @@ class Runner(Folder):
         for field in ("epoch", "schema_version"):
             with self.assertRaisesRegex(ValueError, "incompatible"):
                 bundle.metrics({**report(), field: invalid[field]})
+        with self.assertRaisesRegex(ValueError, "incompatible schema_version"):
+            bundle.metrics({**report(), "schema_version": SCHEMA_VERSION - 1})
         self.assertEqual(bundle.summarize([7, 1, 3]), dict(median=3, iqr=3, min=1, max=7))
         self.assertIsNone(bundle.summarize([None, 1, 3]))
 

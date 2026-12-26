@@ -34,15 +34,12 @@ METRICS = {
 
 
 def metrics(report, dynamic=False):
-    """Extract current and retained schema scores, preserving unavailable measurements."""
-    schema = report.get("schema_version")
-    if type(schema) is not int or schema not in (10, 11, 12) or report.get("epoch") != EPOCH:
-        raise ValueError("incompatible schema")
-    if schema >= SCHEMA_VERSION:
-        serialize(report.get("startup"), report["video"], report["audio"], report["av_sync"],
-                  dnsmos_model_sha256=report.get("dnsmos_model_sha256"))
-    elif not isinstance(report.get("startup"), dict):
-        raise ValueError("missing startup")
+    """Extract current-epoch scores, preserving unavailable measurements."""
+    for field in ("schema_version", "epoch"):
+        if type(report.get(field)) is not int or report[field] != (SCHEMA_VERSION if field == "schema_version" else EPOCH):
+            raise ValueError(f"incompatible {field}")
+    serialize(report.get("startup"), report["video"], report["audio"], report["av_sync"],
+              dnsmos_model_sha256=report.get("dnsmos_model_sha256"))
     if report["startup"].get("warmup_s") != POLICY["warmup_s"]:
         raise ValueError("incompatible warmup_s")
     result = {}
@@ -50,16 +47,14 @@ def metrics(report, dynamic=False):
         for path in paths:
             if path.startswith("recovery.") and not dynamic:
                 continue
-            value = report.get(section)
+            value = report[section]
             for field in path.split("."):
-                if value is not None and isinstance(value, dict):
-                    value = value.get(field)
-                else:
-                    value = None
+                if value is not None:
+                    value = value[field]
             if value is not None and (type(value) not in (float, int) or not math.isfinite(value)):
                 raise ValueError(f"invalid {path}")
             result[f"{section}.{path}"] = value
-    if schema >= SCHEMA_VERSION and ("recovery" in report["video"]) != dynamic:
+    if ("recovery" in report["video"]) != dynamic:
         raise ValueError("recovery metrics required only on dynamic profiles")
     return result
 

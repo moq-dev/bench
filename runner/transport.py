@@ -21,6 +21,9 @@ STARTUP_MS = 40_000
 # The other role must finish draining within the bind allowance too.
 DRAIN_MS = 20_000
 WIRE_MS = 100
+# A single missed sample is invalid. Keep this tied to the sampling cadence,
+# rather than the much wider impairment-step lateness allowance.
+WIRE_GAP_MS = 150
 
 
 def endpoint(address, ip):
@@ -76,7 +79,7 @@ def verify_wire(cell, report, path):
         at = sample.get("time_ms")
         if type(at) not in (int, float) or (previous and at <= previous["time_ms"]):
             raise ValueError("wire series is not monotonic")
-        if previous and at - previous["time_ms"] > WIRE_MS + netns.STEP_LATE_MS:
+        if previous and at - previous["time_ms"] > WIRE_GAP_MS:
             raise ValueError("wire series has an excessive gap")
         for direction in LINKS:
             counters = sample.get(direction, {})
