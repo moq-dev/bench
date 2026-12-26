@@ -32,11 +32,9 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 
 ## Required
 
-- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - rehearsal must exercise capture-namespace PID/RSS attribution through the packager
-- [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - rehearsal must exercise Voice `opus_mode` validation and packager metadata before `voice-epoch-1` locks
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - rehearsal must exercise the tightened `20 ms` `SpeakerClock` on Voice MoQ JS rows
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - rehearsal must exercise bidirectional Voice blackouts and the trimmed 26-scenario matrix
-- [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - rehearsal must exercise in-band WebRTC signaling, null-EoT/`trailing_lost_ms`, and adapter timing/contract fixes
+- [Enforce WebRTC Voice signaling stays on the media veth](/quest/m0/enforce-voice-webrtc-veth-signaling.md) - rehearsal must exercise unified runtime WebRTC signaling enforcement in `runner/voice/contract.py` and `publish/voice.py`
 
 ## Related
 

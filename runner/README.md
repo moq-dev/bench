@@ -11,10 +11,41 @@ quest gate nix develop --command python3 -m runner runs/1/new-run
 quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-chrome-p2p --scenario low-bw
 ```
 
-The destination must be new. Either filter makes a diagnostic run, which
-includes Clean and never writes an index. The runner holds an exclusive
-host lock through grading and publication. A failed seed stops the entire
-invocation. Start over with a fresh matrix.
+A full run needs a new destination. It holds an exclusive host lock through
+grading and publishes the whole matrix by rename only after every seed passes.
+Start a failed full run again in a new directory.
+
+## Diagnostics
+
+Both runners accept `--adapter`, repeatable `--seed 1|2|3`, `--keep-failed` and
+`--resume`. Select a Voice scenario with `--profile`. For A/V, combine
+`--suite bufferbloat|livetok-parity|workloads`, `--scenario` and
+`--mode sender|receiver`. An empty intersection is an error. The runner checks
+Clean first for the selected rows and seeds. A relay or SFU uses its shared
+sender Clean baseline even for a receiver run. Omitting `--seed` selects all three.
+
+```sh
+quest gate nix develop --command python3 -m runner .tmp/av --suite livetok-parity --adapter moq-js-direct --mode receiver --seed 2
+quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1 --keep-failed
+quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1 --resume
+```
+
+Any filter, A/V latency override, `--keep-failed` or `--resume` makes the run
+diagnostic. It never writes `index.json`. Diagnostics grade one seed at a time
+and save each accepted directory immediately. Add `--resume` to reuse it after
+a later failure. The runner compares the evidence hashes in `.verified.json`
+and rechecks the profile, transport, impairment and grades. It measures changed
+seeds again and refuses destinations containing `index.json`. Move notes and
+extra files outside a seed directory before resuming. The runner refuses to
+replace a seed containing unexpected entries. Use a fresh destination to
+compare different builds.
+
+With `--keep-failed`, inspect `<output>.failed/work/` for raw captures,
+timestamps and manifests, and `work/evidence/` for the profile, host log and
+supervisor and adapter stderr. If validation fails after grading, the completed
+grades remain under `graded/`. A grader that fails midway can leave no output.
+A subsequent failure gets its own suffix. These directories may contain large
+raw media files.
 
 ## Batches
 
@@ -58,8 +89,9 @@ roles crosses the impaired link. All file paths are absolute.
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
-   itself requires it. Publish files with an atomic rename. Bind an SFU or
-   relay on `10.231.0.2` and connect its unimpaired peer over `127.0.0.1`.
+   itself requires it. Publish files with an atomic rename. Reach the SFU or
+   relay at `10.231.0.2` across the veth and at `127.0.0.1` locally. A relay
+   can bind both by listening on all addresses in the peer namespace.
 2. The impaired role connects in both modes. Stock ICE gathers and selects
    the two `veth` addresses. Never rewrite candidates.
 3. As frame 0 starts playing, the sending role writes
@@ -83,6 +115,8 @@ those rows sender mode alone. MoQ JS Direct runs both everywhere because its end
 differ, and the relays and SFUs run Clean once.
 
 Each role reports what it observed in session metrics or selected ICE stats.
+When a peer hosts a relay or SFU, it reports the live relay, LiveKit server or
+mediasoup worker process ID in the capture namespace as `server_pid`.
 The runner merges both into `adapter.json`, rejecting any disagreement, and
 keeps the peer's own report under `peer`. The merged shape for a browser P2P
 run follows. All values, including the remote socket, must reflect the actual
@@ -94,7 +128,8 @@ path.
   "adapter": "webrtc-chrome-p2p", "mode": "sender",
   "topology": "p2p", "transport": "webrtc-udp",
   "video_codec": "h264", "audio_codec": "opus",
-  "encoder": "VideoToolbox", "decoder": "VideoToolbox",
+  "encoder": "OpenH264", "decoder": "FFmpeg",
+  "h264_profile": "42e01f", "audio_bitrate_bps": 32000, "opus_mode": null,
   "quality_limitation_reason": "none",
   "quality_limitation_durations": {"bandwidth": 0, "cpu": 0, "none": 60, "other": 0},
   "cpu_limited_pct": 0,
@@ -107,6 +142,21 @@ path.
   }}
 }
 ```
+
+Video encoding and decoding must run on the CPU. The runner rejects known
+hardware backends by name where the stack reports one. MoQ JS reports only
+`WebCodecs VideoEncoder` and `WebCodecs VideoDecoder`. Those API names do
+not identify the backend, so the browser ends rely on Chromium's
+`--disable-gpu` flag.
+
+`h264_profile` is the six lowercase hex digits of the active H.264
+profile-level-id from WebRTC stats or the MoQ player's AVC codec string.
+On MoQ relay rows it describes the last played rendition. Its level can
+change when the player switches rungs.
+`audio_bitrate_bps` records the final encoder target. In both A/V and Voice,
+`opus_mode` is the encoder application (`voip` or `audio`), null for PCM or
+when the stack exposes no application readback. Pion and WebSocket Opus
+read it with `OPUS_GET_APPLICATION` at each end.
 
 The hop comes from the impaired role. Both P2P roles report their `ice_pair`,
 and the two must mirror each other. MoQ uses `hop` in place of `ice_pair`.
@@ -199,6 +249,16 @@ Relay rows report a `ladder` object from the live catalog and session stats.
 `catalog_renditions` lists three H.264 renditions (`name`, `codec`, `width`,
 `height`). `active_renditions` lists those that
 transmitted (`name`, `frames_sent`, `bytes_sent`).
+In sender mode, the relay peer also requests the two lower rungs over loopback.
+Both exporters must stay alive through the clip. On Clean all three rungs
+must transmit, and the lower two must keep advancing in the publisher's
+one-second reports during playback, including warmup. The first report must
+show frames on both lower rungs. The native peer signals the report reader
+when both exporters deliver media or the first media second ends, whichever
+comes first. The publisher keeps its own clock and reports final totals at EOF.
+An impaired upload must transmit at least the lowest rung and can leave only
+consecutive top rungs dormant. In receiver mode the player alone selects
+renditions and Clean requires 720p.
 
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
@@ -224,9 +284,9 @@ rungs and Opus. Below that, the stack's congestion control decides.
 | Chrome P2P | 2.5 Mbps | 300 kbps | | 32 kbps | [libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/video/config/encoder_stream_factory.cc) |
 | LiveKit | 1.7 Mbps | up to 1 Mbps | 450 and 160 kbps | 48 kbps | LiveKit's SDK presets |
 | mediasoup | 5 Mbps | 1 Mbps | 1 Mbps and 500 kbps | 32 kbps | [mediasoup's demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js) (`videoGoogleStartBitrate: 1000`, `initialAvailableOutgoingBitrate: 1 Mbps`). Opus is libwebrtc's |
-| MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | 99 kbps | `moq`, which codes the mono clip as stereo |
+| MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | `audio_bitrate_bps` | `moq`, which codes the mono clip as stereo |
 | MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
-| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, 99 kbps from the server | The sending end: `@moq/publish` or `moq` |
+| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, see `audio_bitrate_bps` from the server | The sending end: `@moq/publish` or `moq` |
 
 On a fast link, part of a row's picture and audio quality is therefore the
 bitrate its stack ships, not its transport. Read them beside the kernel's byte
@@ -257,8 +317,10 @@ locks the `tc` commands of every epoch-1 profile in both suites.
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
-Both runners keep one `tc` open per link end, so no queue change waits for a new
-process to get a CPU.
+Both runners keep one `tc` open per link end. A/V reads interface counters
+through persistent `ip -batch` processes and Voice reuses its caller's `ip`
+process to rotate the address. No live step waits for a new process to get a CPU.
+Changes due together share the preceding traffic window and run in one wakeup.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled
@@ -339,7 +401,10 @@ matrix.
 
 The runner logs cumulative host CPU, idle and steal seconds, used memory and
 per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
-to `host.jsonl`. Take differences between monotonic samples for utilization.
+to `host.jsonl`. Each entry carries host `pid` and `ppid` and capture-namespace
+`ns_pid` (null outside the capture). The supervisor records both endpoint
+PIDs in the shared capture namespace under `pids` in the A/V impairment report
+or Voice `backend.json`. Take differences between monotonic samples for utilization.
 Sampling starts as the runner creates the namespaces, repeats every second and
 ends once both roles exit. A/V and Voice share this monitor,
 [`host.py`](host.py).
@@ -388,7 +453,8 @@ values, encoded byte counters for both directions, component pins, and the selec
 media hop. Command-line declarations are never accepted as runtime evidence.
 
 Each executable runs twice, with `--adapter` naming the row and `--role` set
-to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
+to `agent` or `caller`. Use `--control-dir` for harness coordination, including port discovery and
+turn events. WebRTC offers, answers and reconnects cross the impaired veth. Use
 `--bind-ip` for the local media socket. The agent binds the requested
 `--impairment-endpoint` at port zero, prints one flushed JSON line such as
 `{"ready":"10.231.0.2:41234"}` with its assigned address, then serves media.
@@ -396,10 +462,19 @@ All transports bind the agent veth. The caller connects to the endpoint supplied
 by the runner, and every media packet crosses the dedicated veth path.
 Both processes exit zero after media drain.
 
+The runner passes `--call-mode normal` for every ordinary call, including
+blackouts and address changes. Use `--call-mode cold-connect` to speak while
+dialing and `--call-mode aec` for overlapping speech in the echo room. Only
+`aec` receives `--aec-params`, a JSON object with `rir_asset_id`,
+`acoustic_delay_ms`, `far_lead_ms` and `enr_db`. Neither role receives a
+scenario name or reads the policy or runner-private `work/evidence/profile.toml`.
+The runner stamps `scenario` and `scenario_kind` into merged metadata.
+
 Write separate observations to each role's `--manifest-out` and `--events-out`.
 Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
 rate, channels, and versions. The agent reports its bound `local` socket,
 `encoded_bytes.down`, and the ordered `peer_history` for every NAT-rebind flow.
+An agent hosting a relay or SFU also reports its live `server_pid` in the capture namespace.
 The caller reports `encoded_bytes.up`, selected hop, interface, and playout
 settings. Uplink profiles must emit a monotonic `utterance_started` or
 `speech_started` event. NAT-rebind callers bind the initial caller veth address
@@ -455,7 +530,7 @@ packets were dropped and the agent still sent at least half of the reply's encod
 bytes after the loss began, not counting packet headers. `impairment.report.json`
 records this as `unsent_share`, beside the raw counters in `raw.blackout`.
 
-`aec` runs only on the browser rows, `AEC_ROWS` in
+`aec` runs only on the browser rows, `VoiceRow.aec` in
 [the matrix](voice/matrix.py), because only they play into the simulated room. The
 Chrome and LiveKit rows cancel its echo with libwebrtc's AEC3. MoQ JS cancels
 nothing yet and is scored as the uncancelled baseline (`aec_mode: "browser-baseline"`).
@@ -473,14 +548,18 @@ browser `performance.now()` readings before writing them.
 
 Every adapter runs a scenario at the same `max_latency` budget. The `pareto-*` scenarios repeat
 dropout cells at other budgets. The end of a turn has its own test because `webrtc-chrome-tuned`
-pays less for a bigger budget there. Rows without an uplink skip ceiling, `UNBUDGETED` in
+pays less for a bigger budget there. Rows with `VoiceRow.budgeted` false in
 [the matrix](voice/matrix.py), skip `pareto-*`, which would only repeat their dropout cells.
 The runner refuses two scenarios with the same link and budget.
 
 A manifest's `max_latency_ms` is the skip ceiling the live receiver applied, and `min_latency_ms` is
 the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitterBufferTarget` is a
-floor only, and TCP delivers every byte in order, so all Chromium and WebSocket rows report
-`max_latency_ms: null` (with Chromium rows listing measured jitter-buffer waits in `buffer_wait_ms`).
+floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
+rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
+
+Voice schema 17 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
+last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 
@@ -520,8 +599,8 @@ A reply counts from when the caller hears it, on the same 30 ms speaker as the
 [A/V rows](#presentation). A turn counts from when the agent's application takes the
 audio, with no device delay, because an agent feeds a recognizer and has no speaker.
 [`voice/presentation.py`](voice/presentation.py) applies this to every cell after the
-capture and before the grader. The last column of [the matrix](voice/matrix.py) says who
-adds the speaker's delay:
+capture and before the grader. `VoiceRow.presentation` in [the matrix](voice/matrix.py)
+identifies who adds the speaker's delay.
 
 | Value | `downlink_timestamps.json` from the caller | The runner |
 | --- | --- | --- |
@@ -545,4 +624,6 @@ adds the speaker's delay:
   `downlink_timestamps.json` must be the first hand-off too.
 
 `presentation.json` records both planes, the caller's own hand-off times with the delay
-applied, or what the browser reported.
+applied, or what the browser reported. Its `active_ms` pair bounds the resource
+window on the monotonic clock, from the first turn's origin through the last
+audio sample in either direction.

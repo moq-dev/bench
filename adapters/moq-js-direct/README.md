@@ -32,9 +32,9 @@ The capture, 720p output file, on-demand encoding, automatic playback delay and
 | Difference | Why |
 | --- | --- |
 | One adaptive 720p encoder instead of three renditions | A ladder lets a relay choose per viewer. Here the encoder follows the only viewer's link |
-| `kodecs-h264` encodes and decodes at the peer | It is what the flake's `moq` runs without a GPU. `--software` keeps hosts with one the same |
+| `kodecs-h264` encodes and decodes at the peer | The flake's `moq` uses `--software` for encoding. The runner rejects hardware decoder names |
 | `moq` encodes Constrained Baseline, the page Main | Each stack's own setting. Both pick about 4 Mbps on Clean by themselves |
-| Opus runs at 32 kbps mono from the page and 99 kbps stereo from `moq` | Each ships its own [bitrates](../../runner/README.md#bitrate-demand), and `moq` codes the mono clip as stereo |
+| Opus runs in mono from the page and stereo from `moq` | Each ships its own [bitrates](../../runner/README.md#bitrate-demand). See the encoder target in `audio_bitrate_bps` |
 | The peer's timestamps are `moq play`'s hand-off times | It has no page. The runner adds the same display and speaker delay to every native player |
 | The certificate port is fixed at 4443 | `moq` serves its certificate hash on the TCP port it was given, and logs only the QUIC one |
 

@@ -48,12 +48,12 @@ type peer struct {
 
 // newPeer binds the agent's mux when given one. The caller gathers ordinary
 // host candidates on whatever address the media interface currently has.
-func newPeer(ctx context.Context, bind string, mux ice.UDPMux, floor, limit time.Duration) (*peer, error) {
+func newPeer(ctx context.Context, bind string, mux ice.UDPMux, floor time.Duration) (*peer, error) {
 	codec, err := newCodec()
 	if err != nil {
 		return nil, err
 	}
-	p := &peer{codec: codec, speaker: speaker{floor: floor, limit: limit}, incoming: make(chan arrival, 1024),
+	p := &peer{codec: codec, speaker: speaker{floor: floor}, incoming: make(chan arrival, 1024),
 		connected: make(chan struct{}, 1), failed: make(chan error, 1)}
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterCodec(opusCodec, webrtc.RTPCodecTypeAudio); err != nil {

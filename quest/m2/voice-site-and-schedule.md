@@ -65,9 +65,6 @@ Steps:
 ## Required
 
 - [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
-- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes Voice server/client CPU and peak RSS in `voice-epoch-1`
-- [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - locks Voice `opus_mode` runtime contract and packager metadata before `voice-epoch-1` locks
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - tightens `SpeakerClock` discontinuity threshold to `20 ms` before `voice-epoch-1` locks
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - locks bidirectional Voice blackouts and the 26-scenario matrix before first publication
-- [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - locks null-EoT/`trailing_lost_ms`, in-band WebRTC signaling, and timing/contract parity before first publication
-- [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - renders real per-seed medoid Pareto points and explicit dropped-ending markers on `bench.moq.dev/voice`
+- [Enforce WebRTC Voice signaling stays on the media veth](/quest/m0/enforce-voice-webrtc-veth-signaling.md) - enforces unified runtime WebRTC signaling observations on the impaired veth in runner and publish verification before `voice-epoch-1` locks

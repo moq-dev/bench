@@ -13,11 +13,49 @@ nix develop --command python3 -m publish upload <bundle> host.json    # verify, 
 nix develop --command python3 -m publish pull <out>                   # fetch what the site builds from
 nix develop --command python3 -m publish preview <out> <bundle>... --run-id 2027-01-05T0312Z-adc5a46
 nix develop --command python3 -m publish synthetic <out>              # made-up runs for tests and hosted previews
+nix develop --command python3 -m publish report <out> <reports>       # render newest results locally
 ```
 
 Name a bundle's folder after its run ID: the UTC start and the commit it measured. `preview` combines partial runs for
 a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<reason>` explains one). Its output, like
 `synthetic`'s, can never be uploaded, and the public site build refuses it.
+
+## Static reports
+
+Run `report` on data from `pull`, `synthetic` or `preview`. Each nonempty suite writes
+`latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
+The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
+which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,
+ordering unavailable delays last. Each stack has its own delay strip directly above its resolution
+and freeze lane. All strips use one time axis and one latency scale, with no stack-specific colors
+or dash patterns. Scatter plots use a real seed closest to the two coordinate medians by
+range-normalized absolute distance, with ties broken by seed number.
+
+`summary.json` contains Clean medians and ranges in raw `run.json` units, component pins,
+comparability notes and chart URLs. Voice codec bitrate is the negotiated rate.
+`results.md` covers every cell and links to each seed. URLs point to the immutable production
+layout and only resolve for published runs. The Worker resolves report aliases through the
+suite pointer so a single conditional write switches all charts and tables together.
+
+## Comparing runs
+
+```bash
+nix develop --command python3 -m publish diff old/run.json new/run.json --out-json diff.json --out-md diff.md
+```
+
+With no output flags, `diff` prints JSON. Both runs must share a suite, epoch and schema version. The report lists
+component changes by adapter and compares shared metrics on cells measured in both runs. Closed seed ranges that
+touch or overlap are omitted. Cells present in both runs are compared even when one is unavailable, and metrics
+present on only one side are treated as null. A transition to or from a null summary is a change in measurement
+availability.
+
+Only objective completeness metrics can register a regression or improvement. Other changes show direction and
+the ranges of their catalog companions, even when those ranges overlap. A version change and a shift in the
+same run do not establish cause.
+
+After upload, the workflow compares the run to its immediate predecessor in the suite's history. The first
+run of a new epoch or schema starts a fresh baseline. Both reports travel in the `data` artifact, and Markdown
+appears in the job summary when it fits [GitHub's step limit](https://docs.github.com/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits).
 
 ## Layout
 
@@ -25,6 +63,9 @@ a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<rea
 latest.json                                  every published run of video calls, newest first
 voice-latest.json                            the same for Voice
 runs/<epoch>/<run-id>/run.json               what the site and agents read
+runs/<epoch>/<run-id>/charts/*.svg           trade-offs and dynamic timelines
+runs/<epoch>/<run-id>/results.md             paired tables and seed recordings
+runs/<epoch>/<run-id>/summary.json           compact metrics and chart index
 runs/<epoch>/<run-id>/index.json             the runner's own index, unchanged
 runs/<epoch>/<run-id>/files.json             SHA-256 and size of every file
 runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence
@@ -39,6 +80,26 @@ beside the numbers it touches. Reread it whenever an adapter changes.
   Repeating an interrupted upload skips identical files and stops on a different one.
 - A pointer is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
 - The commit in `run.json` comes from the run ID, and the host is what `check` printed on the machine that measured.
+
+### Resources
+
+Each seed carries `resources.<role>.cpu_per_s` and `resources.<role>.peak_rss_mb`.
+A/V measures sender and receiver after warmup through the end of the scored clip.
+Voice uses `active_ms` in `presentation.json`, from the first turn's origin to the
+last sample presented in either direction. This includes any silence an adapter
+records while draining the call. Longer quiet tails can lower average CPU.
+The server is the separate
+relay or SFU worker. Its values are null on direct calls.
+
+The publisher joins the capture PIDs to `ns_pid` in `host.jsonl`. Each sampled process
+belongs to its nearest role ancestor, including itself. CPU is the sum of process CPU
+seconds since the first sample divided by elapsed seconds through the last sample,
+so one busy core reads as 1. Peak RSS is the largest simultaneous sum of resident
+bytes divided by 1,000,000. Shared pages can count once per process. Sampling once a
+second misses peaks and processes between samples and work after a child's last reading.
+Only snapshots with every role root count, and the window must contain at least two.
+The first and last complete snapshots can span less than the full media window.
+Endpoint figures include adapter drivers, media capture and any simulated room, which vary by row.
 
 ### Bitrate
 

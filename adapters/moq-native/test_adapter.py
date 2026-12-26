@@ -2,23 +2,29 @@
 
 import json
 import math
+import os
 import subprocess
 import tempfile
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+import psutil
 import tomli_w
 
 import adapter
+from adapters.live_slots import COUNT, live_slot
 from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
-from runner import host
+from runner import host, transport
 from runner.matrix import POLICY, Cell
 from runner.netns import duration
 from runner.transport import capture
@@ -33,7 +39,58 @@ class Clock(unittest.TestCase):
             adapter.monotonic(1500, [(1000, 10), (2000, 990)])
 
 
+class Hop(unittest.TestCase):
+    def test_listener_selects_the_dial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(control_dir=Path(directory), local_ip="10.231.0.1")
+            local, remote = "10.231.0.1:40000", "10.231.0.2:4443"
+            adapter.publish(args.control_dir / "accepted.json", dict(remote=local, local=remote))
+            other = "UNCONN 0 0 10.231.0.1:40001 0.0.0.0:*\n"
+            own = f"UNCONN 0 0 {local} 0.0.0.0:*\n"
+            with (patch.object(adapter, "session", return_value=dict(address=remote)),
+                  patch.object(subprocess, "check_output", return_value=other + own) as sockets):
+                self.assertEqual(adapter.hop(args, None), dict(local=local, remote=remote))
+                for table in (other, own + own):
+                    sockets.return_value = table
+                    with self.assertRaisesRegex(ValueError, "listener saw"):
+                        adapter.hop(args, None)
+
+
 class Ladder(unittest.TestCase):
+    def test_report_subscription(self):
+        # Drive the two clocks independently of the real exporter pipes. A
+        # second write by one exporter must not stand in for the other.
+        for silent in (False, True):
+            with self.subTest(silent=silent), ExitStack() as stack:
+                control = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                signal = control / "report-ready"
+                exporters = {}
+                for rung in ("video/low", "video/mid"):
+                    read, write = os.pipe()
+                    stack.callback(os.close, write)
+                    stream = stack.enter_context(os.fdopen(read, "rb"))
+                    exporters[rung] = SimpleNamespace(pid=os.getpid(), stdout=stream, write=write)
+                low, mid = exporters.values()
+                clocks = {}
+
+                def arm(fd, *, flags, initial):
+                    clocks[initial] = fd
+
+                def events():
+                    for source in (low, low, None if silent else mid):
+                        self.assertFalse(signal.exists())
+                        if source:
+                            os.write(source.write, b"frame")
+                            yield [source.stdout.fileno()], [], []
+                        else:
+                            yield [clocks[1]], [], []
+                    self.assertTrue(signal.exists())
+                    yield [clocks[2]], [], []
+
+                with (patch.object(os, "timerfd_settime", arm),
+                      patch.object(adapter.select, "select", side_effect=events())):
+                    adapter.watch_demand(exporters, dict(origin_ms=0, last_frame_ms=2000), control)
+
     def test_reports_only_what_was_sent(self):
         catalog = {"video": {"renditions": {
             "0.avc3": dict(codec="avc3.42c020", codedWidth=1280, codedHeight=720),
@@ -76,10 +133,22 @@ class Decoded(unittest.TestCase):
             adapter.decoded(whole, self.video(2, 640, 360), True)
 
 
+class ShortCell(Cell):
+    def profile(self, seed):
+        """Drop the rate at 2 s and restore it at 4 s, a fifth of the real scenario's times."""
+        profile = super().profile(seed)
+        if self.scenario != "cellular-step":
+            return profile
+        data = tomllib.loads(profile)
+        for step in data[self.direction]["steps"]:
+            step["at"] = f"{duration(step['at']) / 5:g}s"
+        return tomli_w.dumps(data)
+
+
 class Live(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Nothing here is graded, so it needs no lock, idle host or warmup.
+        # Nothing here is graded, so it needs no benchmark lock, idle host or warmup.
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
         cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
@@ -89,13 +158,34 @@ class Live(unittest.TestCase):
                             f"testsrc2=size=1280x720:rate=30:duration={seconds}", raw], check=True)
             stamp(Video(raw), 10000 * np.sin(np.arange(48000 * seconds) * 0.1), cls.root / name)
 
-    def capture(self, row, scenario, mode, source="source"):
+        # Set all durations before starting workers. The runner reads the same policy
+        # both when it launches a capture and when it verifies its counters.
+        clips = {"cellular-step": "long", "clean": "source", "low-bw": "source"}
+        POLICY["duration_s"] = {scenario: len(Video(cls.root / name / "video.y4m")) / 30
+                                for scenario, name in clips.items()}
+
+        def record(cell):
+            work = cls.root / f"{cell.adapter}-{cell.scenario}-{cell.mode}"
+            work.mkdir()
+            with live_slot():
+                try:
+                    capture(cell, 1, cls.root / clips[cell.scenario], work)
+                except Exception as error:
+                    error.add_note(str(cell))
+                    raise
+
+        cells = [ShortCell(row, GROUPS[scenario], scenario, mode)
+                 for scenario, rows in (("cellular-step", ("moq-native-relay",)),
+                                        ("low-bw", ("moq-native-direct",)),
+                                        ("clean", ("moq-native-direct", "moq-native-relay")))
+                 for row in rows for mode in ("sender", "receiver")]
+        with ThreadPoolExecutor(COUNT) as pool:
+            captures = {cell: pool.submit(record, cell) for cell in cells}
+        for future in captures.values():
+            future.result()
+
+    def captured(self, row, scenario, mode):
         work = self.root / f"{row}-{scenario}-{mode}"
-        work.mkdir()
-        # These clips are shorter than a scored one, and the runner reads its counters as they end.
-        seconds = len(Video(self.root / source / "video.y4m")) / 30
-        with patch.dict(POLICY, duration_s={scenario: seconds}):
-            capture(Cell(row, GROUPS[scenario], scenario, mode), 1, self.root / source, work)
         video, audio = Video(work / "video.y4m"), read_wav(work / "audio.wav")
         shown, _ = clocks(work / "timestamps.json", len(video), len(audio))
         # The adapter logs hand-off. Only the runner adds the display and speaker.
@@ -110,7 +200,7 @@ class Live(unittest.TestCase):
         for row in ("moq-native-direct", "moq-native-relay"):
             for mode in ("sender", "receiver"):
                 with self.subTest(row=row, mode=mode):
-                    frames, audio, shown, manifest = self.capture(row, "clean", mode)
+                    frames, audio, shown, manifest = self.captured(row, "clean", mode)
                     # A busy host may cost late frames, which only the Clean gate grades.
                     self.assertEqual(frames, sorted(set(frames)))
                     self.assertEqual(frames[-1], 59)
@@ -118,29 +208,59 @@ class Live(unittest.TestCase):
                     self.assertGreaterEqual(len(audio), 96000)
                     self.assertGreater(np.max(audio), 0)
                     self.assertEqual(manifest["topology"], row.rsplit("-", 1)[1])
+                    self.assertEqual(manifest["h264_profile"], manifest["player"]["video"]["codec"].split(".")[1].lower())
+                    self.assertGreater(manifest["audio_bitrate_bps"], 0)
+                    if row == "moq-native-relay" and mode == "sender":
+                        self.assertEqual(len(manifest["ladder"]["active_renditions"]), 3)
+
+    def test_killed_exporter(self):
+        """Kill one real exporter after its rung has sent frames, before the clip ends."""
+        work = self.root / "killed"
+        work.mkdir()
+        report = work / "moq-impaired/report.out"
+        killed = False
+
+        def sample(waits):
+            nonlocal killed
+            snapshot = host.sample(waits)
+            if not killed and report.exists():
+                line, newline, _ = report.read_text().partition("\n")
+                if newline and json.loads(line)["renditions"]["video/mid"]["frames"] > 0:
+                    exporter, = [child for child in psutil.Process(waits.root).children(recursive=True)
+                                 if "video/mid" in child.cmdline()]
+                    exporter.kill()
+                    killed = True
+            return snapshot
+
+        cell = Cell("moq-native-relay", "bufferbloat", "clean", "sender")
+        with (live_slot(), patch.object(transport, "launch", partial(transport.launch, sample=sample)),
+              patch.dict(POLICY, duration_s={"clean": 6}),
+              self.assertRaises(subprocess.CalledProcessError)):
+            capture(cell, 1, self.root / "long", work, keep_failed=True)
+        self.assertTrue(killed)
+        self.assertIn("video/mid exporter exited before clip end", (work / "evidence/stderr.log").read_text())
 
     def test_drain(self):
         """The publisher must outlive what a slow link still queues when its files end."""
         for mode in ("sender", "receiver"):
             with self.subTest(mode=mode):
-                frames, audio, _, _ = self.capture("moq-native-direct", "low-bw", mode)
+                frames, audio, _, _ = self.captured("moq-native-direct", "low-bw", mode)
                 self.assertEqual(frames[-1], 59)
                 self.assertGreaterEqual(len(audio), 96000)
 
     def test_rendition_switch(self):
         """The player's own ABR changes rendition, and every picture keeps the size it was decoded at."""
-        profile = Cell.profile
-
-        def early(cell, seed):
-            """Drop the rate at 2 s and restore it at 4 s, a fifth of the real scenario's times."""
-            data = tomllib.loads(profile(cell, seed))
-            for step in data[cell.direction]["steps"]:
-                step["at"] = f"{duration(step['at']) / 5:g}s"
-            return tomli_w.dumps(data)
-
         for mode in ("sender", "receiver"):
-            with self.subTest(mode=mode), patch.object(Cell, "profile", early):
-                frames, _, shown, manifest = self.capture("moq-native-relay", "cellular-step", mode, "long")
+            with self.subTest(mode=mode):
+                frames, _, shown, manifest = self.captured("moq-native-relay", "cellular-step", mode)
+                evidence = self.root / f"moq-native-relay-cellular-step-{mode}/evidence"
+                pids = json.loads((evidence / "impairment.report.json").read_text())["pids"]
+                samples = (evidence / "host.jsonl").read_text().splitlines()
+                trees = [{p["ns_pid"]: p for p in json.loads(line)["processes"]} for line in samples]
+                server = manifest["peer"]["server_pid"]
+                tree = next(t for t in trees if {server, *pids.values()} <= t.keys())
+                self.assertEqual(tree[server]["name"], "moq-relay")
+                self.assertEqual(tree[server]["ppid"], tree[pids["peer"]]["pid"])
                 self.assertEqual(frames, sorted(set(frames)))
                 rungs = {(entry["width"], entry["height"]) for entry in manifest["ladder"]["catalog_renditions"]}
                 sizes = {entry[1:] for entry in shown}

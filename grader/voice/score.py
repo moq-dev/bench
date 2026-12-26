@@ -17,7 +17,7 @@ from ..stamp import VOICE_MANIFEST
 from .align import locate
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
-from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
+from .report import EPOCH, SCHEMA_VERSION, SUITE, TURN_LOSS_MS, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
 RATE = 48_000
@@ -381,15 +381,16 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         "hypothesis": text,
     }
     scores["intelligible_turn_pct"] = float(_turn_intelligibility(corpus, text))
-    if matches:
-        active_matches = [(sample, position) for sample, position in matches.items() if active[sample : sample + audio.STEP].any()]
-        if active_matches:
-            final_sample, final_position = max(active_matches)
-            scores["end_of_turn_ms"] = float(clock[final_position] - final_sample / 48)
-        else:
-            scores["end_of_turn_ms"] = None
-    else:
-        scores["end_of_turn_ms"] = None
+    # Count only active 10 ms steps, on the same grid as speech coverage.
+    trailing = 0
+    last = None
+    for tick in reversed(np.flatnonzero(steps)):
+        if latency[tick] is not None:
+            last = latency[tick]
+            break
+        trailing += 1
+    scores["trailing_lost_ms"] = trailing * 10.0
+    scores["end_of_turn_ms"] = last if scores["trailing_lost_ms"] < TURN_LOSS_MS else None
     caller_clock = to_caller_ms(clock, matches)
     details = metadata or {}
     rebind = details.get("ip_rebind_ms", details.get("rebind_ms")) if isinstance(details, dict) else None

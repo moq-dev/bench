@@ -10,7 +10,7 @@ import Timeline from "@/components/Timeline.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
-import { format } from "@/lib/readout";
+import { format, resourceFacts } from "@/lib/readout";
 import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, tables } from "@/lib/views";
 
 export function getStaticPaths() {
@@ -81,7 +81,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 						<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
 					</p>
 				)}
-				<Timeline run={run} scenario={scenario} mode={at.mode} />
+				<Timeline run={run} scenario={scenario} />
 			</section>
 
 			<section aria-labelledby="numbers">
@@ -89,7 +89,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
 				<Seeds run={run} cell={cell} tables={tables(scenario)} />
-				<Notes run={run} notes={avNotes(run, suite, scenario.metrics, at.adapter)} bare />
+				<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
 			</section>
 
 			<section aria-labelledby="ran">
@@ -115,9 +115,10 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 									: []),
 								["Encoder", seen.encoder],
 								...(seen.cpu_limited_pct == null ? [] : [
-									["CPU-limited encoding", format(seen.cpu_limited_pct, { unit: "%", better: "none" }) + " of call time" + (layers.length ? " (maximum across sending layers)" : "")] as [string, string],
+								["CPU-limited encoding", `${format(seen.cpu_limited_pct, { unit: "%", better: "none" })} of call time${layers.length ? " (maximum across sending layers)" : ""}`] as [string, string],
 								]),
 								["Decoder", seen.decoder],
+								...resourceFacts(run, seen),
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Screen capture", CAPTURE[seen.presentation]],
 								["Media by its own count, whole call", mb(seen.encoded_bytes)],
