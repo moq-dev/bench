@@ -175,6 +175,8 @@ test("comparator selection is alphabetical, mode-aware and validates wire counte
 		group.stacks.slice(0, 2).map((stack) => stack.id),
 	);
 	expect(select({ ...config, modes: [] }, new URLSearchParams())).toBeUndefined();
+	expect(select({ ...config, modes: config.modes.filter(({ mode }) => mode !== "receiver") }, new URLSearchParams("mode=receiver"))).toBeUndefined();
+	expect(select(config, new URLSearchParams("mode=unsupported"))?.mode).toBe(config.modes[0].mode);
 });
 
 test("the wire series uses origin-relative milliseconds and per-direction outermost counters", () => {

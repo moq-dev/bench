@@ -25,7 +25,9 @@ export function comparison(run: Run, key: string) {
 export type Comparison = ReturnType<typeof comparison>;
 
 export function select(config: Comparison, query: URLSearchParams) {
-	const group = config.modes.find(({ mode }) => mode === query.get("mode")) ?? config.modes[0];
+	const requestedMode = query.get("mode");
+	const validMode = requestedMode === "sender" || requestedMode === "receiver" ? requestedMode : undefined;
+	const group = validMode ? config.modes.find(({ mode }) => mode === validMode) : config.modes[0];
 	if (!group) return;
 	const { mode, stacks } = group;
 	const requestedA = stacks.find(({ id }) => id === query.get("a"));
