@@ -29,7 +29,7 @@ run = "python3 -m unittest -v runner.test_runner"
 
 [tests.batch]
 tier = "pr"
-paths = ["runner/__init__.py", "runner/test_batch.py", "runner/batch.py", "runner/testing.py", "runner/netns.py"]
+paths = ["runner/__init__.py", "runner/test_batch.py", "runner/batch.py", "runner/testing.py", "runner/netns.py", "grader/*.py", "grader/voice/**"]
 run = "python3 -m unittest -v runner.test_batch"
 
 [tests.build]
@@ -49,7 +49,7 @@ run = "python3 -m unittest -v runner.test_simulcast"
 
 [tests.voice-corpus]
 tier = "pr"
-paths = ["grader/test_voice.py", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice-epoch-1/**"]
+paths = ["grader/test_voice.py", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice-epoch-1/**"]
 run = "python3 -m unittest -v grader.test_voice"
 
 [tests.moq-js-relay]
@@ -69,7 +69,7 @@ run = "node --test adapters/chromium/driver.test.mjs"
 
 [tests.chromium-room]
 tier = "pr"
-paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "grader/__init__.py", "grader/audio.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "grader/voice/**"]
+paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "grader/voice/**"]
 run = "python3 -m unittest -v adapters.chromium.test_room"
 
 [tests.moq-native]
@@ -105,7 +105,7 @@ run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
 [tests.voice-corpus-live]
 tier = "nightly"
-paths = ["grader/voice-calibrate", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice-epoch-1/**"]
+paths = ["grader/voice-calibrate", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice-epoch-1/**"]
 run = "grader/voice-calibrate --verify"
 
 [tests.voice-runner]
