@@ -46,8 +46,7 @@ Implementation steps:
      4 s for `pareto-1500-*`, 6.5 s for `nat-rebind`/`aec`) and remove the
      redundant `moq-js-relay` `tts-blackout-500` call in
      `adapters/voice-moq-js/test_live.py` (retaining `tts-blackout-2000` on both
-     rows and `tts-blackout-500` on `moq-js-direct`), leaving reply-length
-     margins to `/quest/m0/voice-live-impairment-margin.md`.
+     rows and `tts-blackout-500` on `moq-js-direct`), keeping the synthetic reply lengths.
    - Guard `npm ci --prefix adapters/webrtc-mediasoup-sfu` (`quest.toml`),
      `bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile`
      (`quest.toml`), and `bun install --cwd site --frozen-lockfile`
@@ -64,5 +63,4 @@ Implementation steps:
 ## Related
 
 - [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - later replaces the LiveKit and mediasoup `npm ci`/`bun install` steps with Nix fixed-output `node_modules` while `site` keeps its lockfile guard
-- [Lengthen live Voice synthetic replies and keep 1,000 ms step margin](/quest/m0/voice-live-impairment-margin.md) - coordinates live Voice synthetic clip lengths
 - [moq-dev/bench#163](https://github.com/moq-dev/bench/issues/163) - busy-host impairment failures in live Voice suites

@@ -110,12 +110,12 @@ run = "grader/voice-calibrate --verify"
 
 [tests.voice-runner]
 tier = "pr"
-paths = ["runner/fixtures/voice", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["runner/fixtures/voice", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_voice"
 
 [tests.voice-netem]
 tier = "pr"
-paths = ["runner/fixtures/voice", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["runner/fixtures/voice", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_voice_netem"
 
 [tests.shipping-chromium]
@@ -180,7 +180,7 @@ run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/C
 
 [tests.voice-moq-native-netem]
 tier = "pr"
-paths = ["adapters/voice-moq-native/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-moq-native/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 
 [tests.publish]
