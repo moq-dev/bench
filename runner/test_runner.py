@@ -61,7 +61,9 @@ class Runner(Folder):
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
                              video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec",
                              h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None,
-                             versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR)
+                             versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
+                             quality_limitation_reason="none", cpu_limited_pct=0,
+                             quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
         queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
@@ -85,6 +87,38 @@ class Runner(Folder):
             self.impaired[cell.direction]["bytes"] = 100
             with self.assertRaisesRegex(ValueError, "bypassed"):
                 self.verify(cell)
+
+    def test_cpu_limitation_gate(self):
+        for cpu in (0, 1, 2, 2.001):
+            with self.subTest(cpu=cpu):
+                self.manifest.update(cpu_limited_pct=cpu, quality_limitation_durations=dict(
+                    bandwidth=25, cpu=cpu, none=70 - cpu, other=5))
+                if cpu <= 2:
+                    self.verify()
+                else:
+                    with self.assertRaisesRegex(ValueError, "exceeds 2%"):
+                        self.verify()
+
+        clean = Cell(SENDER.adapter, "bufferbloat", "clean", "sender")
+        self.impaired.update(profile=tomllib.loads(clean.profile(1))["name"], scored=self.scored("clean"))
+        self.manifest.update(cpu_limited_pct=0, quality_limitation_durations=dict(bandwidth=0, cpu=0, none=0, other=0))
+        self.verify(clean)
+        self.manifest["quality_limitation_durations"].update(cpu=0.001, none=0.999)
+        with self.assertRaisesRegex(ValueError, "CPU limitation on Clean"):
+            self.verify(clean)
+
+    def test_cpu_evidence(self):
+        for value in (True, None, -1, math.inf, math.nan, "0"):
+            with self.subTest(value=value), patch.dict(self.manifest["quality_limitation_durations"], other=value):
+                with self.assertRaisesRegex(ValueError, "limitation"):
+                    self.verify()
+        for value in (False, None, 0.1):
+            with self.subTest(value=value), patch.dict(self.manifest, cpu_limited_pct=value):
+                with self.assertRaisesRegex(ValueError, "cpu_limited_pct"):
+                    self.verify()
+        del self.manifest["quality_limitation_durations"]["cpu"]
+        with self.assertRaisesRegex(ValueError, "limitation"):
+            self.verify()
 
     def test_bad_runtime_observations(self):
         self.verify()

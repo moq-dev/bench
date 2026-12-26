@@ -85,6 +85,7 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
         hop=manifest.get("ice_pair") or manifest.get("hop"), presentation=presentation["source"],
         encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
         layers=layers(manifest), latency_budget=manifest.get("latency_budget"),
+        cpu_limited_pct=manifest["cpu_limited_pct"] if ROWS[cell.adapter].transport == "webrtc-udp" else None,
         versions=manifest["versions"], synthetic="synthetic" in manifest)
 
 
