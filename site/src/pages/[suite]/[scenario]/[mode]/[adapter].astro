@@ -53,7 +53,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		<p>{scenario.about}{modes.length > 1 ? ` ${MODES[at.mode].about}` : limited(media(scenario)) && ` This stack runs once. ${ONCE}`}</p>
 		<ul class="facts">{[...facts(media(scenario)), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}</ul>
 	</div>
-	<p><a href={`/${suite}/${name}/compare/`}>Compare stacks</a></p>
+	<p><a href={`/${suite}/${name}/compare/?a=${at.adapter}&mode=${at.mode}`}>Compare stacks</a></p>
 
 	<Switch
 		label="Same network"

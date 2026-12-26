@@ -16,7 +16,7 @@ const published = run.kind === "published";
 			<p>{published ? <a href={`${run.base}files.json`}>Check against files.json</a> : "Local evidence without a published manifest"}</p>
 			<dl>
 				<div><dt><a href={`${run.base}${path}/${seed}/profile.toml`}>Profile</a> SHA-256</dt><dd><code>—</code></dd></div>
-				<div><dt><a href={`${run.base}${path}/${seed}/report.json`}>Corpus manifest</a> SHA-256</dt><dd><code>—</code></dd></div>
+				{run.suite === "voice" && <div><dt><a href={`${run.base}${path}/${seed}/report.json`}>Corpus manifest</a> SHA-256</dt><dd><code>—</code></dd></div>}
 			</dl>
 			<p role="status" />
 		</div>
@@ -44,10 +44,9 @@ const published = run.kind === "published";
 			const status = row.querySelector("[role=status]");
 			const load = async () => {
 				if (!receipt.open || row.offsetParent === null || !status || row.dataset.loaded) return;
-				row.dataset.loaded = "yes";
 				status.textContent = "Checking evidence…";
 				try {
-					if (receipt.dataset.manifest === "yes") files ??= get(`${base}files.json`).then(file => file.json());
+					if (receipt.dataset.manifest === "yes") files ??= get(`${base}files.json`).then(file => file.json()).catch((error) => { files = undefined; throw error; });
 					const read = (file: string) => get(base + folder + file).then(response => response.arrayBuffer());
 					const [manifest, profile, report] = await Promise.all([files, read("profile.toml"), read("report.json")]);
 					const result = await hashes(folder,manifest,profile,report);
@@ -55,6 +54,7 @@ const published = run.kind === "published";
 					p.textContent = result.profile;
 					c.textContent = result.corpus;
 					status.textContent = manifest ? "Profile and report match files.json." : "";
+					row.dataset.loaded = "yes";
 				} catch(error) {
 					status.textContent = `Could not verify evidence (${why(error)}).`;
 				}

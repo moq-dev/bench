@@ -43,8 +43,8 @@ export function select(config: Comparison, query: URLSearchParams) {
 }
 
 /** Convert cumulative qdisc samples to rates and drop counts in the media direction. */
-export function intervals(text: string, mode: Mode, warmup: number) {
-	const samples = text
+export function intervals(text: string, mode: Mode, warmup: number, origin = 0) {
+	const raw = text
 		.trim()
 		.split("\n")
 		.filter(Boolean)
@@ -52,7 +52,7 @@ export function intervals(text: string, mode: Mode, warmup: number) {
 			const row = JSON.parse(line);
 			const sample = row[mode === "sender" ? "up" : "down"];
 			const queues = sample?.qdiscs as { bytes: number; drops: number }[] | undefined;
-			const bytes = queues ? queues.reduce((sum, queue) => sum + queue.bytes, 0) : sample?.bytes;
+			const bytes = queues ? queues[0]?.bytes : sample?.bytes;
 			const drops = queues ? queues.reduce((sum, queue) => sum + queue.drops, 0) : sample?.drops;
 			if (
 				!Number.isFinite(row.time_ms) ||
@@ -64,6 +64,10 @@ export function intervals(text: string, mode: Mode, warmup: number) {
 				throw new Error("Invalid wire sample");
 			return { time: Number(row.time_ms), bytes: Number(bytes), drops: Number(drops) };
 		});
+	// Current runners expose the monotonic clock. The link-series format is origin-relative,
+	// so accept both while the m0 runner rolls out.
+	const offset = origin > 0 && raw[0]?.time > origin / 2 ? origin : 0;
+	const samples = raw.map((sample) => ({ ...sample, time: sample.time - offset }));
 	if (samples.length < 2) throw new Error("Incomplete wire series");
 	return samples.slice(1).map((sample, index) => {
 		const previous = samples[index];

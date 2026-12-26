@@ -12,7 +12,15 @@ async function evidence({ pair, mode }: Selection, { warmup, duration }: Compari
 				const response = await fetch(folder + "wire_series.jsonl");
 				if (response.status === 404) return [];
 				if (!response.ok) throw new Error("HTTP " + response.status);
-				return intervals(await response.text(), mode, warmup);
+				const [text, report] = await Promise.all([
+					response.text(),
+					fetch(folder + "impairment.report.json").then((found) => {
+						if (!found.ok) throw new Error("HTTP " + found.status);
+						return found.json() as Promise<{ origin_ms?: number }>;
+					}),
+				]);
+				if (typeof report.origin_ms !== "number") throw new Error("wire series has no origin clock");
+				return intervals(text, mode, warmup, report.origin_ms);
 			};
 			let warning = "";
 			const [frames, link] = await Promise.all([
@@ -62,12 +70,15 @@ function draw(tracks: Tracks, width: number, start: number) {
 		for (const [i, points] of series.entries()) {
 			let move = true;
 			let d = "";
+			let previous: number | undefined;
 			for (const { at, value, to } of points) {
-				if (at < start || at > end || value === null) {
+				if (at < start || at > end || value === null || (previous !== undefined && at - previous > 0.25)) {
 					move = true;
+					if (value === null) previous = undefined;
 					continue;
 				}
 				d += `${move ? "M" : "L"}${x(at)} ${y(value)}`;
+				previous = at;
 				if (to != null) d += `H${x(Math.min(to, end))}`;
 				move = false;
 			}
@@ -230,10 +241,26 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 			alert.textContent = "Playback failed (" + why(error) + ").";
 		}
 	};
-	clock.ontimeupdate = () => {
-		// Correct drift beyond one 30 fps source frame. Only A advances the shared clock.
-		if (playing && !other.seeking && Math.abs(other.currentTime - clock.currentTime) > 1 / 30)
-			other.currentTime = clock.currentTime;
+	let resyncing = false;
+	clock.ontimeupdate = async () => {
+		if (playing && !resyncing && !other.seeking) {
+			const drift = other.currentTime - clock.currentTime;
+			if (Math.abs(drift) > 0.25) {
+				resyncing = true;
+				clock.pause();
+				other.pause();
+				other.currentTime = clock.currentTime;
+				try {
+					await other.play();
+					if (playing) await clock.play();
+				} finally {
+					resyncing = false;
+				}
+			} else {
+				const baseRate = Number(speed.value);
+				other.playbackRate = baseRate * Math.max(0.95, Math.min(1.05, 1 - drift));
+			}
+		}
 		point();
 	};
 	for (const clip of clips) {

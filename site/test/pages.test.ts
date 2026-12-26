@@ -196,7 +196,7 @@ test("scenario pages expose the neutral comparator and observed methodology card
 			expect(source).not.toMatch(/winner|best stack/i);
 		}
 	}
-	expect(texts(page("/voice/clean/moq-js-direct/"), ".method-cards")).not.toEqual([]);
+	expect(texts(page("/voice/clean/"), ".method-cards")).not.toEqual([]);
 });
 
 test("cell pages include exact-cell reproduction receipts", () => {

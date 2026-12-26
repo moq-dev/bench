@@ -15,7 +15,10 @@ export function command(suite: Suite, path: string, seed: number) {
 	)
 		throw new Error("Invalid cell selection");
 	const selection = voice ? `--profile ${group}` : `--suite ${group} --scenario ${scenario} --mode ${mode}`;
-	return `nix develop --command python3 -m runner${voice ? ".voice" : ""} .tmp/reproduce --adapter ${adapter} ${selection} --seed ${seed}`;
+	const output = voice
+		? `.tmp/reproduce/${adapter}/${group}/${scenario}/${seed}`
+		: `.tmp/reproduce/${adapter}/${group}/${scenario}/${mode}/${seed}`;
+	return `nix develop --command python3 -m runner${voice ? ".voice" : ""} ${output} --adapter ${adapter} ${selection} --seed ${seed}`;
 }
 
 export async function hashes(

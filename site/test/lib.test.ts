@@ -151,45 +151,48 @@ test("comparator selection is alphabetical, mode-aware and validates wire counte
 	expect(
 		intervals(
 			JSON.stringify({
-				time_ms: 1000,
-				up: { qdiscs: [{ bytes: 100, drops: 1 }] },
+				time_ms: 6000,
+				up: {
+					qdiscs: [
+						{ bytes: 100, drops: 1 },
+						{ bytes: 1000, drops: 10 },
+					],
+				},
 				down: { qdiscs: [{ bytes: 0, drops: 0 }] },
 			}) +
 				"\n" +
 				JSON.stringify({
-					time_ms: 1100,
-					up: { qdiscs: [{ bytes: 200, drops: 3 }] },
+					time_ms: 6100,
+					up: {
+						qdiscs: [
+							{ bytes: 200, drops: 3 },
+							{ bytes: 2000, drops: 20 },
+						],
+					},
 					down: { qdiscs: [{ bytes: 0, drops: 0 }] },
 				}),
 			"sender",
 			1,
+			5000,
 		),
-	).toEqual([{ from: 0, to: 0.10000000000000009, bps: 8000, drops: 2 }]);
+	).toEqual([{ from: 0, to: 0.10000000000000009, bps: 8000, drops: 12 }]);
 	expect(() =>
 		intervals(
-			JSON.stringify({ time_ms: 1000, up: { qdiscs: [{ bytes: 2, drops: 0 }] }, down: { qdiscs: [] } }),
+			JSON.stringify({ time_ms: 6000, up: { qdiscs: [{ bytes: 2, drops: 0 }] }, down: { qdiscs: [] } }),
 			"sender",
 			1,
+			5000,
 		),
 	).toThrow("Incomplete");
 });
 
 test("receipt commands select the exact A/V and Voice cells", () => {
 	expect(command("av", "moq-js-direct/livetok-parity/low-bw/sender", 3)).toContain(
-		"runner .tmp/reproduce --adapter moq-js-direct --suite livetok-parity --scenario low-bw --mode sender --seed 3",
+		"runner .tmp/reproduce/moq-js-direct/livetok-parity/low-bw/sender/3 --adapter moq-js-direct --suite livetok-parity --scenario low-bw --mode sender --seed 3",
 	);
 	expect(command("voice", "moq-js-direct/nat-rebind/sender", 2)).toContain(
-		"runner.voice .tmp/reproduce --adapter moq-js-direct --profile nat-rebind --seed 2",
+		"runner.voice .tmp/reproduce/moq-js-direct/nat-rebind/sender/2 --adapter moq-js-direct --profile nat-rebind --seed 2",
 	);
-});
-
-test("cell receipt commands preserve adapter, scenario, mode and seed", () => {
-	const [path] = Object.keys(run.cells);
-	const [adapter, suite, scenario, mode] = path.split("/");
-	expect(
-		`nix develop --command python3 -m runner .tmp/reproduce --adapter ${adapter} --scenario ${scenario} --mode ${mode} --seed ${run.seeds[0]}`,
-	).toContain(`${adapter} --scenario ${scenario} --mode ${mode}`);
-	expect(`${run.base}${path}/${run.seeds[0]}/profile.toml`).toContain(`${suite}/${scenario}`.replace(`${suite}/`, ""));
 });
 
 test("heat text is readable on every step", () => {

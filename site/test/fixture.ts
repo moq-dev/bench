@@ -100,7 +100,7 @@ export function dead(html: Map<string, string>, dist: string, bucket = ""): stri
 			.on("a[href], link[href], script[src], video[src], audio[src], [data-src], [data-clip]", {
 				element(element) {
 					const names = ["href", "src", "data-src", "data-clip"];
-					const [to] = (names.map((name) => element.getAttribute(name)).find(Boolean) ?? "").split("#");
+					const [to] = (names.map((name) => element.getAttribute(name)).find(Boolean) ?? "").split(/[?#]/);
 					if (!to.startsWith("/") || html.has(to)) return;
 					if (!existsSync(join(dist, to)) && !(bucket && existsSync(join(bucket, to)))) found.push(`${path} to ${to}`);
 				},
