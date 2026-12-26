@@ -19,17 +19,37 @@ export const VIEWS: View[] = [
 		key: "video.frames_received_pct",
 		also: ["video.effective_fps", "video.unreadable_frames"],
 	},
-	{ id: "sound", label: "Sound received", key: "audio.audio_coverage_pct", also: ["audio.silence_pct"] },
+	{
+		id: "sound",
+		label: "Sound received",
+		key: "audio.audio_coverage_pct",
+		also: ["audio.silence_pct"],
+	},
 	{
 		id: "freeze",
 		label: "Frozen picture",
 		key: "video.freeze_pct",
 		also: ["video.max_freeze_ms", "video.cadence_jitter_ms"],
 	},
-	{ id: "video-delay", label: "Video delay", key: "video.latency_ms.p95", also: ["video.latency_ms.p50"] },
-	{ id: "picture", label: "Picture quality", key: "video.vmaf.mean", also: [] },
+	{
+		id: "video-delay",
+		label: "Video delay",
+		key: "video.latency_ms.p95",
+		also: ["video.latency_ms.p50"],
+	},
+	{
+		id: "picture",
+		label: "Picture quality",
+		key: "video.vmaf.mean",
+		also: [],
+	},
 	{ id: "voice", label: "Voice quality", key: "audio.visqol_mos", also: [] },
-	{ id: "audio-delay", label: "Audio delay", key: "audio.latency_ms.p95", also: ["audio.latency_ms.p50"] },
+	{
+		id: "audio-delay",
+		label: "Audio delay",
+		key: "audio.latency_ms.p95",
+		also: ["audio.latency_ms.p50"],
+	},
 	{
 		id: "sync",
 		label: "Lip sync",
@@ -67,6 +87,9 @@ export const TABLES = [
 			"link.bitrate_bps",
 			"video.latency_ms.p50",
 			"video.latency_ms.p95",
+			"video.latency_ms.p99",
+			"video.recovery.time_to_720p_ms",
+			"video.recovery.time_to_latency_ms",
 		],
 	},
 	{
@@ -86,6 +109,7 @@ export const TABLES = [
 			"audio.dnsmos_ovr",
 			"audio.latency_ms.p50",
 			"audio.latency_ms.p95",
+			"audio.latency_ms.p99",
 		],
 	},
 	{
@@ -95,6 +119,7 @@ export const TABLES = [
 			"av_sync.lip_sync_ms.p50",
 			"av_sync.lip_sync_ms.p95",
 			"av_sync.lip_sync_ms.abs_p95",
+			"av_sync.lip_sync_ms.p99",
 			"av_sync.within_10ms_pct",
 			"av_sync.within_45ms_pct",
 			"startup.time_to_first_frame_ms",
@@ -105,16 +130,33 @@ export const TABLES = [
 	resources("sender", "receiver", "server"),
 ];
 
+/** A stationary link has no recovery to measure. */
+export function tables(scenario: Scenario) {
+	return TABLES.map((table) => ({
+		...table,
+		keys: table.keys.filter((key) => scenario.metrics.includes(key)),
+	})).filter((table) => table.keys.length);
+}
+
 /** Retained runs can predate a table or individual metrics in it. */
 export function tablesFor(run: AnyRun, tables = TABLES) {
 	return tables
-		.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) }))
+		.map((table) => ({
+			...table,
+			keys: table.keys.filter((key) => run.metrics[key]),
+		}))
 		.filter((table) => table.keys.length);
 }
 
 export const MODES = {
-	sender: { label: "Sending", about: "The impaired client sends. Its uplink carries the media." },
-	receiver: { label: "Receiving", about: "The impaired client receives. Its downlink carries the media." },
+	sender: {
+		label: "Sending",
+		about: "The impaired client sends. Its uplink carries the media.",
+	},
+	receiver: {
+		label: "Receiving",
+		about: "The impaired client receives. Its downlink carries the media.",
+	},
 } as const;
 
 /** Why a stack has no second direction. */
@@ -131,8 +173,14 @@ export function rows<A extends Adapter>(run: {
 		.map(([id, adapter]) => ({ id, ...adapter }))
 		.sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" }));
 	return [
-		{ label: "Direct", adapters: all.filter((row) => !SERVED.includes(row.topology)) },
-		{ label: "Through a server", adapters: all.filter((row) => SERVED.includes(row.topology)) },
+		{
+			label: "Direct",
+			adapters: all.filter((row) => !SERVED.includes(row.topology)),
+		},
+		{
+			label: "Through a server",
+			adapters: all.filter((row) => SERVED.includes(row.topology)),
+		},
 	];
 }
 

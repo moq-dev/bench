@@ -48,12 +48,12 @@ def report():
                      time_to_first_audio_ms=60),
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
                    max_freeze_ms=200, cadence_jitter_ms=2, unreadable_frames=0, effective_fps=29, vmaf=dict(mean=99, p05=95),
-                   latency_ms=dict(p50=50, p95=70)),
+                   latency_ms=dict(p50=50, p95=70, p99=90)),
         audio=dict(audio_coverage_pct=100, silence_pct=0, underruns=0, visqol_mos=4.7,
                    clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
                    dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4,
-                   latency_ms=dict(p50=60, p95=80)),
-        av_sync=dict(lip_sync_ms=dict(p05=-50, p50=-30, p95=10, abs_p95=50), within_10ms_pct=50, within_45ms_pct=100),
+                   latency_ms=dict(p50=60, p95=80, p99=95)),
+        av_sync=dict(lip_sync_ms=dict(p05=-50, p50=-30, p95=10, p99=20, abs_p95=50), within_10ms_pct=50, within_45ms_pct=100),
     )
 
 
@@ -66,7 +66,7 @@ class Runner(Folder):
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
                              quality_limitation_reason="none", cpu_limited_pct=0,
                              quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
-        queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
+        queues = dict(qdiscs=[dict(bytes=0, backlog=0, drops=0), dict(options=dict(seed=1), drops=0)])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
                              pids=dict(impaired=2, peer=3),
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
@@ -75,11 +75,49 @@ class Runner(Folder):
     def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
-        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(zip(("bytes", "backlog"), read))]) for way in ("up", "down")}}
+        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(bytes=read[0], backlog=read[1], drops=0)]) for way in ("up", "down")}}
                 for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
+
+    def wire(self, cell):
+        path = self.root / "wire_series.jsonl"
+        first, last = (transport.wire_sample(reading, 5000) for reading in self.impaired["scored"])
+        begin = 1000 * POLICY["warmup_s"]
+        end = begin + 1000 * POLICY["duration_s"][cell.scenario]
+        with path.open("w") as file:
+            for at in range(0, end + 1, 100):
+                sample = last if at == end else first
+                print(json.dumps(sample if at in (begin, end) else dict(sample, time_ms=at)), file=file)
+        return path
 
     def verify(self, cell=SENDER, origin=5000):
         return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
+
+    def test_wire_series(self):
+        queues = dict(qdiscs=[dict(bytes=30, backlog=4, drops=2), dict(bytes=28, backlog=3, drops=5)])
+        reading = dict(time_ms=5105, up=queues, down=queues)
+        self.assertEqual(transport.wire_sample(reading, 5000)["up"], dict(bytes=30, backlog=4, drops=2))
+        path = self.wire(SENDER)
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for key, value in (("bytes", 0), ("drops", 1), ("backlog", -1), ("bytes", True)):
+            with self.subTest(key=key), patch.dict(rows[-3]["down"], {key: value}), self.assertRaises(ValueError):
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                transport.verify_wire(SENDER, self.impaired, path)
+        for broken, message in ((rows[:-1], "scored sample"), (rows[:-3] + rows[-2:], "excessive gap")):
+            with self.assertRaisesRegex(ValueError, message):
+                path.write_text("".join(json.dumps(row) + "\n" for row in broken))
+                transport.verify_wire(SENDER, self.impaired, path)
+        # Startup samples may be late or absent. Scored boundaries remain required.
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows[1:]))
+        transport.verify_wire(SENDER, self.impaired, path)
+
+    def test_step_options(self):
+        from .__main__ import step_options
+        cell = Cell(RECEIVER.adapter, "bufferbloat", "cellular-step", "receiver")
+        (self.root / "evidence").mkdir()
+        steps = [dict(direction=way, applied_ms=at) for way, at in (("up", 45001), ("down", 45002), ("down", 55009))]
+        (self.root / "evidence/impairment.report.json").write_text(json.dumps(dict(origin_ms=5000, steps=steps)))
+        self.assertEqual(step_options(cell, self.root), ("--drop-ms", "40002", "--recovery-ms", "50009"))
+        self.assertEqual(step_options(SENDER, self.root), ())
 
     def test_directional_byte_floor(self):
         for cell, other in ((SENDER, "down"), (RECEIVER, "up")):
@@ -316,7 +354,7 @@ class Runner(Folder):
         # Subjective lip sync offset and cadence do not fail the objective Clean integrity gate.
         relaxed = report()
         relaxed["video"]["effective_fps"] = 28.5
-        relaxed["av_sync"].update(lip_sync_ms={"p05": 20, "p50": 60, "p95": 95, "abs_p95": 95}, within_45ms_pct=50)
+        relaxed["av_sync"].update(lip_sync_ms={"p05": 20, "p50": 60, "p95": 95, "p99": 99, "abs_p95": 95}, within_45ms_pct=50)
         bundle.clean(relaxed, bundle.metrics(relaxed))
         for section, key, value in (
             ("startup", "time_to_first_frame_ms", None), ("startup", "time_to_first_audio_ms", None),
@@ -401,10 +439,12 @@ class Runner(Folder):
         self.assertEqual({cell.scenario for cell in cells[:8]}, {"clean"})
         with self.assertRaisesRegex(ValueError, "incomplete"):
             bundle.index(self.root, {(SENDER, 1): report()})
-        invalid = {"epoch": EPOCH + 1, "schema_version": SCHEMA_VERSION - 1}
+        invalid = {"epoch": EPOCH + 1, "schema_version": 9}
         for field in ("epoch", "schema_version"):
             with self.assertRaisesRegex(ValueError, "incompatible"):
                 bundle.metrics({**report(), field: invalid[field]})
+        with self.assertRaisesRegex(ValueError, "incompatible schema_version"):
+            bundle.metrics({**report(), "schema_version": SCHEMA_VERSION - 1})
         self.assertEqual(bundle.summarize([7, 1, 3]), dict(median=3, iqr=3, min=1, max=7))
         self.assertIsNone(bundle.summarize([None, 1, 3]))
 
@@ -924,6 +964,9 @@ class Netns(unittest.TestCase):
         with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
               # Fixture runs publish no scores, so they do not need an idle host.
               patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
+              # The fixture also disables the host monitor, so synthetic supervisor
+              # scheduling is not evidence about the production wire bound.
+              patch.object(transport, "WIRE_GAP_MS", math.inf),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
             pins = transport.capture(cell, seed, source, work, keep_failed=True)
         self.assertEqual(pins, bend.get("versions", dict(chromium="145.0.0.1")))

@@ -17,7 +17,7 @@ from PIL import Image
 from . import audio, perceptual, video
 from .voice import align
 from .grade import clocks, grade
-from .report import serialize
+from .report import percentiles, serialize
 from .stamp import USER_AGENT, fetch, stamp
 from .y4m import FRAME_MS, Video, decode
 from runner import bundle
@@ -46,6 +46,43 @@ def upscaled(frame, width, height):
 
 def ffmpeg(*args):
     subprocess.run(["ffmpeg", "-v", "error", *args], check=True)
+
+
+class Recovery(unittest.TestCase):
+    def test_tail(self):
+        self.assertEqual(percentiles(list(range(101))), dict(p50=50, p95=95, p99=99))
+        self.assertIsNone(percentiles([]))
+
+    def test_sustained(self):
+        rows = [dict(capture_ms=at, width=1280, height=720, latency_ms=50, fresh=True) for at in range(0, 5000, 50)]
+
+        def check(size, delay, end=5000):
+            self.assertEqual(video.recovery(rows, 1000, 2010, end),
+                             dict(time_to_720p_ms=size, time_to_latency_ms=delay))
+
+        check(0, 0)
+        gap = [row for row in rows if row["capture_ms"] < 1100 or row["capture_ms"] >= 2200]
+        self.assertEqual(video.recovery(gap, 1000, 2010, 5000), dict(time_to_720p_ms=190, time_to_latency_ms=190))
+        for row in rows:
+            if 1000 <= row["capture_ms"] < 2500:
+                row.update(width=640, height=360)
+            if 1000 <= row["capture_ms"] < 3000:
+                row.update(latency_ms=101)
+            elif row["capture_ms"] >= 3000:
+                row.update(latency_ms=100)
+        check(490, 990)
+        rows[65].update(fresh=False, height=360, latency_ms=900)
+        check(1290, 990)
+        check(None, 990, end=4299)
+        for row in rows[70::10]:
+            row.update(width=640, latency_ms=101)
+        check(None, None)
+
+    def test_minimum_fresh_and_missing_baseline(self):
+        rows = [dict(capture_ms=2100 + i * 60, width=1280, height=720, latency_ms=30, fresh=True) for i in range(15)]
+        self.assertEqual(video.recovery(rows, 1000, 2000, 3100), dict(time_to_720p_ms=100, time_to_latency_ms=None))
+        rows[-1]["fresh"] = False
+        self.assertIsNone(video.recovery(rows, 1000, 2000, 3100)["time_to_720p_ms"])
 
 
 class Perceptual(unittest.TestCase):
@@ -330,7 +367,7 @@ class Golden(unittest.TestCase):
         output = self.temp / "result"
         grade(self.ref, self.temp, output)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 11)
+        self.assertEqual(report["schema_version"], 12)
         self.assertEqual(report["dnsmos_model_sha256"], perceptual.DNSMOS_MODEL[1])
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
@@ -347,7 +384,7 @@ class Golden(unittest.TestCase):
         self.assertEqual(a["silence_pct"], 0)
         self.assertEqual(a["underruns"], 0)
         self.assertAlmostEqual(a["visqol_mos"], 4.7321, places=4)
-        for p in ("p50", "p95"):
+        for p in ("p50", "p95", "p99"):
             self.assertAlmostEqual(v["latency_ms"][p], 70)
             self.assertAlmostEqual(a["latency_ms"][p], 570)
             self.assertAlmostEqual(sync["lip_sync_ms"][p], 500)
