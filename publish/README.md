@@ -26,8 +26,10 @@ Run `report` on data from `pull`, `synthetic` or `preview`. Each nonempty suite 
 `latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
 The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
 which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,
-ordering unavailable delays last. Scatter plots use a real seed closest to the two coordinate
-medians by range-normalized absolute distance, with ties broken by seed number.
+ordering unavailable delays last. Each stack has its own delay strip directly above its resolution
+and freeze lane. All strips use one time axis and one latency scale, with no stack-specific colors
+or dash patterns. Scatter plots use a real seed closest to the two coordinate medians by
+range-normalized absolute distance, with ties broken by seed number.
 
 `summary.json` contains Clean medians and ranges in raw `run.json` units, component pins,
 comparability notes and chart URLs. Voice codec bitrate is the negotiated rate.

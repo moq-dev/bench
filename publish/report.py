@@ -170,7 +170,7 @@ def scatter(data, title, groups, columns):
 
 
 def timeline(data, root, scenario, mode, groups, link):
-    """Share the scored clock across stacks. A held picture starts after its 30 fps frame interval."""
+    """Share one scored clock and delay scale across a strip for every stack."""
     traces = {}
     for adapter, (path,) in groups.items():
         cell = data["cells"][path]
@@ -193,13 +193,19 @@ def timeline(data, root, scenario, mode, groups, link):
     ends = {name: playout_end((duration + warmup) * FPS, rows) / 1000 - warmup
             for name, (_, rows) in traces.items()}
     stop = max(ends.values())
-    delays = [r["latency_ms"] for _, rows in traces.values() for r in rows if r["fresh"] and r["capture_ms"] >= 1000 * warmup]
+    delays = [r["latency_ms"] for _, rows in traces.values()
+              for r in rows if r["fresh"] and r["latency_ms"] is not None and r["capture_ms"] >= 1000 * warmup]
     peak = max([1, *delays])
     x = lambda at: 226 + 858 * at / stop
-    out = [text(24, 109, "Link capacity · Mb/s", "label"), text(24, 193, "Video delay · ms", "label")]
+    lane_height, delay_height = 94, 48
+    lane_top = 220
+    video_offset = delay_height + 18
+    plot_bottom = lane_top + lane_height * len(traces)
+    out = [text(24, 109, "Link capacity · Mb/s", "label"), text(24, 193, "Video delay · ms", "label"),
+           text(226, 193, f"shared scale · 0–{number(peak)} ms", "small")]
     for i in range(6):
         at = duration * i / 5
-        out += [f'<path class="grid" d="M{x(at):.1f} 92V{397 + len(traces)*46}"/>', text(x(at), 372, f"{at:g} s", anchor="middle")]
+        out += [f'<path class="grid" d="M{x(at):.1f} 92V{plot_bottom}"/>']
     rates = [(0, link["bits_per_second"]), *((s["at_s"], s["bits_per_second"]) for s in link["steps"])]
     maximum = max(rate for _, rate in rates)
     curve = ""
@@ -209,12 +215,10 @@ def timeline(data, root, scenario, mode, groups, link):
         out.append(text(x(at) + 5, level - 6, number(rate / 1e6)))
     out.append(f'<path class="capacity" d="{curve}H{x(duration):.1f}"/>')
     for i in range(3):
-        y = 344 - 75 * i
-        out += [text(210, y + 5, number(peak * i / 2), anchor="end"), f'<path class="grid" d="M226 {y}H1084"/>']
+        out.append(text(210, lane_top + delay_height - delay_height * i / 2 + 5, number(peak * i / 2), anchor="end"))
     for i, (adapter, (seed, rows)) in enumerate(traces.items()):
-        # Dash patterns identify stacks without a color scale.
-        dash = ["none", "8 3", "2 2", "12 3 2 3", "5 5", "3 2 3 5", "12 5"][i % 7]
-        y = 407 + i * 46
+        strip_top = lane_top + i * lane_height
+        video_y = strip_top + video_offset
         end = ends[adapter]
         delay, sizes, holds = [], [], []
         start = playout_start(rows, warmup) / 1000 - warmup
@@ -228,35 +232,41 @@ def timeline(data, root, scenario, mode, groups, link):
             if row["fresh"]:
                 if at > due:
                     holds.append((due, at))
-                if at >= 0:
+                if at >= 0 and row["latency_ms"] is not None:
                     if not delay or at > due + 1 / FPS:
                         delay.append([])
-                    delay[-1].append((x(at), 344 - 150 * row["latency_ms"] / peak))
+                    delay[-1].append((x(at), strip_top + delay_height - delay_height * row["latency_ms"] / peak))
                 due = max(start, at + 1 / FPS)
         if due < end:
             holds.append((due, end))
-        out += [text(24, y, adapter, "label"), text(90, y + 17, f"seed {seed}", "small"),
-                f'<g><title>{escape(adapter)}</title>']
-        line = f"M24 {y+12}h55"
+        out += [f'<path class="grid" d="M226 {strip_top + delay_height:.1f}H1084"/>',
+                f'<path class="grid" d="M226 {strip_top + delay_height / 2:.1f}H1084"/>',
+                f'<path class="grid" d="M226 {strip_top:.1f}H1084"/>',
+                text(24, strip_top + 13, adapter, "label"), text(90, strip_top + 30, f"seed {seed}", "small"),
+                f'<g class="delay-strip" data-stack="{escape(adapter)}" data-y-max="{peak:g}"><title>{escape(adapter)} delay</title>']
         for segment in delay:
             # A moveto alone paints nothing. Show isolated updates without bridging the freeze.
             if len(segment) == 1:
                 cx, cy = segment[0]
-                out.append(f'<circle class="dot" cx="{cx:.1f}" cy="{cy:.1f}" r="2"/>')
+                out.append(f'<circle class="delay dot" cx="{cx:.1f}" cy="{cy:.1f}" r="2"/>')
             else:
-                line += "M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in segment)
-        out += [f'<path stroke-dasharray="{dash}" d="{line}"/>', "</g>"]
+                line = "M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in segment)
+                out.append(f'<path class="delay" d="{line}"/>')
+        out.append("</g>")
         for (at, height), until in zip(sizes, [a for a, _ in sizes[1:]] + [end]):
             if until <= at:
                 continue
             h = 18 * height / 720
-            out.append(f'<rect fill="currentColor" opacity=".45" x="{x(at):.2f}" y="{y+5-h:.2f}" width="{x(until)-x(at):.2f}" height="{h:g}"><title>{height}p</title></rect>')
+            out.append(f'<rect fill="currentColor" opacity=".45" x="{x(at):.2f}" y="{video_y+5-h:.2f}" width="{x(until)-x(at):.2f}" height="{h:g}"><title>{height}p</title></rect>')
             if x(until) - x(at) >= 50:
-                out.append(text(x(at) + 4, y + 1, f"{height}p", "small"))
+                out.append(text(x(at) + 4, video_y + 1, f"{height}p", "small"))
         for a, b in holds:
-            out.append(f'<path class="freeze" d="M{x(a):.2f} {y+12}H{x(b):.2f}" style="stroke-width:5"/>')
-    return svg(data, f"{scenario} · {mode}", "Median p95 delay seed per stack  /  seconds after warmup  /  band height = resolution  /  underline = frozen picture",
-               412 + 46 * len(traces), out)
+            out.append(f'<path class="freeze" d="M{x(a):.2f} {video_y+12}H{x(b):.2f}" style="stroke-width:5"/>')
+    for i in range(6):
+        at = duration * i / 5
+        out.append(text(x(at), plot_bottom + 25, f"{at:g} s", anchor="middle"))
+    return svg(data, f"{scenario} · {mode}", "Median p95 delay seed per stack  /  seconds after warmup  /  each strip shares the delay scale  /  band height = resolution  /  underline = frozen picture",
+               plot_bottom + 50, out)
 
 
 def charts(data, root):

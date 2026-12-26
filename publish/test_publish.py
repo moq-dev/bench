@@ -134,6 +134,41 @@ class Reports(unittest.TestCase):
             self.assertEqual(len({dot.attrib["cx"] for dot in chart.findall(".//{*}circle")}), 5)
             self.assertIn("seed 3", "".join(chart.itertext()))
 
+    def test_choppy_stacks_have_separate_shared_scale_strips(self):
+        scenario = "bufferbloat/cellular-deep"
+        adapters = ("stack-a", "stack-b")
+        paths = {adapter: f"{adapter}/{scenario}/sender" for adapter in adapters}
+        cells = {
+            path: dict(status="ok", seeds={"1": dict(metrics={report.DELAY: delay})})
+            for path, delay in zip(paths.values(), (120, 480))
+        }
+        data = dict(kind="preview", run_id=RUN, warmup_s=0,
+                    scenarios={scenario: run.scenario(*scenario.split("/"))}, cells=cells)
+        with tempfile.TemporaryDirectory() as temp:
+            for adapter, path in paths.items():
+                target = Path(temp) / path / "1"
+                target.mkdir(parents=True)
+                if adapter == "stack-a":
+                    rows = [(100, 120, 720), (200, 125, 720), (300, 130, 720), (900, 140, 360)]
+                else:
+                    rows = [(100, 450, 360), (700, 460, 360), (1700, 470, 720), (2800, 480, 720)]
+                target.joinpath("timeline.jsonl").write_text("\n".join(json.dumps(dict(
+                    capture_ms=at, latency_ms=latency, phase="steady", fresh=True, height=height
+                )) for at, latency, height in rows))
+            link = data["scenarios"][scenario]["links"]["sender"]["up"]
+            chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender",
+                                                  {adapter: [path] for adapter, path in paths.items()}, link))
+            strips = chart.findall(".//{*}g[@class='delay-strip']")
+            self.assertEqual([strip.attrib["data-stack"] for strip in strips], list(adapters))
+            self.assertEqual({strip.attrib["data-y-max"] for strip in strips}, {"480"})
+            self.assertEqual(len(chart.findall(".//{*}text[.='0 s']")), 1)
+            self.assertEqual(len(chart.findall(".//{*}text[.='30 s']")), 1)
+            delays = chart.findall(".//{*}circle[@class='delay dot']") + chart.findall(".//{*}path[@class='delay']")
+            self.assertGreaterEqual(len(delays), 4)
+            self.assertNotEqual({element.attrib["cy"] for element in strips[0].iter() if element.attrib.get("class") == "delay dot"},
+                                {element.attrib["cy"] for element in strips[1].iter() if element.attrib.get("class") == "delay dot"})
+            self.assertNotIn("stroke-dasharray", ET.tostring(chart).decode())
+
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
