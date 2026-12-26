@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 from statistics import median
 
-from grader.video import playout_end, playout_start
+from grader.video import freeze, playout_end, playout_start
 from grader.y4m import FPS
 
 from . import run
@@ -231,14 +231,14 @@ def timeline(data, root, scenario, mode, groups, link):
                 sizes.append((max(at, 0), row["height"]))
             if row["fresh"]:
                 late = at - due > 1e-6
-                if late:
+                if late and freeze((due - 1 / FPS) * 1000, at * 1000, start * 1000):
                     holds.append((due, at))
                 if at >= 0 and row["latency_ms"] is not None:
                     if not delay or late:
                         delay.append([])
                     delay[-1].append((x(at), strip_top + delay_height - delay_height * row["latency_ms"] / peak))
                 due = max(start, at + 1 / FPS)
-        if due < end:
+        if due < end and freeze((due - 1 / FPS) * 1000, end * 1000, start * 1000):
             holds.append((due, end))
         out += [f'<path class="grid" d="M226 {strip_top + delay_height:.1f}H1084"/>',
                 f'<path class="grid" d="M226 {strip_top + delay_height / 2:.1f}H1084"/>',
