@@ -171,7 +171,7 @@ class Reports(unittest.TestCase):
             file = Path(temp) / path / "1/timeline.jsonl"
             file.parent.mkdir(parents=True)
             file.write_text("\n".join(json.dumps(dict(capture_ms=at, latency_ms=0, phase="steady", fresh=True, height=720))
-                                        for at in (900, 1100, *range(1133, 30001, 33))))
+                                        for at in (900, 1100, *range(1133, 30001, 33), 30000)))
             link = data["scenarios"][scenario]["links"]["sender"]["up"]
             chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
             self.assertEqual(len(chart.findall(".//{*}path[@class='freeze']")), 1)
