@@ -278,29 +278,89 @@ class VoiceRunner(Isolated):
                         verify_adapter(wrong, matrix.VOICE_ROWS[name],
                                        mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
-    def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
-        path = self.root / "adapter.json"
-        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5], "opus_mode": None}
-        manifest = {
-            **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
-            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
+    def adapter(self, name, **update):
+        row = matrix.VOICE_ROWS[name]
+        mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
+        endpoint = dict(min_latency_ms=None, max_latency_ms=None, buffer_wait_ms=[30, 80.5], opus_mode=mode)
+        data = {
+            **endpoint, "agent": endpoint, "mode": "sender", "adapter": name, "topology": row.topology,
+            "transport": row.transport, "codec": row.codec, "negotiated_codec": row.codec,
+            "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000, "channels": 1, "bitrate_bps": 32000,
             "encoded_bytes": {"up": 100, "down": 100}, "encoder_backend": "fixture", "decoder_backend": "fixture",
             "sdp_features": dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True),
             "aec_mode": "none", "versions": {"fixture": "1.0.0"}, "media_interface": "veth-c",
             "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
         }
+        if row.topology == "sfu":
+            data["agent"]["server_pid"] = 4
+            data["signaling"] = [dict(local=None, remote="10.231.0.2:7880", monotonic_ms=0)]
+        data.update(update)
+        if row.transport == "webrtc-udp" and row.topology == "p2p" and isinstance(data["agent"], dict):
+            data["signaling"] = [dict(local="10.231.0.1:3", remote="10.231.0.2:2", monotonic_ms=0)]
+            data["agent"] = dict(data["agent"], signaling=[dict(local="10.231.0.2:2", remote="10.231.0.1:3", monotonic_ms=1)])
+        return data
+
+    def verify(self, data, **kwargs):
+        path = self.root / "adapter.json"
+        path.write_text(json.dumps(data))
+        return verify_adapter(path, matrix.VOICE_ROWS[data["adapter"]], mode="sender", max_latency_ms=750, **kwargs)
+
+    def test_webrtc_signaling_sockets(self):
+        data = self.adapter("webrtc-chrome-default")
+        self.verify(data, expected_remote="10.231.0.2:2")
+        for side in (data, data["agent"]):
+            sockets = side.pop("signaling")
+            with self.assertRaisesRegex(ValueError, "signaling"):
+                self.verify(data)
+            for bad in ([], [None], {}, [dict(remote="10.231.0.2:2", monotonic_ms=0)]):
+                side["signaling"] = bad
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "signaling"):
+                    self.verify(data)
+            side["signaling"] = sockets
+            for key, bad in (("local", None), ("local", "10.231.0.1:65536"), ("remote", "127.0.0.1:2"),
+                             ("remote", "10.231.0.4:2"), ("remote", "10.231.0.2:0"), ("remote", "10.231.0.2:4"),
+                             *(("monotonic_ms", x) for x in (None, False, -1, float("inf"), float("nan")))):
+                side["signaling"] = [*sockets, dict(sockets[0], **{key: bad})]
+                with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "signaling"):
+                    self.verify(data)
+            side["signaling"] = sockets
+
+    def test_webrtc_signaling_rebind(self):
+        data = self.adapter("webrtc-pion-p2p")
+        data["signaling"].append(dict(data["signaling"][0], local="10.231.0.3:65535", monotonic_ms=10))
+        data["agent"]["signaling"].append(dict(data["agent"]["signaling"][0], remote="10.231.0.3:65535", monotonic_ms=11))
+        self.verify(data, require_rebind=True, rebind_at_ms=10)
+        for side in (data, data["agent"]):
+            first, last = side["signaling"]
+            for bad in ([first, first], [last, first], [first, dict(last, monotonic_ms=9)], [first, dict(first, monotonic_ms=10)]):
+                side["signaling"] = bad
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "post-rebind"):
+                    self.verify(data, require_rebind=True, rebind_at_ms=10)
+            side["signaling"] = [first, last]
+
+        sfu = self.adapter("webrtc-livekit-sfu")
+        first, = sfu["signaling"]
+        for bad in (None, -1, float("nan"), True):
+            with self.assertRaisesRegex(ValueError, "rebound_ms"):
+                self.verify(sfu, require_rebind=True, rebind_at_ms=bad)
+        sfu["signaling"].append(dict(first, monotonic_ms=9))
+        with self.assertRaisesRegex(ValueError, "post-rebind"):
+            self.verify(sfu, require_rebind=True, rebind_at_ms=10)
+        sfu["signaling"].append(dict(first, monotonic_ms=10))
+        self.verify(sfu, require_rebind=True, rebind_at_ms=10)
+        for bad in (dict(local="10.231.0.2:1"), dict(remote="10.231.0.2:7882")):
+            with self.assertRaisesRegex(ValueError, "signaling"):
+                self.verify(dict(sfu, signaling=[dict(first, **bad)]))
+        sfu["agent"]["signaling"] = [dict(local="10.231.0.2:7880", remote="127.0.0.1:4", monotonic_ms=1)]
+        with self.assertRaisesRegex(ValueError, "signaling"):
+            self.verify(sfu)
+
+    def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
+        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5], "opus_mode": None}
 
         def verify(name, requested_min=0, **update):
-            row = matrix.VOICE_ROWS[name]
-            if row.topology == "sfu":
-                update.setdefault("agent", dict(endpoint, server_pid=4))
-            mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
-            path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
-                                        "codec": row.codec, "negotiated_codec": row.codec,
-                                        "opus_mode": mode, "agent": {**endpoint, "opus_mode": mode},
-                                        "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
-                                        "topology": row.topology, **update}))
-            return verify_adapter(path, row, mode="sender", max_latency_ms=750, min_latency_ms=requested_min)
+            return self.verify(self.adapter(name, **update), min_latency_ms=requested_min)
+
         with self.assertRaisesRegex(ValueError, "server_pid"):
             verify("webrtc-livekit-sfu", agent=endpoint)
         for bad in (False, 1, "speech", "", {}, None):

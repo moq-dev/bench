@@ -12,7 +12,7 @@ from pathlib import Path
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
-from runner.netns import IMPAIRED_IP, PEER_IP, duration
+from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
@@ -100,6 +100,15 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
     if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
+        sockets = [(IMPAIRED_IP, 0.0)]
+        if policy["kind"] == "nat-rebind":
+            sockets.append((REBOUND_IP, policy["rebind_ms"] + 2.0))
+        if topology == "p2p":
+            remote = value["hop"]["remote"]
+            value["signaling"] = [dict(local=f"{ip}:40001", remote=remote, monotonic_ms=at) for ip, at in sockets]
+            value["agent"]["signaling"] = [dict(local=remote, remote=f"{ip}:40001", monotonic_ms=at) for ip, at in sockets]
+        else:
+            value["signaling"] = [dict(local=None, remote=f"{PEER_IP}:7880", monotonic_ms=at) for _, at in sockets]
         tuned = cell.adapter == "webrtc-chrome-tuned"
         value["sdp_features"] = dict(red=tuned, inband_fec=True, dred=False, audio_nack=tuned)
     if transport == "webtransport":
@@ -118,6 +127,9 @@ def backend(cell: VoiceCell, seed: int) -> dict:
                         for at, step in enumerate(steps)],
         rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
+    for step, phase in zip(steps, value["phase_evidence"]):
+        if step.get("rebind"):
+            phase.update(rebind=True, rebound_ms=phase["timestamp_ms"] + 1)
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout":
         value["blackout"] = dict(
             {key: dict(bytes=0, packets=0) for key in ("loss_start_offered", "loss_end_delivered")},
