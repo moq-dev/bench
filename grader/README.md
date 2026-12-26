@@ -174,7 +174,7 @@ audio and A/V sync cover only the frame IDs and source samples after it.
 
 ## Audio meters and listening estimates
 
-A/V report v10 adds these fields to `audio` after warmup. Voice report v15
+A/V report v11 adds these fields to `audio` after warmup. Voice report v16
 adds them to `uplink` and `downlink`. They describe the recording and never
 gate Clean. Read MOS estimates with the same direction's coverage and silence.
 
