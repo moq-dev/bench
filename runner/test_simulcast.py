@@ -66,6 +66,20 @@ class Simulcast(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no simulcast RID"):
             simulcast.verify(SENDER, {"simulcast": sfu(0)})
 
+    def test_cpu_limitation_by_layer(self):
+        observed = sfu(2)
+        for layer, cpu in zip(observed["layers"], (1, 2, 90)):
+            layer["quality_limitation_durations"].update(bandwidth=99 - cpu, cpu=cpu, none=1)
+        observed["layers"].reverse()
+        self.assertEqual(simulcast.verify(SENDER, {"simulcast": observed}), 2)
+        # Dormant layers still need valid counters.
+        observed["layers"][0]["quality_limitation_durations"]["cpu"] = False
+        with self.assertRaisesRegex(ValueError, "limitation"):
+            simulcast.verify(SENDER, {"simulcast": observed})
+        for i in range(3):
+            self.reject(CLEAN, "simulcast", sfu(), "CPU limitation on Clean", "layers", i,
+                        "quality_limitation_durations", "cpu", value=0.001)
+
     def test_unproven_dormancy(self):
         self.reject(SENDER, "simulcast", sfu(1), "without bandwidth", "layers", 0,
                     "quality_limitation_durations", "bandwidth", value=0)
@@ -122,7 +136,8 @@ class Simulcast(unittest.TestCase):
         for cell, key in ((CLEAN, "simulcast"), (RELAY, "ladder")):
             with self.assertRaisesRegex(ValueError, f"missing {key}"):
                 simulcast.verify(cell, {})
-        simulcast.verify(Cell("webrtc-chrome-p2p", "bufferbloat", "clean", "sender"), {})
+        with self.assertRaisesRegex(ValueError, "quality_limitation_durations"):
+            simulcast.verify(Cell("webrtc-chrome-p2p", "bufferbloat", "clean", "sender"), {})
 
 
 if __name__ == "__main__":
