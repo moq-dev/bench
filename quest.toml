@@ -32,10 +32,6 @@ tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest -v runner.test_build"
 
-[tests.install-scripts]
-tier = "pr"
-run = "python3 -m unittest -v adapters.test_install_scripts"
-
 [tests.simulcast]
 tier = "pr"
 exclude = ["quest/", "site/", "publish/", ".github/"]
@@ -95,7 +91,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 [tests.build-live]
 tier = "gate"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "adapters/install-js adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
+run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
 tier = "pr"
@@ -138,7 +134,7 @@ run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v ada
 tier = "gate"
 phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "adapters/install-js adapters/voice-webrtc-livekit && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
+run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
@@ -190,5 +186,5 @@ run = "python3 -m unittest -v publish.test_publish"
 
 [tests.site]
 tier = "pr"
-paths = ["site/**", "adapters/install-js", "publish/**", ".github/workflows/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.nix", "flake.lock"]
+paths = ["site/**", "publish/**", ".github/workflows/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.nix", "flake.lock"]
 run = "site/test/run"
