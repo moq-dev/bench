@@ -230,6 +230,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     changed = set()
     group_scheduled = None
     group_before = None
+    group_after = None
     steps, origin, drained = [], None, math.inf
     started = now()
     with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
@@ -254,8 +255,11 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                     if group_scheduled != scheduled:
                         if group_scheduled is not None:
                             for previous in changed:
-                                if sent(group_before, snapshots[-1], previous) <= 0:
+                                if sent(group_before, group_after, previous) <= 0:
                                     raise ValueError(f"no {previous} traffic before the step group at "
+                                                     f"{group_scheduled - origin - warmup_s * 1000:g}s")
+                                if sent(group_after, snapshots[-1], previous) <= 0:
+                                    raise ValueError(f"no {previous} traffic after the step group at "
                                                      f"{group_scheduled - origin - warmup_s * 1000:g}s")
                         group_scheduled = scheduled
                         group_before = snapshots[-1]
@@ -267,6 +271,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                     steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
                                       scheduled_ms=scheduled, applied_ms=now()))
                     snapshots.append(snapshot())
+                    group_after = snapshots[-1]
                 else:
                     readings.append(reading())
     if origin is None:
@@ -276,8 +281,10 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     snapshots.append(snapshot())
     if group_scheduled is not None:
         for direction in changed:
-            if sent(group_before, snapshots[-1], direction) <= 0:
+            if sent(group_before, group_after, direction) <= 0:
                 raise ValueError("no traffic before the last impairment step group")
+            if sent(group_after, snapshots[-1], direction) <= 0:
+                raise ValueError("no traffic after the last impairment step group")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
