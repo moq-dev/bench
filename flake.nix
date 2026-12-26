@@ -134,7 +134,7 @@
               ];
           };
 
-          # Only what a job with a write token runs, for a machine that starts empty each time.
+          # What the credentialed jobs and their tests run.
           devShells.publish = pkgs.mkShellNoCC {
             packages = with pkgs; [
               age
