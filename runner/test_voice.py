@@ -316,7 +316,7 @@ class VoiceRunner(Isolated):
             with self.assertRaisesRegex(ValueError, "uncapped"):
                 verify(name, max_latency_ms=750)
         pion = verify("webrtc-pion-p2p", requested_min=200, min_latency_ms=200, buffer_wait_ms=None,
-                      agent={"min_latency_ms": 200, "max_latency_ms": None})
+                      agent={"min_latency_ms": 200, "max_latency_ms": None, "opus_mode": "voip"})
         self.assertIsNone(pion.max_latency_ms)
         for bad in (750, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

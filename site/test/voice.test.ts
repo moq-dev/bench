@@ -21,9 +21,9 @@ const [LATE, WRONG, HEARD] = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.spe
 
 test("words, lateness and quality always come with what they cost or do not cover", () => {
 	const pairs = {
-		[WRONG]: [HEARD, LATE],
+		[WRONG]: [HEARD, LATE, "uplink.trailing_lost_ms"],
 		"uplink.entity_accuracy_pct": [HEARD, LATE],
-		[LATE]: [WRONG, HEARD],
+		[LATE]: ["uplink.trailing_lost_ms", WRONG, HEARD],
 		"downlink.visqol_mos": ["downlink.audio_coverage_pct", "downlink.silence_pct"],
 		"downlink.latency_ms.p95": ["downlink.audio_coverage_pct"],
 		"downlink.ttfa_ms": ["downlink.speech_coverage_pct"],
@@ -44,8 +44,8 @@ test("speech that never came is never on time", () => {
 	const dead = measured.find(({ cell }) => cell.summary[LATE] === null);
 	if (!dead) throw new Error("the synthetic run lost its dead cell");
 	const late = readout(run, dead.cell, LATE);
-	expect([late.text, beside(late)]).toEqual(["1 of 3 never", "1 of 3 never arrived"]);
-	expect(at(page(dead.scenario))).toContain("never arrived");
+	expect([late.text, beside(late)]).toEqual(["1 of 3 cut short", "1 of 3 cut short"]);
+	expect(at(page(dead.scenario))).toContain("cut short");
 	for (const [path, source] of html) expect([path, /(never|none) late/.test(source)]).toEqual([path, false]);
 });
 
@@ -96,11 +96,17 @@ test("the results page has a row for every stack in every test it charts", () =>
 	const found = rows(home);
 	for (const { label, cell, scenario } of measured) {
 		if (!shown(run, groupOf(run, scenario)).includes(WRONG)) continue;
-		const [late, wrong, heard, trailing] = [LATE, WRONG, HEARD, "uplink.trailing_lost_ms"].map((key) => readout(run, cell, key));
-		const inChart = found.some(
-			(text) => text.startsWith(label) && [late.text, wrong.text, beside(heard), beside(trailing)].every((part) => text.includes(part)),
+		const [late, wrong, heard, trailing] = [LATE, WRONG, HEARD, "uplink.trailing_lost_ms"].map((key) =>
+			readout(run, cell, key),
 		);
-		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)} ${beside(trailing)} ${late.label} · ${late.range || late.seeds.join(", ")} ${wrong.label} · ${wrong.range || wrong.seeds.join(", ")}`);
+		const inChart = found.some(
+			(text) =>
+				text.startsWith(label) &&
+				[late.text, wrong.text, beside(heard), beside(trailing)].every((part) => text.includes(part)),
+		);
+		const inTable = found.includes(
+			`${beside(late)} ${beside(wrong)} ${beside(heard)} ${beside(trailing)} ${late.label} · ${late.range || late.seeds.join(", ")} ${wrong.label} · ${wrong.range || wrong.seeds.join(", ")}`,
+		);
 		expect([label, scenario, inChart || inTable]).toEqual([label, scenario, true]);
 	}
 });
