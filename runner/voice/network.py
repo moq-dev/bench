@@ -298,6 +298,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
             raise ValueError("agent did not observe caller source-IP migration")
         rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
+              "pids": {"caller": caller.pid, "agent": agent.pid},
               "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": target,
               "anchor": anchor_name, "phase_evidence": phase_evidence,
               "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,

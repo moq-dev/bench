@@ -93,6 +93,7 @@ async function report() {
 	const video = await producers.video.promise;
 	return {
 		version: mediasoup.version,
+		server_pid: worker.pid,
 		rids: video.rtpParameters.encodings.map(({ rid }) => rid),
 		offered,
 		consumer_layers: layers,

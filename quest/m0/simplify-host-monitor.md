@@ -66,7 +66,6 @@ Implementation steps:
 
 ## Related
 
-- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - relies on `ppid` and `ns_pid` staying in `host.jsonl` per-process entries
 - [moq-dev/bench#61](https://github.com/moq-dev/bench/issues/61) - busy-host contention flake on `voice-moq-native`
 - [moq-dev/bench#64](https://github.com/moq-dev/bench/issues/64) - busy-host contention flake on `voice-moq-js`
 - [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) - keep other work off the benchmark host

@@ -109,4 +109,3 @@ Implementation steps:
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - gated on Voice `opus_mode` contract and packager metadata
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on Voice `opus_mode` contract and packager metadata
 - [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - consumes the new runtime-observed codec fields in Methodology Cards
-- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - accounts for peer-namespace processes during server runs

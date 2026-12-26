@@ -70,6 +70,8 @@ def main():
             own = [LOOPBACK, args.local_ip] if peer else None
             manifest = webrtc(args, HERE / "driver.mjs", work, "sfu", local=own, remote=own,
                               url=f"ws://{LOOPBACK}:{SIGNAL}", session=session)
+            if server:
+                manifest["server_pid"] = server.pid
             # The server must outlive the client on the impaired link.
             left = args.control_dir / "left"
             if not peer:

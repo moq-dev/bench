@@ -20,6 +20,7 @@ class LiveKit(Live):
         for way in ("uplink", "downlink"):
             self.track(cells["clean"], way)
         manifest = self.manifest(cells["clean"])
+        self.assert_processes(cells["clean"])
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
         self.assertIsNone(manifest["max_latency_ms"])

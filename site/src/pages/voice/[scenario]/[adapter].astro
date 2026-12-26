@@ -10,6 +10,7 @@ import Delay from "@/components/voice/Delay.astro";
 import Words from "@/components/voice/Words.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
+import { resourceFacts } from "@/lib/readout";
 import { rate, rows } from "@/lib/views";
 import { VOICE_DOCS } from "@/lib/voice/files";
 import { canceller, cell, conditions, groupOf, notes, page, tables, time } from "@/lib/voice/run";
@@ -44,7 +45,7 @@ const CAPTURED = {
 const raw = [
 	{ file: "adapter.json", about: "What the stack negotiated" },
 	{ file: "impairment.report.json", about: "What the kernel did to the link" },
-	{ file: "presentation.json", about: "Where the reply was captured" },
+	{ file: "presentation.json", about: VOICE_DOCS.evidence["presentation.json"] },
 ];
 ---
 
@@ -116,6 +117,7 @@ const raw = [
 								["Echo canceller", canceller(seen.canceller).replace(/^no .*/, "None")],
 								["Encoder", seen.encoder],
 								["Decoder", seen.decoder],
+								...resourceFacts(run, seen),
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Reply captured", CAPTURED[seen.presentation]],
 								["Speech encoded", `${kb(seen.encoded_bytes.up)} up, ${kb(seen.encoded_bytes.down)} down`],

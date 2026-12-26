@@ -168,6 +168,8 @@ def agent(args, policy, work):
         "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
         "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
     }
+    if relay:
+        manifest["server_pid"] = relay.pid
     return manifest, {"burst_origin_ms": observed["reply"]["origin"],
                       "first_uplink_ms": observed["arrivals"][0] - spoken}
 

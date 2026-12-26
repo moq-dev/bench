@@ -74,6 +74,7 @@ def manifest(cell: Cell, marked: bool) -> dict:
              "video_codec": "h264", "audio_codec": "opus", "encoder": "synthetic encoder", "decoder": "synthetic decoder",
              "versions": {name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in row.components},
              "encoded_bytes": {cell.direction: 1_000_000}, "ice_pair" if row.transport == "webrtc-udp" else "hop": hop}
+    value["peer"] = dict(server_pid=4) if row.topology in ("relay", "sfu") else {}
     if row.transport == "webrtc-udp":
         cpu = 0 if cell.scenario == "clean" else 0.125
         limits = dict(quality_limitation_reason="none", quality_limitation_durations=dict(bandwidth=0, cpu=cpu, none=10 - cpu, other=0))
@@ -118,6 +119,7 @@ def impairment(cell: Cell, seed: int, observed: dict) -> dict:
     warmup, whole = 1000 * POLICY["warmup_s"], 1000 * (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])
     crossed = dict(bytes=int(per_ms * whole))
     value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"], origin_ms=5000,
+                 pids=dict(impaired=2, peer=3),
                  up=crossed, down=crossed, snapshots=[reading(whole)], scored=[reading(warmup), reading(whole)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])
@@ -154,6 +156,19 @@ def clip(seconds: int) -> bytes:
         "-g", "5", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"])
 
 
+def host_log(cell, seed, topology, start, seconds):
+    """Exercise the real PID join and aggregation with made-up process trees."""
+    rng = draw(cell, seed, "resources")
+    roles = [2, 3, 4] if topology in ("relay", "sfu") else [2, 3]
+    cores = {pid: rng.random() for pid in roles}
+    rows = []
+    for at in (0, seconds):
+        processes = [dict(pid=100 + pid, ns_pid=pid, ppid=103 if pid == 4 else 101,
+                          cpu_s=cores[pid] * at, rss_bytes=rng.randrange(10_000_000, 500_000_000)) for pid in roles]
+        rows.append(json.dumps(dict(note=NOTE, time_ns=(start + at) * 10**9, processes=processes)))
+    return "\n".join(rows) + "\n"
+
+
 def bundle(root: Path, salt: str = "", marked: bool = True):
     """Write a full matrix that passes every check, except that marked data can never be published."""
     completed, shared = {}, {}
@@ -167,8 +182,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                                 ("presentation.json", presentation), ("report.json", report(cell, seed, salt))):
                 (path / name).write_text(json.dumps(value))
             (path / "profile.toml").write_text(cell.profile(seed))
-            (path / "host.jsonl").write_text(json.dumps(dict(note=NOTE)) + "\n")
             warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
+            (path / "host.jsonl").write_text(host_log(cell, seed, observed["topology"], 5 + warmup, seconds))
             for name, make in (("timeline.jsonl", lambda: timeline(seconds, warmup)), ("comparison.mp4", lambda: clip(warmup + seconds))):
                 # Every cell tells the same story, so keep one copy.
                 if first := shared.get((name, seconds)):

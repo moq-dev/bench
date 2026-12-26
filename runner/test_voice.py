@@ -116,6 +116,27 @@ def judged(test):
 
 
 class Isolated(Folder):
+    def assert_processes(self, folder):
+        """Join the inner role IDs (including the live relay or SFU) to one outer snapshot."""
+        pids = json.loads((folder / "backend.json").read_text())["pids"]
+        self.assertEqual(set(pids), {"caller", "agent"})
+        manifest = json.loads((folder / "adapter.json").read_text())
+        if manifest["topology"] in ("relay", "sfu"):
+            pids["server"] = manifest["agent"]["server_pid"]
+        self.assertEqual(len(set(pids.values())), len(pids))
+        for line in (folder / "host.jsonl").read_text().splitlines():
+            processes = json.loads(line)["processes"]
+            outer = {p["ns_pid"]: p["pid"] for p in processes}
+            if set(pids.values()) <= outer.keys():
+                parents = {p["pid"]: p["ppid"] for p in processes}
+                for role, pid in pids.items():
+                    parent = outer[pids["agent"]] if role == "server" else outer[1]
+                    child = outer[pid]
+                    while child != parent:
+                        child = parents[child]
+                return
+        self.fail(f"no host sample included {pids}")
+
     def setUp(self):
         super().setUp()
         # Fixture runs publish no scores, so they neither need an idle host nor
@@ -209,6 +230,7 @@ class VoiceRunner(Isolated):
                 cell = VoiceCell(name, "clean")
                 for seed in VOICE_SEEDS:
                     folder = output / cell.path / str(seed)
+                    self.assert_processes(folder)
                     report = json.loads((folder / "impairment.report.json").read_text())
                     self.assertEqual(report["seed"], seed)
                     self.assertGreater(report["media_bytes"], 0)
@@ -252,11 +274,15 @@ class VoiceRunner(Isolated):
 
         def verify(name, requested_min=0, **update):
             row = VoiceAdapter(name, *run.VOICE_ADAPTERS[name])
+            if row.topology == "sfu":
+                update.setdefault("agent", dict(endpoint, server_pid=4))
             path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
                                         "codec": row.codec, "negotiated_codec": row.codec,
                                         "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
                                         "topology": row.topology, **update}))
             return verify_adapter(path, row, mode="sender", max_latency_ms=750, min_latency_ms=requested_min)
+        with self.assertRaisesRegex(ValueError, "server_pid"):
+            verify("webrtc-livekit-sfu", agent=endpoint)
         for name in ("webrtc-livekit-sfu", "webrtc-chrome-default", "webrtc-chrome-tuned"):
             self.assertIsNone(verify(name).max_latency_ms)
             for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
@@ -333,6 +359,8 @@ class VoiceRunner(Isolated):
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
         self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
+        self.assertEqual(evidence["active_ms"][0], origin)
+        self.assertAlmostEqual(evidence["active_ms"][1], origin + max(up[-1], down[-1] + (30 if row.presentation == "runner" else 0)) + 959 / 48)
         self.assertEqual(uplink, raw["timestamps.json"])
         self.assertEqual(evidence["downlink"].get("raw_timestamps", raw["downlink_timestamps.json"]), raw["downlink_timestamps.json"])
         self.assertEqual((reply["origin_ms"], [block["sample"] for block in reply["audio"]]), (origin, [960 * i for i in range(len(down))]))

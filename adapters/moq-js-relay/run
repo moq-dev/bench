@@ -82,6 +82,8 @@ def main():
         "transport": observed["transport"], "hop": observed["hop"],
         "connection": {args.role: {key: observed[key] for key in ("dials", "sessions")}},
         "versions": versions | {"moq": (PAGE / "revision").read_text(), "chromium": observed["chromium"]}}
+    if relay:
+        manifest["server_pid"] = relay.pid
     leave(args, manifest)
 
 
