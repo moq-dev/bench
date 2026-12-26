@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readout } from "@/lib/readout";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, texts, voice, whole } from "./fixture";
 
 test("reads a run it knows", () => {
@@ -36,9 +37,17 @@ test("loads retained Voice schema 15 runs without an ending-loss metric", () => 
 	const loaded = acceptVoice(old);
 	expect(loaded.schema_version).toBe(15);
 	expect(loaded.metrics["uplink.trailing_lost_ms"].short).toBe("lost at end");
+	expect(loaded.metrics["uplink.trailing_lost_ms"].unavailable).toBe(true);
 	for (const cell of Object.values(loaded.cells)) {
-		if (cell.status === "ok") expect(cell.summary["uplink.trailing_lost_ms"]).toBeNull();
+		if (cell.status === "ok") {
+			expect(cell.summary["uplink.trailing_lost_ms"]).toBeNull();
+			expect(readout(loaded, cell, "uplink.trailing_lost_ms").text).toBe("unavailable");
+		}
 	}
+	const current = rawVoice();
+	const measured = Object.values(current.cells).find((cell) => cell.status === "ok");
+	if (!measured || measured.status !== "ok") throw new Error("no measured Voice cell");
+	expect(readout(current, measured, "uplink.trailing_lost_ms").text).not.toBe("unavailable");
 });
 
 test("refuses a published run with a gap", () => {

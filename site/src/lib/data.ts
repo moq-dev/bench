@@ -17,6 +17,7 @@ const V15_TRAILING: Metric = {
 	better: "lower",
 	about: "Unavailable in Voice schema 15",
 	short: "lost at end",
+	unavailable: true,
 	with: ["uplink.end_of_turn_ms"],
 };
 
@@ -76,6 +77,8 @@ export interface Metric {
 	scale?: [number, number];
 	/** What to call it in a few letters beside another metric. */
 	short?: string;
+	/** The metric was not recorded by a retained legacy schema. */
+	unavailable?: boolean;
 	/** Metrics that must be shown wherever this one is. */
 	with?: string[];
 }

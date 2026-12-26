@@ -67,7 +67,8 @@ export function between(low: number, high: number, metric: Pick<Metric, "unit" |
 const NEVER = /^(startup\.time_to_720p|uplink\.first_heard|downlink\.(ttfa|latency))_ms/;
 
 /** What an unmeasured value means for this metric. */
-export function absent(key: string): string {
+export function absent(key: string, metric?: Pick<Metric, "unavailable">): string {
+	if (metric?.unavailable) return "unavailable";
 	if (key === "uplink.end_of_turn_ms") return "cut short";
 	return NEVER.test(key) ? "never" : "none";
 }
@@ -92,8 +93,8 @@ function value(run: Labels, cell: Scored, key: string): Value {
 		text: spread
 			? format(spread.median, metric)
 			: lost === seeds.length
-				? absent(key)
-				: `${lost} of ${seeds.length} ${absent(key)}`,
+				? absent(key, metric)
+				: `${lost} of ${seeds.length} ${absent(key, metric)}`,
 		range: !spread
 			? ""
 			: same
@@ -102,7 +103,7 @@ function value(run: Labels, cell: Scored, key: string): Value {
 					: `all ${seeds.length} seeds`
 				: between(spread.min, spread.max, metric),
 		iqr: spread ? format(spread.iqr, { ...metric, better: "lower" }) : "",
-		seeds: seeds.map((seed) => (seed === null ? absent(key) : format(seed, metric))),
+		seeds: seeds.map((seed) => (seed === null ? absent(key, metric) : format(seed, metric))),
 		spread,
 	};
 }
