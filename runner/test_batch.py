@@ -1,11 +1,13 @@
 """Batches of real grader processes, with scripts in place of the graders."""
 
+import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import unittest
+from collections import Counter
 from itertools import product
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -141,7 +143,7 @@ class Batch(Folder):
             return "source"
 
         def grade(grader, captures, *options):
-            self.assertEqual((grader, options), ("grader", ("--option",)))
+            self.assertEqual((grader, options), ("grader", ("--option", "--threads", "1")))
             events.append(("grade", len(captures)))
 
         def accept(cell, work, destination):
@@ -151,7 +153,7 @@ class Batch(Folder):
             return cell.path, seed
 
         jobs = list(product((Cell("low-bw"), Cell("clean")), (1, 2, 3)))
-        with (patch.object(batch, "size", return_value=2), patch.object(batch, "grade", grade),
+        with (patch.object(batch, "size", return_value=(2, 2)), patch.object(batch, "grade", grade),
               patch.object(batch.subprocess, "run", lambda command, check: events.append(command[0]))):
             completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, "grader",
                                       ("--option",), accept)
@@ -164,17 +166,50 @@ class Batch(Folder):
                 expected += [("grade", len(seeds))] + [("accept", path, seed) for seed in seeds]
         self.assertEqual(events, expected)
 
+    def test_voice_workers_share_clean_and_impaired_batches_separately(self):
+        self.grader.write_text("""#!/usr/bin/env python3
+import json, sys
+assert sys.argv[1] == "--batch"
+with open(sys.argv[2]) as manifest:
+    for source, work, destination in json.load(manifest):
+        with open(work + "/graded", "w") as out:
+            json.dump([source, destination, sys.argv[2]], out)
+""")
+        accepted = []
+
+        def record(cell, seed, work):
+            if cell.path != "clean":
+                self.assertEqual(accepted[:5], ["clean"] * 5)
+            return self.root / "input"
+
+        def accept(cell, work, destination):
+            source, output, worker = json.loads((work / "graded").read_text())
+            self.assertEqual((source, output), (str(self.root / "input"), str(destination)))
+            accepted.append(cell.path)
+            return worker
+
+        jobs = list(product((Cell("impaired"), Cell("clean")), range(5)))
+        with patch.object(batch, "size", return_value=(64, 2)), patch.object(batch.subprocess, "run"):
+            completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, self.grader,
+                                      (), accept, voice=True)
+        self.assertEqual(set(completed), set(jobs))
+        self.assertEqual(accepted, ["clean"] * 5 + ["impaired"] * 5)
+        self.assertEqual(sorted(Counter(completed.values()).values()), [2, 2, 3, 3])
+
     def test_a_batch_fits_the_host(self):
-        def size(cores, disk, memory):
+        def size(cores, disk, memory, voice=False):
             with (patch.object(batch.psutil, "cpu_count", return_value=cores),
                   patch.object(batch.psutil, "virtual_memory", return_value=SimpleNamespace(available=memory)),
                   patch.object(batch.shutil, "disk_usage", return_value=SimpleNamespace(free=disk))):
-                return batch.size(self.root)
+                return batch.size(self.root, voice)
 
         disk, memory = batch.DISK_BYTES, batch.MEMORY_BYTES
-        self.assertEqual(size(8, 100 * disk, 100 * memory), 8)
-        self.assertEqual(size(8, 4 * disk - 1, 100 * memory), 3)
-        self.assertEqual(size(8, 100 * disk, 5 * memory), 5)
+        self.assertEqual(size(8, 100 * disk, 100 * memory), (8, 8))
+        self.assertEqual(size(8, 4 * disk - 1, 100 * memory), (3, 3))
+        self.assertEqual(size(8, 100 * disk, 5 * memory), (5, 5))
+        self.assertEqual(size(8, disk, 5 * memory, True), (64, 5))
+        self.assertEqual(size(8, 3 * batch.VOICE_DISK_BYTES, 9 * memory, True), (3, 3))
+        self.assertEqual(size(2, 7 * batch.VOICE_DISK_BYTES, 9 * memory, True), (7, 2))
         for short in ((8, disk - 1, memory), (8, disk, memory - 1)):
             with self.assertRaisesRegex(ValueError, "no room"):
                 size(*short)

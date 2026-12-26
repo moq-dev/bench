@@ -2,8 +2,10 @@
 
 import itertools
 import json
+import os
 import subprocess
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -21,35 +23,37 @@ class Presentation(NamedTuple):
     height: int
 
 
-def vmaf(reference: Video, captured: Video, pairs, temp: Path):
+def _feed(pipe, video, indices):
+    with pipe:
+        for index in indices:
+            pipe.write(video[index])
+
+
+def vmaf(reference: Video, captured: Video, pairs, temp: Path, threads=None):
     """Score each advancing ID once, cropping both inputs at 720p."""
     if not pairs:
         return None
-    command = ["ffmpeg", "-v", "error"]
-    for video, indices, name in ((captured, pairs.values(), "cap"), (reference, pairs, "ref")):
-        with (temp / name).open("wb") as file:
-            for index in indices:
-                file.write(video[index])
-        command.extend(
-            [
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "yuv420p",
-                "-s",
-                f"{video.width}x{video.height}",
-                "-r",
-                str(FPS),
-                "-i",
-                name,
-            ]
-        )
     crop = f"crop=1280:{720 - CROP}:0:{CROP}"
     graph = (
         f"[0:v]{crop}[cap];[1:v]{crop}[ref];"
-        "[cap][ref]libvmaf=log_fmt=json:log_path=vmaf.json:n_threads=4"
+        f"[cap][ref]libvmaf=log_fmt=json:log_path=vmaf.json:n_threads={threads or 4}"
     )
-    subprocess.run([*command, "-lavfi", graph, "-f", "null", "-"], cwd=temp, check=True)
+    raw = ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "1280x720", "-r", str(FPS)]
+    filters = ["-filter_complex_threads", str(threads)] if threads else []
+    # FFmpeg can read ahead on either input. Give each pipe its own writer
+    # and close our read end immediately so an early exit wakes both.
+    read, write = os.pipe()
+    with os.fdopen(read, "rb") as reader, os.fdopen(write, "wb") as writer:
+        command = ["ffmpeg", "-v", "error", *filters, *raw, "-i", "pipe:0", *raw, "-i", f"pipe:{read}",
+                   "-lavfi", graph, "-f", "null", "-"]
+        with subprocess.Popen(command, cwd=temp, stdin=subprocess.PIPE, pass_fds=(read,)) as process:
+            reader.close()
+            with ThreadPoolExecutor(1) as pool:
+                ref = pool.submit(_feed, writer, reference, pairs)
+                _feed(process.stdin, captured, pairs.values())
+                ref.result()
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
     frames = json.loads((temp / "vmaf.json").read_text())["frames"]
     scores = [row["metrics"]["vmaf"] for row in frames]
     if len(scores) != len(pairs):
@@ -79,7 +83,7 @@ def playout_end(count, rows):
     return count * FRAME_MS + (last["latency_ms"] if last else 0)
 
 
-def measure(reference, captured, frames, audio_latency, temp, warmup_s=0):
+def timeline(reference, captured, frames, audio_latency, warmup_s):
     """Pair audio and video by source time, never by capture array position."""
     warmup = warmup_s * FPS
     rows = []
@@ -118,6 +122,12 @@ def measure(reference, captured, frames, audio_latency, temp, warmup_s=0):
             }
         )
 
+    return rows
+
+
+def measure(reference, captured, rows, temp, warmup_s, threads=None):
+    """Score the advancing pairs and holds in the decoded timeline."""
+    warmup = warmup_s * FPS
     scored = [row for row in rows if row["phase"] == "steady"]
     new = [row for row in scored if row["fresh"]]
     pairs = {row["frame_id"]: row["capture_index"] for row in new}
@@ -137,7 +147,7 @@ def measure(reference, captured, frames, audio_latency, temp, warmup_s=0):
     elapsed = end - start
     video = {
         "latency_ms": percentiles([row["latency_ms"] for row in new]),
-        "vmaf": vmaf(reference, captured, pairs, temp),
+        "vmaf": vmaf(reference, captured, pairs, temp, threads),
         "frames_received_pct": 100 * len(pairs) / (len(reference) - warmup),
         "freeze_pct": round(100 * sum(freezes) / elapsed, 9),
         "max_freeze_ms": round(max(freezes), 9),
@@ -148,4 +158,4 @@ def measure(reference, captured, frames, audio_latency, temp, warmup_s=0):
     for limit in (10, 45):
         passed = sum(abs(value) <= limit + 1e-6 for value in offsets)
         sync[f"within_{limit}ms_pct"] = 100 * passed / len(offsets) if offsets else None
-    return video, sync, rows
+    return video, sync

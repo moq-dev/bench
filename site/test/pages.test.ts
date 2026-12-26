@@ -11,7 +11,14 @@ const dist = join(site, "dist");
 const html = await read(dist);
 const page = (path: string) => html.get(path) ?? "";
 
-const SCORES = ["video.vmaf.mean", "video.vmaf.p05", "audio.visqol_mos"];
+const SCORES = [
+	"video.vmaf.mean",
+	"video.vmaf.p05",
+	"audio.visqol_mos",
+	"audio.dnsmos_sig",
+	"audio.dnsmos_bak",
+	"audio.dnsmos_ovr",
+];
 const measured = Object.entries(run.cells).flatMap(([path, cell]) =>
 	cell.status === "ok" ? [{ at: ref(path), cell }] : [],
 );
@@ -88,6 +95,18 @@ test("every page with a picture score says once that each stack picks its own bi
 		expect([path, source.split(said).length - 1]).toEqual([path, scored || path === "/data/" ? 1 : 0]);
 	}
 	expect(measured.some(({ at, cell }) => copies(cell, at.mode).length > 0)).toBe(true);
+});
+
+test("WebRTC evidence reports the observed CPU-limited percentage", () => {
+	for (const { at } of measured) {
+		const facts = texts(page(at.href), ".ran dl div").filter((text) => text.startsWith("CPU-limited encoding"));
+		if (run.adapters[at.adapter].transport === "webrtc-udp") {
+			expect(facts).toHaveLength(run.seeds.length);
+			for (const fact of facts) expect(fact).toContain(at.scenario === "clean" ? "0%" : "1.3%");
+		} else {
+			expect(facts).toEqual([]);
+		}
+	}
 });
 
 test("gaps say what they are, everywhere", () => {
