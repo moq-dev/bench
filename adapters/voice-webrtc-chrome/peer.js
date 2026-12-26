@@ -1,7 +1,7 @@
 import { recording } from './audio.mjs';
 import { bufferWaits, conversation, currentPath, encodedBytes, features, pinCandidate, requestNack, sample, settled } from './webrtc-stats.mjs';
 
-// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+// Keep recording for the original 2 s drain allowance after speech ends.
 const TAIL_MS = 2000;
 const SETTLE_MS = 8000;
 // Workers and the page each start performance.now() at their own origin.

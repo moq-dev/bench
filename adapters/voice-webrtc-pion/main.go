@@ -44,7 +44,7 @@ const (
 	// Unix socket paths are limited to 108 bytes, so both roles enter the
 	// control directory and use a relative name.
 	socket = "signal.sock"
-	// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+	// Keep recording for the original 2 s drain allowance after speech ends.
 	queueTail = 2 * time.Second
 )
 

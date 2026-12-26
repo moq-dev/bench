@@ -249,10 +249,8 @@ bytes before drops. Its growth in the media direction is `verdict.offered_bytes`
 The filter reads bracket the queue reads in the same two batches, so a packet
 sent between reads can count only on the offered side. The post-drop count
 `verdict.scored_bytes` is the growth in the outermost queue's `bytes` plus
-`backlog`. So what
-waits in the link's queue as the warmup ends is not charged to the score, what
-waits there as the clip ends is, and how long a stack takes to exit changes
-nothing. What a stack holds back in its own buffers counts once it sends it, at
+`backlog`. This excludes the warmup backlog and includes the backlog at
+the end of the clip, regardless of how long the stack takes to exit. What a stack holds back in its own buffers counts once it sends it, at
 both ends alike. Dividing by `scored_ms`, the time between the two readings,
 keeps a few ms of lateness out of the rate. Both readings use the open `tc`
 process and change nothing on the link.
@@ -292,9 +290,10 @@ Profile steps count from the end of the warmup and always follow a 10-second
 scored baseline. The upstream `av-bloat` had a 30-second lead-in, which is now the
 shared warmup plus that baseline.
 
-Every scenario must add something no other one tests. MoQ's `cellular-bursty` and `av-staircase` are
-left out: the first releases packets in bursts, which only Voice still tests, and
-the second drops twice in a row over the range `av-bloat` crosses at once.
+Every scenario must add something no other one tests. Neither epoch-1 suite
+tests burst grants (`cellular-bursty`). Voice also omits the other cellular
+profiles because their caps leave the Opus rows uncongested. A/V omits
+`av-staircase`, which drops twice over the range `av-bloat` crosses at once.
 
 Stationary scenarios score one 10-second clip. Dynamic scenarios include a
 full clip after recovery.

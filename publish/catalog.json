@@ -6,15 +6,15 @@
   },
   "scenarios": {
     "bufferbloat/clean": {"label": "Clean", "about": "No impairment. The control for every other scenario."},
-    "bufferbloat/cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns."},
-    "bufferbloat/cellular-deep": {"label": "Cellular deep", "about": "A slow link with a two second queue."},
+    "bufferbloat/cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns. Both directions see 3 ms of jitter."},
+    "bufferbloat/cellular-deep": {"label": "Cellular deep", "about": "A slow link with a two second queue and 5 ms of jitter both ways."},
     "bufferbloat/av-bloat": {"label": "A/V bloat", "about": "Capacity collapses behind a one second queue."},
-    "livetok-parity/3g": {"label": "3G", "about": "A slow, laggy link with light loss."},
-    "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, one packet in twenty lost."},
+    "livetok-parity/3g": {"label": "3G", "about": "A slow link with 0.5% loss both ways."},
+    "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, with 5% loss in both directions."},
     "livetok-parity/low-bw": {"label": "Low bandwidth", "about": "A tight cap and a short queue."},
     "livetok-parity/bw-drop": {"label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds."},
     "workloads/game-stream": {"label": "Game stream", "about": "A/V bloat with a 200 ms playout floor and 1 s ceiling, measuring what a 1 s latency budget buys."},
-    "workloads/screen-share": {"label": "Screen share", "about": "Cellular deep with a 1 s playout budget, modeling non-interactive screen sharing."}
+    "workloads/screen-share": {"label": "Screen share", "about": "Cellular deep with 5 ms of jitter both ways and a 1 s playout budget for non-interactive screen sharing."}
   },
   "adapters": {
     "moq-native-direct": {"label": "MoQ Native Direct", "stack": "Rust moq to Rust moq"},
@@ -60,7 +60,7 @@
   },
   "notes": [
     {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks (32 kbps on Chrome P2P, mediasoup and browser MoQ JS; 48 kbps on LiveKit; 99 kbps stereo-coded Opus on MoQ native). Do not compare ViSQOL across different bitrates as transport quality."},
-    {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside bitrate used and encoder."},
+    {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside both wire rates and the encoder."},
     {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "Server rows adapt differently: LiveKit uses 20 fps lower rungs with dynacast disabled, mediasoup sends all three simulcast rungs concurrently, and MoQ relays switch renditions on receiver demand."},
     {"suites": ["workloads"], "about": "Each workload runs only on stacks that can enforce at least one of its latency bounds without repeating the underlying profile: Chrome P2P, LiveKit and mediasoup enforce a minimum playout floor via jitterBufferTarget (max null), and MoQ runs fixed min == max budgets (screen-share) until decoupled (min, max) bounds land upstream.", "url": "https://github.com/moq-dev/moq/issues/13803"}
   ]
