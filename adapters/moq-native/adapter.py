@@ -138,8 +138,7 @@ def demand(stack, port):
 def stop_export(child):
     if child.poll() is None:
         child.terminate()
-    elif child.returncode:
-        raise subprocess.CalledProcessError(child.returncode, child.args)
+    child.wait()
 
 
 def session(process):
