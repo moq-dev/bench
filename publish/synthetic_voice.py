@@ -11,7 +11,7 @@ from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
-from grader.voice.report import EPOCH, SCHEMA_VERSION
+from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.netns import IMPAIRED_IP, PEER_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.contract import _FLOOR_CAPABLE, _UNCAPPED
@@ -42,6 +42,7 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
     heard = [*WORDS[:at], *(["mumble"] if 1 < gone < len(WORDS) else []), *WORDS[at + gone:]]
     wer = len(word_errors(WORDS, heard)) / len(WORDS)
     right = 100 * sum(word in heard for word in ENTITIES) / len(ENTITIES)
+    trailing = 10 * round(100 * LASTS["up"] * gone / len(WORDS)) if at + gone == len(WORDS) else 0
     late = 80 + 2500 * wobble.random() * bad
 
     def section(share):
@@ -51,7 +52,8 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
         schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, scenario=cell.profile, entities=ENTITIES,
         dnsmos_model_sha256=DNSMOS_MODEL[1], text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256="0" * 64, corpus_manifest_sha256="0" * 64,
         uplink=dict(section(1 - gone / len(WORDS)), wer=wer, entity_accuracy_pct=right, hypothesis=" ".join(heard).capitalize(),
-                    intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0, end_of_turn_ms=None if dead else late),
+                    intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0,
+                    trailing_lost_ms=trailing, end_of_turn_ms=None if trailing >= TURN_LOSS_MS else late),
         downlink=dict(section(1 - 0.4 * bad), visqol_mos=4.6 - 2 * bad * wobble.random()))
     if kind == "nat-rebind":
         value["uplink"].update(rebind_words_lost=min(gone, 3), rebind_wer=min(gone, 3) / 3)
@@ -80,7 +82,7 @@ def pace(cell: VoiceCell, way: str) -> float:
 
 def manifest(cell: VoiceCell, marked: bool) -> dict:
     """Fill in the runtime observations the runner demands of this row."""
-    transport, codec, topology, _ = VOICE_ADAPTERS[cell.adapter]
+    transport, codec, topology, presentation = VOICE_ADAPTERS[cell.adapter]
     policy, uncapped = scenario_policy(cell.profile), cell.adapter in _UNCAPPED
     floor = min_latency_budget(policy)
     applied_min = floor if (cell.adapter == "webrtc-pion-p2p" or (cell.adapter in _FLOOR_CAPABLE and floor > 0)) else None
@@ -92,7 +94,7 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
         versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
         hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
-    if uncapped and transport == "webrtc-udp":
+    if presentation == "browser" and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
         tuned = cell.adapter == "webrtc-chrome-tuned"

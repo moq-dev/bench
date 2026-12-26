@@ -35,7 +35,7 @@ const {
 	title = run.metrics[late].label,
 	lost = "uplink.wer",
 	rest,
-	also = ["uplink.speech_coverage_pct"],
+	also = ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
 	more = true,
 } = Astro.props;
 const choice = pickers(run, scenarios);
@@ -293,6 +293,12 @@ const panels = scenarios.map((name) => ({
 
 	.trade .lost .track i {
 		border-radius: 0 4px 4px 0;
+	}
+
+	.trade.wide td.lost small {
+		white-space: normal;
+		text-align: right;
+		overflow-wrap: anywhere;
 	}
 
 	.trade .track i.gap {

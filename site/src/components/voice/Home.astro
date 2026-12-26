@@ -43,7 +43,7 @@ const beside: Record<string, string[]> = { connect: ["uplink.first_heard_ms"], r
 			{!group.scenarios.some((name) => Object.keys(run.adapters).some((adapter) => run.cells[cell(adapter, name)]?.status === "ok")) ? (
 				<p class="gap none"><b>{GAPS.missing}</b></p>
 			) : ["dropout", "connect", "rebind", "cellular", "control"].includes(id) ? (
-				<Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} start={start(group.scenarios)} also={["uplink.speech_coverage_pct", ...(beside[id] ?? [])]} />
+				<Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} start={start(group.scenarios)} also={["uplink.speech_coverage_pct", "uplink.trailing_lost_ms", ...(beside[id] ?? [])]} />
 			) : id === "budget" ? (
 				<Pareto run={run} id="t-budget" scenarios={group.scenarios} start={start(group.scenarios) ?? ""} />
 			) : id === "reply" ? (

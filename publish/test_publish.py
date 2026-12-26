@@ -474,9 +474,9 @@ class Voice(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("adapters", [])), catalog["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), catalog["metrics"].keys())
         # Words and lateness are one trade, so neither goes without the other, nor without what was heard.
-        for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
+        for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.speech_coverage_pct"}),
                            ("uplink.entity_accuracy_pct", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
-                           ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct"}),
+                           ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
                            ("uplink.rebind_wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
                            ("downlink.latency_ms.p95", {"downlink.audio_coverage_pct"}),
                            ("downlink.visqol_mos", {"downlink.audio_coverage_pct", "downlink.silence_pct"}),
@@ -509,6 +509,8 @@ class Voice(Cases, unittest.TestCase):
             "failed: Clean words": ("Clean failed wer", alone(clean / "report.json", lambda value: value["uplink"].update(wer=0.3))),
             "failed: Clean speech": ("speech coverage", alone(clean / "report.json", lambda value: value["uplink"].update(speech_coverage_pct=97))),
             "failed: Clean reply quality": ("visqol", alone(clean / "report.json", lambda value: value["downlink"].update(visqol_mos=4.3))),
+            "missing ending": ("trailing_lost_ms", alone(cell / "report.json", lambda value: value["uplink"].pop("trailing_lost_ms"))),
+            "false ending": ("end_of_turn_ms", alone(cell / "report.json", lambda value: value["uplink"].update(trailing_lost_ms=200, end_of_turn_ms=60))),
             "edited score": ("does not match transcript", edit(cell / "report.json", lambda value: value["uplink"].update(wer=0.0))),
             "missing coverage": ("speech_coverage_pct", alone(cell / "report.json", lambda value: value["uplink"].pop("speech_coverage_pct"))),
             "unlabelled score": ("no label for uplink.new", edit(cell / "report.json", lambda value: value["uplink"].update(new=1))),

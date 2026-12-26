@@ -16,17 +16,20 @@ async function send(writable) {
 			clip.block = block + 1;
 		}
 		const at = clip ? (block - clip.block) * 480 : -480;
-		const live = at >= 0 && at < clip.pcm.length;
+		// Pad the last chunk to the same 20 ms boundary as the other stacks.
+		const live = at >= 0 && at < Math.ceil(clip.pcm.length / 960) * 960;
 		const data = new Int16Array(480);
 		if (live) data.set(clip.pcm.subarray(at, at + 480));
 		const frame = new AudioData({
 			format: 's16', sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480,
 			timestamp: Math.round((due - 10) * 1000), data,
 		});
-		// Two blocks carry each 20 ms chunk. Stamp it as it enters the track.
-		if (live && at % 960 === 0) clip.handoffs.push(now());
-		if (at === 0) postMessage({ started: { origin: clip.origin, handoff: clip.handoffs[0] } });
-		if (live && at + 480 >= clip.pcm.length) postMessage({ handoffs: clip.handoffs });
+		// A 20 ms chunk enters the track in full on its second block.
+		if (live && at % 960 === 480) {
+			clip.handoffs.push(now());
+			if (at === 480) postMessage({ started: { origin: clip.origin, handoff: clip.handoffs[0] } });
+			if (at + 480 >= Math.ceil(clip.pcm.length / 960) * 960) postMessage({ handoffs: clip.handoffs });
+		}
 		try {
 			await writer.write(frame);
 		} finally {

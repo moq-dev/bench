@@ -42,7 +42,7 @@ def good_report():
                   dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4)
     return dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1, scenario="clean",
                 text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
-                uplink=dict(paired, wer=0, entity_accuracy_pct=100),
+                uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, trailing_lost_ms=0),
                 downlink=dict(paired, visqol_mos=4.6))
 
 
@@ -284,8 +284,10 @@ class VoiceRunner(Isolated):
             self.assertIsNone(verify(name, buffer_wait_ms=None, agent={}).max_latency_ms)
             with self.assertRaisesRegex(ValueError, "uncapped"):
                 verify(name, max_latency_ms=750)
-        self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
-        for bad in (None, 749):
+        pion = verify("webrtc-pion-p2p", requested_min=200, min_latency_ms=200, buffer_wait_ms=None,
+                      agent={"min_latency_ms": 200, "max_latency_ms": None})
+        self.assertIsNone(pion.max_latency_ms)
+        for bad in (750, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify("webrtc-pion-p2p", max_latency_ms=bad)
         with self.assertRaisesRegex(ValueError, "must not exceed"):

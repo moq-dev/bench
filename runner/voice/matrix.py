@@ -37,7 +37,7 @@ VOICE_ADAPTERS = {
 # uncancelled baseline. The other rows have neither a room nor a canceller.
 AEC_ROWS = frozenset(name for name, (*_, presentation) in VOICE_ADAPTERS.items() if presentation == "browser")
 # Stacks without a true skip ceiling on uplink dropouts (Chromium's jitterBufferTarget is a floor,
-# TCP delivers every byte in order, and Pion has no NACK/FEC/RED so a blackout leaves no burst to cap)
+# TCP delivers every byte in order, and Pion queues received packets without a cap)
 # run each dropout once instead of repeating across max_latency_ms sweeps.
 UNBUDGETED = frozenset({
     "ws-opus", "ws-pcm16", "webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p",

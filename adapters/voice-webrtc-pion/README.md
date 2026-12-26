@@ -11,8 +11,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
 
 - **Media:** the agent serves every session from one `ice.NewUDPMuxDefault` socket on
   the impairment endpoint. The caller gathers ordinary host candidates on its veth.
-- **Signaling:** the offer and answer cross a Unix socket in the control directory, as
-  one HTTP POST and its response. `connect_ms` starts at the offer and ends once DTLS connects.
+- **Signaling:** each offer and answer cross the impaired veth in one HTTP POST and its
+  response on a fresh TCP connection. `connect_ms` starts at the offer and ends once DTLS connects.
 - **Stack:** `RegisterDefaultInterceptors` only. Pion enables NACK for video alone and
   has no bandwidth estimator by default, so lost Opus stays lost and the encoder targets
   32 kbit/s (RFC 7587 section 3.1.1) throughout. The manifest reports the negotiated SDP features.
@@ -25,7 +25,6 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
   connects, so those words are lost.
 - **Playout:** both ends hand packets to a 48 kHz output in order, on arrival when the queue is
   empty, and log when. The runner adds the caller's speaker.
-  The queue drops its oldest packet beyond `max_latency`.
-- **Rebind:** Pion reports a disconnect after its stock 5 s timeout. The caller then
-  restarts ICE and gathers its new address. Speech in between is lost.
+  The queue has no skip ceiling. Both endpoints report `max_latency_ms: null`.
+- **Rebind:** The caller restarts ICE on an OS address change and gathers its new address. Speech in between is lost.
 - **AEC:** Pion has no echo canceller, so the adapter rejects `aec`.

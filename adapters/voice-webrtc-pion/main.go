@@ -29,24 +29,18 @@ type config struct {
 	BindIP       string         `json:"bind_ip"`
 	Endpoint     string         `json:"impairment_endpoint"`
 	MinLatencyMS int            `json:"min_latency_ms"`
-	MaxLatencyMS int            `json:"max_latency_ms"`
 	OutputDir    string         `json:"output_dir"`
-	ControlDir   string         `json:"control_dir"`
 	ManifestOut  string         `json:"manifest_out"`
 	EventsOut    string         `json:"events_out"`
+	ControlDir   string         `json:"control_dir"`
 	Uplink       string         `json:"uplink"`
 	Downlink     string         `json:"downlink"`
 	ScenarioKind string         `json:"scenario_kind"`
 	Metadata     map[string]any `json:"metadata"`
 }
 
-const (
-	// Unix socket paths are limited to 108 bytes, so both roles enter the
-	// control directory and use a relative name.
-	socket = "signal.sock"
-	// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
-	queueTail = 2 * time.Second
-)
+// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+const queueTail = 2 * time.Second
 
 // monotonicMS maps Go's monotonic readings onto the host's CLOCK_MONOTONIC.
 var monotonicMS = func() func(time.Time) float64 {
@@ -148,12 +142,12 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
 		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
 		"bitrate_bps": bps, "min_latency_ms": p.speaker.floor.Milliseconds(),
-		"max_latency_ms": p.speaker.limit.Milliseconds(),
+		"max_latency_ms":  nil,
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
 		"sdp_features": negotiated(p.CurrentLocalDescription().SDP, p.CurrentRemoteDescription().SDP),
 		"versions":     map[string]string{"pion": version}, "media_interface": media,
 		"hop": last, "ice_pairs": p.routes, "ice_restarts": p.restarts,
-		"received_payload_bytes": p.received, "rtcp_packets": p.readRTCP, "dropped_packets": p.speaker.dropped,
+		"received_payload_bytes": p.received, "rtcp_packets": p.readRTCP,
 	}
 	for k, v := range extra {
 		manifest[k] = v
@@ -181,7 +175,7 @@ func (c *config) agent(ctx context.Context) error {
 	defer mux.Close()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	p, err := newPeer(ctx, c.BindIP, mux, c.floor(), c.limit())
+	p, err := newPeer(ctx, c.BindIP, mux, c.floor())
 	if err != nil {
 		return err
 	}
@@ -197,9 +191,21 @@ func (c *config) agent(ctx context.Context) error {
 	}()
 
 	finished := make(chan struct{})
-	routes := http.NewServeMux()
-	handle := func(path string, serve func(body []byte) (any, error)) {
+	var signaling []string
+	sessionRoutes := http.NewServeMux()
+	controlRoutes := http.NewServeMux()
+	handle := func(routes *http.ServeMux, path string, serve func(body []byte) (any, error)) {
 		routes.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			if path == "/session" {
+				host, _, err := net.SplitHostPort(r.RemoteAddr)
+				if err != nil {
+					p.fail(err)
+					return
+				}
+				p.Lock()
+				signaling = append(signaling, host)
+				p.Unlock()
+			}
 			body, err := io.ReadAll(r.Body)
 			if err == nil {
 				var result any
@@ -213,7 +219,7 @@ func (c *config) agent(ctx context.Context) error {
 			}
 		})
 	}
-	handle("/session", func(body []byte) (any, error) {
+	handle(sessionRoutes, "/session", func(body []byte) (any, error) {
 		var offer webrtc.SessionDescription
 		if err := json.Unmarshal(body, &offer); err != nil {
 			return nil, err
@@ -233,7 +239,7 @@ func (c *config) agent(ctx context.Context) error {
 		return p.describe(answer)
 	})
 	replyChunks := (len(reply) + samples - 1) / samples
-	handle("/reply", func([]byte) (any, error) {
+	handle(controlRoutes, "/reply", func([]byte) (any, error) {
 		go func() {
 			replied <- p.send(ctx, time.Now(), frames(reply, false), func(at time.Time) error {
 				if len(handoffs) >= replyChunks {
@@ -248,7 +254,7 @@ func (c *config) agent(ctx context.Context) error {
 		}()
 		return nil, nil
 	})
-	handle("/finish", func(body []byte) (any, error) {
+	handle(controlRoutes, "/finish", func(body []byte) (any, error) {
 		var origin float64
 		if err := json.Unmarshal(body, &origin); err != nil {
 			return nil, err
@@ -256,7 +262,7 @@ func (c *config) agent(ctx context.Context) error {
 		if err := <-replied; err != nil {
 			return nil, err
 		}
-		time.Sleep(queueTail + max(c.limit(), c.floor()))
+		time.Sleep(queueTail + c.floor())
 		silence()
 		if err := <-listening; err != nil {
 			return nil, err
@@ -269,11 +275,12 @@ func (c *config) agent(ctx context.Context) error {
 			}
 		}
 		sent := p.sent
+		peers := signaling
 		p.Unlock()
 		// Reply latency counts from the first synthesized chunk.
 		c.Metadata["burst_origin_ms"] = handoffs[0]
 		if err := c.report(p, "audio", origin, map[string]any{
-			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
+			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history, "signaling_peers": peers,
 			"encoded_bytes": map[string]int{"down": sent}, "tts_handoff_ms": handoffs,
 		}); err != nil {
 			return nil, err
@@ -281,11 +288,29 @@ func (c *config) agent(ctx context.Context) error {
 		close(finished)
 		return handoffs[0], nil
 	})
-	listener, err := net.Listen("unix", socket)
+	// Resolve through the directory descriptor because Unix socket paths are limited to 108 bytes.
+	controlDir, err := os.Open(c.ControlDir)
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: routes}
+	defer controlDir.Close()
+	controlSocket := fmt.Sprintf("/proc/self/fd/%d/signal.sock", controlDir.Fd())
+	if err := os.Remove(controlSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	controlListener, err := net.Listen("unix", controlSocket)
+	if err != nil {
+		return err
+	}
+	defer controlListener.Close()
+	controlServer := &http.Server{Handler: controlRoutes}
+	go controlServer.Serve(controlListener)
+	// Use the announced media port for TCP as well as UDP. Only SDP/ICE uses this path.
+	listener, err := net.Listen("tcp4", conn.LocalAddr().String())
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: sessionRoutes}
 	go server.Serve(listener)
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"ready": conn.LocalAddr().String()}); err != nil {
 		return err
@@ -294,12 +319,14 @@ func (c *config) agent(ctx context.Context) error {
 	case err := <-p.failed:
 		return err
 	case <-finished:
+		if err := controlServer.Shutdown(ctx); err != nil {
+			return err
+		}
 		return server.Shutdown(ctx)
 	}
 }
 
 func (c *config) floor() time.Duration { return time.Duration(c.MinLatencyMS) * time.Millisecond }
-func (c *config) limit() time.Duration { return time.Duration(c.MaxLatencyMS) * time.Millisecond }
 
 // watchAddr signals every IPv4 address change on the namespace, matching browser
 // NetworkChangeNotifier and native WebSocket/MoQ rebind detection.
@@ -346,16 +373,14 @@ func ipv4Of(ifaceName string) (string, error) {
 	return "", nil
 }
 
-func post(path string, in, out any) error {
-	client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	}}}
-	defer client.CloseIdleConnections()
+func (c *config) post(path string, in, out any) error {
+	// Never reuse a TCP connection tied to a previous ICE address.
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	response, err := client.Post("http://agent"+path, "application/json", bytes.NewReader(body))
+	response, err := client.Post("http://"+c.Endpoint+path, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -373,7 +398,41 @@ func post(path string, in, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
-func (p *peer) negotiate(options *webrtc.OfferOptions) error {
+func (c *config) postControl(path string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	client := http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			controlDir, err := os.Open(c.ControlDir)
+			if err != nil {
+				return nil, err
+			}
+			defer controlDir.Close()
+			return (&net.Dialer{}).DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d/signal.sock", controlDir.Fd()))
+		},
+	}}
+	response, err := client.Post("http://control"+path, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", path, raw)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func (c *config) negotiate(p *peer, options *webrtc.OfferOptions) error {
 	offer, err := p.CreateOffer(options)
 	if err != nil {
 		return err
@@ -383,7 +442,7 @@ func (p *peer) negotiate(options *webrtc.OfferOptions) error {
 		return err
 	}
 	var answer webrtc.SessionDescription
-	if err := post("/session", local, &answer); err != nil {
+	if err := c.post("/session", local, &answer); err != nil {
 		return err
 	}
 	return p.SetRemoteDescription(answer)
@@ -400,7 +459,7 @@ func (c *config) caller(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p, err := newPeer(ctx, c.BindIP, nil, c.floor(), c.limit())
+	p, err := newPeer(ctx, c.BindIP, nil, c.floor())
 	if err != nil {
 		return err
 	}
@@ -415,7 +474,7 @@ func (c *config) caller(ctx context.Context) error {
 		// Pion lists interfaces once per connection unless told otherwise.
 		err := p.net.UpdateInterfaces()
 		if err == nil {
-			err = p.negotiate(&webrtc.OfferOptions{ICERestart: true})
+			err = c.negotiate(p, &webrtc.OfferOptions{ICERestart: true})
 		}
 		if err != nil {
 			p.fail(fmt.Errorf("ICE restart: %w", err))
@@ -467,7 +526,7 @@ func (c *config) caller(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := p.negotiate(nil); err != nil {
+	if err := c.negotiate(p, nil); err != nil {
 		return err
 	}
 	select {
@@ -515,11 +574,11 @@ func (c *config) caller(ctx context.Context) error {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		if err := post("/reply", nil, nil); err != nil {
+		if err := c.postControl("/reply", nil, nil); err != nil {
 			failures <- err
 			return
 		}
-		failures <- post("/finish", monotonicMS(origin), &began)
+		failures <- c.postControl("/finish", monotonicMS(origin), &began)
 	}()
 	select {
 	case err := <-failures:
@@ -551,9 +610,6 @@ func execute() error {
 	}
 	if c.ScenarioKind == "aec" {
 		return errors.New("Pion has no echo canceller for the aec scenario")
-	}
-	if err := os.Chdir(c.ControlDir); err != nil {
-		return err
 	}
 	if c.Role == "agent" {
 		return c.agent(context.Background())

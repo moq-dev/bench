@@ -11,10 +11,11 @@ from pathlib import Path
 from typing import Literal
 
 from ..matrix import Presentation
+from .matrix import UNBUDGETED
 
 # Stacks that cannot enforce a max_latency_ms skip ceiling report null: Chromium's jitterBufferTarget
 # is a minimum floor only, and TCP delivers every byte in order.
-_UNCAPPED = {"webrtc-livekit-sfu", "webrtc-chrome-default", "webrtc-chrome-tuned", "ws-opus", "ws-pcm16"}
+_UNCAPPED = UNBUDGETED
 _FLOOR_CAPABLE = {"webrtc-chrome-tuned", "webrtc-pion-p2p"}
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
@@ -94,7 +95,7 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
     if expected.name in _UNCAPPED:
         if "max_latency_ms" not in data or observed_latency is not None:
             raise ValueError("an uncapped row must report max_latency_ms as null")
-        if expected.transport == "webrtc-udp":
+        if expected.transport == "webrtc-udp" and expected.presentation == "browser":
             for role in (data, data.get("agent", {})):
                 waits = role.get("buffer_wait_ms")
                 if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):

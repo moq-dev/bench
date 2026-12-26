@@ -11,8 +11,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
 
 - **Media:** the SFU binds one UDP port on the agent's veth address, with ICE over TCP
   off. Only the caller's leg crosses the impaired veth.
-- **Signaling:** a Unix socket in the control directory carries the caller's WebSocket,
-  so it neither crosses nor pads the impaired link.
+- **Signaling:** the caller's WebSocket reaches the SFU across the impaired veth, including
+  on reconnect. The local agent connects on loopback. Both pages load their WAV before joining.
 - **Options:** the SDK's Opus with RED, DTX, FEC and NACK stays on. `audioPreset` lowers
   its 48 kbit/s music default to the 32 kbit/s that every Opus row shares. The page removes
   the `stereo=1` that the SDK requests for mono tracks. The manifest reports the features

@@ -25,6 +25,8 @@ def main():
     interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
     manifest = build(config["adapter"], config["role"], config["impairment_endpoint"], interface, observed)
     metadata = config["metadata"] | ({"render_tap": True} if "room" in observed else {})
+    if config["role"] == "agent":
+        metadata["burst_origin_ms"] = manifest["tts_handoff_ms"][0]
     Path(config["manifest_out"]).write_text(json.dumps(manifest, indent=2))
     Path(config["output_dir"], f"{config['role']}.metadata.json").write_text(json.dumps(metadata))
 

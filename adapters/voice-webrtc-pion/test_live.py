@@ -16,6 +16,10 @@ class Pion(Live):
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["sdp_features"], {"red": False, "inband_fec": False, "dred": False, "audio_nack": False})
         self.assertEqual(manifest["ice_restarts"], 0)
+        for endpoint in (manifest, manifest["agent"]):
+            self.assertIsNone(endpoint["max_latency_ms"])
+        self.assertEqual(self.manifest(cells["cold-connect-200"])["agent"]["signaling_peers"], ["10.231.0.1"])
+        self.assertEqual(self.manifest(cells["nat-rebind"])["agent"]["signaling_peers"], ["10.231.0.1", "10.231.0.3"])
         # The runner adds the caller's speaker.
         self.assertNotIn("presentation", manifest)
         self.assert_cold(cells["cold-connect-200"], 200)
