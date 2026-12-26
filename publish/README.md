@@ -13,11 +13,26 @@ nix develop --command python3 -m publish upload <bundle> host.json    # verify, 
 nix develop --command python3 -m publish pull <out>                   # fetch what the site builds from
 nix develop --command python3 -m publish preview <out> <bundle>... --run-id 2027-01-05T0312Z-adc5a46
 nix develop --command python3 -m publish synthetic <out>              # made-up runs for tests and hosted previews
+nix develop --command python3 -m publish report <out> <reports>       # render newest results locally
 ```
 
 Name a bundle's folder after its run ID: the UTC start and the commit it measured. `preview` combines partial runs for
 a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<reason>` explains one). Its output, like
 `synthetic`'s, can never be uploaded, and the public site build refuses it.
+
+## Static reports
+
+Run `report` on data from `pull`, `synthetic` or `preview`. Each nonempty suite writes
+`latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
+The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
+which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,
+ordering unavailable delays last. Scatter plots use a real seed closest to the two coordinate
+medians by range-normalized absolute distance, with ties broken by seed number.
+
+`summary.json` contains Clean summaries in raw `run.json` units, component pins and chart URLs.
+`results.md` covers every cell and links to each seed. URLs point to the immutable production
+layout and only resolve for published runs. The Worker resolves report aliases through the
+suite pointer so a single conditional write switches all charts and tables together.
 
 ## Layout
 
@@ -25,6 +40,9 @@ a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<rea
 latest.json                                  every published run of video calls, newest first
 voice-latest.json                            the same for Voice
 runs/<epoch>/<run-id>/run.json               what the site and agents read
+runs/<epoch>/<run-id>/charts/*.svg           trade-offs and dynamic timelines
+runs/<epoch>/<run-id>/results.md             paired tables and seed recordings
+runs/<epoch>/<run-id>/summary.json           compact metrics and chart index
 runs/<epoch>/<run-id>/index.json             the runner's own index, unchanged
 runs/<epoch>/<run-id>/files.json             SHA-256 and size of every file
 runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence

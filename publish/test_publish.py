@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree as ET
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,7 +22,7 @@ from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle
 from runner.voice.matrix import VOICE_ADAPTERS, voice_profiles
 from . import __main__ as main
-from . import run, synthetic, synthetic_voice, voice
+from . import report, run, synthetic, synthetic_voice, voice
 from .__main__ import SUITES, gap, lay_out, preview, publish, pull
 from .store import Bucket
 
@@ -110,6 +111,75 @@ class FullMatrix(unittest.TestCase):
                     (root / "aside").rename(path)
 
 
+class Reports(unittest.TestCase):
+    def test_real_pairs_and_ties(self):
+        # The independent medians (5, 5) do not describe any seed.
+        self.assertEqual(report.medoid({"1": (0, 5), "2": (5, 4), "3": (10, 14)}), "2")
+        self.assertEqual(report.medoid({"3": (1, 2), "2": (1, 4)}), "2")
+
+    def test_both_suites(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for suite, source in [(run, synthetic), (voice, synthetic_voice)]:
+                bundle = root / "bundles" / suite.SUITE
+                source.bundle(bundle)
+                captures, _ = suite.check(bundle)
+                data = suite.describe(captures, {}, RUN, COMMIT, "synthetic", HOST)
+                if suite is voice:
+                    cell = data["cells"]["ws-opus/blackout-500-mid/sender"]
+                    cell["seeds"]["1"]["metrics"]["uplink.end_of_turn_ms"] = None
+                    cell["summary"]["uplink.end_of_turn_ms"] = None
+                lay_out(suite, root, data, {cell: bundle / cell.path for cell in captures})
+
+            def render(name):
+                dest = root / name
+                with patch("sys.argv", ["publish", "report", str(root), str(dest)]):
+                    main.main()
+                return {str(file.relative_to(dest)): file.read_bytes() for file in dest.rglob("*") if file.is_file()}
+
+            files = render("first")
+            self.assertEqual(files, render("again"))
+            for suite, media in [(run, "comparison.mp4"), (voice, "conversation.wav")]:
+                alias = Path(suite.LATEST).stem
+                base = f"https://bench.moq.dev/{suite.FOLDER}/{RUN}"
+                body = files[f"{alias}/summary.json"]
+                self.assertLess(len(body), 20_000)
+                summary = json.loads(body)
+                self.assertEqual(summary["kind"], "synthetic")
+                self.assertEqual(summary["host"], HOST)
+                self.assertEqual(summary["results"], f"{base}/results.md")
+                self.assertEqual(set(summary["charts"]), {f"{base}/{k.split('/', 1)[1]}" for k in files if k.startswith(f"{alias}/charts/")})
+                table = files[f"{alias}/results.md"].decode()
+                self.assertIn("Test CPU", table)
+                self.assertIn("0.0.0", table)
+                self.assertIn("ViSQOL", table)
+                self.assertIn("Silence %", table)
+                for cell in suite.matrix():
+                    self.assertIn(f"{base}/{cell.path}/2/{media}", table)
+                    if "/clean/" in str(cell.path):
+                        self.assertIn(str(cell.path), summary["clean"])
+            for key, body in files.items():
+                if key.endswith(".svg"):
+                    self.assertEqual(ET.fromstring(body).tag, "{http://www.w3.org/2000/svg}svg")
+                    self.assertIn(b"prefers-color-scheme:dark", body)
+                    self.assertNotIn(b"<script", body)
+            for scenario in ("cellular-step", "cellular-deep", "av-bloat", "bw-drop", "game-stream", "screen-share"):
+                for mode in ("sender", "receiver"):
+                    chart = files[f"latest/charts/{scenario}-{mode}-timeline.svg"]
+                    for label in (b"capacity", b"720p", b"360p", b'class="freeze"', b"Video delay"):
+                        self.assertIn(label, chart)
+            quality = files["latest/charts/clean-sender-bitrate-vmaf.svg"]
+            for label in [b"Frames received %", b"Frozen %", b"Kernel kb/s", b"VMAF", b"Video p95 ms", b'class="range"']:
+                self.assertIn(label, quality)
+            for adapter in ROWS:
+                self.assertIn(adapter.encode(), quality)
+            sweep = files["voice-latest/charts/budget-500-2500.svg"]
+            for label in [*VOICE_ADAPTERS, "750 ms", "350 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", 'class="outage"']:
+                self.assertIn(label.encode(), sweep)
+            self.assertNotIn(b"blackout-1500", sweep)
+            self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
+
+
 class Cases:
     """What the publisher must do for any suite."""
 
@@ -177,6 +247,7 @@ class Cases:
         prefix = f"/test/{self.prefix}/"
         listing = self.held(f"{self.prefix}/files.json")
         self.assertEqual({prefix + name for name in listing} | {prefix + "files.json", f"/test/{self.suite.LATEST}"}, self.server.objects.keys())
+        self.assertTrue({"summary.json", "results.md"} <= listing.keys())
         for name, entry in listing.items():
             body = self.server.objects[prefix + name]
             self.assertEqual((len(body), hashlib.sha256(body).hexdigest()), (entry["bytes"], entry["sha256"]))
@@ -223,7 +294,7 @@ class Cases:
 
     def test_an_interrupted_upload_is_not_a_run(self):
         self.server.locked = True
-        for outage in ("adapter.json", "index.json", "run.json", self.suite.LATEST):
+        for outage in ("adapter.json", "summary.json", "index.json", "run.json", self.suite.LATEST):
             with self.subTest(outage=outage):
                 self.server.objects.clear()
                 self.server.outage = outage

@@ -56,4 +56,3 @@ Implementation steps:
 ## Related
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - supplies baseline runs for future monthly diffs
-- [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - shares `publish/` reporting patterns

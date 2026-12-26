@@ -33,6 +33,14 @@ Relay and SFU rows run every limited scenario twice, with the sender and then th
 
 [Run the A/V matrix](runner/README.md) or check a single adapter against the epoch-1 profiles.
 
+After each suite’s first publication, these links follow its newest complete run.
+The JSON includes component versions, Clean measurements and immutable chart URLs.
+
+| Suite | Summary | Tables and recordings | Example chart |
+| --- | --- | --- | --- |
+| Video calls | [JSON](https://bench.moq.dev/latest/summary.json) | [Markdown](https://bench.moq.dev/latest/results.md) | [Cellular step timeline](https://bench.moq.dev/latest/charts/cellular-step-sender-timeline.svg) |
+| Voice AI | [JSON](https://bench.moq.dev/voice-latest/summary.json) | [Markdown](https://bench.moq.dev/voice-latest/results.md) | [Reply coverage and TTFA](https://bench.moq.dev/voice-latest/charts/tts-blackout-2000.svg) |
+
 [Publish a run](publish/README.md) to `bench.moq.dev`, or [work on the site](site/README.md) with synthetic data.
 
 Install [`quest`](https://github.com/kixel-ai/quest/blob/main/SETUP.md) on the host before running checks (the Nix dev shell does not bundle it):
