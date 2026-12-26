@@ -64,7 +64,10 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 	/>
 
 	{cell.status !== "ok" ? (
-		<Gap cell={cell} />
+		<Fragment>
+			<Gap cell={cell} />
+			<Reproduce run={run} path={at.path} />
+		</Fragment>
 	) : (
 		<Fragment>
 			<section class="seeded" aria-labelledby="watch">

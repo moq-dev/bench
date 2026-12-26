@@ -264,6 +264,8 @@ test("scenario and Method & data cards contain observations for the right media"
 			"H.264 profile 42c01f",
 			"Audio target 32000 bps",
 			"1280×720",
+			"Simulcast layers",
+			"Ladder renditions",
 			"CPU-limited encoding",
 			"Propagation delay 0 ms",
 		])
@@ -280,8 +282,8 @@ test("scenario and Method & data cards contain observations for the right media"
 	expect(texts(page("/voice/clean/ws-opus/"), ".method-card")).toEqual([]);
 });
 
-test("receipts on measured cells name every seed, the commit and suite-specific evidence", () => {
-	for (const { at } of measured) {
+test("all cells have rerun commands and only measured cells link evidence", () => {
+	for (const { at, cell } of [...measured, ...gaps]) {
 		const source = page(at.href);
 		expect(texts(source, ".receipt .command")).toEqual(
 			run.seeds.map(
@@ -290,10 +292,9 @@ test("receipts on measured cells name every seed, the commit and suite-specific 
 			),
 		);
 		expect(texts(source, ".receipt")[0]).toContain(run.commit);
-		expect(texts(source, ".receipt dt")).toEqual(run.seeds.map(() => "Profile SHA-256"));
+		expect(texts(source, ".receipt dt")).toEqual(cell.status === "ok" ? run.seeds.map(() => "Profile SHA-256") : []);
 	}
 	for (const [path, cell] of Object.entries(voice.cells)) {
-		if (cell.status !== "ok") continue;
 		const [adapter, scenario] = path.split("/");
 		const source = page(`/voice/${scenario}/${adapter}/`);
 		expect(texts(source, ".receipt .command")).toEqual(
@@ -303,7 +304,8 @@ test("receipts on measured cells name every seed, the commit and suite-specific 
 			),
 		);
 		expect(texts(source, ".receipt")[0]).toContain(voice.commit);
-		expect(texts(source, ".receipt dt")).toContain("Corpus manifest SHA-256");
+		if (cell.status === "ok") expect(texts(source, ".receipt dt")).toContain("Corpus manifest SHA-256");
+		else expect(texts(source, ".receipt dt")).toEqual([]);
 	}
 });
 

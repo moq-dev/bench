@@ -81,15 +81,10 @@ export function cards(run: Run | VoiceRun, scenario?: string) {
 					["Propagation delay", `${link.delay_ms} ms on the impaired ${mode === "sender" ? "uplink" : "downlink"}`],
 				);
 				if (seed.layers?.length) {
-					const seconds = run.warmup_s + config.duration_s;
-					const layers = seed.layers.map((layer) => {
-						const size = layer.width && layer.height ? ` (${layer.width}×${layer.height})` : "";
-						return `${layer.name}${size} · ${Math.round((8 * layer.bytes_sent) / seconds)} bps`;
-					});
-					facts.push([
-						adapter.topology === "sfu" ? "Simulcast sent, call average" : "Ladder sent, call average",
-						layers.join(", "),
-					]);
+					const layers = seed.layers.map(({ name, width, height }) =>
+						width && height ? `${name} (${width}×${height})` : name,
+					);
+					facts.push([adapter.topology === "sfu" ? "Simulcast layers" : "Ladder renditions", layers.join(", ")]);
 				}
 			} else if ("groups" in run && "codec" in seed) {
 				const config = run.scenarios[key];
@@ -107,29 +102,49 @@ export function cards(run: Run | VoiceRun, scenario?: string) {
 		});
 }
 
-/** These optional observations live only in adapter.json, which public builds do not download. */
+interface Socket {
+	local: string | null;
+	remote: string;
+	monotonic_ms: number;
+}
+
+/** These observations live only in adapter.json, which public builds do not download. */
 export function extras(raw: {
 	audio_decoder?: string;
-	audio_encoder?: string;
 	audio_codec?: string;
-	signaling_path?: string;
-	signaling_hosts?: string[];
-	agent?: { signaling_peers?: string[] };
+	video_codec?: string;
+	signaling?: Socket[];
+	agent?: { signaling?: Socket[] };
 	simulcast?: { encodings: { rid: string; max_bitrate?: number }[] };
+	publisher_reports?: { renditions: Record<string, { bitrate?: number }> }[];
 }) {
 	const facts: [string, string][] = [];
-	const hosts = [...new Set([...(raw.signaling_hosts ?? []), ...(raw.agent?.signaling_peers ?? [])])];
-	if (raw.signaling_path) facts.push(["Signaling path", raw.signaling_path]);
-	else if (hosts.length) {
-		const onLink = hosts.every((host) => /^10\.231\.0\.[123]$/.test(host));
-		facts.push(["Signaling path", `${onLink ? "On impaired link" : "Observed hosts"} · ${hosts.join(", ")}`]);
-	}
+	const sockets = [...(raw.signaling ?? []), ...(raw.agent?.signaling ?? [])];
+	const hosts = [...new Set(sockets.map(({ remote }) => remote.replace(/:\d+$/, "")))];
+	const onLink = hosts.every((host) => /^10\.231\.0\.[123]$/.test(host));
+	facts.push([
+		"Signaling path",
+		hosts.length ? `${onLink ? "On impaired link" : "Observed hosts"} · ${hosts.join(", ")}` : "Not observed",
+	]);
 	if (raw.audio_codec) facts.push(["Audio codec", raw.audio_codec]);
-	if (raw.audio_encoder) facts.push(["Audio encoder", raw.audio_encoder]);
 	if (raw.audio_decoder) facts.push(["Audio decoder", raw.audio_decoder]);
 	const limits = raw.simulcast?.encodings.flatMap((layer) =>
 		layer.max_bitrate == null ? [] : [`${layer.rid} · ${layer.max_bitrate} bps`],
 	);
 	if (limits?.length) facts.push(["Video bitrate limits", limits.join(", ")]);
+	// Publisher reports sample adaptive encoder targets. They cannot prove a configured ceiling.
+	const targets = new Map<string, { first: number; peak: number }>();
+	for (const { renditions } of raw.publisher_reports ?? []) {
+		for (const [name, { bitrate }] of Object.entries(renditions)) {
+			if (bitrate == null || name === "audio" || name.endsWith(".opus")) continue;
+			const target = targets.get(name);
+			if (target) target.peak = Math.max(target.peak, bitrate);
+			else targets.set(name, { first: bitrate, peak: bitrate });
+		}
+	}
+	if (targets.size) {
+		const rates = Array.from(targets, ([name, { first, peak }]) => `${name} · ${first} / ${peak} bps`);
+		facts.push(["Video targets, first / highest observed", rates.join(", ")]);
+	} else if (raw.video_codec && !limits?.length) facts.push(["Video bitrate target", "Not observed"]);
 	return facts;
 }

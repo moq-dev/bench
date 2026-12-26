@@ -4,22 +4,25 @@ import { command } from "@/lib/reproduce";
 
 interface Props { run: AnyRun; path: string }
 const { run, path } = Astro.props;
+const measured = run.cells[path].status === "ok";
 const published = run.kind === "published";
 ---
 <details class="receipt" data-base={run.base} data-manifest={published ? "yes" : "no"}>
-	<summary>{run.kind === "preview" ? "Reproduce this local preview" : "Reproduce this exact cell"}</summary>
-	{run.kind === "preview" && <p>Local evidence can change after a rerun. Rebuild the preview to keep the results, links and hashes in sync.</p>}
-	<p>{run.kind === "synthetic" ? "Example command for synthetic data. The commit is fictional." : "Run from a clean checkout of the measured commit."} <a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit}</code></a></p>
+	<summary>{!measured ? "Run this cell" : run.kind === "preview" ? "Reproduce this local preview" : "Reproduce this exact cell"}</summary>
+	{!measured ? <p>This cell has no verified capture. The commands use the run configuration.</p> : run.kind === "preview" && <p>Local evidence can change after a rerun. Rebuild the preview to keep the results, links and hashes in sync.</p>}
+	<p>{run.kind === "synthetic" ? "Example command for synthetic data. The commit is fictional." : "Run from a clean checkout of this commit."} <a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit}</code></a></p>
 	{run.seeds.map(seed => (
-		<div class={`s s-${seed}`} data-folder={`${path}/${seed}/`}>
+		<div class={measured ? `s s-${seed}` : "unmeasured"} data-folder={`${path}/${seed}/`}>
 			<div class="bar"><strong>Seed {seed}</strong><button type="button">Copy command</button></div>
 			<code class="command">{command(run.suite,path,seed)}</code>
-			<p>{published ? <a href={`${run.base}files.json`}>Check against files.json</a> : "Local evidence without a published manifest"}</p>
-			<dl>
-				<div><dt><a href={`${run.base}${path}/${seed}/profile.toml`}>Profile</a> SHA-256</dt><dd><code>—</code></dd></div>
-				{run.suite === "voice" && <div><dt><a href={`${run.base}${path}/${seed}/report.json`}>Corpus manifest</a> SHA-256</dt><dd><code>—</code></dd></div>}
-			</dl>
-			<p role="status" />
+			{measured && <Fragment>
+				<p>{published ? <a href={`${run.base}files.json`}>Check against files.json</a> : "Local evidence without a published manifest"}</p>
+				<dl>
+					<div><dt><a href={`${run.base}${path}/${seed}/profile.toml`}>Profile</a> SHA-256</dt><dd><code>—</code></dd></div>
+					{run.suite === "voice" && <div><dt><a href={`${run.base}${path}/${seed}/report.json`}>Corpus manifest</a> SHA-256</dt><dd><code>—</code></dd></div>}
+				</dl>
+				<p role="status" />
+			</Fragment>}
 		</div>
 	))}
 </details>
@@ -43,8 +46,9 @@ const published = run.kind === "published";
 			});
 			const folder = row.dataset.folder ?? "";
 			const status = row.querySelector("[role=status]");
+			if (!status) continue;
 			const load = async () => {
-				if (!receipt.open || row.offsetParent === null || !status || row.dataset.loaded) return;
+				if (!receipt.open || row.offsetParent === null || row.dataset.loaded) return;
 				status.textContent = "Checking evidence…";
 				try {
 					const listing = receipt.dataset.manifest === "yes" ? files(`${base}files.json`) : undefined;
@@ -68,8 +72,9 @@ const published = run.kind === "published";
 <style>
 	.receipt { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem; background: var(--surface); overflow-wrap: anywhere; }
 	summary { cursor: pointer; font-weight: 600; }
-	.receipt > p, .s { margin-top: .8rem; }
-	.s, dl { gap: .6rem; min-width: 0; }
+	.receipt > p, .s, .unmeasured { margin-top: .8rem; }
+	.unmeasured { display: grid; }
+	.s, .unmeasured, dl { gap: .6rem; min-width: 0; }
 	.command { padding: .8rem; background: var(--paper); user-select: all; }
 	dl { display: grid; }
 	dt, p { color: var(--soft); font-size: .9rem; }

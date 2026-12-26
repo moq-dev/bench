@@ -375,23 +375,48 @@ test("cards keep receiver evidence and CPU maxima within the requested scenario"
 	expect(example()?.source).toBeNull();
 });
 
-test("adapter-only details require live observations", () => {
-	expect(extras({})).toEqual([]);
-	expect(extras({ agent: { signaling_peers: ["10.231.0.1", "10.231.0.3"] } })).toContainEqual([
-		"Signaling path",
-		"On impaired link · 10.231.0.1, 10.231.0.3",
-	]);
+test("cards read signaling sockets on both ends, including a rebind and LiveKit's missing local address", () => {
+	const local = "10.231.0.1:40001";
+	const remote = "10.231.0.2:50000";
 	expect(
 		extras({
-			signaling_hosts: ["10.231.0.2"],
+			signaling: [{ local, remote, monotonic_ms: 0 }],
+			agent: {
+				signaling: [
+					{ local: remote, remote: local, monotonic_ms: 0 },
+					{ local: remote, remote: "10.231.0.3:40001", monotonic_ms: 5002 },
+				],
+			},
+		}),
+	).toEqual([["Signaling path", "On impaired link · 10.231.0.2, 10.231.0.1, 10.231.0.3"]]);
+	expect(extras({ signaling: [{ local: null, remote: "10.231.0.2:7880", monotonic_ms: 0 }] })).toEqual([
+		["Signaling path", "On impaired link · 10.231.0.2"],
+	]);
+	expect(extras({})).toEqual([["Signaling path", "Not observed"]]);
+});
+
+test("cards distinguish video limits from observed targets and ignore Opus renditions", () => {
+	expect(extras({ video_codec: "h264" })).toContainEqual(["Video bitrate target", "Not observed"]);
+	expect(
+		extras({
+			video_codec: "h264",
 			audio_decoder: "libopus",
 			simulcast: { encodings: [{ rid: "q", max_bitrate: 160000 }] },
 		}),
 	).toEqual([
-		["Signaling path", "On impaired link · 10.231.0.2"],
+		["Signaling path", "Not observed"],
 		["Audio decoder", "libopus"],
 		["Video bitrate limits", "q · 160000 bps"],
 	]);
+	expect(
+		extras({
+			publisher_reports: [
+				{ renditions: { "0.avc3": { bitrate: 1000 }, "1.opus": { bitrate: 32000 } } },
+				{ renditions: { "0.avc3": { bitrate: 3000 }, "video/low": { bitrate: 500 }, audio: { bitrate: 32000 } } },
+				{ renditions: { "0.avc3": { bitrate: 2000 } } },
+			],
+		}),
+	).toContainEqual(["Video targets, first / highest observed", "0.avc3 · 1000 / 3000 bps, video/low · 500 / 500 bps"]);
 });
 
 test("receipts check both raw files before showing a corpus digest", async () => {

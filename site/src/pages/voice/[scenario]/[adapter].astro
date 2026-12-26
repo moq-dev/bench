@@ -67,7 +67,10 @@ const raw = [
 	/>
 
 	{found.status !== "ok" ? (
-		<Gap cell={found} />
+		<Fragment>
+			<Gap cell={found} />
+			<Reproduce run={run} path={cell(id, name)} />
+		</Fragment>
 	) : (
 		<Fragment>
 			{turns.map((turn, i) => (
