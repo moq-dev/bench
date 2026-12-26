@@ -155,6 +155,15 @@ class Simulcast(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "180p invalid frame progress"):
             simulcast.verify(RELAY_CLEAN, broken | {"publisher_reports": timeline})
         for rung in ("180p", "360p"):
+            # Native stats omit zero counters. Neither representation proves
+            # that the lower rung advanced in the first report.
+            for first in ({}, {"frames": 0}):
+                with self.subTest(rung=rung, first=first):
+                    stalled = reports()
+                    stalled[0]["renditions"][rung] = first
+                    with self.assertRaisesRegex(ValueError, f"{rung} invalid frame progress in publisher report 1"):
+                        simulcast.verify(replace(RELAY_CLEAN, adapter="moq-native-relay"),
+                                         manifest | {"publisher_reports": stalled})
             for index in (1, len(timeline) // 2, len(timeline) - 1):
                 with self.subTest(rung=rung, index=index):
                     stalled = reports()

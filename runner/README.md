@@ -250,9 +250,13 @@ transmitted (`name`, `frames_sent`, `bytes_sent`).
 In sender mode, the relay peer also requests the two lower rungs over loopback.
 Both exporters must stay alive through the clip. On Clean all three rungs
 must transmit, and the lower two must keep advancing in the publisher's
-one-second reports during playback. An impaired upload must transmit at least
-the lowest rung and can leave only consecutive top rungs dormant. In receiver
-mode the player alone selects renditions and Clean requires 720p.
+one-second reports during playback, including warmup. The first report must
+show frames on both lower rungs. Native reports follow the publisher clock,
+so the first interval can be short. A tick before lower-rung demand reaches
+the publisher voids the capture even if later reports show progress.
+An impaired upload must transmit at least the lowest rung and can leave only
+consecutive top rungs dormant. In receiver mode the player alone selects
+renditions and Clean requires 720p.
 
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
