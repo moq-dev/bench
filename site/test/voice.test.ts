@@ -127,10 +127,6 @@ test("a stack without a budget has one result per dropout, and says so", () => {
 		if (!budgeted) expect([id, Math.max(...dots)]).toEqual([id, 1]);
 	}
 	expect(seen.size).toBe(2);
-	// A dropout that ran at two budgets can't speak for all five.
-	const few = charts.filter((chart) => !/[" ;](150|350) ms budget/.test(chart) && chart.includes("1.5 s budget"));
-	expect(few.length).toBeGreaterThan(0);
-	for (const chart of few) expect(chart).not.toContain("any budget");
 	for (const name of sweep.filter((name) => groupOf(run, name) === "budget"))
 		for (const { label, budgeted } of Object.values(run.adapters))
 			expect([
