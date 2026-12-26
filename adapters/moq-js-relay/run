@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run one role of a MoQ JS broadcast through moq-relay, per the runner contract."""
 
-import json
 import os
 import re
 import subprocess
