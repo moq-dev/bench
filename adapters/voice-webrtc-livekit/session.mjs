@@ -1,12 +1,12 @@
 // Run one LiveKit endpoint: the agent also owns the SFU.
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -49,19 +49,11 @@ function token(key, identity) {
 	return body + '.' + createHmac('sha256', key).update(body).digest('base64url');
 }
 
-async function freePort(open) {
-	const socket = open();
-	await once(socket, 'listening');
-	const { port } = socket.address();
-	socket.close();
-	await once(socket, 'close');
-	return port;
-}
-
 async function startServer() {
 	const key = randomBytes(32).toString('hex');
-	const udp = await freePort(() => createSocket('udp4').bind(0, config.bind_ip));
-	const port = await freePort(() => net.createServer().listen(0, HOST));
+	// Each run owns the agent netns. Let LiveKit bind the same ports as the A/V SFU.
+	const port = 7880;
+	const udp = 7882;
 	const settings = {
 		port,
 		bind_addresses: [HOST],
@@ -87,7 +79,7 @@ async function openPage(speech, capture, room) {
 	const session = await open({
 		role: config.role,
 		page: HERE + '/page.mjs',
-		sdk: HERE + '/node_modules/livekit-client/dist/livekit-client.umd.js',
+		sdk: join(process.env.BENCH_LIVEKIT_CLIENT, 'dist/livekit-client.umd.js'),
 		files: { speech },
 		uploads: { capture: async (request) => writeWav(capture, Buffer.concat(await request.toArray())) },
 		room,
@@ -197,7 +189,7 @@ async function caller() {
 	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
 	let connect_ms;
-	if (config.scenario_kind === 'cold-connect') {
+	if (config.call_mode === 'cold-connect') {
 		// The caller is already talking when it dials.
 		[origin, connect_ms] = await Promise.all([speak(), page.call('join', options)]);
 	} else {

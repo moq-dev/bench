@@ -8,11 +8,9 @@ import select
 import socket
 import threading
 import time
-import tomllib
 import wave
 from pathlib import Path
 
-POLICY = tomllib.loads((Path(__file__).parents[2] / "profiles/voice-epoch-1/policy.toml").read_text())
 PAYLOAD = bytes(range(256)) * 4
 ROTATED = "10.231.0.3"
 
@@ -93,24 +91,24 @@ def connect(host, target, tcp):
     return sock
 
 
-def stream(host, target, tcp, seconds, rebind, events):
+def stream(host, target, tcp, seconds, events):
     """Send paced payloads, reconnecting once the runner rotates the address."""
     sock = connect(host, target, tcp)
     emit(events, "utterance_started")
     sent = received = position = 0
     tick = time.monotonic()
     heard = tick
-    end = None if rebind else tick + seconds
+    end = tick + seconds
     # A stalled host may restore the link late, so finish only on live traffic.
-    while end is None or tick < end or tick - heard > 0.5:
-        if end is None:
+    while tick < end or tick - heard > 0.5:
+        if host != ROTATED:
             try:
                 rotated = connect(ROTATED, target, tcp)
             except OSError:
                 pass
             else:
                 sock.close()
-                sock, position, end = rotated, 0, tick + seconds
+                sock, position, host = rotated, 0, ROTATED
         try:
             sock.sendall(PAYLOAD)
             sent += len(PAYLOAD)
@@ -124,7 +122,7 @@ def stream(host, target, tcp, seconds, rebind, events):
                 heard = time.monotonic()
         except OSError:
             # The old source address disappears just before its replacement binds.
-            if end is not None:
+            if host == ROTATED:
                 raise
         tick += 0.02
         time.sleep(max(0, tick - time.monotonic()))
@@ -133,26 +131,27 @@ def stream(host, target, tcp, seconds, rebind, events):
 
 def main():
     parser = argparse.ArgumentParser()
-    for flag in ("role", "bind-ip", "adapter", "scenario", "input-dir", "impairment-endpoint", "uplink-asset", "downlink-asset"):
+    for flag in ("role", "bind-ip", "adapter", "input-dir", "impairment-endpoint", "uplink-asset", "downlink-asset"):
         parser.add_argument(f"--{flag}", required=True)
     for flag in ("control-dir", "output-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--min-latency-ms", type=int, default=0)
     parser.add_argument("--max-latency-ms", type=int, required=True)
     parser.add_argument("--tts-speed", type=float, required=True)
+    parser.add_argument("--call-mode", required=True, choices=("normal", "cold-connect", "aec"))
+    parser.add_argument("--aec-params", type=json.loads)
     args = parser.parse_args()
+    if (args.call_mode == "aec") != (args.aec_params is not None):
+        parser.error("room parameters must accompany aec only")
+    if (args.output_dir / "profile.toml").exists():
+        parser.error("runner exposed its profile")
     host, port = args.impairment_endpoint.split(":")
     target = host, int(port)
     transport = {"ws-opus": "websocket", "moq-native-direct": "quic",
                  "moq-js-direct": "webtransport"}[args.adapter]
     tcp = transport == "websocket"
     done = args.control_dir / "done"
-    profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
-    steps = [step for way in ("up", "down") for step in profile[way].get("steps", [])]
-    stop_early = "FIXTURE_STOP_EARLY" in os.environ
-    rebind = any(step.get("rebind") for step in steps) and not stop_early
-    # Run past the last configured step so every phase sees live traffic.
-    last = 0 if stop_early or rebind or not steps else max(float(step["at"].removesuffix("s")) for step in steps)
+    seconds = float(os.environ.get("FIXTURE_SECONDS", "1"))
     common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus", "codec": "opus",
               "topology": "direct-browser-server" if transport == "webtransport" else "direct",
               "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
@@ -175,7 +174,7 @@ def main():
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}
     else:
-        sock, sent, received = stream(args.bind_ip, target, tcp, last + 1, rebind, args.events_out)
+        sock, sent, received = stream(args.bind_ip, target, tcp, seconds, args.events_out)
         with sock:
             hop = {"local": address(sock.getsockname()), "remote": address(sock.getpeername())}
             if tcp:
@@ -194,9 +193,8 @@ def main():
             manifest["presentation"] = {"audio_output_ms": 30}
             manifest["playout"] = {"speaker_withdrawn_ms": 0}
         manifest.update(json.loads(os.environ.get("FIXTURE_CALLER", "{}")))
-        metadata.update(scenario=args.scenario, scenario_kind=POLICY["scenarios"][args.scenario]["kind"])
-        if args.scenario == "aec":
-            metadata.update({key: profile[key] for key in ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")})
+        if args.call_mode == "aec":
+            metadata.update(args.aec_params)
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
 

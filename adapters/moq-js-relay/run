@@ -17,7 +17,8 @@ from evidence import active, egress, offered
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "moq-native"))
 from adapter import await_file, demand, publish, verify_demand  # noqa: E402
 
-PAGE, RELAY = (Path(os.environ[name]) for name in ("BENCH_MOQ_JS_RELAY", "BENCH_MOQ_NATIVE"))
+PAGE = Path(__file__).resolve().parents[2] / ".tmp/moq-js-relay"
+RELAY = Path(os.environ["BENCH_MOQ_NATIVE"])
 
 
 def start_relay(ip):
@@ -61,7 +62,7 @@ def main():
                 with ExitStack() as stack:
                     if args.mode == "sender":
                         exporters = demand(stack, address["port"])
-                    observed, decoded = browse(args, "127.0.0.1", address, work, ladder=True)
+                    observed, decoded = browse(args, "127.0.0.1", address | {"metrics": metrics}, work, ladder=True)
                     if args.mode == "sender":
                         verify_demand(exporters)
                         publish(args.control_dir / "received", {})

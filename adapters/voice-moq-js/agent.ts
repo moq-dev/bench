@@ -4,7 +4,7 @@
  * Direct accepts the caller's WebTransport session itself. Relay dials the relay the caller also
  * dials. Everything after the session is shared, so the hop is the only difference between rows.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Libav } from "@moq/browser";
 import { Duration } from "@moq/clock";
@@ -152,6 +152,8 @@ async function reply() {
 	for await (const { at, samples } of synthesize()) {
 		if (!handoffs.length) {
 			base = Math.round(at * 1000);
+			appendFileSync(config.events_out, JSON.stringify({ event: "first_audio", monotonic_ms: at }) + "\n");
+			// The caller uses the same origin for its downlink timestamps.
 			signal("reply", { monotonic_ms: at });
 		}
 		if (failure) throw failure;
