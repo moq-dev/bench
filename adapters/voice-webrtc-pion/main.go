@@ -36,7 +36,7 @@ type config struct {
 	EventsOut    string         `json:"events_out"`
 	Uplink       string         `json:"uplink"`
 	Downlink     string         `json:"downlink"`
-	ScenarioKind string         `json:"scenario_kind"`
+	CallMode     string         `json:"call_mode"`
 	Metadata     map[string]any `json:"metadata"`
 }
 
@@ -125,7 +125,7 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	if err != nil {
 		return err
 	}
-	bps, hz, err := p.codec.settings()
+	bps, hz, mode, err := p.codec.settings()
 	if err != nil {
 		return err
 	}
@@ -147,8 +147,8 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	manifest := map[string]any{
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
 		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
-		"bitrate_bps": bps, "min_latency_ms": p.speaker.floor.Milliseconds(),
-		"max_latency_ms": p.speaker.limit.Milliseconds(),
+		"bitrate_bps": bps, "opus_mode": mode, "min_latency_ms": p.speaker.floor.Milliseconds(),
+		"max_latency_ms":  p.speaker.limit.Milliseconds(),
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
 		"sdp_features": negotiated(p.CurrentLocalDescription().SDP, p.CurrentRemoteDescription().SDP),
 		"versions":     map[string]string{"pion": version}, "media_interface": media,
@@ -461,7 +461,7 @@ func (c *config) caller(ctx context.Context) error {
 	}
 	dialed := time.Now()
 	// A cold caller is already talking. Pion drops what a track writes before it connects.
-	cold := c.ScenarioKind == "cold-connect"
+	cold := c.CallMode == "cold-connect"
 	if cold {
 		if err := talk(dialed); err != nil {
 			return err
@@ -549,7 +549,7 @@ func execute() error {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return err
 	}
-	if c.ScenarioKind == "aec" {
+	if c.CallMode == "aec" {
 		return errors.New("Pion has no echo canceller for the aec scenario")
 	}
 	if err := os.Chdir(c.ControlDir); err != nil {

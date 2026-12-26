@@ -1,11 +1,10 @@
 # LiveKit SFU
 
-From the repository root on Linux, install the pinned SDK
-before starting the runner. The namespaces have no route for downloads. The
-dev shell supplies Chromium and LiveKit Server.
+Run from the repository root on Linux. The dev shell supplies Chromium,
+LiveKit Server and the [pinned browser SDK](client.nix) shared with the
+[Voice adapter](../voice-webrtc-livekit/). Both load it from `BENCH_LIVEKIT_CLIENT`.
 
 ```sh
-nix develop --command bun install --cwd adapters/webrtc-livekit-sfu --frozen-lockfile
 quest gate nix develop --command python3 -m runner .tmp/livekit --adapter webrtc-livekit-sfu --scenario low-bw
 ```
 

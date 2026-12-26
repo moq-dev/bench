@@ -83,6 +83,9 @@ export interface Seed {
 	resolutions: Record<string, number>;
 	encoder: string;
 	decoder: string;
+	h264_profile: string;
+	audio_bitrate_bps: number;
+	opus_mode: "voip" | "audio" | null;
 	hop: { local?: string; remote: string };
 	presentation: "runner" | "browser";
 	encoded_bytes: number;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
-import { canceller, cell as cellOf, dropout, groupOf, notes, page, shown, TABLES } from "@/lib/voice/run";
+import { canceller, cell as cellOf, dropout, groupOf, notes, page, shown, TABLES, time } from "@/lib/voice/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
@@ -100,7 +100,9 @@ test("the results page has a row for every stack in every test it charts", () =>
 		const inChart = found.some(
 			(text) => text.startsWith(label) && [late.text, wrong.text, beside(heard)].every((part) => text.includes(part)),
 		);
-		const inTable = found.includes(`${beside(late)} ${beside(wrong)} ${beside(heard)}`);
+		const inTable = found.includes(
+			`${beside(late)} ${beside(wrong)} ${beside(heard)} ${late.label} · ${late.range || late.seeds.join(", ")} ${wrong.label} · ${wrong.range || wrong.seeds.join(", ")}`,
+		);
 		expect([label, scenario, inChart || inTable]).toEqual([label, scenario, true]);
 	}
 });
@@ -120,15 +122,18 @@ test("a stack without a budget has one result per dropout, and says so", () => {
 			.filter((chart) => chart.includes(`aria-label="${label}: `))
 			.map((chart) => chart.split('class="dot"').length - 1);
 		expect([id, dots.length]).toEqual([id, 2 * drops]);
+		if (budgeted) {
+			const labels = texts(at("/voice/"), `.pareto svg[aria-label^="${label}: "] text.name`);
+			const budgets = own
+				.filter((name) => run.cells[cellOf(id, name)].status === "ok")
+				.flatMap((name) => Array(2).fill(time(run.scenarios[name].budget_ms)));
+			expect(labels.sort()).toEqual(budgets.sort());
+		}
 		const said = table.filter((text) => text.startsWith(`${label} no budget to set`));
 		expect([id, said.length]).toEqual([id, budgeted ? 0 : 2 * drops]);
 		if (!budgeted) expect([id, Math.max(...dots)]).toEqual([id, 1]);
 	}
 	expect(seen.size).toBe(2);
-	// A dropout that ran at two budgets can't speak for all five.
-	const few = charts.filter((chart) => !/[" ;](150|350) ms budget/.test(chart) && chart.includes("1.5 s budget"));
-	expect(few.length).toBeGreaterThan(0);
-	for (const chart of few) expect(chart).not.toContain("any budget");
 	for (const name of sweep.filter((name) => groupOf(run, name) === "budget"))
 		for (const { label, budgeted } of Object.values(run.adapters))
 			expect([

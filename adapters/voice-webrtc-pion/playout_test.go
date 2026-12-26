@@ -106,8 +106,8 @@ func TestOpusRoundTrip(t *testing.T) {
 	if _, err := c.decode(data); err != nil {
 		t.Fatal(err)
 	}
-	bps, hz, err := c.settings()
-	if err != nil || bps != opusRate || hz != rate || c.channels != 1 {
-		t.Fatalf("%d %d %d %v", bps, hz, c.channels, err)
+	bps, hz, mode, err := c.settings()
+	if err != nil || bps != opusRate || hz != rate || mode != "voip" || c.channels != 1 {
+		t.Fatalf("%d %d %s %d %v", bps, hz, mode, c.channels, err)
 	}
 }
