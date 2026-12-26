@@ -229,7 +229,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 		if (!aec) {
 				// Prefer received-RTP progress, but never let a silent reverse path
 				// prevent the caller from signaling the turn.
-				await Promise.race([canReply.promise, sleep(TAIL_MS)]);
+				await Promise.race([canReply.promise, sleep(SETTLE_MS)]);
 			await recovery;
 			await signal('turn');
 		}
