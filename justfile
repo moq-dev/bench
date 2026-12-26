@@ -25,7 +25,7 @@ voice *args:
 	python3 -m runner.voice runs/voice-1/new-run {{args}}
 
 # Build synthetic site data locally.
-site *args:
+site:
 	rm -rf .tmp/site-data site/dist
 	python3 -m publish synthetic .tmp/site-data
 	cd site && bun install --frozen-lockfile && BENCH_DATA=$PWD/../.tmp/site-data bun run build
