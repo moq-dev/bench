@@ -28,7 +28,7 @@ async function send(writable) {
 		if (live && at % 960 === 480) {
 			clip.handoffs.push(now());
 			if (at === 480) postMessage({ started: { origin: clip.origin, handoff: clip.handoffs[0] } });
-			if (at + 480 >= clip.pcm.length) postMessage({ handoffs: clip.handoffs });
+			if (at + 480 >= Math.ceil(clip.pcm.length / 960) * 960) postMessage({ handoffs: clip.handoffs });
 		}
 		try {
 			await writer.write(frame);
