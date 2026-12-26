@@ -85,13 +85,10 @@ Steps:
 - [Fix A/V freeze threshold, audio PLC alignment, lip-sync tails, effective FPS, and 180p barcode](/quest/m0/bias-av-grader-and-barcode.md) - fixes freeze/cadence, NetEq PLC credit, negative lip sync, effective FPS, and 180p barcode readability
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - removes MoQ JS double-hop capture overhead and `composited()` stall subtraction
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - mirrors wireless loss/jitter onto ACK/RTCP paths and counts offered vs delivered A/V wire bitrate
-- [Plot real per-seed trade-off points, coverage annotations, and partial-outage markers](/quest/m1/bias-honest-tradeoff-charts.md) - replaces synthetic cross-seed medians with real per-seed medoid points, visible coverage labels, and outage markers
 
 ## Related
 
-- [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - publishes portable charts and `summary.json` for `README.md` and `moq.dev`
 - [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - enriches `bench.moq.dev` scenario and cell pages
-- [Annotate trends with component versions and emit run-over-run regression diffs](/quest/m1/version-trends-and-regression-diff.md) - adds version markers and CI regression diffs across published runs
 
 ## Closes
 

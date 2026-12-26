@@ -127,13 +127,13 @@ func pins(f format) (map[string]string, error) {
 
 // options are the runner's arguments for one role.
 type options struct {
-	role, adapter, scenario, kind string
-	input, output, control        string
-	bind, endpoint                string
-	manifest, events              string
-	uplink, downlink              string
-	minLatency, latency           int
-	speed                         float64
+	role, adapter, kind    string
+	input, output, control string
+	bind, endpoint         string
+	manifest, events       string
+	uplink, downlink       string
+	minLatency, latency    int
+	speed                  float64
 }
 
 func (o options) event(name string, at float64) error {
