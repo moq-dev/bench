@@ -23,7 +23,7 @@ test("words, lateness and quality always come with what they cost or do not cove
 	const pairs = {
 		[WRONG]: [HEARD, LATE],
 		"uplink.entity_accuracy_pct": [HEARD, LATE],
-		[LATE]: [WRONG, HEARD],
+		[LATE]: ["uplink.trailing_lost_ms", WRONG, HEARD],
 		"downlink.visqol_mos": ["downlink.audio_coverage_pct", "downlink.silence_pct"],
 		"downlink.latency_ms.p95": ["downlink.audio_coverage_pct"],
 		"downlink.ttfa_ms": ["downlink.speech_coverage_pct"],
@@ -37,11 +37,11 @@ test("words, lateness and quality always come with what they cost or do not cove
 });
 
 test("speech that never came is never on time", () => {
-	const dead = measured.find(({ cell }) => cell.summary[LATE] === null);
+	const dead = measured.find(({ cell }) => Object.values(cell.seeds).filter((seed) => seed.metrics[LATE] === null).length === 1);
 	if (!dead) throw new Error("the synthetic run lost its dead cell");
 	const late = readout(run, dead.cell, LATE);
-	expect([late.text, beside(late)]).toEqual(["1 of 3 never", "1 of 3 never arrived"]);
-	expect(at(page(dead.scenario))).toContain("never arrived");
+	expect([late.text, beside(late)]).toEqual(["1 of 3 cut short", "1 of 3 cut short"]);
+	expect(at(page(dead.scenario))).toContain("cut short");
 	for (const [path, source] of html) expect([path, /(never|none) late/.test(source)]).toEqual([path, false]);
 });
 

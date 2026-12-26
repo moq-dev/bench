@@ -168,9 +168,24 @@ class VoiceGolden(unittest.TestCase):
         self.assertNotIn("asr_model_sha256", result)
         validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
 
+    def test_turn_ending_counts_only_unreceived_speech(self):
+        reference = fixture()
+        corpus = {"transcript": "hello", "speech_windows_ms": [[0, 1000], [1500, 1700]]}
+        # A matched pause after the turn cannot stand in for its ending.
+        for end, lost, late in ((1700, 0, 60), (1510, 190, 60), (1000, 200, None), (900, 300, None), (0, 1200, None)):
+            with self.subTest(end=end):
+                capture = reference.copy()
+                capture[end * 48:1700 * 48] = 0
+                scores, _ = score_uplink(reference, np.pad(capture, (60 * 48, 0)), corpus, hypothesis="hello")
+                self.assertEqual(scores["trailing_lost_ms"], lost)
+                self.assertEqual(scores["end_of_turn_ms"], late)
+        scores, _ = score_uplink(reference, [], dict(corpus, speech_windows_ms=[[0, 100]]), hypothesis="")
+        self.assertEqual(scores["trailing_lost_ms"], 100)
+        self.assertIsNone(scores["end_of_turn_ms"])
+
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (14, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (15, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -187,7 +202,7 @@ class VoiceGolden(unittest.TestCase):
             validate(dict(report, schema_version=version, **provenance))
         with self.assertRaisesRegex(ValueError, "corpus_manifest_sha256"):
             validate(dict(report, schema_version=7, **provenance))
-        for version in (7, 8):
+        for version in range(7, 15):
             validate(dict(report, schema_version=version, corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance))
         for version in (0, -1, True, 2, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):

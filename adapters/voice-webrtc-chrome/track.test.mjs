@@ -28,11 +28,11 @@ test('a clip starts after it is requested and each block follows its last sample
 			clock = at;
 			callback();
 		});
-	play = new Int16Array(960).fill(1234, 0, 480).fill(5678, 480);
+	play = new Int16Array(1440).fill(1234, 0, 480).fill(5678, 480, 960).fill(999, 960);
 	const writable = new WritableStream({
 		write({ timestamp, data }) {
 			written.push({ at: Math.round(clock), timestamp, first: data[0], last: data[479] });
-			if (written.length < 7) return;
+			if (written.length < 9) return;
 			done.resolve();
 			return new Promise(() => {});
 		},
@@ -42,10 +42,10 @@ test('a clip starts after it is requested and each block follows its last sample
 	await done.promise;
 
 	const [{ started }, { handoffs }] = posted;
-	assert.deepEqual([started.origin, started.handoff, ...handoffs].map(Math.round), [30, 40, 40]);
+	assert.deepEqual([started.origin, started.handoff, ...handoffs].map(Math.round), [30, 50, 50, 70]);
 	assert.equal(posted.length, 2);
 	const block = (at, value) => ({ at, timestamp: (at - 10) * 1000, first: value, last: value });
 	assert.deepEqual(written, [
-		block(0, 0), block(10, 0), block(20, 0), block(30, 0), block(40, 1234), block(50, 5678), block(60, 0),
+		block(0, 0), block(10, 0), block(20, 0), block(30, 0), block(40, 1234), block(50, 5678), block(60, 999), block(70, 0), block(80, 0),
 	]);
 });

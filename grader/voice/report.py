@@ -5,8 +5,9 @@ import math
 
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
-SCHEMA_VERSION = 14
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+SCHEMA_VERSION = 15
+TURN_LOSS_MS = 200.0
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
 EPOCH = 1
 SUITE = "voice"
 # Every file a graded cell holds.
@@ -37,6 +38,15 @@ def validate(report):
             if key in section and section[key] is not None:
                 if type(section[key]) not in (int, float) or not math.isfinite(section[key]) or section[key] < 0:
                     raise ValueError(f"invalid barge-in metric {key}")
+    if version >= 15 and isinstance(report.get("uplink"), dict):
+        up = report["uplink"]
+        lost = up.get("trailing_lost_ms")
+        if type(lost) not in (int, float) or not math.isfinite(lost) or lost < 0:
+            raise ValueError("missing or invalid trailing_lost_ms")
+        late = up.get("end_of_turn_ms")
+        if "end_of_turn_ms" not in up or (late is not None and (
+                type(late) not in (int, float) or not math.isfinite(late) or lost >= TURN_LOSS_MS)):
+            raise ValueError("missing or invalid end_of_turn_ms")
     if version >= 4:
         normalizer_version = report.get("text_normalizer_version")
         if type(normalizer_version) is not int or normalizer_version not in SUPPORTED_TEXT_NORMALIZER_VERSIONS:

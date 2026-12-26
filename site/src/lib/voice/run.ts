@@ -79,6 +79,7 @@ export const TABLES = [
 		label: "Caller to agent",
 		keys: [
 			"uplink.end_of_turn_ms",
+			"uplink.trailing_lost_ms",
 			"uplink.wer",
 			"uplink.speech_coverage_pct",
 			"uplink.entity_accuracy_pct",

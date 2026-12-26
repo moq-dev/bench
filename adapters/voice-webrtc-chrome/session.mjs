@@ -1,4 +1,7 @@
-// Run one endpoint's page. Signaling crosses between the roles as files in the control directory.
+// SDP crosses the impaired link. Only harness events use the control directory.
+import { once } from 'node:events';
+import http from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -15,6 +18,50 @@ const durationOf = (path) => (statSync(path).size - 44) / 96;
 
 const room = config.impulse && (await openRoom(path));
 let heard;
+
+// Use the same port for HTTP as the agent's announced UDP candidate.
+const peers = [];
+const answer = Promise.withResolvers();
+const restart = Promise.withResolvers();
+const restarted = Promise.withResolvers();
+let server;
+
+async function offer(description) {
+	server = http.createServer(async (request, response) => {
+		try {
+			const route = request.method + ' ' + request.url;
+			if (route === 'GET /offer') return response.end(JSON.stringify(description));
+			if (route !== 'POST /answer' && route !== 'POST /restart') return response.writeHead(404).end();
+			const remote = JSON.parse(Buffer.concat(await request.toArray()));
+			peers.push(request.socket.remoteAddress);
+			if (route === 'POST /answer') {
+				answer.resolve(remote);
+				response.end('null');
+			} else {
+				restart.resolve(remote);
+				response.end(JSON.stringify(await restarted.promise));
+			}
+		} catch (error) {
+			response.writeHead(500).end();
+			throw error;
+		}
+	});
+	server.listen(Number(description.address.split(':')[1]), config.bind_ip);
+	await once(server, 'listening');
+	process.stdout.write(JSON.stringify({ ready: description.address }) + '\n');
+}
+
+async function exchange(path, description) {
+	const request = http.request('http://' + config.impairment_endpoint + path, {
+		method: description ? 'POST' : 'GET',
+		// Restart on a fresh socket so the kernel selects the caller's new address.
+		agent: path === '/restart' ? false : undefined,
+	});
+	request.end(JSON.stringify(description));
+	const [response] = await once(request, 'response');
+	if (response.statusCode !== 200) throw Error('signaling failed: ' + path);
+	return JSON.parse(Buffer.concat(await response.toArray()));
+}
 
 async function signal(name, value) {
 	const interrupted = name === 'turn' && room?.command('interrupt');
@@ -38,22 +85,31 @@ const { page, close, call, version } = await open({
 try {
 	await page.exposeFunction('signal', signal);
 	await page.exposeFunction('signaled', (name) => published(join(config.control_dir, name)));
-	await page.exposeFunction('ready', (address) => void process.stdout.write(JSON.stringify({ ready: address }) + '\n'));
+	if (caller) {
+		await page.exposeFunction('exchange', exchange);
+		await page.exposeFunction('moved', () => !Object.values(networkInterfaces()).flat().some((a) => a.address === config.bind_ip));
+	} else {
+		await page.exposeFunction('offer', offer);
+		await page.exposeFunction('answer', () => answer.promise);
+		await page.exposeFunction('restartOffer', () => restart.promise);
+		await page.exposeFunction('restartAnswer', restarted.resolve);
+	}
 	// The far end as the room heard it, not as the page decoded it.
 	await page.exposeFunction('stopRoom', async () => void ({ audio: heard } = await room.command('stop')));
 	const { rtt, offset } = await calibrate(page);
 	const { origin_ms, audio, ...result } = await call('run', {
 		role: config.role, tuned: config.adapter === 'webrtc-chrome-tuned',
 		min_latency_ms: config.min_latency_ms, endpoint: config.impairment_endpoint,
-		rebind: config.scenario_kind === 'nat-rebind', cold: config.scenario_kind === 'cold-connect', aec: Boolean(room),
+		cold: config.scenario_kind === 'cold-connect', aec: Boolean(room),
 		clip_ms: durationOf(clip), peer_clip_ms: durationOf(peerClip), offset,
 	});
 	writeFileSync(join(config.output_dir, caller ? 'downlink_timestamps.json' : 'timestamps.json'), JSON.stringify({ origin_ms, audio: heard ?? audio }));
 	publish(observed, {
-		...result, clock_rtt_ms: rtt, chromium: version,
+		...result, signaling_peers: peers, clock_rtt_ms: rtt, chromium: version,
 		...(room && { presentation: { device: 'room' }, room: { gain: config.gain, render_tap_ms: durationOf(wav) } }),
 	});
 } finally {
+	server?.close();
 	await close();
 	room?.close();
 }

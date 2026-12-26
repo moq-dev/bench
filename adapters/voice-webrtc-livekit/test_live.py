@@ -28,6 +28,10 @@ class LiveKit(Live):
         self.assertEqual(manifest["bitrate_bps"], 32_000)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
         self.assert_cold(cells["cold-connect-200"], 200)
+        self.assertEqual(self.manifest(cells["cold-connect-200"])["signaling_hosts"], ["10.231.0.2"])
+        hosts = self.manifest(cells["nat-rebind"])["signaling_hosts"]
+        self.assertGreaterEqual(len(hosts), 2)
+        self.assertEqual(set(hosts), {"10.231.0.2"})
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
 

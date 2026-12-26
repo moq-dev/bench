@@ -22,19 +22,16 @@ type arrival struct {
 	at time.Time
 }
 
-// speaker logs when each frame is handed to a 48 kHz output, from a queue that
-// never holds more than the scenario's latency budget. An empty queue hands the
+// speaker logs when each frame is handed to a 48 kHz output. An empty queue hands the
 // next packet over on arrival, so the capture clock records the gap instead of
 // hiding it. The runner adds the output device's delay.
 type speaker struct {
 	floor   time.Duration
-	limit   time.Duration
 	queue   []arrival
 	firstAt time.Time
 	end     time.Time
 	next    uint32
 	started bool
-	dropped int
 	pcm     []int16
 	blocks  []block
 }
@@ -53,11 +50,6 @@ func (s *speaker) push(p *rtp.Packet, now time.Time) {
 		s.firstAt = now
 	}
 	s.queue = slices.Insert(s.queue, i, arrival{p, now})
-	if time.Duration(len(s.queue))*period > s.limit {
-		// Stay current, like NetEq discarding a full buffer.
-		s.queue = s.queue[1:]
-		s.dropped++
-	}
 }
 
 // pop returns the next due packet and the instant its first sample is handed over.

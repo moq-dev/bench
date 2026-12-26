@@ -368,7 +368,8 @@ values, encoded byte counters for both directions, component pins, and the selec
 media hop. Command-line declarations are never accepted as runtime evidence.
 
 Each executable runs twice, with `--adapter` naming the row and `--role` set
-to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
+to `agent` or `caller`. Use `--control-dir` for harness coordination, including port discovery and
+turn events. WebRTC offers, answers and reconnects cross the impaired veth. Use
 `--bind-ip` for the local media socket. The agent binds the requested
 `--impairment-endpoint` at port zero, prints one flushed JSON line such as
 `{"ready":"10.231.0.2:41234"}` with its assigned address, then serves media.
@@ -459,8 +460,12 @@ The runner refuses two scenarios with the same link and budget.
 
 A manifest's `max_latency_ms` is the skip ceiling the live receiver applied, and `min_latency_ms` is
 the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitterBufferTarget` is a
-floor only, and TCP delivers every byte in order, so all Chromium and WebSocket rows report
-`max_latency_ms: null` (with Chromium rows listing measured jitter-buffer waits in `buffer_wait_ms`).
+floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
+rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
+
+Voice schema 15 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
+last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 

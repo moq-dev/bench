@@ -47,7 +47,7 @@ function capture(track) {
 	};
 }
 
-globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, rebind, cold, aec, clip_ms, peer_clip_ms, offset }) => {
+globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset }) => {
 	const caller = role === 'caller';
 	// The host placed performance.now() on its CLOCK_MONOTONIC.
 	const shift = offset - performance.timeOrigin;
@@ -81,7 +81,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, rebind, cold, a
 		if (pc.connectionState === 'connected') connected.resolve();
 		if (['disconnected', 'failed'].includes(pc.connectionState)) restart.resolve();
 		// ICE recovers from a disconnect by itself once a blackout ends.
-		if (pc.connectionState === 'failed' && !rebind) reportError(Error('connection failed'));
+		if (pc.connectionState === 'failed') reportError(Error('connection failed'));
 	};
 	pc.oniceconnectionstatechange = () => {
 		if (pc.iceConnectionState === 'connected') timing.ice ??= now();
@@ -118,25 +118,24 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, rebind, cold, a
 
 	const local = [];
 	if (caller) {
-		const offer = await signaled('offer');
 		timing.start = now();
 		// A cold caller speaks while dialing, so setup counts against its first words.
 		if (cold) speak().catch(reportError);
-		const { sdp } = pinCandidate(offer.sdp, endpoint);
+		const remote = await exchange('/offer');
+		const { sdp } = pinCandidate(remote.sdp, endpoint);
 		pc.addTrack(track);
 		await pc.setRemoteDescription({ type: 'offer', sdp });
 		prefer();
 		const answer = await describe(() => pc.createAnswer());
 		local.push(answer.address);
-		await signal('answer', answer);
+		await exchange('/answer', answer);
 	} else {
 		pc.addTrack(track);
 		prefer();
-		const offer = await describe(() => pc.createOffer());
-		local.push(offer.address);
-		await signal('offer', offer);
-		await ready(offer.address);
-		await pc.setRemoteDescription(await signaled('answer'));
+		const localOffer = await describe(() => pc.createOffer());
+		local.push(localOffer.address);
+		await offer(localOffer);
+		await pc.setRemoteDescription(await answer());
 	}
 	await connected.promise;
 	timing.connected = now();
@@ -177,28 +176,24 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, rebind, cold, a
 	// The standard recovery from a dead path: an ICE restart from the moved side.
 	let restarts = 0;
 	async function recover() {
-		await restart.promise;
 		connected = Promise.withResolvers();
-		if (caller) {
-			let offer;
-			// The old address goes before the new one arrives. Gather until it has.
-			while (!offer) {
-				pc.restartIce();
-				offer = await describe(() => pc.createOffer(), 500);
-			}
-			await signal('restart-offer', offer);
-			const answer = await signaled('restart-answer');
-			await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+		let offer;
+		// The old address goes before the new one arrives. Gather until it has.
+		while (!offer) {
+			pc.restartIce();
+			offer = await describe(() => pc.createOffer(), 500);
 		}
+		const answer = await exchange('/restart', offer);
+		await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
 		++restarts;
 		await connected.promise;
 	}
 	async function follow() {
-		const offer = await signaled('restart-offer');
+		const offer = await restartOffer();
 		await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
 		const answer = await describe(() => pc.createAnswer());
 		local.push(answer.address);
-		await signal('restart-answer', answer);
+		await restartAnswer(answer);
 		++restarts;
 	}
 
@@ -218,19 +213,24 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, rebind, cold, a
 		} else if (!cold) {
 			await speak();
 		}
-		if (rebind) await recover();
+		// Restart on a real address change. A transient blackout can recover on the old pair.
+		const recovery = restart.promise.then(async () => {
+			if (await moved()) await recover();
+		});
+		recovery.catch(reportError);
 		await sleep(spoken + clip_ms + TAIL_MS - now());
+		if (await moved()) await recovery;
 		if (!aec) await signal('turn');
 		origin = (await signaled('reply')).origin_ms - shift;
 		const ended = Math.max(origin + peer_clip_ms + min_latency_ms, spoken + clip_ms);
 		// In `aec` the last speech or echo still has to cross the uplink.
 		await sleep(ended + (aec ? min_latency_ms : 0) + TAIL_MS - now());
 	} else {
-		if (rebind) follow().catch(reportError);
+		follow().catch(reportError);
 		await signal('listening');
 		await signaled('turn');
 		const reply = await input.play(pcm);
-		// The reply counts from its first hand-off, 10 ms into the track's own origin.
+		// The reply counts from its first hand-off, 20 ms into the track's own origin.
 		await signal('reply', { origin_ms: stamp(reply.handoff) });
 		origin = (await signaled('utterance')).origin_ms - shift;
 		await signaled('finish');

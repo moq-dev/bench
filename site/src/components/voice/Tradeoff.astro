@@ -35,7 +35,7 @@ const {
 	title = run.metrics[late].label,
 	lost = "uplink.wer",
 	rest,
-	also = ["uplink.speech_coverage_pct"],
+	also = ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
 	more = true,
 } = Astro.props;
 const choice = pickers(run, scenarios);
