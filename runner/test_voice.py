@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from . import batch, host, supervisor
+from . import batch, host, netns, supervisor
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
@@ -529,6 +529,19 @@ class VoiceRunner(Isolated):
                 index(self.root, completed)
             with self.assertRaisesRegex(ValueError, "unsupported voice report"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
+
+    def test_only_live_capture_keeps_a_second_of_step_margin(self):
+        from adapters.voice_live import Live
+
+        def check(output, *, adapter):
+            self.assertTrue(netns.on_schedule(0, 999))
+            self.assertFalse(netns.on_schedule(0, 1000))
+
+        with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
+              patch.object(run, "run_voice", side_effect=check) as capture):
+            Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
+            capture.assert_called_once()
+            self.assertFalse(netns.on_schedule(0, 100))
 
     def test_byte_floor_rebind_and_backend(self):
         path = self.root / "impairment.report.json"
