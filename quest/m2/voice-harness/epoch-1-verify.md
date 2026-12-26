@@ -33,7 +33,6 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 ## Required
 
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - rehearsal must exercise `p99` grading/packaging on the final `voice-epoch-1` schema
-- [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - rehearsal must exercise the tightened `20 ms` `SpeakerClock` on Voice MoQ JS rows
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - rehearsal must exercise bidirectional Voice blackouts and the trimmed 26-scenario matrix
 - [Enforce WebRTC Voice signaling stays on the media veth](/quest/m0/enforce-voice-webrtc-veth-signaling.md) - rehearsal must exercise unified runtime WebRTC signaling enforcement in `runner/voice/contract.py` and `publish/voice.py`
 
