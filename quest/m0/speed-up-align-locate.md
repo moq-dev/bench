@@ -91,10 +91,6 @@ Implementation steps:
 
 - linux - grader ffmpeg, ViSQOL, and VMAF tests run on Linux
 
-## Required
-
-- [Fix A/V freeze threshold, audio PLC alignment, lip-sync tails, effective FPS, and 180p barcode](/quest/m0/bias-av-grader-and-barcode.md) - routes A/V `grader/audio.py:locate()` through `grader/voice/align.py:locate()`
-
 ## Related
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - non-blocking; cuts full-matrix A/V grading time when landed before a run
