@@ -146,23 +146,32 @@ def _candidates(reference, captured):
     def local_peaks(first, target):
         if not active:
             return []
-        centers = [(first * audio.STEP + offset + pad) // 4 for offset in active]
-        low = max(min(centers) - search, 0)
-        high = min(max(centers) + search + width, len(norm))
-        if high <= low:
-            return []
-        correlation = np.zeros(high - low)
         target_spectrum = np.fft.rfft(target, size)
-        first_block = max(low // hop, 0)
-        last_block = min((high - 1) // hop, len(spectra) - 1)
-        for block in range(first_block, last_block + 1):
-            values = np.fft.irfft(spectra[block] * np.conj(target_spectrum), size)[:hop]
-            start = block * hop
-            left, right = max(low - start, 0), min(high - start, hop)
-            correlation[start + left - low : start + right - low] = values[left:right]
-        peaks = _peaks(target, norm[low:high], correlation)
-        return [(4 * (low + peak) - pad - first * audio.STEP,
-                 correlation[peak] / (norm[low + peak] * target_norm(target))) for peak in peaks]
+        intervals = sorted((max((first * audio.STEP + offset + pad) // 4 - search, 0),
+                            min((first * audio.STEP + offset + pad) // 4 + search + width, len(norm)))
+                           for offset in active)
+        merged = []
+        for low, high in intervals:
+            if not merged or low > merged[-1][1]:
+                merged.append([low, high])
+            else:
+                merged[-1][1] = max(merged[-1][1], high)
+        result = []
+        for low, high in merged:
+            if high <= low:
+                continue
+            correlation = np.zeros(high - low)
+            first_block = max(low // hop, 0)
+            last_block = min((high - 1) // hop, len(spectra) - 1)
+            for block in range(first_block, last_block + 1):
+                values = np.fft.irfft(spectra[block] * np.conj(target_spectrum), size)[:hop]
+                start = block * hop
+                left, right = max(low - start, 0), min(high - start, hop)
+                correlation[start + left - low : start + right - low] = values[left:right]
+            for peak in _peaks(target, norm[low:high], correlation):
+                result.append((4 * (low + peak) - pad - first * audio.STEP,
+                               correlation[peak] / (norm[low + peak] * target_norm(target))))
+        return sorted(result, key=lambda item: item[1], reverse=True)[:PEAKS]
 
     for first in range(0, steps - ANCHOR // audio.STEP + 1):
         target = anchors[first * step_size : first * step_size + width]
@@ -181,8 +190,10 @@ def _candidates(reference, captured):
                 found[step].add(offset)
         if offsets:
             for offset, score in peaks:
-                active[offset] = max(score, active.get(offset, 0))
-            active = dict(sorted(active.items(), key=lambda item: item[1], reverse=True)[:16])
+                old_score, _ = active.get(offset, (0, first))
+                active[offset] = (max(score, old_score), first)
+            active = {offset: value for offset, value in active.items() if first - value[1] <= 256}
+            active = dict(sorted(active.items(), key=lambda item: item[1][0], reverse=True)[:16])
             if not fallback or last_offset is None:
                 last_offset = max(peaks, key=lambda item: item[1])[0]
     # A shift inside the last anchor leaves less than one behind it, so search each final step

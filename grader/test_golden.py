@@ -404,8 +404,13 @@ class Golden(unittest.TestCase):
 
         for seconds in (40, 70):
             with self.subTest(seconds=seconds):
-                _, stamped = spoken(seconds)
+                _, loop = spoken(5)
+                count = seconds * audio.RATE
+                stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count)
+                stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
                 capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
+                for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
+                    capture[start : start + 2_400] = 0
                 clock = np.arange(len(capture)) / 48
                 with patch.object(align, "FULL_SCAN_BLOCKS", 64):
                     local = audio.locate(stamped, capture, clock)
