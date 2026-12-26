@@ -1,9 +1,11 @@
 // Route one publisher to one subscriber. Signaling is one request and one
 // reply file per call, so the SFU never listens for anything but media.
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import * as mediasoup from 'mediasoup';
 import { monotonic, publish, published } from '../chromium/driver.mjs';
 
+const mediasoup = createRequire(import.meta.url)(join(process.env.BENCH_MEDIASOUP_SFU, 'node_modules/mediasoup'));
 const { values: args } = parseArgs({
 	options: { 'control-dir': { type: 'string' }, 'local-ip': { type: 'string' } },
 });

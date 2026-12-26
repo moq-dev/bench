@@ -6,7 +6,15 @@
 # Hosts read each other's test passes, and those with a write token upload theirs. Keys cover OS and arch but not the
 # kernel, so a netem pass can come from another kernel. Published measurements never run through `quest test`.
 task_cache = "public"
-shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package-lock.json", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js"]
+shell = [
+  "adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-livekit-sfu/client.nix",
+  "adapters/webrtc-livekit-sfu/package.json", "adapters/webrtc-livekit-sfu/bun.lock",
+  "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package.nix",
+  "adapters/webrtc-mediasoup-sfu/package.json", "adapters/webrtc-mediasoup-sfu/package-lock.json",
+  "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts",
+  "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js",
+  "adapters/voice-moq-js/speaker.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js",
+]
 
 [tests.quest-check]
 tier = "pr"
@@ -89,7 +97,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 [tests.build-live]
 tier = "gate"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
+run = "python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
 tier = "pr"
@@ -131,7 +139,7 @@ run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v ada
 tier = "gate"
 phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
+run = "python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"

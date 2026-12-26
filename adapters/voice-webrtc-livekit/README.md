@@ -1,10 +1,11 @@
 # LiveKit SFU Voice AI
 
-The `webrtc-livekit-sfu` Voice row: a Chromium caller, a local `livekit-server` and a
-Chromium agent, both on `livekit-client` defaults. Run from the repository root on Linux.
+The `webrtc-livekit-sfu` Voice row uses a Chromium caller, a local `livekit-server`
+and a Chromium agent, both on `livekit-client` defaults. The dev shell supplies
+the same [pinned SDK](../webrtc-livekit-sfu/client.nix) as the A/V row through
+`BENCH_LIVEKIT_CLIENT`. Run from the repository root on Linux.
 
 ```sh
-nix develop --command bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile
 quest gate nix develop --command python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py
 quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter webrtc-livekit-sfu --profile aec
 ```

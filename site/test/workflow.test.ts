@@ -231,13 +231,12 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 			`-m publish upload --suite ${suite} ${root}/run/x ${root}/run/host.json\n`,
 		);
 	}
-	// What each suite installs is there, and none of it is the other's.
-	const installs = jobs.measure.steps.filter((each) => each.if);
-	expect(installs.map((each) => each.if)).toEqual(suite.options.map((name) => `env.SUITE == '${name}'`));
-	installs.forEach(({ run = "" }, i) => {
-		for (const [, name] of run.matchAll(/ adapters\/([\w-]+)/g)) {
-			expect([name, name.startsWith("voice-")]).toEqual([name, suite.options[i] === "voice"]);
-			expect(existsSync(join(site, "../adapters", name))).toBeTrue();
-		}
-	});
+	// The shell supplies JS dependencies for both suites. Only Voice warms native builds.
+	expect(JSON.stringify(jobs.measure.steps)).not.toMatch(/\b(?:npm ci|bun install)\b/);
+	const builds = jobs.measure.steps.filter((each) => each.if?.includes("env.SUITE"));
+	expect(builds.map((each) => each.if)).toEqual(["env.SUITE == 'voice'"]);
+	for (const [, name] of (builds[0].run ?? "").matchAll(/ adapters\/([\w-]+)/g)) {
+		expect(name).toStartWith("voice-");
+		expect(existsSync(join(site, "../adapters", name))).toBeTrue();
+	}
 });

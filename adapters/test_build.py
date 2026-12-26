@@ -1,4 +1,4 @@
-"""Short live captures of the A/V adapters that need a build, with every build tool broken."""
+"""Short live captures of both WebRTC SFUs, with every build tool broken."""
 
 import math
 import subprocess
@@ -21,8 +21,8 @@ SECONDS = 4
 
 class Live(unittest.TestCase):
     def test_captures_build_nothing(self):
-        names = [path.parent.name for path in ROOT.glob("adapters/webrtc-*/build")]
-        self.assertEqual(len(names), 1)
+        names = ["webrtc-mediasoup-sfu", "webrtc-livekit-sfu"]
+        self.assertLessEqual({path.parent.name for path in ROOT.glob("adapters/webrtc-*/build")}, set(names))
         # Nothing here is graded, so it needs no lock, idle host or warmup. A clip this short also proves
         # nothing about the link.
         with (tempfile.TemporaryDirectory() as directory, patch.object(host, "MAX_WAIT_MS", math.inf),

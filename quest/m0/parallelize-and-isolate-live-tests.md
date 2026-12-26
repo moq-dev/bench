@@ -6,7 +6,7 @@ Cut uncached `just ci` wall time 2.5x–3x and eliminate self-contention between
 real-time browser/netns suites and builds by bounding concurrent live browser
 calls across processes, parallelizing sequential captures in `moq-native` and
 `voice-netem`, trimming redundant unscored uplink durations, and guarding
-`npm ci`/`bun install` behind lockfile hashes.
+`bun install` for the site behind its lockfile hash.
 
 ## Plan
 
@@ -16,8 +16,8 @@ Implementation steps:
    - Keep `cache = true` intact across `quest.toml` (never chain cached test
      tasks with `after`, which disables caching on the upstream task).
    - Move `moq-native` into `phase = "fast"` alongside the other real-time
-     browser/netns suites so it no longer runs beside `cargo test`, `npm ci`, or
-     `site` builds.
+     browser/netns suites so it no longer runs beside `cargo test` or `site`
+     builds.
    - Add a lightweight cross-process slot lock (bounded pool of `flock` slot
      files under a fixed host-wide path `/tmp/moq-bench-live-slots` matching
      `runner/host.py`'s `/tmp/moq-bench.lock` and using the multi-user-safe
@@ -47,11 +47,9 @@ Implementation steps:
      redundant `moq-js-relay` `tts-blackout-500` call in
      `adapters/voice-moq-js/test_live.py` (retaining `tts-blackout-2000` on both
      rows and `tts-blackout-500` on `moq-js-direct`), keeping the synthetic reply lengths.
-   - Guard `npm ci --prefix adapters/webrtc-mediasoup-sfu` (`quest.toml`),
-     `bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile`
-     (`quest.toml`), and `bun install --cwd site --frozen-lockfile`
-     (`site/test/run`) behind a lockfile SHA-256 stamp in `node_modules/` so
-     unchanged lockfiles skip full reinstalls.
+   - Guard `bun install --cwd site --frozen-lockfile` in `site/test/run` with
+     a SHA-256 stamp of the site lockfile in `site/node_modules/` so an
+     unchanged lockfile skips the reinstall.
 4. **Verify**:
    - Run `just check` and `just ci` uncached (`--no-cache`) on affected suites
      and confirm wall-time reduction and zero self-contention failures.
@@ -63,5 +61,4 @@ Implementation steps:
 ## Related
 
 - [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - prevents unrelated commits from running these suites at all
-- [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - later replaces the LiveKit and mediasoup `npm ci`/`bun install` steps with Nix fixed-output `node_modules` while `site` keeps its lockfile guard
 - [moq-dev/bench#163](https://github.com/moq-dev/bench/issues/163) - busy-host impairment failures in live Voice suites
