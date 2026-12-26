@@ -12,15 +12,7 @@ async function evidence({ pair, mode }: Selection, { warmup, duration }: Compari
 				const response = await fetch(folder + "wire_series.jsonl");
 				if (response.status === 404) return [];
 				if (!response.ok) throw new Error("HTTP " + response.status);
-				const [text, report] = await Promise.all([
-					response.text(),
-					fetch(folder + "impairment.report.json").then((found) => {
-						if (!found.ok) throw new Error("HTTP " + found.status);
-						return found.json() as Promise<{ origin_ms?: number }>;
-					}),
-				]);
-				if (typeof report.origin_ms !== "number") throw new Error("wire series has no origin clock");
-				return intervals(text, mode, warmup, report.origin_ms);
+				return intervals(await response.text(), mode, warmup);
 			};
 			let warning = "";
 			const [frames, link] = await Promise.all([
@@ -68,19 +60,18 @@ function draw(tracks: Tracks, width: number, start: number) {
 		label(top + 39, values.length ? `${+lo.toFixed(2)} to ${+hi.toFixed(2)}` : "No samples");
 		node(svg, "path", { class: "axis", d: `M120 ${y(0)}H${x(end)}` });
 		for (const [i, points] of series.entries()) {
-			let move = true;
 			let d = "";
 			let previous: number | undefined;
 			for (const { at, value, to } of points) {
-				if (at < start || at > end || value === null || (previous !== undefined && at - previous > 0.25)) {
-					move = true;
-					if (value === null) previous = undefined;
+				if (at < start || at > end || value === null) {
+					previous = undefined;
 					continue;
 				}
+				// Match the cell chart's fresh-frame gap rule. Wire rates cover complete intervals.
+				const move = to != null || previous === undefined || at - previous >= 0.25;
 				d += `${move ? "M" : "L"}${x(at)} ${y(value)}`;
 				previous = at;
 				if (to != null) d += `H${x(Math.min(to, end))}`;
-				move = false;
 			}
 			node(svg, "path", {
 				d,
@@ -92,7 +83,7 @@ function draw(tracks: Tracks, width: number, start: number) {
 		}
 	}
 	const metric = (key: "sync" | "video") =>
-		tracks.map(({ rows }) => rows.map((row) => ({ at: row.at, value: row.fresh ? row[key] : null })));
+		tracks.map(({ rows }) => rows.filter((row) => row.fresh).map((row) => ({ at: row.at, value: row[key] })));
 	lines(0, "Video delay (ms)", metric("video"));
 	lines(76, "Lip sync (ms)", metric("sync"));
 	if (hasLink)
@@ -209,7 +200,7 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 	new ResizeObserver(render).observe(plot);
 	function jump(value: number) {
 		if (seek.disabled) return;
-		for (const clip of clips) clip.currentTime = Math.max(0, Math.min(value, Number(seek.max)));
+		align(Math.max(0, Math.min(value, Number(seek.max))));
 		point();
 	}
 	plot.onclick = (event) => {
@@ -222,48 +213,75 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 	sound.onchange = () => {
 		for (const [i, clip] of clips.entries()) clip.muted = sound.selectedIndex !== i + 1;
 	};
-	function pause() {
-		playing = false;
-		play.textContent = "Play both";
-		for (const clip of clips) clip.pause();
+	// Pause both clocks through seeks and buffering. Invalidate outstanding play promises
+	// whenever the selection or playback intent changes.
+	let pending = 0;
+	let aligning = false;
+	function stop() {
+		pending++;
+		for (const clip of clips) {
+			clip.pause();
+			clip.playbackRate = Number(speed.value);
+		}
 	}
-	play.onclick = async () => {
-		if (playing) return pause();
-		if (clips.some((clip) => clip.ended)) jump(0);
-		const version = revision;
-		playing = true;
-		play.textContent = "Pause both";
+	function pause() {
+		playing = aligning = false;
+		play.textContent = "Play both";
+		stop();
+	}
+	async function start() {
+		const attempt = ++pending;
 		try {
 			await Promise.all(clips.map((clip) => clip.play()));
 		} catch (error) {
-			if (version !== revision || !playing) return;
+			if (attempt !== pending) return;
 			pause();
-			alert.textContent = "Playback failed (" + why(error) + ").";
+			alert.textContent = `Playback failed (${why(error)}).`;
 		}
+	}
+	function resume() {
+		if (
+			!aligning ||
+			clips.some((clip) => clip.seeking || (clip.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !clip.ended))
+		)
+			return;
+		aligning = false;
+		if (playing) void start();
+	}
+	function align(time: number) {
+		stop();
+		aligning = true;
+		for (const clip of clips) {
+			clip.preload = "auto";
+			if (clip.currentTime !== time) clip.currentTime = time;
+		}
+		resume();
+	}
+	play.onclick = () => {
+		if (playing) return pause();
+		alert.textContent = "";
+		playing = true;
+		play.textContent = "Pause both";
+		if (clips.some((clip) => clip.ended)) align(0);
+		else if (aligning) resume();
+		else void start();
 	};
-	let resyncing = false;
-	clock.ontimeupdate = async () => {
-		if (playing && !resyncing && !other.seeking) {
+	clock.ontimeupdate = () => {
+		if (playing && !aligning && !clips.some((clip) => clip.seeking || clip.ended)) {
 			const drift = other.currentTime - clock.currentTime;
-			if (Math.abs(drift) > 0.25) {
-				resyncing = true;
-				clock.pause();
-				other.pause();
-				other.currentTime = clock.currentTime;
-				try {
-					await other.play();
-					if (playing) await clock.play();
-				} finally {
-					resyncing = false;
-				}
-			} else {
-				const baseRate = Number(speed.value);
-				other.playbackRate = baseRate * Math.max(0.95, Math.min(1.05, 1 - drift));
-			}
+			// A chart gap needs a shared seek. Correct smaller drift over one second,
+			// by at most one source frame per second of playback.
+			const frame = 1 / 30;
+			if (Math.abs(drift) >= 0.25) align(clock.currentTime);
+			else other.playbackRate = Number(speed.value) * (1 - Math.max(-frame, Math.min(frame, drift)));
 		}
 		point();
 	};
 	for (const clip of clips) {
+		clip.onseeked = clip.oncanplay = resume;
+		clip.onwaiting = () => {
+			if (playing && !aligning && clip.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) align(clip.currentTime);
+		};
 		clip.onloadedmetadata = () => {
 			if (!clips.every((c) => Number.isFinite(c.duration))) return;
 			seek.max = String(Math.min(...clips.map((c) => c.duration)));
@@ -271,7 +289,7 @@ for (const root of document.querySelectorAll<HTMLElement>("[data-comparator]")) 
 		};
 		clip.onended = pause;
 		clip.onpause = () => {
-			if (playing && clip.paused) pause();
+			if (playing && !aligning && clip.paused) pause();
 		};
 		clip.onerror = () => {
 			pause();

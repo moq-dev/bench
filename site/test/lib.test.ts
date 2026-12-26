@@ -148,42 +148,28 @@ test("comparator selection is alphabetical, mode-aware and validates wire counte
 	);
 	expect(picked?.pair.map((stack) => stack.id)).toEqual([group.stacks[1].id, group.stacks[0].id]);
 	expect(picked?.pair[0].folder).toContain(`/${group.mode}/2/`);
-	expect(
-		intervals(
-			JSON.stringify({
-				time_ms: 6000,
-				up: {
-					qdiscs: [
-						{ bytes: 100, drops: 1 },
-						{ bytes: 1000, drops: 10 },
-					],
-				},
-				down: { qdiscs: [{ bytes: 0, drops: 0 }] },
-			}) +
-				"\n" +
-				JSON.stringify({
-					time_ms: 6100,
-					up: {
-						qdiscs: [
-							{ bytes: 200, drops: 3 },
-							{ bytes: 2000, drops: 20 },
-						],
-					},
-					down: { qdiscs: [{ bytes: 0, drops: 0 }] },
-				}),
-			"sender",
-			1,
-			5000,
-		),
-	).toEqual([{ from: 0, to: 0.10000000000000009, bps: 8000, drops: 12 }]);
-	expect(() =>
-		intervals(
-			JSON.stringify({ time_ms: 6000, up: { qdiscs: [{ bytes: 2, drops: 0 }] }, down: { qdiscs: [] } }),
-			"sender",
-			1,
-			5000,
-		),
-	).toThrow("Incomplete");
+	expect(select(config, new URLSearchParams("a=bogus&seed=999"))?.pair.map((stack) => stack.id)).toEqual(
+		group.stacks.slice(0, 2).map((stack) => stack.id),
+	);
+	expect(select({ ...config, modes: [] }, new URLSearchParams())).toBeUndefined();
+});
+
+test("the wire series uses origin-relative milliseconds and per-direction outermost counters", () => {
+	const first = JSON.stringify({
+		time_ms: 1000,
+		up: { bytes: 100, drops: 1, backlog: 123 },
+		down: { bytes: 200, drops: 2, backlog: 0 },
+	});
+	const second = JSON.stringify({
+		time_ms: 1125,
+		up: { bytes: 200, drops: 3, backlog: 0 },
+		down: { bytes: 450, drops: 3, backlog: 12 },
+	});
+	expect(intervals([first, second].join("\n"), "sender", 1)).toEqual([{ from: 0, to: 0.125, bps: 6400, drops: 2 }]);
+	expect(intervals([first, second].join("\n"), "receiver", 1)).toEqual([{ from: 0, to: 0.125, bps: 16000, drops: 1 }]);
+	expect(() => intervals(first, "sender", 1)).toThrow("Incomplete");
+	expect(() => intervals([second, first].join("\n"), "sender", 1)).toThrow("Decreasing");
+	expect(() => intervals("{}", "sender", 1)).toThrow("Invalid");
 });
 
 test("receipt commands select the exact A/V and Voice cells", () => {
