@@ -14,6 +14,7 @@ import time
 import tomllib
 import unittest
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -1039,9 +1040,10 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
             with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
-                  patch.object(netns, "process")):
+                  patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
                 transport.supervise("fixture", "sender", 0, 1, work, work, work)
             report = json.loads((work / "impairment.json").read_text())
+            self.assertEqual(report["pids"], {"peer": 2, "impaired": 3})
             self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])
             self.assertEqual([row["time_ms"] for row in report["scored"]], [0, 1000])
 
@@ -1051,7 +1053,7 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
         actual = self.capture(cell, profile=profile, scored_s=0.9, seconds=1.1)
         pids = actual["pids"]
         self.assertEqual(set(pids), {"peer", "impaired"})
-        samples = (self.log.parent / "work/evidence/host.jsonl").read_text().splitlines()
+        samples = (self.log.parent / "host.jsonl").read_text().splitlines()
         trees = [{p["ns_pid"]: p for p in json.loads(line)["processes"]} for line in samples]
         tree = next(row for row in trees if set(pids.values()) <= row.keys())
         self.assertIsNone(tree[None]["ns_pid"])  # The outer unshare process.
