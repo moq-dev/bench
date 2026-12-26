@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, video
+from . import audio, perceptual, video
 from .evidence import render
 from .report import serialize
 from .y4m import FPS, Video, decode
@@ -109,7 +109,8 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threa
             audio_end = audio.window(latency, clock, warmup_s * audio.RATE // audio.STEP)[1]
             render(reference, cap, rows, pcm, clock, audio_end, result / "comparison.mp4", warmup_s, threads)
         picture, sync = visual.result()
-        report = serialize(startup(rows, latency, warmup_s), picture, sound.result(), sync)
+        report = serialize(startup(rows, latency, warmup_s), picture, sound.result(), sync,
+                           dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         (result / "report.json").write_text(report)
         result.rename(output)
 
