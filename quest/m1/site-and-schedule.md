@@ -80,7 +80,6 @@ Steps:
 ## Required
 
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
-- [Enforce WebRTC CPU-limitation gates and widen browser drain tail](/quest/m0/cpu-limitation-and-drain-hardening.md) - proves zero software-encode CPU throttling and full deep-queue tail capture before epoch 1 locks
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes server/client CPU and peak RSS in epoch 1
 - [Align server uplink ladder demand, CPU-only decode guard, and runtime codec metadata](/quest/m0/bias-server-uplink-and-decode-parity.md) - removes 1-rung vs 3-rung relay uplink bias, blocks hardware decode asymmetry, and records live codec metadata
 - [Fix A/V freeze threshold, audio PLC alignment, lip-sync tails, effective FPS, and 180p barcode](/quest/m0/bias-av-grader-and-barcode.md) - fixes freeze/cadence, NetEq PLC credit, negative lip sync, effective FPS, and 180p barcode readability

@@ -70,4 +70,3 @@ Implementation steps:
 
 - [Replace the 400 Hz schedstat profiler in runner/host.py with a 1 Hz monitor](/quest/m0/simplify-host-monitor.md) - tightens `STEP_LATE_MS` to 100 ms once the dedicated VM is online
 - [Take MoQ publish origin from the publisher's actual start instant](/quest/m0/moq-publish-origin.md) - eliminates `moq-native` log-scraped origin drift
-- [Lengthen live Voice synthetic replies and keep 1,000 ms step margin](/quest/m0/voice-live-impairment-margin.md) - widens live-suite blackout timing margin

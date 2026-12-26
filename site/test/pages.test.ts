@@ -113,6 +113,18 @@ test("every page with a picture score says once that each stack picks its own bi
 	expect(measured.some(({ at, cell }) => copies(cell, at.mode).length > 0)).toBe(true);
 });
 
+test("WebRTC evidence reports the observed CPU-limited percentage", () => {
+	for (const { at } of measured) {
+		const facts = texts(page(at.href), ".ran dl div").filter((text) => text.startsWith("CPU-limited encoding"));
+		if (run.adapters[at.adapter].transport === "webrtc-udp") {
+			expect(facts).toHaveLength(run.seeds.length);
+			for (const fact of facts) expect(fact).toContain(at.scenario === "clean" ? "0%" : "1.3%");
+		} else {
+			expect(facts).toEqual([]);
+		}
+	}
+});
+
 test("gaps say what they are, everywhere", () => {
 	expect(gaps.map(({ cell }) => cell.status).sort()).toEqual(["failed", "missing", "void"]);
 	for (const { at, cell } of gaps) {

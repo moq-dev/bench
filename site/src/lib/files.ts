@@ -46,6 +46,8 @@ const FIELDS = {
 	'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
 	'cells[…].seeds["<seed>"]':
 		"`metrics`, plus the observed encoder, decoder, route, byte counts, layers and `latency_budget`.",
+	"cells[…].seeds[…].cpu_limited_pct":
+		"WebRTC only. The largest percentage of time any transmitting video layer was CPU-limited. Clean requires zero and impaired calls allow up to 2%.",
 	'metrics["<metric>"]':
 		"`label`, `unit`, `better` (`lower`, `higher`, `zero`, or `none` for a cost that is not a score), `objective` (true only for delivery completeness) and `with`: metrics you must report beside it.",
 	'scenarios["<suite>/<scenario>"]':
