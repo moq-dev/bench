@@ -70,4 +70,3 @@ Implementation steps:
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on honest A/V trade-off plots before first publication
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on honest Voice Pareto plots and null-EoT markers before launch
 - [Fix A/V freeze threshold, audio PLC alignment, lip-sync tails, effective FPS, and 180p barcode](/quest/m0/bias-av-grader-and-barcode.md) - supplies updated A/V freeze and coverage scores
-- [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - should mirror the medoid per-seed points and outage/dropped-ending lane in static exported SVGs

@@ -90,7 +90,6 @@ Steps:
 
 ## Related
 
-- [Generate static SVG charts, overlaid timelines, and summary reports in publish](/quest/m1/publish-static-reports.md) - publishes portable charts and `summary.json` for `README.md` and `moq.dev`
 - [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - enriches `bench.moq.dev` scenario and cell pages
 
 ## Closes
