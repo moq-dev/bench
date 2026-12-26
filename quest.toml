@@ -25,7 +25,7 @@ run = "quest check"
 
 [tests.grader]
 tier = "pr"
-paths = ["grader/*.py", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "flake.lock"]
+paths = ["grader/*.py", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "flake.lock"]
 run = "python3 -m unittest -v grader.test_golden"
 
 [tests.runner]
@@ -86,7 +86,7 @@ run = "python3 -m unittest -v adapters.test_live_slots"
 [tests.moq-native]
 tier = "pr"
 phase = "fast"
-paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "profiles/epoch-1/**", "flake.lock"]
+paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "grader/voice/**", "profiles/epoch-1/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/moq-native"
 
 [tests.chromium-audio]
