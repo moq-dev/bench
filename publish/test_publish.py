@@ -170,12 +170,15 @@ class Reports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / path / "1/timeline.jsonl"
             file.parent.mkdir(parents=True)
-            file.write_text("\n".join(json.dumps(dict(capture_ms=at, latency_ms=0, phase="steady", fresh=True, height=720))
-                                        for at in (900, 1100, *range(1133, 30001, 33), 30000)))
+            # A 200 ms gap across the boundary leaves 100 ms frozen after warmup.
+            count = (data["warmup_s"] + data["scenarios"][scenario]["duration_s"]) * 30
+            file.write_text("\n".join(json.dumps(dict(capture_ms=i * 1000 / 30, latency_ms=0,
+                                                    phase="warmup" if i < 30 else "steady", fresh=True, height=720))
+                                        for i in (27, *range(33, count))))
             link = data["scenarios"][scenario]["links"]["sender"]["up"]
             chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
             freezes = chart.findall(".//{*}path[@class='freeze']")
-            self.assertTrue(any(path.attrib["d"].startswith("M226.00 ") for path in freezes))
+            self.assertEqual([marker.attrib["d"] for marker in freezes], ["M226.00 298H228.86"])
 
     def test_on_grid_frames_stay_in_one_delay_segment(self):
         scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"

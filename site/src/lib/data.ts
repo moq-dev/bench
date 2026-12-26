@@ -21,6 +21,42 @@ const V15_TRAILING: Metric = {
 	with: ["uplink.end_of_turn_ms"],
 };
 
+/** Metrics introduced by schema 11, shown as unavailable for retained schema-10 runs. */
+const V10_AV_UNAVAILABLE: Record<string, Metric> = {
+	"video.cadence_jitter_ms": {
+		label: "Cadence jitter, 95th percentile",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in A/V schema 10",
+		short: "jitter",
+		unavailable: true,
+	},
+	"video.unreadable_frames": {
+		label: "Unreadable frame IDs",
+		unit: "",
+		better: "lower",
+		about: "Unavailable in A/V schema 10",
+		short: "unreadable",
+		unavailable: true,
+	},
+	"av_sync.lip_sync_ms.p05": {
+		label: "Lip sync offset, 5th percentile",
+		unit: "ms",
+		better: "zero",
+		about: "Unavailable in A/V schema 10",
+		short: "p05",
+		unavailable: true,
+	},
+	"av_sync.lip_sync_ms.abs_p95": {
+		label: "Absolute lip sync offset, 95th percentile",
+		unit: "ms",
+		better: "lower",
+		about: "Unavailable in A/V schema 10",
+		short: "absolute p95",
+		unavailable: true,
+	},
+};
+
 /** Add the schema-16 ending metric as an explicit unavailable value to retained schema-15 runs. */
 function voiceSchema15(value: any): any {
 	if (value?.suite !== "voice" || value.epoch !== 1 || value.schema_version !== 15) return value;
@@ -57,6 +93,40 @@ function voiceSchema15(value: any): any {
 		}),
 	);
 	return { ...value, metrics, scenarios, cells };
+}
+
+/** Add schema-11 metrics as explicit unavailable values to retained schema-10 A/V runs. */
+function avSchema10(value: any): any {
+	if (value?.suite !== "av" || value.epoch !== 1 || value.schema_version !== 10) return value;
+	const metrics = { ...value.metrics, ...V10_AV_UNAVAILABLE };
+	const cells = Object.fromEntries(
+		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
+			if (cell.status !== "ok") return [name, cell];
+			return [
+				name,
+				{
+					...cell,
+					summary: {
+						...cell.summary,
+						...Object.fromEntries(Object.keys(V10_AV_UNAVAILABLE).map((key) => [key, null])),
+					},
+					seeds: Object.fromEntries(
+						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
+							seed,
+							{
+								...found,
+								metrics: {
+									...found.metrics,
+									...Object.fromEntries(Object.keys(V10_AV_UNAVAILABLE).map((key) => [key, null])),
+								},
+							},
+						]),
+					),
+				},
+			];
+		}),
+	);
+	return { ...value, metrics, cells };
 }
 
 export type Mode = "sender" | "receiver";
@@ -183,7 +253,7 @@ interface Runs {
 
 /** Accept a run only if this site knows how to read every field of its schema. */
 export function parse<S extends Suite>(value: unknown, path: string, suite: S): Runs[S] {
-	const run = voiceSchema15(value) as Runs[Suite] & { format: number };
+	const run = avSchema10(voiceSchema15(value)) as Runs[Suite] & { format: number };
 	if (run.format !== FORMAT || run.suite !== suite)
 		throw new Error(`${path}: unknown format ${run.format} for ${run.suite}`);
 	if (!KNOWN[suite][run.epoch]?.includes(run.schema_version)) {
