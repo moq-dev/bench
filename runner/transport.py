@@ -228,6 +228,8 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     pending = sorted([(0,), (1000 * scored_s,), *transitions(profile)], key=lambda event: event[0])
     snapshots, readings = [snapshot()], []
     changed = set()
+    group_scheduled = None
+    group_before = None
     steps, origin, drained = [], None, math.inf
     started = now()
     with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
@@ -249,8 +251,14 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                     # Simultaneous changes share the preceding traffic window.
                     # There need not be a packet between two adjacent tc calls.
                     scheduled = origin + warmup_s * 1000 + at
-                    if not steps or steps[-1]["scheduled_ms"] != scheduled:
-                        before = snapshots[-1]
+                    if group_scheduled != scheduled:
+                        if group_scheduled is not None:
+                            for previous in changed:
+                                if sent(group_before, snapshots[-1], previous) <= 0:
+                                    raise ValueError(f"no {previous} traffic before the step group at "
+                                                     f"{group_scheduled - origin - warmup_s * 1000:g}s")
+                        group_scheduled = scheduled
+                        group_before = snapshots[-1]
                         changed.clear()
                     if direction in changed:
                         raise ValueError(f"simultaneous {direction} steps at {at / 1000:g}s")
@@ -268,9 +276,10 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     if pending:
         raise ValueError(f"adapter exited before {len(pending)} steps or readings")
     snapshots.append(snapshot())
-    for direction in changed:
-        if sent(*snapshots[-2:], direction) <= 0:
-            raise ValueError("no traffic after the last impairment step")
+    if group_scheduled is not None:
+        for direction in changed:
+            if sent(group_before, snapshots[-1], direction) <= 0:
+                raise ValueError("no traffic before the last impairment step group")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
