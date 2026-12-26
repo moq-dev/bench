@@ -70,7 +70,13 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise ValueError(f"missing pin for {component}")
         if component in ("moq", "moq-relay") and pin != MOQ_REV:
             raise ValueError(f"wrong {component} revision")
-    simulcast.verify(cell, manifest)
+    cpu = simulcast.verify(cell, manifest)
+    if row.transport == "webrtc-udp":
+        reported = manifest.get("cpu_limited_pct")
+        if not simulcast.number(reported) or reported != cpu:
+            raise ValueError(f"cpu_limited_pct {reported} does not match observed durations ({cpu}%)")
+        if cpu > 2:
+            raise ValueError(f"CPU limitation exceeds 2%: {cpu}%")
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict):

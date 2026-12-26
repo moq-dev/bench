@@ -91,6 +91,7 @@ export interface Seed {
 		| { name: string; width: number | null; height: number | null; frames_sent: number; bytes_sent: number }[]
 		| null;
 	latency_budget?: LatencyBudget | null;
+	cpu_limited_pct?: number | null;
 }
 
 export type Measured<S> = { status: "ok"; seeds: Record<string, S>; summary: Record<string, Spread | null> };
