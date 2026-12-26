@@ -70,8 +70,8 @@ export async function source() {
 }
 
 // Name a decoded frame alike in a VideoFrame and in Chromium's presentation
-// callbacks. WebRTC rebases media time per consumer, so only RTP time matches.
-// Other tracks keep their producer's timestamp, in the callbacks' 100 µs steps.
+// callbacks. WebRTC rebases media time per consumer, so RTP time is the stable key.
+// A frame can arrive before Chromium provides its metadata, so retain its media timestamp then.
 export const frameId = (rtpTimestamp, timestamp) => rtpTimestamp ?? timestamp / 100;
 
 // Find when a frame was shown. Callbacks round media time to either step beside it.
@@ -165,9 +165,8 @@ export async function capture() {
 	return {
 		// Everything before this call is lost, so attach the moment a track
 		// arrives. Nothing here waits, or the track would play on unread. WebRTC
-		// audio is always 48 kHz. Any other rate must be named, and the PCM and
-		// its sample counts keep it.
-		attach(track, sampleRate = 48000) {
+		// audio is always 48 kHz.
+		attach(track) {
 			const { kind } = track;
 			if (attached.has(kind)) throw Error('duplicate ' + kind);
 			attached.add(kind);
@@ -175,7 +174,7 @@ export async function capture() {
 			// uploads. Allow up to epoch 1's longest queue (cellular-deep, 2 s).
 			const maxBufferSize = 2 * (kind === 'video' ? 30 : 100);
 			const stream = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
-			output.thread.postMessage({ command: 'attach', kind, stream, sampleRate }, [stream]);
+			output.thread.postMessage({ command: 'attach', kind, stream }, [stream]);
 			const element = kind === 'video' ? screen : playout;
 			element.srcObject = new MediaStream([track]);
 			if (kind === 'audio') void playout.play();
@@ -252,7 +251,10 @@ async function tapSpeaker(root) {
 		const body = new Blob(blocks).slice((cut ?? samples) * 2);
 		const response = await fetch('pcm', { method: 'POST', body });
 		if (!response.ok) throw Error('pcm: ' + response.status);
-		return { audio, audio_output_ms, speaker_withdrawn_ms: clock.withdrawn_ms };
+		const speaker_withdrawn_ms = clock.withdrawals
+			.filter(({ at }) => base + at >= origin_ms)
+			.reduce((total, { ms }) => total + ms, 0);
+		return { audio, audio_output_ms, speaker_withdrawn_ms };
 	}
 	return { stop, save };
 }
@@ -280,7 +282,7 @@ export async function captureCanvas() {
 				// rAF reports the frame start even if the main thread stalled.
 				// Skip whole missed refreshes and any refresh open before paint.
 				const missed = Math.max(0, Math.floor((performance.now() - at) / refresh_ms));
-				return at + Math.max(at < painted - 0.1 ? 1 : 0, missed) * refresh_ms;
+				return at + Math.max(0, Math.ceil((painted - 0.1 - at) / refresh_ms), missed) * refresh_ms;
 			});
 			if (paints.length % 30 === 0)
 				refreshes.push(tick.then(async (first) => (await new Promise(requestAnimationFrame)) - first));

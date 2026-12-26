@@ -125,7 +125,7 @@ async function receive() {
 	const sound = streams.audio.promise.then((stream) => stream.getReader());
 	const decoded = [];
 	const blocks = [];
-	let rate;
+	const rate = 48000;
 	// Keep observing delivery while a loopback POST stalls. Bound copied
 	// frames by the same two seconds as the processor and drain on stop.
 	const pictures = new ReadableStream({
@@ -158,8 +158,7 @@ async function receive() {
 			}
 		}
 	}
-	const stop = command('stop', ({ kind, stream, sampleRate }) => {
-		if (kind === 'audio') rate = sampleRate;
+	const stop = command('stop', ({ kind, stream }) => {
 		streams[kind].resolve(stream);
 	}).then(async (origin) => {
 		await Promise.all([picture, sound].map(async (reader) => (await reader).cancel()));

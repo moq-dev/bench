@@ -14,6 +14,7 @@ export class SpeakerClock {
 	#moved;
 	/** Milliseconds of jumps withdrawn, which count a stalled audio thread and not a moved speaker. */
 	withdrawn_ms = 0;
+	withdrawals = [];
 
 	/** Take the output timestamp read as `sample`, at context `time` seconds, reached the capture. */
 	read({ performanceTime, contextTime }, time, sample) {
@@ -25,12 +26,15 @@ export class SpeakerClock {
 		// A context that just resumed can pair two unrelated times once, so a second stamp must agree.
 		else if (!this.#moved || Math.abs(zero - this.#moved.zero) > JUMP_MS) this.#moved = { zero, performanceTime, time, sample };
 		else if (performanceTime !== this.#moved.performanceTime) {
+			const proof = this.#moved;
 			let segment = this.running ? this.#moved : { zero: this.#moved.zero, time, sample: 0 };
 			while (this.#segments.at(-1)?.zero > segment.zero) {
 				const late = this.#segments.pop();
 				segment = { ...late, zero: segment.zero };
 			}
-			this.withdrawn_ms += Math.max(0, known - segment.zero) || 0;
+			const withdrawn = Math.max(0, known - segment.zero) || 0;
+			this.withdrawn_ms += withdrawn;
+			if (withdrawn) this.withdrawals.push({ at: segment.zero + proof.time * 1000, ms: withdrawn });
 			this.#segments.push(segment);
 			this.#moved = undefined;
 		}

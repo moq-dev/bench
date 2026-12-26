@@ -41,7 +41,7 @@ the speaker runs dry or the browser stops reading the microphone.
 ## Track I/O
 
 Use the same module for a P2P peer or an SFU publisher and subscriber.
-The workers resolve the following endpoints relative to `worker.mjs`.
+The workers resolve their endpoints relative to `worker.mjs`. The MoQ page posts its PCM relative to the page.
 
 | Request | Payload |
 | --- | --- |
@@ -49,7 +49,7 @@ The workers resolve the following endpoints relative to `worker.mjs`.
 | GET clock | The host's `CLOCK_MONOTONIC` in milliseconds, as decimal text. Resolved relative to the page |
 | GET pcm | Samples from the matching WAV, signed little-endian 16-bit mono at 48 kHz |
 | POST frame | Little-endian uint16 width and height, followed by tightly packed I420 in Y, U, V order |
-| POST pcm | Captured samples, signed little-endian 16-bit mono at the attached track's rate |
+| POST pcm | Captured samples, signed little-endian 16-bit mono at the attached track's rate, or the player's context rate for MoQ. The MoQ page sends this request. |
 
 1. Await `source()` before negotiating. Publish its `stream`. The sender
    worker has validated the Y4M header and read frame zero.
@@ -79,8 +79,7 @@ The workers resolve the following endpoints relative to `worker.mjs`.
 The timing source depends on what Chromium plays.
 
 - **WebRTC video** uses `expectedDisplayTime` from `requestVideoFrameCallback`,
-  matched by `rtpTimestamp` for WebRTC and by the frame timestamp for any other
-  track, which the callback rounds to 100 µs. Those callbacks coalesce, so a decoded frame without one is kept. It
+  matched by `rtpTimestamp`, which the callback rounds to 100 µs. Those callbacks coalesce, so a decoded frame without one is kept. It
   takes the last observed delay after its delivery, no later than the next
   observed frame. `estimated_frames` counts these among `decoded_frames`, and
   `presented_frames` is Chromium's own count of frames composited.
