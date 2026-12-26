@@ -73,7 +73,7 @@ Implementation steps:
      (validating `AudioContext.outputLatency` when playing to a speaker,
      computing `recording(blocks, origin)` from `audio.mjs`, shifting capture
      timestamps, and uploading PCM via HTTP `'capture'`) in
-     `adapters/chromium/media.mjs` (or `adapters/chromium/voice-media.mjs`).
+     `adapters/chromium/media.mjs`.
    - Migrate both `adapters/voice-webrtc-chrome/peer.js` and
      `adapters/voice-webrtc-livekit/page.mjs` onto the shared worker and upload
      helpers so LiveKit Voice paces and captures audio off the main event loop

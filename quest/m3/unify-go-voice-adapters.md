@@ -79,8 +79,8 @@ Implementation steps:
    - Update `quest.toml` path scopes for `voice-webrtc-pion`,
      `voice-webrtc-pion-live`, `voice-websocket-tcp`,
      `voice-websocket-tcp-netem`, and `site` to cover `adapters/go.mod`,
-     `adapters/go.sum`, and `adapters/voicekit/**`, plus add a unit test task
-     (or run `go test -C adapters ./voicekit`) covering `voicekit`.
+     `adapters/go.sum`, and `adapters/voicekit/**`, and add a `[tests.voicekit]`
+     PR-tier task running `go test -C adapters ./voicekit`.
    - Update `test_cache.py:entries()` so `go test -C adapters/<pkg>` resolves
      shared module files (`adapters/go.mod`, `adapters/go.sum`, and imported
      `adapters/voicekit/*.go`).

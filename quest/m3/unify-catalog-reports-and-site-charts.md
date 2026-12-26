@@ -11,6 +11,21 @@ weakening `AGENTS.md` Rules 6–7 (coverage pairing and neutral trade-offs).
 
 ## Plan
 
+Settled decisions:
+
+- Keep both `summary.json` (under its 20 KB static report budget) and
+  `results.md` driven by one declarative `report` config in
+  `publish/catalog.json` and `publish/voice.json` (compact headline column
+  list + chart axis definitions, inheriting display labels and unit scaling
+  from `data["metrics"]`, with short column aliases only where table/chart
+  width needs them). Rejected dumping every metric in `run.json["metrics"]`
+  into one 40+ column Markdown table, because `results.md` already links
+  `run.json` for complete machine-readable data and exists to stay scannable
+  for humans and agents. Update the declarative headline lists to include the
+  current schema-11/16 headline signals (`video.cadence_jitter_ms`,
+  `av_sync.lip_sync_ms.p50`, `uplink.entity_accuracy_pct`, `aec.erle_db`)
+  without breaking existing `publish/test_publish.py` report assertions.
+
 Verified reporting, publishing, and site duplication on `main`:
 
 - **Stale hardcoded metric columns and unit scales in `publish/report.py`**:
@@ -49,10 +64,11 @@ Implementation steps:
      `ratio -> %`, etc.) from `data["metrics"]` instead of hardcoded `SCALE`
      and display-label dictionaries in `publish/report.py`.
    - Move report headline column lists and chart axis specs into declarative
-     entries in `publish/catalog.json` and `publish/voice.json` (falling back
-     gracefully when rendering retained historical `run.json` files that lack
-     the new optional keys), keeping `summary.json` under its 20 KB cap and
-     preserving existing `charts/*.svg` and `results.md` conventions.
+     `report` entries in `publish/catalog.json` and `publish/voice.json`
+     (falling back cleanly when rendering retained historical `run.json` files
+     that lack the new optional keys), updating the compact headline lists to
+     cover current schema-11/16 headline signals while keeping `summary.json`
+     under its 20 KB cap and keeping `results.md` narrow and scannable.
 
 2. **Extract shared suite and synthetic bundle helpers in `publish/`**:
    - Define an explicit `Suite` protocol/dataclass in `publish/suite.py`
@@ -60,9 +76,9 @@ Implementation steps:
      and `publish/voice.py`, unifying common link formatting and run-header
      assembly.
    - Extract a shared hardlink-deduplicated `BundleWriter` and shared
-     `build_synthetic_site()` helper used by both `publish/synthetic.py` and
-     `publish/synthetic_voice.py`, removing the duplicated `bundle()` file
-     caching and `site()` gap-injection loops.
+     `build_synthetic_site()` helper into `publish/synthetic.py` used by both
+     `publish/synthetic.py` and `publish/synthetic_voice.py`, removing the
+     duplicated `bundle()` file caching and `site()` gap-injection loops.
 
 3. **Unify metric tables, schema backfills, and SVG scatter primitives in `site/`**:
    - Replace `avSchema10()` and `voiceSchema15()` in `site/src/lib/data.ts`
@@ -94,12 +110,6 @@ Implementation steps:
        seed dots, medoids, outage/dropped-ending lanes, and tooltips through
        the shared scatter component.
    - Run `just check` and `just ci`.
-
-## Waiting
-
-- Maintainer: should `publish/report.py` expand `results.md` to include all section-grouped metrics present in `run.json["metrics"]` while keeping `summary.json` compact via `report.headline_columns`, or keep both `results.md` and `summary.json` on the same compact column list?
-  - Keep `summary.json` compact via declarative `report.headline_columns` in `catalog.json`/`voice.json` and include full section-grouped metrics in `results.md` (Recommended) - stays well within the 20 KB `summary.json` cap while ensuring `results.md` never silently drops newly added schema metrics.
-  - Keep both `summary.json` and `results.md` on the same compact declarative column list - keeps `results.md` Markdown tables narrow and scannable while still eliminating hardcoded labels and unit scales from `publish/report.py`.
 
 ## Related
 

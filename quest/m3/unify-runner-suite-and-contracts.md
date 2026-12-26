@@ -13,6 +13,19 @@ compatibility, and `AGENTS.md` anti-tamper gates.
 
 ## Plan
 
+Settled decisions:
+
+- Keep `python3 -m runner` (A/V) and `python3 -m runner.voice` (Voice) as
+  separate module entrypoints while unifying their internal pipeline
+  (`runner/pipeline.py`), shared contract verifier (`runner/contract.py`), and
+  diagnostic filtering flags (`--scenario` + `--group` on `runner.voice`,
+  retaining `--profile` as a backward-compatible alias). Rejected adding a
+  top-level `python3 -m runner voice` subcommand or `--suite voice` flag,
+  because `voice` collides with positional `<output>` paths on `runner` and
+  `--suite` already selects A/V scenario groups (`bufferbloat`,
+  `livetok-parity`, `workloads`), while separate module entrypoints preserve
+  `.github/workflows/bench.yml` and `site/test/workflow.test.ts` unchanged.
+
 Verified runner and contract duplication on `main`:
 
 - **Duplicated suite runner orchestration & inconsistent CLI knobs**:
@@ -90,12 +103,6 @@ Implementation steps:
    - Confirm emitted `index.json`, `adapter.json`, `impairment.report.json`,
      and `backend.json` formats stay identical for epoch 1.
    - Run `just check` and `just ci`.
-
-## Waiting
-
-- Maintainer: should `python3 -m runner` also expose a top-level `voice` subcommand (alongside `doctor` and `prefetch`, mirroring `python3 -m publish --suite voice`) while keeping `python3 -m runner.voice` as an alias, or keep A/V and Voice strictly separate module entrypoints?
-  - Add `python3 -m runner voice` as a first-class subcommand while keeping `python3 -m runner.voice` unchanged as an alias (Recommended) - unifies contributor CLI discovery under one entrypoint (`runner doctor`, `runner prefetch`, `runner ...`, `runner voice ...`) without breaking `bench.yml` or existing docs.
-  - Keep `python3 -m runner` and `python3 -m runner.voice` strictly separate module entrypoints - avoids any positional-path vs subcommand ambiguity on `python3 -m runner`, while still sharing `runner/pipeline.py` and unified `--scenario`/`--group` flags internally.
 
 ## Hosts
 

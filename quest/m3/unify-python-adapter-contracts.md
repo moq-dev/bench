@@ -67,8 +67,7 @@ Implementation steps:
      `received`, `now`, `monotonic`) into `adapters/moq_cli.py` (alongside
      `adapters/moq_relay.py` from
      [Unify PhaseSupervisor, moq-relay launcher, and A/V scenario definitions](/quest/m3/unify-phase-supervisor-and-av-profiles.md))
-     and the MoQ JS browser helpers into `adapters/moq_browser.py` (or
-     `adapters/chromium/moq.py`).
+     and the MoQ JS browser helpers into `adapters/moq_browser.py`.
    - Replace every sideways `sys.path` insertion in `adapters/moq-js-direct/run`,
      `adapters/moq-js-relay/run`, `adapters/moq-native/adapter.py`, and
      `adapters/voice-moq-js/run` with clean `adapters.*` imports from the repo
