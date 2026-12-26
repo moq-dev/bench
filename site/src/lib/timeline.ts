@@ -1,6 +1,7 @@
 // Reads one seed's timeline.jsonl. Times are in seconds from the first scored moment.
 
 const FRAME_S = 1 / 30;
+const FREEZE_S = Math.max(3 * FRAME_S, FRAME_S + 0.15);
 
 export interface Row {
 	at: number;
@@ -57,10 +58,15 @@ export function parse(text: string, warmup: number): Row[] {
 /** Every moment the picture stood still past the next frame's due time, as the grader counts it. */
 export function holds(rows: Row[], start: number, end: number): Span[] {
 	const changes = [start - FRAME_S, ...rows.filter((row) => row.fresh).map((row) => row.at), end];
-	return changes
-		.slice(1)
-		.map((to, i) => ({ from: changes[i] + FRAME_S, to }))
-		.filter(({ from, to }) => to - from > 1e-6);
+	const still: Span[] = [];
+	for (let i = 1; i < changes.length; i++) {
+		const gap = changes[i] - changes[i - 1];
+		// Match the grader's rounding to nine decimal places in milliseconds.
+		if (Math.round(gap * 1e12) < Math.round(FREEZE_S * 1e12)) continue;
+		const from = Math.max(start, changes[i - 1] + FRAME_S);
+		if (changes[i] > from) still.push({ from, to: changes[i] });
+	}
+	return still;
 }
 
 /** Stretches of one picture size. */

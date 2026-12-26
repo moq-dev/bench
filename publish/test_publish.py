@@ -148,6 +148,38 @@ class Reports(unittest.TestCase):
             chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
             self.assertEqual(len(chart.findall(".//{*}circle[@class='delay dot']")), 2)
 
+    def test_twenty_fps_cadence_is_not_frozen(self):
+        scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
+        path = f"{adapter}/{scenario}/sender"
+        data = dict(kind="preview", run_id=RUN, warmup_s=0, scenarios={scenario: run.scenario(*scenario.split("/"))},
+                    cells={path: dict(status="ok", seeds={"1": dict(metrics={report.DELAY: 120})})})
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / path / "1/timeline.jsonl"
+            file.parent.mkdir(parents=True)
+            file.write_text("\n".join(json.dumps(dict(capture_ms=at, latency_ms=120, phase="steady", fresh=True, height=720))
+                                        for at in range(100, 30_100, 50)))
+            link = data["scenarios"][scenario]["links"]["sender"]["up"]
+            chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
+            self.assertEqual(chart.findall(".//{*}path[@class='freeze']"), [])
+
+    def test_freeze_crossing_warmup_keeps_the_actual_gap(self):
+        scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
+        path = f"{adapter}/{scenario}/sender"
+        data = dict(kind="preview", run_id=RUN, warmup_s=1, scenarios={scenario: run.scenario(*scenario.split("/"))},
+                    cells={path: dict(status="ok", seeds={"1": dict(metrics={report.DELAY: 0})})})
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / path / "1/timeline.jsonl"
+            file.parent.mkdir(parents=True)
+            # A 200 ms gap across the boundary leaves 100 ms frozen after warmup.
+            count = (data["warmup_s"] + data["scenarios"][scenario]["duration_s"]) * 30
+            file.write_text("\n".join(json.dumps(dict(capture_ms=i * 1000 / 30, latency_ms=0,
+                                                    phase="warmup" if i < 30 else "steady", fresh=True, height=720))
+                                        for i in (27, *range(33, count))))
+            link = data["scenarios"][scenario]["links"]["sender"]["up"]
+            chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
+            freezes = chart.findall(".//{*}path[@class='freeze']")
+            self.assertEqual([marker.attrib["d"] for marker in freezes], ["M226.00 298H228.86"])
+
     def test_on_grid_frames_stay_in_one_delay_segment(self):
         scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
         path = f"{adapter}/{scenario}/sender"
@@ -551,6 +583,25 @@ class Video(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("adapters", [])), run.CATALOG["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), run.CATALOG["metrics"].keys())
 
+    def test_cadence_barcode_and_sync_by_seed(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2/report.json"
+
+        def update(report):
+            report["video"].update(cadence_jitter_ms=33.3, unreadable_frames=7)
+            report["av_sync"].update(lip_sync_ms=dict(p05=-80, p50=-20, p95=10, abs_p95=80))
+
+        self.rewrite(path, update)
+        _, measured = run.capture(root, self.impaired, 2)
+        values = measured["metrics"]
+        self.assertEqual(values["video.cadence_jitter_ms"], 33.3)
+        self.assertEqual(values["video.unreadable_frames"], 7)
+        self.assertEqual(values["av_sync.lip_sync_ms.p05"], -80)
+        self.assertEqual(values["av_sync.lip_sync_ms.abs_p95"], 80)
+        self.rewrite(path, lambda report: report["video"].update(unreadable_frames=301))
+        with self.assertRaisesRegex(ValueError, "unreadable_frames"):
+            run.capture(root, self.impaired, 2)
+
     def test_resource_trees_during_scored_seconds(self):
         root = self.copy()
         cell = next(c for c in self.cells if c.adapter == "moq-native-relay" and c.mode == "receiver")
@@ -650,7 +701,7 @@ class Video(Cases, unittest.TestCase):
         """Lip sync offset is reported neutrally rather than gated on a symmetric Clean threshold."""
         root = self.copy()
         for seed in self.suite.SEEDS:
-            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
+            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p05=85, p50=90, p95=95, abs_p95=95)))
         self.reindex(root)
         self.publish(root)
 

@@ -22,6 +22,28 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
 });
 
+test("builds a retained A/V schema 10 run without the schema 11 measurements", async () => {
+	const old = raw();
+	old.schema_version = 10;
+	for (const key of [
+		"video.cadence_jitter_ms",
+		"video.unreadable_frames",
+		"av_sync.lip_sync_ms.p05",
+		"av_sync.lip_sync_ms.abs_p95",
+	]) {
+		delete old.metrics[key];
+		for (const cell of Object.values(old.cells)) {
+			if (cell.status !== "ok") continue;
+			delete cell.summary[key];
+			for (const seed of Object.values(cell.seeds)) delete seed.metrics[key];
+		}
+	}
+	const { code, text, home, broken } = await build({ BENCH_DATA: folder({ av: whole(old) }), BENCH_PUBLIC: "1" });
+	expect([code, text, broken]).toEqual([0, "", []]);
+	expect(home).toContain("schema 10");
+	expect(home).not.toContain("Unreadable frame IDs");
+}, 30_000);
+
 test("loads retained Voice schema 15 runs without an ending-loss metric", () => {
 	const old = structuredClone(rawVoice());
 	old.schema_version = 15;

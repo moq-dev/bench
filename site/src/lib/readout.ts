@@ -82,6 +82,8 @@ const NEVER = /^(startup\.time_to_720p|uplink\.first_heard|downlink\.(ttfa|laten
 export function absent(key: string, metric?: Pick<Metric, "unavailable">): string {
 	if (metric?.unavailable) return "unavailable";
 	if (key === "uplink.end_of_turn_ms") return "cut short";
+	if (key === "video.cadence_jitter_ms") return "too few frames";
+	if (key.startsWith("av_sync.")) return "no pairs";
 	return NEVER.test(key) ? "never" : "none";
 }
 
