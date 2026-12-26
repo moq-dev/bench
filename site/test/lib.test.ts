@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { comparison, intervals, select } from "@/lib/compare";
 import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
+import { cards, extras } from "@/lib/method";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
-import { command } from "@/lib/reproduce";
+import { command, hashes } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
@@ -312,4 +314,53 @@ test("ties, constant axes and partial seeds retain their numeric seed identities
 	expect(sample([10, 2, 2], [3, 2, 2], [20, 2, 2]).points[0].seed).toBe(3);
 	expect(sample([1, null, 1], [2, 2, null]).points).toEqual([]);
 	expect(sample([1, null, 1], [5, 0, 0]).points[0]).toMatchObject({ seed: 5, x: 0, y: 0 });
+});
+
+test("cards keep receiver evidence and CPU maxima within the requested scenario", () => {
+	const local = structuredClone(run);
+	const key = "livetok-parity/bw-drop";
+	const id = "webrtc-livekit-sfu";
+	const prefix = `${id}/${key}/`;
+	local.cells[prefix + "sender"] = { status: "void", reason: "preview" };
+	const receiver = local.cells[prefix + "receiver"];
+	if (receiver.status !== "ok") throw new Error("missing receiver");
+	receiver.seeds[3].cpu_limited_pct = 1.9;
+	local.scenarios[key].links.receiver.down.delay_ms = 37;
+	const example = () => cards(local, key).find((card) => card.id === id);
+	expect(example()?.source?.url).toContain(prefix + "receiver/1/adapter.json");
+	expect(example()?.facts).toContainEqual(["Propagation delay", "37 ms on the impaired downlink"]);
+	expect(example()?.cpu).toBe(1.9);
+	local.cells[prefix + "receiver"] = { status: "missing", reason: "preview" };
+	expect(example()?.source).toBeNull();
+});
+
+test("adapter-only details require live observations", () => {
+	expect(extras({})).toEqual([]);
+	expect(extras({ agent: { signaling_peers: ["10.231.0.1", "10.231.0.3"] } })).toContainEqual([
+		"Signaling path",
+		"On impaired link · 10.231.0.1, 10.231.0.3",
+	]);
+	expect(
+		extras({
+			signaling_hosts: ["10.231.0.2"],
+			audio_decoder: "libopus",
+			simulcast: { encodings: [{ rid: "q", max_bitrate: 160000 }] },
+		}),
+	).toEqual([
+		["Signaling path", "On impaired link · 10.231.0.2"],
+		["Audio decoder", "libopus"],
+		["Video bitrate limits", "q · 160000 bps"],
+	]);
+});
+
+test("receipts check both raw files before showing a corpus digest", async () => {
+	const corpus = "a".repeat(64);
+	const profile = new TextEncoder().encode("seed = 1");
+	const report = new TextEncoder().encode(JSON.stringify({ corpus_manifest_sha256: corpus }));
+	const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+	const manifest = { "x/profile.toml": { sha256: digest(profile) }, "x/report.json": { sha256: digest(report) } };
+	expect(await hashes("x/", manifest, profile.buffer, report.buffer)).toEqual({ profile: digest(profile), corpus });
+	await expect(hashes("x/", manifest, report.buffer, report.buffer)).rejects.toThrow("profile.toml");
+	await expect(hashes("x/", manifest, profile.buffer, profile.buffer)).rejects.toThrow("report.json");
+	expect(() => command("av", "bad/../clean/sender", 1)).toThrow("Invalid");
 });
