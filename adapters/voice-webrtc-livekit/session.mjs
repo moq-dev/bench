@@ -78,6 +78,7 @@ async function openPage(speech, capture, room) {
 
 async function report(page, name, clock, extra) {
 	const { sent_bytes, received_bytes, ...seen } = await page.call('observe');
+	const { versions: extraVersions = {}, ...rest } = extra;
 	const backend = `chromium ${page.version} libwebrtc ${seen.negotiated_codec}`;
 	const mode = config.role === 'agent' ? 'agent' : 'sender';
 	writeFileSync(
@@ -93,7 +94,8 @@ async function report(page, name, clock, extra) {
 			clock_error_ms: page.rtt / 2,
 			...seen,
 			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: received_bytes },
-			...extra,
+			...rest,
+			versions: { ...seen.versions, ...extraVersions },
 		}),
 	);
 	writeFileSync(`${config.output_dir}/${name}.json`, JSON.stringify(clock));

@@ -39,7 +39,7 @@ await drive(describe, async ({ page, call, config, signal, signaled }) => {
 	});
 	const { session, ...options } = config;
 	const result = await call('run', { ...options, token: tokens[config.sending ? 'sender' : 'receiver'] });
-	if (peer) result.manifest.versions = session.versions;
+	if (peer) result.manifest.versions = { ...session.versions, ...result.manifest.versions };
 	proxy.close();
 	return result;
 });

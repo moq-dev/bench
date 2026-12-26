@@ -130,5 +130,4 @@ Implementation steps:
 ## Related
 
 - [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - introduces `default_cache()` / `BENCH_CACHE_DIR` shared by calibration scripts
-- [Enforce complete component version pins across all A/V and Voice adapters](/quest/m0/complete-adapter-version-pinning.md) - shares `MOQ_REV` verification in `runner/voice/contract.py`
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually moves Voice native rows onto `BENCH_MOQ_NATIVE` so flake overrides reach them too

@@ -11,6 +11,12 @@ import time
 import wave
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).parents[2]))
+from runner.matrix import MOQ_REV
+from runner.voice.matrix import VOICE_ROWS
+
 PAYLOAD = bytes(range(256)) * 4
 ROTATED = "10.231.0.3"
 
@@ -154,9 +160,12 @@ def main():
     seconds = float(os.environ.get("FIXTURE_SECONDS", "1"))
     options = Path(args.input_dir, "fixture.json")
     fixture = json.loads(options.read_text()) if options.exists() else {}
+    components = VOICE_ROWS[args.adapter].components
+    versions = {component.split(".", 1)[1]: (MOQ_REV if component.endswith((".moq", ".moq-relay")) else "1.0.0")
+                for component in components if component.startswith(args.role + ".")}
     common = {"adapter": args.adapter, "transport": transport, "negotiated_codec": "opus", "codec": "opus",
               "topology": "direct-browser-server" if transport == "webtransport" else "direct",
-              "channels": 1, "sample_rate_hz": 48000, "versions": {"fixture": "1.0.0"},
+              "channels": 1, "sample_rate_hz": 48000, "versions": versions,
               "bitrate_bps": 32000, "opus_mode": "voip" if tcp else None, "min_latency_ms": None,
               "max_latency_ms": None if tcp else args.max_latency_ms,
               "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder"}

@@ -78,7 +78,10 @@ def certificate(work, ip):
 
 
 def start_relay(ip):
-    relay = subprocess.Popen(["moq-relay", "--listen", f"{ip}:0", "--auth-public", "", "--listen-tls-generate", ip,
+    native = os.environ.get("BENCH_MOQ_NATIVE")
+    if not native:
+        raise RuntimeError("BENCH_MOQ_NATIVE is required for moq-relay")
+    relay = subprocess.Popen([Path(native) / "bin/moq-relay", "--listen", f"{ip}:0", "--auth-public", "", "--listen-tls-generate", ip,
                               "--web-http-listen", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, env=dict(os.environ, NO_COLOR="1"))
     ports = {}
@@ -146,7 +149,10 @@ def agent(args, work):
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:
-        versions["moq-relay"] = subprocess.check_output(["moq-relay", "--version"], text=True).split()[-1]
+        native = os.environ.get("BENCH_MOQ_NATIVE")
+        if not native:
+            raise RuntimeError("BENCH_MOQ_NATIVE is required for moq-relay")
+        versions["moq-relay"] = (Path(native) / "revision").read_text().strip()
     transport, = {session["transport"] for session in observed["sessions"]}
     rendition = observed["rendition"]
     manifest = {

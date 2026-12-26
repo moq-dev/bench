@@ -15,6 +15,7 @@ from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
+from runner.matrix import MOQ_REV
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
 )
@@ -92,7 +93,8 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         min_latency_ms=applied_min,
         max_latency_ms=None if uncapped else latency_budget(policy), encoded_bytes=dict(up=ENCODED, down=ENCODED),
         encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
-        versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
+        versions={component: (MOQ_REV if component.rsplit(".", 1)[-1] in ("moq", "moq-relay") else "0.0.0")
+                  for component in row.components},
         hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
     if topology in ("relay", "sfu"):
         value["agent"]["server_pid"] = 4

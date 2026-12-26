@@ -158,6 +158,7 @@ Object.assign(globalThis, {
 			peer_connections: peers.length,
 			aec_mode: echoCancellation ? 'browser-' + (echoCancellation === true ? 'default' : echoCancellation) : 'none',
 			capture_settings: settings,
+			versions: { 'livekit-client': LivekitClient.version },
 		};
 	},
 	async record(origin) {

@@ -532,8 +532,17 @@ class Runner(Folder):
 
     def test_ladder_evidence_is_required(self):
         cell = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
-        self.manifest.update(adapter=cell.adapter, topology="sfu", versions={"chromium": "1.2.3", "livekit": "1.2.3"})
+        self.manifest.update(adapter=cell.adapter, topology="sfu",
+                             versions={component: "1.2.3" for component in ROWS[cell.adapter].components})
         with self.assertRaisesRegex(ValueError, "missing simulcast"):
+            self.verify(cell)
+
+    def test_livekit_client_pin_is_required(self):
+        cell = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
+        self.manifest.update(adapter=cell.adapter, topology="sfu",
+                             versions={component: "1.2.3" for component in ROWS[cell.adapter].components})
+        del self.manifest["versions"]["livekit-client"]
+        with self.assertRaisesRegex(ValueError, "missing pin for livekit-client"):
             self.verify(cell)
 
 

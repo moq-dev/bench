@@ -9,6 +9,7 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..matrix import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from .matrix import VoiceRow
 
@@ -170,6 +171,12 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     versions = data.get("versions")
     if not isinstance(versions, dict) or not versions or any(not isinstance(v, str) or not _PIN.fullmatch(v) for v in versions.values()):
         raise mismatch("versions", "pinned versions", versions, "runtime component pins are required")
+    for component in expected.components:
+        pin = versions.get(component)
+        if not isinstance(pin, str) or not _PIN.fullmatch(pin):
+            raise mismatch(f"versions.{component}", "version or commit", pin, f"missing pin for {component}")
+        if component.rsplit(".", 1)[-1] in ("moq", "moq-relay") and pin != MOQ_REV:
+            raise mismatch(f"versions.{component}", MOQ_REV, pin, f"wrong {component} revision")
     hop = data.get("hop", data.get("ice_pair"))
     if not isinstance(hop, dict) or _endpoint(hop.get("remote")) is None:
         raise mismatch("hop", "address pair", hop, "missing runtime media hop")

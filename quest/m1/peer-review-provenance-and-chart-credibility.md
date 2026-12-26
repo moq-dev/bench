@@ -140,6 +140,5 @@ Implementation steps:
 ## Related
 
 - [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - complements per-adapter Methodology Cards and repro receipts with run-level host/toolchain/corpus provenance
-- [Enforce complete component version pins across all A/V and Voice adapters](/quest/m0/complete-adapter-version-pinning.md) - ensures every plotted adapter reports complete client/server pins
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - publishes `run.json`, `summary.json`, `results.md`, and standalone SVGs
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - publishes Voice `run.json`, `summary.json`, `results.md`, and standalone SVGs

@@ -1,12 +1,27 @@
 //! The shipped `moq-relay` at its defaults, open to anonymous sessions.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::Stdio;
 
 use anyhow::Context;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
+
+fn native_binary() -> anyhow::Result<(PathBuf, String)> {
+    let root = std::env::var_os("BENCH_MOQ_NATIVE")
+        .context("BENCH_MOQ_NATIVE is required for moq-relay")?;
+    let root = PathBuf::from(root);
+    let revision = std::fs::read_to_string(root.join("revision"))?
+        .trim()
+        .to_owned();
+    anyhow::ensure!(
+        revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "invalid moq-relay revision"
+    );
+    Ok((root.join("bin/moq-relay"), revision))
+}
 
 pub struct Relay {
     pub addr: SocketAddr,
@@ -18,18 +33,8 @@ pub struct Relay {
 
 impl Relay {
     pub async fn spawn(bind: SocketAddr) -> anyhow::Result<Self> {
-        let output = Command::new("moq-relay")
-            .arg("--version")
-            .output()
-            .await
-            .context("moq-relay")?;
-        let version = String::from_utf8(output.stdout)?;
-        let version = version
-            .split_whitespace()
-            .last()
-            .context("moq-relay has no version")?
-            .to_owned();
-        let mut child = Command::new("moq-relay")
+        let (binary, version) = native_binary()?;
+        let mut child = Command::new(binary)
             .args([
                 "--listen",
                 &bind.to_string(),

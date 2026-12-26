@@ -47,6 +47,7 @@ globalThis.run = async ({ mode, sending, url, token, min_latency_ms, max_latency
     stats, sending, ended, encodings: sending ? camera.sender.getParameters().encodings : undefined,
     local: connection.currentLocalDescription.sdp, remote: connection.currentRemoteDescription.sdp
   })
+  manifest.versions = { ...manifest.versions, 'livekit-client': LivekitClient.version }
   device.getTracks().forEach(track => track.stop())
   // Stats name the codec inside RED, so report what the SFU answered, preferred first.
   const microphone = streams.find(({ kind }) => kind === 'audio')

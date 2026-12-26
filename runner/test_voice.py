@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from . import batch, host, netns, supervisor
+from . import batch, host, netns, supervisor, transport
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
@@ -288,7 +288,8 @@ class VoiceRunner(Isolated):
             "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000, "channels": 1, "bitrate_bps": 32000,
             "encoded_bytes": {"up": 100, "down": 100}, "encoder_backend": "fixture", "decoder_backend": "fixture",
             "sdp_features": dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True),
-            "aec_mode": "none", "versions": {"fixture": "1.0.0"}, "media_interface": "veth-c",
+            "aec_mode": "none", "versions": {component: (transport.MOQ_REV if component.rsplit(".", 1)[-1] in ("moq", "moq-relay") else "1.0.0")
+                                                   for component in row.components}, "media_interface": "veth-c",
             "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
         }
         if row.topology == "sfu":
@@ -324,6 +325,14 @@ class VoiceRunner(Isolated):
                 with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "signaling"):
                     self.verify(data)
             side["signaling"] = sockets
+
+    def test_relay_revision_pin_is_required(self):
+        data = self.adapter("moq-native-relay")
+        data["agent"]["server_pid"] = 4
+        data["max_latency_ms"] = data["agent"]["max_latency_ms"] = 750
+        data["versions"]["agent.moq-relay"] = "0" * 40
+        with self.assertRaisesRegex(ValueError, "wrong agent.moq-relay revision"):
+            self.verify(data)
 
     def test_webrtc_signaling_rebind(self):
         data = self.adapter("webrtc-pion-p2p")

@@ -86,8 +86,8 @@ ROWS = {
                          ByMode(sender="runner", receiver="browser"), can_decoupled=False),
     "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser", can_decoupled=False),
     "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser", can_cap_max=False),
-    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser", can_cap_max=False),
-    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser", can_cap_max=False),
+    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit", "livekit-client"), "browser", can_cap_max=False),
+    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup", "mediasoup-client"), "browser", can_cap_max=False),
 }
 
 

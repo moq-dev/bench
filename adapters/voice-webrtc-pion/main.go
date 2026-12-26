@@ -14,6 +14,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -157,7 +158,11 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 		"max_latency_ms":  nil,
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
 		"sdp_features": negotiated(p.CurrentLocalDescription().SDP, p.CurrentRemoteDescription().SDP),
-		"versions":     map[string]string{"pion": version}, "media_interface": media,
+		"versions": map[string]string{
+			"pion":    version,
+			"go":      strings.TrimPrefix(runtime.Version(), "go"),
+			"libopus": strings.TrimPrefix(opusVersion(), "libopus "),
+		}, "media_interface": media,
 		"signaling": p.signaling, "hop": last, "ice_pairs": p.routes, "ice_restarts": p.restarts,
 		"received_payload_bytes": p.received, "rtcp_packets": p.readRTCP,
 	}
