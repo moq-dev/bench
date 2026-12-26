@@ -15,16 +15,16 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .. import audio
+from .. import audio, perceptual
 from ..stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice_from_cache
 from .align import PERIOD, REPEATS, SPLICE_STEPS
 from .model import ASR_MODEL_SHA256, model_dir
 from .report import EVIDENCE, validate
-from .rir import synthesize_echo
+from .rir import derive_masks, score_aec, synthesize_echo
 from .score import _activity, _active_steps, _alignment, _unstamp, score_uplink
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MS = audio.RATE // 1000
 OPUS_KBPS = (32, 48, 64)
 VOIP_KBPS = (24, 32, 48, 64)
@@ -143,13 +143,13 @@ def _table(header, rows):
     return "\n".join("| " + " | ".join(map(str, row)) + " |" for row in (header, ["---"] * len(header), *rows))
 
 
-def pilot_checks(raw, stamped, assets):
+def pilot_checks(raw, stamped, assets, cache=None):
     """Compare full-length pilot cancellation with the raw recordings, then damage each tail."""
     rows, failures = [], []
     for name in CALLERS + REPLIES:
         reference = stamped[name]
         tail = len(reference) // audio.BLOCK * audio.BLOCK
-        _, details = score_uplink(reference, reference, assets[name], hypothesis="")
+        _, details = score_uplink(reference, reference, assets[name], hypothesis="", cache=cache)
         wrong = np.flatnonzero(details["clean"] != raw[name])
         row = dict(asset=name, samples=len(reference), tail_ms=(len(reference) - tail) / MS,
                    mismatched_samples=len(wrong), mismatched_tail_samples=int((wrong >= tail).sum()))
@@ -159,7 +159,7 @@ def pilot_checks(raw, stamped, assets):
         if tail == len(reference):
             continue
         for damage, capture in (("truncated", reference[:tail]), ("zeroed", np.r_[reference[:tail], np.zeros(len(reference) - tail, np.int16)])):
-            scores, details = score_uplink(reference, capture, assets[name], hypothesis="")
+            scores, details = score_uplink(reference, capture, assets[name], hypothesis="", cache=cache)
             row[f"{damage}_tail_coverage_pct"] = scores["audio_coverage_pct"]
             if any(value is not None for value in details["latency_ms"][tail // audio.STEP:]) or scores["audio_coverage_pct"] >= 100 or details["clean"][tail:].any():
                 failures.append(f"{name}: {damage} tail was fabricated")
@@ -200,6 +200,60 @@ def damaged(samples, length_ms):
     result |= {name: (capture, whole(replaced)) for name, capture in (("repeat", repeated), ("comfort noise", noise), ("zeroed", zeroed))}
     result["spliced out"] = samples[~replaced], whole(replaced)
     return result
+
+
+def perceptual_checks(raw, room, cache):
+    """Regress the meters on known waveforms, independently of transport and alignment."""
+    reply = raw[REPLIES[0]]
+    clock = np.arange(len(reply)) / MS
+    packets = np.arange(len(reply)) // FRAME
+    jitter = np.cumsum(np.resize([0, 0.3, 1.5], packets[-1] + 1))[packets]
+    stalls = packets // 10 * 20
+    losses = damaged(reply, 20)
+    tests = {
+        "clean": reply,
+        "WSOLA -10%": time_stretch(reply, -0.1),
+        "WSOLA +10%": time_stretch(reply, 0.1),
+        "jitter": audio.materialize_playout(reply, clock + jitter),
+        "stalls": audio.materialize_playout(reply, clock + stalls),
+        "PLC": losses["opus PLC"][0],
+        "holes": losses["zeroed"][0],
+        "+6 dB": np.clip(reply * 10**0.3, -32768, 32767).astype(np.int16),
+    }
+    scores = {name: perceptual.score(samples, samples, cache) for name, samples in tests.items()}
+    failures = []
+    for name in ("clean", "WSOLA -10%", "WSOLA +10%", "jitter"):
+        row = scores[name]
+        if any(row[key] for key in ("clicks", "buzz_ms", "clipped_samples")):
+            failures.append(f"{name} registered an artifact")
+        if abs(row["dnsmos_ovr"] - scores["clean"]["dnsmos_ovr"]) > 0.15:
+            failures.append(f"{name} moved DNSMOS OVR by more than 0.15")
+    for before, after in (("clean", "stalls"), ("PLC", "holes")):
+        if scores[before]["dnsmos_ovr"] <= scores[after]["dnsmos_ovr"] or scores[before]["clicks"] >= scores[after]["clicks"]:
+            failures.append(f"{before} must have higher DNSMOS OVR and fewer clicks than {after}")
+    if not scores["+6 dB"]["clipped_samples"] or scores["+6 dB"]["true_peak_dbtp"] <= 0:
+        failures.append("missed clipped speech at +6 dB")
+
+    near = np.pad(raw[CALLERS[0]], (0, len(reply) - len(raw[CALLERS[0]])))
+    echo = synthesize_echo(reply, room, 80, near, 0)
+    _, far, talk = derive_masks(near, echo)
+    mic = near + echo
+    # A ducker attenuates the entire mic while the room carries echo, so
+    # it loses speech during double talk despite matching linear AEC's ERLE.
+    ducked = np.where(np.repeat(far | talk, audio.STEP), 0.05, 1) * mic
+    aec = {}
+    for name, signal in (("oracle", near), ("linear", near + 0.05 * echo), ("ducker", ducked), ("uncancelled", mic)):
+        erle = score_aec(echo, signal, far, talk, set())[0]["erle_db"]
+        aec[name] = dict(erle_db=erle, **perceptual.score_aecmos(reply, mic, signal, cache))
+    if round(aec["linear"]["erle_db"], 1) != round(aec["ducker"]["erle_db"], 1):
+        failures.append("linear and ducked ERLE differ at the reported precision")
+    for key in ("aecmos_echo", "aecmos_deg"):
+        if aec["ducker"][key] >= aec["linear"][key]:
+            failures.append(f"ducker must score below linear AEC on {key}")
+    # The pinned small room measured 4.59 vs 1.42, more than three MOS categories.
+    if aec["oracle"]["aecmos_echo"] - aec["uncancelled"]["aecmos_echo"] < 3:
+        failures.append("uncancelled echo did not cost three MOS categories")
+    return dict(audio=scores, aec=aec), failures
 
 
 def alignment_row(job):
@@ -393,14 +447,23 @@ def verify(cache, work):
     corpus = json.loads((reference / "corpus.json").read_text())
     assets = {asset["id"]: asset for asset in corpus["assets"]}
     stamped = {name: audio.read_wav(reference / f"{name}.wav") for name in CALLERS + REPLIES}
-    pilot, failures = pilot_checks(raw_corpus(cache), stamped, assets)
+    raw = raw_corpus(cache)
+    rooms = {name: audio.read_wav(reference / f"{name}.wav") for name in ("rir-small-room", "rir-large-room")}
+    perceptual.prefetch(cache, aec=True)
+    meters, failures = perceptual_checks(raw, rooms["rir-small-room"], cache)
+    pilot, missed = pilot_checks(raw, stamped, assets, cache)
+    failures += missed
     # Unpack once before parallel graders share the model cache.
     model_dir(cache)
     alignment, missed = alignment_checks(stamped, assets)
     failures += missed
-    jobs = captures(stamped, {name: audio.read_wav(reference / f"{name}.wav") for name in ("rir-small-room", "rir-large-room")}, corpus)
+    jobs = captures(stamped, rooms, corpus)
+    jobs["aec/again"] = jobs["aec/base"]
     with ThreadPoolExecutor(GRADE_JOBS) as pool:
         reports = dict(zip(jobs, pool.map(lambda name: _grade(reference, work / "grades", name, jobs[name], cache), jobs)))
+    changed = evidence_differences(work / "grades/aec/base/result", work / "grades/aec/again/result")
+    meters["aec_repeat_identical"] = not changed
+    failures += [f"aec: repeat changed {item}" for item in changed]
     clean = {}
     for name, report in reports.items():
         condition, _, caller = name.partition("/")
@@ -422,7 +485,9 @@ def verify(cache, work):
         failures += missed
         controls[name] = dict(passed=not missed, metrics={
             metric: [report[metric.split(".")[0]][metric.split(".")[1]] for report in (reports[before], reports[after])] for metric in expected})
-    return dict(asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1], pilot=pilot, alignment=alignment, clean=clean, controls=controls, failures=failures)
+    return dict(asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
+                dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1], aecmos_model_sha256=perceptual.AECMOS_MODEL[1],
+                perceptual=meters, pilot=pilot, alignment=alignment, clean=clean, controls=controls, failures=failures)
 
 
 def _number(value):
@@ -451,6 +516,8 @@ def verify_table(report):
         _table(["asset", "tail ms", "wrong samples", "wrong tail samples", "coverage, tail truncated", "coverage, tail zeroed"], pilot),
         _table(["speech coverage % / ViSQOL by time stretch", *report["alignment"][0]["stretched"]], stretched),
         _table(["faked speech", "loss ms", "credited", "limit"], fakes),
+        *(_table([group, *next(iter(rows.values()))], [[name, *map(_number, row.values())] for name, row in rows.items()])
+          for group in ("audio", "aec") for rows in [report["perceptual"][group]]),
         _table(["impairment", "baseline -> impaired", "verdict"], controls),
     ))
 

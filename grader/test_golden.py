@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from . import audio, video
+from . import audio, perceptual, video
 from .grade import clocks, grade
 from .report import serialize
 from .stamp import USER_AGENT, fetch, stamp
@@ -46,9 +46,84 @@ def ffmpeg(*args):
     subprocess.run(["ffmpeg", "-v", "error", *args], check=True)
 
 
+class Perceptual(unittest.TestCase):
+    def test_click_and_quantum_buzz(self):
+        t = np.arange(audio.RATE)
+        sine = np.rint(5000 * np.sin(2 * np.pi * 375 * t / audio.RATE)).astype(np.int16)
+        self.assertEqual(perceptual.artifacts(sine), (0, 0))
+        step = np.where(t < audio.RATE // 2, -3000, 3000)
+        self.assertEqual(perceptual.artifacts(step), (1, 0))
+        noise = np.random.default_rng(8).normal(0, 5000, 128 * 64)
+        buzz = noise * np.tile(np.hanning(128), 64)
+        self.assertEqual(perceptual.artifacts(noise), (0, 0))
+        self.assertEqual(perceptual.artifacts(buzz), (0, len(noise) / 48))
+        self.assertEqual(perceptual.artifacts(buzz[:-1])[1], 0)
+
+    def test_peak_loudness_and_rails(self):
+        # At 12 kHz and pi/4 phase every sample reads 3 dB below the crest.
+        wave = np.tile([25000, 25000, -25000, -25000], 12000).astype(np.int16)
+        self.assertGreater(perceptual.true_peak(wave), 0)
+        # EBU Tech 3341 mono 1 kHz reference at -23 LUFS (peak -20 dBFS).
+        tone = np.rint(3276.8 * np.sin(np.arange(audio.RATE) * np.pi / 24)).astype(np.int16)
+        self.assertAlmostEqual(perceptual.loudness(tone), -23, delta=0.1)
+        self.assertIsNone(perceptual.loudness(tone[:19199]))
+        self.assertIsNone(perceptual.loudness(np.ones_like(tone)))
+        # A quiet segment below the relative gate must not dilute the tone.
+        self.assertAlmostEqual(perceptual.loudness(np.r_[np.tile(tone, 10), np.tile(tone // 100, 10)]), -23, delta=0.2)
+        rails = np.array([-32768, -32767, -32766, 32766, 32767], dtype=np.int16)
+        self.assertEqual(perceptual.score(rails, np.zeros_like(rails))["clipped_samples"], 3)
+        for silence in (tone[:0], np.zeros_like(tone)):
+            self.assertIsNone(perceptual.true_peak(silence))
+            self.assertIsNone(perceptual.loudness(silence))
+            self.assertEqual(perceptual.artifacts(silence), (0, 0))
+
+    def test_dnsmos_activity_windows_and_calibration(self):
+        size = 144160
+        with patch.object(perceptual, "_session") as session:
+            run = session.return_value.run
+            short = np.r_[np.ones(49 * audio.STEP) * 1000, np.zeros(48000)]
+            self.assertEqual(perceptual.score_dnsmos(short), dict.fromkeys(perceptual.DNSMOS))
+            session.assert_not_called()
+            for length, calls in ((8000, 1), (size, 1), (size + 15999, 1), (2 * size, 2), (2 * size + 16000, 3)):
+                run.reset_mock()
+                run.side_effect = [[np.full((1, 3), i + 1)] for i in range(calls)]
+                samples = np.random.default_rng(1).integers(-8192, 8192, 3 * length, dtype=np.int16)
+                result = perceptual.score_dnsmos(samples)
+                self.assertEqual(run.call_count, calls)
+                window = run.call_args.args[1]["input_1"]
+                self.assertEqual((window.shape, window.dtype), ((1, size), np.float32))
+                if length < size:
+                    self.assertTrue(np.array_equal(window[0, :length], window[0, length:2 * length]))
+                if length == 2 * size + 16000:
+                    np.testing.assert_array_equal(window[0], perceptual.resample_16k(samples)[-size:])
+                    expected = np.mean([-0.06766283 * x**2 + 1.11546468 * x + 0.04602535 for x in (1, 2, 3)])
+                    self.assertAlmostEqual(result["dnsmos_ovr"], expected)
+
+    def test_pilot_and_warmup_boundaries(self):
+        size = 2 * audio.RATE
+        tone = np.rint(8000 * np.sin(2 * np.pi * 440 * np.arange(size) / audio.RATE)).astype(np.int16)
+        stamped = (tone + audio.pilot(size)).astype(np.int16)
+        raw = stamped.copy()
+        raw[:audio.RATE] = -32768
+        matches = {i: i for i in range(0, size, audio.STEP)}
+        clock = np.arange(size) / 48
+        with patch.object(audio, "visqol", return_value=None), patch.object(perceptual, "score_dnsmos", return_value={}) as dns:
+            result = audio.score(stamped, raw, clock, matches, [0] * len(matches), None, warmup_s=1)
+        np.testing.assert_array_equal(dns.call_args.args[0], tone[audio.RATE:])
+        self.assertEqual((result["clipped_samples"], result["clicks"]), (0, 0))
+        self.assertEqual(result["true_peak_dbtp"], perceptual.true_peak(raw[audio.RATE:]))
+        clock[38400:] += 1000
+        latency = [0] * 80 + [1000] * 120
+        with patch.object(audio, "visqol", return_value=None), patch.object(perceptual, "score_dnsmos", return_value={}) as dns:
+            result = audio.score(stamped, raw, clock, matches, latency, None, warmup_s=1)
+        np.testing.assert_array_equal(dns.call_args.args[0], tone[audio.RATE:])
+        self.assertEqual(result["clipped_samples"], 0)
+
+
 class Golden(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(patch.object(perceptual, "score_dnsmos", return_value=dict.fromkeys(perceptual.DNSMOS)))
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.root = Path(directory.name)
@@ -97,7 +172,7 @@ class Golden(unittest.TestCase):
         log = {"origin_ms": 0, "video": entries, "audio": [{"sample": 0, "capture_ms": 70}]}
         (self.temp / "timestamps.json").write_text(json.dumps(log))
         output = self.temp / "result"
-        subprocess.run(["grader/grade", self.ref, self.temp, output, "--warmup", "1"], check=True)
+        grade(self.ref, self.temp, output, warmup_s=1)
         rows = [json.loads(line) for line in (output / "timeline.jsonl").read_text().splitlines()]
         return json.loads((output / "report.json").read_text()), rows
 
@@ -236,9 +311,10 @@ class Golden(unittest.TestCase):
         }
         (self.temp / "timestamps.json").write_text(json.dumps(log))
         output = self.temp / "result"
-        subprocess.run(["grader/grade", self.ref, self.temp, output], check=True)
+        grade(self.ref, self.temp, output)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 9)
+        self.assertEqual(report["schema_version"], 10)
+        self.assertEqual(report["dnsmos_model_sha256"], perceptual.DNSMOS_MODEL[1])
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
         self.assertEqual(v["frames_received_pct"], 100)
@@ -402,7 +478,7 @@ class Golden(unittest.TestCase):
         }
         (self.temp / "timestamps.json").write_text(json.dumps(log))
         result = self.temp / "result"
-        subprocess.run(["grader/grade", self.ref, self.temp, result], check=True)
+        grade(self.ref, self.temp, result)
         durations = subprocess.check_output(
             [
                 "ffprobe",
@@ -505,7 +581,15 @@ class Golden(unittest.TestCase):
         }
         a = {"visqol_mos": 4, "audio_coverage_pct": 80, "silence_pct": 20, "underruns": 1}
         start = dict(warmup_s=0, time_to_first_frame_ms=1, time_to_720p_ms=None, time_to_first_audio_ms=2.5)
-        serialize(start, v, a, {})
+        a.update(perceptual.score(self.speech, self.speech))
+        provenance = dict(dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
+        serialize(start, v, a, {}, **provenance)
+        with self.assertRaisesRegex(ValueError, "dnsmos_model_sha256"):
+            serialize(start, v, a, {}, dnsmos_model_sha256="0" * 64)
+        for key, value in (("clicks", -1), ("clipped_samples", True), ("buzz_ms", -0.1),
+                           ("true_peak_dbtp", "0"), ("loudness_lufs", float("inf")), ("dnsmos_sig", 3)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                serialize(start, v, {**a, key: value}, {}, **provenance)
         for bad in (
             None,
             {k: x for k, x in start.items() if k != "time_to_720p_ms"},
@@ -513,16 +597,17 @@ class Golden(unittest.TestCase):
             {**start, "time_to_first_audio_ms": -1},
         ):
             with self.subTest(startup=bad), self.assertRaises(ValueError):
-                serialize(bad, v, a, {})
+                serialize(bad, v, a, {}, **provenance)
         for section, key in (
             (v, "frames_received_pct"),
             (v, "freeze_pct"),
             (a, "audio_coverage_pct"),
             (a, "silence_pct"),
+            *((a, key) for key in perceptual.METRICS),
         ):
             value = section.pop(key)
             with self.assertRaisesRegex(ValueError, key):
-                serialize(start, v, a, {})
+                serialize(start, v, a, {}, **provenance)
             section[key] = value
 
     def test_bad_cache_and_logs(self):

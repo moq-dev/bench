@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, video
+from . import audio, perceptual, video
 from .evidence import render
 from .report import serialize
 from .y4m import FPS, Video, decode
@@ -96,7 +96,7 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
         result = temp / "result"
         result.mkdir()
         matches, latency = audio.align(speech, pcm, clock)
-        # ViSQOL runs on one core for as long as everything below it.
+        # Run the single-threaded audio models alongside video grading.
         with ThreadPoolExecutor() as pool:
             sound = pool.submit(audio.score, speech, pcm, clock, matches, latency, temp, warmup_s)
             picture, sync, rows = video.measure(ref, cap, shown, latency, temp, warmup_s)
@@ -105,7 +105,8 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
                     print(json.dumps(row, allow_nan=False), file=file)
             audio_end = audio.window(latency, clock, warmup_s * audio.RATE // audio.STEP)[1]
             render(reference, cap, rows, pcm, clock, audio_end, result / "comparison.mp4", warmup_s)
-        report = serialize(startup(rows, latency, warmup_s), picture, sound.result(), sync)
+        report = serialize(startup(rows, latency, warmup_s), picture, sound.result(), sync,
+                           dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         (result / "report.json").write_text(report)
         result.rename(output)
 

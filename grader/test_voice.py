@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from . import audio, perceptual
 from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
 from .voice import align, calibrate
@@ -16,7 +17,13 @@ from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERS
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _barge_in_metrics, _cancel_matches, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+
+
+def setUpModule():
+    # The corpus verifier runs both real models. Keep the synthetic suite offline.
+    unittest.enterModuleContext(patch.object(perceptual, "score_dnsmos", return_value=dict.fromkeys(perceptual.DNSMOS)))
+    unittest.enterModuleContext(patch.object(perceptual, "score_aecmos", return_value=dict(aecmos_echo=3.5, aecmos_deg=4.1)))
 
 
 def fixture(length=96_000):
@@ -26,6 +33,31 @@ def fixture(length=96_000):
 
 
 class VoiceGolden(unittest.TestCase):
+    def test_playout_ignores_jitter_but_preserves_stalls(self):
+        samples = np.rint(6000 * np.cos(2 * np.pi * 400 * np.arange(48000) / 48000)).astype(np.int16)
+        stamped = (samples + pilot(len(samples))).astype(np.int16)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "timestamps.json"
+            for wait in (0.3, 1.5, 2, 2.5, 20):
+                blocks = [dict(sample=i * 960, capture_ms=i * (20 + wait)) for i in range(50)]
+                path.write_text(json.dumps(dict(origin_ms=0, audio=blocks)))
+                with patch.object(perceptual, "score_dnsmos", return_value={}) as dns:
+                    scores, details = score_uplink(stamped, stamped, {"transcript": "hi"}, timestamps=path, hypothesis="hi")
+                clean = details["clean"]
+                np.testing.assert_array_equal(clean, samples)
+                playout = dns.call_args.args[0]
+                if wait < audio.MAX_WAIT_MS:
+                    np.testing.assert_array_equal(playout, samples)
+                    self.assertEqual(scores["clicks"], 0)
+                else:
+                    gap = np.zeros(int(48 * wait), dtype=np.int16)
+                    expected = np.concatenate([np.r_[packet, gap] for packet in samples.reshape(-1, 960)])
+                    np.testing.assert_array_equal(playout, expected[:-len(gap)])
+                    # In the upstream detector the edges of an exact 2 ms gap
+                    # in this tone still fall inside each other's RMS windows.
+                    self.assertEqual(scores["clicks"], 0 if wait == 2 else 2 * 49)
+                self.assertEqual(scores["true_peak_dbtp"], perceptual.true_peak(stamped))
+
     def test_spoken_normalization_context_and_negatives(self):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
@@ -166,11 +198,18 @@ class VoiceGolden(unittest.TestCase):
         report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
         self.assertNotIn("text_normalizer_version", result)
         self.assertNotIn("asr_model_sha256", result)
-        validate(dict(report, text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1]))
+        report.update(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256,
+                      corpus_manifest_sha256=VOICE_MANIFEST[1], dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
+        validate(report)
+        with self.assertRaisesRegex(ValueError, "dnsmos_model_sha256"):
+            validate(dict(report, dnsmos_model_sha256="0" * 64))
+        for key in perceptual.METRICS:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                validate(dict(report, uplink={k: v for k, v in result.items() if k != key}))
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (14, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (15, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -187,7 +226,7 @@ class VoiceGolden(unittest.TestCase):
             validate(dict(report, schema_version=version, **provenance))
         with self.assertRaisesRegex(ValueError, "corpus_manifest_sha256"):
             validate(dict(report, schema_version=7, **provenance))
-        for version in (7, 8):
+        for version in range(7, 15):
             validate(dict(report, schema_version=version, corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance))
         for version in (0, -1, True, 2, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
@@ -501,10 +540,10 @@ class VoiceTracking(unittest.TestCase):
     def test_shared_playout_is_used_once(self):
         matches = {0: 0, 480: 300, 960: 780}
         reference = np.zeros(1440, dtype=np.int16)
-        clean = _cancel_matches(np.zeros(1260, dtype=np.int16), reference, matches, {})
+        clean = audio.cancel_matches(np.zeros(1260, dtype=np.int16), reference, matches, {})
         np.testing.assert_array_equal(np.abs(clean), 400)
         # The fitted gain also skips playout another step already cleaned.
-        fitted = _cancel_matches(pilot(1260), pilot(1440), {0: 0, 480: 300}, {}, fit_gain=True)
+        fitted = audio.cancel_matches(pilot(1260), pilot(1440), {0: 0, 480: 300}, {}, fit_gain=True)
         self.assertFalse(fitted[:480].any())
 
         reference, capture = np.arange(96_000, dtype=np.int16), np.arange(96_000, dtype=np.int16)[::-1]
@@ -727,6 +766,13 @@ class VoiceCorpus(CorpusFixture):
         self.conversation()
         report, rows = self.run_grade(self.mic + self.echo)
         aec = report["aec"]
+        self.assertEqual(report["aecmos_model_sha256"], perceptual.AECMOS_MODEL[1])
+        self.assertEqual((aec["aecmos_echo"], aec["aecmos_deg"]), (3.5, 4.1))
+        for key in ("aecmos_echo", "aecmos_deg"):
+            with self.assertRaisesRegex(ValueError, key):
+                validate(dict(report, aec={**aec, key: None}))
+        with self.assertRaisesRegex(ValueError, "aecmos_model_sha256"):
+            validate(dict(report, aecmos_model_sha256=None))
         self.assertAlmostEqual(aec["erle_db"], 0, delta=0.1)
         self.assertEqual(aec["false_barge_in_rate_pct"], 100)
         self.assertTrue(rows[10]["aec_residual_echo"])
