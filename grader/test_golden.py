@@ -238,7 +238,7 @@ class Golden(unittest.TestCase):
         output = self.temp / "result"
         subprocess.run(["grader/grade", self.ref, self.temp, output], check=True)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 9)
+        self.assertEqual(report["schema_version"], 10)
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
         self.assertEqual(v["frames_received_pct"], 100)
@@ -266,6 +266,22 @@ class Golden(unittest.TestCase):
         ffmpeg(
             "-xerror", "-i", output / "comparison.mp4", "-map", "0:v", "-map", "0:a", "-f", "null", "-"
         )
+
+    def test_opus_concealment(self):
+        # libopus synthesizes the missing speech, with the decoder delay accounted
+        # for in the mask. The old full-band matcher is Voice's calibration baseline.
+        from .test_voice import spoken
+        from .voice import calibrate, full_band
+
+        _, reference = spoken()
+        pcm, concealed = calibrate.damaged(reference, 40)["opus PLC"]
+        clock = np.arange(len(pcm)) / 48
+        matches, latency = audio.align(reference, pcm, clock)
+        baseline = full_band.locate(reference, pcm, clock)
+        fake = {i * audio.STEP for i in np.flatnonzero(concealed)}
+        self.assertLess(len(fake.intersection(matches)), len(fake.intersection(baseline)))
+        self.assertTrue(any(value is not None for value in latency[:14]))
+        self.assertTrue(any(value is not None for value in latency[-14:]))
 
     def test_missing_packet_and_concealment(self):
         pcm = self.speech.copy()
@@ -324,7 +340,7 @@ class Golden(unittest.TestCase):
         self.assertAlmostEqual(v["frames_received_pct"], 100 * 75 / 90)
         self.assertEqual(v["max_freeze_ms"], 0)
         self.assertEqual(v["freeze_pct"], 0)
-        self.assertAlmostEqual(v["effective_fps"], 30)
+        self.assertAlmostEqual(v["effective_fps"], 25)
         a, _ = self.sound(np.pad(self.speech, (0, 48000)))
         self.assertEqual(a["audio_coverage_pct"], 100)
         self.assertEqual(a["silence_pct"], 0)
@@ -353,7 +369,43 @@ class Golden(unittest.TestCase):
         self.assertFalse(rows[-1]["fresh"])
         self.assertAlmostEqual(v["frames_received_pct"], 100 * 88 / 90)
         self.assertAlmostEqual(v["effective_fps"], 88 / 3)
-        self.assertAlmostEqual(v["max_freeze_ms"], 1000 / 30)
+        self.assertEqual(v["max_freeze_ms"], 0)
+
+    def test_cadence_and_stall_boundary(self):
+        # Two of every three source frames, as on a 20 fps rung.
+        ids = [i for i in range(90) if i % 3 != 2]
+        v, _, _ = self.picture(ids, [70 + i * FRAME_MS for i in ids], [70] * 300)
+        self.assertEqual((v["freeze_pct"], v["max_freeze_ms"]), (0, 0))
+        self.assertAlmostEqual(v["cadence_jitter_ms"], FRAME_MS)
+        self.assertAlmostEqual(v["effective_fps"], 20)
+        for extra, expected in ((149.99, 0), (150, 150)):
+            times = [70 + i * FRAME_MS + (extra if i >= 45 else 0) for i in range(90)]
+            v, _, _ = self.picture(range(90), times, [70] * 300)
+            self.assertEqual(v["max_freeze_ms"], expected)
+            self.assertAlmostEqual(v["freeze_pct"], 100 * expected / (3000 + extra))
+            self.assertAlmostEqual(v["effective_fps"], 90000 / (3000 + extra))
+            self.assertEqual(v["cadence_jitter_ms"], 0)
+
+    def test_queue_drain(self):
+        times = [600 + i * 30 for i in range(90)]
+        v, _, _ = self.picture(range(90), times, [70] * 300)
+        self.assertAlmostEqual(v["effective_fps"], 30)
+        self.assertAlmostEqual(v["cadence_jitter_ms"], FRAME_MS - 30)
+
+    def test_sync_interpolates_only_matched_neighbors(self):
+        latency = [None] * 300
+        latency[0] = 10
+        latency[3:5] = [40, 70]
+        latency[6:8] = [70, 100]
+        latency[13] = latency[17] = 110  # within half a step
+        latency[24] = latency[26] = 110  # too far
+        _, sync, rows = self.picture(range(9), [100 + i * FRAME_MS for i in range(9)], latency)
+        self.assertEqual([row["lip_sync_ms"] is None for row in rows], [False] * 3 + [True, False, False] + [True] * 3)
+        np.testing.assert_allclose([row["lip_sync_ms"] for row in rows if row["lip_sync_ms"] is not None],
+                                   [-90, -50, -10, 10, 10])
+        self.assertAlmostEqual(sync["lip_sync_ms"]["p05"], -82)
+        self.assertAlmostEqual(sync["lip_sync_ms"]["abs_p95"], 82)
+        self.assertAlmostEqual(sync["lip_sync_ms"]["p95"], 10)
 
     def test_one_second_hold(self):
         ids = [*range(30), *([29] * 30), *range(60, 90)]
@@ -372,8 +424,8 @@ class Golden(unittest.TestCase):
         v, sync, _ = self.picture(ids, times, [50] * 100 + [80] * 100 + [105] * 100)
         self.assertAlmostEqual(v["effective_fps"], 15)
         self.assertEqual(v["frames_received_pct"], 50)
-        self.assertAlmostEqual(v["max_freeze_ms"], 1000 / 30)
-        self.assertAlmostEqual(v["freeze_pct"], 50)
+        self.assertEqual(v["max_freeze_ms"], 0)
+        self.assertEqual(v["freeze_pct"], 0)
         self.assertGreater(v["vmaf"]["p05"], 95)
         self.assertGreater(v["vmaf"]["mean"], 95)
         self.assertAlmostEqual(sync["lip_sync_ms"]["p50"], -20)
@@ -483,6 +535,27 @@ class Golden(unittest.TestCase):
         damaged, _, _ = video.measure(self.frames, cap, shown(times), [80] * 300, other)
         self.assertEqual(damaged, clean)
 
+    def test_high_qp_180p(self):
+        compressed = self.temp / "low.mp4"
+        ffmpeg("-i", self.ref / "video.y4m", "-vf", "scale=320:180:flags=bilinear",
+               "-c:v", "libx264", "-qp", "51", compressed)
+        ffmpeg("-i", compressed, "-vf", "scale=1280:720:flags=bilinear", self.temp / "video.y4m")
+        cap = Video(self.temp / "video.y4m")
+        self.assertEqual([decode(cap, i) for i in range(len(cap))], list(range(90)))
+
+    def test_scored_unreadable_frames(self):
+        cap = self.capture([0, 30, 31, 32])
+        with (self.temp / "video.y4m").open("r+b") as f:
+            for i in (0, 2, 3):
+                f.seek(cap.offsets[i])
+                f.write(bytes(1280 * 36))
+        v, sync, rows = video.measure(self.frames, cap, shown([50, 1050, 1080, 1110]), [None] * 300, self.temp, 1)
+        self.assertEqual([row["frame_id"] for row in rows], [None, 30, None, None])
+        self.assertEqual(v["unreadable_frames"], 2)
+        self.assertIsNone(v["cadence_jitter_ms"])
+        self.assertIsNone(sync["lip_sync_ms"])
+        self.assertAlmostEqual(v["frames_received_pct"], 100 / 60)
+
     def test_strip_damage(self):
         cap = self.capture([57])
         path = self.temp / "video.y4m"
@@ -501,11 +574,13 @@ class Golden(unittest.TestCase):
             "vmaf": {"mean": 90, "p05": 85},
             "frames_received_pct": 50,
             "freeze_pct": 50,
-            "max_freeze_ms": 50,
+            "max_freeze_ms": 150,
+            "unreadable_frames": 0,
+            "cadence_jitter_ms": None,
         }
         a = {"visqol_mos": 4, "audio_coverage_pct": 80, "silence_pct": 20, "underruns": 1}
         start = dict(warmup_s=0, time_to_first_frame_ms=1, time_to_720p_ms=None, time_to_first_audio_ms=2.5)
-        serialize(start, v, a, {})
+        serialize(start, v, a, {"lip_sync_ms": None})
         for bad in (
             None,
             {k: x for k, x in start.items() if k != "time_to_720p_ms"},
@@ -513,16 +588,18 @@ class Golden(unittest.TestCase):
             {**start, "time_to_first_audio_ms": -1},
         ):
             with self.subTest(startup=bad), self.assertRaises(ValueError):
-                serialize(bad, v, a, {})
+                serialize(bad, v, a, {"lip_sync_ms": None})
         for section, key in (
             (v, "frames_received_pct"),
             (v, "freeze_pct"),
+            (v, "unreadable_frames"),
+            (v, "cadence_jitter_ms"),
             (a, "audio_coverage_pct"),
             (a, "silence_pct"),
         ):
             value = section.pop(key)
             with self.assertRaisesRegex(ValueError, key):
-                serialize(start, v, a, {})
+                serialize(start, v, a, {"lip_sync_ms": None})
             section[key] = value
 
     def test_bad_cache_and_logs(self):

@@ -355,6 +355,25 @@ class Video(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("adapters", [])), run.CATALOG["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), run.CATALOG["metrics"].keys())
 
+    def test_cadence_barcode_and_sync_by_seed(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2/report.json"
+
+        def update(report):
+            report["video"].update(cadence_jitter_ms=33.3, unreadable_frames=7)
+            report["av_sync"].update(lip_sync_ms=dict(p05=-80, p50=-20, p95=10, abs_p95=80))
+
+        self.rewrite(path, update)
+        _, measured = run.capture(root, self.impaired, 2)
+        values = measured["metrics"]
+        self.assertEqual(values["video.cadence_jitter_ms"], 33.3)
+        self.assertEqual(values["video.unreadable_frames"], 7)
+        self.assertEqual(values["av_sync.lip_sync_ms.p05"], -80)
+        self.assertEqual(values["av_sync.lip_sync_ms.abs_p95"], 80)
+        self.rewrite(path, lambda report: report["video"].update(unreadable_frames=301))
+        with self.assertRaisesRegex(ValueError, "unreadable_frames"):
+            run.capture(root, self.impaired, 2)
+
     def test_bitrate_is_what_the_kernel_counted(self):
         """It comes from the raw counters around the scored seconds, and no derived field can stand in for them."""
         root = self.copy()
@@ -393,7 +412,7 @@ class Video(Cases, unittest.TestCase):
         """Lip sync offset is reported neutrally rather than gated on a symmetric Clean threshold."""
         root = self.copy()
         for seed in self.suite.SEEDS:
-            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
+            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p05=85, p50=90, p95=95, abs_p95=95)))
         self.reindex(root)
         self.publish(root)
 

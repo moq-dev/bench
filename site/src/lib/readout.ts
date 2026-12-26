@@ -67,6 +67,8 @@ const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn)|downlin
 
 /** What an unmeasured value means for this metric. */
 export function absent(key: string): string {
+	if (key === "video.cadence_jitter_ms") return "too few frames";
+	if (key.startsWith("av_sync.")) return "no pairs";
 	return NEVER.test(key) ? "never" : "none";
 }
 

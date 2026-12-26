@@ -20,11 +20,12 @@ MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
 
 METRICS = {
     "startup": STARTUP,
-    "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "effective_fps",
+    "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "cadence_jitter_ms", "unreadable_frames", "effective_fps",
               "latency_ms.p50", "latency_ms.p95", "vmaf.mean", "vmaf.p05"),
     "audio": ("audio_coverage_pct", "silence_pct", "underruns", "latency_ms.p50",
               "latency_ms.p95", "visqol_mos"),
-    "av_sync": ("lip_sync_ms.p50", "lip_sync_ms.p95", "within_10ms_pct", "within_45ms_pct"),
+    "av_sync": ("lip_sync_ms.p05", "lip_sync_ms.p50", "lip_sync_ms.p95", "lip_sync_ms.abs_p95",
+                 "within_10ms_pct", "within_45ms_pct"),
 }
 
 

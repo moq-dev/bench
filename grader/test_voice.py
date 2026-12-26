@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
+from .audio import STEP, read_wav, visqol, write_wav
+from .voice.full_band import locate as full_band_locate
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
 from .voice import align, calibrate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
