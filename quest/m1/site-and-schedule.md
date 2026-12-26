@@ -81,7 +81,6 @@ Steps:
 
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
 - [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - locks `p99`, post-step recovery, and 100 ms link series into epoch 1 before first publication
-- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes server/client CPU and peak RSS in epoch 1
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - removes MoQ JS double-hop capture overhead and `composited()` stall subtraction
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - mirrors wireless loss/jitter onto ACK/RTCP paths and counts offered vs delivered A/V wire bitrate
 

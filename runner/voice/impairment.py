@@ -85,6 +85,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     backend = report.get("backend")
     if backend != "linux-netem":
         raise mismatch("backend", "linux-netem", backend, "unsupported impairment backend")
+    netns.verify_pids(report.get("pids"), {"caller", "agent"})
     if report.get("profile") != profile or type(report.get("seed")) is not int or report["seed"] != seed:
         raise mismatch("profile/seed", (profile, seed), (report.get("profile"), report.get("seed")),
                        "wrong impairment profile or seed")

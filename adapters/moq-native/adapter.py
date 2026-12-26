@@ -433,6 +433,7 @@ def run(args, stack, work):
             await_file(control / "report-ready")
         reader = report(stack, work, endpoint)
     if relay:
+        manifest["server_pid"] = relay.child.pid
         timing = await_file(control / "origin.json")
         # Let the real player release frame 0 before adding demand.
         if direction == "up":

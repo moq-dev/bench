@@ -127,6 +127,23 @@ test("a public build stops on data that was not published", async () => {
 
 const calls = (page: string) => page.startsWith("/voice/");
 
+test("builds retained A/V runs from before per-role resources were recorded", async () => {
+	const av = whole(raw());
+	const keys = Object.keys(av.metrics).filter((key) => key.startsWith("resources."));
+	expect(keys).toHaveLength(6);
+	for (const key of keys) delete av.metrics[key];
+	av.notes = av.notes?.filter((note) => !note.metrics?.some((key) => keys.includes(key)));
+	for (const cell of Object.values(av.cells)) {
+		if (cell.status !== "ok") continue;
+		for (const key of keys) {
+			delete cell.summary[key];
+			for (const seed of Object.values(cell.seeds)) delete seed.metrics[key];
+		}
+	}
+	const { code, text, broken } = await build({ BENCH_DATA: folder({ av }), BENCH_PUBLIC: "1" });
+	expect([code, text, broken]).toEqual([0, "", []]);
+}, 30_000);
+
 test("a public build with only video calls has no trace of Voice", async () => {
 	const { code, text, home, pages, broken } = await build({
 		BENCH_DATA: folder({ av: whole(raw()) }),

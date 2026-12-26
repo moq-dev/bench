@@ -130,6 +130,7 @@ function avSchema10(value: any): any {
 }
 
 export type Mode = "sender" | "receiver";
+export type ResourceRole = Mode | "caller" | "agent" | "server";
 /** `published` passed every check. `preview` is a partial local run. `synthetic` is made up. */
 export type Kind = "published" | "preview" | "synthetic";
 /** Three seeds in one row, or null when any seed could not be measured. */

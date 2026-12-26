@@ -1,6 +1,6 @@
 // The questions a reader can ask of the matrix, and how a run's rows are named and ordered.
 
-import type { Adapter, AnyRun, Cell, Link, Mode, Note, Run, Scenario } from "./data";
+import type { Adapter, AnyRun, Cell, Link, Mode, Note, ResourceRole, Run, Scenario } from "./data";
 
 export interface View {
 	id: string;
@@ -43,6 +43,13 @@ export const VIEWS: View[] = [
 		also: ["startup.time_to_first_frame_ms", "startup.time_to_first_audio_ms"],
 	},
 ];
+
+export function resources(...roles: ResourceRole[]) {
+	return {
+		label: "Resources",
+		keys: roles.flatMap((role) => [`resources.${role}.cpu_per_s`, `resources.${role}.peak_rss_mb`]),
+	};
+}
 
 /** Tables on a scenario page. */
 export const TABLES = [
@@ -95,7 +102,15 @@ export const TABLES = [
 			"startup.time_to_first_audio_ms",
 		],
 	},
+	resources("sender", "receiver", "server"),
 ];
+
+/** Retained runs can predate a table or individual metrics in it. */
+export function tablesFor(run: AnyRun, tables = TABLES) {
+	return tables
+		.map((table) => ({ ...table, keys: table.keys.filter((key) => run.metrics[key]) }))
+		.filter((table) => table.keys.length);
+}
 
 export const MODES = {
 	sender: { label: "Sending", about: "The impaired client sends. Its uplink carries the media." },
