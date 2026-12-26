@@ -630,6 +630,7 @@ class VoiceRunner(Isolated):
     def verify_rebind(self, *, scheduled_ms=0.5, timestamp_ms=1.0, **update):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
+                  "pids": {"caller": 2, "agent": 3},
                   "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
                   "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
                   "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
@@ -639,6 +640,9 @@ class VoiceRunner(Isolated):
 
     def test_byte_floor_rebind_and_backend(self):
         self.assertTrue(self.verify_rebind().byte_floor)
+        for pids in (None, dict(caller=2, agent=0), dict(caller=2, agent=2), dict(impaired=2, peer=3)):
+            with self.subTest(pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
+                self.verify_rebind(pids=pids)
         for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
                     dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
             with self.assertRaises(ValueError):

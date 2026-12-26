@@ -86,7 +86,9 @@ beside the numbers it touches. Reread it whenever an adapter changes.
 Each seed carries `resources.<role>.cpu_per_s` and `resources.<role>.peak_rss_mb`.
 A/V measures sender and receiver after warmup through the end of the scored clip.
 Voice uses `active_ms` in `presentation.json`, from the first turn's origin to the
-last sample presented in either direction. The server is the separate
+last sample presented in either direction. This includes any silence an adapter
+records while draining the call. Longer quiet tails can lower average CPU.
+The server is the separate
 relay or SFU worker. Its values are null on direct calls.
 
 The publisher joins the capture PIDs to `ns_pid` in `host.jsonl`. Each sampled process

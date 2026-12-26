@@ -67,6 +67,7 @@ class Runner(Folder):
                              quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
         queues = dict(qdiscs=[{}, dict(options=dict(seed=1))])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
+                             pids=dict(impaired=2, peer=3),
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
@@ -160,6 +161,9 @@ class Runner(Folder):
 
     def test_bad_impairment(self):
         self.verify()
+        for pids in (None, dict(peer=2), dict(peer=2, impaired=2), dict(peer=True, impaired=2)):
+            with self.subTest(pids=pids), patch.dict(self.impaired, pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
+                self.verify()
         unseeded = dict(qdiscs=[{}, dict(options=dict(seed=2))])
         for key, value in (("backend", "moq-shaper"), ("profile", "3g"), ("seed", 2), ("seed", True),
                            ("up", {}), ("down", dict(bytes=0)), ("steps", [dict(direction="up", at_ms=0, bits_per_second=1)]),

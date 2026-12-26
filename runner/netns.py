@@ -298,6 +298,14 @@ def checked(function):
     return check
 
 
+def verify_pids(pids, roles):
+    """Reject unusable capture roots before a diagnostic seed can be reused."""
+    if (not isinstance(pids, dict) or pids.keys() != roles
+            or any(type(pid) is not int or pid <= 0 for pid in pids.values())
+            or len(set(pids.values())) != len(roles)):
+        raise mismatch("pids", f"distinct positive integers for {sorted(roles)}", pids, "invalid capture PIDs")
+
+
 def verify_server(topology, role):
     """Only a relay or SFU has a separate server process inside the capture namespace."""
     if not isinstance(role, dict):

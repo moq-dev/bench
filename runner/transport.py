@@ -120,6 +120,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     profile = tomllib.loads(cell.profile(seed))
     if report.get("backend") != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unsupported impairment backend")
+    netns.verify_pids(report.get("pids"), {"impaired", "peer"})
     if report.get("profile") != profile["name"] or type(report.get("seed")) is not int or report["seed"] != seed:
         raise mismatch("profile/seed", (profile["name"], seed), (report.get("profile"), report.get("seed")),
                        "wrong impairment profile or seed")

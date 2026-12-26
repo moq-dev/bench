@@ -65,6 +65,7 @@
   },
   "notes": [
     {"metrics": ["resources.sender.cpu_per_s", "resources.receiver.cpu_per_s"], "about": "Endpoint CPU and memory include the adapter drivers and media capture. That work varies by stack."},
+    {"adapters": ["moq-native-relay", "moq-js-relay"], "metrics": ["resources.receiver.cpu_per_s", "resources.server.cpu_per_s"], "about": "In sender mode, receiver resources include two local subscribers that request the low and middle video renditions. Server resources include the work of serving both subscribers."},
     {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks. Each run reports its encoder target in adapter.json as audio_bitrate_bps. Native MoQ codes the mono clip as stereo. Do not compare ViSQOL across different bitrates as transport quality."},
     {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside bitrate used and encoder."},
     {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "In sender mode all server rows upload three video rungs as bandwidth allows. LiveKit disables dynacast and uses 20 fps lower rungs. mediasoup sends simulcast. MoQ adds video-only subscribers for the lower rungs on the relay’s loopback. In receiver mode the downlink adapts to the viewer."},

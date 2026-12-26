@@ -38,6 +38,7 @@ sandbox and loads only this page.
 | --- | --- |
 | Codecs, backends, `ice_pair`, `encoded_bytes.up` | `getStats()`. Each pair must mirror the tuple the SFU selected |
 | `encoded_bytes.down` | Payload of the SFU's consumer packets before link loss, without retransmissions |
+| `peer.server_pid` | `worker.pid` identifies the mediasoup worker. The Node process that manages the router counts toward the peer endpoint. |
 | `simulcast` | The sender's parameters, negotiated SDP and stats, plus `sfu_rids` from the SFU's producer |
 | `consumer_layers` | Each layer switch by the SFU, timed in `CLOCK_MONOTONIC` ms. An entry without layers means none was sent |
 | `sender`, `receiver` | Raw RTP streams, codecs, selected candidates and the SFU's tuple |

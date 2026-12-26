@@ -67,6 +67,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"Report the spread across seeds, not just the median.",
 		"Null means nothing was measured. It is not zero.",
 		"Direct stacks have no relay or SFU, so `resources.server.*` is null.",
+		"Compare `resources.*` across runs only when `host` matches.",
 		"Read `notes` first. Some rows are not set up the same way.",
 	],
 };
