@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..netns import mismatch
 from .matrix import VoiceRow
+
 _PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
 
@@ -63,8 +64,17 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("sample_rate_hz", rate, sample_rate, "unexpected negotiated sample rate")
     if type(channels) is not int or channels != 1:
         raise mismatch("channels", 1, channels, "Voice AI requires mono audio")
-    endpoints = (data, data["agent"]) if isinstance(data.get("agent"), dict) else (data,)
+    if not isinstance(data.get("agent"), dict):
+        raise mismatch("agent", "object", data.get("agent", "missing"), "missing agent observations")
+    endpoints = (data, data["agent"])
     for role in endpoints:
+        opus_mode = role.get("opus_mode")
+        if "opus_mode" not in role or opus_mode not in (None, "audio", "voip"):
+            raise mismatch("opus_mode", "null, voip or audio", role.get("opus_mode", "missing"), "invalid Opus mode")
+        if expected.codec == "pcm16" and opus_mode is not None:
+            raise mismatch("opus_mode", None, opus_mode, "PCM must report null opus_mode")
+        if expected.name in ("ws-opus", "webrtc-pion-p2p") and opus_mode is None:
+            raise mismatch("opus_mode", "voip or audio", opus_mode, "libopus application readback required")
         role_min = role.get("min_latency_ms")
         if role_min is not None:
             if type(role_min) is not int or role_min < 0:

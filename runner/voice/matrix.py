@@ -44,8 +44,7 @@ class VoiceRow:
 
     @property
     def budgeted(self) -> bool:
-        # Pion caps playout, but without NACK/FEC/RED no uplink burst survives to skip.
-        return self.can_cap_max and self.transport != "webrtc-udp"
+        return self.can_cap_max
 
 
 VOICE_ROWS = {row.name: row for row in (
