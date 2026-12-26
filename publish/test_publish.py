@@ -752,6 +752,18 @@ class Voice(Cases, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "signaling"):
                 voice.check(root)
 
+    def test_voice_capture_requires_kernel_seed_and_reverse_traffic(self):
+        cell = self.impaired
+        for mutate, message in (
+                (lambda value: value["raw"]["up"]["qdisc"]["options"].update(seed=1), "kernel netem seed"),
+                (lambda value: value["raw"]["down"]["qdisc"]["options"].pop("seed"), "kernel netem seed"),
+                (lambda value: value["veth"].update(down_bytes=0), "both directions")):
+            with self.subTest(message=message):
+                root = self.copy()
+                self.rewrite(root / cell.path / "2/backend.json", mutate)
+                with self.assertRaisesRegex(ValueError, message):
+                    voice.capture(root, cell, 2)
+
     def test_resources_only_during_call(self):
         root = self.copy()
         cell = next(c for c in self.cells if c.adapter == "moq-js-relay")
