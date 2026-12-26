@@ -79,7 +79,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	pc.onconnectionstatechange = () => {
 		states.push({ monotonic_ms: stamp(now()), state: pc.connectionState });
 		if (pc.connectionState === 'connected') connected.resolve();
-		if (['disconnected', 'failed'].includes(pc.connectionState)) requestRecovery();
+		if (caller && ['disconnected', 'failed'].includes(pc.connectionState)) requestRecovery();
 	};
 	pc.oniceconnectionstatechange = () => {
 		if (pc.iceConnectionState === 'connected') timing.ice ??= now();
