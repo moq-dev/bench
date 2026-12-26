@@ -16,13 +16,25 @@ from .store import encode
 SITE = "https://bench.moq.dev"
 DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
 RATE, VMAF = run.BITRATE, "video.vmaf.mean"
-TURN, WER, HEARD = "uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"
+TURN, WER, TRAILING, HEARD = (
+    "uplink.end_of_turn_ms",
+    "uplink.wer",
+    "uplink.trailing_lost_ms",
+    "uplink.speech_coverage_pct",
+)
 TTFA, REPLY = "downlink.ttfa_ms", "downlink.speech_coverage_pct"
 DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received %"}
 QUALITY = {RATE: "Kernel kb/s", VMAF: "VMAF", **DELIVERY}
 CODEC = "codec.bits_per_second"
 SCALE = {RATE: .001, CODEC: .001, WER: 100}
-CALLER = {TURN: "End of turn ms", WER: "WER %", HEARD: "Speech heard %", "uplink.silence_pct": "Caller silent %", CODEC: "Codec kb/s"}
+CALLER = {
+    TURN: "End of turn ms",
+    WER: "WER %",
+    TRAILING: "Lost at end ms",
+    HEARD: "Speech heard %",
+    "uplink.silence_pct": "Caller silent %",
+    CODEC: "Codec kb/s",
+}
 ANSWER = {TTFA: "TTFA ms", REPLY: "Reply heard %", "downlink.silence_pct": "Silence %"}
 COLUMNS = {
     "av": QUALITY | {"audio.latency_ms.p95": "Audio p95 ms", "audio.audio_coverage_pct": "Audio received %",

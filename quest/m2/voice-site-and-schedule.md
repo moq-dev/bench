@@ -69,4 +69,3 @@ Steps:
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - publishes Voice server/client CPU and peak RSS in `voice-epoch-1`
 - [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - tightens `SpeakerClock` discontinuity threshold to `20 ms` before `voice-epoch-1` locks
 - [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - locks bidirectional Voice blackouts and the 26-scenario matrix before first publication
-- [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - locks null-EoT/`trailing_lost_ms`, in-band WebRTC signaling, and timing/contract parity before first publication
