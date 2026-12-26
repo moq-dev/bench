@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { AnyRun } from "@/lib/data";
 import { readout } from "@/lib/readout";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, texts, voice, whole } from "./fixture";
 
@@ -19,44 +20,91 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept(rawVoice())).toThrow("unknown format 1 for voice");
 	expect(() => acceptVoice(raw())).toThrow("unknown format 1 for av");
 	expect(() => acceptVoice({ ...rawVoice(), schema_version: 5 })).toThrow("schema version 5");
-	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
+	expect(() => accept({ ...raw(), schema_version: 14 })).toThrow("schema version 14");
 });
 
-test("builds retained A/V schema 10 and 11 runs without their newer measurements or scenario lists", async () => {
-	for (const schema_version of [10, 11]) {
-		const old = raw();
-		old.schema_version = schema_version;
-		const unavailable = [
-			...(schema_version === 10
-				? [
-						"video.cadence_jitter_ms",
-						"video.unreadable_frames",
-						"av_sync.lip_sync_ms.p05",
-						"av_sync.lip_sync_ms.abs_p95",
-					]
-				: []),
-			"video.latency_ms.p99",
-			"audio.latency_ms.p99",
-			"av_sync.lip_sync_ms.p99",
-			"video.recovery.time_to_720p_ms",
-			"video.recovery.time_to_latency_ms",
-		];
-		for (const key of unavailable) {
-			delete old.metrics[key];
-			for (const cell of Object.values(old.cells)) {
-				if (cell.status !== "ok") continue;
-				delete cell.summary[key];
-				for (const seed of Object.values(cell.seeds)) delete seed.metrics[key];
-			}
-		}
-		const published = structuredClone(whole(old));
-		for (const scenario of Object.values(published.scenarios)) delete (scenario as { metrics?: string[] }).metrics;
-		const { code, text, home, broken } = await build({ BENCH_DATA: folder({ av: published }), BENCH_PUBLIC: "1" });
-		expect([code, text, broken]).toEqual([0, "", []]);
-		expect(home).toContain(`schema ${schema_version}`);
-		if (schema_version === 10) expect(home).not.toContain("Unreadable frame IDs");
+test("requires the new rate and two-way blackout only in the new schemas", () => {
+	const av = raw();
+	expect(av.schema_version).toBe(13);
+	av.metrics["video.vmaf.mean"].with = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"];
+	expect(() => accept(av)).toThrow("needs link.offered_bitrate_bps");
+	const call = rawVoice();
+	expect(call.schema_version).toBe(18);
+	call.scenarios["blackout-1500-mid"].links.down.steps = [];
+	expect(() => acceptVoice(call)).toThrow("both directions");
+});
+
+function omit(
+	run: Pick<AnyRun, "cells" | "metrics"> & { scenarios: Record<string, { metrics: string[] }> },
+	key: string,
+) {
+	delete run.metrics[key];
+	for (const metric of Object.values(run.metrics)) {
+		if (metric.with) metric.with = metric.with.filter((other) => other !== key);
 	}
-}, 30_000);
+	for (const scenario of Object.values(run.scenarios)) {
+		scenario.metrics = scenario.metrics.filter((other) => other !== key);
+	}
+	for (const cell of Object.values(run.cells)) {
+		if (cell.status !== "ok") continue;
+		delete cell.summary[key];
+		for (const seed of Object.values(cell.seeds)) delete seed.metrics[key];
+	}
+}
+
+for (const [avVersion, voiceVersion] of [
+	[10, 15],
+	[11, 16],
+	[12, 17],
+]) {
+	test(`builds retained A/V schema ${avVersion} and Voice schema ${voiceVersion}`, async () => {
+		const av = raw();
+		av.schema_version = avVersion;
+		omit(av, "link.offered_bitrate_bps");
+		if (avVersion === 10) {
+			for (const key of [
+				"video.cadence_jitter_ms",
+				"video.unreadable_frames",
+				"av_sync.lip_sync_ms.p05",
+				"av_sync.lip_sync_ms.abs_p95",
+			])
+				omit(av, key);
+		}
+		if (avVersion < 12) {
+			for (const key of [
+				"video.latency_ms.p99",
+				"audio.latency_ms.p99",
+				"av_sync.lip_sync_ms.p99",
+				"video.recovery.time_to_720p_ms",
+				"video.recovery.time_to_latency_ms",
+			])
+				omit(av, key);
+		}
+		const loaded = accept(av);
+		expect(loaded.metrics["link.offered_bitrate_bps"].unavailable).toBe(true);
+		expect(loaded.metrics["video.latency_ms.p99"].unavailable === true).toBe(avVersion < 12);
+		const published = whole(av);
+		if (avVersion < 12) {
+			for (const scenario of Object.values(published.scenarios)) delete (scenario as { metrics?: string[] }).metrics;
+		}
+		const call = rawVoice();
+		call.schema_version = voiceVersion;
+		if (voiceVersion === 15) omit(call, "uplink.trailing_lost_ms");
+		if (voiceVersion < 17) omit(call, "downlink.latency_ms.p99");
+		for (const scenario of Object.values(call.scenarios)) {
+			if (scenario.blackout_ms) scenario.links[scenario.direction === "up" ? "down" : "up"].steps = [];
+		}
+		expect(acceptVoice(call).metrics["downlink.latency_ms.p99"].unavailable === true).toBe(voiceVersion < 17);
+		const { code, text, home, pages, broken } = await build({
+			BENCH_DATA: folder({ av: published, voice: whole(call) }),
+			BENCH_PUBLIC: "1",
+		});
+		expect([code, text, broken]).toEqual([0, "", []]);
+		expect(home).toContain(`schema ${avVersion}`);
+		expect(pages).toContain("/voice/");
+		if (avVersion === 10) expect(home).not.toContain("Unreadable frame IDs");
+	}, 30_000);
+}
 
 test("loads retained Voice schema 15 runs without an ending-loss metric", () => {
 	const old = structuredClone(rawVoice());

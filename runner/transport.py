@@ -176,8 +176,9 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch(f"{direction}.bytes", "> 0", count, "missing impaired traffic")
         # The kernel's own account of the seed it draws loss and jitter from.
         observed = report["snapshots"][-1][direction]["qdiscs"][1]["options"].get("seed")
-        if observed != seed:
-            raise mismatch(f"{direction}.seed", seed, observed, "wrong netem seed")
+        expected_seed = netns.netem_seed(profile, direction)
+        if observed != expected_seed:
+            raise mismatch(f"{direction}.seed", expected_seed, observed, "wrong netem seed")
     if timestamps.get("origin_ms") != report.get("origin_ms"):
         raise mismatch("origin_ms", report.get("origin_ms"), timestamps.get("origin_ms"), "clocks disagree on origin_ms")
     schedule = [(direction, round(at), rate) for at, direction, rate in transitions(profile)]
@@ -197,7 +198,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
 
 
 def scored(cell: Cell, report: dict):
-    """Count what entered the impaired link during the scored seconds, from the kernel's raw counters.
+    """Count offered and post-drop wire bytes from the kernel's raw counters.
 
     What waits in the link's queue when the warmup ends belongs to the warmup, and what waits there
     when the clip ends belongs to the score. Neither a long queue nor a slow exit changes the count.
@@ -211,7 +212,17 @@ def scored(cell: Cell, report: dict):
         reading[cell.direction]["qdiscs"][0] for reading in (first, last)))
     if after <= before:
         raise mismatch("scored_bytes", "> 0", after - before, f"no {cell.direction} traffic during the scored seconds")
-    return dict(scored_bytes=after - before, scored_ms=last["time_ms"] - first["time_ms"])
+    offered = {}
+    for direction in LINKS:
+        start, end = (netns.offered(reading[direction]["filters"])["bytes"] for reading in (first, last))
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end:
+            raise mismatch(f"{direction}.offered_bytes", "non-decreasing integer counters", (start, end), "invalid offered bytes")
+        offered[direction] = end - start
+    delivered = after - before
+    if delivered - offered[cell.direction] > netns.FRAME:
+        raise mismatch("offered_bytes", f">= scored_bytes - {netns.FRAME}", offered[cell.direction],
+                       "offered bytes trail delivered bytes by more than one wire frame")
+    return dict(scored_bytes=delivered, offered_bytes=offered[cell.direction], scored_ms=last["time_ms"] - first["time_ms"])
 
 
 def capture(cell: Cell, seed: int, source: Path, work: Path, *, keep_failed=False):
@@ -259,6 +270,24 @@ def read_origin(control: Path, started: float):
     return origin
 
 
+def reading(start: bool):
+    """Bracket queue and pre-drop egress counters in one open-tc batch.
+
+    Read the filter first at the start and last at the end. The unlocked
+    tc_fill_qdisc can sample bytes and backlog on opposite sides of a dequeue.
+    Keep the raw readings. scored() tolerates an apparent shortfall of only
+    one wire frame (netns.FRAME, 1,514 bytes).
+    """
+    result = {}
+    for direction, link in LINKS.items():
+        if start:
+            filters, queues = link.batch(link.egress)
+        else:
+            queues, filters, _ = link.batch(("qdisc", "show", "dev", link.interface), link.egress)
+        result[direction] = dict(qdiscs=queues, filters=filters)
+    return dict(time_ms=now(), **result)
+
+
 def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path,
               min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
@@ -268,15 +297,11 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     if profile.keys() - {"name", "seed", "shared", *LINKS} or profile["shared"] is not True:
         raise ValueError("unsupported impairment profile")
     for direction, link in LINKS.items():
-        netns.impair(link, profile.get(direction, {}), profile["seed"])
+        netns.impair(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
+        link.count_egress()
 
     def snapshot():
         return dict(time_ms=now(), **{direction: link.counters() for direction, link in LINKS.items()})
-
-    def reading():
-        """Read the queues through the open tc alone, which takes under 1 ms and starts no process."""
-        queues = {direction: dict(qdiscs=link.batch()[0]) for direction, link in LINKS.items()}
-        return dict(time_ms=now(), **queues)
 
     def sent(before, after, direction):
         """Count what left the queue and the interface since an earlier snapshot."""
@@ -331,14 +356,14 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 if direction in changed:
                     raise ValueError(f"simultaneous {direction} steps at {at / 1000:g}s")
                 changed.add(direction)
-                netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
+                netns.step(LINKS[direction], profile[direction], rate, netns.netem_seed(profile, direction))
                 steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
                                   scheduled_ms=scheduled, applied_ms=now()))
                 snapshots.append(snapshot())
                 if sent(before, snapshots[-1], direction) <= 0:
                     raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
             if sample_ms <= end_ms and now() >= origin + sample_ms:
-                sample = reading()
+                sample = reading(start=not readings)
                 row = wire_sample(sample, origin)
                 print(json.dumps(row), file=wire)
                 if len(readings) < 2 and row["time_ms"] >= (begin, end_ms)[len(readings)]:

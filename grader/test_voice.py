@@ -238,8 +238,8 @@ class VoiceGolden(unittest.TestCase):
         self.assertIsNone(scores["end_of_turn_ms"])
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (17, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 18)))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (18, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 19)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -263,10 +263,11 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, schema_version=15, scenario="clean", uplink=perceptual_section,
                       corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                       dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1]))
-        current = dict(report, schema_version=17, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
+        current = dict(report, schema_version=18, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
                        corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
-        validate(current)
+        for version in (16, 17, 18):
+            validate(dict(current, schema_version=version))
         with self.assertRaisesRegex(ValueError, "end_of_turn_ms"):
             validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 100}})
         validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 200}})
