@@ -8,7 +8,6 @@ import json
 import os
 import platform
 import re
-import tomllib
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,11 +67,12 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
             "adapter.json", "impairment.report.json", "presentation.json", "report.json")
         verdict = impairment.pop("verdict", None)
         # The runner compared origin_ms with timestamps.json, which is too large to publish.
-        if verdict != verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms"))):
+        if verdict != verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms")),
+                             path / "wire_series.jsonl"):
             raise ValueError("impairment.report.json does not support its verdict")
         if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
             raise ValueError("presentation.json names the wrong plane or source")
-        values = metrics(report)
+        values = metrics(report, cell.dynamic)
         if cell.scenario == "clean":
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
@@ -142,11 +142,14 @@ def scenario(group: str, name: str) -> dict:
     """Describe the link each way, for each end the impaired client can hold."""
     links = {}
     for mode in ("sender", "receiver"):
-        profile = tomllib.loads(Cell(next(iter(ROWS)), group, name, mode).profile(SEEDS[0]))
+        cell = Cell(next(iter(ROWS)), group, name, mode)
+        profile = cell.profile_data(SEEDS[0])
         links[mode] = {way: link(profile.get(way, {})) for way in ("up", "down")}
     min_ms, max_ms = scenario_budget(name)
+    dynamic = bool(links["sender"]["up"]["steps"])
+    scored = [key for key, metric in CATALOG["metrics"].items() if dynamic or not metric.get("dynamic")]
     return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name],
-                preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
+                metrics=scored, preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
 
 
 def machine() -> dict:

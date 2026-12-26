@@ -7,7 +7,7 @@ import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
-export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [9] }, voice: { 1: [14] } };
+export const KNOWN: Record<Suite, Record<number, readonly number[]>> = { av: { 1: [10] }, voice: { 1: [15] } };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 
@@ -44,6 +44,7 @@ export interface Link {
 }
 
 export interface Scenario {
+	metrics: string[];
 	label: string;
 	about: string;
 	duration_s: number;
@@ -141,13 +142,19 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 			if (!run.metrics[other]) throw new Error(`${path}: ${key} needs the missing metric ${other}`);
 		}
 	}
-	// A Voice scenario is scored only on what it tests, and a video call on everything.
-	const scored = (name: string) =>
-		"groups" in run ? run.scenarios[name.split("/")[1]].metrics : Object.keys(run.metrics);
+	const scored = (name: string) => run.scenarios[name.split("/").slice(1, -1).join("/")].metrics;
 	for (const [name, cell] of Object.entries(run.cells)) {
 		if (cell.status === "ok") {
-			for (const key of scored(name).flatMap((key) => [key, ...(run.metrics[key].with ?? [])])) {
-				if (cell.summary[key] === undefined) throw new Error(`${path}: ${name} has no ${key}`);
+			const keys = scored(name);
+			for (const key of Object.keys(cell.summary)) {
+				if (!keys.includes(key)) throw new Error(`${path}: ${name} has unexpected ${key}`);
+			}
+			for (const key of keys.flatMap((key) => [key, ...(run.metrics[key].with ?? [])])) {
+				if (
+					cell.summary[key] === undefined ||
+					Object.values(cell.seeds).some((seed) => seed.metrics[key] === undefined)
+				)
+					throw new Error(`${path}: ${name} has no ${key}`);
 			}
 		} else if (!["missing", "void", "failed"].includes(cell.status) || !cell.reason) {
 			throw new Error(`${path}: ${name} has the unknown state ${cell.status}`);

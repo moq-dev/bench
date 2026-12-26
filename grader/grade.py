@@ -69,7 +69,7 @@ def startup(rows, latency, warmup_s):
     }
 
 
-def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
+def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, drop_ms=None, recovery_ms=None):
     """Score media after the warmup, emitting evidence only after all backends succeed."""
     ref = Video(reference / "video.y4m")
     cap = Video(capture / "video.y4m")
@@ -87,6 +87,9 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
         raise ValueError("invalid stamped 720p30 reference or mismatched duration")
     if type(warmup_s) is not int or not 0 <= warmup_s < len(ref) / FPS:
         raise ValueError("warmup must be whole seconds within the reference")
+    if drop_ms is not None or recovery_ms is not None:
+        if drop_ms is None or recovery_ms is None or not warmup_s * 1000 < drop_ms < recovery_ms < len(ref) * video.FRAME_MS:
+            raise ValueError("expected both drop and recovery, in order inside the scored clip")
     shown, clock = clocks(capture / "timestamps.json", len(cap), len(pcm))
     if any(entry.width > cap.width or entry.height > cap.height for entry in shown):
         raise ValueError("native video size exceeds the captured canvas")
@@ -99,7 +102,7 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0):
         # ViSQOL runs on one core for as long as everything below it.
         with ThreadPoolExecutor() as pool:
             sound = pool.submit(audio.score, speech, pcm, clock, matches, latency, temp, warmup_s)
-            picture, sync, rows = video.measure(ref, cap, shown, latency, temp, warmup_s)
+            picture, sync, rows = video.measure(ref, cap, shown, latency, temp, warmup_s, drop_ms, recovery_ms)
             with (result / "timeline.jsonl").open("w") as file:
                 for row in rows:
                     print(json.dumps(row, allow_nan=False), file=file)
@@ -116,8 +119,10 @@ def main():
     parser.add_argument("capture", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--warmup", type=int, default=0, help="unscored leading seconds")
+    parser.add_argument("--drop-ms", type=float, help="observed step-down time from source start")
+    parser.add_argument("--recovery-ms", type=float, help="observed step-up time from source start")
     args = parser.parse_args()
-    grade(args.reference, args.capture, args.output, args.warmup)
+    grade(args.reference, args.capture, args.output, args.warmup, args.drop_ms, args.recovery_ms)
 
 
 if __name__ == "__main__":

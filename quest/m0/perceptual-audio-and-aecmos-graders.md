@@ -30,8 +30,7 @@ pinned `voice-epoch-1` corpus):
   skipping DNSMOS for MIT-only).
 - ✅ Land these metrics non-gating in `epoch-1` and `voice-epoch-1` now with a
   pre-publication `SCHEMA_VERSION` bump (strictly `+1` over `main` at claim
-  time, coordinating cleanly with
-  [p99-recovery-and-link-series](/quest/m0/p99-recovery-and-link-series.md)),
+  time),
   keeping Clean baseline gates untouched so nothing risks blocking launch
   (rejected: gating Clean on new perceptual/DSP thresholds; deferring all
   perceptual metrics to epoch 2).
@@ -208,7 +207,6 @@ pinned `voice-epoch-1` corpus):
 
 ## Related
 
-- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - parallel pre-launch epoch-1 schema bump (coordinate `SCHEMA_VERSION` +1 on `main`)
 - [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - parallel pre-launch epoch-1 metric addition
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on this quest so epoch 1 locks with these metrics
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on this quest so `voice-epoch-1` locks with these metrics

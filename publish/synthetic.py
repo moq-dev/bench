@@ -15,7 +15,7 @@ from grader.report import EPOCH, SCHEMA_VERSION
 from runner.bundle import fingerprint, index
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
 from runner.netns import IMPAIRED_IP, PEER_IP
-from runner.transport import transitions, verify
+from runner.transport import WIRE_MS, transitions, verify, wire_sample
 from . import run
 
 NOTE = "SYNTHETIC: made up, not a measurement"
@@ -36,16 +36,20 @@ def report(cell: Cell, seed: int, salt: str) -> dict:
     jig = 0.9 + 0.2 * wobble.random()
 
     def spread(low, high):
-        return dict(p50=low * jig, p95=high * jig)
+        return dict(p50=low * jig, p95=high * jig, p99=1.2 * high * jig)
 
     delay = 60 + 1500 * bad
+    recovery = {}
+    if cell.dynamic:
+        recovery["recovery"] = dict(time_to_720p_ms=None if dead or late else 5000 * bad * jig,
+                                    time_to_latency_ms=None if dead else 2000 * bad * jig)
     received = 0.0 if dead else 100 - 60 * bad * jig
     return dict(
         schema_version=SCHEMA_VERSION, epoch=EPOCH,
         startup=dict(warmup_s=POLICY["warmup_s"], time_to_first_frame_ms=None if dead else 200 * jig + 900 * bad,
                      time_to_720p_ms=None if dead or late else 9000 * jig + 14000 * bad,
                      time_to_first_audio_ms=None if dead else 150 * jig + 500 * bad),
-        video=dict(frames_received_pct=received, freeze_pct=100.0 if dead else 45 * bad * jig,
+        video=dict(**recovery, frames_received_pct=received, freeze_pct=100.0 if dead else 45 * bad * jig,
                    max_freeze_ms=10000.0 if dead else 30 + 3000 * bad * jig, effective_fps=0.3 * received,
                    latency_ms=None if dead else spread(delay, 1.6 * delay),
                    vmaf=None if dead else dict(mean=95 - 40 * bad * jig, p05=85 - 55 * bad * jig),
@@ -53,7 +57,7 @@ def report(cell: Cell, seed: int, salt: str) -> dict:
         audio=dict(audio_coverage_pct=0.0 if dead else 100 - 25 * bad * jig, silence_pct=100.0 if dead else 20 * bad * jig,
                    underruns=int(12 * bad), latency_ms=None if dead else spread(delay - 5, 1.3 * delay),
                    visqol_mos=None if dead else 4.4 - 1.8 * bad * jig),
-        av_sync=dict(lip_sync_ms=None if dead else dict(p50=(wobble.random() - 0.5) * (20 + 80 * bad), p95=25 + 90 * bad),
+        av_sync=dict(lip_sync_ms=None if dead else dict(p50=(wobble.random() - 0.5) * (20 + 80 * bad), p95=25 + 90 * bad, p99=40 + 100 * bad),
                      within_10ms_pct=None if dead else 90 - 60 * bad, within_45ms_pct=None if dead else 100 - 50 * bad))
 
 
@@ -90,15 +94,16 @@ def manifest(cell: Cell, marked: bool) -> dict:
     return value | ({"synthetic": NOTE} if marked else {})
 
 
-def impairment(cell: Cell, seed: int, observed: dict) -> dict:
+def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     """Fill in the kernel counters and steps, then take the runner's own verdict on them."""
-    profile = run.tomllib.loads(cell.profile(seed))
+    profile = cell.profile_data(seed)
     scheduled = 5000 + 1000 * POLICY["warmup_s"]
     capacity = profile.get(cell.direction, {}).get("rate", {}).get("bits_per_second", 4_000_000)
     per_ms = (0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8000
 
     def reading(ms):
-        queues = dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0), dict(options=dict(seed=seed))])
+        queues = dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0, drops=0),
+                              dict(options=dict(seed=seed), drops=ms // 3000 if cell.scenario != "clean" else 0)])
         return dict(time_ms=5000 + ms, up=queues, down=queues)
 
     warmup, whole = 1000 * POLICY["warmup_s"], 1000 * (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])
@@ -107,7 +112,10 @@ def impairment(cell: Cell, seed: int, observed: dict) -> dict:
                  up=crossed, down=crossed, snapshots=[reading(whole)], scored=[reading(warmup), reading(whole)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])
-    return value | dict(verdict=verify(cell, seed, observed, value, dict(origin_ms=5000)))
+    with wire.open("w") as file:
+        for ms in range(0, whole + 1, WIRE_MS):
+            print(json.dumps(wire_sample(reading(ms), 5000)), file=file)
+    return value | dict(verdict=verify(cell, seed, observed, value, dict(origin_ms=5000), wire))
 
 
 @cache
@@ -149,7 +157,7 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
             presentation = dict(plane="user", source=cell.presentation, device=POLICY["presentation"])
-            for name, value in (("adapter.json", observed), ("impairment.report.json", impairment(cell, seed, observed)),
+            for name, value in (("adapter.json", observed), ("impairment.report.json", impairment(cell, seed, observed, path / "wire_series.jsonl")),
                                 ("presentation.json", presentation), ("report.json", report(cell, seed, salt))):
                 (path / name).write_text(json.dumps(value))
             (path / "profile.toml").write_text(cell.profile(seed))

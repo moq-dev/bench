@@ -45,10 +45,10 @@ def report():
                      time_to_first_audio_ms=60),
         video=dict(resolution_histogram={"1280x720": 300}, frames_received_pct=98, freeze_pct=2,
                    max_freeze_ms=100, effective_fps=29, vmaf=dict(mean=99, p05=95),
-                   latency_ms=dict(p50=50, p95=70)),
+                   latency_ms=dict(p50=50, p95=70, p99=90)),
         audio=dict(audio_coverage_pct=100, silence_pct=0, underruns=0, visqol_mos=4.7,
-                   latency_ms=dict(p50=60, p95=80)),
-        av_sync=dict(lip_sync_ms=dict(p50=-30, p95=10), within_10ms_pct=50, within_45ms_pct=100),
+                   latency_ms=dict(p50=60, p95=80, p99=95)),
+        av_sync=dict(lip_sync_ms=dict(p50=-30, p95=10, p99=20), within_10ms_pct=50, within_45ms_pct=100),
     )
 
 
@@ -66,11 +66,46 @@ class Runner(Folder):
     def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
-        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(zip(("bytes", "backlog"), read))]) for way in ("up", "down")}}
+        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(zip(("bytes", "backlog"), read), drops=0)]) for way in ("up", "down")}}
                 for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
 
+    def wire(self, cell):
+        path = self.root / "wire_series.jsonl"
+        first, last = (transport.wire_sample(reading, 5000) for reading in self.impaired["scored"])
+        begin = 1000 * POLICY["warmup_s"]
+        end = begin + 1000 * POLICY["duration_s"][cell.scenario]
+        with path.open("w") as file:
+            for at in range(0, end + 1, 100):
+                sample = last if at == end else first
+                print(json.dumps(sample if at in (begin, end) else dict(sample, time_ms=at)), file=file)
+        return path
+
     def verify(self, cell=SENDER, origin=5000):
-        return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
+        return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin), self.wire(cell))
+
+    def test_wire_series(self):
+        queues = dict(qdiscs=[dict(bytes=30, backlog=4, drops=2), dict(bytes=28, backlog=3, drops=5)])
+        reading = dict(time_ms=5105, up=queues, down=queues)
+        self.assertEqual(transport.wire_sample(reading, 5000)["up"], dict(bytes=30, backlog=4, drops=7))
+        path = self.wire(SENDER)
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for key, value in (("bytes", 0), ("drops", 1), ("backlog", -1), ("bytes", True)):
+            with self.subTest(key=key), patch.dict(rows[-3]["down"], {key: value}), self.assertRaises(ValueError):
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                transport.verify_wire(SENDER, self.impaired, path)
+        for broken in (rows[:-1], rows[1:], rows + rows[-1:], rows[:-2] + [rows[-3], rows[-1]]):
+            with self.assertRaises(ValueError):
+                path.write_text("".join(json.dumps(row) + "\n" for row in broken))
+                transport.verify_wire(SENDER, self.impaired, path)
+
+    def test_step_options(self):
+        from .__main__ import step_options
+        cell = Cell(RECEIVER.adapter, "bufferbloat", "cellular-step", "receiver")
+        (self.root / "evidence").mkdir()
+        steps = [dict(direction=way, applied_ms=at) for way, at in (("up", 45001), ("down", 45002), ("down", 55009))]
+        (self.root / "evidence/impairment.report.json").write_text(json.dumps(dict(origin_ms=5000, steps=steps)))
+        self.assertEqual(step_options(cell, self.root), ("--drop-ms", "40002", "--recovery-ms", "50009"))
+        self.assertEqual(step_options(SENDER, self.root), ())
 
     def test_directional_byte_floor(self):
         for cell, other in ((SENDER, "down"), (RECEIVER, "up")):
@@ -115,6 +150,7 @@ class Runner(Folder):
         self.impaired.update(profile="cellular-step", steps=steps, scored=self.scored("cellular-step"))
         self.verify(cell)
         for bad in (steps[:1], steps[::-1], [steps[0], {**steps[1], "bits_per_second": 1}],
+                    [steps[0], {**steps[1], "scheduled_ms": 55200, "applied_ms": 55201}],
                     [steps[0], {**steps[1], "applied_ms": 54999}], [steps[0], {**steps[1], "applied_ms": 56000}]):
             with self.subTest(steps=bad), patch.dict(self.impaired, steps=bad), self.assertRaisesRegex(ValueError, "step"):
                 self.verify(cell)
@@ -169,7 +205,7 @@ class Runner(Folder):
         # Subjective lip sync offset and cadence do not fail the objective Clean integrity gate.
         relaxed = report()
         relaxed["video"]["effective_fps"] = 28.5
-        relaxed["av_sync"].update(lip_sync_ms={"p50": 60, "p95": 95}, within_45ms_pct=50)
+        relaxed["av_sync"].update(lip_sync_ms={"p50": 60, "p95": 95, "p99": 99}, within_45ms_pct=50)
         bundle.clean(relaxed, bundle.metrics(relaxed))
         for section, key, value in (
             ("startup", "time_to_first_frame_ms", None), ("startup", "time_to_first_audio_ms", None),
@@ -769,6 +805,7 @@ class Netns(unittest.TestCase):
                            popen(*args, stderr=log, **options)),
               patch.object(Cell, "profile", lambda *_, original=Cell.profile: profile or original(cell, seed))):
             pins = transport.capture(cell, seed, source, work)
+        self.wire = [json.loads(line) for line in (work / "evidence/wire_series.jsonl").read_text().splitlines()]
         self.assertEqual(pins, bend.get("versions", dict(chromium="145.0.0.1")))
         self.timestamps, self.presentation = (json.loads((work / name).read_text())
                                               for name in ("timestamps.json", "evidence/presentation.json"))
@@ -820,6 +857,8 @@ class Netns(unittest.TestCase):
         cell = Cell(SENDER.adapter, "bufferbloat", "cellular-step", "sender")
         profile = cell.profile(1).replace('"10s"', '"300ms"').replace('"20s"', '"600ms"')
         actual = self.capture(cell, profile=profile, scored_s=0.9, seconds=1.1)
+        self.assertEqual([int(row["time_ms"] // 100) for row in self.wire], list(range(11)))
+        self.assertGreater(self.wire[-1]["up"]["bytes"], self.wire[0]["up"]["bytes"])
         for step, at, rate in zip(actual["steps"], (300, 600), (500_000, 2_000_000), strict=True):
             self.assertEqual((step["at_ms"], step["bits_per_second"]), (at, rate))
             self.assertAlmostEqual(step["scheduled_ms"], actual["origin_ms"] + 100 + at)

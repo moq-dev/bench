@@ -15,7 +15,7 @@ from PIL import Image
 
 from . import audio, video
 from .grade import clocks, grade
-from .report import serialize
+from .report import percentiles, serialize
 from .stamp import USER_AGENT, fetch, stamp
 from .y4m import FRAME_MS, Video, decode
 from runner import bundle
@@ -44,6 +44,45 @@ def upscaled(frame, width, height):
 
 def ffmpeg(*args):
     subprocess.run(["ffmpeg", "-v", "error", *args], check=True)
+
+
+class Recovery(unittest.TestCase):
+    def test_tail(self):
+        self.assertEqual(percentiles(list(range(101))), dict(p50=50, p95=95, p99=99))
+        self.assertIsNone(percentiles([]))
+
+    def test_sustained(self):
+        rows = [dict(capture_ms=at, width=1280, height=720, latency_ms=50, fresh=True) for at in range(0, 5000, 50)]
+
+        def check(size, delay, end=5000):
+            self.assertEqual(video.recovery(rows, 1000, 2010, end),
+                             dict(time_to_720p_ms=size, time_to_latency_ms=delay))
+
+        check(0, 0)
+        # A gap across the step is not an unbroken run.
+        gap = [row for row in rows if row["capture_ms"] < 1100 or row["capture_ms"] >= 2200]
+        self.assertEqual(video.recovery(gap, 1000, 2010, 5000), dict(time_to_720p_ms=190, time_to_latency_ms=190))
+        for row in rows:
+            if 1000 <= row["capture_ms"] < 2500:
+                row.update(width=640, height=360)
+            if 1000 <= row["capture_ms"] < 3000:
+                row.update(latency_ms=101)
+            elif row["capture_ms"] >= 3000:
+                row.update(latency_ms=100)
+        check(490, 990)
+        # A repeated low-res picture breaks 720p, but its age is not fresh latency.
+        rows[65].update(fresh=False, height=360, latency_ms=900)
+        check(1290, 990)
+        check(None, 990, end=4299)
+        for row in rows[70::10]:
+            row.update(width=640, latency_ms=101)
+        check(None, None)
+
+    def test_minimum_fresh_and_missing_baseline(self):
+        rows = [dict(capture_ms=2100 + i * 60, width=1280, height=720, latency_ms=30, fresh=True) for i in range(15)]
+        self.assertEqual(video.recovery(rows, 1000, 2000, 3100), dict(time_to_720p_ms=100, time_to_latency_ms=None))
+        rows[-1]["fresh"] = False
+        self.assertIsNone(video.recovery(rows, 1000, 2000, 3100)["time_to_720p_ms"])
 
 
 class Golden(unittest.TestCase):
@@ -236,10 +275,11 @@ class Golden(unittest.TestCase):
         }
         (self.temp / "timestamps.json").write_text(json.dumps(log))
         output = self.temp / "result"
-        subprocess.run(["grader/grade", self.ref, self.temp, output], check=True)
+        subprocess.run(["grader/grade", self.ref, self.temp, output, "--drop-ms", "500", "--recovery-ms", "1250"], check=True)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 9)
+        self.assertEqual(report["schema_version"], 10)
         v, a, sync = report["video"], report["audio"], report["av_sync"]
+        self.assertEqual(v["recovery"], dict(time_to_720p_ms=None, time_to_latency_ms=0))
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
         self.assertEqual(v["frames_received_pct"], 100)
         self.assertAlmostEqual(v["freeze_pct"], 0)
@@ -254,7 +294,7 @@ class Golden(unittest.TestCase):
         self.assertEqual(a["silence_pct"], 0)
         self.assertEqual(a["underruns"], 0)
         self.assertAlmostEqual(a["visqol_mos"], 4.7321, places=4)
-        for p in ("p50", "p95"):
+        for p in ("p50", "p95", "p99"):
             self.assertAlmostEqual(v["latency_ms"][p], 70)
             self.assertAlmostEqual(a["latency_ms"][p], 570)
             self.assertAlmostEqual(sync["lip_sync_ms"][p], 500)
@@ -506,6 +546,10 @@ class Golden(unittest.TestCase):
         a = {"visqol_mos": 4, "audio_coverage_pct": 80, "silence_pct": 20, "underruns": 1}
         start = dict(warmup_s=0, time_to_first_frame_ms=1, time_to_720p_ms=None, time_to_first_audio_ms=2.5)
         serialize(start, v, a, {})
+        for invalid in (None, {}, dict(time_to_720p_ms=-1, time_to_latency_ms=None),
+                        dict(time_to_720p_ms=None, time_to_latency_ms=True)):
+            with self.assertRaisesRegex(ValueError, "recovery"):
+                serialize(start, dict(v, recovery=invalid), a, {})
         for bad in (
             None,
             {k: x for k, x in start.items() if k != "time_to_720p_ms"},

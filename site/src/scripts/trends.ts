@@ -40,7 +40,7 @@ function domain(all: Point[][], key: string): [number, number] {
 	const metric = config.metrics[key];
 	const seen = all.flat().flatMap((point) => point.values[key]?.slice(1) ?? []) as number[];
 	if (!seen.length) return metric.scale ?? [0, 1];
-	if (metric.better === "zero") {
+	if (metric.better === "zero" || seen.some((value) => value < 0)) {
 		const reach = Math.max(1, ...seen.map(Math.abs));
 		return [-reach, reach];
 	}

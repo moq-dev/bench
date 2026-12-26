@@ -30,7 +30,7 @@ function domain(key: string): [number, number] | null {
 		.flatMap((cell) => (cell?.status === "ok" ? Object.values(cell.seeds).map((seed) => seed.metrics[key]) : []))
 		.filter((value) => value !== null);
 	if (!seen.length) return null;
-	if (metric.better === "zero") {
+	if (metric.better === "zero" || seen.some((value) => value < 0)) {
 		const reach = Math.max(1, ...seen.map(Math.abs));
 		return [-reach, reach];
 	}

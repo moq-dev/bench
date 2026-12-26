@@ -108,3 +108,41 @@ export function seconds(rows: Row[], start: number, end: number): Second[] {
 		};
 	});
 }
+
+export interface Interval extends Span {
+	bps: number;
+	drops: number;
+}
+
+/** Differences of cumulative counters, divided by elapsed time on the capture clock. */
+export function wire(text: string, warmup: number, direction: "up" | "down"): Interval[] {
+	const samples = text
+		.trim()
+		.split("\n")
+		.map((line) => {
+			const row = JSON.parse(line);
+			const { bytes, drops } = row[direction];
+			if (
+				!Number.isFinite(row.time_ms) ||
+				!Number.isSafeInteger(bytes) ||
+				!Number.isSafeInteger(drops) ||
+				bytes < 0 ||
+				drops < 0
+			)
+				throw new Error("Invalid wire counters");
+			return { time: row.time_ms, bytes, drops };
+		});
+	if (samples.length < 2) throw new Error("Missing wire samples");
+	return samples.slice(1).map((sample, i) => {
+		const before = samples[i];
+		const elapsed = sample.time - before.time;
+		if (elapsed <= 0 || sample.bytes < before.bytes || sample.drops < before.drops)
+			throw new Error("Wire counters went backwards");
+		return {
+			from: before.time / 1000 - warmup,
+			to: sample.time / 1000 - warmup,
+			bps: (8000 * (sample.bytes - before.bytes)) / elapsed,
+			drops: sample.drops - before.drops,
+		};
+	});
+}

@@ -26,6 +26,7 @@ test("words, lateness and quality always come with what they cost or do not cove
 		[LATE]: [WRONG, HEARD],
 		"downlink.visqol_mos": ["downlink.audio_coverage_pct", "downlink.silence_pct"],
 		"downlink.latency_ms.p95": ["downlink.audio_coverage_pct"],
+		"downlink.latency_ms.p99": ["downlink.audio_coverage_pct"],
 		"downlink.ttfa_ms": ["downlink.speech_coverage_pct"],
 		"aec.erle_db": ["aec.speech_coverage_pct", "aec.double_talk_wer"],
 	};

@@ -58,7 +58,7 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
         value["aec"] = dict(erle_db=30 * (1 - bad), false_barge_in_rate_pct=60 * bad, double_talk_wer=bad, entity_accuracy_pct=100 * (1 - bad),
                             speech_coverage_pct=100 - 30 * bad)
     else:
-        value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad))
+        value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad, p99=100 + 2000 * bad))
     return value
 
 
