@@ -63,7 +63,6 @@ Implementation steps:
 
 ## Related
 
-- [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - prevents unrelated commits from running these suites at all
 - [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - later replaces the LiveKit and mediasoup `npm ci`/`bun install` steps with Nix fixed-output `node_modules` while `site` keeps its lockfile guard
 - [Lengthen live Voice synthetic replies and keep 1,000 ms step margin](/quest/m0/voice-live-impairment-margin.md) - coordinates live Voice synthetic clip lengths
 - [moq-dev/bench#163](https://github.com/moq-dev/bench/issues/163) - busy-host impairment failures in live Voice suites

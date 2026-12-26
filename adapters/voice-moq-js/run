@@ -28,7 +28,7 @@ from grader.audio import read_wav, write_wav  # noqa: E402
 from runner.voice.matrix import AEC_KEYS, scenario_policy  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
+BUNDLE = ROOT / ".tmp/voice-moq-js"
 TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
 # The epoch's equal-bitrate Opus rows all run at 32 kbps.
 BITRATE = 32_000

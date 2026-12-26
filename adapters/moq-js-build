@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Both A/V rows use the relay page. Voice also ships a Bun agent and its worker.
+set -euo pipefail
+case ${1:-} in
+  moq-js-relay|voice-moq-js) ;;
+  *) echo "expected moq-js-relay or voice-moq-js" >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+src=$PWD/adapters/$1
+out=$PWD/.tmp/$1
+mkdir -p .tmp
+exec 9>"$out.lock"
+flock 9
+tmp=$(mktemp -d "$out.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+# Mirror the workspace layout so Bun resolves the pinned modules' relative symlinks.
+mkdir -p "$tmp/bench" "$tmp/test/interop/clients" "$tmp/out"
+cd "$tmp"
+cp -r --no-preserve=mode "$BENCH_MOQ_SRC"/{js,patches,package.json,bun.lock} .
+cp -r --no-preserve=mode "$BENCH_MOQ_SRC/bench/browser" bench/
+cp -r --no-preserve=mode "$BENCH_MOQ_SRC/test/interop/clients/js-native" test/interop/clients/
+cp -r --no-preserve=mode "$BENCH_MOQ_MODULES"/. .
+ln -s "$BENCH_MOQ_LIBAV" js/libav/dist
+cp "$src/page.js" bench/browser/page/media.ts
+if [[ $1 == voice-moq-js ]]; then
+  cp "$src/speaker.mjs" bench/browser/page/
+  cp "$src"/{agent,clock,synthesizer}.ts test/interop/clients/js-native/
+  bun build test/interop/clients/js-native/{agent,synthesizer}.ts --target bun --outdir out
+  cp "$BENCH_MOQ_LIBAV"/*.wasm* out/
+  bun -e 'process.stdout.write(require("./node_modules/@moq/web-transport/package.json").version)' > out/web-transport.version
+fi
+# The upstream browser build owns the worklet and workspace resolution.
+bun bench/browser/build.ts dist "$1=$PWD"
+mv "dist/$1/media.js" out/page.js
+printf %s "$BENCH_MOQ_REVISION" > out/revision
+
+# Publish the complete directory in a single rename, even when replacing a previous build.
+if [[ -d $out ]]; then
+  mv --exchange -T out "$out"
+else
+  mv -T out "$out"
+fi

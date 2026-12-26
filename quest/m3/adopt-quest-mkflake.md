@@ -90,7 +90,6 @@ Implementation steps:
 
 ## Related
 
-- [Scope quest.toml cache paths and move MoQ JS bundles to adapter builds](/quest/m0/scope-quest-test-cache-and-bundles.md) - also edits `flake.nix`
 - [Bundle LiveKit and mediasoup JS dependencies in Nix](/quest/m1/nix-bundle-sfu-js.md) - also edits `flake.nix`
 - [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - adds a Darwin notice via `shell.shellHook` in `flake.nix`
 - [Streamline bench.yml workflow and drop bun install from deploy](/quest/m1/streamline-bench-workflow.md) - adds `wrangler` to `devShells.publish` in `flake.nix`

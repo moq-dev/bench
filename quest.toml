@@ -1,187 +1,196 @@
 # `just check` runs the pr tier and `just ci` runs the gate tier through `quest test --all`.
-# Only quest-check reads quest/, and only the publish and site tests read site/, publish/ and .github/,
-# so the other tests exclude them and an edit there keeps their passes.
+# List files read or launched by path as well as imports. test_cache.py checks the scopes.
 
 [repo]
 # Hosts read each other's test passes, and those with a write token upload theirs. Keys cover OS and arch but not the
 # kernel, so a netem pass can come from another kernel. Published measurements never run through `quest test`.
 task_cache = "public"
-shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package-lock.json", "grader/visqol.nix", "adapters/voice-moq-js/package.nix", "adapters/voice-moq-js/agent.ts", "adapters/voice-moq-js/clock.ts", "adapters/voice-moq-js/synthesizer.ts", "adapters/voice-moq-js/page.js", "adapters/voice-moq-js/speaker.mjs", "adapters/moq-js-relay/package.nix", "adapters/moq-js-relay/page.js"]
+shell = ["adapters/webrtc-livekit-sfu/server.nix", "adapters/webrtc-mediasoup-sfu/worker.nix", "adapters/webrtc-mediasoup-sfu/package-lock.json", "grader/visqol.nix", "adapters/voice-moq-js/package.nix"]
+
+[tests.cache-scopes]
+tier = "pr"
+paths = ["test_cache.py", "quest.toml", "adapters/**", "grader/**", "runner/**", "site/**", "publish/**", "profiles/**", "flake.lock", ".github/workflows/**", "**/*.py", "**/*.rs", "**/*.js", "**/*.mjs", "**/*.ts", "**/Cargo.toml"]
+run = "python3 -m unittest -v test_cache"
 
 [tests.quest-check]
 tier = "pr"
+paths = ["quest/**", "quest.toml"]
 run = "quest check"
 
 [tests.grader]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["grader/*.py", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "flake.lock"]
 run = "python3 -m unittest -v grader.test_golden"
 
 [tests.runner]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["runner/*.py", "runner/voice/**", "runner/fixtures/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_runner"
 
 [tests.batch]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["runner/__init__.py", "runner/test_batch.py", "runner/batch.py", "runner/testing.py", "runner/netns.py"]
 run = "python3 -m unittest -v runner.test_batch"
 
 [tests.build]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/**", "runner/**", "grader/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_build"
 
 [tests.install-scripts]
 tier = "pr"
+paths = ["**/package.json", "**/package-lock.json", "**/bun.lock", "**/.npmrc", "adapters/test_install_scripts.py"]
 run = "python3 -m unittest -v adapters.test_install_scripts"
 
 [tests.simulcast]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "flake.lock"]
 run = "python3 -m unittest -v runner.test_simulcast"
 
 [tests.voice-corpus]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["grader/test_voice.py", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice-epoch-1/**"]
 run = "python3 -m unittest -v grader.test_voice"
 
 [tests.moq-js-relay]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/moq-js-relay/**", "adapters/chromium/driver.mjs"]
 run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.webrtc-stats]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/chromium/webrtc-stats.mjs", "adapters/chromium/webrtc-stats.test.mjs"]
 run = "node --test adapters/chromium/webrtc-stats.test.mjs"
 
 [tests.chromium-driver]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/chromium/driver.mjs", "adapters/chromium/driver.test.mjs", "adapters/chromium/webrtc-stats.mjs"]
 run = "node --test adapters/chromium/driver.test.mjs"
 
 [tests.chromium-room]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "grader/__init__.py", "grader/audio.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "grader/voice/**"]
 run = "python3 -m unittest -v adapters.chromium.test_room"
 
 [tests.moq-native]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "runner/*.py", "grader/*.py", "profiles/epoch-1/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/moq-native"
 
 [tests.chromium-audio]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/chromium/audio.mjs", "adapters/chromium/audio.test.mjs", "adapters/chromium/worker.mjs", "adapters/chromium/media.mjs"]
 run = "node --test adapters/chromium/audio.test.mjs"
 
 [tests.chromium-media]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/chromium/media.mjs", "adapters/chromium/media.test.mjs", "adapters/chromium/worker.mjs", "adapters/chromium/audio.mjs"]
 run = "node --test adapters/chromium/media.test.mjs"
 
 [tests.chromium-webtransport]
 tier = "pr"
+paths = ["adapters/chromium/webtransport.test.mjs", "flake.nix", "flake.lock"]
 run = "node --test adapters/chromium/webtransport.test.mjs"
 
 # It compiles, so it stays out of the fast phase.
 [tests.build-live]
 tier = "gate"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/**", "runner/**", "grader/**", "profiles/**", "flake.lock"]
 run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/chromium/test_y4m.py", "adapters/chromium/y4m.py", "grader/__init__.py", "grader/y4m.py"]
 run = "python3 -m unittest -v adapters.chromium.test_y4m"
 
 [tests.voice-corpus-live]
 tier = "nightly"
-paths = ["grader/voice/**", "grader/audio.py", "grader/stamp.py"]
+paths = ["grader/voice-calibrate", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "profiles/voice-epoch-1/**"]
 run = "grader/voice-calibrate --verify"
 
 [tests.voice-runner]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["runner/fixtures/voice", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_voice"
 
 [tests.voice-netem]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["runner/fixtures/voice", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v runner.test_voice_netem"
 
 [tests.shipping-chromium]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/**"]
 run = "python3 -m unittest -v adapters.test_shipping_chromium"
 
 [tests.voice-webrtc-pion]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-webrtc-pion/**/*.go", "adapters/voice-webrtc-pion/go.mod", "adapters/voice-webrtc-pion/go.sum"]
 run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
 tier = "gate"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-webrtc-pion/**", "adapters/voice_session.py", "adapters/chromium/room.py", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
 
 # Chromium plays audio in real time here too, like voice-moq-js below.
 [tests.voice-webrtc-livekit-live]
 tier = "gate"
 phase = "fast"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-webrtc-livekit/**", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-webrtc-chrome/track*.mjs"]
 run = "node --test adapters/voice-webrtc-chrome/track.test.mjs"
 
 [tests.voice-websocket-tcp]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-websocket-tcp/**/*.go", "adapters/voice-websocket-tcp/go.mod", "adapters/voice-websocket-tcp/go.sum"]
 run = "go test -C adapters/voice-websocket-tcp ./..."
 
 [tests.voice-websocket-tcp-netem]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-websocket-tcp/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-websocket-tcp"
 
 [tests.voice-moq-js-page]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-moq-js/speaker*.mjs"]
 run = "node --test adapters/voice-moq-js/speaker.test.mjs"
 
 # Browsers play audio in real time here, so run before the builds that would starve them.
 [tests.voice-moq-js]
 tier = "pr"
 phase = "fast"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/chromium/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-js"
 
 [tests.voice-webrtc-chrome]
 tier = "pr"
 phase = "fast"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-webrtc-chrome/**", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v adapters.voice-webrtc-chrome.test_adapter"
 
 [tests.voice-moq-native]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-moq-native/Cargo.*", "adapters/voice-moq-native/**/*.rs", "profiles/voice-epoch-1/policy.toml", "flake.lock"]
 run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml"
 
 [tests.voice-moq-native-netem]
 tier = "pr"
-exclude = ["quest/", "site/", "publish/", ".github/"]
+paths = ["adapters/voice-moq-native/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 
 [tests.publish]
 tier = "pr"
-paths = ["publish/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.nix", "flake.lock"]
+dev_shell = "publish"
+paths = ["publish/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest -v publish.test_publish"
 
 [tests.site]
 tier = "pr"
-paths = ["site/**", "publish/**", ".github/workflows/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.nix", "flake.lock"]
+dev_shell = "publish"
+paths = ["site/**", ".github/workflows/**", "adapters/*/package.json", "adapters/*/go.mod", "adapters/*/Cargo.toml", "publish/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "site/test/run"
