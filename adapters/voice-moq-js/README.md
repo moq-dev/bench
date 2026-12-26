@@ -32,7 +32,8 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Downlink.** The agent encodes each chunk as it is synthesized, and dates it in the future. `synthesizer.ts` keeps that schedule in its
   own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
   whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
-- **Speaker clock.** `speaker.mjs` dates the recording from `getOutputTimestamp()`. If Chromium's
+- **Speaker clock.** The [shared clock](../chromium/speaker.mjs) dates the recording from
+  `getOutputTimestamp()` and tracks confirmed jumps over one 20 ms Opus frame. If Chromium's
   audio thread stalls, the clock reads late until it catches up. Those jumps are withdrawn, and
   `playout.speaker_withdrawn_ms` adds them up. The speaker was silent for that long, but the recording
   isn't, so the runner voids the capture if it is above zero.

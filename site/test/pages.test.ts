@@ -27,6 +27,37 @@ const gaps = Object.entries(run.cells).flatMap(([path, cell]) =>
 );
 const suite = (name: string) => page(name === Object.keys(run.suites)[0] ? "/" : `/${name}/`);
 
+test("both suites show neutral resource tables and the selected seed's role costs", () => {
+	for (const data of [run, voices[0]]) {
+		for (const served of [true, false]) {
+			const [path, cell] =
+				Object.entries(data.cells).find(
+					([name, cell]) =>
+						cell.status === "ok" && ["relay", "sfu"].includes(data.adapters[name.split("/")[0]].topology) === served,
+				) ?? [];
+			if (!path || cell?.status !== "ok") throw new Error("missing resource fixture");
+			const [adapter, scenario] = path.split("/");
+			const av = data.suite === "av";
+			const href = av ? ref(path).href : `/voice/${scenario}/${adapter}/`;
+			const index = av ? `/${scenario}/${ref(path).scenario}/` : `/voice/${scenario}/`;
+			const table = texts(page(index), '.sheet[aria-label^="Resources,"]');
+			const facts = texts(page(href), ".ran.s-1 dl div");
+			const keys = Object.keys(data.metrics).filter((key) => key.startsWith("resources."));
+			expect(keys).toHaveLength(6);
+			for (const key of keys) {
+				const metric = data.metrics[key];
+				expect(metric.better).toBe("none");
+				expect(metric.objective).toBeFalsy();
+				const value = readout(data, cell, key);
+				expect(table.some((text) => text.includes(metric.label) && text.includes(value.text))).toBeTrue();
+				const shown = facts.find((fact) => fact.startsWith(metric.label));
+				if (!served && key.startsWith("resources.server.")) expect(shown).toBeUndefined();
+				else expect(shown).toContain(value.seeds[0]);
+			}
+		}
+	}
+});
+
 test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence, and VMAF beside its bitrate", () => {
 	for (const { at, cell } of measured) {
 		for (const [view, key] of [
@@ -39,6 +70,22 @@ test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence,
 			for (const pair of found.paired) expect(text).toContain(beside(pair));
 			if (view === "picture") for (const part of copies(cell, at.mode)) expect(text).toContain(part);
 		}
+	}
+});
+
+test("only dynamic media links show recovery on the cell and scenario pages", () => {
+	for (const { at, cell } of measured) {
+		const path = `${at.suite}/${at.scenario}`;
+		const dynamic = run.scenarios[path].links.sender.up.steps.length > 0;
+		for (const key of ["video.recovery.time_to_720p_ms", "video.recovery.time_to_latency_ms"]) {
+			expect(key in cell.summary).toBe(dynamic);
+			for (const source of [page(at.href), page(`/${path}/`)]) {
+				expect(source.includes(run.metrics[key].label)).toBe(dynamic);
+				expect(source).toContain("Video delay, 99th percentile");
+			}
+			if (dynamic && cell.summary[key] === null) expect(readout(run, cell, key).text).toContain("not observed");
+		}
+		expect(page(at.href)).toContain("wire_series.jsonl");
 	}
 });
 
@@ -133,7 +180,11 @@ test("no page shows a blank, a NaN or an undefined value", () => {
 			...texts(source, "th"),
 			...texts(source, ".v b"),
 			...(glossary ? [] : texts(source, "dd")),
-		].filter((text) => /NaN|undefined|null|Infinity/.test(text) || (!text && !glossary));
+		].filter(
+			(text) =>
+				(/NaN|undefined|null|Infinity/.test(text) && !text.includes("recovery slower than about 9 seconds")) ||
+				(!text && !glossary),
+		);
 		expect([path, bad]).toEqual([path, []]);
 	}
 });

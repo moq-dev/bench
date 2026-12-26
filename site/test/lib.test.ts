@@ -5,8 +5,12 @@ import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
 import { cards, extras } from "@/lib/method";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
+<<<<<<< HEAD
 import { command, hashes } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes } from "@/lib/timeline";
+=======
+import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
+>>>>>>> origin/main
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
 import { copies, rows, TABLES, VIEWS } from "@/lib/views";
@@ -40,6 +44,11 @@ test("formats without hiding a shortfall or a trace", () => {
 	expect(between(850_000, 1_230_000, bits)).toBe("850\u00a0kbps to 1.2\u00a0Mbps");
 	expect(between(1_120_000, 1_230_000, bits)).toBe("1.1 to 1.2\u00a0Mbps");
 	expect(format(2, { unit: "", better: "lower" })).toBe("2");
+	const cpu = run.metrics["resources.server.cpu_per_s"];
+	expect(format(0.001, cpu)).toBe("<0.01\u00a0cores");
+	expect(format(1, cpu)).toBe("1.00\u00a0core");
+	expect(format(1.25, cpu)).toBe("1.25\u00a0cores");
+	expect(format(128, run.metrics["resources.sender.peak_rss_mb"])).toBe("128\u00a0MB");
 	const gaps = { ...({} as Value), short: "gaps" };
 	expect(["0", "1", "2"].map((count) => beside(gaps, count))).toEqual(["0 gaps", "1 gap", "2 gaps"]);
 });
@@ -76,12 +85,24 @@ test("a seed that measured nothing never becomes a number", () => {
 		seeds: ["none", "none", "none"],
 		spread: null,
 	});
+	expect(readout(run, cell, "video.cadence_jitter_ms").text).toBe("too few frames");
+	expect(readout(run, cell, "av_sync.lip_sync_ms.abs_p95").text).toBe("no pairs");
+	expect(readout(run, cell, "video.unreadable_frames").text).toBe("0");
 	const late = structuredClone(cell);
 	late.summary["startup.time_to_720p_ms"] = null;
 	late.seeds["1"].metrics["startup.time_to_720p_ms"] = null;
 	late.seeds["2"].metrics["startup.time_to_720p_ms"] = 9000;
 	late.seeds["3"].metrics["startup.time_to_720p_ms"] = null;
 	expect(readout(run, late, "startup.time_to_720p_ms").text).toBe("2 of 3 never");
+});
+
+test("shows signed lip sync tails and an unsigned magnitude alongside cadence and frame loss", () => {
+	expect(format(-82, run.metrics["av_sync.lip_sync_ms.p05"])).toBe("−82 ms");
+	expect(format(82, run.metrics["av_sync.lip_sync_ms.abs_p95"])).toBe("82 ms");
+	const context = (id: string) => VIEWS.find((view) => view.id === id)?.also;
+	expect(context("sync")).toContain("av_sync.lip_sync_ms.abs_p95");
+	expect(context("freeze")).toContain("video.cadence_jitter_ms");
+	expect(context("frames")).toContain("video.unreadable_frames");
 });
 
 test("every metric is in a table, heat is restricted to objective completeness, and view pairings are satisfied", () => {
@@ -261,7 +282,11 @@ test("the timeline counts frozen time as the grader does", () => {
 	const found = parse(text, 1);
 	expect(found[0]).toMatchObject({ at: 0, video: 100, audio: 120, sync: 20, size: "1280\u00d7720" });
 	const still = holds(found, 0, 0.5);
-	expect(still.reduce((sum, { from, to }) => sum + to - from, 0)).toBeCloseTo(0.4332, 3);
+	expect(still).toHaveLength(1);
+	expect(still[0].to - still[0].from).toBeCloseTo(0.5 - 0.0334 - 1 / 30, 9);
+	const cadence = parse([0, 2, 3, 5].map((i) => row((i * 1000) / 30)).join("\n"), 0);
+	expect(holds(cadence, 0, 0.2)).toEqual([]);
+	expect(holds(cadence, 0, 0.35)).toHaveLength(1);
 	expect(sizes(found, 0.6).map(({ size }) => size)).toEqual(["1280\u00d7720", "640\u00d7360"]);
 	expect(seconds(found, 0, 1)[0]).toMatchObject({ frames: 3, video: 100, audio: 120 });
 });
@@ -274,6 +299,18 @@ test("a missing end counts as frozen, however late the last picture came", () =>
 	expect(holds(found, 3.5, end).at(-1)?.to).toBe(5);
 	expect(seconds(found, 0, end).map(({ frozen }) => Number(frozen.toFixed(2)))).toEqual([1, 1, 1, 0.97, 1]);
 	expect(finish([], 3)).toBe(3);
+});
+
+test("wire rates use the media direction, observed sample spacing and warmup clock", () => {
+	const sample = (time_ms: number, bytes: number, drops: number) =>
+		JSON.stringify({ time_ms, up: { bytes: 20, drops: 1 }, down: { bytes, drops } });
+	const data = [sample(30000, 1000, 10), sample(30120, 16000, 12), sample(30200, 16000, 12)].join("\n");
+	expect(wire(data, 30, "down").map(({ bps, drops }) => [bps, drops])).toEqual([
+		[1000000, 2],
+		[0, 0],
+	]);
+	expect(wire(data, 30, "up")[0]).toMatchObject({ from: 0, bps: 0, drops: 0 });
+	expect(() => wire(data.split("\n").reverse().join("\n"), 30, "down")).toThrow();
 });
 
 test("the timeline refuses rows it does not know", () => {

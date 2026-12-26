@@ -26,7 +26,7 @@ export const acceptVoice = (value: unknown) => parse(value, "/runs/voice-epoch-1
 
 /** The same run, as if every cell had passed. */
 export function whole<R extends ReturnType<typeof raw> | ReturnType<typeof rawVoice>>(value: R): R {
-	const scored = (name: string) => ("groups" in value ? value.scenarios[name.split("/")[1]].metrics.join() : "");
+	const scored = (name: string) => value.scenarios[name.split("/").slice(1, -1).join("/")].metrics.join();
 	const cells = value.cells as Record<string, R["cells"][string]>;
 	for (const [name, cell] of Object.entries(cells)) {
 		if (cell.status === "ok") continue;

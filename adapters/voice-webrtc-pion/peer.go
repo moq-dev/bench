@@ -38,12 +38,13 @@ type peer struct {
 	failed    chan error
 
 	sync.Mutex
-	routes   []route
-	restarts int
-	sent     int
-	received int
-	mime     string
-	readRTCP int
+	routes    []route
+	signaling []signal
+	restarts  int
+	sent      int
+	received  int
+	mime      string
+	readRTCP  int
 }
 
 // newPeer binds the agent's mux when given one. The caller gathers ordinary

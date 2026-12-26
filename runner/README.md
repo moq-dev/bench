@@ -115,6 +115,8 @@ those rows sender mode alone. MoQ JS Direct runs both everywhere because its end
 differ, and the relays and SFUs run Clean once.
 
 Each role reports what it observed in session metrics or selected ICE stats.
+When a peer hosts a relay or SFU, it reports the live relay, LiveKit server or
+mediasoup worker process ID in the capture namespace as `server_pid`.
 The runner merges both into `adapter.json`, rejecting any disagreement, and
 keeps the peer's own report under `peer`. The merged shape for a browser P2P
 run follows. All values, including the remote socket, must reflect the actual
@@ -211,6 +213,10 @@ the device only with a schema bump, and never for one row.
 
 A browser player that cannot use the [shared capture](../adapters/chromium/) must still time
 both tracks at the user and report the same `receiver.presentation` fields.
+For MoQ browser receivers, the canvas provides no compositor feedback, so
+`display_feedback_ms` is null and every painted video needs a full measured
+refresh of scanout. The speaker tap includes the device delay. Its
+`speaker_withdrawn_ms` must be zero, just as for Voice.
 
 ### Simulcast and ABR ladders
 
@@ -261,6 +267,15 @@ renditions and Clean requires 720p.
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
 transmitted layers. Reject missing counters.
+
+### Link samples
+
+Each A/V seed records `wire_series.jsonl` every 100 ms, including warmup. Each row
+has the actual `time_ms` relative to frame zero. Both `up` and `down` give the outer
+queue's cumulative transmitted `bytes`, its current `backlog` in bytes and the
+outer queue's cumulative `drops` counter. The chart divides transmitted bits by elapsed
+time. The scored bitrate also accounts for the change in queued bytes. Both
+use the same kernel readings at the start and end of scoring.
 
 ### Bitrate demand
 
@@ -390,7 +405,10 @@ matrix.
 
 The runner logs cumulative host CPU, idle and steal seconds, used memory and
 per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
-to `host.jsonl`. Take differences between monotonic samples for utilization.
+to `host.jsonl`. Each entry carries host `pid` and `ppid` and capture-namespace
+`ns_pid` (null outside the capture). The supervisor records both endpoint
+PIDs in the shared capture namespace under `pids` in the A/V impairment report
+or Voice `backend.json`. Take differences between monotonic samples for utilization.
 Sampling starts as the runner creates the namespaces, repeats every second and
 ends once both roles exit. A/V and Voice share this monitor,
 [`host.py`](host.py).
@@ -460,8 +478,12 @@ Write separate observations to each role's `--manifest-out` and `--events-out`.
 Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
 rate, channels, and versions. The agent reports its bound `local` socket,
 `encoded_bytes.down`, and the ordered `peer_history` for every NAT-rebind flow.
+An agent hosting a relay or SFU also reports its live `server_pid` in the capture namespace.
 The caller reports `encoded_bytes.up`, selected hop, interface, and playout
-settings. Uplink profiles must emit a monotonic `utterance_started` or
+settings. WebRTC-UDP roles also report a non-empty `signaling` list of
+`{local, remote, monotonic_ms}` live-socket observations. P2P rows report it
+from both roles, and NAT-rebind rows include an observation at or after the
+supervisor's `rebound_ms`. Uplink profiles must emit a monotonic `utterance_started` or
 `speech_started` event. NAT-rebind callers bind the initial caller veth address
 and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
@@ -542,7 +564,7 @@ the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitt
 floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
 rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
 
-Voice schema 16 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+Voice schema 17 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 
@@ -609,4 +631,6 @@ identifies who adds the speaker's delay.
   `downlink_timestamps.json` must be the first hand-off too.
 
 `presentation.json` records both planes, the caller's own hand-off times with the delay
-applied, or what the browser reported.
+applied, or what the browser reported. Its `active_ms` pair bounds the resource
+window on the monotonic clock, from the first turn's origin through the last
+audio sample in either direction.

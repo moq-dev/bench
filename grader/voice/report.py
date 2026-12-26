@@ -6,9 +6,9 @@ import math
 from .. import perceptual
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 TURN_LOSS_MS = 200.0
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, SCHEMA_VERSION)
+SUPPORTED_SCHEMA_VERSIONS = tuple(range(1, SCHEMA_VERSION + 1))
 EPOCH = 1
 SUITE = "voice"
 # Every file a graded cell holds.

@@ -19,20 +19,28 @@ const room = config.impulse && (await openRoom(path));
 let heard;
 
 // Use the same port for HTTP as the agent's announced UDP candidate.
-const peers = [];
+const signaling = [];
 const answer = Promise.withResolvers();
 const restart = Promise.withResolvers();
 const restarted = Promise.withResolvers();
 let server;
 
+function observe(socket) {
+	signaling.push({
+		local: socket.localAddress + ':' + socket.localPort,
+		remote: socket.remoteAddress + ':' + socket.remotePort,
+		monotonic_ms: monotonic(),
+	});
+}
+
 async function offer(description) {
 	server = http.createServer(async (request, response) => {
 		try {
 			const route = request.method + ' ' + request.url;
+			if (!['GET /offer', 'POST /answer', 'POST /restart'].includes(route)) return response.writeHead(404).end();
+			observe(request.socket);
 			if (route === 'GET /offer') return response.end(JSON.stringify(description));
-			if (route !== 'POST /answer' && route !== 'POST /restart') return response.writeHead(404).end();
 			const remote = JSON.parse(Buffer.concat(await request.toArray()));
-			peers.push(request.socket.remoteAddress);
 			if (route === 'POST /answer') {
 				answer.resolve(remote);
 				response.end('null');
@@ -58,6 +66,7 @@ async function exchange(path, description) {
 	});
 	request.end(JSON.stringify(description));
 	const [response] = await once(request, 'response');
+	observe(response.socket);
 	if (response.statusCode !== 200) throw Error('signaling failed: ' + path);
 	return JSON.parse(Buffer.concat(await response.toArray()));
 }
@@ -107,7 +116,7 @@ try {
 	});
 	writeFileSync(join(config.output_dir, caller ? 'downlink_timestamps.json' : 'timestamps.json'), JSON.stringify({ origin_ms, audio: heard ?? audio }));
 	publish(observed, {
-		...result, signaling_peers: peers, clock_rtt_ms: rtt, chromium: version,
+		...result, signaling, clock_rtt_ms: rtt, chromium: version,
 		...(room && { presentation: { device: 'room' }, room: { gain: config.gain, render_tap_ms: durationOf(wav) } }),
 	});
 } finally {

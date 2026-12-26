@@ -298,6 +298,26 @@ def checked(function):
     return check
 
 
+def verify_pids(pids, roles):
+    """Reject unusable capture roots before a diagnostic seed can be reused."""
+    if (not isinstance(pids, dict) or pids.keys() != roles
+            or any(type(pid) is not int or pid <= 0 for pid in pids.values())
+            or len(set(pids.values())) != len(roles)):
+        raise mismatch("pids", f"distinct positive integers for {sorted(roles)}", pids, "invalid capture PIDs")
+
+
+def verify_server(topology, role):
+    """Only a relay or SFU has a separate server process inside the capture namespace."""
+    if not isinstance(role, dict):
+        raise mismatch("server host", "object", role, "invalid endpoint manifest")
+    pid = role.get("server_pid")
+    if topology in ("relay", "sfu"):
+        if type(pid) is not int or pid <= 0:
+            raise mismatch("server_pid", "positive integer", pid, "missing or invalid server_pid")
+    elif pid is not None:
+        raise mismatch("server_pid", None, pid, "unexpected server_pid on a direct call")
+
+
 @contextmanager
 def process(command, **kwargs):
     """Kill the child if the supervisor stops first."""

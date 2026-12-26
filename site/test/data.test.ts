@@ -22,6 +22,42 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
 });
 
+test("builds retained A/V schema 10 and 11 runs without their newer measurements or scenario lists", async () => {
+	for (const schema_version of [10, 11]) {
+		const old = raw();
+		old.schema_version = schema_version;
+		const unavailable = [
+			...(schema_version === 10
+				? [
+						"video.cadence_jitter_ms",
+						"video.unreadable_frames",
+						"av_sync.lip_sync_ms.p05",
+						"av_sync.lip_sync_ms.abs_p95",
+					]
+				: []),
+			"video.latency_ms.p99",
+			"audio.latency_ms.p99",
+			"av_sync.lip_sync_ms.p99",
+			"video.recovery.time_to_720p_ms",
+			"video.recovery.time_to_latency_ms",
+		];
+		for (const key of unavailable) {
+			delete old.metrics[key];
+			for (const cell of Object.values(old.cells)) {
+				if (cell.status !== "ok") continue;
+				delete cell.summary[key];
+				for (const seed of Object.values(cell.seeds)) delete seed.metrics[key];
+			}
+		}
+		const published = structuredClone(whole(old));
+		for (const scenario of Object.values(published.scenarios)) delete (scenario as { metrics?: string[] }).metrics;
+		const { code, text, home, broken } = await build({ BENCH_DATA: folder({ av: published }), BENCH_PUBLIC: "1" });
+		expect([code, text, broken]).toEqual([0, "", []]);
+		expect(home).toContain(`schema ${schema_version}`);
+		if (schema_version === 10) expect(home).not.toContain("Unreadable frame IDs");
+	}
+}, 30_000);
+
 test("loads retained Voice schema 15 runs without an ending-loss metric", () => {
 	const old = structuredClone(rawVoice());
 	old.schema_version = 15;
@@ -104,6 +140,23 @@ test("a public build stops on data that was not published", async () => {
 }, 30_000);
 
 const calls = (page: string) => page.startsWith("/voice/");
+
+test("builds retained A/V runs from before per-role resources were recorded", async () => {
+	const av = whole(raw());
+	const keys = Object.keys(av.metrics).filter((key) => key.startsWith("resources."));
+	expect(keys).toHaveLength(6);
+	for (const key of keys) delete av.metrics[key];
+	av.notes = av.notes?.filter((note) => !note.metrics?.some((key) => keys.includes(key)));
+	for (const cell of Object.values(av.cells)) {
+		if (cell.status !== "ok") continue;
+		for (const key of keys) {
+			delete cell.summary[key];
+			for (const seed of Object.values(cell.seeds)) delete seed.metrics[key];
+		}
+	}
+	const { code, text, broken } = await build({ BENCH_DATA: folder({ av }), BENCH_PUBLIC: "1" });
+	expect([code, text, broken]).toEqual([0, "", []]);
+}, 30_000);
 
 test("a public build with only video calls has no trace of Voice", async () => {
 	const { code, text, home, pages, broken } = await build({

@@ -59,6 +59,7 @@ def build(adapter, role, endpoint, interface, result):
         "ice_restarts": result["restarts"],
         "renegotiated": result["renegotiated"],
         "aec_mode": aec_mode(result.get("settings")),
+        "signaling": result["signaling"],
         "states": result["states"],
         "trace": result["trace"],
         "clock_rtt_ms": result["clock_rtt_ms"],
@@ -74,7 +75,6 @@ def build(adapter, role, endpoint, interface, result):
         data["connect_ms"] = result["connect_ms"]
     else:
         # Every ICE restart binds a fresh agent socket. The first is the target.
-        data["signaling_peers"] = result["signaling_peers"]
         data["local"] = result["local"][0]
         data["tts_handoff_ms"] = result["tts_handoff_ms"]
         if pairs[0]["local"] != data["local"]:

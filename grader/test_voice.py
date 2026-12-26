@@ -10,9 +10,10 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from . import audio, perceptual
-from .audio import STEP, locate as full_band_locate, read_wav, visqol, write_wav
+from .audio import STEP, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
 from .voice import align, calibrate, model, score
+from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
@@ -237,8 +238,8 @@ class VoiceGolden(unittest.TestCase):
         self.assertIsNone(scores["end_of_turn_ms"])
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (16, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (17, 1))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 18)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -262,7 +263,7 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, schema_version=15, scenario="clean", uplink=perceptual_section,
                       corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                       dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1]))
-        current = dict(report, schema_version=16, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
+        current = dict(report, schema_version=17, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
                        corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         validate(current)
@@ -490,6 +491,33 @@ class VoiceTracking(unittest.TestCase):
         heard = np.zeros(len(self.steps), dtype=bool)
         heard[[sample // STEP for sample in matches]] = True
         return 100 * heard[self.steps].mean(), matches
+
+    def test_locate_frontier_matches_quadratic_reference(self):
+        rng = np.random.default_rng(19)
+        nodes = []
+        for step in range(90):
+            for _ in range(rng.integers(1, 4)):
+                position = step * STEP + int(rng.integers(-2 * STEP, 8 * STEP))
+                nodes.append((step, position, float(rng.uniform(0.5, 1))))
+
+        steps, positions, scores = (np.array(column) for column in zip(*nodes))
+        offsets = positions - steps * STEP
+        totals = scores.copy()
+        previous = np.full(len(nodes), -1)
+        for node, first in enumerate(np.searchsorted(steps, steps)):
+            later = np.clip(np.ceil((offsets[node] - offsets[:first] - align.JITTER) / STEP), 0, 4)
+            before = np.where(positions[:first] + STEP - align.JITTER <= positions[node], totals[:first] - later, 0)
+            if len(before) and before.max() > 0:
+                previous[node] = before.argmax()
+                totals[node] += before.max()
+        expected = {}
+        node = int(totals.argmax())
+        while node >= 0:
+            expected[int(steps[node]) * STEP] = int(positions[node])
+            node = previous[node]
+
+        with patch.object(align, "_nodes", return_value=nodes), patch.object(align, "_spliced", return_value={}):
+            self.assertEqual(align.locate(np.zeros(STEP), np.zeros(STEP), np.zeros(STEP), np.zeros(STEP)), expected)
 
     def test_voip_mode_is_heard(self):
         for kbps in calibrate.VOIP_KBPS:
@@ -814,7 +842,8 @@ class VoiceCorpus(CorpusFixture):
         self.clock("timestamps.json", 1000, [(0, 1080), (300, 3380)])
         self.clock("downlink_timestamps.json", 990, [(0, 1040), (300, 3340)])
         write_wav(self.capture / "downlink.wav", self.render)
-        self.run_grade(self.mic, lead_in=0)
+        report, _ = self.run_grade(self.mic, lead_in=0)
+        self.assertAlmostEqual(report["downlink"]["latency_ms"]["p99"], 2050)
         for name, sent, transit in (("conversation.wav", self.mic, 80), ("reply.wav", self.render, 50)):
             said, heard = self.clip(name)
             first, second = transit * 48, (transit + 2300) * 48

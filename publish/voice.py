@@ -11,13 +11,13 @@ from pathlib import Path
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import verify_adapter
+from runner.voice.contract import rebound_ms, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
-from . import run
+from . import resources, run
 
 SUITE, LATEST, FOLDER, SEEDS = "voice", "voice-latest.json", f"runs/voice-epoch-{EPOCH}", list(VOICE_SEEDS)
 CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text())
@@ -48,7 +48,7 @@ def scores(report: dict, kind: str, rows: list[dict]) -> dict:
         for name, value in report.get(section, {}).items():
             nested = value if isinstance(value, dict) else {None: value}
             found.update({".".join(filter(None, (section, name, inner))): each for inner, each in nested.items()})
-    wanted = keys(kind)
+    wanted = [key for key in keys(kind) if not key.startswith("resources.")]
     extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in UNSHOWN]
     if extra:
         raise ValueError(f"no label for {', '.join(extra)}")
@@ -84,11 +84,13 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
             path, fingerprint, cell.profile_text(seed),
             "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
+        rebind = kind == "nat-rebind"
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
-                                  expected_remote=backend["endpoint"], expected_interface="veth-c")
+                                  expected_remote=backend["endpoint"], expected_interface="veth-c",
+                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-                                    profile=cell.profile, seed=seed, require_rebind=kind == "nat-rebind",
+                                    profile=cell.profile, seed=seed, require_rebind=rebind,
                                     require_live_reply=kind == "downlink-blackout")
         if verdict.as_dict() != impairment:
             raise ValueError("impairment.report.json does not support its verdict")
@@ -103,6 +105,9 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
         reply = (path / "reply-timeline.jsonl").read_text().splitlines()
         values = scores(report, kind, rows)
+        pids = backend["pids"]
+        values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
+                                        manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
         if kind == "clean":
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])
