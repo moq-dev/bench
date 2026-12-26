@@ -32,7 +32,8 @@ runs/voice-epoch-<epoch>/<run-id>/...        the same for Voice
 ```
 
 The site's Method & data pages document the fields. `catalog.json` and `voice.json` hold the labels, units and pairing
-rules that `run.json` carries. `voice.json` also lists what is not equal between the Voice rows, which the site prints
+rules that `run.json` carries. A/V scenario labels and descriptions live with the
+[link definitions](../profiles/epoch-1/scenarios.toml). `voice.json` also lists what is not equal between the Voice rows, which the site prints
 beside the numbers it touches. Reread it whenever an adapter changes.
 
 - Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.

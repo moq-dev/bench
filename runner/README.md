@@ -265,7 +265,7 @@ The runner requires:
 
 ## Profiles and publication
 
-[Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
+[Epoch 1](../profiles/epoch-1/scenarios.toml) snapshots MoQ's built-in cellular and
 near-zero profiles and its `av-bloat` profile from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
@@ -273,6 +273,12 @@ way. LiveTok-parity applies the cap and loss on the media path with equal
 propagation delays each way and moq-shaper's default 1500-byte burst and
 100 ms queue. The bandwidth drop starts at 10 s into the scored window, like cellular-step, and
 recovers at 30 s. Every output includes the exact seeded TOML.
+
+Within an epoch under development, declare a scenario under `[scenarios.<name>]`
+in [scenarios.toml](../profiles/epoch-1/scenarios.toml) with its group, label,
+description and link settings. Add its duration and any preset in
+[policy.toml](../profiles/epoch-1/policy.toml). The runner visits groups and
+scenarios in declaration order, with Clean first.
 
 Every scenario starts with a 30-second warmup (`warmup_s` in the
 [policy](../profiles/epoch-1/policy.toml)), then scores `duration_s` seconds.

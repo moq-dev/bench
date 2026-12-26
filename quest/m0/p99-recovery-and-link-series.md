@@ -15,7 +15,7 @@ Decided 2026-12-25 (maintainer, `/quest-plan`):
 - ✅ Gate both the A/V and Voice epoch-1 launches on these pre-lock schema and
   metric additions (rejected: ship epoch 1 without `p99`, recovery metrics, and
   A/V link time series and defer to epoch 2).
-- ✅ Keep `profiles/epoch-1/livetok-parity/bw-drop.toml` at 0 ms propagation
+- ✅ Keep `[scenarios.bw-drop]` in `profiles/epoch-1/scenarios.toml` at 0 ms propagation
   delay for strict LiveTok parity and disclose the ~0 ms loopback RTT
   prominently in `publish/catalog.json` beside `cellular-step` and `av-bloat`
   (rejected: add symmetric 40 ms delay to `bw-drop`).

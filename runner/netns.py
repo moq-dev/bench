@@ -5,9 +5,11 @@ import platform
 import re
 import subprocess
 import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
+from pathlib import Path
 
 # The private PID namespace reaps every process in the tree with its first one.
 UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
@@ -277,10 +279,75 @@ def check_exit(child):
         raise subprocess.CalledProcessError(child.returncode, child.args)
 
 
-def watch(*children):
-    """Yield the children still running every 10 ms, and raise once one has failed."""
-    while True:
-        for child in children:
-            check_exit(child)
-        yield [child for child in children if child.returncode is None]
-        time.sleep(0.01)
+Command = Sequence[str | Path]
+# MoQ audio-quality's bind allowance also bounds the final drain.
+BIND_MS = 20_000
+# Binding followed by the same allowance to connect.
+STARTUP_MS = 2 * BIND_MS
+
+
+class PhaseSupervisor:
+    """Run the peer in a new namespace, then the local role across the veth."""
+
+    def __init__(self, links: dict[str, Link]):
+        check_support()
+        far = links["down"]
+        if not far.namespace:
+            raise ValueError("missing peer namespace")
+        self.namespace = far.namespace
+        setup(self.namespace, links["up"].interface, far.interface)
+
+    @contextmanager
+    def peer(self, command: Command, *, announce: bool = False) -> Iterator[subprocess.Popen]:
+        """Voice binds before the caller can start. A/V starts its clock before either role."""
+        options = dict(stdout=subprocess.PIPE, bufsize=0) if announce else {}
+        self.started = now()
+        with process(["ip", "netns", "exec", self.namespace, *command], **options) as peer:
+            yield peer
+
+    def run(self, peer: subprocess.Popen, command: Command, *,
+            read_anchor: Callable[[float], float | None], phases: int,
+            scheduled: Callable[[int, float], float], apply: Callable[[int, float], bool],
+            sample: Callable[[], None] | None = None, caller_budget_ms: float | None = None,
+            ) -> tuple[float | None, int]:
+        """Apply one due phase per tick. A false result keeps it pending until media flows.
+
+        A/V requires frame zero within two bind allowances and drains either role.
+        Voice bounds the entire call from bind, and only the caller can start the drain.
+        All timestamps, including the media anchor and absolute deadlines, are in ms.
+        """
+        caller = caller_budget_ms is not None
+        started = now() if caller else self.started
+        anchor = drain = None
+        phase = 0
+        with process(command) as local:
+            while True:
+                check_exit(peer)
+                check_exit(local)
+                if caller_budget_ms is not None and now() >= started + caller_budget_ms:
+                    raise TimeoutError("Voice capture exceeded its profile deadline")
+                if sample:
+                    sample()
+                local_done = local.returncode is not None
+                peer_done = peer.returncode is not None
+                if caller and local_done and (phase < phases or peer_done):
+                    break
+                if anchor is None:
+                    anchor = read_anchor(started)
+                    if not caller and anchor is None and now() > started + STARTUP_MS:
+                        raise TimeoutError("adapter did not start frame 0")
+                if local_done and peer_done:
+                    break
+                if local_done or (peer_done and not caller):
+                    if drain is None:
+                        drain = now() + BIND_MS
+                    if now() >= drain:
+                        raise TimeoutError("Voice agent did not drain after caller exit" if caller else
+                                           "one adapter role outlived the other")
+                if anchor is not None and phase < phases:
+                    due = scheduled(phase, anchor)
+                    if now() >= due and apply(phase, due):
+                        phase += 1
+                time.sleep(0.01)
+        check_exit(peer)
+        return anchor, phase

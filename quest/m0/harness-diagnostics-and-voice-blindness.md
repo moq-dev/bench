@@ -107,6 +107,5 @@ Implementation steps:
 ## Related
 
 - [Add one-command repro CLI, preflight doctor, and quest-free just recipes](/quest/m1/one-command-repro-and-doctor.md) - builds `just` recipes and repro docs on top of these diagnostic flags
-- [Unify PhaseSupervisor, moq-relay launcher, and A/V scenario definitions](/quest/m3/unify-phase-supervisor-and-av-profiles.md) - follow-on runner and profile consolidation
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - later replaces `voice-moq-native`
 - [Take MoQ publish origin from the publisher's actual start instant](/quest/m0/moq-publish-origin.md) - adds frame-drift diagnostics in `adapters/moq-native/adapter.py`
