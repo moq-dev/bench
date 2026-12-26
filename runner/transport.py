@@ -63,6 +63,16 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         name = manifest.get(key)
         if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
             raise ValueError(f"missing {key} backend")
+        if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
+            raise ValueError(f"hardware {key} backend: {name}")
+    profile_id = manifest.get("h264_profile")
+    if not isinstance(profile_id, str) or not re.fullmatch(r"[0-9a-f]{6}", profile_id):
+        raise ValueError("expected h264_profile as a six-digit profile-level-id")
+    bitrate = manifest.get("audio_bitrate_bps")
+    if type(bitrate) is not int or bitrate <= 0:
+        raise ValueError("expected positive audio_bitrate_bps")
+    if "opus_mode" not in manifest or manifest["opus_mode"] not in (None, "voip", "audio"):
+        raise ValueError("invalid or missing opus_mode")
     versions = manifest.get("versions")
     for component in row.components:
         pin = versions.get(component) if isinstance(versions, dict) else None

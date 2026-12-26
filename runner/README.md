@@ -96,7 +96,8 @@ path.
   "adapter": "webrtc-chrome-p2p", "mode": "sender",
   "topology": "p2p", "transport": "webrtc-udp",
   "video_codec": "h264", "audio_codec": "opus",
-  "encoder": "VideoToolbox", "decoder": "VideoToolbox",
+  "encoder": "OpenH264", "decoder": "FFmpeg",
+  "h264_profile": "42e01f", "audio_bitrate_bps": 32000, "opus_mode": null,
   "ice_pair": {"local": "10.231.0.1:43127", "remote": "10.231.0.2:48430"},
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224},
@@ -106,6 +107,14 @@ path.
   }}
 }
 ```
+
+Video encoding and decoding must run on the CPU. Hardware backend names void
+the run. `h264_profile` is the six lowercase hex digits of the active H.264
+profile-level-id from WebRTC stats or the MoQ player's AVC codec string.
+`audio_bitrate_bps` records the final encoder target. In both A/V and Voice,
+`opus_mode` is the encoder application (`voip` or `audio`), null for PCM or
+when the stack exposes no application readback. Pion and WebSocket Opus
+read it with `OPUS_GET_APPLICATION` at each end.
 
 The hop comes from the impaired role. Both P2P roles report their `ice_pair`,
 and the two must mirror each other. MoQ uses `hop` in place of `ice_pair`.
@@ -188,6 +197,10 @@ Relay rows report a `ladder` object from the live catalog and session stats.
 `catalog_renditions` lists three H.264 renditions (`name`, `codec`, `width`,
 `height`). `active_renditions` lists those that
 transmitted (`name`, `frames_sent`, `bytes_sent`).
+In sender mode, the relay peer also requests the two lower rungs over loopback.
+All three must transmit on Clean. An impaired upload must transmit at least
+the lowest rung and can leave only consecutive top rungs dormant. In receiver
+mode the player alone selects renditions and Clean requires 720p.
 
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
@@ -204,9 +217,9 @@ rungs and Opus. Below that, the stack's congestion control decides.
 | Chrome P2P | 2.5 Mbps | 300 kbps | | 32 kbps | [libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/video/config/encoder_stream_factory.cc) |
 | LiveKit | 1.7 Mbps | up to 1 Mbps | 450 and 160 kbps | 48 kbps | LiveKit's SDK presets |
 | mediasoup | 5 Mbps | 1 Mbps | 1 Mbps and 500 kbps | 32 kbps | [mediasoup's demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js) (`videoGoogleStartBitrate: 1000`, `initialAvailableOutgoingBitrate: 1 Mbps`). Opus is libwebrtc's |
-| MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | 99 kbps | `moq`, which codes the mono clip as stereo |
+| MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | `audio_bitrate_bps` | `moq`, which codes the mono clip as stereo |
 | MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
-| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, 99 kbps from the server | The sending end: `@moq/publish` or `moq` |
+| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, see `audio_bitrate_bps` from the server | The sending end: `@moq/publish` or `moq` |
 
 On a fast link, part of a row's picture and audio quality is therefore the
 bitrate its stack ships, not its transport. Read them beside the kernel's byte

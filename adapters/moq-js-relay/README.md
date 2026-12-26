@@ -13,12 +13,16 @@ is the native rows' `moq-relay`, from the same pin.
 
 [MoQ JS Direct](../moq-js-direct/) shares `browser.py`, `driver.mjs` and the page, all on the [shared driver](../chromium/).
 
-One process and one browser run per [role](../../runner/README.md#adapter-contract).
+Each [role](../../runner/README.md#adapter-contract) runs one browser.
 
 | Role | Processes |
 | --- | --- |
 | `impaired` | Chromium, dialing the relay at `10.231.0.2` across the `veth` |
 | `peer` | `moq-relay`, and Chromium dialing it at `127.0.0.1` |
+
+In sender mode two peer-side `moq export` processes request `video/low` and
+`video/mid` over loopback. They discard H.264 without decoding or requesting
+audio. In receiver mode only the player requests renditions.
 
 The roles hand over through the control directory.
 

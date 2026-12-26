@@ -260,7 +260,8 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         manifest, metadata = (agent if args.role == "agent" else caller)(
             args, scenario_policy(args.scenario), Path(directory))
-    manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"]}
+    manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"],
+                 "opus_mode": None}
     metadata |= {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))

@@ -50,9 +50,10 @@
     "startup.time_to_first_audio_ms": {"label": "First sound", "unit": "ms", "better": "lower", "about": "From the start of the clip.", "short": "sound"}
   },
   "notes": [
-    {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks (32 kbps on Chrome P2P, mediasoup and browser MoQ JS; 48 kbps on LiveKit; 99 kbps stereo-coded Opus on MoQ native). Do not compare ViSQOL across different bitrates as transport quality."},
+    {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks. Each run reports its encoder target in adapter.json as audio_bitrate_bps. Native MoQ codes the mono clip as stereo. Do not compare ViSQOL across different bitrates as transport quality."},
     {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside bitrate used and encoder."},
-    {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "Server rows adapt differently: LiveKit uses 20 fps lower rungs with dynacast disabled, mediasoup sends all three simulcast rungs concurrently, and MoQ relays switch renditions on receiver demand."},
+    {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "In sender mode all server rows upload three video rungs as bandwidth allows. LiveKit disables dynacast and uses 20 fps lower rungs. mediasoup sends simulcast. MoQ adds video-only subscribers for the lower rungs on the relay’s loopback. In receiver mode the downlink adapts to the viewer."},
+    {"adapters": ["webrtc-livekit-sfu"], "metrics": ["startup.time_to_first_frame_ms", "startup.time_to_720p_ms", "startup.time_to_first_audio_ms"], "about": "The receiver joins the LiveKit room before the clip starts. The SFU announces video only after it receives publisher RTP, so startup includes the handoff to the subscriber."},
     {"suites": ["workloads"], "about": "Each workload runs only on stacks that can enforce at least one of its latency bounds without repeating the underlying profile: Chrome P2P, LiveKit and mediasoup enforce a minimum playout floor via jitterBufferTarget (max null), and MoQ runs fixed min == max budgets (screen-share) until decoupled (min, max) bounds land upstream.", "url": "https://github.com/moq-dev/moq/issues/13803"}
   ]
 }

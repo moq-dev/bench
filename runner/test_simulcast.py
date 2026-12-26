@@ -2,6 +2,8 @@
 
 import copy
 import unittest
+from dataclasses import replace
+from itertools import combinations
 
 from . import simulcast
 from .matrix import Cell
@@ -101,8 +103,23 @@ class Simulcast(unittest.TestCase):
         for height in (None, 360, 540):
             self.reject(CLEAN, "simulcast", good, "heights", "layers", 2, "frame_height", value=height)
 
+    def test_relay_demand(self):
+        rungs = ("180p", "360p", "720p")
+        for cell in (RELAY_CLEAN, replace(RELAY_CLEAN, mode="receiver"), RELAY, replace(RELAY, mode="sender")):
+            for count in range(4):
+                for active in combinations(rungs, count):
+                    with self.subTest(cell=cell, active=active):
+                        evidence = {"ladder": relay(*reversed(active))}
+                        allowed = count > 0 and (cell.scenario != "clean" or "720p" in active)
+                        if cell.mode == "sender":
+                            allowed &= active in (rungs[:1], rungs[:2], rungs)
+                        if allowed:
+                            simulcast.verify(cell, evidence)
+                        else:
+                            with self.assertRaises(ValueError):
+                                simulcast.verify(cell, evidence)
+
     def test_relay_ladder(self):
-        simulcast.verify(RELAY_CLEAN, {"ladder": relay("360p", "720p")})
         for active, reason in ((("180p",), "inactive on clean"), ((), "no transmitted")):
             with self.assertRaisesRegex(ValueError, reason):
                 simulcast.verify(RELAY_CLEAN, {"ladder": relay(*active)})

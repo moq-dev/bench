@@ -172,6 +172,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "sample_rate_hz": played.negotiated.sample_rate,
         "channels": played.negotiated.channels,
         "bitrate_bps": played.negotiated.bitrate_bps,
+        "opus_mode": null,
         "min_latency_ms": Value::Null,
         "max_latency_ms": settings["max_latency_ms"],
         "lookahead_ms": LOOKAHEAD.as_millis() as u64,

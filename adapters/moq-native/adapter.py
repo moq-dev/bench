@@ -122,6 +122,26 @@ def dialing(ip, port, bind):
             "--connect-tls-insecure", "--connect-websocket-enabled=false")
 
 
+def demand(stack, port):
+    """Keep the lower rungs wanted on the uplink without decoding or forwarding them over the veth."""
+    connection = dialing("127.0.0.1", port, "127.0.0.1")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("MOQ_")}
+    # Both @moq/publish and moq import --rendition publish under video/.
+    for rung in ("video/low", "video/mid"):
+        command = [TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST,
+                   "export", "--video-name", rung, "--audio", "off", "h264"]
+        child = stack.enter_context(subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                                                      stdout=subprocess.DEVNULL))
+        stack.callback(stop_export, child)
+
+
+def stop_export(child):
+    if child.poll() is None:
+        child.terminate()
+    elif child.returncode:
+        raise subprocess.CalledProcessError(child.returncode, child.args)
+
+
 def session(process):
     """Read what a dialing process negotiated, and with what."""
     address = process.find(r"failover: connected addr=(\S+)")[1].replace("[::ffff:", "").replace("]", "")
@@ -210,7 +230,10 @@ def sent(args, publisher, reader):
     encoders = set(re.findall(r'encoding the video file encoder="([^"]+)"', publisher.path.read_text()))
     encoder, = encoders
     timeline = reports(reader)
-    return dict(encoder=encoder, publisher_reports=timeline), timeline[-1]
+    final = timeline[-1]
+    audio, = [entry for name, entry in final["renditions"].items() if name.endswith(".opus")]
+    return dict(encoder=encoder, publisher_reports=timeline, audio_bitrate_bps=audio["bitrate"],
+                opus_mode=None), final
 
 
 def decoded(shown, video, relay):
@@ -275,6 +298,7 @@ def received(args, player, work, clocks, restamped=False):
     codec = played["video"]["codec"]
     result = dict(
         video_codec="h264" if codec.startswith(("avc1.", "avc3.")) else codec,
+        h264_profile=codec.partition(".")[2].lower(),
         audio_codec=played["audio"]["codec"],
         decoder=played["video"]["decoder"], audio_decoder=played["audio"]["decoder"],
         decoded_sizes=dict(Counter(f"{width}x{height}" for width, height in sizes)),
@@ -315,12 +339,11 @@ def run(args, stack, work):
     if args.role == "impaired":
         connection = dialing(args.peer_ip, await_file(control / "ready.json")["port"], args.local_ip)
     elif args.relay:
-        relay = Process(stack, "relay", work, TOOLS / "bin/moq-relay", *listening(args.local_ip),
+        relay = Process(stack, "relay", work, TOOLS / "bin/moq-relay", *listening("0.0.0.0"),
                         "--internal-listen", "127.0.0.1:0")
         metrics = relay.find(r'listening addr=(\S+) kind="internal"')[1]
         port = int(relay.find(r'listening addr=\S+:(\d+) kind="quic"')[1])
-        # The kernel keeps the unimpaired endpoint's packets to this local address on loopback.
-        connection = dialing(args.local_ip, port, args.local_ip)
+        connection = dialing("127.0.0.1", port, "127.0.0.1")
         publish(control / "ready.json", dict(port=port))
     else:
         connection = listening(args.local_ip)
@@ -350,6 +373,9 @@ def run(args, stack, work):
         reader = report(stack, work, endpoint)
     if relay:
         await_file(control / "origin.json")
+        # Let the real player release frame 0 before adding demand.
+        if direction == "up":
+            demand(stack, port)
         catalog = fetch_catalog(stack, work, connection)
         publish(control / "catalog.json", catalog)
 

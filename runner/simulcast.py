@@ -86,6 +86,8 @@ def ladder(cell: Cell, observed: dict):
         raise ValueError(f"active renditions {sent} are not in the catalog {offered}")
     if cell.scenario == "clean" and offered[-1] not in sent:
         raise ValueError("1280x720 rendition inactive on clean")
+    if cell.mode == "sender" and set(sent) != set(offered[:len(sent)]):
+        raise ValueError("dormant relay rendition below a transmitting one")
 
 
 def section(manifest, key):

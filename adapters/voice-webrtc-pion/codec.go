@@ -7,6 +7,7 @@ package main
 static int set_bitrate(OpusEncoder *e, int bps) { return opus_encoder_ctl(e, OPUS_SET_BITRATE(bps)); }
 static int get_bitrate(OpusEncoder *e, opus_int32 *bps) { return opus_encoder_ctl(e, OPUS_GET_BITRATE(bps)); }
 static int get_rate(OpusEncoder *e, opus_int32 *hz) { return opus_encoder_ctl(e, OPUS_GET_SAMPLE_RATE(hz)); }
+static int get_application(OpusEncoder *e, opus_int32 *mode) { return opus_encoder_ctl(e, OPUS_GET_APPLICATION(mode)); }
 */
 import "C"
 
@@ -66,12 +67,17 @@ func (c *codec) decode(data []byte) ([]int16, error) {
 }
 
 // settings reads the running encoder instead of repeating the constants above.
-func (c *codec) settings() (bps, hz int, err error) {
-	var b, r C.opus_int32
-	if C.get_bitrate(c.enc, &b) != C.OPUS_OK || C.get_rate(c.enc, &r) != C.OPUS_OK {
-		return 0, 0, errors.New("cannot read Opus settings")
+func (c *codec) settings() (bps, hz int, mode string, err error) {
+	var b, r, application C.opus_int32
+	if C.get_bitrate(c.enc, &b) != C.OPUS_OK || C.get_rate(c.enc, &r) != C.OPUS_OK ||
+		C.get_application(c.enc, &application) != C.OPUS_OK {
+		return 0, 0, "", errors.New("cannot read Opus settings")
 	}
-	return int(b), int(r), nil
+	mode = map[C.opus_int32]string{C.OPUS_APPLICATION_VOIP: "voip", C.OPUS_APPLICATION_AUDIO: "audio"}[application]
+	if mode == "" {
+		return 0, 0, "", fmt.Errorf("unexpected Opus application %d", application)
+	}
+	return int(b), int(r), mode, nil
 }
 
 func opusVersion() string { return C.GoString(C.opus_get_version_string()) }

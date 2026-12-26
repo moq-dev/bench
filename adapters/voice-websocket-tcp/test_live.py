@@ -22,6 +22,8 @@ class WebSocket(Live):
             # Counters read before the reply drains would miss most of it.
             self.assertGreater(manifest["agent"]["tcp"]["bytes_sent"], manifest["encoded_bytes"]["down"])
             opus = manifest["negotiated_codec"] == "opus"
+            for role in (manifest, manifest["agent"]):
+                self.assertEqual(role["opus_mode"], "voip" if opus else None)
             self.assertEqual(manifest["sample_rate_hz"], 48_000 if opus else 24_000)
             self.assertAlmostEqual(manifest["payload_bitrate_bps"], 32_000 if opus else 384_000,
                                    delta=5_000 if opus else 0)

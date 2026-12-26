@@ -118,6 +118,10 @@ class Live(unittest.TestCase):
                     self.assertGreaterEqual(len(audio), 96000)
                     self.assertGreater(np.max(audio), 0)
                     self.assertEqual(manifest["topology"], row.rsplit("-", 1)[1])
+                    self.assertEqual(manifest["h264_profile"], manifest["player"]["video"]["codec"].split(".")[1].lower())
+                    self.assertGreater(manifest["audio_bitrate_bps"], 0)
+                    if row == "moq-native-relay" and mode == "sender":
+                        self.assertEqual(len(manifest["ladder"]["active_renditions"]), 3)
 
     def test_drain(self):
         """The publisher must outlive what a slow link still queues when its files end."""

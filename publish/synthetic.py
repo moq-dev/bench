@@ -63,6 +63,7 @@ def manifest(cell: Cell, marked: bool) -> dict:
     hop = dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000")
     value = {"adapter": cell.adapter, "mode": cell.mode, "transport": row.transport, "topology": row.topology,
              "video_codec": "h264", "audio_codec": "opus", "encoder": "synthetic encoder", "decoder": "synthetic decoder",
+             "h264_profile": "42c01f", "audio_bitrate_bps": 32000, "opus_mode": None,
              "versions": {name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in row.components},
              "encoded_bytes": {cell.direction: 1_000_000}, "ice_pair" if row.transport == "webrtc-udp" else "hop": hop}
     if row.topology == "sfu":

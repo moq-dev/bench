@@ -3,10 +3,12 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from evidence import active, egress, encoded, estimates, offered  # noqa: E402
+from browser import sent  # noqa: E402
 
 
 def report(audio=10, rate=None, **video):
@@ -15,6 +17,14 @@ def report(audio=10, rate=None, **video):
 
 
 class Evidence(unittest.TestCase):
+    def test_all_uplink_rungs_and_audio_target(self):
+        final = report(low=10, mid=40, high=100, rate=700000)
+        final["renditions"]["audio"]["bitrate"] = 41000
+        manifest = sent(SimpleNamespace(mode="sender"), dict(encoder="test", reports=[final]))
+        self.assertEqual(manifest["encoded_bytes"]["up"], 160)
+        self.assertEqual(manifest["audio_bitrate_bps"], 41000)
+        self.assertEqual([entry["name"] for entry in active(final)], ["video/low", "video/mid", "video/high"])
+
     def test_relay_direction(self):
         sent = 'moq_relay_bytes_total{tier="",role="publisher"} 121\n'
         other = ('moq_relay_bytes_total{tier="",role="subscriber"} 400\n'

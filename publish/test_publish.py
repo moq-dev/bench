@@ -355,6 +355,14 @@ class Video(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("adapters", [])), run.CATALOG["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), run.CATALOG["metrics"].keys())
 
+    def test_codec_settings_follow_the_seed(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2/adapter.json"
+        settings = dict(h264_profile="4d401f", audio_bitrate_bps=47000, opus_mode="audio")
+        self.rewrite(path, lambda manifest: manifest.update(settings))
+        _, measured = run.capture(root, self.impaired, 2)
+        self.assertEqual({key: measured[key] for key in settings}, settings)
+
     def test_bitrate_is_what_the_kernel_counted(self):
         """It comes from the raw counters around the scored seconds, and no derived field can stand in for them."""
         root = self.copy()
@@ -402,7 +410,7 @@ class Voice(Cases, unittest.TestCase):
     suite, made_up = voice, synthetic_voice
     modules = ((voice_bundle, "voice_matrix"), (voice, "matrix"), (synthetic_voice, "matrix"))
     # One of each transport on Clean, then on one of them a dropout each way, a cold connect, a new address and echo.
-    cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "webrtc-chrome-default")
+    cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default")
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
@@ -438,6 +446,12 @@ class Voice(Cases, unittest.TestCase):
             self.assertLessEqual(needs, set(catalog["metrics"][key]["with"]))
         for metric in catalog["metrics"].values():
             self.assertLessEqual(set(metric.get("with", [])), catalog["metrics"].keys())
+
+    def test_voice_opus_mode(self):
+        for cell in self.cells:
+            _, measured = voice.capture(self.good, cell, 1)
+            raw = json.loads((self.good / cell.path / "1/adapter.json").read_text())
+            self.assertEqual(measured["codec"]["opus_mode"], raw["opus_mode"])
 
     def voided(self, cell, clean):
         """Name what only Voice evidence can get wrong."""

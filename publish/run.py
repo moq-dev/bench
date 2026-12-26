@@ -80,6 +80,8 @@ def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
     return hashes, dict(
         metrics=values, resolutions=report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],
+        h264_profile=manifest["h264_profile"], audio_bitrate_bps=manifest["audio_bitrate_bps"],
+        opus_mode=manifest["opus_mode"],
         hop=manifest.get("ice_pair") or manifest.get("hop"), presentation=presentation["source"],
         encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
         layers=layers(manifest), latency_budget=manifest.get("latency_budget"),

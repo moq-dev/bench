@@ -31,6 +31,9 @@ defaults. The rest:
 - `--linger 15s` keeps the finished broadcast up while a slow link drains. The
   player leaving ends it.
 - The relay row's `--rendition` flags follow the SFU rows' halving ladder.
+  In sender mode, after the player starts the clip, two peer-side
+  `moq export` processes also request low and mid on loopback. They discard
+  the compressed H.264 stream without decoding or subscribing to audio.
 - TLS verification is off, since the namespaces hold no other host, and the
   WebSocket fallback is disabled.
 
