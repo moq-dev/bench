@@ -16,8 +16,8 @@ Implementation steps:
    - Keep `cache = true` intact across `quest.toml` (never chain cached test
      tasks with `after`, which disables caching on the upstream task).
    - Move `moq-native` into `phase = "fast"` alongside the other real-time
-     browser/netns suites so it no longer runs beside `cargo test`, `npm ci`, or
-     `site` builds.
+     browser/netns suites so it no longer runs beside `cargo test` or `site`
+     builds.
    - Add a lightweight cross-process slot lock (bounded pool of `flock` slot
      files under a fixed host-wide path `/tmp/moq-bench-live-slots` matching
      `runner/host.py`'s `/tmp/moq-bench.lock` and using the multi-user-safe
@@ -48,11 +48,9 @@ Implementation steps:
      `adapters/voice-moq-js/test_live.py` (retaining `tts-blackout-2000` on both
      rows and `tts-blackout-500` on `moq-js-direct`), leaving reply-length
      margins to `/quest/m0/voice-live-impairment-margin.md`.
-   - Guard `npm ci --prefix adapters/webrtc-mediasoup-sfu` (`quest.toml`),
-     `bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile`
-     (`quest.toml`), and `bun install --cwd site --frozen-lockfile`
-     (`site/test/run`) behind a lockfile SHA-256 stamp in `node_modules/` so
-     unchanged lockfiles skip full reinstalls.
+   - Guard `bun install --cwd site --frozen-lockfile` in `site/test/run` with
+     a SHA-256 stamp of the site lockfile in `site/node_modules/` so an
+     unchanged lockfile skips the reinstall.
 4. **Verify**:
    - Run `just check` and `just ci` uncached (`--no-cache`) on affected suites
      and confirm wall-time reduction and zero self-contention failures.
