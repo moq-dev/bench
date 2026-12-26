@@ -12,6 +12,10 @@ static int get_bitrate(OpusEncoder *enc, opus_int32 *bps) {
     return opus_encoder_ctl(enc, OPUS_GET_BITRATE(bps));
 }
 
+static int get_application(OpusEncoder *enc, opus_int32 *mode) {
+    return opus_encoder_ctl(enc, OPUS_GET_APPLICATION(mode));
+}
+
 static int get_lookahead(OpusEncoder *enc, opus_int32 *samples) {
     return opus_encoder_ctl(enc, OPUS_GET_LOOKAHEAD(samples));
 }
@@ -44,7 +48,8 @@ type format struct {
 	Name             string
 	Rate             int
 	Bitrate          int
-	Delay            int // Round-trip algorithmic delay in 48 kHz samples.
+	OpusMode         *string // nil for PCM
+	Delay            int     // Round-trip algorithmic delay in 48 kHz samples.
 	Encoder, Decoder string
 	Versions         map[string]string
 }
@@ -82,8 +87,16 @@ func newOpus(bps int) (*opus, error) {
 		C.get_lookahead(c.enc, &lookahead) != C.OPUS_OK {
 		return nil, fmt.Errorf("opus rejected %d bps", bps)
 	}
+	var application C.opus_int32
+	if C.get_application(c.enc, &application) != C.OPUS_OK {
+		return nil, fmt.Errorf("cannot read Opus application")
+	}
+	mode := map[C.opus_int32]string{C.OPUS_APPLICATION_VOIP: "voip", C.OPUS_APPLICATION_AUDIO: "audio"}[application]
+	if mode == "" {
+		return nil, fmt.Errorf("unexpected Opus application %d", application)
+	}
 	name := C.GoString(C.opus_get_version_string())
-	c.fmt = format{Name: "opus", Rate: rate, Bitrate: int(bitrate), Delay: int(lookahead), Encoder: name, Decoder: name,
+	c.fmt = format{Name: "opus", Rate: rate, Bitrate: int(bitrate), OpusMode: &mode, Delay: int(lookahead), Encoder: name, Decoder: name,
 		Versions: map[string]string{"libopus": strings.TrimPrefix(name, "libopus ")}}
 	return c, nil
 }

@@ -45,6 +45,7 @@ def build(adapter, role, endpoint, interface, result):
         "jitter_buffer_target_delay_ms": target,
         "buffer_wait_ms": result["buffer_wait_ms"],
         "bitrate_bps": round(sent["targetBitrate"]),
+        "opus_mode": None,
         "encoder_backend": "libwebrtc " + live["codec"]["send"]["mimeType"],
         "decoder_backend": "libwebrtc " + live["codec"]["receive"]["mimeType"],
         "sdp_features": features,

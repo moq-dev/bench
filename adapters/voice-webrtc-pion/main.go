@@ -125,7 +125,7 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	if err != nil {
 		return err
 	}
-	bps, hz, err := p.codec.settings()
+	bps, hz, mode, err := p.codec.settings()
 	if err != nil {
 		return err
 	}
@@ -147,8 +147,8 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	manifest := map[string]any{
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
 		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
-		"bitrate_bps": bps, "min_latency_ms": p.speaker.floor.Milliseconds(),
-		"max_latency_ms": p.speaker.limit.Milliseconds(),
+		"bitrate_bps": bps, "opus_mode": mode, "min_latency_ms": p.speaker.floor.Milliseconds(),
+		"max_latency_ms":  p.speaker.limit.Milliseconds(),
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
 		"sdp_features": negotiated(p.CurrentLocalDescription().SDP, p.CurrentRemoteDescription().SDP),
 		"versions":     map[string]string{"pion": version}, "media_interface": media,

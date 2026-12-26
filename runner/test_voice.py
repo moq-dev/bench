@@ -240,7 +240,7 @@ class VoiceRunner(Isolated):
 
     def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
         path = self.root / "adapter.json"
-        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5]}
+        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5], "opus_mode": None}
         manifest = {
             **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
             "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
@@ -252,11 +252,20 @@ class VoiceRunner(Isolated):
 
         def verify(name, requested_min=0, **update):
             row = VoiceAdapter(name, *run.VOICE_ADAPTERS[name])
+            mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
             path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
                                         "codec": row.codec, "negotiated_codec": row.codec,
+                                        "opus_mode": mode, "agent": {**endpoint, "opus_mode": mode},
                                         "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
                                         "topology": row.topology, **update}))
             return verify_adapter(path, row, mode="sender", max_latency_ms=750, min_latency_ms=requested_min)
+        for bad in (False, 1, "speech", "", {}, None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "opus_mode"):
+                verify("ws-opus", opus_mode=bad)
+        for bad in (dict(opus_mode="voip"), dict(agent={}), dict(agent=dict(opus_mode="audio"))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "opus_mode"):
+                verify("ws-pcm16", **bad)
+        verify("ws-opus", opus_mode="audio")
         for name in ("webrtc-livekit-sfu", "webrtc-chrome-default", "webrtc-chrome-tuned"):
             self.assertIsNone(verify(name).max_latency_ms)
             for bad in (dict(max_latency_ms=750), dict(buffer_wait_ms=[]), dict(agent={}),
@@ -281,7 +290,7 @@ class VoiceRunner(Isolated):
             verify("webrtc-chrome-default", min_latency_ms=200)
         # TCP rows report max_latency_ms: null without requiring WebRTC jitter-buffer waits.
         for name in ("ws-opus", "ws-pcm16"):
-            self.assertIsNone(verify(name, buffer_wait_ms=None, agent={}).max_latency_ms)
+            self.assertIsNone(verify(name, buffer_wait_ms=None, agent={"opus_mode": "voip" if name == "ws-opus" else None}).max_latency_ms)
             with self.assertRaisesRegex(ValueError, "uncapped"):
                 verify(name, max_latency_ms=750)
         self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)

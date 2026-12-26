@@ -2,9 +2,11 @@
 
 import copy
 import unittest
+from dataclasses import replace
+from itertools import combinations
 
 from . import simulcast
-from .matrix import Cell
+from .matrix import POLICY, Cell
 
 CLEAN = Cell("webrtc-livekit-sfu", "bufferbloat", "clean", "sender")
 SENDER = Cell("webrtc-livekit-sfu", "livetok-parity", "low-bw", "sender")
@@ -35,6 +37,12 @@ def relay(*active):
         catalog_renditions=[dict(name=name, codec="avc1.42c01f", width=width, height=height)
                             for name, width, height in (("180p", 320, 180), ("360p", 640, 360), ("720p", 1280, 720))],
         active_renditions=[dict(name=name, frames_sent=300, bytes_sent=90000) for name in active])
+
+
+def reports():
+    seconds = POLICY["warmup_s"] + POLICY["duration_s"]["clean"]
+    return [dict(renditions={name: dict(frames=300 * second // seconds) for name in ("180p", "360p", "720p")})
+            for second in range(1, seconds + 1)]
 
 
 class Simulcast(unittest.TestCase):
@@ -115,8 +123,46 @@ class Simulcast(unittest.TestCase):
         for height in (None, 360, 540):
             self.reject(CLEAN, "simulcast", good, "heights", "layers", 2, "frame_height", value=height)
 
+    def test_relay_demand(self):
+        rungs = ("180p", "360p", "720p")
+        for cell in (RELAY_CLEAN, replace(RELAY_CLEAN, mode="receiver"), RELAY, replace(RELAY, mode="sender")):
+            for count in range(4):
+                for active in combinations(rungs, count):
+                    with self.subTest(cell=cell, active=active):
+                        evidence = {"ladder": relay(*reversed(active))}
+                        if cell == RELAY_CLEAN:
+                            evidence["publisher_reports"] = reports()
+                        allowed = count > 0 and (cell.scenario != "clean" or "720p" in active)
+                        if cell.mode == "sender":
+                            allowed &= active in (rungs[:1], rungs[:2], rungs)
+                        if allowed:
+                            simulcast.verify(cell, evidence)
+                        else:
+                            with self.assertRaises(ValueError):
+                                simulcast.verify(cell, evidence)
+
+    def test_relay_continuous_demand(self):
+        manifest = {"ladder": relay("180p", "360p", "720p")}
+        with self.assertRaisesRegex(ValueError, "publisher_reports"):
+            simulcast.verify(RELAY_CLEAN, manifest)
+        timeline = reports()
+        with self.assertRaisesRegex(ValueError, "cover"):
+            simulcast.verify(RELAY_CLEAN, manifest | {"publisher_reports": timeline[:-1]})
+        # A drain report may repeat the final video counters.
+        simulcast.verify(RELAY_CLEAN, manifest | {"publisher_reports": [*timeline, timeline[-1]]})
+        broken = copy.deepcopy(manifest)
+        broken["ladder"]["active_renditions"][0]["frames_sent"] = 1
+        with self.assertRaisesRegex(ValueError, "180p invalid frame progress"):
+            simulcast.verify(RELAY_CLEAN, broken | {"publisher_reports": timeline})
+        for rung in ("180p", "360p"):
+            for index in (1, len(timeline) // 2, len(timeline) - 1):
+                with self.subTest(rung=rung, index=index):
+                    stalled = reports()
+                    stalled[index]["renditions"][rung] = stalled[index - 1]["renditions"][rung]
+                    with self.assertRaisesRegex(ValueError, f"{rung} invalid frame progress"):
+                        simulcast.verify(RELAY_CLEAN, manifest | {"publisher_reports": stalled})
+
     def test_relay_ladder(self):
-        simulcast.verify(RELAY_CLEAN, {"ladder": relay("360p", "720p")})
         for active, reason in ((("180p",), "inactive on clean"), ((), "no transmitted")):
             with self.assertRaisesRegex(ValueError, reason):
                 simulcast.verify(RELAY_CLEAN, {"ladder": relay(*active)})

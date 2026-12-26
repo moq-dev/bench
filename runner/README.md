@@ -58,8 +58,9 @@ roles crosses the impaired link. All file paths are absolute.
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
-   itself requires it. Publish files with an atomic rename. Bind an SFU or
-   relay on `10.231.0.2` and connect its unimpaired peer over `127.0.0.1`.
+   itself requires it. Publish files with an atomic rename. Reach the SFU or
+   relay at `10.231.0.2` across the veth and at `127.0.0.1` locally. A relay
+   can bind both by listening on all addresses in the peer namespace.
 2. The impaired role connects in both modes. Stock ICE gathers and selects
    the two `veth` addresses. Never rewrite candidates.
 3. As frame 0 starts playing, the sending role writes
@@ -94,7 +95,8 @@ path.
   "adapter": "webrtc-chrome-p2p", "mode": "sender",
   "topology": "p2p", "transport": "webrtc-udp",
   "video_codec": "h264", "audio_codec": "opus",
-  "encoder": "VideoToolbox", "decoder": "VideoToolbox",
+  "encoder": "OpenH264", "decoder": "FFmpeg",
+  "h264_profile": "42e01f", "audio_bitrate_bps": 32000, "opus_mode": null,
   "quality_limitation_reason": "none",
   "quality_limitation_durations": {"bandwidth": 0, "cpu": 0, "none": 60, "other": 0},
   "cpu_limited_pct": 0,
@@ -107,6 +109,21 @@ path.
   }}
 }
 ```
+
+Video encoding and decoding must run on the CPU. The runner rejects known
+hardware backends by name where the stack reports one. MoQ JS reports only
+`WebCodecs VideoEncoder` and `WebCodecs VideoDecoder`. Those API names do
+not identify the backend, so the browser ends rely on Chromium's
+`--disable-gpu` flag.
+
+`h264_profile` is the six lowercase hex digits of the active H.264
+profile-level-id from WebRTC stats or the MoQ player's AVC codec string.
+On MoQ relay rows it describes the last played rendition. Its level can
+change when the player switches rungs.
+`audio_bitrate_bps` records the final encoder target. In both A/V and Voice,
+`opus_mode` is the encoder application (`voip` or `audio`), null for PCM or
+when the stack exposes no application readback. Pion and WebSocket Opus
+read it with `OPUS_GET_APPLICATION` at each end.
 
 The hop comes from the impaired role. Both P2P roles report their `ice_pair`,
 and the two must mirror each other. MoQ uses `hop` in place of `ice_pair`.
@@ -199,6 +216,12 @@ Relay rows report a `ladder` object from the live catalog and session stats.
 `catalog_renditions` lists three H.264 renditions (`name`, `codec`, `width`,
 `height`). `active_renditions` lists those that
 transmitted (`name`, `frames_sent`, `bytes_sent`).
+In sender mode, the relay peer also requests the two lower rungs over loopback.
+Both exporters must stay alive through the clip. On Clean all three rungs
+must transmit, and the lower two must keep advancing in the publisher's
+one-second reports during playback. An impaired upload must transmit at least
+the lowest rung and can leave only consecutive top rungs dormant. In receiver
+mode the player alone selects renditions and Clean requires 720p.
 
 Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
@@ -215,9 +238,9 @@ rungs and Opus. Below that, the stack's congestion control decides.
 | Chrome P2P | 2.5 Mbps | 300 kbps | | 32 kbps | [libwebrtc](https://webrtc.googlesource.com/src/+/refs/heads/main/video/config/encoder_stream_factory.cc) |
 | LiveKit | 1.7 Mbps | up to 1 Mbps | 450 and 160 kbps | 48 kbps | LiveKit's SDK presets |
 | mediasoup | 5 Mbps | 1 Mbps | 1 Mbps and 500 kbps | 32 kbps | [mediasoup's demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js) (`videoGoogleStartBitrate: 1000`, `initialAvailableOutgoingBitrate: 1 Mbps`). Opus is libwebrtc's |
-| MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | 99 kbps | `moq`, which codes the mono clip as stereo |
+| MoQ native | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 400 kbps | `audio_bitrate_bps` | `moq`, which codes the mono clip as stereo |
 | MoQ JS | 4 Mbps | 4 Mbps | relay: 1.4 Mbps and 390 kbps | 32 kbps | `@moq/publish` |
-| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, 99 kbps from the server | The sending end: `@moq/publish` or `moq` |
+| MoQ JS Direct | 4 Mbps | 4 Mbps | | 32 kbps from the browser, see `audio_bitrate_bps` from the server | The sending end: `@moq/publish` or `moq` |
 
 On a fast link, part of a row's picture and audio quality is therefore the
 bitrate its stack ships, not its transport. Read them beside the kernel's byte

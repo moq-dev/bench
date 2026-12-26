@@ -59,7 +59,8 @@ class Runner(Folder):
     def setUp(self):
         super().setUp()
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
-                             video_codec="h264", audio_codec="opus", encoder="hardware", decoder="libavcodec",
+                             video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec",
+                             h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None,
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
                              quality_limitation_reason="none", cpu_limited_pct=0,
                              quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
@@ -133,6 +134,28 @@ class Runner(Folder):
         del self.manifest["decoder"]
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
+
+    def test_cpu_only_video(self):
+        for key in ("encoder", "decoder"):
+            for backend in ("VAAPI", "VA-API", "NVDEC", "nvenc", "V4L2", "VideoToolbox", "MediaCodec", "D3D11", "CUDA"):
+                with self.subTest(key=key, backend=backend), patch.dict(self.manifest, {key: f"h264_{backend}"}):
+                    with self.assertRaisesRegex(ValueError, f"hardware {key}"):
+                        self.verify()
+
+    def test_codec_settings(self):
+        for mode in ("audio", "voip", None):
+            with patch.dict(self.manifest, opus_mode=mode):
+                self.verify()
+        for key, invalid in (("h264_profile", (None, 42, "avc1.42e01f", "xxxxxx", "")),
+                             ("audio_bitrate_bps", (True, 0, -1, "32000", 1.5, None)),
+                             ("opus_mode", ("voice", False, 1, []))):
+            for value in invalid:
+                with self.subTest(key=key, value=value), patch.dict(self.manifest, {key: value}):
+                    with self.assertRaisesRegex(ValueError, key):
+                        self.verify()
+            with patch.dict(self.manifest), self.assertRaisesRegex(ValueError, key):
+                del self.manifest[key]
+                self.verify()
 
     def test_bad_impairment(self):
         self.verify()

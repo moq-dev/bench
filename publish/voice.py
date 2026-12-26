@@ -113,7 +113,8 @@ def capture(root: Path, cell: VoiceCell, seed: int) -> tuple[dict, dict]:
     raw = manifest.raw
     return hashes, dict(
         metrics=values, heard=transcript["hypothesis"], errors=wrong, hop=manifest.hop,
-        codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"]),
+        codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"],
+                   opus_mode=raw["opus_mode"]),
         encoder=raw["encoder_backend"], decoder=raw["decoder_backend"],
         min_latency_ms=manifest.min_latency_ms,
         budget_ms=None if cell.adapter in UNBUDGETED else manifest.max_latency_ms,

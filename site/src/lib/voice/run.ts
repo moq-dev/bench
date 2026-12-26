@@ -13,7 +13,7 @@ export interface VoiceSeed {
 	heard: string;
 	errors: Slip[];
 	hop: Seed["hop"];
-	codec: { name: string; sample_rate_hz: number; bits_per_second: number };
+	codec: { name: string; sample_rate_hz: number; bits_per_second: number; opus_mode: Seed["opus_mode"] };
 	encoder: string;
 	decoder: string;
 	/** Minimum playout floor applied by the stack, or null when not enforced. */

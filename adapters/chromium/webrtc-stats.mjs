@@ -96,6 +96,11 @@ export function media({ stats, sending, encodings, ended = stats, local, remote 
 		manifest: {
 			transport: 'webrtc-' + path.local.protocol,
 			video_codec: 'h264', audio_codec: 'opus',
+			...(sending && {
+				h264_profile: formats.video.sdpFmtpLine?.match(/(?:^|;)\s*profile-level-id=([\da-f]{6})\s*(?:;|$)/i)?.[1].toLowerCase(),
+				audio_bitrate_bps: audio[0].targetBitrate,
+				opus_mode: null,
+			}),
 			ice_pair: path.ends,
 			[sending ? 'encoder' : 'decoder']: backends[0],
 			...(sending && !encodings && limitation(video[0])),

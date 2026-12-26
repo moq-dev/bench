@@ -72,6 +72,7 @@ def manifest(cell: Cell, marked: bool) -> dict:
     hop = dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000")
     value = {"adapter": cell.adapter, "mode": cell.mode, "transport": row.transport, "topology": row.topology,
              "video_codec": "h264", "audio_codec": "opus", "encoder": "synthetic encoder", "decoder": "synthetic decoder",
+             "h264_profile": "42c01f", "audio_bitrate_bps": 32000, "opus_mode": None,
              "versions": {name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in row.components},
              "encoded_bytes": {cell.direction: 1_000_000}, "ice_pair" if row.transport == "webrtc-udp" else "hop": hop}
     if row.transport == "webrtc-udp":
@@ -92,6 +93,12 @@ def manifest(cell: Cell, marked: bool) -> dict:
         value["ladder"] = dict(
             catalog_renditions=[dict(name=f"{height}p", codec="avc1.42c01f", width=width, height=height) for width, height in SIZES],
             active_renditions=[dict(name=f"{height}p", frames_sent=300, bytes_sent=90000 << i) for i, (_, height) in enumerate(SIZES)])
+        if cell.scenario == "clean" and cell.mode == "sender":
+            seconds = POLICY["warmup_s"] + POLICY["duration_s"]["clean"]
+            value["publisher_reports"] = [
+                dict(renditions={r["name"]: dict(frames=r["frames_sent"] * second // seconds)
+                                 for r in value["ladder"]["active_renditions"]})
+                for second in range(1, seconds + 1)]
     min_req, max_req = cell.latency_budget
     if min_req is not None or max_req is not None:
         fixed_only = not row.can_decoupled and min_req != max_req

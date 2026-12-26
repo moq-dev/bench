@@ -107,6 +107,7 @@ async function report(page, name, clock, extra) {
 			mode,
 			topology: 'sfu',
 			encoder_backend: backend,
+			opus_mode: null,
 			decoder_backend: backend,
 			media_interface: interfaceOf(seen.hop.local.split(':')[0]),
 			clock_error_ms: page.rtt / 2,

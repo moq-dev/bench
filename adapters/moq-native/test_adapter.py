@@ -6,11 +6,13 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+import psutil
 import tomli_w
 
 import adapter
@@ -18,7 +20,7 @@ from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
-from runner import host
+from runner import host, transport
 from runner.matrix import POLICY, Cell
 from runner.netns import duration
 from runner.transport import capture
@@ -118,6 +120,36 @@ class Live(unittest.TestCase):
                     self.assertGreaterEqual(len(audio), 96000)
                     self.assertGreater(np.max(audio), 0)
                     self.assertEqual(manifest["topology"], row.rsplit("-", 1)[1])
+                    self.assertEqual(manifest["h264_profile"], manifest["player"]["video"]["codec"].split(".")[1].lower())
+                    self.assertGreater(manifest["audio_bitrate_bps"], 0)
+                    if row == "moq-native-relay" and mode == "sender":
+                        self.assertEqual(len(manifest["ladder"]["active_renditions"]), 3)
+
+    def test_killed_exporter(self):
+        """Kill one real exporter after its rung has sent frames, before the clip ends."""
+        work = self.root / "killed"
+        work.mkdir()
+        report = work / "moq-impaired/report.out"
+        killed = False
+
+        def sample(waits):
+            nonlocal killed
+            snapshot = host.sample(waits)
+            if not killed and report.exists():
+                line, newline, _ = report.read_text().partition("\n")
+                if newline and json.loads(line)["renditions"]["video/mid"]["frames"] > 0:
+                    exporter, = [child for child in psutil.Process(waits.root).children(recursive=True)
+                                 if "video/mid" in child.cmdline()]
+                    exporter.kill()
+                    killed = True
+            return snapshot
+
+        cell = Cell("moq-native-relay", "bufferbloat", "clean", "sender")
+        with (patch.object(transport, "launch", partial(transport.launch, sample=sample)),
+              patch.dict(POLICY, duration_s={"clean": 6}),
+              self.assertRaises(subprocess.CalledProcessError)):
+            capture(cell, 1, self.root / "long", work)
+        self.assertTrue(killed)
 
     def test_drain(self):
         """The publisher must outlive what a slow link still queues when its files end."""

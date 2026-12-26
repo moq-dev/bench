@@ -80,6 +80,13 @@ def verify_adapter(path: Path, expected: VoiceAdapter, *, mode: str, max_latency
         raise ValueError("Voice AI requires mono audio")
     endpoints = (data, data["agent"]) if isinstance(data.get("agent"), dict) else (data,)
     for role in endpoints:
+        opus_mode = role.get("opus_mode")
+        if "opus_mode" not in role or opus_mode not in (None, "audio", "voip"):
+            raise ValueError("invalid or missing opus_mode")
+        if expected.codec == "pcm16" and opus_mode is not None:
+            raise ValueError("PCM must report null opus_mode")
+        if expected.name in ("ws-opus", "webrtc-pion-p2p") and opus_mode is None:
+            raise ValueError("libopus application readback required for opus_mode")
         role_min = role.get("min_latency_ms")
         if role_min is not None:
             if type(role_min) is not int or role_min < 0:
