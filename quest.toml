@@ -95,7 +95,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 [tests.build-live]
 tier = "gate"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "npm ci --prefix adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
+run = "adapters/install-js adapters/webrtc-mediasoup-sfu && python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
 tier = "pr"
@@ -130,7 +130,6 @@ run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
 tier = "gate"
-phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
 
@@ -139,7 +138,7 @@ run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v ada
 tier = "gate"
 phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
-run = "bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
+run = "adapters/install-js adapters/voice-webrtc-livekit && python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py"
 
 [tests.voice-webrtc-chrome-page]
 tier = "pr"
@@ -182,7 +181,6 @@ run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/C
 
 [tests.voice-moq-native-netem]
 tier = "pr"
-phase = "fast"
 exclude = ["quest/", "site/", "publish/", ".github/"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 

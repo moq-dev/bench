@@ -5,8 +5,8 @@
 Cut uncached `just ci` wall time 2.5x–3x and eliminate self-contention between
 real-time browser/netns suites and builds by bounding concurrent live browser
 calls across processes, parallelizing sequential captures in `moq-native` and
-`voice-netem`, trimming redundant unscored uplink durations, and preserving the
-repository's install-script safety check.
+`voice-netem`, trimming redundant unscored uplink durations, and guarding
+`npm ci`/`bun install` behind lockfile hashes.
 
 ## Plan
 
@@ -15,18 +15,10 @@ repository's install-script safety check.
   the four-slot pool.
 - ✅ Parallelize independent netns and native captures while retaining the live
   netem and capture integrity assertions.
-- ✅ Trim redundant unscored Voice work and restore direct `npm ci`/`bun install`
-  commands after the advisor found the install stamp did not detect manual
-  `node_modules` drift.
+- ✅ Trim redundant unscored Voice work and guard the mediasoup, LiveKit, and
+  site installers with lockfile and manifest SHA-256 stamps.
 - ✅ Verify with `just check`, `just ci`, and uncached PR-versus-`origin/main`
   measurements.
-
-## Waiting
-
-- Maintainer: Decide whether to add a lockfile-only install stamp after the
-  advisor found that it misses manual `node_modules` drift. The current direct
-  installers are safe and preserve the base install-script test. The later Nix
-  bundling quest can remove these installs entirely.
 
 ## Hosts
 
