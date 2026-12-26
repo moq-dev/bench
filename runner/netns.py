@@ -7,7 +7,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, wraps
 
 # The private PID namespace reaps every process in the tree with its first one.
 UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
@@ -59,10 +59,26 @@ class Link:
         """Change this end's queue, failing on anything the kernel rejects."""
         self.batch(("qdisc", action, "dev", self.interface, *args))
 
+    @cached_property
+    def _ip(self):
+        # Keep the complete raw link report on both ends, including the end
+        # whose sysfs is mounted in another network namespace.
+        return subprocess.Popen(["ip", *self._args(), "-j", "-s", "-batch", "-"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def ip(self, *commands):
+        """Apply changes, then read one JSON query as their acknowledgement."""
+        self._ip.stdin.write("".join(command + "\n" for command in commands))
+        self._ip.stdin.flush()
+        line = self._ip.stdout.readline()
+        if not line:
+            raise subprocess.CalledProcessError(self._ip.wait(), commands)
+        item, = json.loads(line)
+        return item
+
     def counters(self):
         """Read the raw interface and queue counters, outermost queue first."""
-        link, = json.loads(subprocess.check_output(
-            ["ip", *self._args(), "-j", "-s", "link", "show", "dev", self.interface]))
+        link = self.ip(f"link show dev {self.interface}")
         queues, = self.batch()
         return dict(link=link, qdiscs=queues)
 
@@ -255,9 +271,31 @@ def on_clock(stamp_ms, started_ms):
     return type(stamp_ms) in (int, float) and started_ms <= stamp_ms <= now()
 
 
-def on_schedule(due_ms, actual_ms):
-    """Whether something happened when it was due, and not before."""
-    return 0 <= actual_ms - due_ms < STEP_LATE_MS
+def check_schedule(label, due_ms, actual_ms, limit_ms):
+    """Keep the lower edge inclusive and the lateness limit exclusive."""
+    delta = actual_ms - due_ms if all(type(v) in (float, int) for v in (due_ms, actual_ms)) else None
+    if delta is None or not 0 <= delta < limit_ms:
+        raise ValueError(f"{label} off schedule: field=time_ms expected={due_ms} actual={actual_ms} "
+                         f"due_ms={due_ms} actual_ms={actual_ms} delta_ms={delta} limit_ms={limit_ms}")
+
+
+def mismatch(field, expected, actual, reason):
+    return ValueError(f"{reason}: field={field} expected={expected!r} actual={actual!r}")
+
+
+def checked(function):
+    """Keep the requested seed and cell in errors, even when the evidence names another."""
+    @wraps(function)
+    def check(cell, seed, *args, **kwargs):
+        try:
+            return function(cell, seed, *args, **kwargs)
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+            context = f"cell={cell.path} seed={seed}"
+            if isinstance(error, ValueError) and type(error) is not ValueError:
+                error.add_note(context)
+                raise
+            raise ValueError(f"{context} {error}") from error
+    return check
 
 
 @contextmanager

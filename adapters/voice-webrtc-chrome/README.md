@@ -13,7 +13,7 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
 | | `webrtc-chrome-default` | `webrtc-chrome-tuned` |
 | --- | --- | --- |
 | SDP | Untouched | `audio/red` first, `useinbandfec=1`, audio NACK added |
-| Jitter buffer | Chromium's own target | `jitterBufferTarget` at the scenario's `max_latency` |
+| Jitter buffer | Chromium's own target | `jitterBufferTarget` at a requested positive `min_latency_ms` |
 | Playout start | Immediate | After buffering that budget once |
 | AEC microphone | `audio: true` (AEC3, noise suppression, gain control) | AEC3 only |
 
@@ -31,8 +31,12 @@ quest gate nix develop --command python3 -m runner.voice .tmp/chrome \
    and the caller interrupts the policy's `far_lead_ms` after the reply is first
    heard.
 
-On `nat-rebind` the caller restarts ICE as soon as Chromium reports the path
-gone. A restart binds a new agent port, so `local` and `hop` describe the first
+The caller restarts ICE in the background on Chromium's first `disconnected`
+or `failed` event in any call. The agent listens for a restart offer until
+hangup. Neither side knows when the link changes. The caller checks for
+incoming RTP from the agent's continuously live microphone during the usual
+end-of-turn tail. If the path has gone away before Chromium detects the loss,
+the caller waits for traffic to resume before requesting the reply. A restart binds a new agent port, so `local` and `hop` describe the first
 path and `hop_history` lists each one. `renegotiated` stays false only while
 the media features are unchanged.
 

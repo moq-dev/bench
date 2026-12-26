@@ -12,9 +12,11 @@ from unittest.mock import patch
 
 import numpy as np
 
+from adapters.live_slots import COUNT, live_slot
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
 from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
+from runner import netns
 from runner.test_build import built
 from runner.test_voice import blame_host, good_report, graded_by, idle_sample
 from runner.voice import run
@@ -27,8 +29,8 @@ SCENARIOS = ("clean", "cold-connect-200", "pareto-1500-150", "pareto-1500-3000",
 def stamp(_, source):
     """Write band-limited noise, which Opus keeps and no two spans share."""
     source.mkdir()
-    # The utterance outlasts the 5 s address rotation, and the reply is the 8 s burst lookahead must hold.
-    for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 8))):
+    # The utterance outlasts the 5 s rotation. At 6x, half the reply remains 833 ms after loss is due.
+    for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 16))):
         noise = np.random.default_rng(seed).normal(0, 3000, seconds * RATE)
         write_wav(source / f"{POLICY[key]}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000))
     (source / "corpus.json").write_text(json.dumps({"assets": [
@@ -46,7 +48,7 @@ def coverage(source, work, key, capture, timestamps):
 
 def grade(source, work, destination):
     destination.mkdir(parents=True)
-    report = {**good_report(), "scenario": json.loads((work / "metadata.json").read_text())["scenario"]}
+    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
     (destination / "report.json").write_text(json.dumps(report))
     (destination / "coverage.json").write_text(json.dumps({
         "up": coverage(source, work, "uplink_asset_id", "audio.wav", "timestamps.json"),
@@ -59,6 +61,7 @@ def grade(source, work, destination):
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(unittest.TestCase):
     @classmethod
+    @patch.object(netns, "STEP_LATE_MS", 1000)
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
@@ -69,7 +72,7 @@ class Live(unittest.TestCase):
 
         def run_cell(cell):
             thread.cell = cell
-            with blame_host():
+            with live_slot(), blame_host():
                 run.run_voice(cls.root / cell.adapter / cell.profile, adapter=cell.adapter)
 
         # Unscored runs may share the host with each other and with real benchmarks.
@@ -78,7 +81,7 @@ class Live(unittest.TestCase):
                 voice_matrix=lambda: [thread.cell])):
             patcher.start()
             cls.addClassCleanup(patcher.stop)
-        with built(map(run.executable, ROWS)), ThreadPoolExecutor(len(cells)) as pool:
+        with built(run.VOICE_ROWS[name].executable for name in ROWS), ThreadPoolExecutor(COUNT) as pool:
             list(pool.map(run_cell, cells))
 
     def folder(self, row, scenario):
