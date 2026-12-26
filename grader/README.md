@@ -165,7 +165,9 @@ gate Clean. Read MOS estimates with the same direction's coverage and silence.
   rate using a polyphase windowed sinc. Values above 0 dBTP indicate that the
   reconstructed waveform exceeds full scale. Silence has no finite peak.
 - For the other meters the grader subtracts the alignment pilot from matched
-  samples, keeping unmatched sound. Consecutive capture blocks play seamlessly
+  samples, keeping unmatched sound inside the projected playout window. This
+  excludes recorder lead-in and extra recording time while the opposite
+  direction drains. Consecutive capture blocks play seamlessly
   across waits shorter than 2 ms. Each longer wait, including exactly 2 ms,
   contributes its duration in zeros.
 - `clicks` counts isolated second-difference spikes. `buzz_ms` measures

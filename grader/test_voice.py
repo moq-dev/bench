@@ -33,6 +33,20 @@ def fixture(length=96_000):
 
 
 class VoiceGolden(unittest.TestCase):
+    def test_caller_and_reply_meters_ignore_recording_slack(self):
+        stamped = fixture(48000 + 123)
+        speech = stamped - pilot(len(stamped))
+        with tempfile.TemporaryDirectory() as temp, patch.object(audio, "visqol", return_value=None):
+            for capture in (stamped, np.pad(stamped, (4800, 18 * 48000))):
+                clock = np.arange(len(capture)) / 48
+                with patch.object(perceptual, "score_dnsmos", return_value={}) as dns:
+                    score_uplink(stamped, capture, {"transcript": "hi"}, hypothesis="hi")
+                    for scenario in ("clean", "aec"):
+                        score_downlink(stamped, capture, clock, Path(temp), scenario=scenario)
+                self.assertEqual(dns.call_count, 3)
+                for call in dns.call_args_list:
+                    np.testing.assert_array_equal(call.args[0], speech)
+
     def test_playout_ignores_jitter_but_preserves_stalls(self):
         samples = np.rint(6000 * np.cos(2 * np.pi * 400 * np.arange(48000) / 48000)).astype(np.int16)
         stamped = (samples + pilot(len(samples))).astype(np.int16)

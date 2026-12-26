@@ -343,6 +343,14 @@ def _turn_intelligibility(corpus, text):
     return 100 * good / len(expected)
 
 
+def _meters(capture, clean, stamped, clock, latency, cache):
+    # The WebRTC recorder may continue until the other direction drains.
+    # Keep raw rail hits, but only listen to the projected turn, including
+    # the final sub-10 ms stub that earns no alignment tick.
+    region = audio.playout_region(latency, clock, tail=len(stamped) % audio.STEP)
+    return perceptual.score(capture, audio.materialize_playout(clean[region], clock[region]), cache)
+
+
 def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
     stamped = np.asarray(reference, dtype=np.int16)
@@ -360,7 +368,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     text = result.get("text", "")
     silence, underruns = _interruptions(steps, capture, clock, latency) if len(capture) else (100.0, 0)
     scores = {
-        **perceptual.score(capture, audio.materialize_playout(clean, clock), cache),
+        **_meters(capture, clean, stamped, clock, latency, cache),
         "wer": word_error_rate(expected, text),
         "entity_accuracy_pct": _entity_accuracy(entities, text),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
@@ -416,9 +424,11 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     steps = _active_steps(active)
     matched = [value for value in latency if value is not None]
     silence, underruns = _interruptions(steps, capture, clock, latency)
-    clean = audio.cancel_matches(capture, stamped, matches, corpus, fit_gain=scenario == "aec")
+    # The speaker carries the same pilot in AEC and ordinary replies. Fitting
+    # gain here would subtract voiced speech that correlates with the pilot.
+    clean = audio.cancel_matches(capture, stamped, matches, corpus)
     result = {
-        **perceptual.score(capture, audio.materialize_playout(clean, clock), cache),
+        **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
         "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),

@@ -244,6 +244,13 @@ def window(latency, clock, first=0):
     return first * 10 + min([known[0], *before[-1:]]), len(latency) * 10 + known[-1]
 
 
+def playout_region(latency, clock, first=0, *, warmup_end=0, tail=0):
+    """Exclude recorder lead-in and drain time, retaining unmatched sound within the turn."""
+    start, end = window(latency, clock, first)
+    left, right = np.searchsorted(clock, np.array([start, end + tail / 48]) - 0.5 / 48)
+    return slice(max(left, warmup_end), right)
+
+
 def interruptions(captured, clock, latency, first=0):
     """Count quiet or missing playout intervals independently of correlation."""
     start, end = window(latency, clock, first)
@@ -327,12 +334,10 @@ def score(reference, captured, clock, matches, latency, temp: Path, warmup_s=0):
     mos = visqol(reference, captured, scored, temp)
     silence, underruns = interruptions(captured, clock, latency, first)
     coverage = 100 * len(received) / (len(latency) - first)
-    start, end = window(latency, clock, first)
     # A stall can push warmup samples past the window's nominal start.
     # Keep those samples out of the meters even when the stall counts as silence.
     warmup_end = max((pos + STEP for sample, pos in matches.items() if sample // STEP < first), default=0)
-    left, right = np.searchsorted(clock, np.array([start, end]) - 0.5 / 48)
-    region = slice(max(left, warmup_end), right)
+    region = playout_region(latency, clock, first, warmup_end=warmup_end)
     clean = cancel_matches(captured, reference, scored)
     playout = materialize_playout(clean[region], clock[region])
     return {
