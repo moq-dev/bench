@@ -25,6 +25,7 @@ The roles hand over through the control directory.
 | File | Meaning |
 | --- | --- |
 | `relay.json` | The relay's port and certificate hash, which both browsers pin |
+| `sessions.json` | Source sockets the relay reports as connected at the end of the clip |
 | `recording` | The receiver's audio graph runs, so the source clock can start |
 | `origin.json` | Frame 0 started playing |
 | `sent` | The source clip ended. Queued media still drains |
@@ -48,7 +49,8 @@ Both ends use the shared [track source and capture](../chromium/).
 
 Fields match [the native rows](../moq-native/) where both report the same thing.
 
-- `hop` pairs the URL Chromium dialed with its socket in `/proc/net/udp`. A
+- `hop` pairs the URL Chromium dialed with the one socket in `/proc/net/udp`
+  also present in the relay's live `/sessions` table. A
   WebSocket or a dial to any other host voids the run. `connection` counts dials
   and sessions per role.
 - `ladder.catalog_renditions` is the catalog the subscriber received.

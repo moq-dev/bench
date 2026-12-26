@@ -32,7 +32,7 @@ reports the codecs the SFU answered, in order, and how many packets the receiver
 discarded as redundant.
 
 The receiver negotiates mono Opus by removing the SDK's stereo request on
-renegotiation. It captures for six seconds after the clip ends, since epoch 1's
+renegotiation. It captures for ten seconds after the clip ends, since epoch 1's
 deepest queue has delayed presentations by 5.2 seconds.
 
 `adapter.json` combines both roles. The publisher reports its encodings,
