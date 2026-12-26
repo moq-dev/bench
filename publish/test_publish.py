@@ -117,6 +117,22 @@ class Reports(unittest.TestCase):
         self.assertEqual(report.medoid({"1": (0, 5), "2": (5, 4), "3": (10, 14)}), "2")
         self.assertEqual(report.medoid({"3": (1, 2), "2": (1, 4)}), "2")
 
+    def test_slow_updates_stay_visible_across_freezes(self):
+        scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
+        path = f"{adapter}/{scenario}/sender"
+        seeds = {str(i): dict(metrics={report.DELAY: delay}) for i, delay in enumerate([300, 100, 200], 1)}
+        data = dict(kind="preview", run_id=RUN, warmup_s=0, scenarios={scenario: run.scenario(*scenario.split("/"))},
+                    cells={path: dict(status="ok", seeds=seeds)})
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / path / "3/timeline.jsonl"
+            file.parent.mkdir(parents=True)
+            rows = [dict(capture_ms=200 + i * 100, latency_ms=200, phase="steady", fresh=True, height=360) for i in range(5)]
+            file.write_text("\n".join(map(json.dumps, rows)))
+            link = data["scenarios"][scenario]["links"]["sender"]["up"]
+            chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
+            self.assertEqual(len({dot.attrib["cx"] for dot in chart.findall(".//{*}circle")}), 5)
+            self.assertIn("seed 3", "".join(chart.itertext()))
+
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -150,6 +166,10 @@ class Reports(unittest.TestCase):
                 self.assertEqual(summary["results"], f"{base}/results.md")
                 self.assertEqual(set(summary["charts"]), {f"{base}/{k.split('/', 1)[1]}" for k in files if k.startswith(f"{alias}/charts/")})
                 table = files[f"{alias}/results.md"].decode()
+                description = json.loads((root / suite.FOLDER / RUN / "run.json").read_text())
+                self.assertEqual(summary["notes"], description["notes"])
+                for note in description["notes"]:
+                    self.assertIn(note["about"], table)
                 self.assertIn("Test CPU", table)
                 self.assertIn("0.0.0", table)
                 self.assertIn("ViSQOL", table)

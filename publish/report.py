@@ -229,13 +229,23 @@ def timeline(data, root, scenario, mode, groups, link):
                 if at > due:
                     holds.append((due, at))
                 if at >= 0:
-                    move = "M" if not delay or at > due + 1 / FPS else "L"
-                    delay.append(f'{move}{x(at):.1f} {344 - 150 * row["latency_ms"] / peak:.1f}')
+                    if not delay or at > due + 1 / FPS:
+                        delay.append([])
+                    delay[-1].append((x(at), 344 - 150 * row["latency_ms"] / peak))
                 due = max(start, at + 1 / FPS)
         if due < end:
             holds.append((due, end))
         out += [text(24, y, adapter, "label"), text(90, y + 17, f"seed {seed}", "small"),
-                f'<path stroke-dasharray="{dash}" d="M24 {y+12}h55{"".join(delay)}"><title>{escape(adapter)}</title></path>']
+                f'<g><title>{escape(adapter)}</title>']
+        line = f"M24 {y+12}h55"
+        for segment in delay:
+            # A moveto alone paints nothing. Show isolated updates without bridging the freeze.
+            if len(segment) == 1:
+                cx, cy = segment[0]
+                out.append(f'<circle class="dot" cx="{cx:.1f}" cy="{cy:.1f}" r="2"/>')
+            else:
+                line += "M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in segment)
+        out += [f'<path stroke-dasharray="{dash}" d="{line}"/>', "</g>"]
         for (at, height), until in zip(sizes, [a for a, _ in sizes[1:]] + [end]):
             if until <= at:
                 continue
@@ -289,6 +299,10 @@ def markdown(data, base, pins):
     for adapter, versions in pins.items():
         components = ", ".join(f"{k} {escape(str(v))}" for k, v in (versions or {}).items())
         lines.append(f"- {adapter} — {components or 'unavailable'}")
+    lines += ["", "## What differs between stacks", ""]
+    for note in data["notes"]:
+        scope = ", ".join(note.get("adapters", []))
+        lines.append(f"- {scope + ' — ' if scope else ''}{note['about']}")
     lines += ["", "## Measurements", "", "Median [minimum–maximum] across seeds. A dash means a measurement is unavailable.",
               "Evidence links identify each seed.", "", "| Stack | Scenario / mode | " + " | ".join(columns.values()) + " | Evidence |",
               "|---|---|" + "---:|" * len(columns) + "---|"]
@@ -310,10 +324,14 @@ def build_report(data, root, prefix):
     files = {f"charts/{name}.svg": body for name, body in charts(data, root)}
     pins = {name: adapter["versions"] for name, adapter in data["adapters"].items()}
     # Clean is common to all stacks. Include both A/V roles where measured.
-    headline = {path: {key: metric(cell, key) for key in COLUMNS[data["suite"]]}
+    def stats(cell, key):
+        values = metric(cell, key)
+        return {name: values[name] for name in ("median", "min", "max")} if values else None
+
+    headline = {path: {key: stats(cell, key) for key in COLUMNS[data["suite"]]}
                 if cell["status"] == "ok" else cell for path, cell in data["cells"].items() if "/clean/" in path}
     summary = {key: data[key] for key in ("suite", "kind", "run_id", "epoch", "schema_version", "commit", "host", "seeds")}
-    summary.update(components=pins, clean=headline, results=f"{base}/results.md", charts=[f"{base}/{key}" for key in files])
+    summary.update(components=pins, notes=data["notes"], clean=headline, results=f"{base}/results.md", charts=[f"{base}/{key}" for key in files])
     files["summary.json"] = encode(summary)
     if len(files["summary.json"]) >= 20_000:
         raise ValueError("summary.json exceeds the static report size limit")

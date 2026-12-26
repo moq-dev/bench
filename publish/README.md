@@ -29,7 +29,8 @@ which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 v
 ordering unavailable delays last. Scatter plots use a real seed closest to the two coordinate
 medians by range-normalized absolute distance, with ties broken by seed number.
 
-`summary.json` contains Clean summaries in raw `run.json` units, component pins and chart URLs.
+`summary.json` contains Clean medians and ranges in raw `run.json` units, component pins,
+comparability notes and chart URLs. Voice codec bitrate is the negotiated rate.
 `results.md` covers every cell and links to each seed. URLs point to the immutable production
 layout and only resolve for published runs. The Worker resolves report aliases through the
 suite pointer so a single conditional write switches all charts and tables together.
