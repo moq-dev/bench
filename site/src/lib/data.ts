@@ -152,7 +152,7 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 			for (const key of keys.flatMap((key) => [key, ...(run.metrics[key].with ?? [])])) {
 				if (
 					cell.summary[key] === undefined ||
-					Object.values(cell.seeds).some((seed) => seed.metrics[key] === undefined)
+					Object.values(cell.seeds as Record<string, Seed>).some((seed) => seed.metrics[key] === undefined)
 				)
 					throw new Error(`${path}: ${name} has no ${key}`);
 			}
