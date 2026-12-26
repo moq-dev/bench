@@ -59,10 +59,26 @@ class Link:
         """Change this end's queue, failing on anything the kernel rejects."""
         self.batch(("qdisc", action, "dev", self.interface, *args))
 
+    @cached_property
+    def _ip(self):
+        # Keep the complete raw link report on both ends, including the end
+        # whose sysfs is mounted in another network namespace.
+        return subprocess.Popen(["ip", *self._args(), "-j", "-s", "-batch", "-"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def ip(self, *commands):
+        """Apply changes, then read one JSON query as their acknowledgement."""
+        self._ip.stdin.write("".join(command + "\n" for command in commands))
+        self._ip.stdin.flush()
+        line = self._ip.stdout.readline()
+        if not line:
+            raise subprocess.CalledProcessError(self._ip.wait(), commands)
+        item, = json.loads(line)
+        return item
+
     def counters(self):
         """Read the raw interface and queue counters, outermost queue first."""
-        link, = json.loads(subprocess.check_output(
-            ["ip", *self._args(), "-j", "-s", "link", "show", "dev", self.interface]))
+        link = self.ip(f"link show dev {self.interface}")
         queues, = self.batch()
         return dict(link=link, qdiscs=queues)
 

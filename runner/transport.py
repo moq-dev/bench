@@ -227,6 +227,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     # Read the counters as the warmup ends and as the clip does. No adapter is told of either.
     pending = sorted([(0,), (1000 * scored_s,), *transitions(profile)], key=lambda event: event[0])
     snapshots, readings = [snapshot()], []
+    changed = set()
     steps, origin, drained = [], None, math.inf
     started = now()
     with netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired:
@@ -241,15 +242,24 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 drained = min(drained, now() + DRAIN_MS)
                 if now() > drained:
                     raise TimeoutError("one adapter role outlived the other")
-            if origin is not None and pending and now() >= origin + warmup_s * 1000 + pending[0][0]:
+            while origin is not None and pending and now() >= origin + warmup_s * 1000 + pending[0][0]:
                 at, *step = pending.pop(0)
                 if step:
                     direction, rate = step
+                    # Simultaneous changes share the preceding traffic window.
+                    # There need not be a packet between two adjacent tc calls.
+                    scheduled = origin + warmup_s * 1000 + at
+                    if not steps or steps[-1]["scheduled_ms"] != scheduled:
+                        before = snapshots[-1]
+                        changed.clear()
+                    if direction in changed:
+                        raise ValueError(f"simultaneous {direction} steps at {at / 1000:g}s")
+                    changed.add(direction)
                     netns.step(LINKS[direction], profile[direction], rate, profile["seed"])
                     steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
-                                      scheduled_ms=origin + warmup_s * 1000 + at, applied_ms=now()))
+                                      scheduled_ms=scheduled, applied_ms=now()))
                     snapshots.append(snapshot())
-                    if sent(*snapshots[-2:], direction) <= 0:
+                    if sent(before, snapshots[-1], direction) <= 0:
                         raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
                 else:
                     readings.append(reading())
@@ -258,8 +268,9 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     if pending:
         raise ValueError(f"adapter exited before {len(pending)} steps or readings")
     snapshots.append(snapshot())
-    if steps and sent(*snapshots[-2:], steps[-1]["direction"]) <= 0:
-        raise ValueError("no traffic after the last impairment step")
+    for direction in changed:
+        if sent(*snapshots[-2:], direction) <= 0:
+            raise ValueError("no traffic after the last impairment step")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)

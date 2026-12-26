@@ -33,6 +33,23 @@ class Clock(unittest.TestCase):
             adapter.monotonic(1500, [(1000, 10), (2000, 990)])
 
 
+class Hop(unittest.TestCase):
+    def test_listener_selects_the_dial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(control_dir=Path(directory), local_ip="10.231.0.1")
+            local, remote = "10.231.0.1:40000", "10.231.0.2:4443"
+            adapter.publish(args.control_dir / "accepted.json", dict(remote=local, local=remote))
+            other = "UNCONN 0 0 10.231.0.1:40001 0.0.0.0:*\n"
+            own = f"UNCONN 0 0 {local} 0.0.0.0:*\n"
+            with (patch.object(adapter, "session", return_value=dict(address=remote)),
+                  patch.object(subprocess, "check_output", return_value=other + own) as sockets):
+                self.assertEqual(adapter.hop(args, None), dict(local=local, remote=remote))
+                for table in (other, own + own):
+                    sockets.return_value = table
+                    with self.assertRaisesRegex(ValueError, "listener saw"):
+                        adapter.hop(args, None)
+
+
 class Ladder(unittest.TestCase):
     def test_reports_only_what_was_sent(self):
         catalog = {"video": {"renditions": {

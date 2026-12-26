@@ -493,13 +493,31 @@ class VoiceRunner(Isolated):
             with self.assertRaisesRegex(ValueError, "missing kernel counters"):
                 unsent_share(missing, 33_000)
 
+    def test_anchor_consumes_complete_lines_once(self):
+        started = time.monotonic()
+        offsets = {}
+        def poll():
+            return network._anchor_time(self.root, "first-audio", started, offsets)
+
+        self.assertIsNone(poll())
+        stamp = time.monotonic() * 1000
+        event = json.dumps(dict(event="first_audio", monotonic_ms=stamp)) + "\n"
+        (self.root / "caller.events.jsonl").write_text(event)
+        path = self.root / "agent.events.jsonl"
+        path.write_text('{"event":"listening"}\n' + event[:-2])
+        self.assertIsNone(poll())
+        with path.open("a") as stream:
+            stream.write(event[-2:])
+        self.assertEqual(poll(), stamp / 1000)
+        self.assertIsNone(poll())
+
     def test_anchor_must_share_the_capture_clock(self):
         started = time.monotonic()
         path = self.root / "caller.events.jsonl"
 
         def anchor(stamp):
             path.write_text(json.dumps({"event": "utterance_started", "monotonic_ms": stamp}) + "\n")
-            return network._anchor_time(self.root, "utterance", started)
+            return network._anchor_time(self.root, "utterance", started, {})
 
         now = time.monotonic() * 1000
         self.assertEqual(anchor(now), now / 1000)

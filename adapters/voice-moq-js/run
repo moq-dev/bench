@@ -104,7 +104,7 @@ def agent(args, policy, work):
     result, pcm = work / "result.json", work / "uplink.pcm"
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
                   reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
-                  tts_speed=args.tts_speed,
+                  tts_speed=args.tts_speed, events_out=str(args.events_out),
                   overlap=policy["kind"] == "aec")
     relay = None
     try:
@@ -128,10 +128,6 @@ def agent(args, policy, work):
             peers.watch(int(local.rpartition(":")[2]))
             publish(args.control_dir / "server", {"pin": pin})
             print(json.dumps({"ready": local}), flush=True)
-            while endpoint.poll() is None and not (args.control_dir / "reply").exists():
-                time.sleep(0.002)
-            if endpoint.poll() is None:
-                record_event(args.events_out, "first_audio", await_file(args.control_dir / "reply"))
             if endpoint.wait() != 0 and not result.exists():
                 raise subprocess.CalledProcessError(endpoint.returncode, "agent.js")
         finally:

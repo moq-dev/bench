@@ -26,19 +26,28 @@ function worker(job, streams = {}) {
 // Measure the milliseconds to add to this browser's performance clock, workers
 // included, to read the host's CLOCK_MONOTONIC. Both tick together.
 export async function monotonic() {
-	const now = () => performance.timeOrigin + performance.now();
+	return (await clockSample()).offset - performance.timeOrigin;
+}
+
+// A page reports performance.now() relative to its own origin. Probe entirely in
+// the page so Playwright scheduling never enters the measured round trip.
+export async function clockSample() {
+	const limit = 10;
 	let best;
 	for (let i = 0; i < 30; ++i) {
-		const before = now();
+		const before = performance.now();
 		const response = await fetch('clock', { cache: 'no-store' });
 		if (!response.ok) throw Error('clock: ' + response.status);
 		const host = Number(await response.text());
-		const rtt = now() - before;
+		const rtt = performance.now() - before;
+		if (!Number.isFinite(host) || host <= 0) throw Error('invalid host clock');
+		// Give a busy loopback server one probe budget to drain before the next sample.
+		if (rtt > limit && i < 29) await new Promise((resolve) => setTimeout(resolve, limit));
 		// The tightest round trip bounds the error best.
 		if (!best || rtt < best.rtt) best = { rtt, offset: host - before - rtt / 2 };
 	}
-	if (!(best.rtt <= 10)) throw Error('cannot place the page on the host clock: ' + best.rtt + ' ms');
-	return best.offset;
+	if (!(best.rtt <= limit)) throw Error('cannot place the page on the host clock: ' + best.rtt + ' ms');
+	return best;
 }
 
 // Prepare the stamped clip before negotiating media. Call play once connected.
@@ -95,12 +104,13 @@ const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 async function refreshInterval() {
 	const frame = () => new Promise(requestAnimationFrame);
 	let previous = await frame();
-	let interval = Infinity;
+	const intervals = [];
 	for (let i = 0; i < 30; ++i) {
 		const time = await frame();
-		interval = Math.min(interval, time - previous);
+		intervals.push(time - previous);
 		previous = time;
 	}
+	const interval = median(intervals);
 	if (!(interval > 0)) throw Error('unknown display refresh interval');
 	return interval;
 }

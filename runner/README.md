@@ -237,8 +237,10 @@ locks the `tc` commands of every epoch-1 profile in both suites.
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
 packets it already scheduled. Each step lands at `origin_ms + warmup_s + at`.
-Both runners keep one `tc` open per link end, so no queue change waits for a new
-process to get a CPU.
+Both runners keep one `tc` open per link end. A/V reads interface counters
+through persistent `ip -batch` processes and Voice reuses its caller's `ip`
+process to rotate the address. No live step waits for a new process to get a CPU.
+Changes due together share the preceding traffic window and run in one wakeup.
 
 `impairment.report.json` holds raw `ip -s link` and `tc -s qdisc` snapshots
 from the start, every step and the end, plus bytes per direction and scheduled

@@ -91,4 +91,3 @@ Implementation steps:
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - gated on accurate MoQ JS A/V presentation timing
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - exercises tightened `SpeakerClock` on Voice MoQ JS rows
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - gated on tightened `SpeakerClock`
-- [Eliminate supervisor fork stalls and adapter timing/port races](/quest/m0/deterministic-supervisors-and-adapter-races.md) - also updates `adapters/chromium/media.mjs` (`refreshInterval()` median)

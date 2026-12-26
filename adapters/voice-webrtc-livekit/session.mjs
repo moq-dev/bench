@@ -1,7 +1,6 @@
 // Run one LiveKit endpoint: the agent also owns the SFU.
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -49,19 +48,11 @@ function token(key, identity) {
 	return body + '.' + createHmac('sha256', key).update(body).digest('base64url');
 }
 
-async function freePort(open) {
-	const socket = open();
-	await once(socket, 'listening');
-	const { port } = socket.address();
-	socket.close();
-	await once(socket, 'close');
-	return port;
-}
-
 async function startServer() {
 	const key = randomBytes(32).toString('hex');
-	const udp = await freePort(() => createSocket('udp4').bind(0, config.bind_ip));
-	const port = await freePort(() => net.createServer().listen(0, HOST));
+	// Each run owns the agent netns. Let LiveKit bind the same ports as the A/V SFU.
+	const port = 7880;
+	const udp = 7882;
 	const settings = {
 		port,
 		bind_addresses: [HOST],

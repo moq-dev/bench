@@ -69,7 +69,7 @@ export function writeWav(path, pcm) {
 }
 
 // The local end of Chromium's QUIC socket, as the kernel lists it in this network namespace.
-export function localHop(endpoint, table = readFileSync('/proc/net/udp', 'utf8')) {
+export function localHop(endpoint, accepted, table = readFileSync('/proc/net/udp', 'utf8')) {
 	const [host, port] = endpoint.split(':');
 	const hex = (number, width) => number.toString(16).toUpperCase().padStart(width, '0');
 	const remote = `${host.split('.').reverse().map((byte) => hex(Number(byte), 2)).join('')}:${hex(Number(port), 4)}`;
@@ -78,9 +78,10 @@ export function localHop(endpoint, table = readFileSync('/proc/net/udp', 'utf8')
 		const [, from, to] = line.trim().split(/\s+/);
 		if (to !== remote) continue;
 		const [ip, bound] = from.split(':');
-		found.push(`${ip.match(/../g).reverse().map((byte) => parseInt(byte, 16)).join('.')}:${parseInt(bound, 16)}`);
+		const local = `${ip.match(/../g).reverse().map((byte) => parseInt(byte, 16)).join('.')}:${parseInt(bound, 16)}`;
+		if (accepted.includes(local)) found.push(local);
 	}
-	if (found.length !== 1) throw Error(`expected one socket to ${endpoint}, got ${found}`);
+	if (found.length !== 1) throw Error(`expected one socket to ${endpoint} accepted from ${accepted}, got ${found}`);
 	return found[0];
 }
 
@@ -197,15 +198,8 @@ async function watchDials(context, page, endpoint, fail) {
 
 // Place a page's performance clock on CLOCK_MONOTONIC. Both tick together, so keep the tightest reading.
 export async function calibrate(page) {
-	let best;
-	for (let i = 0; i < 30; ++i) {
-		const before = monotonic();
-		const now = await page.evaluate(() => performance.now());
-		const rtt = monotonic() - before;
-		if (!best || rtt < best.rtt) best = { rtt, offset: before + rtt / 2 - now };
-	}
-	if (best.rtt > 10) throw Error(`cannot place the page on the host clock: ${best.rtt} ms round trip`);
-	return { ...best, toHost: (ms) => ms + best.offset, toPage: (ms) => ms - best.offset };
+	const { rtt, offset } = await page.evaluate(async () => (await import('./media.mjs')).clockSample());
+	return { rtt, offset, toHost: (ms) => ms + offset, toPage: (ms) => ms - offset };
 }
 
 // Run one A/V role for browser.py: its config on stdin, the captured frames on stdout, and what `run`
