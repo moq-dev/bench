@@ -176,7 +176,7 @@ async function caller() {
 	// Count only signaling connections that received a frame, omitting the URL's access token.
 	const signaling = [];
 	page.page.on('websocket', (socket) => {
-		socket.once('framereceived', () => signaling.push(new URL(socket.url()).hostname));
+		socket.once('framereceived', () => signaling.push({ local: null, remote: new URL(socket.url()).host, monotonic_ms: monotonic() }));
 	});
 	const speak = async () => page.toHost((await page.call('speak')).origin);
 	let origin;
@@ -217,7 +217,7 @@ async function caller() {
 	}
 	// The agent takes the SFU down once it finishes, so observe the session first.
 	await report(page, 'downlink_timestamps', { origin_ms: began, audio }, {
-		connect_ms, signaling_hosts: signaling,
+		connect_ms, signaling,
 		// The room's tap hears its own device, so nothing was added.
 		...(room && { presentation: { device: 'room' } }),
 		versions: { chromium: page.version },
