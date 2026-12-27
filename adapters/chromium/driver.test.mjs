@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { calibrate, localHop, monotonic, open, publish, published, writeWav } from './driver.mjs';
+import { calibrate, driveVoice, localHop, monotonic, open, publish, published, writeWav } from './driver.mjs';
+import { mintToken, startLiveKit } from './livekit.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'driver-'));
 test.after(() => rmSync(work, { recursive: true }));
@@ -92,4 +93,40 @@ test('a capture is mono 48 kHz PCM16', () => {
 	writeWav(path, Buffer.alloc(960));
 	const wav = readFileSync(path);
 	assert.deepEqual([wav.length, wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt32LE(40)], [1004, 1, 48000, 960]);
+});
+
+test('LiveKit tokens contain the benchmark grants and verify with HS256', async () => {
+	const token = mintToken('secret', 'caller', { roomJoin: true, canPublish: true });
+	const [header, body, signature] = token.split('.');
+	assert.deepEqual(JSON.parse(Buffer.from(header, 'base64url')), { alg: 'HS256', typ: 'JWT' });
+	const { exp, ...claims } = JSON.parse(Buffer.from(body, 'base64url'));
+	assert.deepEqual(claims, { iss: 'bench', sub: 'caller', video: { room: 'bench', roomJoin: true, canPublish: true } });
+	assert.ok(exp > Date.now() / 1000);
+	const key = await crypto.subtle.importKey('raw', Buffer.from('secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+	assert.ok(await crypto.subtle.verify('HMAC', key, Buffer.from(signature, 'base64url'), Buffer.from(header + '.' + body)));
+});
+
+test('LiveKit startup rejects a child that exits before readiness', { timeout: 60_000 }, async () => {
+	await using resources = new AsyncDisposableStack();
+	const launch = (command) => startLiveKit({ resources, ip: '127.0.0.1', voice: true, command });
+	await assert.rejects(launch('false'), /livekit-server exited/);
+	await assert.rejects(launch(join(work, 'missing')), { code: 'ENOENT' });
+});
+
+test('driveVoice emits event anchors and propagates page failures', { timeout: 60_000 }, async () => {
+	const configPath = file('voice.json', JSON.stringify({
+		role: 'caller', uplink: file('uplink.wav', ''), downlink: file('downlink.wav', ''),
+		output_dir: work, control_dir: work, events_out: file('events.jsonl', ''),
+	}));
+	const script = file('voice-page.mjs', "globalThis.boom = () => reportError(Error('voice page failed'))");
+	const origin_ms = monotonic();
+	await assert.rejects(driveVoice(configPath, () => ({ page: script }), async ({ page, signal, saveTimestamps }) => {
+		await signal('utterance', { origin_ms });
+		const timestamps = { origin_ms, audio: [] };
+		saveTimestamps(timestamps);
+		assert.deepEqual(JSON.parse(readFileSync(join(work, 'downlink_timestamps.json'))), timestamps);
+		await page.evaluate(() => boom());
+		return new Promise(() => {});
+	}), /voice page failed/);
+	assert.deepEqual(JSON.parse(readFileSync(join(work, 'events.jsonl'))), { event: 'utterance_started', monotonic_ms: origin_ms });
 });

@@ -26,6 +26,7 @@ interface Step {
 	run?: string;
 	if?: string;
 	with?: Record<string, unknown>;
+	"continue-on-error"?: boolean;
 }
 interface Job {
 	"runs-on": string | string[];
@@ -75,6 +76,12 @@ test("everything runs for main of this repository only", () => {
 	}
 });
 
+test("a finished run is never replaced by measuring again", () => {
+	expect(jobs.measure.if).toContain(" && github.run_attempt == 1");
+	// An interrupted upload is still repeated alone.
+	expect(jobs.upload.if).toContain("github.run_attempt > 1");
+});
+
 test("only measuring runs on our own machine", () => {
 	expect(jobs.measure["runs-on"]).toContain("self-hosted");
 	const { measure: _, ...later } = jobs;
@@ -90,25 +97,106 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 		["upload", "build"],
 		["build", "deploy"],
 	]) {
-		const [sent, ...others] = using(from, "upload");
-		expect([from, others]).toEqual([from, []]);
-		expect(jobs[from].outputs?.artifact).toBe(`\${{ steps.${sent.id}.outputs.artifact-id }}`);
+		const [sent, ...again] = using(from, "upload");
+		// Only the machine that measures is wiped with the run on it, so it sends the same file again if that failed.
+		const { "continue-on-error": tolerated, id, ...upload } = sent;
+		expect([from, tolerated ?? false]).toEqual([from, from === "measure"]);
+		const second = {
+			...upload,
+			id: "resealed",
+			if: `!cancelled() && steps.${id}.outcome == 'failure'`,
+			...(from === "measure" && { with: { ...upload.with, overwrite: false } }),
+		};
+		expect(again).toEqual(tolerated ? [second] : []);
+		expect(jobs[from].outputs?.artifact).toBe(
+			`\${{ ${[...again, sent].map((each) => `steps.${each.id}.outputs.artifact-id`).join(" || ")} }}`,
+		);
 		// A name could be taken over by a later artifact. An ID can't.
-		expect(using(to, "download").map((each) => each.with)).toEqual([
-			{ "artifact-ids": `\${{ needs.${from}.outputs.artifact }}`, path: expect.any(String) },
-		]);
+		const [download, ...earlier] = using(to, "download");
+		expect(download.with).toEqual({
+			"artifact-ids": `\${{ needs.${from}.outputs.artifact }}`,
+			path: expect.any(String),
+		});
+		expect(earlier.map((each) => each.if)).toEqual(
+			to === "upload"
+				? [
+						"github.run_attempt > 1 && inputs.action != 'publish' && inputs.action != 'deploy' && needs.measure.result != 'success'",
+						"inputs.action == 'publish'",
+					]
+				: [],
+		);
+	}
+});
+
+test("a finished run is kept even if its check fails, and nothing else is", () => {
+	const measured = jobs.measure.steps.findIndex((each) => each.id === "measured");
+	expect(jobs.measure.steps[measured - 1].name).toBe("Describe this host");
+	const after = jobs.measure.steps.slice(measured + 1);
+	expect(after.map((each) => [each.id, each.if])).toEqual([
+		[undefined, undefined],
+		["seal", "!cancelled() && steps.measured.outcome == 'success'"],
+		["sealed", "!cancelled() && steps.seal.outcome == 'success'"],
+		["resealed", "!cancelled() && steps.sealed.outcome == 'failure'"],
+	]);
+});
+
+test("only this workflow's runs of main can be published later", async () => {
+	const steps = jobs.upload.steps.filter((each) => each.if === "inputs.action == 'publish'");
+	expect(steps.map((each) => each.name ?? each.with?.["artifact-ids"])).toEqual([
+		"Accept only what this workflow measured on main",
+		`\${{ inputs.measured }}`,
+	]);
+	const bin = join(temp, "gh");
+	mkdirSync(bin);
+	expect(steps[1].with?.repository).toBe(`\${{ github.repository }}`);
+	expect(steps[1].with?.["run-id"]).toBe(`\${{ steps.${steps[0].id}.outputs.run_id }}`);
+	const output = join(bin, "output");
+	const accepts = async (run: object, overrides = {}, id = "42") => {
+		const artifact = { name: "run", expired: false, workflow_run: { id: 17 }, ...overrides };
+		writeFileSync(
+			join(bin, "gh"),
+			`#!/usr/bin/env bash
+case "$2" in
+  repos/moq-dev/bench/actions/artifacts/42) jq -r "$4" <<< '${JSON.stringify(artifact)}' ;;
+  repos/moq-dev/bench/actions/runs/17) jq -r "$4" <<< '${JSON.stringify(run)}' ;;
+  *) exit 1 ;;
+esac
+`,
+			{ mode: 0o755 },
+		);
+		const env = { GITHUB_REPOSITORY: "moq-dev/bench", ARTIFACT: id, GITHUB_OUTPUT: output };
+		return (await step("upload", steps[0].name ?? "", temp, env, bin)).ok;
+	};
+	const run = {
+		path: ".github/workflows/bench.yml",
+		head_branch: "main",
+		head_repository: { full_name: "moq-dev/bench" },
+	};
+	expect(await accepts(run)).toBeTrue();
+	expect(readFileSync(output, "utf8")).toBe("run_id=17\n");
+	expect(await accepts(run, { name: "data" })).toBeFalse();
+	expect(await accepts(run, { expired: true })).toBeFalse();
+	expect(await accepts(run, { workflow_run: null })).toBeFalse();
+	expect(await accepts(run, {}, "42,43")).toBeFalse();
+	for (const other of [
+		{ path: ".github/workflows/other.yml" },
+		{ head_branch: "feature" },
+		{ head_repository: { full_name: "someone/bench" } },
+	]) {
+		expect(await accepts({ ...run, ...other })).toBeFalse();
 	}
 });
 
 test("GITHUB_TOKEN only reads, and checkouts do not keep it", () => {
 	for (const { value } of workflows) {
 		expect(value.permissions).toEqual({ contents: "read" });
-		for (const job of Object.values(value.jobs)) {
-			expect(job.permissions).toBeUndefined();
+		for (const [name, job] of Object.entries(value.jobs)) {
+			// Reading an earlier run's artifact takes one more permission to read.
+			expect(job.permissions).toEqual(name === "upload" ? { contents: "read", actions: "read" } : undefined);
 			for (const step of job.steps.filter((each) => each.uses)) {
 				expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
 				if (step.uses?.startsWith("actions/checkout@")) {
-					expect(step.with).toEqual({ "persist-credentials": false });
+					expect(step.with?.["persist-credentials"]).toBeFalse();
 				}
 			}
 		}
@@ -170,12 +258,14 @@ test("a run reaches the upload sealed and whole", async () => {
 	const RUN_ID = "2027-01-05T0312Z-adc5a46";
 	const measured = join(temp, "measured");
 	const sealed = join(measured, "temp/run.tar.age");
-	await Bun.write(join(measured, `bench-runs/${RUN_ID}/index.json`), "the real numbers");
+	await Bun.write(join(measured, `temp/${RUN_ID}/index.json`), "the real numbers");
 	await Bun.write(join(measured, "temp/host.json"), "{}");
+	// The run's own checkout, which has no changes yet. A git hook sets GIT_DIR, which would point at the real one.
+	await Bun.write(join(measured, ".gitignore"), "*\n");
+	await Bun.$`git init --quiet`.cwd(measured).env({ PATH: process.env.PATH });
 
 	const seal = (run: string) =>
 		step("measure", "Seal the run", measured, {
-			HOME: measured,
 			RUNNER_TEMP: join(measured, "temp"),
 			RUN_ID: run,
 			BUNDLE_RECIPIENT: recipient,
@@ -184,7 +274,11 @@ test("a run reaches the upload sealed and whole", async () => {
 		const root = join(temp, machine);
 		mkdirSync(root);
 		cpSync(sealed, join(root, "run.tar.age"));
-		const { ok } = await step("upload", "Open the run", root, { RUNNER_TEMP: root, BUNDLE_KEY: key });
+		const { ok } = await step("upload", "Open the run", root, {
+			RUNNER_TEMP: root,
+			BUNDLE_KEY: key,
+			GITHUB_OUTPUT: join(root, "output"),
+		});
 		return { ok, index: join(root, "run", RUN_ID, "index.json") };
 	}
 
@@ -197,6 +291,9 @@ test("a run reaches the upload sealed and whole", async () => {
 	expect((await open("damaged")).ok).toBeFalse();
 	// Half a pipe is no run.
 	expect((await seal("another-run")).ok).toBeFalse();
+	// Only this machine can tell that a run measured something other than the commit it names.
+	await Bun.write(join(measured, ".gitignore"), "temp\n");
+	expect(await seal(RUN_ID)).toMatchObject({ ok: false, output: "?? .gitignore\n" });
 });
 
 test("a link in the built site stops the deploy", async () => {
@@ -213,22 +310,20 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 	expect(suite.options).toEqual(Object.keys(KNOWN));
 	expect(bench.env).toEqual({ SUITE: `\${{ inputs.suite }}` });
 	const root = join(temp, "suites");
-	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@"\n');
+	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@" >&2\n');
 	chmodSync(join(root, "bin/python3"), 0o755);
+	mkdirSync(join(root, "run/x"), { recursive: true });
 	const say = async (job: string, name: string, SUITE: string) => {
-		const env = { SUITE, RUN_ID: "x", HOME: root, RUNNER_TEMP: root };
+		const env = { SUITE, RUN_ID: "x", RUNNER_TEMP: root };
 		const { ok, output } = await step(job, name, root, env, join(root, "bin"));
 		expect(ok).toBeTrue();
 		return output;
 	};
 	for (const [suite, module] of Object.entries({ av: "runner", voice: "runner.voice" })) {
-		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/bench-runs/x\n`);
-		await say("measure", "Validate the run and describe this host", suite);
-		expect(readFileSync(join(root, "host.json"), "utf8")).toBe(
-			`-m publish check --suite ${suite} ${root}/bench-runs/x\n`,
-		);
+		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/x\n`);
+		expect(await say("measure", "Validate the run", suite)).toBe(`-m publish check --suite ${suite} ${root}/x\n`);
 		expect(await say("upload", "Validate it again, upload it, then point its suite's latest at it", suite)).toBe(
-			`-m publish upload --suite ${suite} ${root}/run/x ${root}/run/host.json\n`,
+			`-m publish upload --suite ${suite} ${root}/run/x/ ${root}/run/host.json\n`,
 		);
 	}
 	// The shell supplies JS dependencies for both suites. Only Voice warms native builds.
@@ -246,7 +341,7 @@ test("publish compares the uploaded run with its immediate predecessor in the sa
 	const steps = jobs.upload.steps;
 	const index = steps.findIndex((each) => each.name === name);
 	expect(steps[index].if).toBe("inputs.action != 'deploy'");
-	expect(steps[index]).toMatchObject({ env: { RUN_ID: "${{ needs.measure.outputs.run_id }}" } });
+	expect(steps[index]).toMatchObject({ env: { RUN_ID: `\${{ steps.open.outputs.run_id }}` } });
 	expect(steps[index - 1].run).toContain("publish pull");
 	expect(steps[index + 1].id).toBe("data");
 	for (const [suite, pointer] of Object.entries({ av: "latest.json", voice: "voice-latest.json" })) {
