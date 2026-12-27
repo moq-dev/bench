@@ -87,12 +87,17 @@ jobs:
             voice) module=runner.voice ;;
           esac
           nix develop --command python3 -m "$module" "$RUNNER_TEMP/$RUN_ID"
-      - name: Validate the run and describe this host
+      - name: Describe this host
+        run: >-
+          nix develop --command python3 -c
+          'import json; from publish import run; print(json.dumps(run.machine()))'
+          > "$RUNNER_TEMP/host.json"
+      - name: Validate the run
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: >-
           nix develop --command
-          python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > "$RUNNER_TEMP/host.json"
+          python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > /dev/null
       # Anyone can download the artifacts of a public repository, and nothing is published yet.
       # This machine is wiped after the job, so a run that fails the check is kept too. `publish` can still take it.
       # But a later checkout is always clean, so only this one can refuse a run that didn't measure its commit.
@@ -184,6 +189,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.measured }}
           github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
           path: ${{ runner.temp }}
       - name: Open the run
         id: open

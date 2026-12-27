@@ -132,6 +132,7 @@ test("a finished run is kept even if its check fails, and nothing else is", () =
 	const after = jobs.measure.steps.slice(jobs.measure.steps.findIndex((each) => each.id === "measured") + 1);
 	expect(after.map((each) => [each.id, each.if])).toEqual([
 		[undefined, undefined],
+		[undefined, undefined],
 		["seal", "!cancelled() && steps.measured.outcome == 'success'"],
 		["sealed", "!cancelled() && steps.seal.outcome == 'success'"],
 		["resealed", "!cancelled() && steps.sealed.outcome == 'failure'"],
@@ -305,8 +306,9 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 	};
 	for (const [suite, module] of Object.entries({ av: "runner", voice: "runner.voice" })) {
 		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/x\n`);
-		await say("measure", "Validate the run and describe this host", suite);
-		expect(readFileSync(join(root, "host.json"), "utf8")).toBe(`-m publish check --suite ${suite} ${root}/x\n`);
+		await say("measure", "Describe this host", suite);
+		await say("measure", "Validate the run", suite);
+		expect(readFileSync(join(root, "host.json"), "utf8")).toContain("-c import json; from publish import run; print(json.dumps(run.machine()))");
 		expect(await say("upload", "Validate it again, upload it, then point its suite's latest at it", suite)).toBe(
 			`-m publish upload --suite ${suite} ${root}/run/x/ ${root}/run/host.json\n`,
 		);
