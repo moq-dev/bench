@@ -81,12 +81,33 @@ beside the numbers it touches. Reread it whenever an adapter changes.
 - A pointer is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
 - The commit in `run.json` comes from the run ID, and the host is what `check` printed on the machine that measured.
 
+### Resources
+
+Each seed carries `resources.<role>.cpu_per_s` and `resources.<role>.peak_rss_mb`.
+A/V measures sender and receiver after warmup through the end of the scored clip.
+Voice uses `active_ms` in `presentation.json`, from the first turn's origin to the
+last sample presented in either direction. This includes any silence an adapter
+records while draining the call. Longer quiet tails can lower average CPU.
+The server is the separate
+relay or SFU worker. Its values are null on direct calls.
+
+The publisher joins the capture PIDs to `ns_pid` in `host.jsonl`. Each sampled process
+belongs to its nearest role ancestor, including itself. CPU is the sum of process CPU
+seconds since the first sample divided by elapsed seconds through the last sample,
+so one busy core reads as 1. Peak RSS is the largest simultaneous sum of resident
+bytes divided by 1,000,000. Shared pages can count once per process. Sampling once a
+second misses peaks and processes between samples and work after a child's last reading.
+Only snapshots with every role root count, and the window must contain at least two.
+The first and last complete snapshots can span less than the full media window.
+Endpoint figures include adapter drivers, media capture and any simulated room, which vary by row.
+
 ### Bitrate
 
-A picture score never appears without `link.bitrate_bps`, which `run.py` works out again from the raw counters in
-`impairment.report.json`: all that entered the impaired link during the scored seconds, the same ones VMAF covers. The
-kernel counts it, so it means the same for every stack: video, sound, headers, resends, probing and every size sent.
-Packets the link dropped are not in it. The runner's README says [how the ends are cut](../runner/README.md#impairment).
+Picture scores come with two wire rates in the media direction. `run.py` recomputes both from the kernel
+counters in `impairment.report.json` over the scored seconds. Offered bitrate (`link.offered_bitrate_bps`)
+includes every packet entering the queue, including drops. Delivered bitrate (`link.bitrate_bps`) measures
+transmissions adjusted for the change in queue backlog. Both include audio, video, headers, retransmissions,
+probing and every size sent. The runner documents [how it samples the counters](../runner/README.md#impairment).
 
 `encoded_bytes` can't be that number. Each stack fills it from its own counters, always for the whole call and with Opus,
 but they count different things:

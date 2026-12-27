@@ -2,7 +2,7 @@
 
 import type { Adapter, AnyRun, Link, Metric, Seed } from "@/lib/data";
 import { format } from "@/lib/readout";
-import { facts } from "@/lib/views";
+import { facts, resources } from "@/lib/views";
 
 /** A place where the agent's transcript differs. `heard` is null for a word that is gone, and `before` marks one nobody said. */
 export type Slip = { word: number; heard: string | null } | { before: number; heard: string };
@@ -79,6 +79,7 @@ export const TABLES = [
 		label: "Caller to agent",
 		keys: [
 			"uplink.end_of_turn_ms",
+			"uplink.trailing_lost_ms",
 			"uplink.wer",
 			"uplink.speech_coverage_pct",
 			"uplink.entity_accuracy_pct",
@@ -105,6 +106,7 @@ export const TABLES = [
 			"downlink.ttfa_ms",
 			"downlink.latency_ms.p50",
 			"downlink.latency_ms.p95",
+			"downlink.latency_ms.p99",
 			"downlink.speech_coverage_pct",
 			"downlink.audio_coverage_pct",
 			"downlink.silence_pct",
@@ -136,6 +138,7 @@ export const TABLES = [
 			"aec.speech_coverage_pct",
 		],
 	},
+	resources("caller", "agent", "server"),
 ];
 
 /** The tables with only the metrics someone scored. */

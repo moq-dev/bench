@@ -18,12 +18,15 @@ from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import verify
+from . import resources
 
 FORMAT = 1
 SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 BITRATE = "link.bitrate_bps"
-KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE]
+OFFERED = "link.offered_bitrate_bps"
+KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE, OFFERED,
+        *resources.keys("sender", "receiver")]
 # Why a cell has no numbers. A published run has none of these.
 GAPS = ("missing", "void", "failed")
 # What a description of the machine that measured holds.
@@ -70,15 +73,29 @@ def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, 
             "adapter.json", "impairment.report.json", "presentation.json", "report.json", preview=preview)
         verdict = impairment.pop("verdict", None)
         # The runner compared origin_ms with timestamps.json, which is too large to publish.
-        if verdict != verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms"))):
+        try:
+            checked = verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms")), path / "wire_series.jsonl")
+        except ValueError as error:
+            if "wire series" in str(error):
+                raise ValueError("impairment.report.json does not support its verdict") from error
+            raise
+        if verdict != checked:
             raise ValueError("impairment.report.json does not support its verdict")
         if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
             raise ValueError("presentation.json names the wrong plane or source")
-        values = metrics(report)
+        values = metrics(report, cell.dynamic)
+        if values["video.unreadable_frames"] > sum(report["video"]["resolution_histogram"].values()):
+            raise ValueError("more unreadable_frames than scored presentations")
         if cell.scenario == "clean":
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
         values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
+        values[OFFERED] = 8000 * verdict["offered_bytes"] / verdict["scored_ms"]
+        start = impairment["origin_ms"] + 1000 * POLICY["warmup_s"]
+        peer = "receiver" if cell.mode == "sender" else "sender"
+        pids = impairment["pids"]
+        values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer,
+                                        manifest["peer"].get("server_pid"), (start, start + 1000 * POLICY["duration_s"][cell.scenario])))
     return hashes, dict(
         metrics=values, resolutions=report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],
@@ -147,11 +164,13 @@ def scenario(group: str, name: str) -> dict:
     """Describe the link each way, for each end the impaired client can hold."""
     links = {}
     for mode in ("sender", "receiver"):
-        profile = tomllib.loads(Cell(next(iter(ROWS)), group, name, mode).profile(SEEDS[0]))
+        profile = Cell(next(iter(ROWS)), group, name, mode).profile_data(SEEDS[0])
         links[mode] = {way: link(profile.get(way, {})) for way in ("up", "down")}
     min_ms, max_ms = scenario_budget(name)
+    dynamic = bool(links["sender"]["up"]["steps"])
+    scored = [key for key, metric in CATALOG["metrics"].items() if dynamic or not metric.get("dynamic")]
     return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name],
-                preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
+                metrics=scored, preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
 
 
 def machine() -> dict:

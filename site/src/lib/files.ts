@@ -15,6 +15,7 @@ export interface Docs {
 const EVIDENCE = {
 	"report.json": "The grader's metrics for this seed",
 	"timeline.jsonl": "One line per captured frame: delay, lip sync, freeze, size, warmup or scored",
+	"wire_series.jsonl": "Every 100 ms from source start, bytes sent, queued bytes and cumulative drops each way",
 	"comparison.mp4":
 		"Source and received video side by side. Measured runs show Sintel, \u00a9 Blender Foundation, CC BY 3.0",
 	"adapter.json": "Transport, codecs, route, layers and versions, as observed while running",
@@ -50,7 +51,7 @@ const FIELDS = {
 	'metrics["<metric>"]':
 		"`label`, `unit`, `better` (`lower`, `higher`, `zero`, or `none` for a cost that is not a score), `objective` (true only for delivery completeness) and `with`: metrics you must report beside it.",
 	'scenarios["<suite>/<scenario>"]':
-		"The exact link in each direction, with every capacity step and any `preset`, `min_latency_ms` or `max_latency_ms` bounds.",
+		"The applicable metrics (recovery only after a capacity step up), the exact link in each direction, with every capacity step and any `preset`, `min_latency_ms` or `max_latency_ms` bounds.",
 	notes:
 		"What is not equal between stacks (shipped bitrates, encoders, playout buffers, latency controls). Read these before comparing them.",
 	"epoch, schema_version": "Compare runs only when both match.",
@@ -59,7 +60,7 @@ const FIELDS = {
 const RULES = [
 	"Never quote VMAF or ViSQOL without the metrics in its `with` list. They score only what arrived.",
 	"Never quote `video.freeze_pct` without `video.latency_ms.p95` (or vice versa): buffering trades delay for smoothness.",
-	"Never quote VMAF without `link.bitrate_bps`. Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
+	"Never quote VMAF without coverage, freeze, delivered bitrate (`link.bitrate_bps`) and offered bitrate (`link.offered_bitrate_bps`). Each stack keeps the bitrates it ships, so a better picture may only have cost more.",
 	"Check each seed’s `audio_bitrate_bps`. Never compare `audio.visqol_mos` across different Opus targets as transport quality.",
 	"Never rank stacks by VMAF per bit. VMAF levels off as the bitrate rises, so that favors whoever sends least.",
 	"Do not declare a subjective winner on latency, freezes, lip sync or VMAF without subjective tests; report paired trade-offs neutrally.",
@@ -68,6 +69,8 @@ const RULES = [
 	"Never compare runs whose `epoch` or `schema_version` differ.",
 	"Report the spread across seeds, not just the median.",
 	"Null means nothing was measured or the stack cannot enforce that latency bound. It is not zero.",
+	"Direct stacks have no relay or SFU, so `resources.server.*` is null.",
+	"Compare `resources.*` across runs only when `host` matches.",
 ];
 
 export const DOCS: Docs = {

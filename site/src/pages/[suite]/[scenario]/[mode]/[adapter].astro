@@ -3,6 +3,7 @@ import Bitrates from "@/components/Bitrates.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
 import Notes from "@/components/Notes.astro";
+import Reproduce from "@/components/Reproduce.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Seeds from "@/components/Seeds.astro";
 import Switch from "@/components/Switch.astro";
@@ -10,8 +11,8 @@ import Timeline from "@/components/Timeline.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
-import { format } from "@/lib/readout";
-import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
+import { format, resourceFacts } from "@/lib/readout";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, tables, tablesFor } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest()?.cells ?? {}).map((path) => {
@@ -52,6 +53,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		<p>{scenario.about}{modes.length > 1 ? ` ${MODES[at.mode].about}` : limited(media(scenario)) && ` This stack runs once. ${ONCE}`}</p>
 		<ul class="facts">{[...facts(media(scenario)), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}</ul>
 	</div>
+	<p><a href={`/${suite}/${name}/compare/?a=${at.adapter}&mode=${at.mode}`}>Compare stacks</a></p>
 
 	<Switch
 		label="Same network"
@@ -62,7 +64,10 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 	/>
 
 	{cell.status !== "ok" ? (
-		<Gap cell={cell} />
+		<Fragment>
+			<Gap cell={cell} />
+			<Reproduce run={run} path={at.path} />
+		</Fragment>
 	) : (
 		<Fragment>
 			<section class="seeded" aria-labelledby="watch">
@@ -81,14 +86,16 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 						<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
 					</p>
 				)}
-				<Timeline run={run} scenario={scenario} />
+				<Timeline run={run} scenario={scenario} mode={at.mode} />
 			</section>
+
+			<Reproduce run={run} path={at.path} />
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
-				<Seeds run={run} cell={cell} tables={TABLES} />
+				<Seeds run={run} cell={cell} tables={tablesFor(run, tables(scenario))} />
 				<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
 			</section>
 
@@ -115,9 +122,10 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 									: []),
 								["Encoder", seen.encoder],
 								...(seen.cpu_limited_pct == null ? [] : [
-									["CPU-limited encoding", format(seen.cpu_limited_pct, { unit: "%", better: "none" }) + " of call time" + (layers.length ? " (maximum across sending layers)" : "")] as [string, string],
+								["CPU-limited encoding", `${format(seen.cpu_limited_pct, { unit: "%", better: "none" })} of call time${layers.length ? " (maximum across sending layers)" : ""}`] as [string, string],
 								]),
 								["Decoder", seen.decoder],
+								...resourceFacts(run, seen),
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Screen capture", CAPTURE[seen.presentation]],
 								["Media by its own count, whole call", mb(seen.encoded_bytes)],

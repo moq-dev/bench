@@ -14,8 +14,10 @@ accepted them only with its seed list cut to 1, or its matrix cut to Clean.
 
 What remains is a rehearsal on the `nixos` runner, before the published run:
 
-- Record the full matrix with `python3 -m runner.voice`, unmodified: 747 captures, about
-  4 hours with grading on 8 cores. Nothing has recorded the impaired cells at seeds 2 and 3.
+- Record the full matrix with `python3 -m runner.voice`, unmodified.
+  The 10 adapters × 26 scenarios omit 5 echo cells without a browser and 54 budget
+  cells on the 6 unbudgeted rows, leaving 201 cells × 3 seeds = 603 captures.
+  Nothing has recorded the impaired cells at seeds 2 and 3.
 - Confirm that the packager accepts it unmodified.
 - Publish none of it. Its scores must not lead to a change in a gate, profile, formula or
   matrix.
@@ -29,14 +31,6 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 ## Hosts
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders
-
-## Required
-
-- [Add p99 latency, post-step recovery metrics, and A/V link-rate series](/quest/m0/p99-recovery-and-link-series.md) - rehearsal must exercise `p99` grading/packaging on the final `voice-epoch-1` schema
-- [Surface per-role CPU and RSS metrics from host.jsonl](/quest/m0/per-role-resource-metrics.md) - rehearsal must exercise capture-namespace PID/RSS attribution through the packager
-- [Tap MoQ JS A/V directly at canvas/AudioWorklet and tighten SpeakerClock](/quest/m0/bias-moq-js-direct-capture.md) - rehearsal must exercise the tightened `20 ms` `SpeakerClock` on Voice MoQ JS rows
-- [Mirror reverse-path impairment, drop uncongested Voice cellular profiles, and count A/V offered bytes](/quest/m0/bias-reverse-netem-and-voice-profiles.md) - rehearsal must exercise bidirectional Voice blackouts and the trimmed 26-scenario matrix
-- [Fix Voice null-EoT on dropped endings, in-band WebRTC signaling, and adapter timing/contract parity](/quest/m0/bias-voice-timing-signaling-and-eot.md) - rehearsal must exercise in-band WebRTC signaling, null-EoT/`trailing_lost_ms`, and adapter timing/contract fixes
 
 ## Related
 

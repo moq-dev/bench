@@ -20,7 +20,7 @@ from ..matrix import ROOT
 from ..netns import UNSHARE, checked, mismatch
 from ..supervisor import launch
 from .bundle import clean, fingerprint, index
-from .contract import merge_roles, verify_adapter, verify_synthesis
+from .contract import merge_roles, rebound_ms, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
 from .presentation import present
 from .matrix import (
@@ -98,12 +98,14 @@ def verify_call(path, cell, seed, floor, latency):
     direction = policy["direction"]
     backend = path / "backend.json"
     report = json.loads(backend.read_text())
+    rebind = policy["kind"] == "nat-rebind"
     manifest = verify_adapter(
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
-        expected_remote=report["endpoint"], expected_interface="veth-c")
+        expected_remote=report["endpoint"], expected_interface="veth-c",
+        require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-        profile=cell.profile, seed=seed, require_rebind=policy["kind"] == "nat-rebind",
+        profile=cell.profile, seed=seed, require_rebind=rebind,
         require_live_reply=policy["kind"] == "downlink-blackout")
     return manifest, verified
 

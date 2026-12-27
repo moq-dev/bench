@@ -95,7 +95,7 @@ class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 8), (voice, synthetic_voice, 13)):
+        for suite, made_up, files in ((run, synthetic, 9), (voice, synthetic_voice, 13)):
             cells = list(suite.matrix())
             with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -147,6 +147,38 @@ class Reports(unittest.TestCase):
             link = data["scenarios"][scenario]["links"]["sender"]["up"]
             chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
             self.assertEqual(len(chart.findall(".//{*}circle[@class='delay dot']")), 2)
+
+    def test_twenty_fps_cadence_is_not_frozen(self):
+        scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
+        path = f"{adapter}/{scenario}/sender"
+        data = dict(kind="preview", run_id=RUN, warmup_s=0, scenarios={scenario: run.scenario(*scenario.split("/"))},
+                    cells={path: dict(status="ok", seeds={"1": dict(metrics={report.DELAY: 120})})})
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / path / "1/timeline.jsonl"
+            file.parent.mkdir(parents=True)
+            file.write_text("\n".join(json.dumps(dict(capture_ms=at, latency_ms=120, phase="steady", fresh=True, height=720))
+                                        for at in range(100, 30_100, 50)))
+            link = data["scenarios"][scenario]["links"]["sender"]["up"]
+            chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
+            self.assertEqual(chart.findall(".//{*}path[@class='freeze']"), [])
+
+    def test_freeze_crossing_warmup_keeps_the_actual_gap(self):
+        scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
+        path = f"{adapter}/{scenario}/sender"
+        data = dict(kind="preview", run_id=RUN, warmup_s=1, scenarios={scenario: run.scenario(*scenario.split("/"))},
+                    cells={path: dict(status="ok", seeds={"1": dict(metrics={report.DELAY: 0})})})
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / path / "1/timeline.jsonl"
+            file.parent.mkdir(parents=True)
+            # A 200 ms gap across the boundary leaves 100 ms frozen after warmup.
+            count = (data["warmup_s"] + data["scenarios"][scenario]["duration_s"]) * 30
+            file.write_text("\n".join(json.dumps(dict(capture_ms=i * 1000 / 30, latency_ms=0,
+                                                    phase="warmup" if i < 30 else "steady", fresh=True, height=720))
+                                        for i in (27, *range(33, count))))
+            link = data["scenarios"][scenario]["links"]["sender"]["up"]
+            chart = ET.fromstring(report.timeline(data, Path(temp), scenario, "sender", {adapter: [path]}, link))
+            freezes = chart.findall(".//{*}path[@class='freeze']")
+            self.assertEqual([marker.attrib["d"] for marker in freezes], ["M226.00 298H228.86"])
 
     def test_on_grid_frames_stay_in_one_delay_segment(self):
         scenario, adapter = "bufferbloat/cellular-deep", "moq-native-direct"
@@ -253,12 +285,12 @@ class Reports(unittest.TestCase):
                     for label in (b"capacity", b"720p", b"360p", b'class="freeze"', b"Video delay"):
                         self.assertIn(label, chart)
             quality = files["latest/charts/clean-sender-bitrate-vmaf.svg"]
-            for label in [b"Frames received %", b"Frozen %", b"Kernel kb/s", b"VMAF", b"Video p95 ms", b'class="range"']:
+            for label in [b"Frames received %", b"Frozen %", b"Delivered kb/s", b"Offered kb/s", b"VMAF", b"Video p95 ms", b'class="range"']:
                 self.assertIn(label, quality)
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
             sweep = files["voice-latest/charts/budget-500-2500.svg"]
-            for label in [*VOICE_ROWS, "750 ms", "350 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", 'class="outage"']:
+            for label in [*VOICE_ROWS, "750 ms", "350 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", "Lost at end ms", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
             self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
@@ -351,6 +383,11 @@ class Cases:
         self.assertEqual(description["cells"].keys(), index["cells"].keys())
         for path, cell in description["cells"].items():
             self.assertEqual(cell["summary"], cell["summary"] | index["cells"][path])
+            served = description["adapters"][path.split("/")[0]]["topology"] in ("sfu", "relay")
+            for metric in ("cpu_per_s", "peak_rss_mb"):
+                key = f"resources.server.{metric}"
+                self.assertEqual(description["metrics"][key]["better"], "none")
+                self.assertEqual(cell["summary"][key] is not None, served)
         # Every listed file is there with its hash, and nothing else is.
         prefix = f"/test/{self.prefix}/"
         listing = self.held(f"{self.prefix}/files.json")
@@ -534,9 +571,15 @@ class Video(Cases, unittest.TestCase):
         self.assertEqual(run.CATALOG["adapters"].keys(), ROWS.keys())
         self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
         self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
+        for group, names in GROUPS.items():
+            for name in names:
+                description = run.scenario(group, name)
+                for key in ("label", "about"):
+                    self.assertEqual(description[key], run.CATALOG["scenarios"][f"{group}/{name}"][key])
+                self.assertTrue(description["label"] and description["about"])
         # Scores that only cover what arrived or trade off latency against freezes must name their pair.
-        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
-                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"}),
+        for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"}),
+                           ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"}),
                            ("video.freeze_pct", {"video.latency_ms.p95", "video.frames_received_pct"}),
                            ("video.latency_ms.p95", {"video.frames_received_pct", "video.freeze_pct"}),
                            ("audio.visqol_mos", {"audio.audio_coverage_pct", "audio.silence_pct"})):
@@ -545,6 +588,72 @@ class Video(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("suites", [])), run.CATALOG["suites"].keys())
             self.assertLessEqual(set(note.get("adapters", [])), run.CATALOG["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), run.CATALOG["metrics"].keys())
+
+    def test_cadence_barcode_and_sync_by_seed(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2/report.json"
+
+        def update(report):
+            report["video"].update(cadence_jitter_ms=33.3, unreadable_frames=7)
+            report["av_sync"].update(lip_sync_ms=dict(p05=-80, p50=-20, p95=10, p99=12, abs_p95=80))
+
+        self.rewrite(path, update)
+        _, measured = run.capture(root, self.impaired, 2)
+        values = measured["metrics"]
+        self.assertEqual(values["video.cadence_jitter_ms"], 33.3)
+        self.assertEqual(values["video.unreadable_frames"], 7)
+        self.assertEqual(values["av_sync.lip_sync_ms.p05"], -80)
+        self.assertEqual(values["av_sync.lip_sync_ms.abs_p95"], 80)
+        self.rewrite(path, lambda report: report["video"].update(unreadable_frames=301))
+        with self.assertRaisesRegex(ValueError, "unreadable_frames"):
+            run.capture(root, self.impaired, 2)
+
+    def test_wire_and_recovery_are_rechecked(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2"
+        wire = path / "wire_series.jsonl"
+        rows = wire.read_text().splitlines()
+        wire.unlink()
+        wire.write_text("\n".join(rows[:-1]))
+        with self.assertRaises(ValueError):
+            run.capture(root, self.impaired, 2)
+        wire.write_text("\n".join(rows))
+        self.rewrite(path / "report.json", lambda report: report["video"].update(
+            recovery=dict(time_to_720p_ms=None, time_to_latency_ms=None)))
+        with self.assertRaisesRegex(ValueError, "recovery"):
+            run.capture(root, self.impaired, 2)
+
+    def test_resource_trees_during_scored_seconds(self):
+        root = self.copy()
+        cell = next(c for c in self.cells if c.adapter == "moq-native-relay" and c.mode == "receiver")
+        path = root / cell.path / "1"
+        log = path / "host.jsonl"
+        start = 5 + POLICY["warmup_s"]
+        seconds = POLICY["duration_s"][cell.scenario]
+
+        def process(pid, parent, cpu, mb):
+            return dict(ns_pid=pid, pid=100 + pid, ppid=100 + parent, cpu_s=cpu, rss_bytes=mb * 10**6)
+
+        def snapshot(at):
+            # The peer sends. Its relay lives under a wrapper and has its own short-lived child.
+            extra = [process(7, 4, 2, 11)] if at == 1 else []
+            rows = [*extra, process(4, 5, 4 + at / 2, 8), process(5, 3, 3, 5),
+                    process(3, 1, 10 + at, 9 if at == 1 else 1), process(2, 1, 1 + at / 4, 6),
+                    process(1, 0, 8 * at + 8, 999)]
+            return json.dumps(dict(time_ns=(start + at) * 10**9, processes=rows))
+
+        log.unlink()
+        log.write_text("\n".join(snapshot(at) for at in (-1, 0, 1, seconds, seconds + 1)) + "\n")
+        metrics = run.capture(root, cell, 1)[1]["metrics"]
+        for role, cores, mb in (("sender", 1, 14), ("receiver", 0.25, 6), ("server", 0.5 + 2 / seconds, 19)):
+            self.assertEqual(metrics[f"resources.{role}.cpu_per_s"], cores)
+            self.assertEqual(metrics[f"resources.{role}.peak_rss_mb"], mb)
+        self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=99))
+        with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
+            run.capture(root, cell, 1)
+        self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=1))
+        with self.assertRaisesRegex(ValueError, "not a child"):
+            run.capture(root, cell, 1)
 
     def test_codec_settings_follow_the_seed(self):
         root = self.copy()
@@ -582,15 +691,31 @@ class Video(Cases, unittest.TestCase):
         seconds = POLICY["duration_s"][self.impaired.scenario]
 
         def count(report):
-            first, last = (reading[self.impaired.direction]["qdiscs"][0] for reading in report["scored"])
+            readings = [reading[self.impaired.direction] for reading in report["scored"]]
+            first, last = (reading["qdiscs"][0] for reading in readings)
             last.update(bytes=first["bytes"] + 124_000 * seconds, backlog=first["backlog"] + 1000 * seconds)
+            start, end = (reading["filters"][0]["options"]["actions"][0]["stats"] for reading in readings)
+            end.update(bytes=start["bytes"] + 150_000 * seconds)
 
         self.rewrite(path, count)
         with self.assertRaisesRegex(ValueError, "does not support its verdict"):
             run.capture(root, self.impaired, 2)
-        self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds))
+        self.rewrite(path, lambda report: report["verdict"].update(scored_bytes=125_000 * seconds, offered_bytes=150_000 * seconds))
+        wire = path.parent / "wire_series.jsonl"
+        rows = [json.loads(line) for line in wire.read_text().splitlines()]
+        report = json.loads(path.read_text())
+        begin = round(1000 * POLICY["warmup_s"])
+        end = begin + round(1000 * POLICY["duration_s"][self.impaired.scenario])
+        for row, reading in zip((row for row in rows if row["time_ms"] in (begin, end)), report["scored"]):
+            counters = reading[self.impaired.direction]["qdiscs"][0]
+            row[self.impaired.direction].update(bytes=counters["bytes"], backlog=counters["backlog"])
+        # `copy()` hard-links the fixture files. Replace this evidence file instead
+        # of writing through the link and changing the class-wide baseline.
+        wire.unlink()
+        wire.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual(measured["metrics"]["link.bitrate_bps"], 1_000_000)
+        self.assertEqual(measured["metrics"]["link.offered_bitrate_bps"], 1_200_000)
 
     def voided(self, cell, clean):
         """Name what only A/V evidence can get wrong."""
@@ -613,7 +738,7 @@ class Video(Cases, unittest.TestCase):
         """Lip sync offset is reported neutrally rather than gated on a symmetric Clean threshold."""
         root = self.copy()
         for seed in self.suite.SEEDS:
-            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p50=90, p95=95)))
+            self.rewrite(root / self.cells[0].path / str(seed) / "report.json", lambda value: value["av_sync"].update(lip_sync_ms=dict(p05=85, p50=90, p95=95, p99=98, abs_p95=95)))
         self.reindex(root)
         self.publish(root)
 
@@ -622,15 +747,69 @@ class Voice(Cases, unittest.TestCase):
     suite, made_up = voice, synthetic_voice
     modules = ((voice_bundle, "voice_matrix"), (voice, "matrix"), (synthetic_voice, "matrix"))
     # One of each transport on Clean, then on one of them a dropout each way, a cold connect, a new address and echo.
-    cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default")
+    cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default", "moq-js-relay")
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
+
+    def test_publish_rejects_missing_or_off_veth_webrtc_signaling(self):
+        cell = next(c for c in voice.matrix() if c.adapter == "webrtc-chrome-default" and c.profile == "clean")
+        for mutate in (lambda value: value.pop("signaling"),
+                       lambda value: value["signaling"][0].update(remote="127.0.0.1:50000")):
+            root = self.copy()
+            path = root / cell.path / "1/adapter.json"
+            self.rewrite(path, mutate)
+            self.reindex(root)
+            with self.assertRaisesRegex(ValueError, "signaling"):
+                voice.check(root)
+
+    def test_voice_capture_requires_kernel_seed_and_reverse_traffic(self):
+        cell = self.impaired
+        for mutate, message in (
+                (lambda value: value["raw"]["up"]["qdisc"]["options"].update(seed=1), "kernel netem seed"),
+                (lambda value: value["raw"]["down"]["qdisc"]["options"].pop("seed"), "kernel netem seed"),
+                (lambda value: value["veth"].update(down_bytes=0), "both directions")):
+            with self.subTest(message=message):
+                root = self.copy()
+                self.rewrite(root / cell.path / "2/backend.json", mutate)
+                with self.assertRaisesRegex(ValueError, message):
+                    voice.capture(root, cell, 2)
+
+    def test_resources_only_during_call(self):
+        root = self.copy()
+        cell = next(c for c in self.cells if c.adapter == "moq-js-relay")
+        path = root / cell.path / "1"
+        log = path / "host.jsonl"
+        before = voice.capture(root, cell, 1)[1]["metrics"]
+        self.assertGreater(before["resources.server.cpu_per_s"], 0)
+        self.assertGreater(before["resources.agent.peak_rss_mb"], 0)
+        self.assertGreater(before["resources.caller.cpu_per_s"], 0)
+        samples = [json.loads(line) for line in log.read_text().splitlines()]
+        # All roles exist during browser launch and shutdown. Neither is active speech.
+        outside = [dict(p, rss_bytes=10**10) for p in samples[0]["processes"]]
+        # A walk missing the relay cannot contribute a peak for either endpoint.
+        samples.insert(1, dict(time_ns=10**9, processes=[p for p in outside if p["ns_pid"] != 4]))
+        samples.insert(0, dict(time_ns=-10**9, processes=outside))
+        samples.append(dict(time_ns=samples[-1]["time_ns"] + 10**9, processes=outside))
+        log.unlink()
+        log.write_text("".join(json.dumps(sample) + "\n" for sample in samples))
+        self.assertEqual(voice.capture(root, cell, 1)[1]["metrics"], before)
+        self.rewrite(path / "backend.json", lambda data: data["pids"].update(agent=88))
+        self.rewrite(path / "impairment.report.json", lambda data: data["raw"]["pids"].update(agent=88))
+        with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
+            voice.capture(root, cell, 1)
 
     def test_catalog_covers_the_matrix(self):
         catalog = voice.CATALOG
         self.assertEqual(catalog["adapters"].keys(), VOICE_ROWS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
+        self.assertEqual(len(described), 26)
+        self.assertNotIn("cellular", catalog["groups"])
+        for scenario in described.values():
+            if "blackout_ms" in scenario:
+                for way, link in scenario["links"].items():
+                    self.assertEqual([step["loss_pct"] for step in link["steps"]], [100, 0])
+                    self.assertEqual(link["bits_per_second"] is None, way != scenario["direction"])
         grouped = {name: group["scenarios"] for name, group in voice.groups(described).items()}
         # The sweep borrows its default budget from the dropout tests. Nothing else is in two groups.
         borrowed = ["blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"]
@@ -648,9 +827,9 @@ class Voice(Cases, unittest.TestCase):
             self.assertLessEqual(set(note.get("adapters", [])), catalog["adapters"].keys())
             self.assertLessEqual(set(note.get("metrics", [])), catalog["metrics"].keys())
         # Words and lateness are one trade, so neither goes without the other, nor without what was heard.
-        for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
+        for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.speech_coverage_pct"}),
                            ("uplink.entity_accuracy_pct", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
-                           ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct"}),
+                           ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
                            ("uplink.rebind_wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
                            ("downlink.latency_ms.p95", {"downlink.audio_coverage_pct"}),
                            ("downlink.visqol_mos", {"downlink.audio_coverage_pct", "downlink.silence_pct"}),
@@ -683,6 +862,7 @@ class Voice(Cases, unittest.TestCase):
             "voided: other budget": ("max_latency_ms", edit(cell / "adapter.json", lambda value: value.update(max_latency_ms=1500))),
             "voided: wrong seed": ("wrong impairment", edit(cell / "backend.json", lambda value: value.update(seed=1))),
             "voided: step applied late": ("off schedule", edit(cell / "backend.json", lambda value: value["phase_evidence"][0].update(timestamp_ms=9000))),
+            "voided: one-way blackout": ("bidirectional", edit(cell / "backend.json", lambda value: value["phase_evidence"][0]["loss_by_direction"].update(down=0))),
             "voided: address never changed": ("rebind", edit(rebind / "backend.json", lambda value: value.update(rebinds=0))),
             "voided: reply already sent": ("unsent", edit(reply / "backend.json", lambda value: value["blackout"].update(end_delivered=dict(bytes=0, packets=0), loss_end_offered=dict(bytes=100, packets=1)))),
             "voided: edited verdict": ("does not support", edit(cell / "impairment.report.json", lambda value: value.update(impaired_bytes=1))),
@@ -690,6 +870,8 @@ class Voice(Cases, unittest.TestCase):
             "failed: Clean words": ("Clean failed wer", alone(clean / "report.json", lambda value: value["uplink"].update(wer=0.3))),
             "failed: Clean speech": ("speech coverage", alone(clean / "report.json", lambda value: value["uplink"].update(speech_coverage_pct=97))),
             "failed: Clean reply quality": ("visqol", alone(clean / "report.json", lambda value: value["downlink"].update(visqol_mos=4.3))),
+            "missing ending": ("trailing_lost_ms", alone(cell / "report.json", lambda value: value["uplink"].pop("trailing_lost_ms"))),
+            "false ending": ("end_of_turn_ms", alone(cell / "report.json", lambda value: value["uplink"].update(trailing_lost_ms=200, end_of_turn_ms=60))),
             "edited score": ("does not match transcript", edit(cell / "report.json", lambda value: value["uplink"].update(wer=0.0))),
             "missing coverage": ("speech_coverage_pct", alone(cell / "report.json", lambda value: value["uplink"].pop("speech_coverage_pct"))),
             "unlabelled score": ("no label for uplink.new", edit(cell / "report.json", lambda value: value["uplink"].update(new=1))),

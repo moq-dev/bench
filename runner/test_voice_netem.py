@@ -138,9 +138,11 @@ class VoiceNetem(Isolated):
                 key = "down_bytes" if profile == "tts-blackout-2000" else "up_bytes"
                 raw = json.loads((folder / "impairment.report.json").read_text())["raw"]
                 lost, restored = raw["phase_evidence"]
+                self.assertEqual(lost["loss_by_direction"], {"up": 1, "down": 1})
+                self.assertEqual(restored["loss_by_direction"], {"up": 0, "down": 0})
                 rows = [json.loads(line) for line in (folder / "wire_bytes_series.jsonl").read_text().splitlines()]
 
-                def sent(low, high):
+                def sent(low, high, key=key):
                     window = [row[key] for row in rows if low <= row["timestamp_ms"] <= high]
                     return window[-1] - window[0]
 
@@ -148,7 +150,8 @@ class VoiceNetem(Isolated):
                 self.assertGreaterEqual(stop - start, scenario_policy(profile)["blackout_ms"])
                 self.assertGreater(sent(0, lost["requested_ms"]), 0)
                 # Packets already queued still drain: a 500 ms queue plus 30 ms delay.
-                self.assertEqual(sent(start + 530, stop), 0)
+                for way in ("up_bytes", "down_bytes"):
+                    self.assertEqual(sent(start + 530, stop, way), 0)
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
 
     @on_linux
@@ -236,7 +239,7 @@ print(queue["qlen"], queue["backlog"] / queue["qlen"])
 import subprocess
 from unittest.mock import patch
 from runner.voice import network
-agent_mac = network.setup()
+_, agent_mac = network.setup()
 with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during rebind")):
     network.rotate(agent_mac)
 for command in (["ip"], ["ip", "-n", "agent"]):

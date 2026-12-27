@@ -116,6 +116,7 @@ globalThis.run = async (config) => {
 	if (role === 'peer') {
 		const report = await call('report', {});
 		manifest.versions.mediasoup = report.version;
+		manifest.server_pid = report.server_pid;
 		manifest.simulcast = { ...manifest.simulcast, sfu_rids: report.rids };
 		manifest.consumer_layers = report.consumer_layers;
 		if (config.mode === 'receiver') manifest.encoded_bytes = { down: report.offered.audio + report.offered.video };

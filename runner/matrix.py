@@ -1,5 +1,6 @@
 """The complete A/V matrix and its epoch-locked impairment inputs."""
 
+import copy
 import json
 import tomllib
 from dataclasses import dataclass
@@ -14,11 +15,13 @@ MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"
 SEEDS = (1, 2, 3)
 PRESETS = POLICY["presets"]
 SCENARIO_PRESET = POLICY.get("scenario_preset", {})
-GROUPS = {
-    "bufferbloat": ("clean", "cellular-step", "cellular-deep", "av-bloat"),
-    "livetok-parity": ("3g", "lossy-wifi", "low-bw", "bw-drop"),
-    "workloads": ("game-stream", "screen-share"),
-}
+SCENARIOS = tomllib.loads((ROOT / "profiles/epoch-1/scenarios.toml").read_text())["scenarios"]
+if SCENARIOS.keys() != POLICY["duration_s"].keys() or not SCENARIO_PRESET.keys() <= SCENARIOS.keys():
+    raise ValueError("A/V scenarios and policy disagree")
+GROUPS: dict[str, tuple[str, ...]] = {}
+for name, scenario in SCENARIOS.items():
+    group = scenario["group"]
+    GROUPS[group] = (*GROUPS.get(group, ()), name)
 
 
 def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
@@ -124,14 +127,31 @@ class Cell:
     def path(self):
         return Path(self.adapter, self.group, self.scenario, self.mode)
 
-    def profile(self, seed: int) -> str:
+    @property
+    def dynamic(self):
+        """Epoch 1 dynamic media links have exactly one drop followed by a step up."""
+        link = self.profile_data(SEEDS[0]).get(self.direction, {})
+        steps = link.get("steps", [])
+        if not steps:
+            return False
+        if (len(steps) != 2 or steps[0]["bits_per_second"] >= link["rate"]["bits_per_second"]
+                or steps[1]["bits_per_second"] <= steps[0]["bits_per_second"]):
+            raise ValueError(f"unsupported media steps for {self.path}")
+        return True
+
+    def profile_data(self, seed: int) -> dict:
         """Mirror the complete link when the original bottleneck points the other way."""
-        path = ROOT / "profiles" / "epoch-1" / self.group / f"{self.scenario}.toml"
-        data = tomllib.loads(path.read_text())
+        if self.scenario not in GROUPS.get(self.group, ()):
+            raise ValueError(f"unknown A/V scenario {self.group}/{self.scenario}")
+        data = copy.deepcopy(SCENARIOS[self.scenario])
+        del data["group"]
+        name = data.pop("name", self.scenario)
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
-        data["seed"] = seed
-        return tomli_w.dumps(data)
+        return dict(name=name, seed=seed, shared=True, **data)
+
+    def profile(self, seed: int) -> str:
+        return tomli_w.dumps(self.profile_data(seed))
 
 
 def matrix():

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import inspect
 import os
 import subprocess
 import sys
@@ -21,10 +22,21 @@ from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .transport import capture, verify
 
 
+def step_options(cell, work):
+    """Give each grader the applied media-link steps on the same clock as the frames."""
+    if not cell.dynamic:
+        return ()
+    report = json.loads((work / "evidence/impairment.report.json").read_text())
+    steps = [step["applied_ms"] - report["origin_ms"] for step in report["steps"] if step["direction"] == cell.direction]
+    if len(steps) != 2:
+        raise ValueError("dynamic cell requires one drop and one recovery step")
+    return "--drop-ms", str(steps[0]), "--recovery-ms", str(steps[1])
+
+
 def accept(cell, work: Path, destination: Path):
     """Move a graded capture's evidence beside its scores, and gate them."""
     report = json.loads((destination / "report.json").read_text())
-    values = metrics(report)
+    values = metrics(report, cell.dynamic)
     row = ROWS[cell.adapter]
     manifest = json.loads((work / "evidence/adapter.json").read_text())
     if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
@@ -44,10 +56,10 @@ def recheck(path, cell, seed):
     manifest = json.loads((path / "adapter.json").read_text())
     impairment = json.loads((path / "impairment.report.json").read_text())
     verdict = impairment.pop("verdict")
-    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]}):
+    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]}, path / "wire_series.jsonl"):
         raise ValueError("wrong impairment verdict")
     report = json.loads((path / "report.json").read_text())
-    values = metrics(report)
+    values = metrics(report, cell.dynamic)
     if cell.scenario == "clean":
         clean(report, values)
     return hashes
@@ -136,9 +148,12 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
                 raise ValueError(f"changed versions for {cell.adapter}")
             return source
 
+        measure_kwargs = {"diagnostic": diagnostic}
+        if "per_capture" in inspect.signature(measure).parameters:
+            measure_kwargs["per_capture"] = step_options
         completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,
                             ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept,
-                            diagnostic=diagnostic)
+                            **measure_kwargs)
         if not diagnostic:
             result = index(bundle, completed)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")

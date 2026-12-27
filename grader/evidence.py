@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import write_wav
-from .video import playout_end, playout_start
+from .video import freeze, playout_end, playout_start
 from .y4m import FPS, FRAME_MS, Video
 
 
@@ -54,8 +54,8 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
                 delay = math.floor((now - row["capture_ms"] + 1e-6) / FRAME_MS) * FRAME_MS
                 sync = row["lip_sync_ms"]
                 lip = "n/a" if sync is None else f"{sync - delay:+.0f} ms"
-                freeze = max(0, now - changed - FRAME_MS)
-                info = f"latency {row['latency_ms'] + delay:.0f} ms   freeze {freeze:.0f} ms   A-V {lip}"
+                freeze_ms = freeze(changed, now, 0) if changed is not None else 0
+                info = f"latency {row['latency_ms'] + delay:.0f} ms   freeze {freeze_ms:.0f} ms   A-V {lip}"
             phase = "SCORED" if now >= scored - 1e-6 else "WARMUP"
             print(
                 tick + 1,

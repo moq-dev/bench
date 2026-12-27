@@ -43,7 +43,7 @@ def good_report(scenario="clean"):
     report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1,
                   scenario=scenario, text_normalizer_version=TEXT_NORMALIZER_VERSION,
                   asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
-                  uplink=dict(paired, wer=0, entity_accuracy_pct=100),
+                  uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, trailing_lost_ms=0),
                   downlink=dict(paired, visqol_mos=4.6))
     if scenario == "aec":
         report["aecmos_model_sha256"] = AECMOS_MODEL[1]
@@ -124,6 +124,27 @@ def judged(test):
 
 
 class Isolated(Folder):
+    def assert_processes(self, folder):
+        """Join the inner role IDs (including the live relay or SFU) to one outer snapshot."""
+        pids = json.loads((folder / "backend.json").read_text())["pids"]
+        self.assertEqual(set(pids), {"caller", "agent"})
+        manifest = json.loads((folder / "adapter.json").read_text())
+        if manifest["topology"] in ("relay", "sfu"):
+            pids["server"] = manifest["agent"]["server_pid"]
+        self.assertEqual(len(set(pids.values())), len(pids))
+        for line in (folder / "host.jsonl").read_text().splitlines():
+            processes = json.loads(line)["processes"]
+            outer = {p["ns_pid"]: p["pid"] for p in processes}
+            if set(pids.values()) <= outer.keys():
+                parents = {p["pid"]: p["ppid"] for p in processes}
+                for role, pid in pids.items():
+                    parent = outer[pids["agent"]] if role == "server" else outer[1]
+                    child = outer[pid]
+                    while child != parent:
+                        child = parents[child]
+                return
+        self.fail(f"no host sample included {pids}")
+
     def setUp(self):
         super().setUp()
         # Fixture runs publish no scores, so they neither need an idle host nor
@@ -144,13 +165,15 @@ class VoiceRunner(Isolated):
             self.assertTrue(os.access(row.executable, os.X_OK))
         self.assertEqual({name for name, row in rows.items() if row.can_floor_min},
                          {"webrtc-pion-p2p", "webrtc-chrome-tuned"})
-        self.assertEqual({name for name, row in rows.items() if row.can_cap_max and not row.budgeted},
-                         {"webrtc-pion-p2p"})
+        self.assertEqual({name for name, row in rows.items() if row.can_cap_max and not row.budgeted}, set())
         self.assertEqual({name for name, row in rows.items() if row.budgeted},
                          {"moq-native-direct", "moq-native-relay", "moq-js-direct", "moq-js-relay"})
 
     def test_epoch_profiles_and_seeds(self):
         cells = list(voice_matrix())
+        self.assertEqual(len(cells), 201)
+        self.assertEqual(len(matrix.voice_profiles()), 26)
+        self.assertFalse(any(name.startswith("cellular-") for name in matrix.voice_profiles()))
         self.assertEqual(VOICE_SEEDS, (1, 2, 3))
         self.assertIn("nat-rebind", {cell.profile for cell in cells})
         self.assertIn("pareto-500-150", {cell.profile for cell in cells})
@@ -174,9 +197,14 @@ class VoiceRunner(Isolated):
         dropout = lambda start, end: [dict(at=start, bits_per_second=1_000_000, loss=1.0), dict(at=end, bits_per_second=1_000_000, loss=0.0)]
         self.assertEqual(steps("blackout-200-end"), dropout("5.8s", "6s"))
         self.assertEqual(steps("tts-blackout-2000", "down"), dropout("0.5s", "2.5s"))
-        self.assertEqual(steps("tts-blackout-2000"), [])
+        for name in matrix.voice_profiles():
+            policy = scenario_policy(name)
+            if "blackout_ms" in policy:
+                reverse = "up" if policy["direction"] == "down" else "down"
+                self.assertEqual(steps(name, reverse), [dict(at=step["at"], loss=step["loss"])
+                                                        for step in steps(name, policy["direction"])])
         self.assertEqual(steps("nat-rebind"), [dict(at="5s", rebind=True)])
-        self.assertEqual(steps("cellular-deep"), [dict(at="2s", bits_per_second=300_000), dict(at="4s", bits_per_second=1_000_000)])
+        self.assertEqual(steps("nat-rebind", "down"), [])
         self.assertEqual(tomllib.loads(VoiceCell("ws-opus", "clean").profile_text(2)),
                          dict(name="clean", seed=2, shared=True, up=dict(delay="1ms"), down=dict(delay="1ms")))
         both = {**scenario_policy("nat-rebind"), "up": dict(delay="30ms", steps=[dict(at="1s", rebind=True)])}
@@ -231,6 +259,7 @@ class VoiceRunner(Isolated):
                 cell = VoiceCell(name, "clean")
                 for seed in VOICE_SEEDS:
                     folder = output / cell.path / str(seed)
+                    self.assert_processes(folder)
                     report = json.loads((folder / "impairment.report.json").read_text())
                     self.assertEqual(report["seed"], seed)
                     self.assertGreater(report["media_bytes"], 0)
@@ -260,27 +289,91 @@ class VoiceRunner(Isolated):
                         verify_adapter(wrong, matrix.VOICE_ROWS[name],
                                        mode="sender", max_latency_ms=750, expected_interface="veth-c")
 
-    def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
-        path = self.root / "adapter.json"
-        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5], "opus_mode": None}
-        manifest = {
-            **endpoint, "agent": endpoint, "mode": "sender", "transport": "webrtc-udp", "codec": "opus",
-            "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1, "bitrate_bps": 32000,
+    def adapter(self, name, **update):
+        row = matrix.VOICE_ROWS[name]
+        mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
+        endpoint = dict(min_latency_ms=None, max_latency_ms=None, buffer_wait_ms=[30, 80.5], opus_mode=mode)
+        data = {
+            **endpoint, "agent": endpoint, "mode": "sender", "adapter": name, "topology": row.topology,
+            "transport": row.transport, "codec": row.codec, "negotiated_codec": row.codec,
+            "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000, "channels": 1, "bitrate_bps": 32000,
             "encoded_bytes": {"up": 100, "down": 100}, "encoder_backend": "fixture", "decoder_backend": "fixture",
             "sdp_features": dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True),
             "aec_mode": "none", "versions": {"fixture": "1.0.0"}, "media_interface": "veth-c",
             "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
         }
+        if row.topology == "sfu":
+            data["agent"]["server_pid"] = 4
+            data["signaling"] = [dict(local=None, remote="10.231.0.2:7880", monotonic_ms=0)]
+        data.update(update)
+        if row.transport == "webrtc-udp" and row.topology == "p2p" and isinstance(data["agent"], dict):
+            data["signaling"] = [dict(local="10.231.0.1:3", remote="10.231.0.2:2", monotonic_ms=0)]
+            data["agent"] = dict(data["agent"], signaling=[dict(local="10.231.0.2:2", remote="10.231.0.1:3", monotonic_ms=1)])
+        return data
+
+    def verify(self, data, **kwargs):
+        path = self.root / "adapter.json"
+        path.write_text(json.dumps(data))
+        return verify_adapter(path, matrix.VOICE_ROWS[data["adapter"]], mode="sender", max_latency_ms=750, **kwargs)
+
+    def test_webrtc_signaling_sockets(self):
+        data = self.adapter("webrtc-chrome-default")
+        self.verify(data, expected_remote="10.231.0.2:2")
+        for side in (data, data["agent"]):
+            sockets = side.pop("signaling")
+            with self.assertRaisesRegex(ValueError, "signaling"):
+                self.verify(data)
+            for bad in ([], [None], {}, [dict(remote="10.231.0.2:2", monotonic_ms=0)]):
+                side["signaling"] = bad
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "signaling"):
+                    self.verify(data)
+            side["signaling"] = sockets
+            for key, bad in (("local", None), ("local", "10.231.0.1:65536"), ("remote", "127.0.0.1:2"),
+                             ("remote", "10.231.0.4:2"), ("remote", "10.231.0.2:0"), ("remote", "10.231.0.2:4"),
+                             *(("monotonic_ms", x) for x in (None, False, -1, float("inf"), float("nan")))):
+                side["signaling"] = [*sockets, dict(sockets[0], **{key: bad})]
+                with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "signaling"):
+                    self.verify(data)
+            side["signaling"] = sockets
+
+    def test_webrtc_signaling_rebind(self):
+        data = self.adapter("webrtc-pion-p2p")
+        data["signaling"].append(dict(data["signaling"][0], local="10.231.0.3:65535", monotonic_ms=10))
+        data["agent"]["signaling"].append(dict(data["agent"]["signaling"][0], remote="10.231.0.3:65535", monotonic_ms=11))
+        self.verify(data, require_rebind=True, rebind_at_ms=10)
+        for side in (data, data["agent"]):
+            first, last = side["signaling"]
+            for bad in ([first, first], [last, first], [first, dict(last, monotonic_ms=9)], [first, dict(first, monotonic_ms=10)]):
+                side["signaling"] = bad
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "post-rebind"):
+                    self.verify(data, require_rebind=True, rebind_at_ms=10)
+            side["signaling"] = [first, last]
+
+        sfu = self.adapter("webrtc-livekit-sfu")
+        first, = sfu["signaling"]
+        for bad in (None, -1, float("nan"), True):
+            with self.assertRaisesRegex(ValueError, "rebound_ms"):
+                self.verify(sfu, require_rebind=True, rebind_at_ms=bad)
+        sfu["signaling"].append(dict(first, monotonic_ms=9))
+        with self.assertRaisesRegex(ValueError, "post-rebind"):
+            self.verify(sfu, require_rebind=True, rebind_at_ms=10)
+        sfu["signaling"].append(dict(first, monotonic_ms=10))
+        self.verify(sfu, require_rebind=True, rebind_at_ms=10)
+        for bad in (dict(local="10.231.0.2:1"), dict(remote="10.231.0.2:7882")):
+            with self.assertRaisesRegex(ValueError, "signaling"):
+                self.verify(dict(sfu, signaling=[dict(first, **bad)]))
+        sfu["agent"]["signaling"] = [dict(local="10.231.0.2:7880", remote="127.0.0.1:4", monotonic_ms=1)]
+        with self.assertRaisesRegex(ValueError, "signaling"):
+            self.verify(sfu)
+
+    def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
+        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5], "opus_mode": None}
 
         def verify(name, requested_min=0, **update):
-            row = matrix.VOICE_ROWS[name]
-            mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
-            path.write_text(json.dumps({**manifest, "adapter": name, "transport": row.transport,
-                                        "codec": row.codec, "negotiated_codec": row.codec,
-                                        "opus_mode": mode, "agent": {**endpoint, "opus_mode": mode},
-                                        "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000,
-                                        "topology": row.topology, **update}))
-            return verify_adapter(path, row, mode="sender", max_latency_ms=750, min_latency_ms=requested_min)
+            return self.verify(self.adapter(name, **update), min_latency_ms=requested_min)
+
+        with self.assertRaisesRegex(ValueError, "server_pid"):
+            verify("webrtc-livekit-sfu", agent=endpoint)
         for bad in (False, 1, "speech", "", {}, None):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "opus_mode"):
                 verify("ws-opus", opus_mode=bad)
@@ -319,8 +412,10 @@ class VoiceRunner(Isolated):
             self.assertIsNone(verify(name, buffer_wait_ms=None, agent={"opus_mode": "voip" if name == "ws-opus" else None}).max_latency_ms)
             with self.assertRaisesRegex(ValueError, "uncapped"):
                 verify(name, max_latency_ms=750)
-        self.assertEqual(verify("webrtc-pion-p2p", max_latency_ms=750).max_latency_ms, 750)
-        for bad in (None, 749):
+        pion = verify("webrtc-pion-p2p", requested_min=200, min_latency_ms=200, buffer_wait_ms=None,
+                      agent={"min_latency_ms": 200, "max_latency_ms": None, "opus_mode": "voip"})
+        self.assertIsNone(pion.max_latency_ms)
+        for bad in (750, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify("webrtc-pion-p2p", max_latency_ms=bad)
         with self.assertRaisesRegex(ValueError, "must not exceed"):
@@ -368,6 +463,8 @@ class VoiceRunner(Isolated):
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
         self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
+        self.assertEqual(evidence["active_ms"][0], origin)
+        self.assertAlmostEqual(evidence["active_ms"][1], origin + max(up[-1], down[-1] + (30 if row.presentation == "runner" else 0)) + 959 / 48)
         self.assertEqual(uplink, raw["timestamps.json"])
         self.assertEqual(evidence["downlink"].get("raw_timestamps", raw["downlink_timestamps.json"]), raw["downlink_timestamps.json"])
         self.assertEqual((reply["origin_ms"], [block["sample"] for block in reply["audio"]]), (origin, [960 * i for i in range(len(down))]))
@@ -532,7 +629,7 @@ class VoiceRunner(Isolated):
                 unsent_share(missing, 33_000)
 
     def test_anchor_consumes_complete_lines_once(self):
-        started = time.monotonic()
+        started = time.monotonic() * 1000
         offsets = {}
         def poll():
             return network._anchor_time(self.root, "first-audio", started, offsets)
@@ -546,11 +643,11 @@ class VoiceRunner(Isolated):
         self.assertIsNone(poll())
         with path.open("a") as stream:
             stream.write(event[-2:])
-        self.assertEqual(poll(), stamp / 1000)
+        self.assertEqual(poll(), stamp)
         self.assertIsNone(poll())
 
     def test_anchor_must_share_the_capture_clock(self):
-        started = time.monotonic()
+        started = time.monotonic() * 1000
         path = self.root / "caller.events.jsonl"
 
         def anchor(stamp):
@@ -558,7 +655,7 @@ class VoiceRunner(Isolated):
             return network._anchor_time(self.root, "utterance", started, {})
 
         now = time.monotonic() * 1000
-        self.assertEqual(anchor(now), now / 1000)
+        self.assertEqual(anchor(now), now)
         # performance.now() restarts per page, and Date.now() is wall time.
         for bad in (12.5, time.time() * 1000, None):
             with self.assertRaisesRegex(ValueError, "monotonic clock"):
@@ -605,23 +702,53 @@ class VoiceRunner(Isolated):
     def verify_rebind(self, *, scheduled_ms=0.5, timestamp_ms=1.0, **update):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
-                  "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
+                  "pids": {"caller": 2, "agent": 3},
+                  "veth": {"up_bytes": 250, "down_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
                   "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
-                  "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
+                  "raw": {way: {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250, "options": {"seed": 2}}}
+                          for way in ("up", "down")}}
         path.write_text(json.dumps({**report, **update}))
         return verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind",
                                  seed=2, require_rebind=True)
 
     def test_byte_floor_rebind_and_backend(self):
         self.assertTrue(self.verify_rebind().byte_floor)
-        for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
-                    dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
+        for pids in (None, dict(caller=2, agent=0), dict(caller=2, agent=2), dict(impaired=2, peer=3)):
+            with self.subTest(pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
+                self.verify_rebind(pids=pids)
+        for bad in (dict(rebinds=0), dict(exit_code=-15)):
             with self.assertRaises(ValueError):
                 self.verify_rebind(**bad)
         # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
                 self.verify_rebind(scheduled_ms=scheduled)
+
+    def test_netem_seed_readback(self):
+        for way in ("up", "down"):
+            for options in ({}, {"seed": 1}, {"seed": True}, {"seed": 2.0}):
+                raw = self.verify_rebind().raw["raw"]
+                raw[way]["qdisc"]["options"] = options
+                with self.subTest(way=way, options=options), self.assertRaisesRegex(ValueError, f"{way}.qdisc.options.seed"):
+                    self.verify_rebind(raw=raw)
+
+    def test_traffic_in_both_directions(self):
+        # The primary direction must carry half the encoded bytes. One byte suffices on the reverse path.
+        for way, short in (("up", 249), ("down", 0)):
+            for field in ("veth", "tx_bytes", "qdisc"):
+                report = self.verify_rebind().raw
+                reading = report["raw"][way]
+                if field == "veth":
+                    report["veth"][f"{way}_bytes"] = short
+                    update = {"veth": report["veth"]}
+                elif field == "tx_bytes":
+                    reading["tx_bytes"] = short
+                    update = {"raw": report["raw"]}
+                else:
+                    reading["qdisc"]["bytes"] = short
+                    update = {"raw": report["raw"]}
+                with self.subTest(way=way, field=field), self.assertRaisesRegex(ValueError, f"field=.*{way}"):
+                    self.verify_rebind(**update)
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)

@@ -15,8 +15,9 @@ import numpy as np
 from PIL import Image
 
 from . import audio, perceptual, video
+from .voice import align
 from .grade import clocks, grade
-from .report import serialize
+from .report import percentiles, serialize
 from .stamp import USER_AGENT, fetch, stamp
 from .y4m import FRAME_MS, Video, decode
 from runner import bundle
@@ -45,6 +46,43 @@ def upscaled(frame, width, height):
 
 def ffmpeg(*args):
     subprocess.run(["ffmpeg", "-v", "error", *args], check=True)
+
+
+class Recovery(unittest.TestCase):
+    def test_tail(self):
+        self.assertEqual(percentiles(list(range(101))), dict(p50=50, p95=95, p99=99))
+        self.assertIsNone(percentiles([]))
+
+    def test_sustained(self):
+        rows = [dict(capture_ms=at, width=1280, height=720, latency_ms=50, fresh=True) for at in range(0, 5000, 50)]
+
+        def check(size, delay, end=5000):
+            self.assertEqual(video.recovery(rows, 1000, 2010, end),
+                             dict(time_to_720p_ms=size, time_to_latency_ms=delay))
+
+        check(0, 0)
+        gap = [row for row in rows if row["capture_ms"] < 1100 or row["capture_ms"] >= 2200]
+        self.assertEqual(video.recovery(gap, 1000, 2010, 5000), dict(time_to_720p_ms=190, time_to_latency_ms=190))
+        for row in rows:
+            if 1000 <= row["capture_ms"] < 2500:
+                row.update(width=640, height=360)
+            if 1000 <= row["capture_ms"] < 3000:
+                row.update(latency_ms=101)
+            elif row["capture_ms"] >= 3000:
+                row.update(latency_ms=100)
+        check(490, 990)
+        rows[65].update(fresh=False, height=360, latency_ms=900)
+        check(1290, 990)
+        check(None, 990, end=4299)
+        for row in rows[70::10]:
+            row.update(width=640, latency_ms=101)
+        check(None, None)
+
+    def test_minimum_fresh_and_missing_baseline(self):
+        rows = [dict(capture_ms=2100 + i * 60, width=1280, height=720, latency_ms=30, fresh=True) for i in range(15)]
+        self.assertEqual(video.recovery(rows, 1000, 2000, 3100), dict(time_to_720p_ms=100, time_to_latency_ms=None))
+        rows[-1]["fresh"] = False
+        self.assertIsNone(video.recovery(rows, 1000, 2000, 3100)["time_to_720p_ms"])
 
 
 class Perceptual(unittest.TestCase):
@@ -329,7 +367,7 @@ class Golden(unittest.TestCase):
         output = self.temp / "result"
         grade(self.ref, self.temp, output)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 10)
+        self.assertEqual(report["schema_version"], 13)
         self.assertEqual(report["dnsmos_model_sha256"], perceptual.DNSMOS_MODEL[1])
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})
@@ -346,7 +384,7 @@ class Golden(unittest.TestCase):
         self.assertEqual(a["silence_pct"], 0)
         self.assertEqual(a["underruns"], 0)
         self.assertAlmostEqual(a["visqol_mos"], 4.7321, places=4)
-        for p in ("p50", "p95"):
+        for p in ("p50", "p95", "p99"):
             self.assertAlmostEqual(v["latency_ms"][p], 70)
             self.assertAlmostEqual(a["latency_ms"][p], 570)
             self.assertAlmostEqual(sync["lip_sync_ms"][p], 500)
@@ -358,6 +396,66 @@ class Golden(unittest.TestCase):
         ffmpeg(
             "-xerror", "-i", output / "comparison.mp4", "-map", "0:v", "-map", "0:a", "-f", "null", "-"
         )
+
+    def test_opus_concealment(self):
+        # libopus synthesizes the missing speech, with the decoder delay accounted
+        # for in the mask. The old full-band matcher is Voice's calibration baseline.
+        from .test_voice import spoken
+        from .voice import calibrate, full_band
+
+        _, reference = spoken()
+        pcm, concealed = calibrate.damaged(reference, 40)["opus PLC"]
+        clock = np.arange(len(pcm)) / 48
+        matches, latency = audio.align(reference, pcm, clock)
+        baseline = full_band.locate(reference, pcm, clock)
+        fake = {i * audio.STEP for i in np.flatnonzero(concealed)}
+        self.assertLess(len(fake.intersection(matches)), len(fake.intersection(baseline)))
+        self.assertTrue(any(value is not None for value in latency[:14]))
+        self.assertTrue(any(value is not None for value in latency[-14:]))
+
+    def test_alignment_reacquires_after_voice_blackout_and_latency_jump(self):
+        from .test_voice import spoken
+
+        _, stamped = spoken(4)
+        start = 48_000 + 240
+        jump = 2 * 48_000
+        capture = np.concatenate((stamped[:start], np.zeros(jump, dtype=stamped.dtype), stamped[start:]))
+        clock = np.arange(len(capture)) / 48
+        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
+            matches = audio.locate(stamped, capture, clock)
+        before = [position for sample, position in matches.items() if sample < start]
+        after = [position for sample, position in matches.items() if sample >= start]
+        self.assertGreater(len(before), 100)
+        self.assertGreater(len(after), 100)
+        self.assertGreater(np.median(after) - np.median(before), jump / 2)
+
+        blackout_start = 2 * 48_000 + 120
+        blackout = 48_000
+        capture = stamped.copy()
+        capture[blackout_start : blackout_start + blackout] = 0
+        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
+            matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48)
+        self.assertTrue(any(sample < blackout_start for sample in matches))
+        self.assertTrue(any(sample >= blackout_start + blackout for sample in matches))
+
+    def test_long_alignment_matches_full_scan_reference(self):
+        from .test_voice import spoken
+
+        for seconds in (40, 70):
+            with self.subTest(seconds=seconds):
+                _, loop = spoken(5)
+                count = seconds * audio.RATE
+                stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count)
+                stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
+                capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
+                for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
+                    capture[start : start + 2_400] = 0
+                clock = np.arange(len(capture)) / 48
+                with patch.object(align, "FULL_SCAN_BLOCKS", 64):
+                    local = audio.locate(stamped, capture, clock)
+                with patch.object(align, "FULL_SCAN_BLOCKS", 10**9):
+                    full = audio.locate(stamped, capture, clock)
+                self.assertEqual(local, full)
 
     def test_missing_packet_and_concealment(self):
         pcm = self.speech.copy()
@@ -416,7 +514,7 @@ class Golden(unittest.TestCase):
         self.assertAlmostEqual(v["frames_received_pct"], 100 * 75 / 90)
         self.assertEqual(v["max_freeze_ms"], 0)
         self.assertEqual(v["freeze_pct"], 0)
-        self.assertAlmostEqual(v["effective_fps"], 30)
+        self.assertAlmostEqual(v["effective_fps"], 25)
         a, _ = self.sound(np.pad(self.speech, (0, 48000)))
         self.assertEqual(a["audio_coverage_pct"], 100)
         self.assertEqual(a["silence_pct"], 0)
@@ -445,7 +543,43 @@ class Golden(unittest.TestCase):
         self.assertFalse(rows[-1]["fresh"])
         self.assertAlmostEqual(v["frames_received_pct"], 100 * 88 / 90)
         self.assertAlmostEqual(v["effective_fps"], 88 / 3)
-        self.assertAlmostEqual(v["max_freeze_ms"], 1000 / 30)
+        self.assertEqual(v["max_freeze_ms"], 0)
+
+    def test_cadence_and_stall_boundary(self):
+        # Two of every three source frames, as on a 20 fps rung.
+        ids = [i for i in range(90) if i % 3 != 2]
+        v, _, _ = self.picture(ids, [70 + i * FRAME_MS for i in ids], [70] * 300)
+        self.assertEqual((v["freeze_pct"], v["max_freeze_ms"]), (0, 0))
+        self.assertAlmostEqual(v["cadence_jitter_ms"], FRAME_MS)
+        self.assertAlmostEqual(v["effective_fps"], 20)
+        for extra, expected in ((149.99, 0), (150, 150)):
+            times = [70 + i * FRAME_MS + (extra if i >= 45 else 0) for i in range(90)]
+            v, _, _ = self.picture(range(90), times, [70] * 300)
+            self.assertEqual(v["max_freeze_ms"], expected)
+            self.assertAlmostEqual(v["freeze_pct"], 100 * expected / (3000 + extra))
+            self.assertAlmostEqual(v["effective_fps"], 90000 / (3000 + extra))
+            self.assertEqual(v["cadence_jitter_ms"], 0)
+
+    def test_queue_drain(self):
+        times = [600 + i * 30 for i in range(90)]
+        v, _, _ = self.picture(range(90), times, [70] * 300)
+        self.assertAlmostEqual(v["effective_fps"], 30)
+        self.assertAlmostEqual(v["cadence_jitter_ms"], FRAME_MS - 30)
+
+    def test_sync_interpolates_only_matched_neighbors(self):
+        latency = [None] * 300
+        latency[0] = 10
+        latency[3:5] = [40, 70]
+        latency[6:8] = [70, 100]
+        latency[13] = latency[17] = 110  # within half a step
+        latency[24] = latency[26] = 110  # too far
+        _, sync, rows = self.picture(range(9), [100 + i * FRAME_MS for i in range(9)], latency)
+        self.assertEqual([row["lip_sync_ms"] is None for row in rows], [False] * 3 + [True, False, False] + [True] * 3)
+        np.testing.assert_allclose([row["lip_sync_ms"] for row in rows if row["lip_sync_ms"] is not None],
+                                   [-90, -50, -10, 10, 10])
+        self.assertAlmostEqual(sync["lip_sync_ms"]["p05"], -82)
+        self.assertAlmostEqual(sync["lip_sync_ms"]["abs_p95"], 82)
+        self.assertAlmostEqual(sync["lip_sync_ms"]["p95"], 10)
 
     def test_one_second_hold(self):
         ids = [*range(30), *([29] * 30), *range(60, 90)]
@@ -464,8 +598,8 @@ class Golden(unittest.TestCase):
         v, sync, _ = self.picture(ids, times, [50] * 100 + [80] * 100 + [105] * 100)
         self.assertAlmostEqual(v["effective_fps"], 15)
         self.assertEqual(v["frames_received_pct"], 50)
-        self.assertAlmostEqual(v["max_freeze_ms"], 1000 / 30)
-        self.assertAlmostEqual(v["freeze_pct"], 50)
+        self.assertEqual(v["max_freeze_ms"], 0)
+        self.assertEqual(v["freeze_pct"], 0)
         self.assertGreater(v["vmaf"]["p05"], 95)
         self.assertGreater(v["vmaf"]["mean"], 95)
         self.assertAlmostEqual(sync["lip_sync_ms"]["p50"], -20)
@@ -586,6 +720,28 @@ class Golden(unittest.TestCase):
         damaged, _ = video.measure(self.frames, cap, rows, other, 0)
         self.assertEqual(damaged, clean)
 
+    def test_high_qp_180p(self):
+        compressed = self.temp / "low.mp4"
+        ffmpeg("-i", self.ref / "video.y4m", "-vf", "scale=320:180:flags=bilinear",
+               "-c:v", "libx264", "-qp", "51", compressed)
+        ffmpeg("-i", compressed, "-vf", "scale=1280:720:flags=bilinear", self.temp / "video.y4m")
+        cap = Video(self.temp / "video.y4m")
+        self.assertEqual([decode(cap, i) for i in range(len(cap))], list(range(90)))
+
+    def test_scored_unreadable_frames(self):
+        cap = self.capture([0, 30, 31, 32])
+        with (self.temp / "video.y4m").open("r+b") as f:
+            for i in (0, 2, 3):
+                f.seek(cap.offsets[i])
+                f.write(bytes(1280 * 36))
+        rows = video.timeline(self.frames, cap, shown([50, 1050, 1080, 1110]), [None] * 300, 1)
+        v, sync = video.measure(self.frames, cap, rows, self.temp, 1)
+        self.assertEqual([row["frame_id"] for row in rows], [None, 30, None, None])
+        self.assertEqual(v["unreadable_frames"], 2)
+        self.assertIsNone(v["cadence_jitter_ms"])
+        self.assertIsNone(sync["lip_sync_ms"])
+        self.assertAlmostEqual(v["frames_received_pct"], 100 / 60)
+
     def test_strip_damage(self):
         cap = self.capture([57])
         path = self.temp / "video.y4m"
@@ -604,19 +760,22 @@ class Golden(unittest.TestCase):
             "vmaf": {"mean": 90, "p05": 85},
             "frames_received_pct": 50,
             "freeze_pct": 50,
-            "max_freeze_ms": 50,
+            "max_freeze_ms": 150,
+            "unreadable_frames": 0,
+            "cadence_jitter_ms": None,
         }
         a = {"visqol_mos": 4, "audio_coverage_pct": 80, "silence_pct": 20, "underruns": 1}
         start = dict(warmup_s=0, time_to_first_frame_ms=1, time_to_720p_ms=None, time_to_first_audio_ms=2.5)
         a.update(perceptual.score(self.speech, self.speech))
+        sync = {"lip_sync_ms": None}
         provenance = dict(dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
-        serialize(start, v, a, {}, **provenance)
+        serialize(start, v, a, sync, **provenance)
         with self.assertRaisesRegex(ValueError, "dnsmos_model_sha256"):
-            serialize(start, v, a, {}, dnsmos_model_sha256="0" * 64)
+            serialize(start, v, a, sync, dnsmos_model_sha256="0" * 64)
         for key, value in (("clicks", -1), ("clipped_samples", True), ("buzz_ms", -0.1),
                            ("true_peak_dbtp", "0"), ("loudness_lufs", float("inf")), ("dnsmos_sig", 3)):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                serialize(start, v, {**a, key: value}, {}, **provenance)
+                serialize(start, v, {**a, key: value}, sync, **provenance)
         for bad in (
             None,
             {k: x for k, x in start.items() if k != "time_to_720p_ms"},
@@ -624,17 +783,19 @@ class Golden(unittest.TestCase):
             {**start, "time_to_first_audio_ms": -1},
         ):
             with self.subTest(startup=bad), self.assertRaises(ValueError):
-                serialize(bad, v, a, {}, **provenance)
+                serialize(bad, v, a, sync, **provenance)
         for section, key in (
             (v, "frames_received_pct"),
             (v, "freeze_pct"),
+            (v, "unreadable_frames"),
+            (v, "cadence_jitter_ms"),
             (a, "audio_coverage_pct"),
             (a, "silence_pct"),
             *((a, key) for key in perceptual.METRICS),
         ):
             value = section.pop(key)
             with self.assertRaisesRegex(ValueError, key):
-                serialize(start, v, a, {}, **provenance)
+                serialize(start, v, a, sync, **provenance)
             section[key] = value
 
     def test_bad_cache_and_logs(self):

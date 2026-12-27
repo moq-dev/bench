@@ -34,7 +34,7 @@ def observation(tuned=True, **changes):
         "features": {"red": tuned, "inband_fec": True, "dred": False, "audio_nack": tuned, "opus_fmtp": {}},
         "pairs": [{"monotonic_ms": 1, "pair": pair}], "local": [pair["local"]],
         "applied": 750 if tuned else None, "buffer_wait_ms": [30, 60], "tts_handoff_ms": [1], "restarts": 0, "renegotiated": False,
-        "states": [], "trace": [], "clock_rtt_ms": 0.1, "settle_ms": 1000, "connect_ms": {}, **changes}
+        "signaling": [], "states": [], "trace": [], "clock_rtt_ms": 0.1, "settle_ms": 1000, "connect_ms": {}, **changes}
 
 
 class Manifest(unittest.TestCase):
@@ -125,8 +125,9 @@ class Manifest(unittest.TestCase):
 class Chrome(Live):
     """Real Chromium pairs."""
 
-    CELLS = STOCK, REBIND, ROOM = (VoiceCell("webrtc-chrome-default", "cold-connect-80"),
-                                   VoiceCell("webrtc-chrome-tuned", "nat-rebind"), VoiceCell("webrtc-chrome-tuned", "aec"))
+    CELLS = CLEAN, STOCK, REBIND, ROOM = (
+        VoiceCell("webrtc-chrome-default", "clean"), VoiceCell("webrtc-chrome-default", "cold-connect-80"),
+        VoiceCell("webrtc-chrome-tuned", "nat-rebind"), VoiceCell("webrtc-chrome-tuned", "aec"))
 
     @judged
     def test_impairments_share_a_blind_normal_call(self):
@@ -156,9 +157,12 @@ class Chrome(Live):
         self.assertEqual(data["sdp_features"], dict(red=False, inband_fec=True, dred=False, audio_nack=False))
         self.assertIsNone(data["jitter_buffer_target_ms"])
         self.assertEqual(data["presentation"], {"audio_output_ms": 30})
-        # ICE and DTLS each need at least one 80 ms round trip.
-        self.assertGreaterEqual(data["connect_ms"]["ice"], 80)
-        self.assertGreaterEqual(data["connect_ms"]["connected"], 160)
+        # The offer and answer each count, even if HTTP reuses the connection.
+        self.assert_p2p_signaling(self.result(self.CLEAN)[1], "10.231.0.1", "10.231.0.1")
+        self.assert_p2p_signaling(data, "10.231.0.1", "10.231.0.1")
+        # TCP setup and fetching the offer precede ICE and DTLS.
+        self.assertGreaterEqual(data["connect_ms"]["ice"], 3 * 80)
+        self.assertGreaterEqual(data["connect_ms"]["connected"], 4 * 80)
         for capture in ("uplink", "downlink"):
             # Nothing can arrive before its 40 ms propagation delay.
             self.assertGreater(min(value for value in self.track(folder, capture) if value is not None), 40)
@@ -170,6 +174,7 @@ class Chrome(Live):
         _, data = self.result(self.REBIND)
         self.assertTrue(data["sdp_features"]["red"] and data["sdp_features"]["inband_fec"])
         self.assertEqual((data["ice_restarts"], data["agent"]["ice_restarts"]), (1, 1))
+        self.assert_p2p_signaling(data, "10.231.0.1", "10.231.0.1", "10.231.0.3")
         self.assertFalse(data["renegotiated"])
         hosts = [peer.split(":")[0] for peer in data["agent"]["peer_history"]]
         self.assertEqual((hosts[0], hosts[-1]), ("10.231.0.1", "10.231.0.3"))

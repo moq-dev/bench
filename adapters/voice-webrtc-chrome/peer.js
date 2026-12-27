@@ -1,7 +1,7 @@
 import { recording } from './audio.mjs';
 import { bufferWaits, conversation, currentPath, encodedBytes, features, pinCandidate, requestNack, sample, settled } from './webrtc-stats.mjs';
 
-// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+// Keep recording for the original 2 s drain allowance after speech ends.
 const TAIL_MS = 2000;
 const SETTLE_MS = 8000;
 // Workers and the page each start performance.now() at their own origin.
@@ -116,25 +116,24 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 
 	const local = [];
 	if (caller) {
-		const offer = await signaled('offer');
 		timing.start = now();
 		// A cold caller speaks while dialing, so setup counts against its first words.
 		if (cold) speak().catch(reportError);
-		const { sdp } = pinCandidate(offer.sdp, endpoint);
+		const remote = await exchange('/offer');
+		const { sdp } = pinCandidate(remote.sdp, endpoint);
 		pc.addTrack(track);
 		await pc.setRemoteDescription({ type: 'offer', sdp });
 		prefer();
 		const answer = await describe(() => pc.createAnswer());
 		local.push(answer.address);
-		await signal('answer', answer);
+		await exchange('/answer', answer);
 	} else {
 		pc.addTrack(track);
 		prefer();
-		const offer = await describe(() => pc.createOffer());
-		local.push(offer.address);
-		await signal('offer', offer);
-		await ready(offer.address);
-		await pc.setRemoteDescription(await signaled('answer'));
+		const localOffer = await describe(() => pc.createOffer());
+		local.push(localOffer.address);
+		await offer(localOffer);
+		await pc.setRemoteDescription(await answer());
 	}
 	await connected.promise;
 	timing.connected = now();
@@ -192,19 +191,18 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 			pc.restartIce();
 			offer = await describe(() => pc.createOffer(), 500);
 		}
-		await signal('restart-offer', offer);
-		const answer = await signaled('restart-answer');
+		const answer = await exchange('/restart', offer);
 		await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
 		++restarts;
 		await connected.promise;
 	}
 	async function follow() {
-		const offer = await signaled('restart-offer');
+		const offer = await restartOffer();
 		if (!offer) return;
 		await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
 		const answer = await describe(() => pc.createAnswer());
 		local.push(answer.address);
-		await signal('restart-answer', answer);
+		await restartAnswer(answer);
 		++restarts;
 	}
 

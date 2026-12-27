@@ -11,15 +11,15 @@ from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
-from grader.voice.report import EPOCH, SCHEMA_VERSION
-from runner.netns import IMPAIRED_IP, PEER_IP, duration
+from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
+from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
 )
 from . import run, voice
-from .synthetic import NOTE, RUNS, draw, sound
+from .synthetic import NOTE, RUNS, draw, host_log, sound
 
 matrix = voice.matrix
 SENTENCE = "Made up: book a table for four at seven on Friday, under the name Baker."
@@ -31,16 +31,16 @@ ENCODED = 30_000
 RATE = 8000
 
 
-def report(cell: VoiceCell, seed: int, salt: str) -> dict:
+def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
     """Make up scores whose word error rate matches a made-up transcript. Clean passes its gates."""
     kind, wobble = scenario_policy(cell.profile)["kind"], draw(cell, seed, salt)
     bad = 0 if kind == "clean" else draw(cell, 0, salt).random() * (0.7 + 0.3 * wobble.random())
-    dead = bad > 0.96
     gone = len(WORDS) if dead else round(5 * bad**2)
     at = 0 if dead else wobble.randrange(len(WORDS) - gone + 1)
     heard = [*WORDS[:at], *(["mumble"] if 1 < gone < len(WORDS) else []), *WORDS[at + gone:]]
     wer = len(word_errors(WORDS, heard)) / len(WORDS)
     right = 100 * sum(word in heard for word in ENTITIES) / len(ENTITIES)
+    trailing = 10 * round(100 * LASTS["up"] * gone / len(WORDS)) if at + gone == len(WORDS) else 0
     late = 80 + 2500 * wobble.random() * bad
 
     def section(share):
@@ -50,7 +50,8 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
         schema_version=SCHEMA_VERSION, suite="voice", epoch=EPOCH, scenario=cell.profile, entities=ENTITIES,
         dnsmos_model_sha256=DNSMOS_MODEL[1], text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256="0" * 64, corpus_manifest_sha256="0" * 64,
         uplink=dict(section(1 - gone / len(WORDS)), wer=wer, entity_accuracy_pct=right, hypothesis=" ".join(heard).capitalize(),
-                    intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0, end_of_turn_ms=None if dead else late),
+                    intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0,
+                    trailing_lost_ms=trailing, end_of_turn_ms=None if trailing >= TURN_LOSS_MS else late),
         downlink=dict(section(1 - 0.4 * bad), visqol_mos=4.6 - 2 * bad * wobble.random()))
     if kind == "nat-rebind":
         value["uplink"].update(rebind_words_lost=min(gone, 3), rebind_wer=min(gone, 3) / 3)
@@ -59,7 +60,7 @@ def report(cell: VoiceCell, seed: int, salt: str) -> dict:
         value["aec"] = dict(aecmos_echo=4.6 - 3 * bad, aecmos_deg=4.3 - bad, erle_db=30 * (1 - bad), false_barge_in_rate_pct=60 * bad, double_talk_wer=bad, entity_accuracy_pct=100 * (1 - bad),
                             speech_coverage_pct=100 - 30 * bad)
     else:
-        value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad))
+        value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad, p99=100 + 2000 * bad))
     return value
 
 
@@ -92,10 +93,21 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
         versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
         hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+    if topology in ("relay", "sfu"):
+        value["agent"]["server_pid"] = 4
     value["opus_mode"] = value["agent"]["opus_mode"] = "voip" if cell.adapter in ("ws-opus", "webrtc-pion-p2p") else None
     if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
+        sockets = [(IMPAIRED_IP, 0.0)]
+        if policy["kind"] == "nat-rebind":
+            sockets.append((REBOUND_IP, policy["rebind_ms"] + 2.0))
+        if topology == "p2p":
+            remote = value["hop"]["remote"]
+            value["signaling"] = [dict(local=f"{ip}:40001", remote=remote, monotonic_ms=at) for ip, at in sockets]
+            value["agent"]["signaling"] = [dict(local=remote, remote=f"{ip}:40001", monotonic_ms=at) for ip, at in sockets]
+        else:
+            value["signaling"] = [dict(local=None, remote=f"{PEER_IP}:7880", monotonic_ms=at) for _, at in sockets]
         tuned = cell.adapter == "webrtc-chrome-tuned"
         value["sdp_features"] = dict(red=tuned, inband_fec=True, dred=False, audio_nack=tuned)
     if transport == "webtransport":
@@ -105,14 +117,21 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
 
 def backend(cell: VoiceCell, seed: int) -> dict:
     """Fill in the kernel counters and steps that the runner's verdict needs."""
-    steps = tomllib.loads(cell.profile_text(seed)).get(scenario_policy(cell.profile)["direction"], {}).get("steps", [])
-    counters = dict(tx_bytes=2 * ENCODED, qdisc=dict(kind="netem", bytes=2 * ENCODED))
+    profile = tomllib.loads(cell.profile_text(seed))
+    steps = profile[scenario_policy(cell.profile)["direction"]].get("steps", [])
+    counters = dict(tx_bytes=2 * ENCODED, qdisc=dict(kind="netem", bytes=2 * ENCODED, options={"seed": seed}))
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
+        pids=dict(caller=2, agent=3),
         phase_evidence=[dict(phase=at, counter=at, scheduled_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
                         for at, step in enumerate(steps)],
         rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
+    for step, phase in zip(steps, value["phase_evidence"]):
+        if step.get("loss") is not None:
+            phase["loss_by_direction"] = {"up": step["loss"], "down": step["loss"]}
+        if step.get("rebind"):
+            phase.update(rebind=True, rebound_ms=phase["timestamp_ms"] + 1)
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout":
         value["blackout"] = dict(
             {key: dict(bytes=0, packets=0) for key in ("loss_start_offered", "loss_end_delivered")},
@@ -179,19 +198,27 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             path.write_bytes(body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode())
             shared[path.name, key] = path
 
-    for cell in matrix():
+    # Exercise a completely lost turn on one seed, even as the scenario list changes.
+    # Draw the row by hash and keep it separate from the missing, void and failed cells.
+    cells = list(matrix())
+    outage = max((cell for cell in cells if cell.profile == "blackout-1500-end"),
+                 key=lambda cell: draw(cell, 0, salt).random(), default=None)
+    for cell in cells:
         policy, profile = scenario_policy(cell.profile), cell.profile
-        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", VOICE_ROWS[cell.adapter].presentation)
+        row = VOICE_ROWS[cell.adapter]
+        plane, source = ("room", "room") if policy["kind"] == "aec" else ("user", row.presentation)
         for seed in voice.SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
-            scores = report(cell, seed, salt)
+            scores = report(cell, seed, salt, dead=cell == outage and seed == voice.SEEDS[0])
             write(path / "adapter.json", cell, lambda: manifest(cell, marked))
             write(path / "backend.json", (profile, seed), lambda: backend(cell, seed))
             write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
                 require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
-            write(path / "presentation.json", source, lambda: dict(uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source)))
+            write(path / "presentation.json", source, lambda: dict(
+                uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source),
+                active_ms=[0, 1000 * sum(LASTS.values())]))
             write(path / "report.json", (cell, seed), lambda: scores)
             write(path / "transcript.json", (cell, seed), lambda: dict(
                 reference=SENTENCE, hypothesis=scores["uplink"]["hypothesis"], entities=ENTITIES, text_normalizer_version=TEXT_NORMALIZER_VERSION))
@@ -200,8 +227,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
                 speed = pace(cell, way)
                 write(path / log, (profile, speed), lambda: timeline(profile, way, speed))
                 write(path / sound, gap(profile, way, speed), lambda: conversation(profile, way, speed))
-            for name in ("host.jsonl", "wire_bytes_series.jsonl"):
-                write(path / name, None, lambda: json.dumps(dict(note=NOTE)) + "\n")
+            write(path / "host.jsonl", (cell, seed), lambda: host_log(cell, seed, row.topology, 0, sum(LASTS.values())))
+            write(path / "wire_bytes_series.jsonl", None, lambda: json.dumps(dict(note=NOTE)) + "\n")
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 

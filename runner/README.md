@@ -128,6 +128,8 @@ those rows sender mode alone. MoQ JS Direct runs both everywhere because its end
 differ, and the relays and SFUs run Clean once.
 
 Each role reports what it observed in session metrics or selected ICE stats.
+When a peer hosts a relay or SFU, it reports the live relay, LiveKit server or
+mediasoup worker process ID in the capture namespace as `server_pid`.
 The runner merges both into `adapter.json`, rejecting any disagreement, and
 keeps the peer's own report under `peer`. The merged shape for a browser P2P
 run follows. All values, including the remote socket, must reflect the actual
@@ -224,6 +226,10 @@ the device only with a schema bump, and never for one row.
 
 A browser player that cannot use the [shared capture](../adapters/chromium/) must still time
 both tracks at the user and report the same `receiver.presentation` fields.
+For MoQ browser receivers, the canvas provides no compositor feedback, so
+`display_feedback_ms` is null and every painted video needs a full measured
+refresh of scanout. The speaker tap includes the device delay. Its
+`speaker_withdrawn_ms` must be zero, just as for Voice.
 
 ### Simulcast and ABR ladders
 
@@ -275,6 +281,15 @@ Use `up` for sender mode and `down` for receiver mode. Count encoded H.264
 and Opus payload bytes offered to that leg before network loss, across all
 transmitted layers. Reject missing counters.
 
+### Link samples
+
+Each A/V seed records `wire_series.jsonl` every 100 ms, including warmup. Each row
+has the actual `time_ms` relative to frame zero. Both `up` and `down` give the outer
+queue's cumulative transmitted `bytes`, its current `backlog` in bytes and the
+outer queue's cumulative `drops` counter. The chart divides transmitted bits by elapsed
+time. The scored bitrate also accounts for the change in queued bytes. Both
+use the same kernel readings at the start and end of scoring.
+
 ### Bitrate demand
 
 Each stack keeps the bitrates it ships, whether its library's default or its
@@ -292,7 +307,8 @@ rungs and Opus. Below that, the stack's congestion control decides.
 
 On a fast link, part of a row's picture and audio quality is therefore the
 bitrate its stack ships, not its transport. Read them beside the kernel's byte
-counts in `impairment.report.json`, which the site shows as `link.bitrate_bps`.
+counts in `impairment.report.json`, which the site shows as
+`link.bitrate_bps` (delivered) and `link.offered_bitrate_bps` (offered).
 Each stack's `encoded_bytes` [counts different things](../publish/README.md#bitrate).
 
 ## Impairment
@@ -328,15 +344,25 @@ Changes due together share the preceding traffic window and run in one wakeup.
 from the start, every step and the end, plus bytes per direction and scheduled
 and applied step times.
 
-`scored` holds the same `tc` counters read twice more, as the warmup ends and
-as the clip ends. What entered the link in between is the growth of the
-outermost queue's `bytes` plus `backlog`, in `verdict.scored_bytes`. So what
-waits in the link's queue as the warmup ends is not charged to the score, what
-waits there as the clip ends is, and how long a stack takes to exit changes
-nothing. What a stack holds back in its own buffers counts once it sends it, at
+For Lossy Wi-Fi and 3G the rate-limited media path uses the cell seed.
+The reverse path uses `seed ^ 0x5A17` so feedback has a distinct loss
+sequence in both sender and receiver modes. The runner verifies both
+seeds against the kernel readback.
+
+In A/V schema 13, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
+and as the clip ends. Each veth has a `clsact` match-all pass action that counts
+bytes before drops. Its growth in the media direction is `verdict.offered_bytes`.
+The filter reads bracket the queue reads in the same two batches.
+The unlocked `tc_fill_qdisc` can read transmitted bytes and backlog on
+opposite sides of a dequeue, so an apparent `offered_bytes` shortfall of up to one wire
+frame (`netns.FRAME`, 1,514 bytes) is accepted. Raw counters remain unchanged,
+and a larger shortfall voids the seed. The post-drop count
+`verdict.scored_bytes` is the growth in the outermost queue's `bytes` plus
+`backlog`. This excludes the warmup backlog and includes the backlog at
+the end of the clip, regardless of how long the stack takes to exit. What a stack holds back in its own buffers counts once it sends it, at
 both ends alike. Dividing by `scored_ms`, the time between the two readings,
-keeps a few ms of lateness out of the rate. A reading takes the `tc` that is
-already open, under 1 ms and no new process, and changes nothing on the link.
+keeps a few ms of lateness out of the rate. Both readings use the open `tc`
+process and change nothing on the link.
 
 The runner requires:
 
@@ -351,14 +377,23 @@ The runner requires:
 
 ## Profiles and publication
 
-[Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
+[Epoch 1](../profiles/epoch-1/scenarios.toml) snapshots MoQ's built-in cellular and
 near-zero profiles and its `av-bloat` profile from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
-way. LiveTok-parity applies the cap and loss on the media path with equal
+way. Wireless loss on Lossy Wi-Fi and 3G and Gaussian jitter on Cellular
+step, Cellular deep and Screen share apply both ways, including ACKs and
+RTCP. Only the media path carries the cap. LiveTok-parity uses equal
 propagation delays each way and moq-shaper's default 1500-byte burst and
 100 ms queue. The bandwidth drop starts at 10 s into the scored window, like cellular-step, and
 recovers at 30 s. Every output includes the exact seeded TOML.
+
+Within an epoch under development, declare a scenario under `[scenarios.<name>]`
+in [scenarios.toml](../profiles/epoch-1/scenarios.toml) with its group and link
+settings. Add its duration and any preset in [policy.toml](../profiles/epoch-1/policy.toml).
+Keep the public label and description in [catalog.json](../publish/catalog.json)
+under `<group>/<name>`. The runner visits groups and scenarios in declaration
+order, with Clean first.
 
 Every scenario starts with a 30-second warmup (`warmup_s` in the
 [policy](../profiles/epoch-1/policy.toml)), then scores `duration_s` seconds.
@@ -371,9 +406,10 @@ Profile steps count from the end of the warmup and always follow a 10-second
 scored baseline. The upstream `av-bloat` had a 30-second lead-in, which is now the
 shared warmup plus that baseline.
 
-Every scenario must add something no other one tests. MoQ's `cellular-bursty` and `av-staircase` are
-left out: the first releases packets in bursts, which only Voice still tests, and
-the second drops twice in a row over the range `av-bloat` crosses at once.
+Every scenario must add something no other one tests. Neither epoch-1 suite
+tests burst grants (`cellular-bursty`). Voice also omits the other cellular
+profiles because their caps leave the Opus rows uncongested. A/V omits
+`av-staircase`, which drops twice over the range `av-bloat` crosses at once.
 
 Stationary scenarios score one 10-second clip. Dynamic scenarios include a
 full clip after recovery.
@@ -403,7 +439,10 @@ matrix.
 
 The runner logs cumulative host CPU, idle and steal seconds, used memory and
 per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
-to `host.jsonl`. Take differences between monotonic samples for utilization.
+to `host.jsonl`. Each entry carries host `pid` and `ppid` and capture-namespace
+`ns_pid` (null outside the capture). The supervisor records both endpoint
+PIDs in the shared capture namespace under `pids` in the A/V impairment report
+or Voice `backend.json`. Take differences between monotonic samples for utilization.
 Sampling starts as the runner creates the namespaces, repeats every second and
 ends once both roles exit. A/V and Voice share this monitor,
 [`host.py`](host.py).
@@ -452,7 +491,8 @@ values, encoded byte counters for both directions, component pins, and the selec
 media hop. Command-line declarations are never accepted as runtime evidence.
 
 Each executable runs twice, with `--adapter` naming the row and `--role` set
-to `agent` or `caller`. Use `--control-dir` for out-of-band signaling and
+to `agent` or `caller`. Use `--control-dir` for harness coordination, including port discovery and
+turn events. WebRTC offers, answers and reconnects cross the impaired veth. Use
 `--bind-ip` for the local media socket. The agent binds the requested
 `--impairment-endpoint` at port zero, prints one flushed JSON line such as
 `{"ready":"10.231.0.2:41234"}` with its assigned address, then serves media.
@@ -472,8 +512,12 @@ Write separate observations to each role's `--manifest-out` and `--events-out`.
 Both report adapter, transport, negotiated codec (`opus` or `pcm16`), sample
 rate, channels, and versions. The agent reports its bound `local` socket,
 `encoded_bytes.down`, and the ordered `peer_history` for every NAT-rebind flow.
+An agent hosting a relay or SFU also reports its live `server_pid` in the capture namespace.
 The caller reports `encoded_bytes.up`, selected hop, interface, and playout
-settings. Uplink profiles must emit a monotonic `utterance_started` or
+settings. WebRTC-UDP roles also report a non-empty `signaling` list of
+`{local, remote, monotonic_ms}` live-socket observations. P2P rows report it
+from both roles, and NAT-rebind rows include an observation at or after the
+supervisor's `rebound_ms`. Uplink profiles must emit a monotonic `utterance_started` or
 `speech_started` event. NAT-rebind callers bind the initial caller veth address
 and reconnect after the supervisor rotates it. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
@@ -508,7 +552,9 @@ monotonic `first_audio` event at the first one, on every row. The runner voids a
 capture that hands over any chunk before it exists, misses a chunk, falls more
 than 100 ms behind at the median chunk, or stalls for more than 500 ms.
 
-`tts-blackout-*` drops everything the agent sends from 500 ms after `first_audio`.
+All Voice blackouts drop every packet in both directions. The runner reads
+both loss settings back from the kernel at each transition. The rate cap stays
+on the direction under test. For `tts-blackout-*` loss starts 500 ms after `first_audio`.
 By then 37% of the reply exists. The rows do not all face the same test:
 
 - **WebSocket and MoQ Opus** send each chunk as it is synthesized, so their player can
@@ -551,8 +597,12 @@ The runner refuses two scenarios with the same link and budget.
 
 A manifest's `max_latency_ms` is the skip ceiling the live receiver applied, and `min_latency_ms` is
 the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitterBufferTarget` is a
-floor only, and TCP delivers every byte in order, so all Chromium and WebSocket rows report
-`max_latency_ms: null` (with Chromium rows listing measured jitter-buffer waits in `buffer_wait_ms`).
+floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
+rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
+
+Voice schema 18 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
+last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 
 Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
 
@@ -617,4 +667,6 @@ identifies who adds the speaker's delay.
   `downlink_timestamps.json` must be the first hand-off too.
 
 `presentation.json` records both planes, the caller's own hand-off times with the delay
-applied, or what the browser reported.
+applied, or what the browser reported. Its `active_ms` pair bounds the resource
+window on the monotonic clock, from the first turn's origin through the last
+audio sample in either direction.

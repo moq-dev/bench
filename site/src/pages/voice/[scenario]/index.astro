@@ -1,4 +1,5 @@
 ---
+import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
@@ -30,7 +31,7 @@ const once = run.groups[group].scenarios.find((each) => groupOf(run, each) !== g
 const clip = down ? "reply.wav" : "conversation.wav";
 const PRICE = down
 	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
-	: ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
+	: ["uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 ---
 
 <Page run={run} tab="results" title={`${scenario.label} · Voice AI · bench.moq.dev`} description={`${scenario.about} What each ${down ? "caller" : "agent"} heard, and how late.`}>
@@ -78,7 +79,7 @@ const PRICE = down
 
 	<section aria-labelledby="numbers">
 		<h2 id="numbers">Every number</h2>
-		<p>Each dot is one seed.</p>
+		<p>Each dot is one seed.{scenario.metrics.includes("resources.caller.cpu_per_s") && " Resources cover the active call. CPU is the average number of cores used. Peak RSS is the largest resident memory total sampled for each role. The relay or SFU counts separately."}</p>
 		<Numbers
 			run={run}
 			tables={tables(scenario.metrics)}
@@ -88,6 +89,7 @@ const PRICE = down
 		/>
 		<Notes run={run} notes={notes(run, group, scenario.metrics)} />
 	</section>
+	<MethodCards run={run} scenario={name} />
 </Page>
 
 <style>

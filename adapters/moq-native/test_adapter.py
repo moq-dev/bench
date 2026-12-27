@@ -32,6 +32,20 @@ from runner.transport import capture
 GROUPS = {"clean": "bufferbloat", "cellular-step": "bufferbloat", "low-bw": "livetok-parity"}
 
 
+class RelayDiagnostics(unittest.TestCase):
+    def test_failure_after_bind_preserves_the_relay_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "capture failed"), ExitStack() as stack:
+                relay = adapter.Relay(stack, work, adapter.TOOLS / "bin/moq-relay", "127.0.0.1",
+                                      web_ip="127.0.0.1")
+                self.assertTrue(relay.pin)
+                raise RuntimeError("capture failed")
+            self.assertIsNotNone(relay.child.returncode)
+            log = (work / "relay.log").read_text()
+            self.assertIn("listening", log)
+
+
 class Clock(unittest.TestCase):
     def test_wall_step(self):
         self.assertEqual(adapter.monotonic(1500, [(1000, 10), (2000, 1010)]), 510)
@@ -238,7 +252,11 @@ class Live(unittest.TestCase):
               self.assertRaises(subprocess.CalledProcessError)):
             capture(cell, 1, self.root / "long", work, keep_failed=True)
         self.assertTrue(killed)
-        self.assertIn("video/mid exporter exited before clip end", (work / "evidence/stderr.log").read_text())
+        stderr = (work / "evidence/stderr.log").read_text()
+        self.assertIn("video/mid exporter exited before clip end", stderr)
+        relay = (work / "relay.log").read_text()
+        self.assertIn("listening", relay)
+        self.assertIn(relay, stderr)
 
     def test_drain(self):
         """The publisher must outlive what a slow link still queues when its files end."""
@@ -253,6 +271,14 @@ class Live(unittest.TestCase):
         for mode in ("sender", "receiver"):
             with self.subTest(mode=mode):
                 frames, _, shown, manifest = self.captured("moq-native-relay", "cellular-step", mode)
+                evidence = self.root / f"moq-native-relay-cellular-step-{mode}/evidence"
+                pids = json.loads((evidence / "impairment.report.json").read_text())["pids"]
+                samples = (evidence / "host.jsonl").read_text().splitlines()
+                trees = [{p["ns_pid"]: p for p in json.loads(line)["processes"]} for line in samples]
+                server = manifest["peer"]["server_pid"]
+                tree = next(t for t in trees if {server, *pids.values()} <= t.keys())
+                self.assertEqual(tree[server]["name"], "moq-relay")
+                self.assertEqual(tree[server]["ppid"], tree[pids["peer"]]["pid"])
                 self.assertEqual(frames, sorted(set(frames)))
                 rungs = {(entry["width"], entry["height"]) for entry in manifest["ladder"]["catalog_renditions"]}
                 sizes = {entry[1:] for entry in shown}

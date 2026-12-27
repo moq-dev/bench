@@ -20,6 +20,7 @@ class LiveKit(Live):
         for way in ("uplink", "downlink"):
             self.track(cells["clean"], way)
         manifest = self.manifest(cells["clean"])
+        self.assert_processes(cells["clean"])
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
         self.assertIsNone(manifest["max_latency_ms"])
@@ -28,6 +29,15 @@ class LiveKit(Live):
         self.assertEqual(manifest["bitrate_bps"], 32_000)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
         self.assert_cold(cells["cold-connect-200"], 200)
+        for profile in ("clean", "cold-connect-200", "nat-rebind"):
+            sockets = self.manifest(cells[profile])["signaling"]
+            self.assertEqual({(s["local"], s["remote"]) for s in sockets}, {(None, "10.231.0.2:7880")})
+            if profile == "nat-rebind":
+                phase, = json.loads((cells[profile] / "backend.json").read_text())["phase_evidence"]
+                self.assertLess(sockets[0]["monotonic_ms"], phase["rebound_ms"])
+                self.assertGreaterEqual(sockets[-1]["monotonic_ms"], phase["rebound_ms"])
+            else:
+                self.assertEqual(len(sockets), 1)
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
 

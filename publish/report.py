@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 from statistics import median
 
-from grader.video import playout_end, playout_start
+from grader.video import freeze, playout_end, playout_start
 from grader.y4m import FPS
 
 from . import run
@@ -16,13 +16,25 @@ from .store import encode
 SITE = "https://bench.moq.dev"
 DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
 RATE, VMAF = run.BITRATE, "video.vmaf.mean"
-TURN, WER, HEARD = "uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"
+TURN, WER, TRAILING, HEARD = (
+    "uplink.end_of_turn_ms",
+    "uplink.wer",
+    "uplink.trailing_lost_ms",
+    "uplink.speech_coverage_pct",
+)
 TTFA, REPLY = "downlink.ttfa_ms", "downlink.speech_coverage_pct"
 DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received %"}
-QUALITY = {RATE: "Kernel kb/s", VMAF: "VMAF", **DELIVERY}
+QUALITY = {RATE: "Delivered kb/s", VMAF: "VMAF", run.OFFERED: "Offered kb/s", **DELIVERY}
 CODEC = "codec.bits_per_second"
-SCALE = {RATE: .001, CODEC: .001, WER: 100}
-CALLER = {TURN: "End of turn ms", WER: "WER %", HEARD: "Speech heard %", "uplink.silence_pct": "Caller silent %", CODEC: "Codec kb/s"}
+SCALE = {RATE: .001, run.OFFERED: .001, CODEC: .001, WER: 100}
+CALLER = {
+    TURN: "End of turn ms",
+    WER: "WER %",
+    TRAILING: "Lost at end ms",
+    HEARD: "Speech heard %",
+    "uplink.silence_pct": "Caller silent %",
+    CODEC: "Codec kb/s",
+}
 ANSWER = {TTFA: "TTFA ms", REPLY: "Reply heard %", "downlink.silence_pct": "Silence %"}
 COLUMNS = {
     "av": QUALITY | {"audio.latency_ms.p95": "Audio p95 ms", "audio.audio_coverage_pct": "Audio received %",
@@ -223,6 +235,7 @@ def timeline(data, root, scenario, mode, groups, link):
         delay, sizes, holds = [], [], []
         start = playout_start(rows, warmup) / 1000 - warmup
         due = start
+        previous = start - 1 / FPS
         for row in rows:
             at = row["capture_ms"] / 1000 - warmup
             if at > end:
@@ -231,14 +244,15 @@ def timeline(data, root, scenario, mode, groups, link):
                 sizes.append((max(at, 0), row["height"]))
             if row["fresh"]:
                 late = at - due > 1e-6
-                if late:
+                if late and freeze(previous * 1000, at * 1000, start * 1000):
                     holds.append((due, at))
                 if at >= 0 and row["latency_ms"] is not None:
                     if not delay or late:
                         delay.append([])
                     delay[-1].append((x(at), strip_top + delay_height - delay_height * row["latency_ms"] / peak))
+                previous = at
                 due = max(start, at + 1 / FPS)
-        if due < end:
+        if due < end and freeze(previous * 1000, end * 1000, start * 1000):
             holds.append((due, end))
         out += [f'<path class="grid" d="M226 {strip_top + delay_height:.1f}H1084"/>',
                 f'<path class="grid" d="M226 {strip_top + delay_height / 2:.1f}H1084"/>',
