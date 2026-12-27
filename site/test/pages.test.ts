@@ -208,7 +208,7 @@ test("objective completeness views are shaded, subjective views are neutral, and
 		const source = page(`/${scenario}/`);
 		expect(source).toContain('class="av-tradeoff"');
 		expect(source).toContain("Video delay vs. frozen picture");
-		expect(source).toContain("Bitrate used vs. VMAF");
+		expect(source).toContain("Delivered bitrate vs. VMAF");
 	}
 	const dataPage = page("/data/");
 	for (const note of run.notes ?? []) {
@@ -329,7 +329,7 @@ test("A/V panels keep every seed, annotate frame loss on VMAF and list outages w
 			const low = frames.spread?.min;
 			const coverage = texts(
 				source,
-				`.av-tradeoff svg[aria-label^="Bitrate used vs. VMAF"] a[href="${at.href}"] text.coverage`,
+				`.av-tradeoff svg[aria-label^="Delivered bitrate vs. VMAF"] a[href="${at.href}"] text.coverage`,
 			);
 			if (low != null && low < 100) {
 				expect(coverage).toEqual([format(low, run.metrics[frames.key])]);
@@ -360,7 +360,8 @@ test("a dropped ending stays beside the two timed seeds at its own WER and entit
 	for (const line of dropped)
 		expect(line).toContain(`dropped ending, ${beside(heard, heard.seeds[0])}, 321\u00a0ms lost at the end`);
 	const marks = [...home.matchAll(/<g class="dropped" data-seed="1" transform="translate\(([\d.]+) ([\d.]+)\)"/g)];
-	expect(marks.map((match) => Number(match[2]))).toEqual([12, 180, 168.8, 96]);
+	// The synthetic complete outage adds one cross per panel and sets the entity-loss scale to 100%.
+	expect(marks.map((match) => Number(match[2]))).toEqual([12, 180, 168.8, 138, 12, 12]);
 	for (const match of marks) expect(Number(match[1])).toBeGreaterThan(241);
 	const group = '.pareto svg g[data-lines*="321\u00a0ms lost at the end"]';
 	expect(texts(home, `${group} circle.dot`)).toHaveLength(2);

@@ -24,9 +24,9 @@ TURN, WER, TRAILING, HEARD = (
 )
 TTFA, REPLY = "downlink.ttfa_ms", "downlink.speech_coverage_pct"
 DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received %"}
-QUALITY = {RATE: "Kernel kb/s", VMAF: "VMAF", **DELIVERY}
+QUALITY = {RATE: "Delivered kb/s", VMAF: "VMAF", run.OFFERED: "Offered kb/s", **DELIVERY}
 CODEC = "codec.bits_per_second"
-SCALE = {RATE: .001, CODEC: .001, WER: 100}
+SCALE = {RATE: .001, run.OFFERED: .001, CODEC: .001, WER: 100}
 CALLER = {
     TURN: "End of turn ms",
     WER: "WER %",

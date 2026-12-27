@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import mismatch
+from .matrix import scenario_policy
 
 
 @dataclass(frozen=True)
@@ -37,13 +38,6 @@ class ImpairmentReport:
         if self.raw is not None:
             result["raw"] = self.raw
         return result
-
-
-def _counter(report: dict, direction: str) -> int:
-    value = report.get(direction, {}).get("bytes")
-    if type(value) is not int:
-        raise mismatch(f"{direction}.bytes", "integer", value, "missing bytes in impairment report")
-    return value
 
 
 # Every wire packet spends at least this on Ethernet, IPv4 and UDP headers.
@@ -107,17 +101,34 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
         netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
         previous = phase["phase"]
+    if "blackout_ms" in scenario_policy(profile):
+        if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
+            raise ValueError("missing bidirectional blackout or restoration")
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise mismatch("encoded_bytes", "> 0", encoded_bytes, "invalid encoded media byte count")
     counters = report.get("veth", {})
-    wire = counters.get(f"{direction}_bytes")
-    if type(wire) is not int or 2 * wire < encoded_bytes:
+    raw_counters = report["raw"]
+    for way in ("up", "down"):
+        wire = counters.get(f"{way}_bytes")
+        if type(wire) is not int or wire <= 0:
+            raise mismatch(f"veth.{way}_bytes", "> 0", wire, "media did not cross the impaired veth in both directions")
+        reading = raw_counters.get(way, {})
+        qdisc = reading.get("qdisc", {})
+        tx_bytes = reading.get("tx_bytes")
+        if qdisc.get("kind") != "netem" or type(tx_bytes) is not int or tx_bytes <= 0:
+            raise mismatch(way, "kernel netem counters", reading, "missing positive kernel netem counters")
+        if type(qdisc.get("bytes")) is not int or qdisc["bytes"] <= 0:
+            raise mismatch(f"raw.{way}.qdisc.bytes", "> 0", qdisc.get("bytes"), "netem queue saw no traffic")
+        options = qdisc.get("options")
+        kernel_seed = options.get("seed") if isinstance(options, dict) else None
+        if type(kernel_seed) is not int or kernel_seed != seed:
+            raise mismatch(f"raw.{way}.qdisc.options.seed", seed, kernel_seed, "kernel netem seed readback failed")
+    wire = counters[f"{direction}_bytes"]
+    if 2 * wire < encoded_bytes:
         raise mismatch(f"veth.{direction}_bytes", f">= {encoded_bytes / 2}", wire, "impaired veth byte floor failed")
-    raw = report["raw"].get(direction, {})
-    qdisc = raw.get("qdisc", {})
-    if qdisc.get("kind") != "netem" or type(raw.get("tx_bytes")) is not int:
-        raise mismatch(direction, "kernel netem counters", raw, "missing kernel netem counters")
-    impaired = min(raw["tx_bytes"], _counter({"qdisc": qdisc}, "qdisc"))
+    raw = raw_counters[direction]
+    qdisc = raw["qdisc"]
+    impaired = min(raw["tx_bytes"], qdisc["bytes"])
     if 2 * impaired < encoded_bytes:
         raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)

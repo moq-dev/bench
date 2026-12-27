@@ -1,5 +1,6 @@
 """Negative contracts plus live captures across real network namespaces."""
 
+import io
 import json
 import math
 import os
@@ -13,7 +14,6 @@ import tempfile
 import time
 import tomllib
 import unittest
-from collections import Counter
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +25,7 @@ from grader.perceptual import DNSMOS_MODEL
 from grader.audio import write_wav
 from . import bundle, host, netns, presentation, supervisor, transport
 from grader.report import EPOCH, SCHEMA_VERSION
-from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
+from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenario_budget
 from .testing import Folder, in_netns, on_linux, receipts
 from .voice import network
 from .voice.matrix import VOICE_ROWS, VoiceCell, voice_profiles
@@ -72,11 +72,15 @@ class Runner(Folder):
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
-    def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5)):
+    def scored(self, scenario, before=(700, 0), after=(1700, 0), late=(3, 5), offered=(1000, 2400)):
         """Read these root (bytes, backlog) as the scored seconds begin and end, this many ms late."""
         begin = 5000 + 1000 * POLICY["warmup_s"]
-        return [{"time_ms": due + ms, **{way: dict(qdiscs=[dict(bytes=read[0], backlog=read[1], drops=0)]) for way in ("up", "down")}}
-                for due, ms, read in zip((begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after))]
+        return [{"time_ms": due + ms, **{
+                    way: dict(qdiscs=[dict(bytes=read[0], backlog=read[1], drops=0)],
+                              filters=[dict(options=dict(actions=[dict(stats=dict(bytes=offered_value, packets=1))]))])
+                    for way in ("up", "down")
+                }} for due, ms, read, offered_value in zip(
+                    (begin, begin + 1000 * POLICY["duration_s"][scenario]), late, (before, after), offered)]
 
     def wire(self, cell):
         path = self.root / "wire_series.jsonl"
@@ -308,6 +312,21 @@ class Runner(Folder):
             with self.subTest(before=before, after=after):
                 verdict = self.verify_scored(before=before, after=after)
                 self.assertEqual((verdict["scored_bytes"], verdict["scored_ms"]), (want, 10_002))
+                self.assertEqual(verdict["offered_bytes"], 1400)
+        for offered in ((1000, 999), (-1, 2000), (True, 2000)):
+            with self.subTest(offered=offered), self.assertRaisesRegex(ValueError, "offered bytes"):
+                self.verify_scored(offered=offered)
+        delivered = 3 * netns.FRAME
+        for shortfall in (1, netns.FRAME, netns.FRAME + 1, 2 * netns.FRAME):
+            offered = delivered - shortfall
+            args = dict(before=(700, 0), after=(700 + delivered, 0), offered=(1000, 1000 + offered))
+            with self.subTest(shortfall=shortfall):
+                if shortfall <= netns.FRAME:
+                    verdict = self.verify_scored(**args)
+                    self.assertEqual((verdict["offered_bytes"], verdict["scored_bytes"]), (offered, delivered))
+                else:
+                    with self.assertRaisesRegex(ValueError, "more than one wire frame"):
+                        self.verify_scored(**args)
         # A late reading voids the capture, like a late step, and so does a link nothing entered.
         for reason, bend in (("off schedule", dict(late=(1000, 5))), ("off schedule", dict(late=(3, 1000))),
                              ("off schedule", dict(late=(-1, 5))), ("no up traffic", dict(before=(700, 1000)))):
@@ -427,16 +446,25 @@ class Runner(Folder):
 
     def test_matrix(self):
         cells = list(matrix())
-        # Clean (8) + 7 interactive limited networks (7 * 12) + game-stream (5) + screen-share (12).
-        self.assertEqual(len(set(cells)), 8 + 7 * (2 + 2 * 5) + 5 + 12)
+        for scenario in SCENARIOS.values():
+            self.assertFalse({"label", "about"} & scenario.keys())
+        expected = {
+            Cell(adapter, group, scenario, mode)
+            for group, names in GROUPS.items() for scenario in names
+            for adapter, row in ROWS.items() if row.supports_budget(*scenario_budget(scenario))
+            for mode in row.modes(scenario)
+        }
+        self.assertCountEqual(cells, expected)
         self.assertEqual({cell.adapter for cell in cells if cell.scenario == "game-stream"},
                          {"webrtc-chrome-p2p", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
         self.assertEqual({cell.adapter for cell in cells if cell.scenario == "screen-share"}, ROWS.keys())
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
-        self.assertEqual(len(ROWS), 7)
         self.assertEqual(len(set(SEEDS)), 3)
-        self.assertEqual({cell.scenario for cell in cells[:8]}, {"clean"})
+        clean = {cell for cell in expected if cell.scenario == "clean"}
+        self.assertEqual({cell.adapter for cell in clean}, ROWS.keys())
+        self.assertEqual(set(cells[:len(clean)]), clean)
+        self.assertEqual(tomllib.loads(cells[0].profile(SEEDS[0]))["name"], "near-zero")
         with self.assertRaisesRegex(ValueError, "incomplete"):
             bundle.index(self.root, {(SENDER, 1): report()})
         invalid = {"epoch": EPOCH + 1, "schema_version": 9}
@@ -509,12 +537,12 @@ class Runner(Folder):
 
     def test_every_row_shares_the_plane(self):
         cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
-        self.assertEqual(len(cells), 2 + 2 * 5)
-        sources = Counter()
+        expected = {(adapter, mode) for adapter, row in ROWS.items()
+                    for names in GROUPS.values() for name in names for mode in row.modes(name)}
+        self.assertEqual({(cell.adapter, cell.mode) for cell in cells}, expected)
         for cell in cells:
             with self.subTest(adapter=cell.adapter, mode=cell.mode):
                 native = cell.adapter.startswith("moq-native") or (cell.adapter, cell.mode) == ("moq-js-direct", "sender")
-                sources[cell.presentation] += 1
                 if native:
                     evidence, (video, audio) = self.present(cell)
                     np.testing.assert_allclose(video, [200 / 6, 400 / 6], atol=1e-6)
@@ -531,7 +559,6 @@ class Runner(Folder):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=4, browser=8))
 
     def test_canvas_requires_scanout_and_an_uninterrupted_speaker(self):
         for adapter in ("moq-js-relay", "moq-js-direct"):
@@ -867,6 +894,57 @@ while os.read(0, 1):
         self.assertEqual(self.longest((ready, 12), *[(ready, 12)] * 9, (ready, 24)), 12)
 
 
+class Phases(unittest.TestCase):
+    """Advance a capture clock independently of the host scheduler."""
+
+    def simulate(self, peer_exit, local_exit, *, budget=None):
+        clock = 0
+        peer, local = Mock(returncode=None, pid=2), Mock(returncode=None, pid=3)
+        for child in (peer, local):
+            child.poll.return_value = None
+
+        def advance(seconds):
+            nonlocal clock
+            clock += round(seconds * 1000)
+            if clock >= peer_exit:
+                peer.returncode = 0
+            if clock >= local_exit:
+                local.returncode = 0
+
+        self.attempts = []
+
+        def apply(phase, due):
+            self.attempts.append((phase, due, clock))
+            return len(self.attempts) > 1  # First edge waits for live traffic.
+
+        with (patch.object(netns, "check_support"), patch.object(netns, "setup"),
+              patch.object(netns, "process", side_effect=[nullcontext(peer), nullcontext(local)]),
+              patch.object(netns, "now", lambda: clock), patch.object(netns.time, "sleep", advance)):
+            capture = netns.PhaseSupervisor(transport.LINKS)
+            with capture.peer(["peer"]) as remote:
+                return capture.run(remote, ["local"], caller_budget_ms=budget,
+                                   read_anchor=lambda start: start + 15 if clock >= 20 else None,
+                                   phases=2, scheduled=lambda phase, start: start + 10,
+                                   apply=apply)
+
+    def test_due_phases_keep_their_order(self):
+        self.assertEqual(self.simulate(50, 60), (15, 2, 3))
+        self.assertEqual(self.attempts, [(0, 25, 30), (0, 25, 40), (1, 25, 40)])
+
+    def test_caller_must_survive_the_step(self):
+        self.assertEqual(self.simulate(60, 30, budget=100), (15, 0, 3))
+        self.assertEqual(self.attempts, [])
+
+    def test_drain_and_capture_deadlines(self):
+        for exits in ((10, math.inf), (math.inf, 10)):
+            with self.assertRaisesRegex(TimeoutError, "outlived"):
+                self.simulate(*exits)
+        with self.assertRaisesRegex(TimeoutError, "did not drain"):
+            self.simulate(math.inf, 60, budget=2 * netns.BIND_MS)
+        with self.assertRaisesRegex(TimeoutError, "profile deadline"):
+            self.simulate(10, math.inf, budget=2 * netns.BIND_MS)
+
+
 class Commands(unittest.TestCase):
     """Both suites' locked profiles must reach `tc` as the exact commands in `fixtures/tc.json`."""
 
@@ -875,21 +953,22 @@ class Commands(unittest.TestCase):
         found = []
         with patch.object(netns.Link, "batch", lambda _, *commands: found.extend(" ".join(map(str, command)) for command in commands) or []):
             for direction, link in links.items():
-                install(link, profile.get(direction, {}))
+                install(link, profile.get(direction, {}), netns.netem_seed(profile, direction))
         return found
 
     def test_epoch_commands(self):
         expected = json.loads((FIXTURES / "tc.json").read_text())
 
-        def staged(link, config):
-            netns.impair(link, config, 3)
+        def staged(link, config, seed):
+            netns.impair(link, config, seed)
+            link.count_egress()
             for step in config.get("steps", ()):
-                netns.step(link, config, step["bits_per_second"], 3)
+                netns.step(link, config, step["bits_per_second"], seed)
 
-        def flat(link, config):
-            netns.impair_packets(link, config, 3)
+        def flat(link, config, seed):
+            netns.impair_packets(link, config, seed)
             for step in config.get("steps", ()):
-                netns.impair_packets(link, config, 3, step)
+                netns.impair_packets(link, config, seed, step)
 
         self.maxDiff = None
         self.assertEqual({str(Path(*cell.path.parts[1:])): self.sent(transport.LINKS, tomllib.loads(cell.profile(3)), staged)
@@ -910,6 +989,25 @@ class Commands(unittest.TestCase):
 
 class Launch(Folder):
     """Every capture of either suite runs through one launch, which refuses a changed input."""
+
+    def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        command = [sys.executable, "-c", """
+import os, signal, sys
+from pathlib import Path
+Path(sys.argv[1]).write_bytes(b"relay after bind\\n")
+os.kill(os.getpid(), signal.SIGKILL)
+""", self.root / "relay.log"]
+        stderr = io.BytesIO()
+        with (patch.object(sys, "stderr", Mock(buffer=stderr)),
+              self.assertRaises(subprocess.CalledProcessError) as failure):
+            supervisor.launch(command, source, evidence, 0)
+        self.assertEqual(failure.exception.returncode, -signal.SIGKILL)
+        self.assertEqual(stderr.getvalue(), b"relay after bind\n")
+        self.assertFalse((evidence / "stderr.log").exists())
 
     def launch(self, change):
         source, evidence = self.root / "source", self.root / "evidence"
@@ -1017,6 +1115,52 @@ class Netns(unittest.TestCase):
                     self.assertGreaterEqual(reading["time_ms"], actual["origin_ms"] + due)
                 self.assertEqual(actual["verdict"]["scored_ms"], last["time_ms"] - first["time_ms"])
                 self.assertLess(actual["verdict"]["scored_bytes"], actual[cell.direction]["bytes"])
+                self.assertGreaterEqual(actual["verdict"]["offered_bytes"], actual["verdict"]["scored_bytes"])
+
+    def test_wireless_reverse_netem_seed_is_distinct(self):
+        for scenario in ("3g", "lossy-wifi"):
+            for base in (SENDER, RECEIVER):
+                cell = replace(base, scenario=scenario)
+                with self.subTest(cell=cell):
+                    profile = cell.profile_data(3)
+                    reverse = "down" if cell.direction == "up" else "up"
+                    self.assertEqual(netns.netem_seed(profile, cell.direction), 3)
+                    self.assertEqual(netns.netem_seed(profile, reverse), 3 ^ 0x5A17)
+
+    def test_wireless_counters(self):
+        # A fixed burst avoids depending on delivery of a final control datagram over a lossy link.
+        script = """
+import json, socket, tomllib
+from runner import netns, transport
+from runner.matrix import Cell, POLICY
+netns.setup("peer", "veth-a", "veth-b")
+cell = Cell("webrtc-chrome-p2p", GROUP, SCENARIO, "sender")
+profile = tomllib.loads(cell.profile(1))
+for way, link in transport.LINKS.items():
+    netns.impair(link, profile[way], netns.netem_seed(profile, way))
+    link.count_egress()
+with socket.socket(type=socket.SOCK_DGRAM) as sock:
+    first = transport.reading(start=True)
+    sock.setsockopt(socket.IPPROTO_UDP, 103, 1000)  # UDP_SEGMENT
+    for _ in range(10):
+        sock.sendto(bytes(10000), (netns.PEER_IP, 5000))
+    last = transport.reading(start=False)
+POLICY["duration_s"][cell.scenario] = 0
+report = dict(origin_ms=first["time_ms"] - POLICY["warmup_s"] * 1000, scored=[first, last])
+print(json.dumps([transport.scored(cell, report), last["down"]["qdiscs"][1]["options"]]))
+"""
+        for group, name in (("livetok-parity", "lossy-wifi"), ("bufferbloat", "cellular-deep")):
+            with self.subTest(scenario=name):
+                args = f"GROUP, SCENARIO = {group!r}, {name!r}\n"
+                verdict, reverse = json.loads(in_netns("-c", args + script))
+                self.assertEqual(verdict["offered_bytes"], 100 * 1042)
+                if name == "lossy-wifi":
+                    self.assertLess(verdict["scored_bytes"], verdict["offered_bytes"])
+                    self.assertEqual(reverse["seed"], 1 ^ 0x5A17)
+                    self.assertAlmostEqual(reverse["loss-random"]["loss"], 0.05)
+                else:
+                    self.assertEqual(verdict["scored_bytes"], verdict["offered_bytes"])
+                    self.assertEqual(reverse["delay"]["jitter"], 0.005)
 
     def test_one_plane(self):
         """Hand-off times reach the grader delayed exactly once, and a browser's untouched."""
@@ -1090,7 +1234,8 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
             links = {way: Mock() for way in transport.LINKS}
             for link in links.values():
                 link.counters.side_effect = list(map(sample, [0, 100, 100, 200]))
-                link.batch.return_value = [[dict(bytes=100)]]
+                link.batch.side_effect = [([], [dict(bytes=0)]), ([dict(bytes=200)], [], [dict(bytes=200)])]
+
             def watch(*children):
                 for clock in (0, 1000):
                     now.return_value = clock
@@ -1098,6 +1243,7 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
                 yield []
 
             with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
+                  patch.object(netns, "now", now),
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
                   patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):

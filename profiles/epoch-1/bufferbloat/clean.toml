@@ -1,5 +1,0 @@
-# The control every other profile is graded against: the kernel queues sit in the
-# path but treat nothing.
-name = "near-zero"
-seed = 1
-shared = true
