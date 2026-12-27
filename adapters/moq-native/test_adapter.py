@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+import wave
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import partial
@@ -122,6 +123,60 @@ class Estimates(unittest.TestCase):
         self.assertEqual(adapter.estimates(log), [700000])
         with self.assertRaisesRegex(ValueError, "no send estimate"):
             adapter.estimates(log.splitlines()[0])
+
+
+class PlaybackStart(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.publisher = SimpleNamespace(path=self.work / "publisher.log", child=SimpleNamespace(poll=lambda: None))
+        self.metrics = self.work / "start.ndjson"
+
+    def test_scheduling_delay_after_subscription(self):
+        # Subscription at 1000 ms wall time (100 ms monotonic), then a delay before playback.
+        self.enterContext(patch.object(adapter, "now", return_value=(2000, 1100)))
+        args = SimpleNamespace(control_dir=self.work, relay=False, output_video=self.work / "video.y4m",
+                               output_audio=self.work / "audio.wav", timestamps_out=self.work / "timestamps.json")
+        args.output_video.write_bytes(b"YUV4MPEG2 W192 H120 F30:1\nFRAME\n" + bytes(192 * 120 * 3 // 2))
+        with wave.open(str(self.work / "stereo.wav"), "wb") as audio:
+            audio.setparams((2, 2, 48000, 0, "NONE", ""))
+            audio.writeframes(bytes(4))
+
+        def receive():
+            adapter.received(args, SimpleNamespace(wait=lambda: None), self.work, [(900, 0)])
+            return json.loads(args.timestamps_out.read_text())["origin_ms"]
+
+        for delay in (15, 33):
+            with self.subTest(delay=delay):
+                pts = 100_000 + delay * 1000
+                self.metrics.write_text(json.dumps(dict(type="start", clock=900_000, pts=pts)) + "\n")
+                frame = dict(index=0, width=192, height=120, pts=pts, wall=1_100_000)
+                played = dict(clock=900_000, video=dict(codec="avc1.42c020", decoder="kodecs-h264"),
+                              audio=dict(start=1_100_000, codec="opus", decoder="opus"))
+                (self.work / "metrics.ndjson").write_text(json.dumps(frame) + "\n" + json.dumps(played) + "\n")
+
+                # The subscription origin trips the guard at 15 ms but silently passes one frame early at 33 ms.
+                adapter.publish(self.work / "origin.json", dict(origin_ms=100))
+                if delay == 15:
+                    message = "picture count=1, first picture age=15.000 ms, max drift=15.000 ms"
+                    with self.assertRaisesRegex(ValueError, message):
+                        receive()
+                else:
+                    self.assertEqual(receive(), 100)
+
+                adapter.start(args, self.publisher)
+                self.assertEqual(receive(), 100 + delay)
+
+    def test_exit_with_incomplete_record(self):
+        self.metrics.write_text('{"type":"start","pts":0,"clock":900000}')
+        self.publisher.child.poll = lambda: 1
+        self.publisher.tail = lambda: "stopped"
+        with self.assertRaisesRegex(RuntimeError, "publisher exited"):
+            adapter.playback_start(self.publisher)
+
+    def test_rejects_start_without_wall_clock(self):
+        self.metrics.write_text('{"type":"start","pts":0}\n')
+        with self.assertRaisesRegex(ValueError, "wall clock"):
+            adapter.playback_start(self.publisher)
 
 
 class Decoded(unittest.TestCase):
