@@ -17,7 +17,7 @@ from .batch import measure
 from .build import build
 from .bundle import (TRANSPORT, clean, diagnostic_flags, fingerprint, index, metrics, native_resolution,
                      Diagnostic, selected_seeds, staged)
-from .host import exclusive
+from .host import exclusive, wait_for_quiet
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .netns import check_support
 from .transport import capture, verify
@@ -152,6 +152,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         measure_kwargs = {"diagnostic": diagnostic}
         contention_reruns = []
         measure_kwargs["contention_reruns"] = contention_reruns
+        measure_kwargs["settle"] = lambda: wait_for_quiet(POLICY["min_idle_pct"])
         if "per_capture" in inspect.signature(measure).parameters:
             measure_kwargs["per_capture"] = step_options
         completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,

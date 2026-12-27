@@ -11,7 +11,7 @@ from collections import Counter
 from itertools import product
 from types import SimpleNamespace
 from typing import NamedTuple
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from . import batch
 from .testing import Folder, on_linux
@@ -188,14 +188,16 @@ class Batch(Folder):
 
         with (patch.object(batch, "size", return_value=(1, 1)), patch.object(batch, "grade"),
               patch.object(batch.subprocess, "run")):
+            settle = Mock()
             completed = batch.measure(self.root, jobs, lambda cell: True, record, "grader", (), accept,
-                                      contention_reruns=reruns)
+                                      contention_reruns=reruns, settle=settle)
         self.assertEqual(completed, {(Cell("clean"), 1): "accepted"})
         self.assertEqual(attempts, 3)
         self.assertEqual([entry["attempt"] for entry in reruns], [1, 2])
         self.assertEqual([entry["cell"] for entry in reruns], ["clean", "clean"])
         self.assertEqual([entry["seed"] for entry in reruns], [1, 1])
         self.assertEqual([entry["reason"] for entry in reruns], ["contention 1", "contention 2"])
+        self.assertEqual(settle.call_count, 2)
 
     def test_contention_retry_waits_for_the_remaining_phase(self):
         jobs = [(Cell("first"), 1), (Cell("second"), 1)]
@@ -225,11 +227,13 @@ class Batch(Folder):
             attempts += 1
             raise batch.host.ContendedHost("still contended")
 
+        settle = Mock()
         with (patch.object(batch, "size", return_value=(1, 1)), patch.object(batch.subprocess, "run"),
               self.assertRaisesRegex(batch.host.ContendedHost, "still contended")):
             batch.measure(self.root, [(Cell("clean"), 1)], lambda cell: True, record, "grader", (), lambda *args: None,
-                          contention_reruns=reruns)
+                          contention_reruns=reruns, settle=settle)
         self.assertEqual((attempts, len(reruns)), (3, 2))
+        self.assertEqual(settle.call_count, 2)
 
     def test_diagnostic_and_non_contention_failures_never_retry(self):
         for diagnostic, error in ((SimpleNamespace(output=self.root / "diagnostic", keep_failed=False), batch.host.ContendedHost("void")),
@@ -241,11 +245,13 @@ class Batch(Folder):
                 attempts += 1
                 raise error
 
+            settle = Mock()
             with (self.subTest(diagnostic=bool(diagnostic)), patch.object(batch, "size", return_value=(1, 1)),
                   patch.object(batch.subprocess, "run"), self.assertRaises(type(error))):
                 batch.measure(self.root, [(Cell("clean"), 1)], lambda cell: True, record, "grader", (), lambda *args: None,
-                              diagnostic=diagnostic, contention_reruns=[])
+                              diagnostic=diagnostic, contention_reruns=[], settle=settle)
             self.assertEqual(attempts, 1)
+            self.assertEqual(settle.call_count, 0)
 
     def test_voice_workers_share_clean_and_impaired_batches_separately(self):
         self.grader.write_text("""#!/usr/bin/env python3

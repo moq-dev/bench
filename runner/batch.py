@@ -46,7 +46,7 @@ def workspace(stage, diagnostic):
 
 
 def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, diagnostic=None,
-            per_capture=lambda cell, work: (), contention_reruns=None):
+            per_capture=lambda cell, work: (), contention_reruns=None, settle=None):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
     contention_reruns = [] if contention_reruns is None else contention_reruns
     contention_count = 0
@@ -84,6 +84,8 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
                             "timestamp_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                         })
                         shutil.rmtree(work)
+                        if settle is not None:
+                            settle()
                         retry.append((cell, seed))
                         continue
                     destination = tmp / "graded" if diagnostic else stage / "bundle" / cell.path / str(seed)

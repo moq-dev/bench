@@ -15,7 +15,7 @@ from grader.voice.report import SCHEMA_VERSION, validate
 from ..batch import measure
 from ..build import build
 from ..bundle import Diagnostic, diagnostic_flags, selected_seeds, staged
-from ..host import exclusive, sample
+from ..host import exclusive, sample, wait_for_quiet
 from ..matrix import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
 from ..supervisor import launch
@@ -190,7 +190,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         contention_reruns = []
         completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
                             ROOT / "grader/voice/grade", (), accept, voice=True,
-                            diagnostic=diagnostic, contention_reruns=contention_reruns)
+                            diagnostic=diagnostic, contention_reruns=contention_reruns,
+                            settle=lambda: wait_for_quiet(POLICY["min_idle_pct"]))
         if not diagnostic:
             (bundle / "index.json").write_text(json.dumps(index(bundle, completed, contention_reruns), indent=2) + "\n")
 

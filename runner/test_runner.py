@@ -1129,8 +1129,7 @@ os.kill(os.getpid(), signal.SIGKILL)
             (source / "new.wav").touch()
             raise host.ContendedHost("contended host")
 
-        with (patch.object(supervisor, "monitor", side_effect=contend),
-              patch.object(supervisor, "wait_for_quiet")):
+        with patch.object(supervisor, "monitor", side_effect=contend):
             with self.assertRaisesRegex(ValueError, "changed the stamped reference"):
                 supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
 
