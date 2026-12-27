@@ -9,7 +9,7 @@ use moq_audio::{Format, decode};
 use moq_net::{origin, track};
 use serde_json::{Value, json};
 
-use crate::media::{self, Capture, Negotiated, Speech, Traffic};
+use crate::media::{self, Capture, Negotiated, Speech, TICK, Traffic};
 use crate::relay::Relay;
 use crate::{Adapter, Args};
 
@@ -20,7 +20,10 @@ struct Peers(Arc<Mutex<Vec<(String, SocketAddr)>>>);
 impl Peers {
     fn saw(&self, session: String, remote: SocketAddr) {
         let mut peers = self.0.lock().unwrap();
-        if !peers.iter().any(|(seen, _)| *seen == session) {
+        if !peers
+            .iter()
+            .any(|(seen, seen_remote)| *seen == session && *seen_remote == remote)
+        {
             peers.push((session, remote));
         }
     }
@@ -40,6 +43,7 @@ enum Hop {
     Direct(SocketAddr),
     Relay(
         Arc<Relay>,
+        #[expect(dead_code, reason = "held while the relay session runs")] moq_tokio::Client,
         #[expect(dead_code, reason = "connected while held")] moq_tokio::Connection,
     ),
 }
@@ -72,7 +76,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         ),
         Adapter::MoqNativeRelay => {
             let relay = Arc::new(Relay::spawn(args.impairment_endpoint).await?);
-            let connection =
+            let (client, connection) =
                 crate::caller::dial(args.bind_ip, relay.addr, &traffic, &outgoing, &incoming)
                     .await?;
             tokio::spawn(watch(
@@ -81,12 +85,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 peers.clone(),
                 observed,
             ));
-            Hop::Relay(relay, connection)
+            Hop::Relay(relay, client, connection)
         }
     };
     let local = match &hop {
         Hop::Direct(addr) => *addr,
-        Hop::Relay(relay, _) => relay.addr,
+        Hop::Relay(relay, _, _) => relay.addr,
     };
     println!("{}", json!({"ready": local.to_string()}));
 
@@ -156,7 +160,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "received_bytes": heard.stats().bytes,
         "versions": {"moq": crate::moq_revision()?},
     });
-    if let Hop::Relay(relay, _) = &hop {
+    if let Hop::Relay(relay, _, _) = &hop {
         manifest["versions"]["moq-relay"] = relay.version.clone().into();
         manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
     }
@@ -214,6 +218,7 @@ async fn listen(
                 return;
             };
             let remote = request.link().remote;
+            let live_remote = request.remote_addr_handle();
             observed.send_replace(Some(request.transport().as_str().to_owned()));
             let request = request
                 .with_publisher(&outgoing)
@@ -223,10 +228,20 @@ async fn listen(
             tokio::spawn(async move {
                 match request.ok().await {
                     Ok(session) => {
-                        if let Some(remote) = remote {
-                            peers.saw(format!("{id}"), remote);
+                        let id = id.to_string();
+                        if let Some(live_remote) = &live_remote {
+                            peers.saw(id.clone(), live_remote.get());
                         }
-                        let end = session.closed().await;
+                        let end = loop {
+                            tokio::select! {
+                                end = session.closed() => break end,
+                                () = tokio::time::sleep(TICK) => {
+                                    if let Some(live_remote) = &live_remote {
+                                        peers.saw(id.clone(), live_remote.get());
+                                    }
+                                }
+                            }
+                        };
                         eprintln!("session {id} from {remote:?} ended: {end:?}");
                     }
                     Err(err) => eprintln!("session {id} from {remote:?} refused: {err}"),
