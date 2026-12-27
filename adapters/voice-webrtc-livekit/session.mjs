@@ -13,6 +13,7 @@ const QUEUE_TAIL_MS = 2000;
 const describe = () => ({
 	page: join(import.meta.dirname, 'page.mjs'),
 	sdk: join(process.env.BENCH_LIVEKIT_CLIENT, 'dist/livekit-client.umd.js'),
+	control: false,
 });
 
 async function report(page, extra) {

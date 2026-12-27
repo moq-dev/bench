@@ -261,8 +261,9 @@ export async function driveVoice(configPath, describe, run) {
 	await using resources = new AsyncDisposableStack();
 	const room = config.impulse && (await openRoom(configPath));
 	if (room) resources.defer(room.close);
+	const { control = true, ...browser } = describe(config);
 	const session = await open({
-		role: config.role, ...describe(config), files: { clip }, room,
+		role: config.role, ...browser, files: { clip }, room,
 		uploads: room ? {} : { capture: async (request) => writeWav(wav, Buffer.concat(await request.toArray())) },
 	});
 	resources.defer(session.close);
@@ -278,8 +279,10 @@ export async function driveVoice(configPath, describe, run) {
 	const stopRoom = async () => {
 		roomCapture = await room.command('stop');
 	};
-	await session.page.exposeFunction('signal', signal);
-	await session.page.exposeFunction('signaled', signaled);
+	if (control) {
+		await session.page.exposeFunction('signal', signal);
+		await session.page.exposeFunction('signaled', signaled);
+	}
 	if (room) await session.page.exposeFunction('stopRoom', stopRoom);
 	const { rtt, offset } = await session.race(calibrate(session.page));
 	const { origin_ms, audio } = await session.race(run({ ...session, config, caller, clip, wav, room, emit, rtt, offset, signal, signaled }));
