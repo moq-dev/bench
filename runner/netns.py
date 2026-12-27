@@ -5,9 +5,11 @@ import platform
 import re
 import subprocess
 import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property, wraps
+from pathlib import Path
 
 # The private PID namespace reaps every process in the tree with its first one.
 UNSHARE = ("unshare", "-Urmn", "--pid", "--fork", "--kill-child")
@@ -365,3 +367,76 @@ def watch(*children):
             check_exit(child)
         yield [child for child in children if child.returncode is None]
         time.sleep(0.01)
+
+
+Command = Sequence[str | Path]
+# MoQ audio-quality's bind allowance also bounds the final drain.
+BIND_MS = 20_000
+# Binding followed by the same allowance to connect.
+STARTUP_MS = 2 * BIND_MS
+
+
+class PhaseSupervisor:
+    """Run the peer in a new namespace, then the local role across the veth."""
+
+    def __init__(self, links: dict[str, Link]):
+        check_support()
+        far = links["down"]
+        if not far.namespace:
+            raise ValueError("missing peer namespace")
+        self.namespace = far.namespace
+        setup(self.namespace, links["up"].interface, far.interface)
+
+    @contextmanager
+    def peer(self, command: Command, *, announce: bool = False) -> Iterator[subprocess.Popen]:
+        """Voice binds before the caller can start. A/V starts its clock before either role."""
+        options = dict(stdout=subprocess.PIPE, bufsize=0) if announce else {}
+        self.started = now()
+        with process(["ip", "netns", "exec", self.namespace, *command], **options) as peer:
+            yield peer
+
+    def run(self, peer: subprocess.Popen, command: Command, *,
+            read_anchor: Callable[[float], float | None], phases: int,
+            scheduled: Callable[[int, float], float], apply: Callable[[int, float], bool],
+            sample: Callable[[float], None] | None = None, caller_budget_ms: float | None = None,
+            ) -> tuple[float | None, int, int]:
+        """Return the anchor in ms, completed phase count and local PID.
+
+        A/V drains either role and applies simultaneous changes before sampling.
+        Voice has a whole-call budget and only the caller can start the drain.
+        """
+        caller = caller_budget_ms is not None
+        started = now() if caller else self.started
+        anchor = drain = None
+        phase = 0
+        with process(command) as local:
+            for running in watch(peer, local):
+                if caller_budget_ms is not None and now() >= started + caller_budget_ms:
+                    raise TimeoutError("Voice capture exceeded its profile deadline")
+                if caller and local not in running and (phase < phases or not running):
+                    break
+                if anchor is None:
+                    anchor = read_anchor(started)
+                    if not caller and anchor is None and now() > started + STARTUP_MS:
+                        raise TimeoutError("adapter did not start frame 0")
+                if len(running) == 1 and (not caller or local not in running):
+                    if drain is None:
+                        drain = now() + BIND_MS
+                    if now() >= drain:
+                        raise TimeoutError("Voice agent did not drain after caller exit" if caller else
+                                           "one adapter role outlived the other")
+                if anchor is not None:
+                    while phase < phases:
+                        due = scheduled(phase, anchor)
+                        if now() < due or not apply(phase, due):
+                            break
+                        phase += 1
+                        if caller:  # Recheck the caller and live flow between Voice edges.
+                            break
+                    if sample:
+                        sample(anchor)
+                if not running:
+                    break
+        if caller:
+            check_exit(peer)
+        return anchor, phase, local.pid

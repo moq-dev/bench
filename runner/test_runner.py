@@ -1,5 +1,6 @@
 """Negative contracts plus live captures across real network namespaces."""
 
+import io
 import json
 import math
 import os
@@ -13,7 +14,6 @@ import tempfile
 import time
 import tomllib
 import unittest
-from collections import Counter
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +25,7 @@ from grader.perceptual import DNSMOS_MODEL
 from grader.audio import write_wav
 from . import bundle, host, netns, presentation, supervisor, transport
 from grader.report import EPOCH, SCHEMA_VERSION
-from .matrix import Cell, GROUPS, POLICY, ROWS, SEEDS, matrix
+from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenario_budget
 from .testing import Folder, in_netns, on_linux, receipts
 from .voice import network
 from .voice.matrix import VOICE_ROWS, VoiceCell, voice_profiles
@@ -446,16 +446,25 @@ class Runner(Folder):
 
     def test_matrix(self):
         cells = list(matrix())
-        # Clean (8) + 7 interactive limited networks (7 * 12) + game-stream (5) + screen-share (12).
-        self.assertEqual(len(set(cells)), 8 + 7 * (2 + 2 * 5) + 5 + 12)
+        for scenario in SCENARIOS.values():
+            self.assertFalse({"label", "about"} & scenario.keys())
+        expected = {
+            Cell(adapter, group, scenario, mode)
+            for group, names in GROUPS.items() for scenario in names
+            for adapter, row in ROWS.items() if row.supports_budget(*scenario_budget(scenario))
+            for mode in row.modes(scenario)
+        }
+        self.assertCountEqual(cells, expected)
         self.assertEqual({cell.adapter for cell in cells if cell.scenario == "game-stream"},
                          {"webrtc-chrome-p2p", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
         self.assertEqual({cell.adapter for cell in cells if cell.scenario == "screen-share"}, ROWS.keys())
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
-        self.assertEqual(len(ROWS), 7)
         self.assertEqual(len(set(SEEDS)), 3)
-        self.assertEqual({cell.scenario for cell in cells[:8]}, {"clean"})
+        clean = {cell for cell in expected if cell.scenario == "clean"}
+        self.assertEqual({cell.adapter for cell in clean}, ROWS.keys())
+        self.assertEqual(set(cells[:len(clean)]), clean)
+        self.assertEqual(tomllib.loads(cells[0].profile(SEEDS[0]))["name"], "near-zero")
         with self.assertRaisesRegex(ValueError, "incomplete"):
             bundle.index(self.root, {(SENDER, 1): report()})
         invalid = {"epoch": EPOCH + 1, "schema_version": 9}
@@ -528,12 +537,12 @@ class Runner(Folder):
 
     def test_every_row_shares_the_plane(self):
         cells = {(cell.adapter, cell.mode): cell for cell in matrix()}.values()
-        self.assertEqual(len(cells), 2 + 2 * 5)
-        sources = Counter()
+        expected = {(adapter, mode) for adapter, row in ROWS.items()
+                    for names in GROUPS.values() for name in names for mode in row.modes(name)}
+        self.assertEqual({(cell.adapter, cell.mode) for cell in cells}, expected)
         for cell in cells:
             with self.subTest(adapter=cell.adapter, mode=cell.mode):
                 native = cell.adapter.startswith("moq-native") or (cell.adapter, cell.mode) == ("moq-js-direct", "sender")
-                sources[cell.presentation] += 1
                 if native:
                     evidence, (video, audio) = self.present(cell)
                     np.testing.assert_allclose(video, [200 / 6, 400 / 6], atol=1e-6)
@@ -550,7 +559,6 @@ class Runner(Folder):
                     with self.assertRaisesRegex(ValueError, "missing the browser's"):
                         self.present(cell)
                 self.assertEqual((evidence["plane"], evidence["source"]), ("user", "runner" if native else "browser"))
-        self.assertEqual(sources, dict(runner=4, browser=8))
 
     def test_canvas_requires_scanout_and_an_uninterrupted_speaker(self):
         for adapter in ("moq-js-relay", "moq-js-direct"):
@@ -886,6 +894,57 @@ while os.read(0, 1):
         self.assertEqual(self.longest((ready, 12), *[(ready, 12)] * 9, (ready, 24)), 12)
 
 
+class Phases(unittest.TestCase):
+    """Advance a capture clock independently of the host scheduler."""
+
+    def simulate(self, peer_exit, local_exit, *, budget=None):
+        clock = 0
+        peer, local = Mock(returncode=None, pid=2), Mock(returncode=None, pid=3)
+        for child in (peer, local):
+            child.poll.return_value = None
+
+        def advance(seconds):
+            nonlocal clock
+            clock += round(seconds * 1000)
+            if clock >= peer_exit:
+                peer.returncode = 0
+            if clock >= local_exit:
+                local.returncode = 0
+
+        self.attempts = []
+
+        def apply(phase, due):
+            self.attempts.append((phase, due, clock))
+            return len(self.attempts) > 1  # First edge waits for live traffic.
+
+        with (patch.object(netns, "check_support"), patch.object(netns, "setup"),
+              patch.object(netns, "process", side_effect=[nullcontext(peer), nullcontext(local)]),
+              patch.object(netns, "now", lambda: clock), patch.object(netns.time, "sleep", advance)):
+            capture = netns.PhaseSupervisor(transport.LINKS)
+            with capture.peer(["peer"]) as remote:
+                return capture.run(remote, ["local"], caller_budget_ms=budget,
+                                   read_anchor=lambda start: start + 15 if clock >= 20 else None,
+                                   phases=2, scheduled=lambda phase, start: start + 10,
+                                   apply=apply)
+
+    def test_due_phases_keep_their_order(self):
+        self.assertEqual(self.simulate(50, 60), (15, 2, 3))
+        self.assertEqual(self.attempts, [(0, 25, 30), (0, 25, 40), (1, 25, 40)])
+
+    def test_caller_must_survive_the_step(self):
+        self.assertEqual(self.simulate(60, 30, budget=100), (15, 0, 3))
+        self.assertEqual(self.attempts, [])
+
+    def test_drain_and_capture_deadlines(self):
+        for exits in ((10, math.inf), (math.inf, 10)):
+            with self.assertRaisesRegex(TimeoutError, "outlived"):
+                self.simulate(*exits)
+        with self.assertRaisesRegex(TimeoutError, "did not drain"):
+            self.simulate(math.inf, 60, budget=2 * netns.BIND_MS)
+        with self.assertRaisesRegex(TimeoutError, "profile deadline"):
+            self.simulate(10, math.inf, budget=2 * netns.BIND_MS)
+
+
 class Commands(unittest.TestCase):
     """Both suites' locked profiles must reach `tc` as the exact commands in `fixtures/tc.json`."""
 
@@ -930,6 +989,25 @@ class Commands(unittest.TestCase):
 
 class Launch(Folder):
     """Every capture of either suite runs through one launch, which refuses a changed input."""
+
+    def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        command = [sys.executable, "-c", """
+import os, signal, sys
+from pathlib import Path
+Path(sys.argv[1]).write_bytes(b"relay after bind\\n")
+os.kill(os.getpid(), signal.SIGKILL)
+""", self.root / "relay.log"]
+        stderr = io.BytesIO()
+        with (patch.object(sys, "stderr", Mock(buffer=stderr)),
+              self.assertRaises(subprocess.CalledProcessError) as failure):
+            supervisor.launch(command, source, evidence, 0)
+        self.assertEqual(failure.exception.returncode, -signal.SIGKILL)
+        self.assertEqual(stderr.getvalue(), b"relay after bind\n")
+        self.assertFalse((evidence / "stderr.log").exists())
 
     def launch(self, change):
         source, evidence = self.root / "source", self.root / "evidence"
@@ -1165,6 +1243,7 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
                 yield []
 
             with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
+                  patch.object(netns, "now", now),
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
                   patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
