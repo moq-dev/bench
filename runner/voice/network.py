@@ -3,7 +3,6 @@
 import json
 import re
 import select
-import subprocess
 import sys
 import time
 import threading
@@ -11,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 from .. import netns
-from ..netns import check_exit, now, process
+from ..netns import now
 from .matrix import AEC_KEYS, POLICY, TTS_SPEED, scenario_policy
 
 CALLER = "veth-c"
@@ -22,13 +21,13 @@ IN_AGENT = ["ip", "netns", "exec", "agent"]
 
 
 def setup():
-    netns.setup("agent", CALLER, AGENT)
+    supervisor = netns.PhaseSupervisor(LINKS)
     for link in LINKS.values():
         netns.split(link)
     # Counts each wire packet before netem, so a blackout cannot hide what it drops.
     LINKS["down"].count_egress()
     # Read back the permanent neighbor and warm the caller's ip batch pipe.
-    return LINKS["up"].ip(f"neigh show {REMOTE} dev {CALLER}")["lladdr"]
+    return supervisor, LINKS["up"].ip(f"neigh show {REMOTE} dev {CALLER}")["lladdr"]
 
 
 # What the agent has offered to its impaired queue, dropped packets included, and the queue itself.
@@ -177,16 +176,15 @@ def _anchor_time(work, anchor_name, started, offsets):
                 if event.get("event") not in event_names:
                     continue
                 stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-                if not netns.on_clock(stamp, started * 1000):
+                if not netns.on_clock(stamp, started):
                     # Another clock would silently move the impairment off its target.
                     raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
-                return stamp / 1000
+                return stamp
     return None
 
 
 def run(executable, adapter, latency, source, work, min_latency="0"):
-    netns.check_support()
-    agent_mac = setup()
+    supervisor, agent_mac = setup()
     profile = tomllib.loads((work / "evidence/profile.toml").read_text())
     scenario = profile["name"]
     policy = scenario_policy(scenario)
@@ -211,13 +209,13 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
     # The agent always binds its veth address. This keeps UDP, TCP, QUIC, and
     # WebTransport on the same isolated L3 path with identical accounting.
     bind = REMOTE
-    agent_command = [*IN_AGENT, *command("agent", bind, f"{bind}:0")]
-    with process(agent_command, stdout=subprocess.PIPE, bufsize=0) as agent:
+    agent_command = command("agent", bind, f"{bind}:0")
+    with supervisor.peer(agent_command, announce=True) as agent:
         # Use MoQ audio-quality's 20 s bind allowance.
-        deadline = time.monotonic() + 20
+        deadline = now() + netns.BIND_MS
         line = bytearray()
         while len(line) <= len('{"ready": "10.231.0.2:65535"}'):
-            if not select.select([agent.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+            if not select.select([agent.stdout], [], [], max(0, deadline - now()) / 1000)[0]:
                 raise TimeoutError("Voice agent did not bind")
             byte = agent.stdout.read(1)
             if byte == b"\n":
@@ -235,72 +233,57 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         threading.Thread(target=agent.stdout.read, daemon=True).start()
         for way, link in LINKS.items():
             netns.impair_packets(link, profile[way], profile["seed"])
-        phase = 0
-        rebinds = 0
-        anchor = None
         offsets = {}
         phase_evidence = []
-        drain_deadline = None
-        rebind_mode = None
-        started = time.monotonic()
-        max_step = max((netns.duration(step["at"]) for step in steps), default=0.0)
-        deadline = started + max(20.0, max_step + 40.0)
+        times = [netns.duration(step["at"]) * 1000 for step in steps]
+        key = f"{direction}_bytes"
         with WireSeries(work / "wire_bytes_series.jsonl") as series:
-            initial = last_phase_bytes = series.row[f"{direction}_bytes"]
-            with process(command("caller", netns.IMPAIRED_IP, target)) as caller:
-                for running in netns.watch(agent, caller):
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("Voice capture exceeded its profile deadline")
-                    series.check()
-                    row = wire()
-                    if caller not in running:
-                        if phase < len(steps):
-                            break
-                        if agent not in running:
-                            break
-                        drain_deadline = drain_deadline or time.monotonic() + 20
-                        if time.monotonic() >= drain_deadline:
-                            raise TimeoutError("Voice agent did not drain after caller exit")
-                    if anchor is None:
-                        anchor = _anchor_time(work, anchor_name, started, offsets)
-                        if anchor is None and not anchor_name and row[f"{direction}_bytes"] > initial:
-                            anchor = time.monotonic()
-                    if phase < len(steps):
-                        step = steps[phase]
-                        step_at = netns.duration(step["at"])
-                        if step.get("loss") == 0.0 and phase_evidence and phase_evidence[-1].get("loss") == 1.0:
-                            step_at = (
-                                phase_evidence[-1]["timestamp_ms"] / 1000 - anchor
-                                + policy["blackout_ms"] / 1000
-                            )
-                        if anchor is not None and time.monotonic() - anchor >= step_at:
-                            count = row[f"{direction}_bytes"]
-                            if count <= last_phase_bytes and step.get("loss", 0) != 0.0:
-                                if now() >= (anchor + step_at) * 1000 + netns.STEP_LATE_MS:
-                                    raise ValueError(f"idle link on {direction} held back blackout at {step_at:g}s "
-                                                     f"(bytes={count}, previous={last_phase_bytes})")
-                                continue
-                            transition = {
-                                "phase": phase,
-                                "at_s": netns.duration(step["at"]),
-                                "counter": count,
-                                "scheduled_ms": (anchor + step_at) * 1000,
-                                # tc applied the change between these two stamps.
-                                "requested_ms": now(),
-                                "rebind": bool(step.get("rebind", False)),
-                                "loss": step.get("loss", 0.0),
-                            }
-                            apply_step(profile, direction, phase, transition)
-                            transition["timestamp_ms"] = wire()["timestamp_ms"]
-                            if step.get("rebind"):
-                                rotate(agent_mac)
-                                transition["rebound_ms"] = wire()["timestamp_ms"]
-                                rebind_mode = "veth-address-rotation"
-                                rebinds += 1
-                            phase_evidence.append(transition)
-                            last_phase_bytes = count
-                            phase += 1
-            check_exit(agent)
+            initial = series.row[key]
+
+            def read_anchor(started):
+                series.check()
+                event = _anchor_time(work, anchor_name, started, offsets)
+                if event is None and not anchor_name and wire()[key] > initial:
+                    return now()
+                return event
+
+            def scheduled(phase, anchor):
+                # A delayed start must never shorten the measured blackout.
+                if phase and steps[phase].get("loss") == 0.0 and phase_evidence[-1]["loss"] == 1.0:
+                    return phase_evidence[-1]["timestamp_ms"] + policy["blackout_ms"]
+                return anchor + times[phase]
+
+            def apply(phase, due):
+                step = steps[phase]
+                previous = phase_evidence[-1]["counter"] if phase else initial
+                count = wire()[key]
+                if count <= previous and step.get("loss", 0) != 0.0:
+                    if now() >= due + netns.STEP_LATE_MS:
+                        raise ValueError(f"idle link on {direction} held back blackout at {step['at']} "
+                                         f"(bytes={count}, previous={previous})")
+                    return False
+                transition = {
+                    "phase": phase,
+                    "at_s": netns.duration(step["at"]),
+                    "counter": count,
+                    "scheduled_ms": due,
+                    # tc applied the change between these two stamps.
+                    "requested_ms": now(),
+                    "rebind": bool(step.get("rebind", False)),
+                    "loss": step.get("loss", 0.0),
+                }
+                apply_step(profile, direction, phase, transition)
+                transition["timestamp_ms"] = wire()["timestamp_ms"]
+                if step.get("rebind"):
+                    rotate(agent_mac)
+                    transition["rebound_ms"] = wire()["timestamp_ms"]
+                phase_evidence.append(transition)
+                return True
+
+            anchor, phase, caller_pid = supervisor.run(
+                agent, command("caller", netns.IMPAIRED_IP, target), read_anchor=read_anchor,
+                phases=len(steps), scheduled=scheduled, apply=apply, sample=lambda _: series.check(),
+                caller_budget_ms=max(times, default=0) + netns.STARTUP_MS)
         series.check()
         row = series.row
         if anchor_name and anchor is None:
@@ -318,14 +301,17 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
             ):
                 raise ValueError("netem blackout was shortened by scheduling delay")
     raw = {key: counters(key) for key in ("up", "down")}
-    if rebinds:
+    rebinds = 0
+    rebind_mode = None
+    if any(entry["rebind"] for entry in phase_evidence):
+        rebind_mode = "veth-address-rotation"
         agent_data = json.loads((work / "agent.json").read_text())
         peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
         if not peers or peers[0] != netns.IMPAIRED_IP or netns.REBOUND_IP not in peers[1:]:
             raise ValueError("agent did not observe caller source-IP migration")
         rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
-              "pids": {"caller": caller.pid, "agent": agent.pid},
+              "pids": {"caller": caller_pid, "agent": agent.pid},
               "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": target,
               "anchor": anchor_name, "phase_evidence": phase_evidence,
               "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,
@@ -334,7 +320,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         lost, restored = phase_evidence
         rows = [json.loads(line) for line in (work / "wire_bytes_series.jsonl").read_text().splitlines()]
         # The link delays every reply byte, so what arrived by the anchor came before the reply.
-        start = max((item["down_bytes"] for item in rows if item["timestamp_ms"] <= anchor * 1000), default=0)
+        start = max((item["down_bytes"] for item in rows if item["timestamp_ms"] <= anchor), default=0)
         report["blackout"] = {
             "reply_start_delivered": {"bytes": start}, "loss_start_offered": lost["offered"],
             "loss_end_offered": restored["offered"], "loss_end_delivered": restored["delivered"],
@@ -342,7 +328,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         }
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
-        report["rebind_ms"] = rebind["rebound_ms"] - anchor * 1000
+        report["rebind_ms"] = rebind["rebound_ms"] - anchor
     (work / "backend.json").write_text(json.dumps(report))
 
 

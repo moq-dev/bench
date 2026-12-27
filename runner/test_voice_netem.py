@@ -239,7 +239,7 @@ print(queue["qlen"], queue["backlog"] / queue["qlen"])
 import subprocess
 from unittest.mock import patch
 from runner.voice import network
-agent_mac = network.setup()
+_, agent_mac = network.setup()
 with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during rebind")):
     network.rotate(agent_mac)
 for command in (["ip"], ["ip", "-n", "agent"]):
