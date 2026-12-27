@@ -27,8 +27,10 @@ defaults. The rest:
 - `--software` keeps the encoder at `kodecs-h264` on hosts with a GPU too. The
   flake builds `moq` with upstream's `kodecs-h264-encode` feature, which the
   default package leaves out.
-- `--demand` holds frame 0 until the player subscribes, so the subscription
-  marks the origin.
+- `--demand` holds frame 0 until the player subscribes. When playback starts,
+  `import raw --metrics` flushes the first picture and sample's timestamp.
+  The adapter converts `clock + pts` from Unix microseconds to monotonic
+  milliseconds and publishes `origin.json` for the runner's live profile steps.
 - `--linger 15s` keeps the finished broadcast up while a slow link drains. The
   player leaving ends it.
 - The relay row's `--rendition` flags follow the SFU rows' halving ladder.
