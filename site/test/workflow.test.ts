@@ -238,11 +238,16 @@ test("each job evaluates its Nix shell once", () => {
 	}
 	const flake = readFileSync(join(site, "../flake.nix"), "utf8");
 	const shells = new Set(
-		Object.values(jobs).flatMap((job) =>
-			Array.from(job.steps.map((each) => each.run).join("\n").matchAll(/\bnix print-dev-env \.#([\w-]+)/g)),
-		).map(
-			([, name]) => name,
-		),
+		Object.values(jobs)
+			.flatMap((job) =>
+				Array.from(
+					job.steps
+						.map((each) => each.run)
+						.join("\n")
+						.matchAll(/\bnix print-dev-env \.#([\w-]+)/g),
+				),
+			)
+			.map(([, name]) => name),
 	);
 	for (const name of shells) expect(flake).toContain(`devShells.${name}`);
 });
