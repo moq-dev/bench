@@ -1,2 +1,0 @@
-#!/usr/bin/env bash
-exec "$(dirname "$0")/../../.tmp/webrtc-str0m-p2p" "$@"

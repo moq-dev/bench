@@ -5,7 +5,7 @@ import * as Watch from "@moq/watch";
 const name = Publish.Net.Path.from("bench.hang");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Epoch 1's deepest queue holds 2 s, but a rate step can stretch it. The LiveKit row waits as long.
-const TAIL_MS = 6000;
+const TAIL_MS = 10000;
 // The halving ladder of the SFU rows, as shares of the pixels. Without a relay, only its top encodes.
 const LADDER = { low: 0.0625, mid: 0.25, high: 1 };
 
@@ -65,6 +65,7 @@ window.publish = async (ladder) => {
 		name,
 		onDemand: "all",
 		display: capture.out.display,
+		stats: true,
 		probe: connection.probe,
 		sample: connection.sample,
 	});
@@ -113,54 +114,55 @@ window.publish = async (ladder) => {
 	};
 };
 
-window.watch = async () => {
+window.watch = async ({ minLatencyMs = null, maxLatencyMs = null } = {}) => {
 	const decoder = observe(VideoDecoder, "decode");
 	const audioDecoder = observe(AudioDecoder, "decode");
-	const output = await media.capture();
+	const output = await media.captureCanvas();
 	const canvas = document.createElement("canvas");
 	canvas.style.cssText = "width:1280px;height:720px";
 	document.body.append(canvas);
+	// `@moq/watch` supports `"auto"` or a fixed duration (no bounded auto yet: moq#13803).
+	const fixed = minLatencyMs !== null && minLatencyMs === maxLatencyMs ? minLatencyMs : null;
 	const player = new Watch.Player({
 		origin: connection.origin,
 		name,
+		...(fixed !== null ? { delay: Watch.Clock.Duration.millis(fixed) } : {}),
 		video: { canvas, visible: "always", backend: "2d" },
 		audio: { volume: 1 },
 		viewer: { viewers: connection.viewers },
 	});
 	for (const { out } of [player.video, player.audio, player.renderer]) failed(out.error);
 
-	// The player paints the moment its clock releases a picture, for the display's next refresh. Give
-	// the shared capture that same picture at that moment, still at the size the decoder produced.
-	const screen = new MediaStreamTrackGenerator({ kind: "video" });
-	const writer = screen.writable.getWriter();
-	let painted = 0;
-	player.renderer.painted.subscribe((frame) => {
-		if (!frame) return;
-		painted++;
-		void writer.write(frame.clone());
+	// Reject outside the signal if cloning or transferring a decoded frame fails.
+	const unsubscribe = player.renderer.painted.subscribe(async (frame) => {
+		if (frame) output.paint(frame);
 	});
-	output.attach(screen);
-
-	// The speaker's samples, as the player renders them. The source is mono.
 	const speaker = await until(player.audio.out.root, Boolean);
-	const tap = new MediaStreamAudioDestinationNode(speaker.context, { channelCount: 1, channelCountMode: "explicit" });
-	speaker.connect(tap);
+	await output.listen(speaker);
 	const { sampleRate } = speaker.context;
-	output.attach(tap.stream.getAudioTracks()[0], sampleRate);
 
 	window.watched = async (origin_ms) => {
-		await wait(TAIL_MS);
-		const { timestamps, presentation } = await output.stop(origin_ms, offset);
+		await wait(TAIL_MS + (fixed ?? 0));
+		unsubscribe();
 		if (player.audio.out.root.peek() !== speaker) throw Error("the player replaced its audio graph");
-		if (timestamps.video.length !== painted)
-			throw Error(`captured ${timestamps.video.length} of the ${painted} pictures the player painted`);
+		const { timestamps, presentation } = await output.stop(origin_ms, offset);
 		const { accelerated, trimmed, ...audio } = player.audio.out.stats.peek();
 		const { delay, maxDelay } = player.sync.out;
+		const latencyBudget =
+			minLatencyMs !== null || maxLatencyMs !== null
+				? {
+						requested_min_ms: minLatencyMs,
+						requested_max_ms: maxLatencyMs,
+						applied_min_ms: fixed,
+						applied_max_ms: fixed,
+					}
+				: undefined;
 		return {
 			...session(),
 			timestamps,
 			sampleRate,
 			presentation,
+			...(latencyBudget ? { latency_budget: latencyBudget } : {}),
 			decoder: decoder(),
 			audioDecoder: audioDecoder(),
 			renditions: Object.entries(player.broadcast.out.catalog.peek().video.renditions).map(([name, config]) => ({

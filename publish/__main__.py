@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import run, synthetic, synthetic_voice, voice
+from . import diff, report, run, synthetic, synthetic_voice, voice
 from .store import Bucket, encode
 
 # Each suite has its own matrix, folder and pointer, so neither can hold up or change the other's results.
@@ -42,13 +42,22 @@ def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: d
     held, version = bucket.read(suite.LATEST)
     latest = pointer(suite, description, held)
     prefix = f"{suite.FOLDER}/{run_id}"
+    generated = report.build_report(description, root, prefix)
     index = (root / "index.json").read_bytes()
     described = encode(description)
     listing = {name: dict(sha256=value, bytes=(root / name).stat().st_size) for name, value in hashes.items()}
     for name, body in (("index.json", index), ("run.json", described)):
         listing[name] = dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
+    for name, body in generated.items():
+        listing[name] = dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body))
+    manifest_key = f"{prefix}/files.json"
+    existing, _ = bucket.read(manifest_key)
+    if existing is not None and existing != listing:
+        raise FileExistsError(f"{manifest_key} is already published with other contents")
     bucket.create_all({f"{prefix}/{name}": root / name for name in hashes})
-    bucket.create(f"{prefix}/files.json", encode(listing))
+    for name, body in generated.items():
+        bucket.create(f"{prefix}/{name}", body)
+    bucket.create(manifest_key, encode(listing))
     bucket.create(f"{prefix}/index.json", index)
     # A run exists once run.json does, so an interrupted upload never looks finished.
     bucket.create(f"{prefix}/run.json", described)
@@ -75,7 +84,7 @@ def preview(suite, output: Path, bundles: list[Path], gaps: dict, run_id: str, c
     for bundle in bundles:
         for cell in suite.matrix():
             if all((bundle / cell.path / str(seed)).is_dir() for seed in seeds):
-                captures[cell] = {seed: suite.capture(bundle, cell, seed)[1] for seed in seeds}
+                captures[cell] = {seed: suite.capture(bundle, cell, seed, preview=True)[1] for seed in seeds}
                 sources[cell] = bundle / cell.path
     gaps = {cell: dict(status="missing", reason="Not in this run") for cell in suite.matrix() if cell not in captures} | gaps
     lay_out(suite, output, suite.describe(captures, gaps, run_id, commit, "preview", run.machine(), seeds), sources)
@@ -151,12 +160,20 @@ def main():
         command.add_argument("bundle", type=Path, help="runner output, in a folder named after its run ID")
     command.add_argument("host", type=Path, help="what `check` printed on the host that measured")
     add("pull", "download what the site builds from", suite=False).add_argument("output", type=Path)
+    command = add("diff", "compare two compatible runs and report non-overlapping seed-range shifts", suite=False)
+    command.add_argument("old_run", type=Path)
+    command.add_argument("new_run", type=Path)
+    command.add_argument("--out-json", type=Path)
+    command.add_argument("--out-md", type=Path)
     command = add("preview", "lay out diagnostic bundles for a local site")
     command.add_argument("output", type=Path)
     command.add_argument("bundles", type=Path, nargs="+")
     command.add_argument("--run-id", required=True)
     command.add_argument("--seed", type=int, action="append", help="show only this seed. Repeat for more (default: all)")
     command.add_argument("--gap", action="append", default=[], metavar="CELL=STATUS:REASON")
+    command = add("report", "generate the newest static reports for each suite", suite=False)
+    command.add_argument("data_dir", type=Path)
+    command.add_argument("out_dir", type=Path)
     add("synthetic", "lay out made-up runs for tests and hosted previews", suite=False).add_argument("output", type=Path)
     args = parser.parse_args()
     suite = SUITES.get(getattr(args, "suite", None))
@@ -172,9 +189,20 @@ def main():
             publish(suite, args.bundle, Bucket(), run_id, commit, run.handed_over(args.host.read_text()))
     elif args.command == "pull":
         pull(Bucket(), args.output)
+    elif args.command == "diff":
+        result = diff.compare(json.loads(args.old_run.read_text()), json.loads(args.new_run.read_text()))
+        if args.out_json:
+            write(args.out_json, result)
+        if args.out_md:
+            args.out_md.parent.mkdir(parents=True, exist_ok=True)
+            args.out_md.write_text(diff.markdown(result))
+        if not args.out_json and not args.out_md:
+            print(json.dumps(result, allow_nan=False))
     elif args.command == "preview":
         gaps = dict(gap(suite, text) for text in args.gap)
         preview(suite, args.output, args.bundles, gaps, args.run_id, named(args.run_id), args.seed)
+    elif args.command == "report":
+        report.generate(args.data_dir, args.out_dir, SUITES.values())
     else:
         for made_up in (synthetic, synthetic_voice):
             made_up.site(args.output, lay_out)

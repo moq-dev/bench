@@ -3,28 +3,24 @@
 import argparse
 import json
 import math
-import os
-import re
-import subprocess
 import tempfile
 import wave
-from itertools import groupby
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 
-from .. import audio
+from .. import audio, perceptual
 from ..report import percentiles
 from ..stamp import VOICE_MANIFEST
 from .align import locate
 from .model import ASR_MODEL_SHA256, transcribe
-from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned
-from .report import EPOCH, SCHEMA_VERSION, SUITE, serialize
+from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
+from .report import EPOCH, SCHEMA_VERSION, SUITE, TURN_LOSS_MS, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
 RATE = 48_000
-DEFAULT_PILOT_SEED = 1
-DEFAULT_PILOT_AMPLITUDE = 400
 # How far the reply's real start may stray from the epoch's locked lead over the caller.
 FAR_LEAD_TOLERANCE_MS = 100
 
@@ -36,38 +32,8 @@ def normalize(text):
 
 def word_error_rate(reference, hypothesis):
     """Return word error rate as a fraction."""
-    ref, hyp = normalize(reference), normalize(hypothesis)
-    row = list(range(len(hyp) + 1))
-    for i, expected in enumerate(ref, 1):
-        current = [i]
-        for j, actual in enumerate(hyp, 1):
-            current.append(min(current[-1] + 1, row[j] + 1, row[j - 1] + (expected != actual)))
-        row = current
-    return row[-1] / max(len(ref), 1)
-
-
-def _pilot(length, seed=DEFAULT_PILOT_SEED, amplitude=DEFAULT_PILOT_AMPLITUDE):
-    return np.random.default_rng(seed).choice([-amplitude, amplitude], (length + 7) // 8).repeat(8)[:length]
-
-
-def _pilot_config(corpus):
-    return (
-        int(corpus.get("pilot_seed", DEFAULT_PILOT_SEED)) if isinstance(corpus, dict) else DEFAULT_PILOT_SEED,
-        int(corpus.get("pilot_amplitude", DEFAULT_PILOT_AMPLITUDE)) if isinstance(corpus, dict) else DEFAULT_PILOT_AMPLITUDE,
-    )
-
-
-def _resample(samples, source_rate=RATE):
-    if source_rate == 16_000:
-        return samples.astype(np.float32) / 32768
-    if not len(samples):
-        return np.empty(0, dtype=np.float32)
-    kernel_x = np.arange(-12, 13, dtype=np.float64)
-    kernel = np.sinc(kernel_x / 3) * np.hamming(len(kernel_x))
-    kernel /= kernel.sum()
-    filtered = np.convolve(samples.astype(np.float64), kernel, mode="same")
-    count = round(len(samples) * 16_000 / source_rate)
-    return np.interp(np.arange(count, dtype=np.float64) * 3, np.arange(len(filtered)), filtered).astype(np.float32) / 32768
+    ref = normalize(reference)
+    return len(word_errors(ref, normalize(hypothesis))) / max(len(ref), 1)
 
 
 def _clock(path, samples):
@@ -171,8 +137,7 @@ def _transcript_words(result, caller_clock):
 
 
 def _unstamp(samples, corpus):
-    seed, amplitude = _pilot_config(corpus)
-    pilot = _pilot(len(samples), seed, amplitude)
+    pilot = audio.pilot(len(samples), corpus)
     return np.clip(np.asarray(samples, dtype=np.int32) - pilot, -32768, 32767).astype(np.int16)
 
 
@@ -265,32 +230,7 @@ def _hypothesis(samples, supplied=None, cache=None):
     """Unit-test helper. Production grading never supplies a hypothesis."""
     if supplied is not None:
         return supplied if isinstance(supplied, dict) else {"text": str(supplied), "tokens": [], "timestamps": []}
-    return transcribe(_resample(samples), cache)
-
-
-def _cancel_matches(capture, reference, matches, corpus, *, fit_gain=False):
-    clean = np.array(capture, dtype=np.float64)
-    seed, amplitude = _pilot_config(corpus)
-    pilot = _pilot(len(reference), seed, amplitude)
-    whole = len(reference) // audio.STEP * audio.STEP
-    cancelled = 0
-    for sample, position in sorted(matches.items()):
-        length = audio.STEP
-        if sample + length == whole < len(reference):
-            # The leftover under 10 ms earns no tick. Cancel it only where the
-            # capture demonstrably continues the final matched step.
-            stub = clean[position + length : position + length + len(reference) - whole]
-            if len(stub) and audio.similarity(reference[whole : whole + len(stub)].astype(float), stub) >= 0.5:
-                length += len(stub)
-        # Steps that share a time-stretched crossfade must not subtract the pilot twice.
-        shared = max(cancelled - position, 0)
-        cancelled = position + length
-        chunk = clean[position + shared : position + length]
-        pattern = pilot[sample + shared : sample + length]
-        # AEC and gain control can attenuate the injected pilot even in pauses.
-        gain = (chunk @ pattern) / (pattern @ pattern) if fit_gain and amplitude and len(pattern) else 1
-        chunk -= gain * pattern
-    return np.clip(clean, -32768, 32767).astype(np.int16)
+    return transcribe(perceptual.resample_16k(samples), cache)
 
 
 def _wire_bytes(path, onset, stop):
@@ -405,6 +345,14 @@ def _turn_intelligibility(corpus, text):
     return 100 * good / len(expected)
 
 
+def _meters(capture, clean, stamped, clock, latency, cache):
+    # The WebRTC recorder may continue until the other direction drains.
+    # Keep raw rail hits, but only listen to the projected turn, including
+    # the final sub-10 ms stub that earns no alignment tick.
+    region = audio.playout_region(latency, clock, tail=len(stamped) % audio.STEP)
+    return perceptual.score(capture, audio.materialize_playout(clean[region], clock[region]), cache)
+
+
 def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
     stamped = np.asarray(reference, dtype=np.int16)
@@ -416,12 +364,13 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
     steps = _active_steps(active)
-    clean = _cancel_matches(capture, stamped, matches, corpus, fit_gain=(metadata or {}).get("scenario") == "aec")
+    clean = audio.cancel_matches(capture, stamped, matches, corpus, fit_gain=(metadata or {}).get("scenario") == "aec")
     expected, entities, _ = _entities(corpus)
     result = _hypothesis(clean, hypothesis, cache)
     text = result.get("text", "")
     silence, underruns = _interruptions(steps, capture, clock, latency) if len(capture) else (100.0, 0)
     scores = {
+        **_meters(capture, clean, stamped, clock, latency, cache),
         "wer": word_error_rate(expected, text),
         "entity_accuracy_pct": _entity_accuracy(entities, text),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
@@ -432,15 +381,16 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         "hypothesis": text,
     }
     scores["intelligible_turn_pct"] = float(_turn_intelligibility(corpus, text))
-    if matches:
-        active_matches = [(sample, position) for sample, position in matches.items() if active[sample : sample + audio.STEP].any()]
-        if active_matches:
-            final_sample, final_position = max(active_matches)
-            scores["end_of_turn_ms"] = float(clock[final_position] - final_sample / 48)
-        else:
-            scores["end_of_turn_ms"] = None
-    else:
-        scores["end_of_turn_ms"] = None
+    # Count only active 10 ms steps, on the same grid as speech coverage.
+    trailing = 0
+    last = None
+    for tick in reversed(np.flatnonzero(steps)):
+        if latency[tick] is not None:
+            last = latency[tick]
+            break
+        trailing += 1
+    scores["trailing_lost_ms"] = trailing * 10.0
+    scores["end_of_turn_ms"] = last if scores["trailing_lost_ms"] < TURN_LOSS_MS else None
     caller_clock = to_caller_ms(clock, matches)
     details = metadata or {}
     rebind = details.get("ip_rebind_ms", details.get("rebind_ms")) if isinstance(details, dict) else None
@@ -459,9 +409,10 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     }
 
 
-def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0, leak_ticks=None):
+def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, barge_in_onset_ms=None, wire_series=None, scenario="tts-burst", corpus=None, clock_origin_ms=0, leak_ticks=None, cache=None):
     """Score a faster-than-real-time TTS burst with the shared audio scorer."""
     corpus = corpus or {}
+    stamped = reference
     reference = reference[: len(reference) // audio.STEP * audio.STEP]
     if len(reference) < audio.BLOCK:
         raise ValueError("downlink reference is shorter than one 100 ms block")
@@ -476,7 +427,11 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     steps = _active_steps(active)
     matched = [value for value in latency if value is not None]
     silence, underruns = _interruptions(steps, capture, clock, latency)
+    # The speaker carries the same pilot in AEC and ordinary replies. Fitting
+    # gain here would subtract voiced speech that correlates with the pilot.
+    clean = audio.cancel_matches(capture, stamped, matches, corpus)
     result = {
+        **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
         "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
@@ -507,63 +462,12 @@ def _write_clip(reference, capture, clock, output):
     with wave.open(str(output), "wb") as file:
         file.setparams((2, 2, RATE, 0, "NONE", ""))
         file.writeframes(np.column_stack((left, right)).astype("<i2").tobytes())
-    return count
 
 
 def _tick(index, latency, matched):
     """Return the timeline fields that both turns share."""
     return {"schema_version": SCHEMA_VERSION, "suite": SUITE, "epoch": EPOCH,
             "sample_10ms": index, "latency_ms": latency, "matched": matched}
-
-
-def _srt_time(seconds):
-    milliseconds = max(0, round(seconds * 1000))
-    hours, milliseconds = divmod(milliseconds, 3_600_000)
-    minutes, milliseconds = divmod(milliseconds, 60_000)
-    seconds, milliseconds = divmod(milliseconds, 1000)
-    return f"{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}"
-
-
-def _render_evidence(conversation, output, reference, hypothesis, report, duration_samples, phases, offset_ms=0):
-    """Render full-length waveforms with synced transcript and metric HUD."""
-    duration = max(duration_samples, 1) / RATE
-    text_path = output.parent.parent / "conversation.srt"
-    uplink = report.get("uplink", report)
-    entities = report.get("entities", [])
-    entity_line = "entities: " + ("; ".join(("✓ " if _entity_accuracy([entity], hypothesis) == 100 else "✗ ") + str(entity) for entity in entities) if entities else "none")
-    hud = (
-        f"WER {uplink.get('wer', 0):.3f} | coverage {uplink.get('speech_coverage_pct', 0):.1f}% | "
-        f"audio {uplink.get('audio_coverage_pct', 0):.1f}% | end {uplink.get('end_of_turn_ms') or 0:.1f} ms"
-    )
-    downlink = report.get("downlink")
-    if isinstance(downlink, dict) and downlink.get("barge_in_stop_ms") is not None:
-        hud += f" | barge stop {downlink['barge_in_stop_ms']:.1f} ms | leak {downlink.get('barge_in_post_stop_leak_ms') or 0:.1f} ms"
-    aec = report.get("aec")
-    if isinstance(aec, dict) and aec.get("erle_db") is not None:
-        hud += f" | ERLE {aec['erle_db']:.1f} dB | false barge {aec.get('false_barge_in_rate_pct', 0):.1f}%"
-    transcript = f"REFERENCE: {reference}\nHYPOTHESIS: {hypothesis}\n{entity_line}\n{hud}"
-    with text_path.open("w") as file:
-        start = 0
-        for index, (phase, ticks) in enumerate(groupby(phases or [""]), 1):
-            end = start + sum(1 for _ in ticks)
-            begin = (start * 10 + offset_ms) / 1000 if start else 0
-            until = duration if end >= len(phases) else (end * 10 + offset_ms) / 1000
-            file.write(f"{index}\n{_srt_time(begin)} --> {_srt_time(until)}\n{transcript}\n{phase}\n\n")
-            start = end
-    subtitle_options = ""
-    font = os.environ.get("GRADER_FONT")
-    if font:
-        subtitle_options = f":fontsdir='{Path(font).parent}':force_style='FontName=DejaVu Sans Mono'"
-    graph = (
-        "[0:a]channelsplit=channel_layout=stereo[left][right];"
-        "[left]showwaves=s=640x360:mode=line:r=30[leftwave];"
-        "[right]showwaves=s=640x360:mode=line:r=30[rightwave];"
-        f"[leftwave][rightwave]hstack,subtitles='{text_path}'{subtitle_options}[out]"
-    )
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(conversation), "-filter_complex", graph, "-map", "[out]", "-map", "0:a", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(output)],
-        check=True,
-    )
 
 
 def _assets(corpus):
@@ -629,7 +533,7 @@ def _double_talk_text(asset, transcript, near, talk):
     return word_error_rate(text, hypothesis), _entity_accuracy(entities, hypothesis)
 
 
-def grade(reference_dir, capture_dir, output, *, cache=None):
+def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     """Atomically grade a stamped corpus asset and captured audio directory."""
     reference_dir, capture_dir, output = map(Path, (reference_dir, capture_dir, output))
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -655,7 +559,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
         temp = Path(directory)
         result_dir = temp / "result"
         result_dir.mkdir()
-        uplink, details = score_uplink(
+        up = partial(
+            score_uplink,
             reference,
             capture,
             uplink_corpus,
@@ -663,11 +568,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             metadata=metadata,
             cache=cache,
         )
-        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=corpus["manifest_sha256"])
-        report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
-                      scenario=metadata.get("scenario", "clean"), uplink=uplink,
-                      entities=uplink_asset.get("entities", []), **provenance)
-        scenario = report["scenario"]
+        scenario = metadata.get("scenario", "clean")
+        down = None
         downlink_path = capture_dir / "downlink.wav"
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
             raise ValueError(f"{scenario} capture requires downlink.wav")
@@ -681,12 +583,27 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
             speaker = audio.read_wav(downlink_path)
             down_clock, down_origin = _clock(down_path, len(speaker))
             leaks = set()
-            downlink, down_latency = score_downlink(
+            down = partial(
+                score_downlink,
                 down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
                 burst_origin_ms=metadata.get("burst_origin_ms"),
                 wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
-                barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks,
+                barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
             )
+        if down and parallel:
+            with ThreadPoolExecutor(1) as pool:
+                future = pool.submit(up)
+                downlink, down_latency = down()
+                uplink, details = future.result()
+        else:
+            uplink, details = up()
+            if down:
+                downlink, down_latency = down()
+        provenance = dict(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=corpus["manifest_sha256"])
+        report = dict(schema_version=SCHEMA_VERSION, suite=SUITE, epoch=EPOCH,
+                      scenario=scenario, uplink=uplink,
+                      entities=uplink_asset.get("entities", []), dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1], **provenance)
+        if down:
             if scenario == "aec":
                 # The reply plays on whichever device feeds the room, not the shared speaker, so
                 # its timing compares with no other row.
@@ -734,7 +651,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                     tick * audio.STEP: int(np.searchsorted(down_clock, tick * 10 + lag - 0.5 / 48))
                     for tick, lag in enumerate(down_latency) if lag is not None
                 }
-                clean = _cancel_matches(speaker, down_ref, matches, down_corpus, fit_gain=True)
+                clean = audio.cancel_matches(speaker, down_ref, matches, down_corpus, fit_gain=True)
                 # The room still carries what the speaker played before the caller spoke.
                 lead = max(0, math.ceil(-speaker_clock[0] * 48 / audio.STEP) * audio.STEP)
                 render = _project_caller_grid(clean, speaker_clock + lead / 48, lead + count)
@@ -750,6 +667,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                 aec["double_talk_wer"], aec["entity_accuracy_pct"] = _double_talk_text(
                     uplink_asset, details["words"], active, talk
                 )
+                aec.update(perceptual.score_aecmos(render[lead:], near + echo, mic, cache))
+                report["aecmos_model_sha256"] = perceptual.AECMOS_MODEL[1]
                 report["aec"] = aec
                 for i in range(len(talk)):
                     segment = "double-talk" if talk[i] else "far-end-only" if far[i] else "inactive"
@@ -773,23 +692,41 @@ def grade(reference_dir, capture_dir, output, *, cache=None):
                                aec_far_end_only=bool(far[i]), aec_double_talk=bool(talk[i]),
                                aec_residual_echo=bool(residual[i]))
                 file.write(json.dumps(row, allow_nan=False) + "\n")
-        duration = _write_clip(reference, heard, heard_ms, result_dir / "conversation.wav")
-        _render_evidence(result_dir / "conversation.wav", result_dir / "comparison.mp4", _entities(uplink_asset)[0],
-                         uplink["hypothesis"], report, duration, phases,
-                         onset % 10 if scenario == "barge-in" else 0)
+        _write_clip(reference, heard, heard_ms, result_dir / "conversation.wav")
         if output.exists():
             raise ValueError("output already exists")
         result_dir.rename(output)
 
 
+def manifests(directory, captures, workers):
+    """Split triples evenly across workers, keeping each capture on one worker."""
+    for index in range(min(workers, len(captures))):
+        path = directory / f"worker-{index}.json"
+        path.write_text(json.dumps([list(map(str, job)) for job in captures[index::workers]]))
+        yield path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reference", type=Path)
-    parser.add_argument("capture", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("paths", type=Path, nargs="*", metavar="PATH", help="reference capture output")
+    parser.add_argument("--batch", type=Path, help="JSON array of [reference, capture, output] triples")
     parser.add_argument("--cache", type=Path)
-    args = parser.parse_args()
-    grade(args.reference, args.capture, args.output, cache=args.cache)
+    args = parser.parse_intermixed_args()
+    if args.batch is None:
+        if len(args.paths) != 3:
+            parser.error("expected reference, capture and output")
+        grade(*args.paths, cache=args.cache)
+        return
+    if args.paths:
+        parser.error("--batch cannot be combined with capture paths")
+    jobs = json.loads(args.batch.read_text())
+    if not isinstance(jobs, list) or not jobs or not all(
+        isinstance(job, list) and len(job) == 3 and all(isinstance(path, str) and path for path in job)
+        for job in jobs
+    ):
+        parser.error("expected a nonempty array of [reference, capture, output] paths")
+    for job in jobs:
+        grade(*job, cache=args.cache, parallel=False)
 
 
 if __name__ == "__main__":

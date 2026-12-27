@@ -79,7 +79,7 @@ test("everything runs for main of this repository only", () => {
 test("a finished run is never replaced by measuring again", () => {
 	expect(jobs.measure.if).toContain(" && github.run_attempt == 1");
 	// An interrupted upload is still repeated alone.
-	expect(jobs.upload.if).not.toContain("run_attempt");
+	expect(jobs.upload.if).toContain("github.run_attempt > 1");
 });
 
 test("only measuring runs on our own machine", () => {
@@ -101,7 +101,12 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 		// Only the machine that measures is wiped with the run on it, so it sends the same file again if that failed.
 		const { "continue-on-error": tolerated, id, ...upload } = sent;
 		expect([from, tolerated ?? false]).toEqual([from, from === "measure"]);
-		const second = { ...upload, id: "resealed", if: `!cancelled() && steps.${id}.outcome == 'failure'` };
+		const second = {
+			...upload,
+			id: "resealed",
+			if: `!cancelled() && steps.${id}.outcome == 'failure'`,
+			...(from === "measure" && { with: { ...upload.with, overwrite: false } }),
+		};
 		expect(again).toEqual(tolerated ? [second] : []);
 		expect(jobs[from].outputs?.artifact).toBe(
 			`\${{ ${[...again, sent].map((each) => `steps.${each.id}.outputs.artifact-id`).join(" || ")} }}`,
@@ -112,12 +117,21 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 			"artifact-ids": `\${{ needs.${from}.outputs.artifact }}`,
 			path: expect.any(String),
 		});
-		expect(earlier.map((each) => each.if)).toEqual(to === "upload" ? ["inputs.action == 'publish'"] : []);
+		expect(earlier.map((each) => each.if)).toEqual(
+			to === "upload"
+				? [
+						"github.run_attempt > 1 && inputs.action != 'publish' && inputs.action != 'deploy' && inputs.action != 'rehearse' && needs.measure.result != 'success'",
+						"inputs.action == 'publish'",
+					]
+				: [],
+		);
 	}
 });
 
 test("a finished run is kept even if its check fails, and nothing else is", () => {
-	const after = jobs.measure.steps.slice(jobs.measure.steps.findIndex((each) => each.id === "measured") + 1);
+	const measured = jobs.measure.steps.findIndex((each) => each.id === "measured");
+	expect(jobs.measure.steps[measured - 1].name).toBe("Describe this host");
+	const after = jobs.measure.steps.slice(measured + 1);
 	expect(after.map((each) => [each.id, each.if])).toEqual([
 		[undefined, undefined],
 		["seal", "!cancelled() && steps.measured.outcome == 'success'"],
@@ -128,15 +142,29 @@ test("a finished run is kept even if its check fails, and nothing else is", () =
 
 test("only this workflow's runs of main can be published later", async () => {
 	const steps = jobs.upload.steps.filter((each) => each.if === "inputs.action == 'publish'");
-	expect(steps.map((each) => each.name ?? each.with?.["run-id"])).toEqual([
+	expect(steps.map((each) => each.name ?? each.with?.["artifact-ids"])).toEqual([
 		"Accept only what this workflow measured on main",
 		`\${{ inputs.measured }}`,
 	]);
 	const bin = join(temp, "gh");
 	mkdirSync(bin);
-	const accepts = async (run: object) => {
-		writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\njq -r "$4" <<< '${JSON.stringify(run)}'\n`, { mode: 0o755 });
-		const env = { GITHUB_REPOSITORY: "moq-dev/bench", MEASURED: "1" };
+	expect(steps[1].with?.repository).toBe(`\${{ github.repository }}`);
+	expect(steps[1].with?.["run-id"]).toBe(`\${{ steps.${steps[0].id}.outputs.run_id }}`);
+	const output = join(bin, "output");
+	const accepts = async (run: object, overrides = {}, id = "42") => {
+		const artifact = { name: "run", expired: false, workflow_run: { id: 17 }, ...overrides };
+		writeFileSync(
+			join(bin, "gh"),
+			`#!/usr/bin/env bash
+case "$2" in
+  repos/moq-dev/bench/actions/artifacts/42) jq -r "$4" <<< '${JSON.stringify(artifact)}' ;;
+  repos/moq-dev/bench/actions/runs/17) jq -r "$4" <<< '${JSON.stringify(run)}' ;;
+  *) exit 1 ;;
+esac
+`,
+			{ mode: 0o755 },
+		);
+		const env = { GITHUB_REPOSITORY: "moq-dev/bench", ARTIFACT: id, GITHUB_OUTPUT: output };
 		return (await step("upload", steps[0].name ?? "", temp, env, bin)).ok;
 	};
 	const run = {
@@ -145,6 +173,11 @@ test("only this workflow's runs of main can be published later", async () => {
 		head_repository: { full_name: "moq-dev/bench" },
 	};
 	expect(await accepts(run)).toBeTrue();
+	expect(readFileSync(output, "utf8")).toBe("run_id=17\n");
+	expect(await accepts(run, { name: "data" })).toBeFalse();
+	expect(await accepts(run, { expired: true })).toBeFalse();
+	expect(await accepts(run, { workflow_run: null })).toBeFalse();
+	expect(await accepts(run, {}, "42,43")).toBeFalse();
 	for (const other of [
 		{ path: ".github/workflows/other.yml" },
 		{ head_branch: "feature" },
@@ -251,7 +284,11 @@ test("a run reaches the upload sealed and whole", async () => {
 		const root = join(temp, machine);
 		mkdirSync(root);
 		cpSync(sealed, join(root, "run.tar.age"));
-		const { ok } = await step("upload", "Open the run", root, { RUNNER_TEMP: root, BUNDLE_KEY: key });
+		const { ok } = await step("upload", "Open the run", root, {
+			RUNNER_TEMP: root,
+			BUNDLE_KEY: key,
+			GITHUB_OUTPUT: join(root, "output"),
+		});
 		return { ok, index: join(root, "run", RUN_ID, "index.json") };
 	}
 
@@ -283,7 +320,7 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 	expect(suite.options).toEqual(Object.keys(KNOWN));
 	expect(bench.env).toEqual({ SUITE: `\${{ inputs.suite }}` });
 	const root = join(temp, "suites");
-	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@"\n');
+	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@" >&2\n');
 	chmodSync(join(root, "bin/python3"), 0o755);
 	mkdirSync(join(root, "run/x"), { recursive: true });
 	const say = async (job: string, name: string, SUITE: string) => {
@@ -294,19 +331,61 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 	};
 	for (const [suite, module] of Object.entries({ av: "runner", voice: "runner.voice" })) {
 		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/x\n`);
-		await say("measure", "Validate the run and describe this host", suite);
-		expect(readFileSync(join(root, "host.json"), "utf8")).toBe(`-m publish check --suite ${suite} ${root}/x\n`);
+		expect(await say("measure", "Validate the run", suite)).toBe(`-m publish check --suite ${suite} ${root}/x\n`);
 		expect(await say("upload", "Validate it again, upload it, then point its suite's latest at it", suite)).toBe(
 			`-m publish upload --suite ${suite} ${root}/run/x/ ${root}/run/host.json\n`,
 		);
 	}
-	// What each suite installs is there, and none of it is the other's.
-	const installs = jobs.measure.steps.filter((each) => each.if?.startsWith("env.SUITE"));
-	expect(installs.map((each) => each.if)).toEqual(suite.options.map((name) => `env.SUITE == '${name}'`));
-	installs.forEach(({ run = "" }, i) => {
-		for (const [, name] of run.matchAll(/ adapters\/([\w-]+)/g)) {
-			expect([name, name.startsWith("voice-")]).toEqual([name, suite.options[i] === "voice"]);
-			expect(existsSync(join(site, "../adapters", name))).toBeTrue();
+	// The shell supplies JS dependencies for both suites. Only Voice warms native builds.
+	expect(JSON.stringify(jobs.measure.steps)).not.toMatch(/\b(?:npm ci|bun install)\b/);
+	const builds = jobs.measure.steps.filter((each) => each.if?.includes("env.SUITE"));
+	expect(builds.map((each) => each.if)).toEqual(["env.SUITE == 'voice'"]);
+	for (const [, name] of (builds[0].run ?? "").matchAll(/ adapters\/([\w-]+)/g)) {
+		expect(name).toStartWith("voice-");
+		expect(existsSync(join(site, "../adapters", name))).toBeTrue();
+	}
+});
+
+test("publish compares the uploaded run with its immediate predecessor in the same suite", async () => {
+	const name = "Summarize changes since the previous run";
+	const steps = jobs.upload.steps;
+	const index = steps.findIndex((each) => each.name === name);
+	expect(steps[index].if).toBe("inputs.action != 'deploy'");
+	expect(steps[index]).toMatchObject({ env: { RUN_ID: `\${{ steps.open.outputs.run_id }}` } });
+	expect(steps[index - 1].run).toContain("publish pull");
+	expect(steps[index + 1].id).toBe("data");
+	for (const [suite, pointer] of Object.entries({ av: "latest.json", voice: "voice-latest.json" })) {
+		const root = join(temp, "diff", suite);
+		const data = join(root, "data");
+		const summary = join(root, "summary");
+		const run = (run_id: string, epoch = 1) => ({ run_id, epoch, schema_version: 1, run: `runs/${run_id}/run.json` });
+		const current = run("current");
+		const previous = run("before");
+		const compare = async (runs: ReturnType<typeof run>[]) => {
+			await Bun.write(join(data, pointer), JSON.stringify({ suite, runs }));
+			return step("upload", name, join(site, ".."), {
+				SUITE: suite,
+				RUN_ID: current.run_id,
+				RUNNER_TEMP: root,
+				GITHUB_STEP_SUMMARY: summary,
+			});
+		};
+		expect((await compare([current])).ok).toBeTrue();
+		expect((await compare([current, run("other", 2)])).ok).toBeTrue();
+		expect(existsSync(join(data, "diff.json"))).toBeFalse();
+		expect((await compare([previous])).ok).toBeFalse();
+		for (const entry of [current, previous]) {
+			await Bun.write(join(data, entry.run), JSON.stringify({ ...entry, suite, metrics: {}, cells: {}, adapters: {} }));
 		}
-	});
+		const result = await compare([run("later"), current, previous]);
+		expect(result).toEqual({ ok: true, output: "" });
+		expect(await Bun.file(join(data, "diff.json")).json()).toMatchObject({
+			suite,
+			old_run: "before",
+			new_run: "current",
+		});
+		const md = readFileSync(join(data, "diff.md"), "utf8");
+		expect(md).toContain("Component pin changes");
+		expect(readFileSync(summary, "utf8")).toEndWith(md);
+	}
 });

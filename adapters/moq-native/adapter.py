@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -11,15 +12,14 @@ import time
 import wave
 from collections import Counter
 from contextlib import ExitStack
-from datetime import datetime
 from pathlib import Path
-from urllib.request import urlopen
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from grader.audio import RATE, STEP, write_wav  # noqa: E402
 from grader.y4m import FPS, Video  # noqa: E402
+from adapters.moq_relay import Process, Relay  # noqa: E402
 
 TOOLS = Path(os.environ["BENCH_MOQ_NATIVE"])
 BROADCAST = "bench.hang"
@@ -58,57 +58,8 @@ def now():
     return time.time_ns() / 1e6, time.monotonic_ns() / 1e6
 
 
-class Process:
-    """One stock binary, observed through the log it writes."""
-
-    def __init__(self, stack, name, work, *command):
-        self.name, self.path = name, work / f"{name}.log"
-        self.output = work / f"{name}.out"
-        # A stray MOQ_* setting would change the run without showing in the command.
-        env = {key: value for key, value in os.environ.items() if not key.startswith("MOQ_")}
-        with self.path.open("wb") as log, self.output.open("wb") as out:
-            self.child = stack.enter_context(subprocess.Popen(
-                list(map(str, command)), stdin=subprocess.DEVNULL, stdout=out, stderr=log,
-                env={**env, "RUST_LOG": LOG, "NO_COLOR": "1"}))
-        stack.callback(self.stop)
-        self.log = stack.enter_context(self.path.open())
-        self.lines = []
-
-    def find(self, pattern):
-        """Return the first matching log line, waiting for one while the process runs."""
-        for line in self.lines:
-            if match := re.search(pattern, line):
-                return match
-        partial = ""
-        while True:
-            alive = self.child.poll() is None
-            while chunk := self.log.readline():
-                partial += chunk
-                if not partial.endswith("\n"):
-                    continue
-                self.lines.append(partial)
-                partial = ""
-                if match := re.search(pattern, self.lines[-1]):
-                    return match
-            if not alive:
-                raise RuntimeError(f"{self.name} exited {self.child.returncode} before logging {pattern!r}\n{self.tail()}")
-            time.sleep(0.005)
-
-    def tail(self):
-        return "".join(self.path.read_text().splitlines(keepends=True)[-20:])
-
-    def wait(self):
-        """Require a clean exit."""
-        if self.child.wait():
-            raise RuntimeError(f"{self.name} exited {self.child.returncode}\n{self.tail()}")
-
-    def stop(self):
-        if self.child.poll() is None:
-            self.child.send_signal(signal.SIGKILL)
-
-
 def moq(stack, name, work, connection, *stage):
-    return Process(stack, name, work, TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST, *stage)
+    return Process(stack, name, work, TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST, *stage, log=LOG)
 
 
 def listening(ip):
@@ -122,6 +73,75 @@ def dialing(ip, port, bind):
             "--connect-tls-insecure", "--connect-websocket-enabled=false")
 
 
+def demand(stack, port, *, stdout=subprocess.DEVNULL):
+    """Keep the lower rungs wanted on the uplink without decoding or forwarding them over the veth."""
+    connection = dialing("127.0.0.1", port, "127.0.0.1")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("MOQ_")}
+    exporters = {}
+    # Both @moq/publish and moq import --rendition publish under video/.
+    for rung in ("video/low", "video/mid"):
+        command = [TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST,
+                   "export", "--video-name", rung, "--audio", "off", "h264"]
+        child = stack.enter_context(subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=stdout))
+        stack.callback(stop_export, child)
+        exporters[rung] = child
+    return exporters
+
+
+def verify_demand(exporters):
+    """Check before releasing the publisher. A closed broadcast can itself fail an export."""
+    for rung, child in exporters.items():
+        if (status := child.poll()) is not None:
+            raise RuntimeError(f"{rung} exporter exited before clip end (status {status})")
+
+
+def watch_demand(exporters, timing, control):
+    """Start native reporting on first output and watch both exporters through the last picture."""
+    with ExitStack() as stack:
+        def alarm(at_ms):
+            fd = os.timerfd_create(time.CLOCK_MONOTONIC)
+            stack.callback(os.close, fd)
+            os.timerfd_settime(fd, flags=os.TFD_TIMER_ABSTIME, initial=at_ms / 1000)
+            return fd
+
+        # The CLI ticks every second from process start, independently of frame 0.
+        # A bandwidth-limited mid rung may never emit. In that case open the
+        # reader at the first media-second boundary so it still sees the rest.
+        first = alarm(timing["origin_ms"] + 1000)
+        end = alarm(timing["last_frame_ms"])
+        exits = set()
+        for child in exporters.values():
+            fd = os.pidfd_open(child.pid)
+            stack.callback(os.close, fd)
+            exits.add(fd)
+        events = exits | {first, end}
+        pipes = {child.stdout.fileno() for child in exporters.values()}
+        pending = pipes.copy()
+        sink = stack.enter_context(open(os.devnull, "wb"))
+        while True:
+            ready = set(select.select(events | pipes, [], [])[0])
+            if ready & exits:
+                verify_demand(exporters)
+            for fd in ready & pipes:
+                # moq export h264 flushes each access unit. Discard its bytes
+                # in the kernel without parsing or decoding the video.
+                if os.splice(fd, sink.fileno(), sys.maxsize):
+                    pending.discard(fd)
+                else:
+                    pipes.remove(fd)
+            if first in events and (not pending or first in ready or end in ready):
+                publish(control / "report-ready", {})
+                events.remove(first)
+            if end in ready:
+                return
+
+
+def stop_export(child):
+    if child.poll() is None:
+        child.terminate()
+    child.wait()
+
+
 def session(process):
     """Read what a dialing process negotiated, and with what."""
     address = process.find(r"failover: connected addr=(\S+)")[1].replace("[::ffff:", "").replace("]", "")
@@ -132,12 +152,14 @@ def session(process):
 def hop(args, process):
     """Pair the dialed address with the socket the kernel and the listener both saw."""
     remote = session(process)["address"]
-    # This namespace holds one endpoint. The kernel hides its owner, since moq is not dumpable.
-    table = subprocess.check_output(["ss", "-Huan", "src", args.local_ip], text=True).splitlines()
-    local, = [line.split()[3] for line in table]
     seen = await_file(args.control_dir / "accepted.json")
-    if seen != dict(remote=local, local=remote):
-        raise ValueError(f"dialed {remote} from {local}, but the listener saw {seen}")
+    # QUIC binds unconnected UDP sockets. A second dial can still be open,
+    # so require the exact source port the listener accepted.
+    table = subprocess.check_output(["ss", "-Huan", "src", args.local_ip], text=True).splitlines()
+    locals_ = [line.split()[3] for line in table]
+    local = seen["remote"]
+    if seen["local"] != remote or locals_.count(local) != 1:
+        raise ValueError(f"dialed {remote} from sockets {locals_}, but the listener saw {seen}")
     return dict(local=local, remote=remote)
 
 
@@ -179,16 +201,44 @@ def send(args, stack, work, connection):
         # Its media report is read here rather than across the impaired link.
         connection = (*connection, *listening("127.0.0.1"))
     return moq(stack, "publisher", work, connection, "import", "--linger", LINGER, "--report",
-               "raw", "--software", "--demand", *(LADDER if args.relay else ()),
-               "--video-file", args.input_video, "--audio-file", args.input_audio)
+               "raw", "--software", "--demand", "--metrics", work / "start.ndjson",
+               *(LADDER if args.relay else ()), "--video-file", args.input_video, "--audio-file", args.input_audio)
+
+
+def playback_start(publisher):
+    """Read the first picture and sample's Unix time in microseconds."""
+    path = publisher.path.with_name("start.ndjson")
+    # import raw creates the file before demand and flushes one line when playback starts.
+    while True:
+        exited = publisher.child.poll() is not None
+        if path.exists():
+            with path.open() as metrics:
+                line = metrics.readline()
+            if line.endswith("\n"):
+                break
+        if exited:
+            raise RuntimeError(f"publisher exited before writing its start metrics\n{publisher.tail()}")
+        time.sleep(0.005)
+    record = json.loads(line)
+    if record.get("type") != "start":
+        raise ValueError(f"expected a publisher start record, got {record}")
+    try:
+        return int(record["clock"]) + int(record["pts"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"publisher start has no usable wall clock, got {record}") from error
 
 
 def start(args, publisher):
-    """Stamp the origin from the media subscription that released frame 0."""
-    # Both tracks start the instant either is subscribed. The catalog and report end in `.json`.
-    stamp = publisher.find(r"^(\S+Z) .*publisher: subscribed started .* track=(?!\S+\.json )")[1]
-    origin = monotonic(datetime.fromisoformat(stamp).timestamp() * 1000, [now()])
-    publish(args.control_dir / "origin.json", dict(origin_ms=float(origin)))
+    """Stamp the origin from the publisher's flushed file-playback start record."""
+    origin = monotonic(playback_start(publisher) / 1000, [now()])
+    timing = dict(origin_ms=float(origin))
+    if args.relay and args.mode == "sender":
+        # The stamped tracks have the same duration. Read just the WAV header
+        # so indexing the Y4M cannot delay the lower-rung subscriptions.
+        with wave.open(str(args.input_audio), "rb") as audio:
+            duration = audio.getnframes() / audio.getframerate()
+        timing["last_frame_ms"] = float(origin) + (duration - 1 / FPS) * 1000
+    publish(args.control_dir / "origin.json", timing)
 
 
 def report(stack, work, publisher):
@@ -210,7 +260,10 @@ def sent(args, publisher, reader):
     encoders = set(re.findall(r'encoding the video file encoder="([^"]+)"', publisher.path.read_text()))
     encoder, = encoders
     timeline = reports(reader)
-    return dict(encoder=encoder, publisher_reports=timeline), timeline[-1]
+    final = timeline[-1]
+    audio, = [entry for name, entry in final["renditions"].items() if name.endswith(".opus")]
+    return dict(encoder=encoder, publisher_reports=timeline, audio_bitrate_bps=audio["bitrate"],
+                opus_mode=None), final
 
 
 def decoded(shown, video, relay):
@@ -223,7 +276,13 @@ def decoded(shown, video, relay):
 
 
 def play(args, stack, work, connection):
-    return moq(stack, "player", work, connection, "play", "--output-video", args.output_video,
+    delay = ()
+    min_ms = getattr(args, "min_latency_ms", None)
+    max_ms = getattr(args, "max_latency_ms", None)
+    # `moq play` supports `auto` or a fixed duration (no bounded auto yet: moq#13803).
+    if min_ms is not None and min_ms == max_ms:
+        delay = ("--delay", f"{min_ms}ms")
+    return moq(stack, "player", work, connection, "play", *delay, "--output-video", args.output_video,
                "--output-audio", work / "stereo.wav", "--metrics", work / "metrics.ndjson")
 
 
@@ -246,7 +305,12 @@ def received(args, player, work, clocks, restamped=False):
     drift = np.abs((ages + grid / 2) % grid - grid / 2)
     slack = STEP * 1000 / RATE
     if not len(ages) or ages[0] < -slack or (not restamped and np.max(drift) > slack):
-        raise ValueError("media timestamps disagree with origin.json")
+        first_age = f"{ages[0]:.3f} ms" if len(ages) else "n/a"
+        max_drift = f"{np.max(drift):.3f} ms" if len(ages) else "n/a"
+        raise ValueError(
+            "media timestamps disagree with origin.json: "
+            f"picture count={len(ages)}, first picture age={first_age}, max drift={max_drift}"
+        )
 
     with wave.open(str(work / "stereo.wav"), "rb") as file:
         if (file.getnchannels(), file.getsampwidth(), file.getframerate()) != (2, 2, RATE):
@@ -267,20 +331,25 @@ def received(args, player, work, clocks, restamped=False):
         audio=[dict(sample=0, capture_ms=begun + early * 1000 / RATE)] if len(pcm) > early else [],
     )))
     codec = played["video"]["codec"]
-    return dict(
+    result = dict(
         video_codec="h264" if codec.startswith(("avc1.", "avc3.")) else codec,
+        h264_profile=codec.partition(".")[2].lower(),
         audio_codec=played["audio"]["codec"],
         decoder=played["video"]["decoder"], audio_decoder=played["audio"]["decoder"],
         decoded_sizes=dict(Counter(f"{width}x{height}" for width, height in sizes)),
         player=played,
     )
-
-
-def relay_bytes(metrics):
-    """Read the media payload the relay has sent to its subscribers."""
-    with urlopen(f"http://{metrics}/metrics") as response:
-        text = response.read().decode()
-    return int(re.search(r'^moq_relay_bytes_total\{(?=[^}]*role="publisher")[^}]*\} (\d+)', text, re.M)[1])
+    min_ms = getattr(args, "min_latency_ms", None)
+    max_ms = getattr(args, "max_latency_ms", None)
+    if min_ms is not None or max_ms is not None:
+        fixed = min_ms if min_ms is not None and min_ms == max_ms else None
+        result["latency_budget"] = dict(
+            requested_min_ms=min_ms,
+            requested_max_ms=max_ms,
+            applied_min_ms=fixed,
+            applied_max_ms=fixed,
+        )
+    return result
 
 
 def fetch_catalog(stack, work, connection):
@@ -298,12 +367,9 @@ def run(args, stack, work):
     if args.role == "impaired":
         connection = dialing(args.peer_ip, await_file(control / "ready.json")["port"], args.local_ip)
     elif args.relay:
-        relay = Process(stack, "relay", work, TOOLS / "bin/moq-relay", *listening(args.local_ip),
-                        "--internal-listen", "127.0.0.1:0")
-        metrics = relay.find(r'listening addr=(\S+) kind="internal"')[1]
-        port = int(relay.find(r'listening addr=\S+:(\d+) kind="quic"')[1])
-        # The kernel keeps the unimpaired endpoint's packets to this local address on loopback.
-        connection = dialing(args.local_ip, port, args.local_ip)
+        relay = Relay(stack, args.manifest_out.parent, TOOLS / "bin/moq-relay", "0.0.0.0", log=LOG)
+        port = relay.port
+        connection = dialing("127.0.0.1", port, "127.0.0.1")
         publish(control / "ready.json", dict(port=port))
     else:
         connection = listening(args.local_ip)
@@ -330,11 +396,19 @@ def run(args, stack, work):
 
     if args.sending:
         start(args, endpoint)
+        if args.relay and direction == "up":
+            await_file(control / "report-ready")
         reader = report(stack, work, endpoint)
     if relay:
-        await_file(control / "origin.json")
+        manifest["server_pid"] = relay.child.pid
+        timing = await_file(control / "origin.json")
+        # Let the real player release frame 0 before adding demand.
+        if direction == "up":
+            exporters = demand(stack, port, stdout=subprocess.PIPE)
         catalog = fetch_catalog(stack, work, connection)
         publish(control / "catalog.json", catalog)
+        if direction == "up":
+            watch_demand(exporters, timing, control)
 
     if args.sending:
         observed, final = sent(args, endpoint, reader)
@@ -349,7 +423,7 @@ def run(args, stack, work):
     if relay:
         await_file(control / "received")
         if direction == "down":
-            manifest["encoded_bytes"] = {direction: relay_bytes(metrics)}
+            manifest["encoded_bytes"] = {direction: relay.metrics_bytes()}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
 
 
@@ -364,6 +438,8 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("input-video", "input-audio", "output-video", "output-audio", "timestamps-out"):
         parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--min-latency-ms", type=int)
+    parser.add_argument("--max-latency-ms", type=int)
     args = parser.parse_args()
     args.relay = args.adapter == "moq-native-relay"
     args.sending = (args.role == "impaired") == (args.mode == "sender")

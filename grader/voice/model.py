@@ -4,9 +4,10 @@ import os
 import shutil
 import tarfile
 import tempfile
+from functools import cache
 from pathlib import Path
 
-from ..stamp import fetch
+from ..stamp import default_cache, fetch
 
 MODEL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -34,7 +35,7 @@ def _safe_extract(archive: Path, destination: Path) -> Path:
 
 def model_dir(cache: Path | None = None) -> Path:
     """Fetch, verify, and unpack the exact model in the local cache."""
-    cache = cache or Path.home() / ".cache/moq-bench"
+    cache = cache or default_cache()
     unpacked = cache / "voice" / "models" / MODEL[1] / MODEL_DIR
     if all((unpacked / name).is_file() for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")):
         return unpacked
@@ -53,16 +54,15 @@ def model_dir(cache: Path | None = None) -> Path:
     return unpacked
 
 
-def transcribe(samples, cache: Path | None = None):
-    """Greedily transcribe 16 kHz float samples with one deterministic thread."""
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_NUM_THREADS", "1")
+@cache
+def _recognizer(directory: Path):
+    """Load one single-threaded recognizer per pinned model in this worker."""
+    os.environ["OMP_NUM_THREADS"] = os.environ["MKL_NUM_THREADS"] = "1"
     try:
         import sherpa_onnx
     except ImportError as error:
         raise RuntimeError("sherpa-onnx is required for live Voice AI grading") from error
-    directory = model_dir(cache)
-    recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+    return sherpa_onnx.OfflineRecognizer.from_transducer(
         encoder=str(directory / "encoder.int8.onnx"),
         decoder=str(directory / "decoder.int8.onnx"),
         joiner=str(directory / "joiner.int8.onnx"),
@@ -73,6 +73,11 @@ def transcribe(samples, cache: Path | None = None):
         feature_dim=80,
         decoding_method="greedy_search",
     )
+
+
+def transcribe(samples, cache: Path | None = None):
+    """Use a fresh stream so previous captures never influence this transcript."""
+    recognizer = _recognizer(model_dir(cache))
     stream = recognizer.create_stream()
     stream.accept_waveform(16_000, samples.astype("float32"))
     recognizer.decode_stream(stream)

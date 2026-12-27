@@ -2,9 +2,11 @@
 
 import copy
 import unittest
+from dataclasses import replace
+from itertools import combinations
 
 from . import simulcast
-from .matrix import Cell
+from .matrix import POLICY, Cell
 
 CLEAN = Cell("webrtc-livekit-sfu", "bufferbloat", "clean", "sender")
 SENDER = Cell("webrtc-livekit-sfu", "livetok-parity", "low-bw", "sender")
@@ -37,6 +39,12 @@ def relay(*active):
         active_renditions=[dict(name=name, frames_sent=300, bytes_sent=90000) for name in active])
 
 
+def reports():
+    seconds = POLICY["warmup_s"] + POLICY["duration_s"]["clean"]
+    return [dict(renditions={name: dict(frames=300 * second // seconds) for name in ("180p", "360p", "720p")})
+            for second in range(1, seconds + 1)]
+
+
 class Simulcast(unittest.TestCase):
     def reject(self, cell, key, observed, reason, *path, value):
         """Apply one change to otherwise valid evidence and expect it to void the run."""
@@ -65,6 +73,20 @@ class Simulcast(unittest.TestCase):
                     simulcast.verify(cell, {"simulcast": sfu(sending)})
         with self.assertRaisesRegex(ValueError, "no simulcast RID"):
             simulcast.verify(SENDER, {"simulcast": sfu(0)})
+
+    def test_cpu_limitation_by_layer(self):
+        observed = sfu(2)
+        for layer, cpu in zip(observed["layers"], (1, 2, 90)):
+            layer["quality_limitation_durations"].update(bandwidth=99 - cpu, cpu=cpu, none=1)
+        observed["layers"].reverse()
+        self.assertEqual(simulcast.verify(SENDER, {"simulcast": observed}), 2)
+        # Dormant layers still need valid counters.
+        observed["layers"][0]["quality_limitation_durations"]["cpu"] = False
+        with self.assertRaisesRegex(ValueError, "limitation"):
+            simulcast.verify(SENDER, {"simulcast": observed})
+        for i in range(3):
+            self.reject(CLEAN, "simulcast", sfu(), "CPU limitation on Clean", "layers", i,
+                        "quality_limitation_durations", "cpu", value=0.001)
 
     def test_unproven_dormancy(self):
         self.reject(SENDER, "simulcast", sfu(1), "without bandwidth", "layers", 0,
@@ -101,8 +123,55 @@ class Simulcast(unittest.TestCase):
         for height in (None, 360, 540):
             self.reject(CLEAN, "simulcast", good, "heights", "layers", 2, "frame_height", value=height)
 
+    def test_relay_demand(self):
+        rungs = ("180p", "360p", "720p")
+        for cell in (RELAY_CLEAN, replace(RELAY_CLEAN, mode="receiver"), RELAY, replace(RELAY, mode="sender")):
+            for count in range(4):
+                for active in combinations(rungs, count):
+                    with self.subTest(cell=cell, active=active):
+                        evidence = {"ladder": relay(*reversed(active))}
+                        if cell == RELAY_CLEAN:
+                            evidence["publisher_reports"] = reports()
+                        allowed = count > 0 and (cell.scenario != "clean" or "720p" in active)
+                        if cell.mode == "sender":
+                            allowed &= active in (rungs[:1], rungs[:2], rungs)
+                        if allowed:
+                            simulcast.verify(cell, evidence)
+                        else:
+                            with self.assertRaises(ValueError):
+                                simulcast.verify(cell, evidence)
+
+    def test_relay_continuous_demand(self):
+        manifest = {"ladder": relay("180p", "360p", "720p")}
+        with self.assertRaisesRegex(ValueError, "publisher_reports"):
+            simulcast.verify(RELAY_CLEAN, manifest)
+        timeline = reports()
+        with self.assertRaisesRegex(ValueError, "cover"):
+            simulcast.verify(RELAY_CLEAN, manifest | {"publisher_reports": timeline[:-1]})
+        # A drain report may repeat the final video counters.
+        simulcast.verify(RELAY_CLEAN, manifest | {"publisher_reports": [*timeline, timeline[-1]]})
+        broken = copy.deepcopy(manifest)
+        broken["ladder"]["active_renditions"][0]["frames_sent"] = 1
+        with self.assertRaisesRegex(ValueError, "180p invalid frame progress"):
+            simulcast.verify(RELAY_CLEAN, broken | {"publisher_reports": timeline})
+        for rung in ("180p", "360p"):
+            # Native stats omit zero counters. Neither representation proves
+            # that the lower rung advanced in the first report.
+            for first in ({}, {"frames": 0}):
+                with self.subTest(rung=rung, first=first):
+                    stalled = reports()
+                    stalled[0]["renditions"][rung] = first
+                    with self.assertRaisesRegex(ValueError, f"{rung} invalid frame progress in publisher report 1"):
+                        simulcast.verify(replace(RELAY_CLEAN, adapter="moq-native-relay"),
+                                         manifest | {"publisher_reports": stalled})
+            for index in (1, len(timeline) // 2, len(timeline) - 1):
+                with self.subTest(rung=rung, index=index):
+                    stalled = reports()
+                    stalled[index]["renditions"][rung] = stalled[index - 1]["renditions"][rung]
+                    with self.assertRaisesRegex(ValueError, f"{rung} invalid frame progress"):
+                        simulcast.verify(RELAY_CLEAN, manifest | {"publisher_reports": stalled})
+
     def test_relay_ladder(self):
-        simulcast.verify(RELAY_CLEAN, {"ladder": relay("360p", "720p")})
         for active, reason in ((("180p",), "inactive on clean"), ((), "no transmitted")):
             with self.assertRaisesRegex(ValueError, reason):
                 simulcast.verify(RELAY_CLEAN, {"ladder": relay(*active)})
@@ -122,7 +191,8 @@ class Simulcast(unittest.TestCase):
         for cell, key in ((CLEAN, "simulcast"), (RELAY, "ladder")):
             with self.assertRaisesRegex(ValueError, f"missing {key}"):
                 simulcast.verify(cell, {})
-        simulcast.verify(Cell("webrtc-chrome-p2p", "bufferbloat", "clean", "sender"), {})
+        with self.assertRaisesRegex(ValueError, "quality_limitation_durations"):
+            simulcast.verify(Cell("webrtc-chrome-p2p", "bufferbloat", "clean", "sender"), {})
 
 
 if __name__ == "__main__":

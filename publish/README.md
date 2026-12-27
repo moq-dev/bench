@@ -13,11 +13,49 @@ nix develop --command python3 -m publish upload <bundle> host.json    # verify, 
 nix develop --command python3 -m publish pull <out>                   # fetch what the site builds from
 nix develop --command python3 -m publish preview <out> <bundle>... --run-id 2027-01-05T0312Z-adc5a46
 nix develop --command python3 -m publish synthetic <out>              # made-up runs for tests and hosted previews
+nix develop --command python3 -m publish report <out> <reports>       # render newest results locally
 ```
 
 Name a bundle's folder after its run ID: the UTC start and the commit it measured. `preview` combines partial runs for
 a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<reason>` explains one). Its output, like
 `synthetic`'s, can never be uploaded, and the public site build refuses it.
+
+## Static reports
+
+Run `report` on data from `pull`, `synthetic` or `preview`. Each nonempty suite writes
+`latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
+The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
+which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,
+ordering unavailable delays last. Each stack has its own delay strip directly above its resolution
+and freeze lane. All strips use one time axis and one latency scale, with no stack-specific colors
+or dash patterns. Scatter plots use a real seed closest to the two coordinate medians by
+range-normalized absolute distance, with ties broken by seed number.
+
+`summary.json` contains Clean medians and ranges in raw `run.json` units, component pins,
+comparability notes and chart URLs. Voice codec bitrate is the negotiated rate.
+`results.md` covers every cell and links to each seed. URLs point to the immutable production
+layout and only resolve for published runs. The Worker resolves report aliases through the
+suite pointer so a single conditional write switches all charts and tables together.
+
+## Comparing runs
+
+```bash
+nix develop --command python3 -m publish diff old/run.json new/run.json --out-json diff.json --out-md diff.md
+```
+
+With no output flags, `diff` prints JSON. Both runs must share a suite, epoch and schema version. The report lists
+component changes by adapter and compares shared metrics on cells measured in both runs. Closed seed ranges that
+touch or overlap are omitted. Cells present in both runs are compared even when one is unavailable, and metrics
+present on only one side are treated as null. A transition to or from a null summary is a change in measurement
+availability.
+
+Only objective completeness metrics can register a regression or improvement. Other changes show direction and
+the ranges of their catalog companions, even when those ranges overlap. A version change and a shift in the
+same run do not establish cause.
+
+After upload, the workflow compares the run to its immediate predecessor in the suite's history. The first
+run of a new epoch or schema starts a fresh baseline. Both reports travel in the `data` artifact, and Markdown
+appears in the job summary when it fits [GitHub's step limit](https://docs.github.com/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits).
 
 ## Layout
 
@@ -25,6 +63,9 @@ a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<rea
 latest.json                                  every published run of video calls, newest first
 voice-latest.json                            the same for Voice
 runs/<epoch>/<run-id>/run.json               what the site and agents read
+runs/<epoch>/<run-id>/charts/*.svg           trade-offs and dynamic timelines
+runs/<epoch>/<run-id>/results.md             paired tables and seed recordings
+runs/<epoch>/<run-id>/summary.json           compact metrics and chart index
 runs/<epoch>/<run-id>/index.json             the runner's own index, unchanged
 runs/<epoch>/<run-id>/files.json             SHA-256 and size of every file
 runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence
@@ -38,26 +79,46 @@ beside the numbers it touches. Reread it whenever an adapter changes.
 - Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.
   Repeating an interrupted upload skips identical files and stops on a different one.
 - A pointer is replaced only if nobody changed it since it was read (`If-Match`), and only by a newer run.
-- `run.json` adds what `index.json` lacks: the run ID, start, commit and host. The commit comes from the run ID, and the
-  host is what `check` printed on the machine that measured.
+- The commit in `run.json` comes from the run ID, and the host is what `check` printed on the machine that measured.
+
+### Resources
+
+Each seed carries `resources.<role>.cpu_per_s` and `resources.<role>.peak_rss_mb`.
+A/V measures sender and receiver after warmup through the end of the scored clip.
+Voice uses `active_ms` in `presentation.json`, from the first turn's origin to the
+last sample presented in either direction. This includes any silence an adapter
+records while draining the call. Longer quiet tails can lower average CPU.
+The server is the separate
+relay or SFU worker. Its values are null on direct calls.
+
+The publisher joins the capture PIDs to `ns_pid` in `host.jsonl`. Each sampled process
+belongs to its nearest role ancestor, including itself. CPU is the sum of process CPU
+seconds since the first sample divided by elapsed seconds through the last sample,
+so one busy core reads as 1. Peak RSS is the largest simultaneous sum of resident
+bytes divided by 1,000,000. Shared pages can count once per process. Sampling once a
+second misses peaks and processes between samples and work after a child's last reading.
+Only snapshots with every role root count, and the window must contain at least two.
+The first and last complete snapshots can span less than the full media window.
+Endpoint figures include adapter drivers, media capture and any simulated room, which vary by row.
 
 ### Bitrate
 
-A picture score never appears without `link.bitrate_bps`, which `run.py` works out again from the raw counters in
-`impairment.report.json`: all that entered the impaired link during the scored seconds, the same ones VMAF covers. The
-kernel counts it, so it means the same for every stack: video, sound, headers, resends, probing and every size sent.
-Packets the link dropped are not in it. The runner's README says [how the ends are cut](../runner/README.md#impairment).
+Picture scores come with two wire rates in the media direction. `run.py` recomputes both from the kernel
+counters in `impairment.report.json` over the scored seconds. Offered bitrate (`link.offered_bitrate_bps`)
+includes every packet entering the queue, including drops. Delivered bitrate (`link.bitrate_bps`) measures
+transmissions adjusted for the change in queue backlog. Both include audio, video, headers, retransmissions,
+probing and every size sent. The runner documents [how it samples the counters](../runner/README.md#impairment).
 
 `encoded_bytes` can't be that number. Each stack fills it from its own counters, always for the whole call and with Opus,
 but they count different things:
 
 | Row | Sending | Receiving |
 | --- | --- | --- |
-| Pion, str0m, MoQ direct | What the encoder made, sent or not | The same |
+| MoQ direct | What the encoder made, sent or not | The same |
 | MoQ relay | What the encoder made in every size, sent or not | What the viewer acknowledged, with the catalog and framing |
 | Chrome P2P | RTP payload without resends | The same |
 | mediasoup | RTP payload of every size, without resends | RTP payload the SFU sent the viewer, without resends |
-| LiveKit | RTP payload of every size, with resends | Whole RTP packets with headers, padding and resends, up to the SFU's last report |
+| LiveKit | RTP payload of every size, without resends | Whole RTP packets with headers, padding and resends, up to the SFU's last report |
 
 The cell pages show it as the stack's own count, and never rank by it.
 
@@ -79,7 +140,7 @@ shares nothing with the ones that hold a token:
 
 - `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
   that fails the checks in `upload` must never be seen. `upload` opens it and checks every seed again.
-- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over.
+- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` takes an immutable sealed artifact ID, so a later rerun cannot replace the selected capture. `deploy` re-runs keep their normal site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 
 ## One-time setup
@@ -103,6 +164,13 @@ Cloudflare items go in the account that owns `moq.dev`.
    gh variable set BUNDLE_RECIPIENT -R moq-dev/bench --body "$(nix shell nixpkgs#age --command age-keygen -y bundle.key)"
    rm bundle.key
    ```
+   Before removing it, retain `bundle.key` in an approved secret manager. GitHub
+   cannot show the old secret again, so if no copy of a previous identity exists,
+   rotate only after every artifact using it has been published or has expired.
+   When rotating this key, retain every previous identity in `BUNDLE_KEY` until
+   the artifacts encrypted with it have expired or been published. Recovery
+   artifacts are retained for 30 days and cannot be opened by a replacement
+   identity alone.
 7. The runner that measures, in the `moq-dev` organization's group `public-bench`, limited to `bench.yml` on `main`. It
    is a VM with cores that nothing else on its host may use, since one disturbed capture ends a run and nothing is
    recorded again ([issue 94](https://github.com/moq-dev/bench/issues/94)). Only `measure` in `bench.yml` names its labels.
@@ -114,11 +182,11 @@ exception is a checkout that changed while it measured, since such a run isn't i
 for 30 days, and nothing has to be measured again:
 
 - **An upload was interrupted:** re-run the `upload` job.
-- **The publisher has a bug:** land the fix on `main`, then dispatch `publish` with the suite and the ID of the workflow run
-  that measured:
+- **The publisher has a bug:** land the fix on `main`, then dispatch `publish` with the suite and the ID of the sealed artifact
+  from the measuring workflow:
 
   ```bash
-  gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<workflow run ID>
+  gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<sealed artifact ID>
   ```
 
 Nobody picks between finished runs. Publish a kept run before its suite is measured again. If it can't be published, first

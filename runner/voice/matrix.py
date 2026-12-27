@@ -5,37 +5,61 @@ from __future__ import annotations
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+import tomli_w
 
 from grader.stamp import VOICE_ROLES
+from ..matrix import ROOT, Presentation
 
-ROOT = Path(__file__).resolve().parents[2]
 POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
 VOICE_EPOCH = POLICY["epoch"]
-AEC = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "baseline" / "aec.toml").read_text())
+AEC = POLICY["scenarios"]["aec"]
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
+VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 TTS_SPEED = POLICY["tts_speed"]
-# Transport, codec, topology, and who adds the caller's speaker delay: the runner, or the browser that
-# plays the reply.
-VOICE_ADAPTERS = {
-    "ws-opus": ("websocket", "opus", "direct", "runner"),
-    "ws-pcm16": ("websocket", "pcm16", "direct", "runner"),
-    "moq-native-direct": ("quic", "opus", "direct", "runner"),
-    "moq-native-relay": ("quic", "opus", "relay", "runner"),
-    "moq-js-direct": ("webtransport", "opus", "direct-browser-server", "browser"),
-    "moq-js-relay": ("webtransport", "opus", "relay", "browser"),
-    "webrtc-chrome-default": ("webrtc-udp", "opus", "p2p", "browser"),
-    "webrtc-chrome-tuned": ("webrtc-udp", "opus", "p2p", "browser"),
-    "webrtc-livekit-sfu": ("webrtc-udp", "opus", "sfu", "browser"),
-    "webrtc-pion-p2p": ("webrtc-udp", "opus", "p2p", "runner"),
-}
-# Browser rows play into the simulated room. MoQ JS cancels nothing yet, so it is the
-# uncancelled baseline. The other rows have neither a room nor a canceller.
-AEC_ROWS = frozenset(name for name, (*_, presentation) in VOICE_ADAPTERS.items() if presentation == "browser")
-# Shipping Chromium picks its own delay and TCP can't skip anything, so a latency budget changes
-# nothing here. These rows run each dropout once instead of once per budget.
-UNBUDGETED = frozenset({"ws-opus", "ws-pcm16", "webrtc-chrome-default", "webrtc-livekit-sfu"})
+@dataclass(frozen=True)
+class VoiceRow:
+    """One executable's runtime contract and supported playout controls."""
+
+    name: str
+    directory: str
+    transport: Literal["websocket", "webtransport", "webrtc-udp", "quic"]
+    codec: Literal["opus", "pcm16"]
+    topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
+    presentation: Presentation
+    can_floor_min: bool = False
+    can_cap_max: bool = False
+
+    @property
+    def executable(self) -> Path:
+        return ROOT / "adapters" / f"voice-{self.directory}" / "run"
+
+    @property
+    def aec(self) -> bool:
+        # Browser callers play into the simulated room, including the uncancelled MoQ JS baseline.
+        return self.presentation == "browser"
+
+    @property
+    def budgeted(self) -> bool:
+        return self.can_cap_max
+
+
+VOICE_ROWS = {row.name: row for row in (
+    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner"),
+    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner"),
+    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner", can_cap_max=True),
+    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner", can_cap_max=True),
+    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser", can_cap_max=True),
+    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser", can_cap_max=True),
+    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser"),
+    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True),
+    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser"),
+    # Pion does not impose a playout queue ceiling. It reports a null max budget.
+    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True),
+)}
 
 
 @dataclass(frozen=True)
@@ -50,31 +74,38 @@ class VoiceCell:
 
     @property
     def codec(self):
-        return VOICE_ADAPTERS[self.adapter][1]
+        return VOICE_ROWS[self.adapter].codec
 
     def profile_text(self, seed: int) -> str:
         if seed not in VOICE_SEEDS:
             raise ValueError("unsupported Voice deterministic seed")
-        path = ROOT / "profiles" / "voice-epoch-1" / _profile_path(self.profile)
-        # Keep TOML serialization dependency-free and preserve the profile as an
-        # immutable input. The netem runner accepts the original syntax.
-        lines = path.read_text().splitlines()
-        for index, line in enumerate(lines):
-            if line.startswith("seed ="):
-                lines[index] = f"seed = {seed}"
-                break
-        else:
-            lines.insert(0, f"seed = {seed}")
-        return "\n".join(lines) + "\n"
+        policy = scenario_policy(self.profile)
+        direction = policy["direction"]
+        links = {way: policy[way] for way in ("up", "down")}
+        if steps := _steps(policy):
+            links[direction] = {**links[direction], "steps": steps}
+            if "blackout_ms" in policy:
+                reverse = "down" if direction == "up" else "up"
+                links[reverse] = {**links[reverse], "steps": [
+                    dict(at=step["at"], loss=step["loss"]) for step in steps]}
+        aec = {key: policy[key] for key in AEC_KEYS if key in policy}
+        return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 
 
-def _profile_path(name: str) -> Path:
-    candidates = ([Path("clean.toml")] if name == "clean" else []) + [Path("uplink") / f"{name}.toml", Path("downlink") / f"{name}.toml",
-                  Path("network") / f"{name}.toml", Path("baseline") / f"{name}.toml"]
-    for candidate in candidates:
-        if (ROOT / "profiles" / "voice-epoch-1" / candidate).is_file():
-            return candidate
-    raise FileNotFoundError(f"unknown Voice profile {name}")
+def _steps(policy: dict) -> list[dict]:
+    """Time the impaired link's changes from the scenario's own keys, unless it lists them."""
+    link = policy[policy["direction"]]
+    derived = []
+    if "blackout_ms" in policy:
+        start = policy["start_ms"] if "start_ms" in policy else policy["after_ttfa_ms"]
+        rate = link["rate"]["bits_per_second"]
+        derived = [{"at": f"{at / 1000:g}s", "bits_per_second": rate, "loss": loss}
+                   for at, loss in ((start, 1.0), (start + policy["blackout_ms"], 0.0))]
+    elif "rebind_ms" in policy:
+        derived = [{"at": f"{policy['rebind_ms'] / 1000:g}s", "rebind": True}]
+    if derived and "steps" in link:
+        raise ValueError("Voice scenario both lists and derives its steps")
+    return derived or link.get("steps", [])
 
 
 def voice_profiles() -> tuple[str, ...]:
@@ -89,8 +120,16 @@ def scenario_policy(name: str) -> dict:
         raise ValueError(f"unknown Voice scenario {name}") from error
 
 
+def min_latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_MIN_LATENCY_MS) -> int:
+    """Select the scenario's playout floor in ms, identical for every adapter."""
+    value = scenario.get("min_latency_ms", fallback)
+    if type(value) is not int or value < 0:
+        raise ValueError("Voice min_latency_ms must be a non-negative integer")
+    return value
+
+
 def latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_LATENCY_MS) -> int:
-    """Select the scenario's epoch budget, identical for every adapter."""
+    """Select the scenario's epoch ceiling, identical for every adapter."""
     value = scenario.get("max_latency_ms", fallback)
     if type(value) is not int or value <= 0:
         raise ValueError("Voice max_latency_ms must be a positive integer")
@@ -98,11 +137,7 @@ def latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_LATENCY_MS) -> 
 
 
 def validate_profiles() -> None:
-    """Reject a profile matrix that cannot be consumed by the netem runner."""
-    if AEC.get("name") != "aec" or AEC.get("shared") is not True:
-        raise ValueError("invalid locked Voice AEC profile")
-    if any(AEC.get(key) != POLICY["scenarios"]["aec"].get(key) for key in AEC_KEYS):
-        raise ValueError("Voice AEC profile and epoch policy disagree")
+    """Reject a policy that names no pinned corpus asset, or that measures one scenario twice."""
     for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply")):
         if VOICE_ROLES.get(POLICY.get(key), (None,))[0] != role:
             raise ValueError(f"Voice policy {key} is not a {role} corpus asset")
@@ -112,43 +147,13 @@ def validate_profiles() -> None:
         raise ValueError("invalid locked Voice AEC parameters")
     if type(POLICY.get("tts_speed")) not in (int, float) or not POLICY["tts_speed"] > 1:
         raise ValueError("Voice tts_speed must outrun real time")
-    if set(voice_profiles()) != set(POLICY["scenarios"]):
-        raise ValueError("Voice policy and profile matrix disagree")
-    tests = {}
+    tests = []
     for name in voice_profiles():
-        profile = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / _profile_path(name)).read_text())
-        if profile.get("name") != name or profile.get("shared") is not True:
-            raise ValueError(f"invalid Voice profile identity: {name}")
         policy = scenario_policy(name)
-        test = ({key: value for key, value in profile.items() if key != "name"}, policy["direction"], policy["kind"] == "aec", latency_budget(policy))
-        if test in tests.values():
+        test = (policy["up"], policy["down"], _steps(policy), policy["direction"], policy["kind"] == "aec", latency_budget(policy))
+        if test in tests:
             raise ValueError(f"Voice scenario repeats another: {name}")
-        tests[name] = test
-        steps = profile.get(policy["direction"], {}).get("steps", [])
-        if steps and policy.get("start_ms") is not None:
-            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["start_ms"]:
-                raise ValueError(f"Voice profile start does not match policy: {name}")
-        if len(steps) >= 2 and policy.get("blackout_ms") is not None:
-            duration_ms = round((float(steps[-1]["at"].removesuffix("s")) - float(steps[0]["at"].removesuffix("s"))) * 1000)
-            if duration_ms != policy["blackout_ms"]:
-                raise ValueError(f"Voice profile blackout does not match policy: {name}")
-        if steps and policy.get("after_ttfa_ms") is not None:
-            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["after_ttfa_ms"]:
-                raise ValueError(f"Voice profile TTFA anchor does not match policy: {name}")
-        if steps and policy.get("rebind_ms") is not None:
-            if round(float(steps[0]["at"].removesuffix("s")) * 1000) != policy["rebind_ms"]:
-                raise ValueError(f"Voice profile rebind does not match policy: {name}")
-        previous = 0.0
-        for step in steps:
-            at = step.get("at")
-            if not isinstance(at, str) or not at.endswith("s") or float(at[:-1]) <= previous:
-                raise ValueError(f"Voice profile steps must increase after startup: {name}")
-            previous = float(at[:-1])
-        if policy.get("kind") in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
-            if not steps or steps[0].get("loss") != 1.0:
-                raise ValueError(f"Voice blackout must use explicit packet loss: {name}")
-            if steps[-1].get("loss") != 0.0:
-                raise ValueError(f"Voice blackout must restore packet loss: {name}")
+        tests.append(test)
 
 
 validate_profiles()
@@ -157,8 +162,8 @@ validate_profiles()
 def voice_matrix():
     """Yield the complete adapter/profile matrix in deterministic order."""
     for profile in voice_profiles():
-        for adapter in VOICE_ADAPTERS:
-            kind = scenario_policy(profile)["kind"]
-            if kind == "aec" and adapter not in AEC_ROWS or kind == "uplink-pareto" and adapter in UNBUDGETED:
+        kind = scenario_policy(profile)["kind"]
+        for row in VOICE_ROWS.values():
+            if kind == "aec" and not row.aec or kind == "uplink-pareto" and not row.budgeted:
                 continue
-            yield VoiceCell(adapter, profile)
+            yield VoiceCell(row.name, profile)

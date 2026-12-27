@@ -14,8 +14,9 @@ accepted them only with its seed list cut to 1, or its matrix cut to Clean.
 
 What remains is a rehearsal on the `nixos` runner, before the published run:
 
-- Dispatch `bench.yml` with `rehearse` and `voice`, which nothing can publish: 747 captures,
-  about 4 hours with grading on 8 cores. Nothing has recorded the impaired cells at seeds 2 and 3.
+- Dispatch `bench.yml` with `rehearse` and `voice`, which nothing can publish. The 10 adapters × 26
+  scenarios omit 5 echo cells without a browser and 54 budget cells on the 6 unbudgeted rows,
+  leaving 201 cells × 3 seeds = 603 captures. Nothing has recorded the impaired cells at seeds 2 and 3.
 - Confirm that `publish check` accepts it and that the run is sealed and uploaded whole.
 - Publish none of it. Its scores must not lead to a change in a gate, profile, formula or
   matrix.

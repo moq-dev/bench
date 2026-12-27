@@ -19,7 +19,7 @@ on:
         options: [run, rehearse, publish, deploy]
         default: run
       measured:
-        description: For publish, the ID of the workflow run that measured
+        description: For publish, the ID of the sealed artifact to publish
         type: string
 
 permissions:
@@ -54,6 +54,7 @@ jobs:
     # GitHub's limit for a self-hosted job. The default six hours is shorter than one full run.
     timeout-minutes: 7200
     outputs:
+      run_id: ${{ steps.name.outputs.run_id }}
       artifact: ${{ steps.resealed.outputs.artifact-id || steps.sealed.outputs.artifact-id }}
     env:
       # A public key. BUNDLE_KEY opens what it seals.
@@ -68,22 +69,20 @@ jobs:
       - name: Check that a finished run can be sealed
         run: nix develop --command age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/nothing.age" /dev/null
       # A capture has no route for downloads and no time to compile.
-      - name: Build and install what the video adapters need
-        if: env.SUITE == 'av'
-        run: |
-          nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
-          nix develop --command bun install --cwd adapters/webrtc-livekit-sfu --frozen-lockfile
-          nix develop --command go build -C adapters/webrtc-pion-p2p -o /dev/null .
-          nix develop --command cargo build --locked --release --manifest-path adapters/webrtc-str0m-p2p/Cargo.toml
-      - name: Build and install what the Voice adapters need
+      - name: Build the native Voice adapters
         if: env.SUITE == 'voice'
         run: |
-          nix develop --command bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile
           nix develop --command go build -C adapters/voice-webrtc-pion -o /dev/null .
           nix develop --command go build -C adapters/voice-websocket-tcp -o /dev/null .
           nix develop --command cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml
       - name: Check that this host can shape traffic
         run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
+      # Make sure the host can be described before a capture is at stake.
+      - name: Describe this host
+        run: >-
+          nix develop --command python3 -c
+          'import json; from publish import run; print(json.dumps(run.machine()))'
+          > "$RUNNER_TEMP/host.json"
       - name: Measure every cell
         id: measured
         env:
@@ -94,12 +93,12 @@ jobs:
             voice) module=runner.voice ;;
           esac
           nix develop --command python3 -m "$module" "$RUNNER_TEMP/$RUN_ID"
-      - name: Validate the run and describe this host
+      - name: Validate the run
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
         run: >-
           nix develop --command
-          python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > "$RUNNER_TEMP/host.json"
+          python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > /dev/null
       # Anyone can download the artifacts of a public repository, and nothing is published yet.
       # This machine is wiped after the job, so a run that fails the check is kept too. `publish` can still take it.
       # But a later checkout is always clean, so only this one can refuse a run that didn't measure its commit.
@@ -117,7 +116,7 @@ jobs:
         id: sealed
         if: "!cancelled() && steps.seal.outcome == 'success'"
         continue-on-error: true
-        with: &sealed
+        with:
           # `publish` takes only an artifact named `run`, so it can never take a rehearsal.
           name: ${{ inputs.action == 'rehearse' && 'rehearsal' || 'run' }}
           path: ${{ runner.temp }}/run.tar.age
@@ -130,15 +129,24 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: resealed
         if: "!cancelled() && steps.sealed.outcome == 'failure'"
-        with: *sealed
+        # Keep a finalized first upload if this retry also loses its connection.
+        with:
+          name: ${{ inputs.action == 'rehearse' && 'rehearsal' || 'run' }}
+          path: ${{ runner.temp }}/run.tar.age
+          if-no-files-found: error
+          compression-level: 0
+          # As long as GitHub can re-run the job that reads it.
+          retention-days: 30
+          overwrite: false
 
   # Uploads all of a run or nothing. Re-run this job alone if an upload was interrupted. If the publisher itself was at
   # fault, a re-run would use the old commit, so land the fix and dispatch `publish`.
   upload:
     needs: measure
     if: >-
-      !cancelled() && github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
-      && (needs.measure.result == 'success' && inputs.action != 'rehearse' || inputs.action == 'publish' || inputs.action == 'deploy')
+      always() && !cancelled() && github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
+      && (needs.measure.result == 'success' && inputs.action != 'rehearse' || inputs.action == 'publish' || inputs.action == 'deploy'
+      || (github.run_attempt > 1 && inputs.action != 'rehearse'))
     runs-on: ubuntu-24.04
     environment: publish
     permissions:
@@ -160,22 +168,36 @@ jobs:
         with:
           artifact-ids: ${{ needs.measure.outputs.artifact }}
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.run_attempt > 1 && inputs.action != 'publish' && inputs.action != 'deploy' && inputs.action != 'rehearse' && needs.measure.result != 'success'
+        with:
+          name: run
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
       - name: Accept only what this workflow measured on main
+        id: source
         if: inputs.action == 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
-          MEASURED: ${{ inputs.measured }}
+          ARTIFACT: ${{ inputs.measured }}
         run: |
-          from=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MEASURED" --jq '"\(.path) \(.head_branch) \(.head_repository.full_name)"')
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" --jq 'select(.name == "run" and .expired == false) | .workflow_run.id')
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+          from=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.path) \(.head_branch) \(.head_repository.full_name)"')
           [ "$from" = ".github/workflows/bench.yml main $GITHUB_REPOSITORY" ]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.action == 'publish'
         with:
-          name: run
-          run-id: ${{ inputs.measured }}
+          artifact-ids: ${{ inputs.measured }}
+          run-id: ${{ steps.source.outputs.run_id }}
+          repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Open the run
+        id: open
         if: inputs.action != 'deploy'
         env:
           BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
@@ -183,6 +205,9 @@ jobs:
           mkdir "$RUNNER_TEMP/run"
           nix develop .#publish --command age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
             tar -x -C "$RUNNER_TEMP/run"
+          run_dirs=("$RUNNER_TEMP"/run/*/)
+          [ "${#run_dirs[@]}" -eq 1 ] || { printf 'expected one run directory, found %s\n' "${#run_dirs[@]}" >&2; exit 1; }
+          echo "run_id=$(basename "${run_dirs[0]}")" >> "$GITHUB_OUTPUT"
       - name: Validate it again, upload it, then point its suite's latest at it
         if: inputs.action != 'deploy'
         env:
@@ -197,6 +222,37 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: nix develop .#publish --command python3 -m publish pull "$RUNNER_TEMP/data"
+      - name: Summarize changes since the previous run
+        if: inputs.action != 'deploy'
+        env:
+          RUN_ID: ${{ steps.open.outputs.run_id }}
+        run: |
+          data="$RUNNER_TEMP/data"
+          python3 - "$data" "$SUITE" "$RUN_ID" > "$RUNNER_TEMP/pair" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          root, suite, run_id = sys.argv[1:]
+          pointer = {"av": "latest.json", "voice": "voice-latest.json"}[suite]
+          runs = json.loads((Path(root) / pointer).read_text())["runs"]
+          i = next(i for i, entry in enumerate(runs) if entry["run_id"] == run_id)
+          if i + 1 < len(runs):
+              current, previous = runs[i:i+2]
+              if all(current[key] == previous[key] for key in ("epoch", "schema_version")):
+                  print(previous["run"], current["run"], sep="\n")
+          PYTHON
+          mapfile -t pair < "$RUNNER_TEMP/pair"
+          if [ "${#pair[@]}" -eq 0 ]; then
+            echo "No previous run in this epoch and schema." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          nix develop .#publish --command python3 -m publish diff "$data/${pair[0]}" "$data/${pair[1]}" \
+            --out-json "$data/diff.json" --out-md "$data/diff.md"
+          # GitHub limits each step summary to 1 MiB. Both complete reports travel in the data artifact.
+          if [ "$(wc -c < "$data/diff.md")" -le 1048576 ]; then
+            cat "$data/diff.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The diff exceeds 1 MiB. See diff.md and diff.json in the data artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: data
         with:

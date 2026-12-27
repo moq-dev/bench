@@ -8,8 +8,6 @@ import threading
 import time
 from pathlib import Path
 
-import numpy as np
-
 RATE = 48_000
 FRAME = 960
 
@@ -146,12 +144,3 @@ def receipt_lag(arrivals_ms, timestamps_us):
     """Return how much longer the last packet took than the promptest one, whatever was never sent."""
     transit = [at - stamp / 1000 for at, stamp in zip(arrivals_ms, timestamps_us, strict=True)]
     return transit[-1] - min(transit)
-
-
-def echo_gain(near, reply, rir, delay_ms, enr_db):
-    """Return the room gain that meets the epoch's echo-to-near-end ratio on the reference reply."""
-    from grader.voice.rir import convolve_rir, synthesize_echo
-
-    raw = convolve_rir(reply, rir, delay_ms)[:len(reply)]
-    peak = int(np.abs(raw).argmax())
-    return float(synthesize_echo(reply, rir, delay_ms, near, enr_db)[peak] / raw[peak])

@@ -2,6 +2,8 @@
 import Bitrates from "@/components/Bitrates.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
+import Notes from "@/components/Notes.astro";
+import Reproduce from "@/components/Reproduce.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Seeds from "@/components/Seeds.astro";
 import Switch from "@/components/Switch.astro";
@@ -9,11 +11,11 @@ import Timeline from "@/components/Timeline.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
-import { format } from "@/lib/readout";
-import { copies, facts, limited, MODES, media, ONCE, rows, TABLES } from "@/lib/views";
+import { format, resourceFacts } from "@/lib/readout";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, tables, tablesFor } from "@/lib/views";
 
 export function getStaticPaths() {
-	return Object.keys(latest().cells).map((path) => {
+	return Object.keys(latest()?.cells ?? {}).map((path) => {
 		const { adapter, suite, scenario, mode } = ref(path);
 		return { params: { adapter, suite, scenario, mode } };
 	});
@@ -36,6 +38,9 @@ const raw = [
 	{ file: "impairment.report.json", about: "What the kernel did to the link" },
 	{ file: "presentation.json", about: "How frames were captured on screen" },
 ];
+const fmtMs = (ms: number) => (ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`);
+const fmtReq = (ms: number | null) => (ms === null ? "default" : fmtMs(ms));
+const fmtApplied = (ms: number | null) => (ms === null ? "not enforced" : fmtMs(ms));
 const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, presented by the runner" };
 ---
 
@@ -46,8 +51,9 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		</p>
 		<h1>{adapter.label}</h1>
 		<p>{scenario.about}{modes.length > 1 ? ` ${MODES[at.mode].about}` : limited(media(scenario)) && ` This stack runs once. ${ONCE}`}</p>
-		<ul class="facts">{facts(media(scenario)).map((fact) => <li>{fact}</li>)}</ul>
+		<ul class="facts">{[...facts(media(scenario)), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}</ul>
 	</div>
+	<p><a href={`/${suite}/${name}/compare/?a=${at.adapter}&mode=${at.mode}`}>Compare stacks</a></p>
 
 	<Switch
 		label="Same network"
@@ -58,7 +64,10 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 	/>
 
 	{cell.status !== "ok" ? (
-		<Gap cell={cell} />
+		<Fragment>
+			<Gap cell={cell} />
+			<Reproduce run={run} path={at.path} />
+		</Fragment>
 	) : (
 		<Fragment>
 			<section class="seeded" aria-labelledby="watch">
@@ -68,7 +77,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				</div>
 				<div class="sides" aria-hidden="true"><span>Source</span><span>Received</span></div>
 				{run.seeds.map((seed) => (
-					<video class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
+					<video data-chart class={`s s-${seed}`} controls preload="none" playsinline width="1280" height="360" src={`${base}${seed}/comparison.mp4`} aria-label={`Seed ${seed}: source on the left, received on the right`} />
 				))}
 				{run.kind !== "synthetic" && (
 					<p class="credit">
@@ -77,14 +86,17 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 						<a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL's test data</a>, Apache 2.0.
 					</p>
 				)}
-				<Timeline run={run} scenario={scenario} />
+				<Timeline run={run} scenario={scenario} mode={at.mode} />
 			</section>
+
+			<Reproduce run={run} path={at.path} />
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
-				<Seeds run={run} cell={cell} tables={TABLES} />
+				<Seeds run={run} cell={cell} tables={tablesFor(run, tables(scenario))} />
+				<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
 			</section>
 
 			<section aria-labelledby="ran">
@@ -100,8 +112,20 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 							facts={[
 								["Stack", adapter.stack],
 								["Transport", `${adapter.transport}, ${adapter.topology}`],
+								...(seen.latency_budget
+									? [
+											[
+												"Latency bounds",
+												`Requested min ${fmtReq(seen.latency_budget.requested_min_ms)}, max ${fmtReq(seen.latency_budget.requested_max_ms)}; applied min ${fmtApplied(seen.latency_budget.applied_min_ms)}, max ${fmtApplied(seen.latency_budget.applied_max_ms)}`,
+											] as [string, string],
+										]
+									: []),
 								["Encoder", seen.encoder],
+								...(seen.cpu_limited_pct == null ? [] : [
+								["CPU-limited encoding", `${format(seen.cpu_limited_pct, { unit: "%", better: "none" })} of call time${layers.length ? " (maximum across sending layers)" : ""}`] as [string, string],
+								]),
 								["Decoder", seen.decoder],
+								...resourceFacts(run, seen),
 								["Route", seen.hop.local ? `${seen.hop.local} to ${seen.hop.remote}` : seen.hop.remote],
 								["Screen capture", CAPTURE[seen.presentation]],
 								["Media by its own count, whole call", mb(seen.encoded_bytes)],

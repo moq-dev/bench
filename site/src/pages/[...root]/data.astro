@@ -1,0 +1,37 @@
+---
+import Method from "@/components/Method.astro";
+import MethodCards from "@/components/MethodCards.astro";
+import Notes from "@/components/Notes.astro";
+import Reference from "@/components/Reference.astro";
+import VoiceMethod from "@/components/voice/Method.astro";
+import Page from "@/layouts/Page.astro";
+import { latest, roots } from "@/lib/data";
+import { DOCS } from "@/lib/files";
+import { tablesFor } from "@/lib/views";
+import { VOICE_DOCS } from "@/lib/voice/files";
+import { TABLES as VOICE_TABLES } from "@/lib/voice/run";
+
+export const getStaticPaths = roots;
+
+const { suite } = Astro.props;
+const run = latest(suite);
+const voice = suite === "voice";
+const tables = tablesFor(run, voice ? VOICE_TABLES : undefined);
+---
+
+<Page
+	run={run}
+	tab="data"
+	title={`Method & data · ${voice ? "Voice AI · " : ""}bench.moq.dev`}
+	description={voice ? "How the Voice benchmark runs, what is not equal between stacks, what each metric means, and the JSON behind every number." : "How the benchmark runs, what each metric means, and the JSON behind every number."}
+>
+	{voice ? <VoiceMethod run={latest("voice")} /> : <Method run={latest()} />}
+	<MethodCards run={run} />
+
+	<section aria-labelledby="unequal">
+		<h2 id="unequal">What is not equal</h2>
+		<Notes run={run} notes={run.notes ?? []} title="" />
+	</section>
+
+	<Reference run={run} tables={tables} docs={voice ? VOICE_DOCS : DOCS} />
+</Page>

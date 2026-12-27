@@ -1,3 +1,6 @@
+import { recording } from './audio.mjs';
+import { SpeakerClock } from './speaker.mjs';
+
 // Chromium exposes the track interfaces on Window. Transfer their streams
 // so neither media loop shares an event loop with signaling or getStats().
 function worker(job, streams = {}) {
@@ -26,19 +29,28 @@ function worker(job, streams = {}) {
 // Measure the milliseconds to add to this browser's performance clock, workers
 // included, to read the host's CLOCK_MONOTONIC. Both tick together.
 export async function monotonic() {
-	const now = () => performance.timeOrigin + performance.now();
+	return (await clockSample()).offset - performance.timeOrigin;
+}
+
+// A page reports performance.now() relative to its own origin. Probe entirely in
+// the page so Playwright scheduling never enters the measured round trip.
+export async function clockSample() {
+	const limit = 10;
 	let best;
 	for (let i = 0; i < 30; ++i) {
-		const before = now();
+		const before = performance.now();
 		const response = await fetch('clock', { cache: 'no-store' });
 		if (!response.ok) throw Error('clock: ' + response.status);
 		const host = Number(await response.text());
-		const rtt = now() - before;
+		const rtt = performance.now() - before;
+		if (!Number.isFinite(host) || host <= 0) throw Error('invalid host clock');
+		// Give a busy loopback server one probe budget to drain before the next sample.
+		if (rtt > limit && i < 29) await new Promise((resolve) => setTimeout(resolve, limit));
 		// The tightest round trip bounds the error best.
 		if (!best || rtt < best.rtt) best = { rtt, offset: host - before - rtt / 2 };
 	}
-	if (!(best.rtt <= 10)) throw Error('cannot place the page on the host clock: ' + best.rtt + ' ms');
-	return best.offset;
+	if (!(best.rtt <= limit)) throw Error('cannot place the page on the host clock: ' + best.rtt + ' ms');
+	return best;
 }
 
 // Prepare the stamped clip before negotiating media. Call play once connected.
@@ -59,8 +71,8 @@ export async function source() {
 }
 
 // Name a decoded frame alike in a VideoFrame and in Chromium's presentation
-// callbacks. WebRTC rebases media time per consumer, so only RTP time matches.
-// Other tracks keep their producer's timestamp, in the callbacks' 100 µs steps.
+// callbacks. WebRTC rebases media time per consumer, so RTP time is the stable key.
+// A frame can arrive before Chromium provides its metadata, so retain its media timestamp then.
 export const frameId = (rtpTimestamp, timestamp) => rtpTimestamp ?? timestamp / 100;
 
 // Find when a frame was shown. Callbacks round media time to either step beside it.
@@ -95,27 +107,20 @@ const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
 async function refreshInterval() {
 	const frame = () => new Promise(requestAnimationFrame);
 	let previous = await frame();
-	let interval = Infinity;
+	const intervals = [];
 	for (let i = 0; i < 30; ++i) {
 		const time = await frame();
-		interval = Math.min(interval, time - previous);
+		intervals.push(time - previous);
 		previous = time;
 	}
+	const interval = median(intervals);
 	if (!(interval > 0)) throw Error('unknown display refresh interval');
 	return interval;
 }
 
-// Which refresh Chromium composites a frame for, and its own report of the display after that.
-//
-// WebRTC picks a frame at a refresh and reports its time. A page hands frames over between
-// refreshes, and expectedDisplayTime then wanders by whole refreshes within one run. The next
-// refresh takes the frame, so use that, and report how far from it the callback saw it composited.
-export function composited(refresh, { rtpTimestamp, presentationTime, expectedDisplayTime }, refresh_ms) {
-	if (rtpTimestamp !== undefined) return { at: expectedDisplayTime, feedback: expectedDisplayTime - presentationTime };
-	// Both times are rounded to 0.1 ms, so one handed over at a refresh can read just after it.
-	const late = Math.floor((refresh - presentationTime + 0.15) / refresh_ms) * refresh_ms;
-	// A callback can also run just ahead, in the refresh still open at the hand-over. That is not late.
-	return { at: refresh - late, feedback: Math.max(0, late) };
+// Chromium reports the target display time independently of when the callback runs.
+export function composited({ presentationTime, expectedDisplayTime }) {
+	return { at: expectedDisplayTime, feedback: expectedDisplayTime - presentationTime };
 }
 
 // Chromium picks each frame for the refresh after its compositor frame. A real
@@ -143,15 +148,13 @@ export async function capture() {
 	// Chromium can slow the whole display while only video plays, so keep timing it.
 	const refreshes = [];
 	let presented_frames = 0;
-	let pageFed = false;
-	screen.requestVideoFrameCallback(function observe(refresh, frame) {
+	screen.requestVideoFrameCallback(function observe(_, frame) {
 		if (feedback.length % 30 === 0)
 			requestAnimationFrame((first) => requestAnimationFrame((second) => refreshes.push(second - first)));
-		const { at, feedback: reported } = composited(refresh, frame, refresh_ms);
+		const { at, feedback: reported } = composited(frame);
 		const id = Math.round(frameId(frame.rtpTimestamp, frame.mediaTime * 1e6));
 		if (!shown.has(id)) shown.set(id, performance.timeOrigin + at);
 		presented_frames = frame.presentedFrames;
-		pageFed = frame.rtpTimestamp === undefined;
 		feedback.push(reported);
 		screen.requestVideoFrameCallback(observe);
 	});
@@ -163,9 +166,8 @@ export async function capture() {
 	return {
 		// Everything before this call is lost, so attach the moment a track
 		// arrives. Nothing here waits, or the track would play on unread. WebRTC
-		// audio is always 48 kHz. Any other rate must be named, and the PCM and
-		// its sample counts keep it.
-		attach(track, sampleRate = 48000) {
+		// audio is always 48 kHz.
+		attach(track) {
 			const { kind } = track;
 			if (attached.has(kind)) throw Error('duplicate ' + kind);
 			attached.add(kind);
@@ -173,7 +175,7 @@ export async function capture() {
 			// uploads. Allow up to epoch 1's longest queue (cellular-deep, 2 s).
 			const maxBufferSize = 2 * (kind === 'video' ? 30 : 100);
 			const stream = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
-			output.thread.postMessage({ command: 'attach', kind, stream, sampleRate }, [stream]);
+			output.thread.postMessage({ command: 'attach', kind, stream }, [stream]);
 			const element = kind === 'video' ? screen : playout;
 			element.srcObject = new MediaStream([track]);
 			if (kind === 'audio') void playout.play();
@@ -190,7 +192,7 @@ export async function capture() {
 			const { video, audio } = await output.finished;
 			// Without any video there is no display feedback to report.
 			const display_feedback_ms = median(feedback) ?? null;
-			const scanout_ms = !feedback.length ? 0 : pageFed ? refresh_ms : scanout(display_feedback_ms, refresh_ms);
+			const scanout_ms = !feedback.length ? 0 : scanout(display_feedback_ms, refresh_ms);
 			const shift = (delay) => (entry) => ({ ...entry, capture_ms: entry.capture_ms + delay + offset });
 			return {
 				timestamps: {
@@ -207,5 +209,173 @@ export async function capture() {
 				},
 			};
 		},
+	};
+}
+
+// AudioContext timestamps already include the output delay. Keep the samples
+// from before the first confirmed reading, but cut preroll before the sender's origin.
+async function tapSpeaker(root) {
+	const { context } = root;
+	await context.audioWorklet.addModule(new URL('./tap.mjs', import.meta.url));
+	const tap = new AudioWorkletNode(context, 'speaker', { numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });
+	const clock = new SpeakerClock();
+	const blocks = [];
+	let first, audio_output_ms;
+	let samples = 0;
+	tap.onprocessorerror = () => { throw Error('speaker tap failed'); };
+	tap.port.onmessage = ({ data }) => {
+		first ??= data.time;
+		// The first confirmed mark names sample zero, later ones name this quantum.
+		clock.read(context.getOutputTimestamp(), clock.running ? data.time : first, samples);
+		if (context.state === 'running' && context.outputLatency > 0) audio_output_ms = context.outputLatency * 1000;
+		blocks.push(Int16Array.from(data.samples, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)))));
+		samples += data.samples.length;
+	};
+	root.connect(tap);
+	function stop() {
+		tap.port.onmessage = null;
+		root.disconnect(tap);
+	}
+	async function save(origin_ms, base) {
+		if (!clock.running || !audio_output_ms) throw Error('unknown speaker timing');
+		const audio = [];
+		const perMs = context.sampleRate / 1000;
+		const marks = clock.marks;
+		let cut;
+		for (const [i, { sample, at }] of marks.entries()) {
+			const start = base + at;
+			const skip = Math.max(0, Math.ceil((origin_ms - start) * perMs));
+			if (sample + skip >= (marks[i + 1]?.sample ?? samples)) continue;
+			cut ??= sample + skip;
+			audio.push({ sample: sample + skip - cut, capture_ms: start + skip / perMs });
+		}
+		const body = new Blob(blocks).slice((cut ?? samples) * 2);
+		const response = await fetch('pcm', { method: 'POST', body });
+		if (!response.ok) throw Error('pcm: ' + response.status);
+		const speaker_withdrawn_ms = clock.withdrawals
+			.filter(({ at }) => base + at >= origin_ms)
+			.reduce((total, { ms }) => total + ms, 0);
+		return { audio, audio_output_ms, speaker_withdrawn_ms };
+	}
+	return { stop, save };
+}
+
+// The player paints a canvas itself. Copy the native pixels now and timestamp
+// the next display refresh independently of how long the upload takes.
+export async function captureCanvas() {
+	const refresh_ms = await refreshInterval();
+	const output = worker('canvas');
+	await output.ready;
+	const paints = [];
+	const refreshes = [];
+	let speaker;
+	return {
+		async listen(root) {
+			speaker = await tapSpeaker(root);
+		},
+		paint(frame) {
+			const { width, height } = frame.visibleRect;
+			const copy = frame.clone();
+			output.thread.postMessage({ command: 'attach', frame: copy }, [copy]);
+			const painted = performance.now();
+			const tick = new Promise(requestAnimationFrame);
+			const refresh = tick.then((at) => {
+				// rAF reports the frame start even if the main thread stalled.
+				// Skip whole missed refreshes and any refresh open before paint.
+				const missed = Math.max(0, Math.floor((performance.now() - at) / refresh_ms));
+				return at + Math.max(0, Math.ceil((painted - 0.1 - at) / refresh_ms), missed) * refresh_ms;
+			});
+			if (paints.length % 30 === 0)
+				refreshes.push(tick.then(async (first) => (await new Promise(requestAnimationFrame)) - first));
+			paints.push({ width, height, refresh });
+		},
+		async stop(origin_ms, offset) {
+			const base = performance.timeOrigin + offset;
+			speaker.stop();
+			output.thread.postMessage({ command: 'stop' });
+			const { count } = await output.finished;
+			const times = await Promise.all(paints.map(({ refresh }) => refresh));
+			const { audio, ...sound } = await speaker.save(origin_ms, base);
+			if (count !== paints.length) throw Error(`captured ${count} of ${paints.length} canvas paints`);
+			// Canvas has no compositor feedback. Add one measured refresh for scanout.
+			const scanout_ms = count ? refresh_ms : 0;
+			let previous = -Infinity;
+			const video = paints.map(({ width, height }, i) => {
+				previous = Math.max(base + times[i] + scanout_ms, previous + 0.001);
+				return { capture_ms: previous, width, height };
+			});
+			const presented_frames = new Set(times).size;
+			return {
+				timestamps: { origin_ms, video, audio },
+				presentation: {
+					...sound, refresh_ms, playing_refresh_ms: median(await Promise.all(refreshes)) ?? null,
+					display_feedback_ms: null, scanout_ms, decoded_frames: count,
+					presented_frames, estimated_frames: count - presented_frames,
+				},
+			};
+		},
+	};
+}
+
+// Keep voice pacing and reads off the signaling thread. A worker can fail while
+// the page is waiting on the other endpoint, so fail the whole page immediately.
+function voiceWorker(handlers, streams) {
+	const thread = new Worker(new URL('./voice-track.mjs', import.meta.url), { type: 'module' });
+	thread.onerror = (event) => reportError(Error(event.message));
+	thread.onmessage = ({ data }) => {
+		if (data.error) return reportError(Error(data.error));
+		for (const [key, value] of Object.entries(data)) handlers[key].resolve(value);
+	};
+	thread.postMessage(streams, Object.values(streams));
+	return thread;
+}
+
+// Load the clip before dialing. A live microphone sends silence until play().
+export async function voiceSource() {
+	const response = await fetch('clip');
+	if (!response.ok) throw Error('clip download failed');
+	const pcm = new Int16Array((await response.arrayBuffer()).slice(44));
+	const track = new MediaStreamTrackGenerator({ kind: 'audio' });
+	const ready = Promise.withResolvers();
+	const started = Promise.withResolvers();
+	const handoffs = Promise.withResolvers();
+	const thread = voiceWorker({ ready, started, handoffs }, { writable: track.writable });
+	await ready.promise;
+	return {
+		track,
+		play() {
+			thread.postMessage({ pcm }, [pcm.buffer]);
+			return started.promise;
+		},
+		handoffs: handoffs.promise,
+	};
+}
+
+export function voiceCapture(track) {
+	// Match the two-second Voice drain allowance in 10 ms blocks.
+	const { readable } = new MediaStreamTrackProcessor({ track, maxBufferSize: 200 });
+	const first = Promise.withResolvers();
+	const blocks = Promise.withResolvers();
+	voiceWorker({ first, blocks }, { readable });
+	return {
+		started: first.promise,
+		stop() {
+			track.stop();
+			return blocks.promise;
+		},
+	};
+}
+
+// Cut preroll on the worker clock, then place the tap on CLOCK_MONOTONIC.
+// The caller's speaker plays later. The agent feeds a recognizer directly.
+export async function uploadVoiceCapture(blocks, origin, shift, output) {
+	const presentation = output && { audio_output_ms: output.outputLatency * 1000 };
+	if (output && (output.state !== 'running' || !(presentation.audio_output_ms > 0))) throw Error('unknown audio output latency');
+	const { audio, pcm } = recording(blocks, origin);
+	const response = await fetch('capture', { method: 'POST', body: pcm });
+	if (!response.ok) throw Error('capture upload failed');
+	return {
+		audio: audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: capture_ms + (presentation?.audio_output_ms ?? 0) + shift })),
+		presentation,
 	};
 }

@@ -1,18 +1,22 @@
 ---
+import AvTradeoff from "@/components/AvTradeoff.astro";
 import Bitrates from "@/components/Bitrates.astro";
 import Capacity from "@/components/Capacity.astro";
+import MethodCards from "@/components/MethodCards.astro";
+import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
-import { copies, facts, limited, MODES, media, ONCE, TABLES } from "@/lib/views";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, tables as scenarioTables, tablesFor } from "@/lib/views";
 
 export function getStaticPaths() {
-	return Object.entries(latest().suites).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
+	return Object.entries(latest()?.suites ?? {}).flatMap(([suite, { scenarios }]) => scenarios.map((scenario) => ({ params: { suite, scenario } })));
 }
 
 const run = latest();
 const { suite, scenario: name } = Astro.params;
 const scenario = run.scenarios[`${suite}/${name}`];
+const tables = scenarioTables(scenario);
 const link = media(scenario);
 const paths = Object.keys(run.cells).filter((path) => path.includes(`/${suite}/${name}/`));
 const once = Object.keys(run.adapters).some((id) => !paths.includes(`${id}/${suite}/${name}/receiver`));
@@ -26,18 +30,21 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 		<p>{scenario.about}</p>
 		<Capacity scenario={scenario} top={link.bits_per_second ? Math.max(link.bits_per_second, ...link.steps.map((step) => step.bits_per_second)) : 1} axis />
 		<ul class="facts">
-			{facts(link).map((fact) => <li>{fact}</li>)}
+			{[...facts(link), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}
 			<li>{scenario.duration_s} s scored after a {run.warmup_s} s warmup</li>
 		</ul>
 	</div>
+	<p><a href={`/${suite}/${name}/compare/`}>Open the synchronized two-stack comparator</a></p>
 	{modes.map((mode, i) => (
 		<section aria-labelledby={mode}>
 			<h2 id={mode}>{MODES[mode].label}</h2>
-			<p>{limited(link) ? MODES[mode].about : "Nothing is impaired, so each stack runs once, except where its two ends differ."} Each dot is one seed.{limited(link) && once && mode === "receiver" && ` Most direct stacks run only above. ${ONCE}`}</p>
+			<p>{limited(link) ? MODES[mode].about : "Nothing is impaired, so each stack runs once, except where its two ends differ."} Table strips plot one dot per seed.{limited(link) && once && mode === "receiver" && ` Most direct stacks run only above. ${ONCE}`}</p>
 			{i === 0 && <p><Bitrates /></p>}
+			{i === 0 && run.metrics["resources.sender.cpu_per_s"] && <p>Resources cover the scored seconds. CPU is the average number of cores used. Peak RSS is the largest resident memory total sampled for each role. The relay or SFU counts separately.</p>}
+			<AvTradeoff run={run} suite={suite} scenario={name} mode={mode} />
 			<Numbers
 				run={run}
-				tables={TABLES}
+				tables={tablesFor(run, tables)}
 				about={MODES[mode].label.toLowerCase()}
 				at={(adapter) => ref(`${adapter}/${suite}/${name}/${mode}`)}
 				aside={(adapter, table) => table === "Video" ? copies(run.cells[`${adapter}/${suite}/${name}/${mode}`], mode).map((part) => part.replaceAll(" ", "\u00a0")).join(", ") : undefined}
@@ -45,4 +52,6 @@ const modes = (Object.keys(MODES) as Mode[]).filter((mode) => paths.some((path) 
 			/>
 		</section>
 	))}
+	<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics))} />
+	<MethodCards run={run} scenario={`${suite}/${name}`} />
 </Page>

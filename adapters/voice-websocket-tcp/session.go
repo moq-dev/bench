@@ -127,13 +127,13 @@ func pins(f format) (map[string]string, error) {
 
 // options are the runner's arguments for one role.
 type options struct {
-	role, adapter, scenario, kind string
-	input, output, control        string
-	bind, endpoint                string
-	manifest, events              string
-	uplink, downlink              string
-	latency                       int
-	speed                         float64
+	role, adapter, kind    string
+	input, output, control string
+	bind, endpoint         string
+	manifest, events       string
+	uplink, downlink       string
+	minLatency, latency    int
+	speed                  float64
 }
 
 func (o options) event(name string, at float64) error {
@@ -154,8 +154,9 @@ func (o options) report(protocol string, latency int, f format, manifest, metada
 	shared := map[string]any{
 		"adapter": o.adapter, "transport": "websocket", "topology": "direct", "subprotocol": protocol,
 		"codec": f.Name, "negotiated_codec": f.Name, "sample_rate_hz": f.Rate, "channels": 1,
-		"bitrate_bps": f.Bitrate, "encoder_backend": f.Encoder, "decoder_backend": f.Decoder,
-		"max_latency_ms": latency, "versions": versions,
+		"bitrate_bps": f.Bitrate, "opus_mode": f.OpusMode, "encoder_backend": f.Encoder, "decoder_backend": f.Decoder,
+		// TCP delivers every byte in order: neither a skip ceiling nor a playout floor is enforced.
+		"min_latency_ms": nil, "max_latency_ms": nil, "requested_max_latency_ms": latency, "versions": versions,
 	}
 	for k, v := range manifest {
 		shared[k] = v

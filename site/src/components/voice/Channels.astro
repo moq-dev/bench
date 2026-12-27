@@ -1,0 +1,24 @@
+---
+// Chooses which side of the clips to hear. The caller is on the left channel, and the agent's end on the right.
+---
+
+<fieldset class="channels">
+	<legend>Listen to</legend>
+	{[["heard", "What arrived"], ["said", "What was said"], ["both", "One in each ear"]].map(([side, label], i) => (
+		<label><input type="radio" name="side" value={side} checked={i === 0} autocomplete="off" /><span>{label}</span></label>
+	))}
+</fieldset>
+
+<style>
+	legend {
+		margin-right: 0.3rem;
+	}
+
+	label span {
+		padding: 0.4rem 0.75rem;
+	}
+</style>
+
+<script>
+	import "@/scripts/channels";
+</script>

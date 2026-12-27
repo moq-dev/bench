@@ -1,12 +1,12 @@
 # mediasoup SFU
 
-Run from the repository root. Install the pinned packages first, because the
-runner only bundles `peer.js` from them, once before the first capture. The install runs no scripts, so it
-does not download mediasoup's prebuilt worker. The [flake](worker.nix) pins that release
-by hash and names it in `MEDIASOUP_WORKER_BIN`.
+Run from the repository root on Linux. The dev shell supplies the [pinned
+packages](package.nix) in `BENCH_MEDIASOUP_SFU` with install scripts disabled.
+The [worker](worker.nix) is pinned separately in `MEDIASOUP_WORKER_BIN`.
+Before the first capture, the runner bundles the current `peer.js` offline
+into `.tmp/` with the pinned esbuild.
 
 ```sh
-quest gate nix develop --command npm ci --prefix adapters/webrtc-mediasoup-sfu
 quest gate nix develop --command python3 -m runner .tmp/mediasoup --adapter webrtc-mediasoup-sfu --scenario low-bw
 ```
 
@@ -19,19 +19,18 @@ ICE gathers only the veth address, so the unimpaired browser reaches
 SFU signal through request and reply files in the control directory.
 
 The [mediasoup demo](https://github.com/versatica/mediasoup-demo/blob/v3/app/src/RoomClient.js)
-supplies the ladder, Opus options and Opus NACK on both legs. Its start
-bitrate is left out, so Chromium ramps up from its own initial estimate. The
+supplies the ladder, start bitrate, Opus options and Opus NACK on both legs. The
 sender offers 180p, 360p and 720p H.264 encodings. Chromium controls the
 sender rates and mediasoup selects the consumer layer. Opus uses the RFC 7587
 two-channel RTP mapping with stereo disabled.
 
 The [shared Chromium I/O module](../chromium/) injects the stamped clip and
 captures decoded tracks. The sender waits for both legs to connect and for
-the receiver to attach its capture. Capture continues for three seconds after
+the receiver to attach its capture. Capture continues for ten seconds after
 the last frame, beyond epoch 1's longest queue.
 
-Fake devices reveal the real host candidates before negotiation and unredact
-codec implementation names after recording. Neither track is ever sent. The
+A fake microphone, opened after recording and never sent, makes Chromium name
+its codec implementations. The
 runner's namespace maps the user to root, so Chromium runs without its own
 sandbox and loads only this page.
 
@@ -39,6 +38,7 @@ sandbox and loads only this page.
 | --- | --- |
 | Codecs, backends, `ice_pair`, `encoded_bytes.up` | `getStats()`. Each pair must mirror the tuple the SFU selected |
 | `encoded_bytes.down` | Payload of the SFU's consumer packets before link loss, without retransmissions |
+| `peer.server_pid` | `worker.pid` identifies the mediasoup worker. The Node process that manages the router counts toward the peer endpoint. |
 | `simulcast` | The sender's parameters, negotiated SDP and stats, plus `sfu_rids` from the SFU's producer |
 | `consumer_layers` | Each layer switch by the SFU, timed in `CLOCK_MONOTONIC` ms. An entry without layers means none was sent |
 | `sender`, `receiver` | Raw RTP streams, codecs, selected candidates and the SFU's tuple |

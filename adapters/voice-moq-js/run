@@ -5,29 +5,28 @@ import argparse
 import base64
 import hashlib
 import json
-import os
-import re
 import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import tomllib
+from contextlib import ExitStack
 from pathlib import Path
-from urllib.request import urlopen
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-from evidence import RATE, Hops, Peers, bound, echo_gain, playout, receipt_lag  # noqa: E402
+from adapters.chromium.room import echo_gain  # noqa: E402
+from evidence import RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
-from grader.stamp import pilot  # noqa: E402
-from runner.voice.matrix import AEC_KEYS, scenario_policy  # noqa: E402
+from adapters.voice_session import parse_call  # noqa: E402
+from adapters.moq_relay import Relay  # noqa: E402
 
-BUNDLE = Path(os.environ["BENCH_VOICE_MOQ_JS"])
+HERE = Path(__file__).resolve().parent
+BUNDLE = ROOT / ".tmp/voice-moq-js"
 TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
 # The epoch's equal-bitrate Opus rows all run at 32 kbps.
 BITRATE = 32_000
@@ -77,39 +76,20 @@ def certificate(work, ip):
     return hashlib.sha256(der).hexdigest()
 
 
-def start_relay(ip):
-    relay = subprocess.Popen(["moq-relay", "--listen", f"{ip}:0", "--auth-public", "", "--listen-tls-generate", ip,
-                              "--web-http-listen", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, env=dict(os.environ, NO_COLOR="1"))
-    ports = {}
-    for line in relay.stdout:
-        print(line, file=sys.stderr, end="")
-        if match := re.search(r'listening addr=([\d.]+:\d+) kind="(http|quic)"', line):
-            ports[match[2]] = match[1]
-        if len(ports) == 2:
-            break
-    else:
-        raise RuntimeError("relay failed to bind")
-    drain = threading.Thread(target=lambda: [print(line, file=sys.stderr, end="") for line in relay.stdout])
-    drain.start()
-    with urlopen(f"http://{ports['http']}/certificate.sha256") as response:
-        pin = response.read().decode().strip()
-    return relay, drain, ports["quic"], pin
-
-
-def agent(args, policy, work):
+def agent(args, work):
     ip = args.bind_ip
     peers = Peers(ip)
     result, pcm = work / "result.json", work / "uplink.pcm"
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
                   reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
-                  tts_speed=args.tts_speed,
-                  overlap=policy["kind"] == "aec")
+                  tts_speed=args.tts_speed, events_out=str(args.events_out),
+                  overlap=args.call_mode == "aec")
     relay = None
-    try:
+    with ExitStack() as stack:
         if args.adapter == "moq-js-relay":
-            relay, drain, target, pin = start_relay(ip)
-            config.update(connect=f"https://{target}/", pin=pin)
+            relay = Relay(stack, args.output_dir, "moq-relay", ip, web_ip=ip, metrics=False)
+            pin = relay.pin
+            config.update(connect=f"https://{relay.address}/", pin=pin)
         else:
             pin = certificate(work, ip)
             config.update(listen=args.impairment_endpoint, cert=str(work / "cert.pem"), key=str(work / "key.pem"))
@@ -123,25 +103,15 @@ def agent(args, policy, work):
                 raise RuntimeError("agent failed to start")
             threading.Thread(target=lambda: [print(line, file=sys.stderr, end="") for line in endpoint.stdout],
                              daemon=True).start()
-            local = bound(ip) if relay is None else target
+            local = relay.address if relay else bound(ip)
             peers.watch(int(local.rpartition(":")[2]))
             publish(args.control_dir / "server", {"pin": pin})
             print(json.dumps({"ready": local}), flush=True)
-            while endpoint.poll() is None and not (args.control_dir / "reply").exists():
-                time.sleep(0.002)
-            if endpoint.poll() is None:
-                record_event(args.events_out, "first_audio", await_file(args.control_dir / "reply"))
             if endpoint.wait() != 0 and not result.exists():
                 raise subprocess.CalledProcessError(endpoint.returncode, "agent.js")
         finally:
             endpoint.kill()
             endpoint.wait()
-    finally:
-        if relay:
-            # Every observation is in, and a graceful stop waits 10 s for the agent's dead session.
-            relay.kill()
-            relay.wait()
-            drain.join()
     observed = json.loads(result.read_text())
     spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
@@ -157,7 +127,7 @@ def agent(args, policy, work):
         "mode": "agent", "transport": transport, "local": local, "peer_history": peers.finish(),
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": rendition["bitrate"],
-        "max_latency_ms": observed["max_latency_ms"],
+        "min_latency_ms": None, "max_latency_ms": observed["max_latency_ms"],
         "encoded_bytes": {"up": observed["uplink_bytes"], "down": observed["reply"]["bytes"]},
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "moq_versions": sorted({session["version"] for session in observed["sessions"]}),
@@ -167,28 +137,29 @@ def agent(args, policy, work):
         "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
         "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
     }
+    if relay:
+        manifest["server_pid"] = relay.child.pid
     return manifest, {"burst_origin_ms": observed["reply"]["origin"],
                       "first_uplink_ms": observed["arrivals"][0] - spoken}
 
 
 def echo(args):
     """Describe the live room between the rendered reply and the microphone."""
-    profile = tomllib.loads((args.output_dir / "profile.toml").read_text())
+    profile = args.aec_params
     room = asset(args, profile["rir_asset_id"])
     near, reply = (read_wav(asset(args, name)) for name in (args.uplink_asset, args.downlink_asset))
-    gain = echo_gain(near.astype(int) - pilot(len(near)), reply.astype(int) - pilot(len(reply)), read_wav(room),
-                     profile["acoustic_delay_ms"], profile["enr_db"])
+    gain = echo_gain(near, reply, read_wav(room), profile["acoustic_delay_ms"], profile["enr_db"])
     return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"],
              "lead_ms": profile["far_lead_ms"]},
-            {key: profile[key] for key in AEC_KEYS} | {"render_tap": True})
+            profile | {"render_tap": True})
 
 
-def caller(args, policy, work):
+def caller(args, work):
     server = await_file(args.control_dir / "server")
     call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(asset(args, args.uplink_asset)),
-            "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": policy["kind"] == "cold-connect"}
+            "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": args.call_mode == "cold-connect"}
     metadata = {}
-    if policy["kind"] == "aec":
+    if args.call_mode == "aec":
         call["echo"], metadata = echo(args)
     result, pcm = work / "result.json", work / "downlink.pcm"
     # argv cannot hold the audio.
@@ -197,7 +168,7 @@ def caller(args, policy, work):
                                       page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint, call=call)))
     hops = Hops(args.impairment_endpoint)
     hops.start()
-    with subprocess.Popen(["node", BUNDLE / "caller.mjs", config], stdout=sys.stderr) as browser:
+    with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
         try:
             record_event(args.events_out, "utterance_started",
                          await_file(args.control_dir / "utterance_started", browser))
@@ -234,7 +205,7 @@ def caller(args, policy, work):
         "hop_history": seen, "media_interface": interfaces.pop(), "aec_mode": "browser-baseline",
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
-        "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
+        "min_latency_ms": None, "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
         "encoded_bytes": {"up": observed["up"]["bytes"], "down": observed["playout"]["bytes"]},
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
@@ -242,24 +213,26 @@ def caller(args, policy, work):
         "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
-    return manifest, metadata | {"scenario": args.scenario, "scenario_kind": policy["kind"]}
+    return manifest, metadata
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adapter", choices=TOPOLOGY, required=True)
     parser.add_argument("--role", choices=("agent", "caller"), required=True)
-    for name in ("scenario", "bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
+    for name in ("bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
         parser.add_argument(f"--{name}", required=True)
     for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--min-latency-ms", type=int, default=0)
     parser.add_argument("--max-latency-ms", type=int, required=True)
     parser.add_argument("--tts-speed", type=float, required=True)
-    args = parser.parse_args()
+    args = parse_call(parser)
     with tempfile.TemporaryDirectory() as directory:
         manifest, metadata = (agent if args.role == "agent" else caller)(
-            args, scenario_policy(args.scenario), Path(directory))
-    manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"]}
+            args, Path(directory))
+    manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"],
+                 "opus_mode": None}
     metadata |= {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))

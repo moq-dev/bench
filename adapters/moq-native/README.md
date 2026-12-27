@@ -15,8 +15,9 @@ quest gate nix develop --command python3 -m runner .tmp/smoke --adapter moq-nati
 | `moq-native-direct` | `moq --connect` ↔ `moq --listen` | One adaptive 720p encoder |
 | `moq-native-relay` | `moq` → `moq-relay` → `moq` | 720p, 360p and 180p renditions; the player's ABR picks |
 
-The impaired role always dials. The peer role listens on `10.231.0.2`, or hosts
-the relay there and reaches it over its own loopback.
+The impaired role always dials `10.231.0.2`. The direct peer listens on that
+address. The relay listens on all addresses in the peer namespace so the
+unimpaired player or publisher and the exporters can dial `127.0.0.1`.
 
 ## Settings
 
@@ -26,17 +27,27 @@ defaults. The rest:
 - `--software` keeps the encoder at `kodecs-h264` on hosts with a GPU too. The
   flake builds `moq` with upstream's `kodecs-h264-encode` feature, which the
   default package leaves out.
-- `--demand` holds frame 0 until the player subscribes, so the subscription
-  marks the origin.
+- `--demand` holds frame 0 until the player subscribes. When playback starts,
+  `import raw --metrics` flushes the first picture and sample's timestamp.
+  The adapter converts `clock + pts` from Unix microseconds to monotonic
+  milliseconds and publishes `origin.json` for the runner's live profile steps.
 - `--linger 15s` keeps the finished broadcast up while a slow link drains. The
   player leaving ends it.
 - The relay row's `--rendition` flags follow the SFU rows' halving ladder.
+  In sender mode, after the player starts the clip, two peer-side
+  `moq export` processes also request low and mid on loopback. They discard
+  the compressed H.264 stream without decoding or subscribing to audio.
 - TLS verification is off, since the namespaces hold no other host, and the
   WebSocket fallback is disabled.
 
 The publisher's media report is read by a second local `moq`. `moq` exits when
 any of its stages ends, so reading it in the same process would cut the linger
-short.
+short. The publisher's one-second clock starts before frame 0. In relay
+sender mode the peer signals the reader once both exporters produce H.264,
+so a tick during subscription setup cannot become the first sample. The
+first media second also releases the reader if congestion suppresses a
+rung. The publisher sends final counters at EOF. The runner still requires
+a full clip's worth of advancing reports on Clean, including warmup.
 
 Timestamps are `moq play`'s own hand-off times. The runner adds the
 [display and speaker delay](../../runner/README.md#presentation).

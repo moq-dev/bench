@@ -9,20 +9,24 @@ import os
 import platform
 import re
 import tomllib
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from grader.report import EPOCH, SCHEMA_VERSION
 from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
-from runner.matrix import GROUPS, POLICY, ROWS, SEEDS, Cell, matrix
+from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import verify
+from . import resources
 
 FORMAT = 1
 SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 BITRATE = "link.bitrate_bps"
-KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE]
+OFFERED = "link.offered_bitrate_bps"
+KEYS = [*(f"{section}.{path}" for section, paths in METRICS.items() for path in paths), BITRATE, OFFERED,
+        *resources.keys("sender", "receiver")]
 # Why a cell has no numbers. A published run has none of these.
 GAPS = ("missing", "void", "failed")
 # What a description of the machine that measured holds.
@@ -38,38 +42,70 @@ def started_at(run_id: str) -> str:
     return datetime.strptime(match[1], "%Y-%m-%dT%H%MZ").replace(tzinfo=UTC).isoformat().replace("+00:00", "Z")
 
 
-def capture(root: Path, cell: Cell, seed: int) -> tuple[dict, dict]:
+@contextmanager
+def judging(cell, seed: int):
+    """Refuse a seed whose evidence is wrong or malformed, naming it."""
+    try:
+        yield
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        raise ValueError(f"{cell.path}/{seed}: {error}") from error
+
+
+def evidence(path: Path, fingerprint, profile: str, *names: str, preview=False) -> tuple[dict[str, str], list]:
+    """Hash exactly the evidence that ships, from a capture of this profile. Return the named files' JSON too."""
+    hashes = fingerprint(path)
+    extra = {file.name for file in path.iterdir()} - hashes.keys()
+    if preview:
+        extra.discard(".verified.json")
+    if extra:
+        raise ValueError(f"unexpected files: {sorted(extra)}")
+    if (path / "profile.toml").read_text() != profile:
+        raise ValueError("profile.toml is not this cell's profile")
+    return hashes, [json.loads((path / name).read_text()) for name in names]
+
+
+def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path = root / cell.path / str(seed)
-    try:
-        hashes = fingerprint(path)
-        extra = {file.name for file in path.iterdir()} - hashes.keys()
-        if extra:
-            raise ValueError(f"unexpected files: {sorted(extra)}")
-        manifest, impairment, presentation, report = (
-            json.loads((path / name).read_text())
-            for name in ("adapter.json", "impairment.report.json", "presentation.json", "report.json"))
-        if (path / "profile.toml").read_text() != cell.profile(seed):
-            raise ValueError("profile.toml is not this cell's profile")
+    with judging(cell, seed):
+        hashes, (manifest, impairment, presentation, report) = evidence(
+            path, fingerprint, cell.profile(seed),
+            "adapter.json", "impairment.report.json", "presentation.json", "report.json", preview=preview)
         verdict = impairment.pop("verdict", None)
         # The runner compared origin_ms with timestamps.json, which is too large to publish.
-        if verdict != verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms"))):
+        try:
+            checked = verify(cell, seed, manifest, impairment, dict(origin_ms=impairment.get("origin_ms")), path / "wire_series.jsonl")
+        except ValueError as error:
+            if "wire series" in str(error):
+                raise ValueError("impairment.report.json does not support its verdict") from error
+            raise
+        if verdict != checked:
             raise ValueError("impairment.report.json does not support its verdict")
         if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
             raise ValueError("presentation.json names the wrong plane or source")
-        values = metrics(report)
+        values = metrics(report, cell.dynamic)
+        if values["video.unreadable_frames"] > sum(report["video"]["resolution_histogram"].values()):
+            raise ValueError("more unreadable_frames than scored presentations")
         if cell.scenario == "clean":
             clean(report, values)
         # The kernel counts every row alike. Each stack's own encoded_bytes means something else (README.md, Bitrate).
         values[BITRATE] = 8000 * verdict["scored_bytes"] / verdict["scored_ms"]
-    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
-        raise ValueError(f"{cell.path}/{seed}: {error}") from error
+        values[OFFERED] = 8000 * verdict["offered_bytes"] / verdict["scored_ms"]
+        start = impairment["origin_ms"] + 1000 * POLICY["warmup_s"]
+        peer = "receiver" if cell.mode == "sender" else "sender"
+        pids = impairment["pids"]
+        values.update(resources.measure(path, {cell.mode: pids["impaired"], peer: pids["peer"]}, peer,
+                                        manifest["peer"].get("server_pid"), (start, start + 1000 * POLICY["duration_s"][cell.scenario])))
     return hashes, dict(
         metrics=values, resolutions=report["video"]["resolution_histogram"],
         encoder=manifest["encoder"], decoder=manifest["decoder"],
+        h264_profile=manifest["h264_profile"], audio_bitrate_bps=manifest["audio_bitrate_bps"],
+        opus_mode=manifest["opus_mode"],
         hop=manifest.get("ice_pair") or manifest.get("hop"), presentation=presentation["source"],
         encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
-        layers=layers(manifest), versions=manifest["versions"], synthetic="synthetic" in manifest)
+        layers=layers(manifest), latency_budget=manifest.get("latency_budget"),
+        cpu_limited_pct=manifest["cpu_limited_pct"] if ROWS[cell.adapter].transport == "webrtc-udp" else None,
+        versions=manifest["versions"], synthetic="synthetic" in manifest)
 
 
 def layers(manifest: dict) -> list[dict] | None:
@@ -128,9 +164,13 @@ def scenario(group: str, name: str) -> dict:
     """Describe the link each way, for each end the impaired client can hold."""
     links = {}
     for mode in ("sender", "receiver"):
-        profile = tomllib.loads(Cell(next(iter(ROWS)), group, name, mode).profile(SEEDS[0]))
+        profile = Cell(next(iter(ROWS)), group, name, mode).profile_data(SEEDS[0])
         links[mode] = {way: link(profile.get(way, {})) for way in ("up", "down")}
-    return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name], links=links)
+    min_ms, max_ms = scenario_budget(name)
+    dynamic = bool(links["sender"]["up"]["steps"])
+    scored = [key for key, metric in CATALOG["metrics"].items() if dynamic or not metric.get("dynamic")]
+    return dict(CATALOG["scenarios"][f"{group}/{name}"], duration_s=POLICY["duration_s"][name],
+                metrics=scored, preset=SCENARIO_PRESET.get(name), min_latency_ms=min_ms, max_latency_ms=max_ms, links=links)
 
 
 def machine() -> dict:
@@ -188,5 +228,8 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
         suites={group: dict(CATALOG["suites"][group], scenarios=list(names)) for group, names in GROUPS.items()},
         scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},
         adapters={name: dict(CATALOG["adapters"][name], transport=row.transport, topology=row.topology,
+                             capabilities=dict(min_latency=row.can_floor_min, max_latency=row.can_cap_max,
+                                               decoupled_latency=row.can_decoupled),
                              versions=versions.get(name)) for name, row in ROWS.items()},
+        notes=CATALOG["notes"],
         cells=cells)

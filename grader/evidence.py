@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import write_wav
-from .video import playout_end, playout_start
+from .video import freeze, playout_end, playout_start
 from .y4m import FPS, FRAME_MS, Video
 
 
@@ -19,7 +19,7 @@ def timecode(index):
     return f"{minutes // 60:02}:{minutes % 60:02}:{seconds:02},{milliseconds:03}"
 
 
-def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup_s=0):
+def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup_s=0, threads=None):
     """Replay the sender and receiver side by side with live timing measurements."""
     temp = path.parent.parent
     source = Video(reference / "video.y4m")
@@ -54,8 +54,8 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
                 delay = math.floor((now - row["capture_ms"] + 1e-6) / FRAME_MS) * FRAME_MS
                 sync = row["lip_sync_ms"]
                 lip = "n/a" if sync is None else f"{sync - delay:+.0f} ms"
-                freeze = max(0, now - changed - FRAME_MS)
-                info = f"latency {row['latency_ms'] + delay:.0f} ms   freeze {freeze:.0f} ms   A-V {lip}"
+                freeze_ms = freeze(changed, now, 0) if changed is not None else 0
+                info = f"latency {row['latency_ms'] + delay:.0f} ms   freeze {freeze_ms:.0f} ms   A-V {lip}"
             phase = "SCORED" if now >= scored - 1e-6 else "WARMUP"
             print(
                 tick + 1,
@@ -73,6 +73,7 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
         f"subtitles=hud.srt:fontsdir={font_dir}:force_style='FontName=DejaVu Sans Mono,"
         "FontSize=10,BorderStyle=3,Outline=1,Alignment=2'[out]"
     )
+    limit = ["-threads", str(threads)] if threads else []
     command = [
         "ffmpeg",
         "-v",
@@ -91,6 +92,7 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
         "pipe:0",
         "-i",
         "playback.wav",
+        *(["-filter_complex_threads", str(threads)] if threads else []),
         "-filter_complex",
         graph,
         "-map",
@@ -99,6 +101,7 @@ def render(reference: Path, cap, rows, pcm, clock, audio_end, path: Path, warmup
         "2:a",
         "-c:v",
         "libx264",
+        *limit,
         "-preset",
         "veryfast",
         "-c:a",

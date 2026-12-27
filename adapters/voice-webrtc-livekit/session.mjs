@@ -1,182 +1,24 @@
-// Run one LiveKit endpoint: the agent also owns the SFU.
-import { chromium } from 'playwright-core';
-import { spawn } from 'node:child_process';
-import { createHmac, randomBytes } from 'node:crypto';
-import { createSocket } from 'node:dgram';
+// Run one LiveKit endpoint. The agent also owns the SFU.
 import { once } from 'node:events';
-import { appendFileSync, createReadStream, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
-import { networkInterfaces } from 'node:os';
-import { createInterface } from 'node:readline';
-import { pipeline } from 'node:stream/promises';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { observations, peerHistory } from './stats.mjs';
+import { driveVoice, interfaceOf, monotonic } from '../chromium/driver.mjs';
+import { HOST, PORT, mintToken, startLiveKit } from '../chromium/livekit.mjs';
+import { peerHistory } from '../chromium/webrtc-stats.mjs';
 
-const HERE = import.meta.dirname;
-const HOST = '127.0.0.1';
-// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+// Keep recording for the original 2 s drain allowance after speech ends.
 const QUEUE_TAIL_MS = 2000;
-const monotonic = () => Number(process.hrtime.bigint()) / 1e6;
+const describe = () => ({
+	page: join(import.meta.dirname, 'page.mjs'),
+	sdk: join(process.env.BENCH_LIVEKIT_CLIENT, 'dist/livekit-client.umd.js'),
+	control: false,
+});
 
-const config = JSON.parse(readFileSync(process.argv[2]));
-// Unix socket paths are limited to 108 bytes, so both roles use relative names.
-process.chdir(config.control_dir);
-
-const interfaceOf = (ip) =>
-	Object.entries(networkInterfaces()).find(([, addresses]) => addresses.some((a) => a.address === ip))?.[0];
-
-function emit(event, monotonic_ms) {
-	appendFileSync(config.events_out, JSON.stringify({ event, monotonic_ms }) + '\n');
-}
-
-// Signaling stays off the impaired link: namespaces share the filesystem, so
-// a Unix socket joins the caller's loopback to the SFU's.
-async function relay(listen, connect) {
-	const server = net.createServer((near) => {
-		const far = net.connect(connect);
-		pipeline(near, far, near).catch(() => {});
-	});
-	server.listen(listen);
-	await once(server, 'listening');
-	return server;
-}
-
-function token(key, identity) {
-	const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-	const claims = { iss: 'bench', sub: identity, exp: Math.floor(Date.now() / 1000) + 300, video: { roomJoin: true, room: 'bench' } };
-	const body = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode(claims);
-	return body + '.' + createHmac('sha256', key).update(body).digest('base64url');
-}
-
-async function freePort(open) {
-	const socket = open();
-	await once(socket, 'listening');
-	const { port } = socket.address();
-	socket.close();
-	await once(socket, 'close');
-	return port;
-}
-
-async function startServer() {
-	const key = randomBytes(32).toString('hex');
-	const udp = await freePort(() => createSocket('udp4').bind(0, config.bind_ip));
-	const port = await freePort(() => net.createServer().listen(0, HOST));
-	const settings = {
-		port,
-		bind_addresses: [HOST],
-		keys: { bench: key },
-		logging: { json: true, level: 'debug' },
-		rtc: { udp_port: udp, tcp_port: 0, use_external_ip: false, ips: { includes: [config.bind_ip + '/32'] } },
-	};
-	const server = spawn('livekit-server', ['--config-body', JSON.stringify(settings)], { stdio: ['ignore', 'ignore', 'pipe'] });
-	const started = Promise.withResolvers();
-	const logs = [];
-	createInterface({ input: server.stderr }).on('line', (line) => {
-		process.stderr.write(line + '\n');
-		if (!line.startsWith('{')) return;
-		const entry = JSON.parse(line);
-		logs.push(entry);
-		if (entry.msg === 'starting LiveKit server') started.resolve(entry.version);
-	});
-	server.on('exit', (code) => started.reject(Error('livekit-server exited: ' + code)));
-	return { key, port, udp, logs, version: await started.promise, kill: () => server.kill('SIGKILL') };
-}
-
-// Without a device of its own, a page must not reach the host's sound card.
-const NO_SOUND_CARD = { ALSA_CONFIG_PATH: '/dev/null', PULSE_SERVER: 'unix:/dev/null' };
-
-async function openPage(speech, capture, env = NO_SOUND_CARD) {
-	const files = {
-		'/': ['text/html', HERE + '/page.html'],
-		'/livekit.js': ['text/javascript', HERE + '/node_modules/livekit-client/dist/livekit-client.umd.js'],
-		'/page.mjs': ['text/javascript', HERE + '/page.mjs'],
-		'/stats.mjs': ['text/javascript', HERE + '/stats.mjs'],
-		'/audio.mjs': ['text/javascript', HERE + '/../chromium/audio.mjs'],
-		'/speech': ['audio/wav', speech],
-	};
-	const server = http.createServer(async (request, response) => {
-		if (request.method === 'POST' && request.url === '/capture') {
-			const pcm = Buffer.concat(await request.toArray());
-			writeFileSync(capture, Buffer.concat([wavHeader(pcm.length), pcm]));
-			return response.end();
-		}
-		const file = files[request.url];
-		if (!file) return response.writeHead(404).end();
-		response.setHeader('Content-Type', file[0]);
-		createReadStream(file[1]).pipe(response);
-	});
-	server.listen(0, HOST);
-	await once(server, 'listening');
-	const executablePath = browserPath();
-	const browser = await chromium.launch({
-		executablePath,
-		env: { ...process.env, ...env },
-		ignoreDefaultArgs: ['--mute-audio'],
-		args: [
-			'--autoplay-policy=no-user-gesture-required',
-			'--use-fake-ui-for-media-stream',
-			'--disable-features=WebRtcHideLocalIpsWithMdns',
-		],
-	});
-	const page = await browser.newPage();
-	// With this permission Chromium reports outputLatency to 3 ms instead of 8. Only a caller has a speaker.
-	if (config.role === 'caller') await page.context().grantPermissions(['microphone']);
-	page.on('console', (message) => console.error(message.text().replace(/access_token=[^&\s]+/g, 'redacted')));
-	const failed = new Promise((_, reject) => page.on('pageerror', reject));
-	failed.catch(() => {});
-	await page.goto(`http://${HOST}:${server.address().port}/`);
-	await page.waitForFunction(() => globalThis.voice);
-	// Chromium and Node both read CLOCK_MONOTONIC. Keep the tightest round trip.
-	let best = { rtt: Infinity };
-	for (let i = 0; i < 20; i++) {
-		const before = monotonic();
-		const now = await page.evaluate(() => performance.now());
-		const after = monotonic();
-		if (after - before < best.rtt) best = { rtt: after - before, offset: (before + after) / 2 - now };
-	}
-	const call = (name, argument) =>
-		Promise.race([failed, page.evaluate(([name, argument]) => voice[name](argument), [name, argument])]);
-	return {
-		call,
-		failed,
-		version: browser.version(),
-		clockError: best.rtt / 2,
-		toHost: (ms) => ms + best.offset,
-		toPage: (ms) => ms - best.offset,
-		async close() {
-			await browser.close();
-			server.close();
-		},
-	};
-}
-
-// Nix links each browser directory, which rules out globSync.
-function browserPath() {
-	let path = process.env.PLAYWRIGHT_BROWSERS_PATH;
-	for (const pattern of [/^chromium-/, /^chrome-linux/]) path += '/' + readdirSync(path).find((name) => pattern.test(name));
-	return path + '/chrome';
-}
-
-function wavHeader(length) {
-	const header = Buffer.alloc(44);
-	header.write('RIFF', 0);
-	header.writeUInt32LE(36 + length, 4);
-	header.write('WAVEfmt ', 8);
-	header.writeUInt32LE(16, 16);
-	header.writeUInt16LE(1, 20);
-	header.writeUInt16LE(1, 22);
-	header.writeUInt32LE(48000, 24);
-	header.writeUInt32LE(96000, 28);
-	header.writeUInt16LE(2, 32);
-	header.writeUInt16LE(16, 34);
-	header.write('data', 36);
-	header.writeUInt32LE(length, 40);
-	return header;
-}
-
-async function report(page, name, clock, extra) {
-	const { sent_bytes, received_bytes, ...seen } = observations(await page.call('observe'));
+async function report(page, extra) {
+	const { config } = page;
+	const { sent_bytes, received_bytes, ...seen } = await page.call('observe');
 	const backend = `chromium ${page.version} libwebrtc ${seen.negotiated_codec}`;
 	const mode = config.role === 'agent' ? 'agent' : 'sender';
 	writeFileSync(
@@ -186,35 +28,37 @@ async function report(page, name, clock, extra) {
 			mode,
 			topology: 'sfu',
 			encoder_backend: backend,
+			opus_mode: null,
 			decoder_backend: backend,
 			media_interface: interfaceOf(seen.hop.local.split(':')[0]),
-			clock_error_ms: page.clockError,
+			clock_error_ms: page.rtt / 2,
 			...seen,
 			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: received_bytes },
 			...extra,
 		}),
 	);
-	writeFileSync(`${config.output_dir}/${name}.json`, JSON.stringify(clock));
 	writeFileSync(`${config.output_dir}/${config.role}.metadata.json`, JSON.stringify(config.metadata));
 }
 
-async function agent() {
-	const server = await startServer();
-	const signal = await relay('signal.sock', { host: HOST, port: server.port });
-	const page = await openPage(config.downlink, config.output_dir + '/audio.wav');
-	const url = `ws://${HOST}:${server.port}`;
-	const joined = page.call('join', { url, token: token(server.key, 'agent') });
+async function agent(page) {
+	const { config, emit, fail, saveTimestamps } = page;
+	const server = await startLiveKit({ resources, ip: config.bind_ip, voice: true, fail });
+	const token = (identity) => mintToken(server.key, identity, { roomJoin: true });
+	const url = `ws://${HOST}:${PORT}`;
+	const joined = page.call('join', { url, token: token('agent') });
 	const listening = Promise.withResolvers();
 	const replied = (async () => {
 		await joined;
 		await listening.promise;
-		const { sent } = await page.call('speak');
-		emit('first_audio', page.toHost(sent));
-		return (await page.call('spoken')).map(page.toHost);
+		const { handoff } = await page.call('speak');
+		await emit('first_audio', handoff);
+		return page.call('spoken');
 	})();
+	replied.catch(fail);
 	const finished = Promise.withResolvers();
+	let timestamps;
 	const routes = {
-		'/token': () => token(server.key, 'caller'),
+		'/token': () => ({ port: PORT, token: token('caller') }),
 		'/heard': () => page.call('heard'),
 		'/route': () => peerHistory(server.logs).at(-1).split(':')[0],
 		'/reply': () => listening.resolve(),
@@ -224,12 +68,14 @@ async function agent() {
 			return began;
 		},
 		'/finish': async (origin) => {
-			const audio = (await page.call('record', page.toPage(origin))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
+			timestamps = { origin_ms: origin, audio: await page.call('record', origin) };
+			saveTimestamps(timestamps);
 			const handoffs = await replied;
 			// Reply latency counts from the first synthesized chunk.
 			config.metadata.burst_origin_ms = handoffs[0];
-			await report(page, 'timestamps', { origin_ms: origin, audio }, {
+			await report(page, {
 				local: `${config.bind_ip}:${server.udp}`,
+				server_pid: server.pid,
 				peer_history: peerHistory(server.logs),
 				tts_handoff_ms: handoffs,
 				versions: { livekit: server.version, chromium: page.version },
@@ -242,18 +88,16 @@ async function agent() {
 			response.end(JSON.stringify((await routes[request.url](JSON.parse(body))) ?? null));
 			if (request.url === '/finish') response.on('close', finished.resolve);
 		} catch (error) {
-			finished.reject(error);
+			fail(error);
 			response.writeHead(500).end();
 		}
 	});
+	resources.defer(() => control.close());
 	control.listen('control.sock');
 	await once(control, 'listening');
 	process.stdout.write(JSON.stringify({ ready: `${config.bind_ip}:${server.udp}` }) + '\n');
-	await Promise.race([finished.promise, page.failed, Promise.all([joined, replied]).then(() => finished.promise)]);
-	await page.close();
-	control.close();
-	signal.close();
-	server.kill();
+	await finished.promise;
+	return timestamps;
 }
 
 async function post(path, value = null) {
@@ -265,39 +109,20 @@ async function post(path, value = null) {
 	return JSON.parse(body);
 }
 
-// The AEC scenario replaces the synthetic track with a real audio device.
-async function openDevice() {
-	const device = spawn('python3', ['-m', 'adapters.voice-webrtc-livekit.device', process.argv[2]], {
-		cwd: HERE + '/../..',
-		stdio: ['pipe', 'pipe', 'inherit'],
+async function caller(page) {
+	const { config, room, emit } = page;
+	const { port, token } = await post('/token');
+	const host = config.impairment_endpoint.split(':')[0];
+	const options = { url: 'ws://' + host + ':' + port, token, device: Boolean(room), speaker: !room };
+	// Count only signaling connections that received a frame, omitting the URL's access token.
+	const signaling = [];
+	page.page.on('websocket', (socket) => {
+		socket.once('framereceived', () => signaling.push({ local: null, remote: new URL(socket.url()).host, monotonic_ms: monotonic() }));
 	});
-	const lines = createInterface({ input: device.stdout })[Symbol.asyncIterator]();
-	const read = async () => {
-		const { value, done } = await lines.next();
-		if (done) throw Error('audio device exited');
-		return JSON.parse(value);
-	};
-	return {
-		...(await read()),
-		command(name) {
-			device.stdin.write(name + '\n');
-			return read();
-		},
-	};
-}
-
-async function caller() {
-	const signal = await relay({ host: HOST, port: 0 }, { path: 'signal.sock' });
-	const device = config.impulse && (await openDevice());
-	// Nix's Chromium links only ALSA, so point its loader at libpulse.
-	const env = device ? { PULSE_SERVER: device.server, LD_LIBRARY_PATH: process.env.BENCH_PULSE_LIB } : undefined;
-	const page = await openPage(config.uplink, config.output_dir + '/downlink.wav', env);
-	const url = `ws://${HOST}:${signal.address().port}`;
-	const options = { url, token: await post('/token'), device: Boolean(device), speaker: !device };
-	const speak = async () => page.toHost((await page.call('speak')).origin);
+	const speak = async () => (await page.call('speak')).origin;
 	let origin;
 	let connect_ms;
-	if (config.scenario_kind === 'cold-connect') {
+	if (config.call_mode === 'cold-connect') {
 		// The caller is already talking when it dials.
 		[origin, connect_ms] = await Promise.all([speak(), page.call('join', options)]);
 	} else {
@@ -305,43 +130,47 @@ async function caller() {
 		// The caller speaks once both microphones reach the other side.
 		await Promise.all([page.call('heard'), post('/heard')]);
 	}
-	if (device) {
+	if (room) {
 		// The reply comes first, so that the caller can interrupt it.
-		const interrupted = device.command('interrupt');
+		const interrupted = room.command('interrupt');
 		await post('/reply');
 		({ origin } = await interrupted);
-		await sleep(Math.max(0, origin - monotonic()));
 	} else {
 		origin ??= await speak();
 	}
-	emit('utterance_started', origin);
-	const turn = (readFileSync(config.uplink).length - 44) / 96;
+	await emit('utterance_started', origin);
+	const turn = (statSync(config.uplink).size - 44) / 96;
 	await sleep(Math.max(0, origin + turn - monotonic()));
 	// The agent answers once the turn ends, over whatever address the call recovered on.
 	// Chromium can select a pair on the new address that never reaches the SFU, so ask the SFU.
 	while (!interfaceOf(await post('/route'))) await sleep(50);
-	if (!device) await post('/reply');
-	const began = await Promise.race([page.failed, post('/drain')]);
+	if (!room) await post('/reply');
+	const began = await post('/drain');
 	let audio;
-	if (device) {
-		({ audio } = await device.command('stop'));
+	if (room) {
+		await page.call('stopRoom');
 		config.metadata.render_tap = true;
 		// The agent must hear the room's last reflection of the recorded speaker.
 		await sleep(statSync(config.impulse).size / 192 + config.max_latency_ms);
 	} else {
-		audio = (await page.call('record', page.toPage(began))).map((b) => ({ ...b, capture_ms: page.toHost(b.capture_ms) }));
+		audio = await page.call('record', began);
 	}
 	// The agent takes the SFU down once it finishes, so observe the session first.
-	await report(page, 'downlink_timestamps', { origin_ms: began, audio }, {
-		connect_ms,
+	await report(page, {
+		connect_ms, signaling,
 		// The room's tap hears its own device, so nothing was added.
-		...(device && { presentation: { device: 'room' } }),
+		...(room && { presentation: { device: 'room' } }),
 		versions: { chromium: page.version },
 	});
-	await Promise.race([page.failed, post('/finish', origin)]);
-	await page.close();
-	signal.close();
+	await post('/finish', origin);
+	return { origin_ms: began, audio };
 }
 
-await (config.role === 'agent' ? agent() : caller());
-process.exit(0);
+// Close the browsers before taking the SFU down.
+await using resources = new AsyncDisposableStack();
+await driveVoice(process.argv[2], describe, async (page) => {
+	// Unix socket paths are limited to 108 bytes, so both roles use relative names.
+	process.chdir(page.config.control_dir);
+	await page.call('prepare', { offset: page.offset, device: Boolean(page.room) });
+	return page.caller ? caller(page) : agent(page);
+});
