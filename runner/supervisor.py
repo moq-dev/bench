@@ -8,7 +8,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from .host import ContendedHost, monitor, sample
+from .host import ContendedHost, monitor, sample, wait_for_quiet
 
 
 def ctimes(source: Path):
@@ -29,18 +29,22 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
 
     with (evidence / "stderr.log").open("w+b") if keep_failed else nullcontext() as log:
         try:
+            contention = None
             with subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=log, start_new_session=True) as supervisor:
                 try:
                     monitor(supervisor, evidence / "host.jsonl", min_idle_pct, sample)
-                except ContendedHost:
+                except ContendedHost as error:
                     verify_inputs()
-                    raise
+                    contention = error
                 finally:
                     # Also reap both roles if startup or capture failed.
                     try:
                         os.killpg(supervisor.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+            if contention is not None:
+                wait_for_quiet(min_idle_pct)
+                raise contention
         except BaseException:
             # The relay's adapter can be SIGKILLed when the other role fails.
             # Report its log here, before the runner discards the capture.

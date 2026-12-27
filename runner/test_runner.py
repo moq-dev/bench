@@ -449,11 +449,21 @@ class Runner(Folder):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
         adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
+        finished = Mock(returncode=0, pid=os.getpid())
+        with self.assertRaisesRegex(host.ContendedHost, "waited"):
+            host.monitor(finished, self.root / "final-wait.jsonl", 5,
+                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
+                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
         failed = Mock(returncode=1, pid=os.getpid())
         with self.assertRaises(subprocess.CalledProcessError):
             host.monitor(failed, self.root / "failed.jsonl", 5,
                          Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
                                                 max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+
+    def test_wait_for_quiet_requires_three_policy_samples(self):
+        reads = Mock(side_effect=[96, 97, 4, 96, 97, 4, 4, 4])
+        host.wait_for_quiet(5, reads)
+        self.assertEqual(reads.call_count, 8)
 
     def test_lock_creation_is_permission_safe_and_existing_open_has_no_create(self):
         lock = self.root / "lock"
@@ -1119,7 +1129,8 @@ os.kill(os.getpid(), signal.SIGKILL)
             (source / "new.wav").touch()
             raise host.ContendedHost("contended host")
 
-        with patch.object(supervisor, "monitor", side_effect=contend):
+        with (patch.object(supervisor, "monitor", side_effect=contend),
+              patch.object(supervisor, "wait_for_quiet")):
             with self.assertRaisesRegex(ValueError, "changed the stamped reference"):
                 supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
 

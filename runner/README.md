@@ -481,7 +481,8 @@ while other work also runs, the wait counts as contention. The full runner
 allows at most two capture reruns for these voids across the whole run. It
 discards each voided capture and records its cell, seed, reason and UTC time in
 `index.json` and the published run provenance. A third contention void aborts
-the run. Diagnostic captures never retry.
+the run. Before a retry, the runner waits for the host to meet the policy's idle
+level for three consecutive samples. Diagnostic captures never retry.
 
 The Clean gates, `[clean]` in the [policy](../profiles/epoch-1/policy.toml), enforce objective
 capture integrity only, on the scored window of every seed. They also require native 1280×720 in

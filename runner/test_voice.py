@@ -863,7 +863,8 @@ class VoiceRunner(Isolated):
                   patch.object(matrix.VoiceRow, "executable", FIXTURE),
                   patch.object(supervisor.subprocess, "Popen") as spawn,
                   patch.object(run, "sample", side_effect=samples),
-                  patch.object(supervisor.os, "killpg") as cleanup):
+                  patch.object(supervisor.os, "killpg") as cleanup,
+                  patch.object(supervisor, "wait_for_quiet") as settle):
                 Path(work, "evidence").mkdir()
                 Path(work, "evidence/profile.toml").touch()
                 source = Path(work, "source")
@@ -872,6 +873,7 @@ class VoiceRunner(Isolated):
                 with self.assertRaisesRegex(host.ContendedHost, reason):
                     run.capture(matrix.VOICE_ROWS["ws-opus"], 750, source, Path(work))
                 cleanup.assert_called_once()
+                settle.assert_called_once()
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)
