@@ -77,7 +77,7 @@ def server(args, work, stack):
         manifest["encoded_bytes"] = {"down": sum(entry.get("bytes", 0) for entry in final["renditions"].values())}
     else:
         # Frame 0 plays once this end is listening for the sound, as the page's own receiver does.
-        process.find(r"subscriber: subscribe started .* track=audio")
+        process.find(r"subscribe started .* track=audio")
         native.publish(args.control_dir / "recording", {})
         native.await_file(args.control_dir / "sent")
         time.sleep(TAIL_S + (args.min_latency_ms or 0) / 1000)

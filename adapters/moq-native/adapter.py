@@ -12,15 +12,14 @@ import time
 import wave
 from collections import Counter
 from contextlib import ExitStack
-from datetime import datetime
 from pathlib import Path
-from urllib.request import urlopen
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from grader.audio import RATE, STEP, write_wav  # noqa: E402
 from grader.y4m import FPS, Video  # noqa: E402
+from adapters.moq_relay import Process, Relay  # noqa: E402
 
 TOOLS = Path(os.environ["BENCH_MOQ_NATIVE"])
 BROADCAST = "bench.hang"
@@ -59,57 +58,8 @@ def now():
     return time.time_ns() / 1e6, time.monotonic_ns() / 1e6
 
 
-class Process:
-    """One stock binary, observed through the log it writes."""
-
-    def __init__(self, stack, name, work, *command):
-        self.name, self.path = name, work / f"{name}.log"
-        self.output = work / f"{name}.out"
-        # A stray MOQ_* setting would change the run without showing in the command.
-        env = {key: value for key, value in os.environ.items() if not key.startswith("MOQ_")}
-        with self.path.open("wb") as log, self.output.open("wb") as out:
-            self.child = stack.enter_context(subprocess.Popen(
-                list(map(str, command)), stdin=subprocess.DEVNULL, stdout=out, stderr=log,
-                env={**env, "RUST_LOG": LOG, "NO_COLOR": "1"}))
-        stack.callback(self.stop)
-        self.log = stack.enter_context(self.path.open())
-        self.lines = []
-
-    def find(self, pattern):
-        """Return the first matching log line, waiting for one while the process runs."""
-        for line in self.lines:
-            if match := re.search(pattern, line):
-                return match
-        partial = ""
-        while True:
-            alive = self.child.poll() is None
-            while chunk := self.log.readline():
-                partial += chunk
-                if not partial.endswith("\n"):
-                    continue
-                self.lines.append(partial)
-                partial = ""
-                if match := re.search(pattern, self.lines[-1]):
-                    return match
-            if not alive:
-                raise RuntimeError(f"{self.name} exited {self.child.returncode} before logging {pattern!r}\n{self.tail()}")
-            time.sleep(0.005)
-
-    def tail(self):
-        return "".join(self.path.read_text().splitlines(keepends=True)[-20:])
-
-    def wait(self):
-        """Require a clean exit."""
-        if self.child.wait():
-            raise RuntimeError(f"{self.name} exited {self.child.returncode}\n{self.tail()}")
-
-    def stop(self):
-        if self.child.poll() is None:
-            self.child.send_signal(signal.SIGKILL)
-
-
 def moq(stack, name, work, connection, *stage):
-    return Process(stack, name, work, TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST, *stage)
+    return Process(stack, name, work, TOOLS / "bin/moq", *connection, "--broadcast", BROADCAST, *stage, log=LOG)
 
 
 def listening(ip):
@@ -251,15 +201,36 @@ def send(args, stack, work, connection):
         # Its media report is read here rather than across the impaired link.
         connection = (*connection, *listening("127.0.0.1"))
     return moq(stack, "publisher", work, connection, "import", "--linger", LINGER, "--report",
-               "raw", "--software", "--demand", *(LADDER if args.relay else ()),
-               "--video-file", args.input_video, "--audio-file", args.input_audio)
+               "raw", "--software", "--demand", "--metrics", work / "start.ndjson",
+               *(LADDER if args.relay else ()), "--video-file", args.input_video, "--audio-file", args.input_audio)
+
+
+def playback_start(publisher):
+    """Read the first picture and sample's Unix time in microseconds."""
+    path = publisher.path.with_name("start.ndjson")
+    # import raw creates the file before demand and flushes one line when playback starts.
+    while True:
+        exited = publisher.child.poll() is not None
+        if path.exists():
+            with path.open() as metrics:
+                line = metrics.readline()
+            if line.endswith("\n"):
+                break
+        if exited:
+            raise RuntimeError(f"publisher exited before writing its start metrics\n{publisher.tail()}")
+        time.sleep(0.005)
+    record = json.loads(line)
+    if record.get("type") != "start":
+        raise ValueError(f"expected a publisher start record, got {record}")
+    try:
+        return int(record["clock"]) + int(record["pts"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"publisher start has no usable wall clock, got {record}") from error
 
 
 def start(args, publisher):
-    """Stamp the origin from the media subscription that released frame 0."""
-    # Both tracks start the instant either is subscribed. The catalog and report end in `.json`.
-    stamp = publisher.find(r"^(\S+Z) .*publisher: subscribed started .* track=(?!\S+\.json )")[1]
-    origin = monotonic(datetime.fromisoformat(stamp).timestamp() * 1000, [now()])
+    """Stamp the origin from the publisher's flushed file-playback start record."""
+    origin = monotonic(playback_start(publisher) / 1000, [now()])
     timing = dict(origin_ms=float(origin))
     if args.relay and args.mode == "sender":
         # The stamped tracks have the same duration. Read just the WAV header
@@ -334,7 +305,12 @@ def received(args, player, work, clocks, restamped=False):
     drift = np.abs((ages + grid / 2) % grid - grid / 2)
     slack = STEP * 1000 / RATE
     if not len(ages) or ages[0] < -slack or (not restamped and np.max(drift) > slack):
-        raise ValueError("media timestamps disagree with origin.json")
+        first_age = f"{ages[0]:.3f} ms" if len(ages) else "n/a"
+        max_drift = f"{np.max(drift):.3f} ms" if len(ages) else "n/a"
+        raise ValueError(
+            "media timestamps disagree with origin.json: "
+            f"picture count={len(ages)}, first picture age={first_age}, max drift={max_drift}"
+        )
 
     with wave.open(str(work / "stereo.wav"), "rb") as file:
         if (file.getnchannels(), file.getsampwidth(), file.getframerate()) != (2, 2, RATE):
@@ -376,13 +352,6 @@ def received(args, player, work, clocks, restamped=False):
     return result
 
 
-def relay_bytes(metrics):
-    """Read the media payload the relay has sent to its subscribers."""
-    with urlopen(f"http://{metrics}/metrics") as response:
-        text = response.read().decode()
-    return int(re.search(r'^moq_relay_bytes_total\{(?=[^}]*role="publisher")[^}]*\} (\d+)', text, re.M)[1])
-
-
 def fetch_catalog(stack, work, connection):
     process = moq(stack, "catalog", work, connection, "fetch", "catalog.json")
     process.wait()
@@ -398,10 +367,8 @@ def run(args, stack, work):
     if args.role == "impaired":
         connection = dialing(args.peer_ip, await_file(control / "ready.json")["port"], args.local_ip)
     elif args.relay:
-        relay = Process(stack, "relay", work, TOOLS / "bin/moq-relay", *listening("0.0.0.0"),
-                        "--internal-listen", "127.0.0.1:0")
-        metrics = relay.find(r'listening addr=(\S+) kind="internal"')[1]
-        port = int(relay.find(r'listening addr=\S+:(\d+) kind="quic"')[1])
+        relay = Relay(stack, args.manifest_out.parent, TOOLS / "bin/moq-relay", "0.0.0.0", log=LOG)
+        port = relay.port
         connection = dialing("127.0.0.1", port, "127.0.0.1")
         publish(control / "ready.json", dict(port=port))
     else:
@@ -456,7 +423,7 @@ def run(args, stack, work):
     if relay:
         await_file(control / "received")
         if direction == "down":
-            manifest["encoded_bytes"] = {direction: relay_bytes(metrics)}
+            manifest["encoded_bytes"] = {direction: relay.metrics_bytes()}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
 
 

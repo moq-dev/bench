@@ -20,7 +20,7 @@ run = "python3 -m unittest -v test_cache"
 
 [tests.quest-check]
 tier = "pr"
-paths = ["quest/**", "quest.toml", ".agents/skills/**", ".claude/skills/**", "AGENTS.md", "CLAUDE.md", ".github/workflows/**", "flake.nix", "flake.lock", "publish/README.md"]
+paths = ["quest/**", "quest.toml", ".agents/skills/**", ".claude/skills/**", "AGENTS.md", "CLAUDE.md", ".github/workflows/**", "flake.nix", "flake.lock", "publish/README.md", "README.md", "runner/README.md", "justfile"]
 run = "quest check"
 
 [tests.grader]
@@ -50,7 +50,7 @@ run = "python3 -m unittest -v adapters.test_install_scripts"
 
 [tests.simulcast]
 tier = "pr"
-paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "flake.lock"]
+paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock"]
 run = "python3 -m unittest -v runner.test_simulcast"
 
 [tests.voice-corpus]
@@ -60,7 +60,7 @@ run = "python3 -m unittest -v grader.test_voice"
 
 [tests.moq-js-relay]
 tier = "pr"
-paths = ["adapters/moq-js-relay/**", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py"]
+paths = ["adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py"]
 run = "python3 -m unittest discover -v -s adapters/moq-js-relay"
 
 [tests.webrtc-stats]
@@ -86,7 +86,7 @@ run = "python3 -m unittest -v adapters.test_live_slots"
 [tests.moq-native]
 tier = "pr"
 phase = "fast"
-paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "grader/voice/**", "profiles/epoch-1/**", "flake.lock"]
+paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/moq_relay.py", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "grader/voice/**", "profiles/epoch-1/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/moq-native"
 
 [tests.chromium-audio]
@@ -178,7 +178,7 @@ run = "node --test adapters/chromium/speaker.test.mjs"
 [tests.voice-moq-js]
 tier = "pr"
 phase = "fast"
-paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/moq_relay.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-js"
 
 [tests.voice-webrtc-chrome]

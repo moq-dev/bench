@@ -571,6 +571,12 @@ class Video(Cases, unittest.TestCase):
         self.assertEqual(run.CATALOG["adapters"].keys(), ROWS.keys())
         self.assertEqual(run.CATALOG["suites"].keys(), GROUPS.keys())
         self.assertEqual(set(run.CATALOG["scenarios"]), {f"{group}/{name}" for group in GROUPS for name in GROUPS[group]})
+        for group, names in GROUPS.items():
+            for name in names:
+                description = run.scenario(group, name)
+                for key in ("label", "about"):
+                    self.assertEqual(description[key], run.CATALOG["scenarios"][f"{group}/{name}"][key])
+                self.assertTrue(description["label"] and description["about"])
         # Scores that only cover what arrived or trade off latency against freezes must name their pair.
         for key, needs in (("video.vmaf.mean", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"}),
                            ("video.vmaf.p05", {"video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"}),
@@ -755,6 +761,18 @@ class Voice(Cases, unittest.TestCase):
             self.reindex(root)
             with self.assertRaisesRegex(ValueError, "signaling"):
                 voice.check(root)
+
+    def test_voice_capture_requires_kernel_seed_and_reverse_traffic(self):
+        cell = self.impaired
+        for mutate, message in (
+                (lambda value: value["raw"]["up"]["qdisc"]["options"].update(seed=1), "kernel netem seed"),
+                (lambda value: value["raw"]["down"]["qdisc"]["options"].pop("seed"), "kernel netem seed"),
+                (lambda value: value["veth"].update(down_bytes=0), "both directions")):
+            with self.subTest(message=message):
+                root = self.copy()
+                self.rewrite(root / cell.path / "2/backend.json", mutate)
+                with self.assertRaisesRegex(ValueError, message):
+                    voice.capture(root, cell, 2)
 
     def test_resources_only_during_call(self):
         root = self.copy()

@@ -4,6 +4,37 @@
 default:
 	just --list
 
+# Check Linux prerequisites without installing quest.
+[positional-arguments]
+doctor *args:
+	python3 -m runner doctor "$@"
+
+# Download and verify pinned benchmark assets.
+[positional-arguments]
+prefetch *args:
+	python3 -m runner prefetch "$@"
+
+# Run one small diagnostic capture without quest. Repeats reuse verified seeds. Set BENCH_OUTPUT for a fresh destination.
+[positional-arguments]
+smoke *args:
+	output="${BENCH_OUTPUT:-.tmp/smoke}"; if test -e "$output"; then python3 -m runner "$output" --adapter webrtc-chrome-p2p --scenario low-bw --resume "$@"; else python3 -m runner "$output" --adapter webrtc-chrome-p2p --scenario low-bw "$@"; fi
+
+# Run the complete A/V matrix. Set BENCH_OUTPUT to choose the output directory.
+[positional-arguments]
+av *args:
+	python3 -m runner "${BENCH_OUTPUT:-runs/1/new-run}" "$@"
+
+# Run the complete Voice matrix. Set BENCH_OUTPUT to choose the output directory.
+[positional-arguments]
+voice *args:
+	python3 -m runner.voice "${BENCH_OUTPUT:-runs/voice-epoch-1/new-run}" "$@"
+
+# Build synthetic site data locally.
+site:
+	rm -rf .tmp/site-data site/dist
+	python3 -m publish synthetic .tmp/site-data
+	cd site && bun install --frozen-lockfile && BENCH_DATA=$PWD/../.tmp/site-data bun run build
+
 # Run PR-tier checks via quest test.
 check *args:
 	quest test --tier pr --all {{args}}

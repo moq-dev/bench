@@ -23,7 +23,9 @@ METRICS = ("clicks", "buzz_ms", "true_peak_dbtp", "clipped_samples", "loudness_l
 def _model(model, root):
     from .stamp import fetch
 
-    return fetch((root or Path.home() / ".cache/moq-bench") / "perceptual", model)
+    from .stamp import default_cache
+
+    return fetch((root or default_cache()) / "perceptual", model)
 
 
 def prefetch(cache=None, *, aec=False):

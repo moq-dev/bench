@@ -54,6 +54,7 @@ def good_report(scenario="clean"):
 
 def stamp_reply(cache, source):
     """Stand in for the corpus with only the reply, whose length sets the synthesis schedule."""
+    stamp_reply.cache = cache
     source.mkdir()
     write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", np.zeros(RATE, "i2"))
 
@@ -251,7 +252,9 @@ class VoiceRunner(Isolated):
         for name in ("ws-opus", "moq-native-direct", "moq-js-direct"):
             with self.subTest(name=name), blame_host():
                 output = self.root / name
-                run.run_voice(output, adapter=name, profile="clean")
+                cache = self.root / "cache"
+                run.run_voice(output, adapter=name, profile="clean", cache=cache)
+                self.assertEqual(stamp_reply.cache, cache)
                 self.assertFalse((output / "index.json").exists())
                 cell = VoiceCell(name, "clean")
                 for seed in VOICE_SEEDS:
@@ -626,7 +629,7 @@ class VoiceRunner(Isolated):
                 unsent_share(missing, 33_000)
 
     def test_anchor_consumes_complete_lines_once(self):
-        started = time.monotonic()
+        started = time.monotonic() * 1000
         offsets = {}
         def poll():
             return network._anchor_time(self.root, "first-audio", started, offsets)
@@ -640,11 +643,11 @@ class VoiceRunner(Isolated):
         self.assertIsNone(poll())
         with path.open("a") as stream:
             stream.write(event[-2:])
-        self.assertEqual(poll(), stamp / 1000)
+        self.assertEqual(poll(), stamp)
         self.assertIsNone(poll())
 
     def test_anchor_must_share_the_capture_clock(self):
-        started = time.monotonic()
+        started = time.monotonic() * 1000
         path = self.root / "caller.events.jsonl"
 
         def anchor(stamp):
@@ -652,7 +655,7 @@ class VoiceRunner(Isolated):
             return network._anchor_time(self.root, "utterance", started, {})
 
         now = time.monotonic() * 1000
-        self.assertEqual(anchor(now), now / 1000)
+        self.assertEqual(anchor(now), now)
         # performance.now() restarts per page, and Date.now() is wall time.
         for bad in (12.5, time.time() * 1000, None):
             with self.assertRaisesRegex(ValueError, "monotonic clock"):
@@ -700,9 +703,10 @@ class VoiceRunner(Isolated):
         path = self.root / "impairment.report.json"
         report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
                   "pids": {"caller": 2, "agent": 3},
-                  "veth": {"up_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
+                  "veth": {"up_bytes": 250, "down_bytes": 250}, "rebinds": 1, "verify": True, "exit_code": 0,
                   "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=scheduled_ms, timestamp_ms=timestamp_ms)],
-                  "raw": {"up": {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250}}}}
+                  "raw": {way: {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250, "options": {"seed": 2}}}
+                          for way in ("up", "down")}}
         path.write_text(json.dumps({**report, **update}))
         return verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind",
                                  seed=2, require_rebind=True)
@@ -712,14 +716,39 @@ class VoiceRunner(Isolated):
         for pids in (None, dict(caller=2, agent=0), dict(caller=2, agent=2), dict(impaired=2, peer=3)):
             with self.subTest(pids=pids), self.assertRaisesRegex(ValueError, "field=pids"):
                 self.verify_rebind(pids=pids)
-        for bad in (dict(veth={"up_bytes": 249}), dict(rebinds=0), dict(exit_code=-15),
-                    dict(raw={"up": {"tx_bytes": 500, "qdisc": {"kind": "netem", "bytes": 249}}})):
+        for bad in (dict(rebinds=0), dict(exit_code=-15)):
             with self.assertRaises(ValueError):
                 self.verify_rebind(**bad)
         # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
                 self.verify_rebind(scheduled_ms=scheduled)
+
+    def test_netem_seed_readback(self):
+        for way in ("up", "down"):
+            for options in ({}, {"seed": 1}, {"seed": True}, {"seed": 2.0}):
+                raw = self.verify_rebind().raw["raw"]
+                raw[way]["qdisc"]["options"] = options
+                with self.subTest(way=way, options=options), self.assertRaisesRegex(ValueError, f"{way}.qdisc.options.seed"):
+                    self.verify_rebind(raw=raw)
+
+    def test_traffic_in_both_directions(self):
+        # The primary direction must carry half the encoded bytes. One byte suffices on the reverse path.
+        for way, short in (("up", 249), ("down", 0)):
+            for field in ("veth", "tx_bytes", "qdisc"):
+                report = self.verify_rebind().raw
+                reading = report["raw"][way]
+                if field == "veth":
+                    report["veth"][f"{way}_bytes"] = short
+                    update = {"veth": report["veth"]}
+                elif field == "tx_bytes":
+                    reading["tx_bytes"] = short
+                    update = {"raw": report["raw"]}
+                else:
+                    reading["qdisc"]["bytes"] = short
+                    update = {"raw": report["raw"]}
+                with self.subTest(way=way, field=field), self.assertRaisesRegex(ValueError, f"field=.*{way}"):
+                    self.verify_rebind(**update)
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)

@@ -2,6 +2,7 @@
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
 import Notes from "@/components/Notes.astro";
+import Reproduce from "@/components/Reproduce.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Seeds from "@/components/Seeds.astro";
 import Switch from "@/components/Switch.astro";
@@ -66,7 +67,10 @@ const raw = [
 	/>
 
 	{found.status !== "ok" ? (
-		<Gap cell={found} />
+		<Fragment>
+			<Gap cell={found} />
+			<Reproduce run={run} path={cell(id, name)} />
+		</Fragment>
 	) : (
 		<Fragment>
 			{turns.map((turn, i) => (
@@ -90,6 +94,8 @@ const raw = [
 					{i === 0 && <Delay run={run} scenario={scenario} />}
 				</section>
 			))}
+
+			<Reproduce run={run} path={cell(id, name)} />
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>

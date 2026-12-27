@@ -91,5 +91,4 @@ Implementation steps:
 ## Related
 
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - non-blocking; epoch 1 locks profiles and formulas rather than adapter behavior, and if this misses the first run the site notes that `voice-moq-native` redials
-- [Take MoQ publish origin from the publisher's actual start instant](/quest/m0/moq-publish-origin.md) - also bumps the pinned `moq` flake input
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - later replaces this crate once stock `moq` CLI also supports `Client::rebind` without regressing connection migration

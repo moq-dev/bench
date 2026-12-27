@@ -183,7 +183,7 @@ class CacheScopes(unittest.TestCase):
                         todo.update(p / "__init__.py" for p in path.parents
                                     if p / "__init__.py" in FILES and p / "__init__.py" not in seen)
                 if Path("runner/matrix.py") in seen:
-                    seen.update(map(Path, ("profiles/epoch-1/policy.toml", "flake.lock")))
+                    seen.update(map(Path, ("profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock")))
                 if Path("runner/voice/matrix.py") in seen:
                     seen.add(Path("profiles/voice-epoch-1/policy.toml"))
                 self.assertEqual(sorted(str(p) for p in seen if not covers(task, p)), [])

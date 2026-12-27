@@ -11,6 +11,24 @@ quest gate nix develop --command python3 -m runner runs/1/new-run
 quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-chrome-p2p --scenario low-bw
 ```
 
+## Reproduce in one command
+
+The external setup path does not require `quest`. On Linux, check prerequisites
+and run a small diagnostic capture directly inside `nix develop`.
+
+```sh
+nix develop --command just doctor
+nix develop --command just smoke
+```
+
+Prefetch all pinned media, model and perceptual inputs for offline media and grading with
+`nix develop --command just prefetch`.
+
+The capture recipes use `runs/1/new-run`, `runs/voice-epoch-1/new-run`, and
+`.tmp/smoke` by default. Set `BENCH_OUTPUT=/path/to/run` to choose another
+destination. A repeated smoke run resumes verified seeds. Remove its output
+directory when you want a fresh diagnostic capture.
+
 A full run needs a new destination. It holds an exclusive host lock through
 grading and publishes the whole matrix by rename only after every seed passes.
 Start a failed full run again in a new directory.
@@ -364,7 +382,7 @@ The runner requires:
 
 ## Profiles and publication
 
-[Epoch 1](../profiles/epoch-1/) snapshots MoQ's built-in cellular and
+[Epoch 1](../profiles/epoch-1/scenarios.toml) snapshots MoQ's built-in cellular and
 near-zero profiles and its `av-bloat` profile from
 [the original profile revision](https://github.com/moq-dev/moq/tree/d3aa92f629852ccf31f52c1adbe9233c827f9b61).
 The runner swaps whole links when the original bottleneck points the other
@@ -374,6 +392,13 @@ RTCP. Only the media path carries the cap. LiveTok-parity uses equal
 propagation delays each way and moq-shaper's default 1500-byte burst and
 100 ms queue. The bandwidth drop starts at 10 s into the scored window, like cellular-step, and
 recovers at 30 s. Every output includes the exact seeded TOML.
+
+Within an epoch under development, declare a scenario under `[scenarios.<name>]`
+in [scenarios.toml](../profiles/epoch-1/scenarios.toml) with its group and link
+settings. Add its duration and any preset in [policy.toml](../profiles/epoch-1/policy.toml).
+Keep the public label and description in [catalog.json](../publish/catalog.json)
+under `<group>/<name>`. The runner visits groups and scenarios in declaration
+order, with Clean first.
 
 Every scenario starts with a 30-second warmup (`warmup_s` in the
 [policy](../profiles/epoch-1/policy.toml)), then scores `duration_s` seconds.

@@ -1,5 +1,6 @@
 """The complete A/V matrix and its epoch-locked impairment inputs."""
 
+import copy
 import json
 import tomllib
 from dataclasses import dataclass
@@ -14,11 +15,13 @@ MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"
 SEEDS = (1, 2, 3)
 PRESETS = POLICY["presets"]
 SCENARIO_PRESET = POLICY.get("scenario_preset", {})
-GROUPS = {
-    "bufferbloat": ("clean", "cellular-step", "cellular-deep", "av-bloat"),
-    "livetok-parity": ("3g", "lossy-wifi", "low-bw", "bw-drop"),
-    "workloads": ("game-stream", "screen-share"),
-}
+SCENARIOS = tomllib.loads((ROOT / "profiles/epoch-1/scenarios.toml").read_text())["scenarios"]
+if SCENARIOS.keys() != POLICY["duration_s"].keys() or not SCENARIO_PRESET.keys() <= SCENARIOS.keys():
+    raise ValueError("A/V scenarios and policy disagree")
+GROUPS: dict[str, tuple[str, ...]] = {}
+for name, scenario in SCENARIOS.items():
+    group = scenario["group"]
+    GROUPS[group] = (*GROUPS.get(group, ()), name)
 
 
 def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
@@ -138,12 +141,14 @@ class Cell:
 
     def profile_data(self, seed: int) -> dict:
         """Mirror the complete link when the original bottleneck points the other way."""
-        path = ROOT / "profiles" / "epoch-1" / self.group / f"{self.scenario}.toml"
-        data = tomllib.loads(path.read_text())
+        if self.scenario not in GROUPS.get(self.group, ()):
+            raise ValueError(f"unknown A/V scenario {self.group}/{self.scenario}")
+        data = copy.deepcopy(SCENARIOS[self.scenario])
+        del data["group"]
+        name = data.pop("name", self.scenario)
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
-        data["seed"] = seed
-        return data
+        return dict(name=name, seed=seed, shared=True, **data)
 
     def profile(self, seed: int) -> str:
         return tomli_w.dumps(self.profile_data(seed))

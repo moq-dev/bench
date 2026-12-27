@@ -119,7 +119,7 @@ def backend(cell: VoiceCell, seed: int) -> dict:
     """Fill in the kernel counters and steps that the runner's verdict needs."""
     profile = tomllib.loads(cell.profile_text(seed))
     steps = profile[scenario_policy(cell.profile)["direction"]].get("steps", [])
-    counters = dict(tx_bytes=2 * ENCODED, qdisc=dict(kind="netem", bytes=2 * ENCODED))
+    counters = dict(tx_bytes=2 * ENCODED, qdisc=dict(kind="netem", bytes=2 * ENCODED, options={"seed": seed}))
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
         pids=dict(caller=2, agent=3),
