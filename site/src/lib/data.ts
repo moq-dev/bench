@@ -21,6 +21,14 @@ export type Kind = "published" | "preview" | "synthetic";
 /** Three seeds in one row, or null when any seed could not be measured. */
 export type Spread = { median: number; iqr: number; min: number; max: number };
 
+export interface ContentionRerun {
+	cell: string;
+	seed: number;
+	attempt: number;
+	reason: string;
+	timestamp_utc: string;
+}
+
 export interface Metric {
 	label: string;
 	unit: string;
@@ -131,6 +139,7 @@ export interface AnyRun<S extends { metrics: Seed["metrics"] } = Pick<Seed, "met
 	epoch: number;
 	schema_version: number;
 	seeds: number[];
+	contention_reruns?: ContentionRerun[];
 	host: { cpu: string; arch: string; cores: number; kernel: string };
 	metrics: Record<string, Metric>;
 	adapters: Record<string, Adapter>;
@@ -161,6 +170,33 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		throw new Error(`${path}: unknown format ${run.format} for ${run.suite}`);
 	if (!KNOWN[suite][run.epoch]?.includes(run.schema_version)) {
 		throw new Error(`${path}: unknown epoch ${run.epoch}, schema version ${run.schema_version}`);
+	}
+	const current = suite === "av" ? 14 : 19;
+	if (run.schema_version >= current && !Array.isArray(run.contention_reruns)) {
+		throw new Error(`${path}: missing contention_reruns`);
+	}
+	if (run.contention_reruns !== undefined) {
+		if (run.contention_reruns.length > 2) throw new Error(`${path}: too many contention_reruns`);
+		for (const record of run.contention_reruns) {
+			if (
+				!record ||
+				typeof record !== "object" ||
+				Object.keys(record).sort().join(",") !== "attempt,cell,reason,seed,timestamp_utc" ||
+				typeof record.cell !== "string" ||
+				!record.cell ||
+				!Number.isInteger(record.seed) ||
+				record.seed < 0 ||
+				!Number.isInteger(record.attempt) ||
+				!(record.attempt >= 1 && record.attempt <= 2) ||
+				typeof record.reason !== "string" ||
+				!record.reason ||
+				typeof record.timestamp_utc !== "string" ||
+				!record.timestamp_utc.endsWith("Z") ||
+				!Number.isFinite(Date.parse(record.timestamp_utc))
+			) {
+				throw new Error(`${path}: malformed contention_reruns record`);
+			}
+		}
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
 	if (run.suite === "av") {

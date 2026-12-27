@@ -37,7 +37,7 @@ Start a failed full run again in a new directory.
 
 Both runners accept `--adapter`, repeatable `--seed 1|2|3`, `--keep-failed` and
 `--resume`. Select a Voice scenario with `--profile`. For A/V, combine
-`--suite bufferbloat|livetok-parity`, `--scenario` and
+`--suite bufferbloat|livetok-parity|workloads`, `--scenario` and
 `--mode sender|receiver`. An empty intersection is an error. The runner checks
 Clean first for the selected rows and seeds. A relay or SFU uses its shared
 sender Clean baseline even for a receiver run. Omitting `--seed` selects all three.
@@ -100,8 +100,9 @@ memory per worker. No grader competes with a live capture.
   loads Parakeet once and starts a fresh stream per call.
 - **Failures.** All Clean captures are graded and gated before the first impaired
   one starts, and never share a batch with one. A failed capture still ends the run at
-  once. A failed grade ends it after the rest of its batch was captured. Either
-  way nothing is published.
+  once, except a `ContendedHost` void, which a full run may rerun twice after the
+  remaining captures in its phase finish. A failed grade ends it after the rest of
+  its batch was captured. Either way nothing is published.
 - **Between captures.** Every grader process is gone and every file is written back
   before a capture starts, so it competes with nothing from the one before it.
 - **Interrupts.** The kernel kills every grader with the runner. A run stopped by
@@ -123,7 +124,7 @@ roles crosses the impaired link. All file paths are absolute.
 | `--control-dir` | Empty directory shared by both roles for signaling files, Unix sockets and `origin.json` |
 | `--input-video`, `--input-audio` | Sending role only. Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
 | `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md), timed as [below](#presentation) |
-| `--min-latency-ms`, `--max-latency-ms` | Optional decoupled playout floor and skip ceiling in ms for diagnostic runs. Adapters apply only bounds their own stack can enforce and report `latency_budget` with `null` for unsupported bounds |
+| `--min-latency-ms`, `--max-latency-ms` | Optional decoupled playout floor and skip ceiling in ms (set on `workloads/*` scenarios or diagnostic overrides). Adapters apply only bounds their own stack can enforce and report `latency_budget` with `null` for unsupported bounds |
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
@@ -374,7 +375,7 @@ The reverse path uses `seed ^ 0x5A17` so feedback has a distinct loss
 sequence in both sender and receiver modes. The runner verifies both
 seeds against the kernel readback.
 
-In A/V schema 14, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
+In A/V schema 13 and later, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
 and as the clip ends. Each veth has a `clsact` match-all pass action that counts
 bytes before drops. Its growth in the media direction is `verdict.offered_bytes`.
 The filter reads bracket the queue reads in the same two batches.
@@ -496,8 +497,12 @@ An adapter that starves itself keeps its result. The wait rule ignores:
   runner itself was denied some cores.
 
 One case stays ambiguous. When an adapter's own threads queue behind each other
-while other work also runs, the wait counts as contention. Rerun on a quiet
-host, where the last rule keeps the result.
+while other work also runs, the wait counts as contention. The full runner
+allows at most two capture reruns for these voids across the whole run. It
+discards each voided capture and records its cell, seed, reason and UTC time in
+`index.json` and the published run provenance. A third contention void aborts
+the run. Before a retry, the runner waits for the host to meet the policy's idle
+level for three consecutive samples. Diagnostic captures never retry.
 
 The Clean gates, `[clean]` in the [policy](../profiles/epoch-1/policy.toml), enforce objective
 capture integrity only, on the scored window of every seed. They also require native 1280×720 in
@@ -626,7 +631,7 @@ the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitt
 floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
 rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
 
-Voice schema 19 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+Voice schema 18 and later pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 

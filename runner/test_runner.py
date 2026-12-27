@@ -322,7 +322,7 @@ class Runner(Folder):
             for seconds in command[3:]:
                 (command[1] / seconds).mkdir(parents=True)
 
-        def measure(stage, jobs, *args, diagnostic):
+        def measure(stage, jobs, *args, diagnostic, **kwargs):
             measured.extend(jobs)
             self.assertEqual(diagnostic.output, output)
             self.assertEqual(diagnostic.keep_failed, "--keep-failed" in flags)
@@ -509,6 +509,21 @@ class Runner(Folder):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
         adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
+        finished = Mock(returncode=0, pid=os.getpid())
+        with self.assertRaisesRegex(host.ContendedHost, "waited"):
+            host.monitor(finished, self.root / "final-wait.jsonl", 5,
+                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
+                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+        failed = Mock(returncode=1, pid=os.getpid())
+        with self.assertRaises(subprocess.CalledProcessError):
+            host.monitor(failed, self.root / "failed.jsonl", 5,
+                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
+                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+
+    def test_wait_for_quiet_requires_three_policy_samples(self):
+        reads = Mock(side_effect=[96, 97, 4, 96, 97, 4, 4, 4])
+        host.wait_for_quiet(5, reads)
+        self.assertEqual(reads.call_count, 8)
 
     def test_lock_creation_is_permission_safe_and_existing_open_has_no_create(self):
         lock = self.root / "lock"
@@ -636,6 +651,12 @@ class Runner(Folder):
             (path / "comparison.mp4").unlink()
             with self.assertRaisesRegex(ValueError, "missing evidence"):
                 bundle.index(self.root, ready)
+
+    def test_index_carries_contention_rerun_provenance(self):
+        ready = receipts(self.root, [SENDER], SEEDS, bundle.EVIDENCE, json.dumps(report()), bundle.fingerprint)
+        rerun = dict(cell=str(SENDER.path), seed=1, attempt=1, reason="contended host", timestamp_utc="2026-12-27T18:00:00Z")
+        with patch.object(bundle, "matrix", return_value=[SENDER]):
+            self.assertEqual(bundle.index(self.root, ready, [rerun])["contention_reruns"], [rerun])
 
     def test_webtransport_without_local_port(self):
         cell = Cell("moq-js-direct", SENDER.group, SENDER.scenario, SENDER.mode)
@@ -1156,6 +1177,21 @@ os.kill(os.getpid(), signal.SIGKILL)
                                ("impairment profile", lambda _, evidence: (evidence / "profile.toml").write_text("other"))):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, f"changed .*{reason}"):
                 self.launch(change)
+
+    def test_contention_rejects_a_changed_reference(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (source / "input.wav").write_text("same")
+        (evidence / "profile.toml").write_text("same")
+
+        def contend(*_):
+            (source / "new.wav").touch()
+            raise host.ContendedHost("contended host")
+
+        with patch.object(supervisor, "monitor", side_effect=contend):
+            with self.assertRaisesRegex(ValueError, "changed the stamped reference"):
+                supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
 
     def test_output_appears_whole_or_not_at_all(self):
         output = self.root / "runs/output"

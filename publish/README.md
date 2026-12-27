@@ -73,7 +73,9 @@ runs/voice-epoch-<epoch>/<run-id>/...        the same for Voice
 ```
 
 The site's Method & data pages document the fields. `catalog.json` and `voice.json` hold the labels, units and pairing
-rules that `run.json` carries. `voice.json` also lists what is not equal between the Voice rows, which the site prints
+rules that `run.json` carries. `run.json` also carries `contention_reruns`, a
+bounded log of host-contention captures that were voided before their reruns.
+`voice.json` also lists what is not equal between the Voice rows, which the site prints
 beside the numbers it touches. Reread it whenever an adapter changes.
 
 - Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.
@@ -172,8 +174,10 @@ Cloudflare items go in the account that owns `moq.dev`.
    artifacts are retained for 30 days and cannot be opened by a replacement
    identity alone.
 7. The runner that measures, in the `moq-dev` organization's group `public-bench`, limited to `bench.yml` on `main`. It
-   is a VM with cores that nothing else on its host may use, since one disturbed capture ends a run and nothing is
-   recorded again ([issue 94](https://github.com/moq-dev/bench/issues/94)). Only `measure` in `bench.yml` names its labels.
+   is a VM with cores that nothing else on its host may use. A full run may
+   rerun at most two captures voided by `ContendedHost`, and publishes the log
+   with its evidence ([issue 94](https://github.com/moq-dev/bench/issues/94)).
+   Only `measure` in `bench.yml` names its labels.
 
 ## When publishing fails
 

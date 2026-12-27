@@ -33,7 +33,12 @@ def nothing(suite) -> dict:
 def verify(suite, root: Path, run_id: str, commit: str, host: dict) -> tuple[dict, dict[str, str]]:
     """Return a complete run's description and every file's hash, or refuse it."""
     captures, hashes = suite.check(root)
-    return suite.describe(captures, {}, run_id, commit, "published", host), hashes
+    index = json.loads((root / "index.json").read_text())
+    if not isinstance(index, dict):
+        raise ValueError("index.json must be an object")
+    contention_reruns = run.validate_contention_reruns(index.get("contention_reruns"))
+    return suite.describe(captures, {}, run_id, commit, "published", host,
+                          contention_reruns=contention_reruns), hashes
 
 
 def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):

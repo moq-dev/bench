@@ -197,8 +197,10 @@ def shared(captures: dict, key: str):
 
 
 def describe(captures: dict[VoiceCell, dict[int, dict]], gaps: dict[VoiceCell, dict], run_id: str, commit: str, kind: str,
-             host: dict, seeds: list[int] = SEEDS) -> dict:
+             host: dict, seeds: list[int] = SEEDS, contention_reruns=None) -> dict:
     """Build run.json, giving every cell of the matrix either numbers or the reason it has none."""
+    contention_reruns = [] if contention_reruns is None else contention_reruns
+    run.validate_contention_reruns(contention_reruns)
     captures = {cell: {seed: dict(captures[cell][seed]) for seed in seeds} for cell in captures}
     caller = shared(captures, "caller")
     lengths = dict(caller=shared(captures, "seconds"), reply=shared(captures, "reply_seconds"))
@@ -209,7 +211,8 @@ def describe(captures: dict[VoiceCell, dict[int, dict]], gaps: dict[VoiceCell, d
                for key, metric in CATALOG["metrics"].items() if key in used}
     present = groups(scenarios)
     return dict(
-        run.header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds, host=host,
+        run.header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds,
+        contention_reruns=list(contention_reruns), host=host,
         caller=dict(caller or {}, seconds=lengths["caller"]), reply=dict(seconds=lengths["reply"], speed=TTS_SPEED),
         metrics=metrics, groups=present, scenarios=scenarios,
         adapters={name: dict(CATALOG["adapters"][name], budgeted=row.budgeted, transport=row.transport,

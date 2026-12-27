@@ -83,10 +83,6 @@ Steps:
 
 - 2027-01-05 - Chrome 160 is planned to become stable
 
-## Required
-
-- [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - protects the multi-hour launch run from single contention blips
-
 ## Closes
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6)

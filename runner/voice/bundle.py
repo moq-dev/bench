@@ -42,7 +42,7 @@ def clean(report: dict) -> None:
 fingerprint = partial(evidence.fingerprint, required=REQUIRED)
 
 
-def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) -> dict:
+def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]], contention_reruns=()) -> dict:
     """Publish only an exact, complete epoch matrix with unchanged evidence."""
     if POLICY["epoch"] != EPOCH or POLICY["schema_version"] != SCHEMA_VERSION:
         raise ValueError("Voice profile policy and grader schema are from different epochs")
@@ -65,4 +65,4 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]]) ->
                     metrics[f"{section}.{key}"] = evidence.summarize(numbers)
         cells[str(cell.path)] = metrics
     return {"suite": "voice", "epoch": EPOCH, "schema_version": SCHEMA_VERSION,
-            "seeds": list(VOICE_SEEDS), "cells": cells}
+            "seeds": list(VOICE_SEEDS), "contention_reruns": list(contention_reruns), "cells": cells}

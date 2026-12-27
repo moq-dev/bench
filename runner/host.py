@@ -26,10 +26,21 @@ SCAN_S = MAX_WAIT_MS / 2000
 # first, bound that thread's next ones more closely.
 CLOSE_SCAN_S = SCAN_S / 4
 CLOSE_FOR_S = 1
+QUIET_SAMPLES = 3
+QUIET_INTERVAL_S = 1
 
 
 class ContendedHost(ValueError):
     """Other work held the CPU, so the capture says nothing about its adapter."""
+
+
+def wait_for_quiet(min_idle_pct: float, read=None):
+    """Wait until the host has met its idle policy for three consecutive samples."""
+    read = psutil.cpu_percent if read is None else read
+    quiet = 0
+    while quiet < QUIET_SAMPLES:
+        busy = read(interval=QUIET_INTERVAL_S)
+        quiet = quiet + 1 if busy <= 100 - min_idle_pct else 0
 
 
 @contextmanager
@@ -312,6 +323,9 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
         while True:
             current = sample(waits)
             print(json.dumps(current), file=log, flush=True)
+            capture.poll()
+            if capture.returncode:
+                raise subprocess.CalledProcessError(capture.returncode, capture.args)
             worst = current["max_wait"]
             if worst["wait_ms"] > MAX_WAIT_MS:
                 raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
@@ -326,11 +340,9 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
                     if low and saturated:
                         raise ContendedHost("contended host: sustained CPU saturation")
                     saturated = low
-            if capture.returncode is not None:
-                if capture.returncode:
-                    raise subprocess.CalledProcessError(capture.returncode, capture.args)
-                return
             previous = current
+            if capture.returncode is not None:
+                return
             # A wide gap between scans loosens the bound on a wait, so other work must not add to it.
             judged = time.monotonic()
             end = judged + 1

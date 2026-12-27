@@ -24,10 +24,6 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 - File upstream issues on `moq-dev/moq` for any genuine MoQ gaps, never hiding
   them by tweaking profiles or adapters.
 
-## Required
-
-- [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - exercises bounded contention retries on the runner
-
 ## Hosts
 
 - linux - end-to-end verification includes Linux `netem`/netns WebSocket TCP contenders

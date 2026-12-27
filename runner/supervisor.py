@@ -8,7 +8,7 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from .host import monitor, sample
+from .host import ContendedHost, monitor, sample
 
 
 def ctimes(source: Path):
@@ -20,11 +20,21 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
     """Run a capture to its end, log the host beside its profile, and refuse a changed input."""
     profile = evidence / "profile.toml"
     before, text = ctimes(source), profile.read_text()
+
+    def verify_inputs():
+        if ctimes(source) != before:
+            raise ValueError("adapter changed the stamped reference")
+        if profile.read_text() != text:
+            raise ValueError("changed impairment profile")
+
     with (evidence / "stderr.log").open("w+b") if keep_failed else nullcontext() as log:
         try:
             with subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=log, start_new_session=True) as supervisor:
                 try:
                     monitor(supervisor, evidence / "host.jsonl", min_idle_pct, sample)
+                except ContendedHost as error:
+                    verify_inputs()
+                    raise
                 finally:
                     # Also reap both roles if startup or capture failed.
                     try:
@@ -43,7 +53,4 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
                 shutil.copyfileobj(log, sys.stderr.buffer)
             raise
     # Never grade against a reference that changed during capture.
-    if ctimes(source) != before:
-        raise ValueError("adapter changed the stamped reference")
-    if profile.read_text() != text:
-        raise ValueError("changed impairment profile")
+    verify_inputs()
