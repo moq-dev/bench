@@ -24,9 +24,11 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 Implementation steps:
 
-- Run a live Linux `tc netem` rehearsal across the Epoch 2 playback arms
-  (`moq-js-ws`, `hls-ll`, `hls-classic`) on `clean`, `av-bloat`, and
-  `cellular-step` (receiver mode) and confirm:
+- Run a pre-cutover live Linux `tc netem` rehearsal across the full staged
+  Epoch 2 matrix via the non-default Epoch 2 selector (both the three new
+  playback arms `moq-js-ws`, `hls-ll`, `hls-classic` on `clean`, `av-bloat`,
+  and `cellular-step`, and the seven existing A/V rows against any updated
+  `profiles/epoch-2/` windows) and confirm:
   - Every Clean seed passes objective capture integrity gates (native 1280×720,
     frame/audio coverage, silence floor, non-corrupt VMAF/ViSQOL) without any
     row-specific gate exemptions (`AGENTS.md` Rule 4).
@@ -52,9 +54,11 @@ Implementation steps:
     `profiles/epoch-2/` (`runs/2/...`), keeping `profiles/epoch-1/` immutable
     and `site/src/lib/data.ts` reading both Epoch 1 (`1: [14]`) and Epoch 2
     runs (`AGENTS.md` Rule 6).
-  - Verify `.github/workflows/bench.yml` (`rehearse` on `av`) produces a valid
-    complete Epoch 2 bundle before the monthly cron publishes and locks
-    Epoch 2.
+  - After the cutover merges to `main` (well clear of the monthly `0 8 1 * *`
+    cron window), immediately dispatch `.github/workflows/bench.yml`
+    (`rehearse` on `av`) to verify a complete Epoch 2 bundle on the benchmark
+    host, reverting the `EPOCH = 2` flip before the next cron if `rehearse`
+    fails.
 - Update top-level docs (`README.md`, `runner/README.md`, `publish/README.md`)
   for the Epoch 2 playback arms, Epoch 2 cutover, and bundle-size report where
   needed.
