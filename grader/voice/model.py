@@ -7,7 +7,7 @@ import tempfile
 from functools import cache
 from pathlib import Path
 
-from ..stamp import fetch
+from ..stamp import default_cache, fetch
 
 MODEL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -35,7 +35,7 @@ def _safe_extract(archive: Path, destination: Path) -> Path:
 
 def model_dir(cache: Path | None = None) -> Path:
     """Fetch, verify, and unpack the exact model in the local cache."""
-    cache = cache or Path.home() / ".cache/moq-bench"
+    cache = cache or default_cache()
     unpacked = cache / "voice" / "models" / MODEL[1] / MODEL_DIR
     if all((unpacked / name).is_file() for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")):
         return unpacked

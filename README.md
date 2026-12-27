@@ -33,6 +33,20 @@ Relay and SFU rows run every limited scenario twice, with the sender and then th
 
 [Run the A/V matrix](runner/README.md) or check a single adapter against the epoch-1 profiles.
 
+## Reproduce in one command
+
+Inside the Nix development shell, check the host and run a small diagnostic capture
+without installing `quest`.
+
+```bash
+nix develop --command just doctor
+nix develop --command just smoke
+```
+
+Use `nix develop --command just prefetch` to download and verify all pinned media,
+Voice assets, perceptual weights, and the Parakeet model before offline media and
+grading work. Adapter build steps may still need their normal toolchain inputs.
+
 After each suite’s first publication, these links follow its newest complete run.
 The JSON includes component versions, Clean measurements and immutable chart URLs.
 

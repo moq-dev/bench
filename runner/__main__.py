@@ -5,11 +5,13 @@ import json
 import inspect
 import os
 import subprocess
+import sys
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
 
 from grader import perceptual
+from grader.stamp import default_cache
 from grader.y4m import FPS, Video
 from .batch import measure
 from .build import build
@@ -17,6 +19,7 @@ from .bundle import (TRANSPORT, clean, diagnostic_flags, fingerprint, index, met
                      Diagnostic, selected_seeds, staged)
 from .host import exclusive
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
+from .netns import check_support
 from .transport import capture, verify
 
 
@@ -75,7 +78,7 @@ def select(adapter, suite, scenario, mode):
 
 
 def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None,
-        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False):
+        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False, cache=None):
     if preset is not None:
         bound = PRESETS[preset]
         if min_latency_ms is None:
@@ -110,6 +113,10 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         if not executable.is_file() or not os.access(executable, os.X_OK):
             raise FileNotFoundError(executable)
 
+    cache_option = cache
+    cache = cache or default_cache()
+    if cache_option is not None:
+        os.environ["BENCH_CACHE_DIR"] = str(cache)
     with exclusive(), staged(output, diagnostic=diagnostic, resume=resume) as stage:
         jobs = product(cells, requested)
         if resume:
@@ -121,7 +128,10 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         bundle = stage / "bundle"
         versions, sources = {}, {}
         durations = sorted({POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells})
-        subprocess.run([ROOT / "grader/stamp", stage / "source", "--durations", *map(str, durations)], check=True)
+        stamp_command = [ROOT / "grader/stamp", stage / "source", "--durations", *map(str, durations)]
+        if cache_option is not None:
+            stamp_command.extend(("--cache", cache))
+        subprocess.run(stamp_command, check=True)
         for seconds in durations:
             source = stage / "source" / str(seconds)
             if len(Video(source / "video.y4m")) != seconds * FPS:
@@ -151,8 +161,15 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
 
 
 def main():
+    # Keep the long-standing `python3 -m runner OUTPUT` form while exposing
+    # lightweight host setup commands without a quest installation.
+    if len(sys.argv) > 1 and sys.argv[1] in {"doctor", "prefetch"}:
+        command = sys.argv.pop(1)
+        module = __import__(f"runner.{command}", fromlist=["main"])
+        return module.main()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--cache", type=Path)
     parser.add_argument("--adapter", choices=ROWS, help="diagnostic only, omits index.json")
     parser.add_argument("--scenario", choices=sum(GROUPS.values(), ()), help="also runs Clean, omits index.json")
     parser.add_argument("--preset", choices=tuple(PRESETS), help="override non-Clean playout latency bounds (diagnostic)")
@@ -162,10 +179,13 @@ def main():
     parser.add_argument("--mode", choices=("sender", "receiver"), help="impaired role (diagnostic)")
     diagnostic_flags(parser, SEEDS)
     args = parser.parse_args()
-    perceptual.prefetch()
+    check_support()
+    if args.cache is not None:
+        args.cache = args.cache.expanduser()
+    perceptual.prefetch(args.cache)
     args.output = args.output.absolute()
     run(**vars(args))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
