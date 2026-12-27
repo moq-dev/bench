@@ -21,8 +21,9 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 Implementation steps:
 
-- **Register the `moq-js-ws` row** in `runner/matrix.py` and
-  `publish/catalog.json` (and `publish/synthetic.py`):
+- **Register the `moq-js-ws` row in the staged Epoch 2 matrix** in
+  `runner/matrix.py` and `publish/catalog.json` (and `publish/synthetic.py`),
+  leaving the active Epoch 1 default matrix unchanged until cutover:
   - Transport `"websocket-tcp"`, receiver-only playback topology, components
     `("moq", "moq-relay", "chromium")`, browser canvas presentation, scoped to
     `clean`, `av-bloat`, and `cellular-step` in receiver mode (`mode =

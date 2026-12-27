@@ -29,14 +29,19 @@ Implementation steps:
     same Nix package if
     [Add static consumer JS bundle-size comparison](/quest/m4/js-bundle-size-comparison.md)
     already added it). Add its lock/Nix files to `[repo].shell` in `quest.toml`.
-- **Register `hls-ll` and `hls-classic` rows** in `runner/matrix.py`,
-  `publish/catalog.json`, and `publish/synthetic.py`:
+- **Register `hls-ll` and `hls-classic` rows in the staged Epoch 2 matrix** in
+  `runner/matrix.py`, `publish/catalog.json`, and `publish/synthetic.py`,
+  leaving the active Epoch 1 default matrix unchanged until cutover:
   - Transports `"ll-hls-tcp"` and `"hls-tcp"`, receiver-only playback topology,
     components `("moq", "moq-relay", "hls.js", "chromium")`, browser
     presentation, scoped to `clean`, `av-bloat`, and `cellular-step` in
     receiver mode (`mode = "receiver"`).
   - Report `applied_min_ms: null` and `applied_max_ms: null` for any latency
     bound `hls.js` does not genuinely enforce (`AGENTS.md` Rule 3).
+  - If live `hls-classic` runs show that `profiles/epoch-2/`'s `warmup_s`,
+    `duration_s`, or drain limits need uniform adjustment before Epoch 2 locks,
+    update `profiles/epoch-2/` in place here (never altering `profiles/epoch-1/`
+    or weakening `AGENTS.md` Rule 4 Clean gates).
 - **Wire the stock `moq-relay` → `moq export hls` → Chromium `hls.js` pipeline**
   (`AGENTS.md` Rules 1, 8):
   - In the `peer` namespace, publish the identical 3-rung H.264 (`low`, `mid`,

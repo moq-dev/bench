@@ -2,11 +2,12 @@
 
 ## Goal
 
-Open Epoch 2 (`profiles/epoch-2/` and Epoch 2 site schema support) without
-altering Epoch 1, and extend the A/V runner, transport verifier, presentation
-checker, and Chromium driver to support receiver-only playback topologies and
-TCP transports (`websocket-tcp`, `hls-tcp`, `ll-hls-tcp`) with kernel-verified
-`/proc/net/tcp` anti-bypass enforcement and reviewed steady-state/drain windows.
+Stage Epoch 2 (`profiles/epoch-2/` and Epoch 2 site schema support) without
+altering or unseating the active Epoch 1 matrix or monthly cron, and extend the
+A/V runner, transport verifier, presentation checker, and Chromium driver to
+support receiver-only playback topologies and TCP transports (`websocket-tcp`,
+`hls-tcp`, `ll-hls-tcp`) with kernel-verified `/proc/net/tcp` anti-bypass
+enforcement and reviewed steady-state/drain windows.
 
 ## Plan
 
@@ -26,24 +27,32 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 Implementation steps:
 
-- **Create `profiles/epoch-2/` without touching `profiles/epoch-1/`** (`AGENTS.md`
-  Rule 6):
+- **Stage `profiles/epoch-2/` while keeping Epoch 1 active until cutover**
+  (`AGENTS.md` Rule 6):
   - Copy `profiles/epoch-1/policy.toml` and `profiles/epoch-1/scenarios.toml`
-    to `profiles/epoch-2/` and bump `EPOCH = 2` (and `SCHEMA_VERSION` as
-    needed) in `grader/report.py`, updating `runner/matrix.py` to load
-    `profiles/epoch-2/`.
+    to `profiles/epoch-2/` as the staged Epoch 2 profile set, while keeping
+    `EPOCH = 1` in `grader/report.py` and `profiles/epoch-1/` as the default
+    active matrix in `runner/matrix.py` so the live monthly A/V cron in
+    `.github/workflows/bench.yml` continues publishing Epoch 1 runs and cannot
+    publish or lock an incomplete `runs/2/...` run before the new playback arms
+    land.
+  - Add an explicit non-default Epoch 2 profile/matrix selector (used by unit
+    tests, live adapter tests, and local rehearsals until
+    [Verify Epoch 2 HLS, QMux WebSocket, and JS bundle-size reports](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md)
+    cuts the default over to `EPOCH = 2`).
   - Review `warmup_s`, `duration_s` (`clean`, `av-bloat`, `cellular-step`), and
-    role drain limits (`BIND_MS` in `runner/netns.py`, browser `TAIL_MS`) for
-    classic HLS steady-state startup and post-drop recovery/drain windows. Keep
-    `warmup_s` hidden from adapters and keep Clean gates objective capture
-    integrity only (`AGENTS.md` Rule 4); any Epoch 2 window adjustment must
-    apply uniformly across all Epoch 2 rows, never as an HLS-only exception.
+    role drain limits (`BIND_MS` in `runner/netns.py`, browser `TAIL_MS`) in
+    `profiles/epoch-2/` for classic HLS steady-state startup and post-drop
+    recovery/drain windows. Keep `warmup_s` hidden from adapters and keep Clean
+    gates objective capture integrity only (`AGENTS.md` Rule 4); any Epoch 2
+    window adjustment must apply uniformly across all Epoch 2 rows, never as an
+    HLS-only exception.
   - Update `site/src/lib/data.ts` (`KNOWN.av`) to accept both retained Epoch 1
-    runs (`1: [14]`) and the new Epoch 2 schema version without breaking Epoch
-    1 parsing (`contention_reruns` and metric pairing checks). Update
+    runs (`1: [14]`) and the planned Epoch 2 schema version without breaking
+    Epoch 1 parsing (`contention_reruns` and metric pairing checks). Update
     `publish/run.py`, `publish/synthetic.py`, `publish/catalog.json`, and
     `quest.toml` test paths so `test_cache.py`, `publish`, and `site` tests
-    pass cleanly.
+    pass cleanly for both active Epoch 1 and staged Epoch 2 fixtures.
 - **Add receiver-only playback topology and TCP transport kinds** in
   `runner/matrix.py`, `runner/transport.py`, `runner/netns.py`,
   `runner/simulcast.py`, and `runner/presentation.py`:
