@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { driveVoice, interfaceOf, monotonic, publish } from '../chromium/driver.mjs';
+import { driveVoice, monotonic, publish } from '../chromium/driver.mjs';
 
 const HERE = import.meta.dirname;
 const [, , path, observed] = process.argv;
@@ -84,7 +84,6 @@ async function run({ page, call, fail, config, caller, room, clip, wav, rtt, off
 	});
 	publish(observed, {
 		...result, signaling, clock_rtt_ms: rtt, chromium: version,
-		media_interface: interfaceOf(result.live.hop.local.split(':')[0]),
 		...(room && { presentation: { device: 'room' }, room: { gain: config.gain, render_tap_ms: durationOf(wav) } }),
 	});
 	return { origin_ms, audio };
