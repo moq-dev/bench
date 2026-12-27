@@ -50,11 +50,12 @@ decoded track.
 ## Observations
 
 - **`red`**: `getStats()` names the codec inside RED, never RED itself. The flag
-  needs both descriptions to carry RED, the other end's to prefer it, and the
-  receiver to discard redundant copies of at least half its packets. Stock calls
-  discard none. On `nat-rebind` only the packets before the address change count,
-  because Chromium may probe the new path with padding that is received but never
-  discarded. RED after the change is not separately proven.
+  needs both descriptions to carry RED and the other end's to prefer it. Tuned
+  calls also inspect Chromium's encoded-audio RTP boundary. The parser validates
+  non-empty RFC 2198 redundant Opus blocks by their payload identity and
+  timestamp offset, while recording empty padding packets, sequence gaps and
+  the receiver's discard counters separately. Stock calls discard no redundant
+  media and tuned calls with negotiated RED but no parsed block are void.
 - **`inband_fec`**: needs both descriptions and both live codecs to carry
   `useinbandfec=1`.
 - **`dred`**: true when both descriptions carry a DRED parameter. The pinned
@@ -70,6 +71,9 @@ decoded track.
   track, in real time. The first one is `first_audio`.
 - **`connect_ms`**: ICE, DTLS and first playout, counted from when the caller
   requests the offer.
+- **`red_media`**: live encoded-audio observations for RTP packets, padding,
+  sequence continuity, valid RED packets and redundant blocks, paired with the
+  final receiver counters.
 - **`trace`**: both directions' RTP, loss, NACK, FEC and jitter buffer counters
   every 100 ms.
 - **`presentation`**: `audio_output_ms` is `AudioContext.outputLatency`, added to

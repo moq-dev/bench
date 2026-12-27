@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
 	bufferWait, bufferWaits, codecNames, conversation, currentPath, encodedBytes, features, latencyBudget, media, mirror, peerHistory,
-	pinCandidate, reportedBytes, requestNack, sample, settled,
+	observeRed, parseRed, pinCandidate, redEvidence, redMedia, reportedBytes, requestNack, sample, settled,
 } from './webrtc-stats.mjs';
 
 const RIDS = ['q', 'h', 'f'];
@@ -247,6 +247,36 @@ test('a trace point keeps the estimate and each named stream', () => {
 	});
 	assert.deepEqual(JSON.parse(JSON.stringify(sample(stats, ({ kind }) => kind))), {
 		availableOutgoingBitrate: 2300000, audio: { bytesSent: 5 }, video: { packetsLost: 1, frameHeight: 180 },
+	});
+});
+
+const redPayload = () => Uint8Array.from([
+	0x80 | 111, 0x0f, 0x80 | 0x00, 0x04, // Opus, 992 timestamp ticks earlier, four bytes.
+	111, 1, 2, 3, 4, // Redundant Opus block, then the primary block.
+	5, 6, 7,
+]);
+
+test('parses only non-empty, well-formed RED blocks as redundant media', () => {
+	assert.deepEqual(parseRed(redPayload()), {
+		malformed: false, primary_payload_type: 111,
+		redundant: [{ payload_type: 111, timestamp_offset: 992, length: 4 }], primary_length: 3,
+	});
+	assert.deepEqual(parseRed(new Uint8Array()), { malformed: true });
+	assert.deepEqual(parseRed(Uint8Array.from([0x80 | 111, 0, 0, 0, 111])), { malformed: true });
+});
+
+test('encoded audio evidence separates padding from RED', () => {
+	const frames = [
+		{ data: redPayload().buffer, metadata: { mimeType: 'audio/red', payloadType: 63, sequenceNumber: 10 } },
+		{ data: new Uint8Array().buffer, metadata: { mimeType: 'audio/red', payloadType: 63, sequenceNumber: 12 } },
+	];
+	const evidence = redEvidence();
+	frames.forEach((frame) => observeRed(evidence, frame));
+	const { _previous, ...observed } = evidence;
+	assert.deepEqual(observed, {
+		packets: 2, media_packets: 1, padding_packets: 1, red_packets: 2, redundant_packets: 1, redundant_blocks: 1,
+		malformed_packets: 0, sequence_gaps: 1, duplicate_packets: 0, out_of_order_packets: 0,
+		missing_sequence_numbers: 0, payload_types: { 63: 2 }, red_payload_types: { 111: 2 },
 	});
 });
 

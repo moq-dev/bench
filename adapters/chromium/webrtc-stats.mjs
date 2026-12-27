@@ -245,6 +245,132 @@ export function sample(stats, name) {
 	return point;
 }
 
+// Parse the payload of an RFC 2198 RED packet. The RTP header has already been
+// removed by Chromium's encoded-audio transform, so an empty payload is the
+// observable form of an RTP padding-only packet.
+export function parseRed(data) {
+	const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+	let offset = 0;
+	const redundant = [];
+	while (bytes[offset] !== undefined && bytes[offset] & 0x80) {
+		if (bytes.length - offset < 4) return { malformed: true };
+		const payloadType = bytes[offset] & 0x7f;
+		const timestampOffset = (bytes[offset + 1] << 6) | (bytes[offset + 2] >> 2);
+		const length = ((bytes[offset + 2] & 0x03) << 8) | bytes[offset + 3];
+		redundant.push({ payload_type: payloadType, timestamp_offset: timestampOffset, length });
+		offset += 4;
+	}
+	if (bytes.length <= offset) return { malformed: true };
+	const primaryPayloadType = bytes[offset++] & 0x7f;
+	let payloadOffset = offset;
+	for (const block of redundant) {
+		if (block.length <= 0 || payloadOffset + block.length > bytes.length) return { malformed: true };
+		payloadOffset += block.length;
+	}
+	if (payloadOffset >= bytes.length) return { malformed: true };
+	return {
+		malformed: false,
+		primary_payload_type: primaryPayloadType,
+		redundant,
+		primary_length: bytes.length - payloadOffset,
+	};
+}
+
+export function redEvidence() {
+	return {
+		packets: 0, media_packets: 0, padding_packets: 0, red_packets: 0,
+		redundant_packets: 0, redundant_blocks: 0, malformed_packets: 0,
+		sequence_gaps: 0, duplicate_packets: 0, out_of_order_packets: 0,
+		missing_sequence_numbers: 0, payload_types: {}, red_payload_types: {},
+	};
+}
+
+export function observeRed(evidence, { metadata, data: raw }) {
+	const data = new Uint8Array(raw);
+	++evidence.packets;
+	if (data.length) ++evidence.media_packets;
+	else ++evidence.padding_packets;
+	if (Number.isInteger(metadata.payloadType)) evidence.payload_types[metadata.payloadType] = (evidence.payload_types[metadata.payloadType] ?? 0) + 1;
+	const sequence = metadata.sequenceNumber;
+	if (Number.isInteger(sequence)) {
+		if (evidence._previous !== undefined) {
+			const delta = (sequence - evidence._previous + 65536) % 65536;
+			if (delta === 0) ++evidence.duplicate_packets;
+			else if (delta < 32768) evidence.sequence_gaps += delta - 1;
+			else ++evidence.out_of_order_packets;
+		}
+		evidence._previous = sequence;
+	} else ++evidence.missing_sequence_numbers;
+	if (metadata.mimeType?.toLowerCase() !== 'audio/red') return evidence;
+	++evidence.red_packets;
+	if (!data.length) return evidence;
+	const parsed = parseRed(data);
+	if (parsed.malformed) {
+		++evidence.malformed_packets;
+		return evidence;
+	}
+	const count = (key) => { evidence.red_payload_types[key] = (evidence.red_payload_types[key] ?? 0) + 1; };
+	count(parsed.primary_payload_type);
+	const valid = parsed.redundant.length > 0 && parsed.redundant.every((block) => {
+		count(block.payload_type);
+		return block.payload_type === parsed.primary_payload_type && block.timestamp_offset > 0 && block.length > 0;
+	});
+	if (valid) {
+		++evidence.redundant_packets;
+		evidence.redundant_blocks += parsed.redundant.length;
+	}
+	return evidence;
+}
+
+// Inspect encoded audio frames without changing the media stream. This is the
+// only place where the adapter looks at RED wire payloads. RTCRtpScriptTransform
+// keeps the browser's normal decoder path and works on receiver streams without
+// pausing the sender.
+export function redMedia(receiver) {
+	if (typeof RTCRtpScriptTransform !== 'function' || typeof Worker !== 'function')
+		throw Error('Chromium does not expose encoded audio streams');
+	const evidence = redEvidence();
+	const source = `
+		self.onrtctransform = ({ transformer }) => {
+			const { readable, writable, options } = transformer;
+			options.port.onmessage = ({ data }) => data.flush && options.port.postMessage({ flushed: true });
+			options.port.start();
+			readable.pipeThrough(new TransformStream({
+				transform(frame, controller) {
+					const data = new Uint8Array(frame.data).slice();
+					options.port.postMessage({ metadata: frame.getMetadata(), data }, [data.buffer]);
+					controller.enqueue(frame);
+				},
+			})).pipeTo(writable);
+		};`;
+	const worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+	const channel = new MessageChannel();
+	const flushed = Promise.withResolvers();
+	channel.port1.onmessage = ({ data }) => {
+		if (data.error) evidence.error = data.error;
+		else if (data.flushed) flushed.resolve();
+		else observeRed(evidence, data);
+	};
+	channel.port1.start();
+	channel.port2.start();
+	receiver.transform = new RTCRtpScriptTransform(worker, { port: channel.port2 }, [channel.port2]);
+	const result = (received) => {
+		const { _previous, ...observed } = evidence;
+		return {
+		...observed,
+		packets_received: received?.packetsReceived,
+		packets_discarded: received?.packetsDiscarded,
+		fec_packets_received: received?.fecPacketsReceived,
+		fec_packets_discarded: received?.fecPacketsDiscarded,
+		};
+	};
+	result.flush = () => {
+		channel.port1.postMessage({ flush: true });
+		return flushed.promise;
+	};
+	return result;
+}
+
 // Mean jitter buffer wait and target between two inbound-rtp snapshots, in ms.
 export function bufferWait(last, next) {
 	const emitted = next?.jitterBufferEmittedCount - last?.jitterBufferEmittedCount;
