@@ -14,18 +14,20 @@ accepted them only with its seed list cut to 1, or its matrix cut to Clean.
 
 What remains is a rehearsal on the `nixos` runner, before the published run:
 
-- Dispatch `bench.yml` with `rehearse` and `voice`, which nothing can publish. The 10 adapters × 26
-  scenarios omit 5 echo cells without a browser and 54 budget cells on the 6 unbudgeted rows,
-  leaving 201 cells × 3 seeds = 603 captures. Nothing has recorded the impaired cells at seeds 2 and 3.
+- Dispatch `bench.yml` with `rehearse` and `voice`, which nothing can publish. Once
+  `trim-epoch-1-matrices.md` lands, the 10 adapters × 21 scenarios omit 5 echo cells without a
+  browser and 54 budget cells on the 6 unbudgeted rows, leaving 151 cells × 3 seeds = 453
+  captures. Nothing has recorded the impaired cells at seeds 2 and 3.
 - Confirm that `publish check` accepts it and that the run is sealed and uploaded whole.
 - Publish none of it. Its scores must not lead to a change in a gate, profile, formula or
   matrix.
 - File upstream issues on `moq-dev/moq` for any genuine MoQ gaps, never hiding
   them by tweaking profiles or adapters.
 
-## Waiting
+## Required
 
-- moq-dev/bench: the runner that measures is online. Check: [moq-dev/bench#129](https://github.com/moq-dev/bench/pull/129) is merged.
+- [Trim Epoch 1 A/V workloads and Voice uplink-blackout grid before lock](/quest/m0/trim-epoch-1-matrices.md) - rehearses the trimmed 151-cell (453-capture) Voice matrix
+- [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - exercises bounded contention retries on the runner
 
 ## Hosts
 

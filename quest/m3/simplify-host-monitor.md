@@ -56,9 +56,9 @@ Implementation steps:
   isolation.
 - Run `just check`.
 
-## Waiting
+## Required
 
-- moq-dev/bench: [moq-dev/bench#129](https://github.com/moq-dev/bench/pull/129) is merged and the dedicated 8-core `nixos` measuring VM is online so published captures no longer share cores with other workloads.
+- [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - records the first full-matrix baseline on the dedicated `nixos` VM needed to derive empirical 1 Hz `steal_s` and outside-CPU void thresholds
 
 ## Hosts
 
