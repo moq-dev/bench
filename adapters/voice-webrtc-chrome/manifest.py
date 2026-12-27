@@ -20,13 +20,18 @@ def build(adapter, role, endpoint, interface, result):
         "useinbandfec=1" in (live["codec"][way].get("sdpFmtpLine") or "").split(";") for way in ("send", "receive"))
     # Chromium reports the codec inside RED, never RED itself. Inspect the
     # encoded RTP payload so bandwidth-probing padding cannot dilute the proof.
-    red_media = result.get("red_media", {})
-    media_packets = red_media.get("media_packets", 0)
-    redundant_packets = red_media.get("redundant_packets", 0)
-    if (red_media.get("error") or red_media.get("malformed_packets") or
-            not media_packets or not redundant_packets or not red_media.get("redundant_blocks") or
-            2 * redundant_packets < media_packets):
-        features["red"] = False
+    red_media = result.get("red_media")
+    if red_media is None:
+        # Stock calls do not attach an encoded transform. Their negotiated
+        # feature flag is still a live observation from both SDP descriptions.
+        red_media = {}
+    else:
+        media_packets = red_media.get("media_packets", 0)
+        redundant_packets = red_media.get("redundant_packets", 0)
+        if (red_media.get("error") or red_media.get("malformed_packets") or
+                not media_packets or not redundant_packets or not red_media.get("redundant_blocks") or
+                2 * redundant_packets < media_packets):
+            features["red"] = False
     if adapter == "webrtc-chrome-tuned" and not (features["red"] and features["inband_fec"]):
         raise ValueError("Chromium did not send RED with in-band FEC")
     target = 1000 * received["jitterBufferTargetDelay"] / received["jitterBufferEmittedCount"]

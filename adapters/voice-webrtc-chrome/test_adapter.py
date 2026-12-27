@@ -49,6 +49,9 @@ class Manifest(unittest.TestCase):
     def test_rows_report_live_features(self):
         self.assertEqual(self.build()["sdp_features"], dict(red=True, inband_fec=True, dred=False, audio_nack=True))
         self.assertFalse(self.build("default")["sdp_features"]["red"])
+        self.assertTrue(self.build("default", red_media=None,
+                                   features={"red": True, "inband_fec": True, "dred": False,
+                                             "audio_nack": False, "opus_fmtp": {}})["sdp_features"]["red"])
 
     def test_tuned_without_live_redundancy_is_void(self):
         # Negotiated RED that never reaches the wire is a silent fallback.

@@ -54,8 +54,12 @@ decoded track.
   calls also inspect Chromium's encoded-audio RTP boundary. The parser validates
   non-empty RFC 2198 redundant Opus blocks by their payload identity and
   timestamp offset, while recording empty padding packets, sequence gaps and
-  the receiver's discard counters separately. Stock calls discard no redundant
-  media and tuned calls with negotiated RED but no parsed block are void.
+  the receiver's discard counters separately. A tuned call is void when a
+  packet is malformed or fewer than half of its non-padding media packets carry
+  valid redundancy. The transform forwards every encoded frame unchanged, but
+  its observational worker is part of the tuned row's measured browser path.
+  Stock calls do not attach that transform and report the negotiated RED feature
+  from their live SDP descriptions.
 - **`inband_fec`**: needs both descriptions and both live codecs to carry
   `useinbandfec=1`.
 - **`dred`**: true when both descriptions carry a DRED parameter. The pinned
