@@ -86,7 +86,7 @@ memory per worker. No grader competes with a live capture.
   before a capture starts, so it competes with nothing from the one before it.
 - **Interrupts.** The kernel kills every grader with the runner. A run stopped by
   anything but Ctrl-C leaves its staging directory, named `tmp*`, beside the output.
-  The workflow removes it before the next run. After a manual run, remove it yourself.
+  The workflow's machine is wiped after each job. After a manual run, remove it yourself.
 
 ## Adapter contract
 

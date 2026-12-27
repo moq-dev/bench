@@ -152,6 +152,7 @@
               age
               bun
               nodejs_24
+              jq
               # Both publish and site tests render synthetic clips with drawtext and libx264.
               ffmpeg-headless
               git
