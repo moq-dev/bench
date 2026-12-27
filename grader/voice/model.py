@@ -9,9 +9,12 @@ from pathlib import Path
 
 from ..stamp import default_cache, fetch
 
+# NVIDIA's nvidia/parakeet-tdt-0.6b-v2 is CC-BY-4.0 and k2-fsa/sherpa-onnx
+# is Apache-2.0. Mirror the pinned archive because the upstream asr-models
+# release tag is mutable.
 MODEL = (
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+    "https://corpus.moq.dev/voice-epoch-1/models/"
+    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8-6fc4426b.tar.bz2",
     "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
 )
 ASR_MODEL_SHA256 = MODEL[1]
