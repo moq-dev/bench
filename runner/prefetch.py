@@ -6,6 +6,7 @@ from pathlib import Path
 from grader import perceptual
 from grader.stamp import SPEECH, VIDEO, VOICE_ASSETS, VOICE_MANIFEST, default_cache, fetch
 from grader.voice.model import model_dir
+from .host import exclusive
 
 
 def prefetch(suite: str = "all", cache: Path | None = None) -> None:
@@ -31,7 +32,8 @@ def main(argv=None):
     parser.add_argument("--suite", choices=("av", "voice", "all"), default="all")
     parser.add_argument("--cache", type=lambda value: Path(value).expanduser(), default=default_cache())
     args = parser.parse_args(argv)
-    prefetch(args.suite, args.cache)
+    with exclusive():
+        prefetch(args.suite, args.cache)
 
 
 if __name__ == "__main__":
