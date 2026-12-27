@@ -134,7 +134,10 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     expected_moq = _expected_moq_revision(diagnostic)
     for component in row.components:
         pin = versions.get(component) if isinstance(versions, dict) else None
-        valid_pin = isinstance(pin, str) and (PIN.fullmatch(pin) or (diagnostic and pin == "unpinned"))
+        valid_pin = isinstance(pin, str) and (
+            PIN.fullmatch(pin)
+            or (diagnostic and pin == "unpinned" and component in ("moq", "moq-relay"))
+        )
         if not valid_pin:
             raise mismatch(f"versions.{component}", "version or commit", pin, f"missing pin for {component}")
         if component in ("moq", "moq-relay") and pin != expected_moq:

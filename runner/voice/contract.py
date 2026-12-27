@@ -182,7 +182,10 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("versions", "pinned versions", versions, "runtime component pins are required")
     for name, pin in versions.items():
         component = name.rsplit(".", 1)[-1]
-        valid_pin = isinstance(pin, str) and (_PIN.fullmatch(pin) or (diagnostic and pin == "unpinned"))
+        valid_pin = isinstance(pin, str) and (
+            _PIN.fullmatch(pin)
+            or (diagnostic and pin == "unpinned" and component in ("moq", "moq-relay"))
+        )
         if not valid_pin:
             raise mismatch(f"versions.{name}", "pinned version or commit", pin, "invalid runtime component pin")
         if component in ("moq", "moq-relay") and pin != expected_moq:

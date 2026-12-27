@@ -128,7 +128,7 @@ def _number(value) -> str:
     return f"{value:.2f}" if isinstance(value, float) else str(value)
 
 
-def collect_metrics(root: Path) -> dict[tuple[str, str, str], dict[str, object]]:
+def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str, str, str], dict[str, object]]:
     """Read one-seed reports from a quick output tree without trusting indexes."""
     rows: dict[tuple[str, str, str], dict[str, object]] = {}
     if not root.is_dir():
@@ -150,15 +150,20 @@ def collect_metrics(root: Path) -> dict[tuple[str, str, str], dict[str, object]]
             adapter, scenario, mode = relative[-6], relative[-4], relative[-3]
             metrics = {label: _value(report, path) for label, path in AV_METRICS}
             key = ("av", adapter, f"{scenario}/{mode}")
+        if plan is not None:
+            allowed = ((key[0] == "av" and key[1] in plan.av and key[2].split("/", 1)[0] in AV_SCENARIOS)
+                       or (key[0] == "voice" and key[1] in plan.voice and key[2] in VOICE_PROFILES))
+            if not allowed:
+                continue
         if key in rows:
             raise ValueError(f"duplicate quick report for {key}")
         rows[key] = metrics
     return rows
 
 
-def render_summary(root: Path, compare: Path | None = None) -> str:
+def render_summary(root: Path, compare: Path | None = None, plan: QuickPlan | None = None) -> str:
     """Render paired objective metrics and optional deltas from an earlier run."""
-    current = collect_metrics(root)
+    current = collect_metrics(root, plan)
     lines = ["Quick diagnostic summary", ""]
     for kind, title, metric_set in (("av", "A/V", AV_METRICS), ("voice", "Voice", VOICE_METRICS)):
         rows = [(key, values) for key, values in sorted(current.items()) if key[0] == kind]
@@ -172,7 +177,7 @@ def render_summary(root: Path, compare: Path | None = None) -> str:
     if compare is not None:
         if not compare.is_dir():
             raise FileNotFoundError(compare)
-        previous = collect_metrics(compare)
+        previous = collect_metrics(compare, plan)
         lines.extend((f"Comparison to {compare}", ""))
         for key in sorted(set(current) | set(previous)):
             now, old = current.get(key), previous.get(key)
@@ -200,7 +205,7 @@ def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (),
         _run_av(output / "av", plan.av, resume=resume, keep_failed=keep_failed)
     if plan.voice:
         _run_voice(output / "voice", plan.voice, resume=resume, keep_failed=keep_failed)
-    summary = render_summary(output, compare)
+    summary = render_summary(output, compare, plan)
     print(summary, end="" if summary.endswith("\n") else "\n")
     return summary
 

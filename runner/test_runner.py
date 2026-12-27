@@ -190,6 +190,11 @@ class Runner(Folder):
                 transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000})
             transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
 
+    def test_diagnostic_rejects_unpinned_non_moq_component(self):
+        self.manifest["versions"] = {"chromium": "unpinned"}
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "chromium|pin"):
+            transport.verify(SENDER, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
+
     def test_quick_plan_and_paired_summary(self):
         self.assertEqual(select_plan("av", baseline=True).av, ("moq-native-direct", "webrtc-chrome-p2p"))
         self.assertEqual(select_plan("voice", baseline=True).voice, ("moq-js-direct", "webrtc-chrome-tuned"))
@@ -219,6 +224,14 @@ class Runner(Folder):
         failed.parent.mkdir(parents=True)
         failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
         self.assertNotIn("invalid A/V quick report path", render_summary(self.root / "quick"))
+
+    def test_quick_summary_filters_selected_plan(self):
+        extra = self.root / "quick/voice/moq-js-direct/blackout-1500-mid/sender/1/report.json"
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_text(json.dumps({"suite": "voice", "uplink": {}, "downlink": {}}))
+        summary = render_summary(self.root / "quick", plan=select_plan("av"))
+        self.assertNotIn("reply coverage", summary)
+        self.assertNotIn("moq-js-direct", summary)
 
     def test_diagnostic_receipt_binds_moq_source_identity(self):
         with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-a", "BENCH_MOQ_REVISION": "unpinned"}):
