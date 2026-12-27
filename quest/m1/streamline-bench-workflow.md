@@ -33,10 +33,6 @@ Implementation steps:
    all four-job secret-isolation guards passing.
 4. Run `just check` and `just ci`.
 
-## Waiting
-
-- moq-dev/bench: [moq-dev/bench#139](https://github.com/moq-dev/bench/pull/139) (stacked on [moq-dev/bench#129](https://github.com/moq-dev/bench/pull/129)) is merged so `.github/workflows/bench.yml`, `flake.nix`, and `site/test/workflow.test.ts` do not conflict. Check: both PRs are merged on `main`.
-
 ## Related
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - runs `bench.yml` for the first publication
