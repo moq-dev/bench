@@ -153,6 +153,9 @@ def runtime_inputs(name):
         yield Path("adapters/moq-native-direct/run")
     if name == "voice-moq-js":
         yield Path("adapters/moq-js-build")
+    if name in ("voice-webrtc-chrome", "voice-webrtc-livekit-live"):
+        # Loaded by new Worker(), outside the page's import graph.
+        yield Path("adapters/chromium/voice-track.mjs")
     if name in ("voice-moq-js", "voice-webrtc-chrome", "voice-webrtc-livekit-live",
                 "voice-webrtc-pion-live", "voice-websocket-tcp-netem", "voice-moq-native-netem"):
         adapter = name.removesuffix("-live").removesuffix("-netem")

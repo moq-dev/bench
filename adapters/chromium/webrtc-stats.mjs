@@ -1,12 +1,11 @@
 // Read live WebRTC sessions, for every browser row: getStats() reports and the SDP behind them.
 
-// LiveKit keeps its peer connections private. Observe their public stats and
-// SDP, with no external ICE servers in the isolated namespaces.
-export function liveKitPeers(receiving, observe) {
+// LiveKit keeps its peer connections private. Observe their public stats and SDP.
+export function liveKitPeers({ receiving, observe, iceServers }) {
 	const peers = [];
 	globalThis.RTCPeerConnection = class extends RTCPeerConnection {
 		constructor(config) {
-			super({ ...config, iceServers: [] });
+			super(iceServers ? { ...config, iceServers } : config);
 			peers.push(this);
 			observe?.(this);
 		}

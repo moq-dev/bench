@@ -274,14 +274,17 @@ export async function driveVoice(configPath, describe, run) {
 		if (['utterance', 'reply'].includes(name)) await emit(name === 'utterance' ? 'utterance_started' : 'first_audio', value.origin_ms);
 		if (interrupted) await signal('utterance', { origin_ms: (await interrupted).origin });
 	};
-	const signaled = (name, stop) => published(file(name), stop && file(stop));
+	const signaled = (name) => published(file(name));
 	let roomCapture;
+	const stopRoom = async () => {
+		roomCapture = await room.command('stop');
+	};
 	await session.page.exposeFunction('signal', signal);
 	await session.page.exposeFunction('signaled', signaled);
-	if (room) await session.page.exposeFunction('stopRoom', async () => (roomCapture = await room.command('stop')));
+	if (room) await session.page.exposeFunction('stopRoom', stopRoom);
 	const { rtt, offset } = await session.race(calibrate(session.page));
 	const { origin_ms, audio } = await session.race(run({ ...session, config, caller, clip, wav, room, emit, rtt, offset, signal, signaled }));
-	publish(timestamps, { origin_ms, audio: roomCapture?.audio ?? audio });
+	publish(timestamps, { origin_ms, audio: room ? roomCapture.audio : audio });
 }
 
 // Frame stdout for the Python writer. The worker awaits each acknowledgement, so nothing piles up.

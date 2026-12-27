@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { driveVoice, interfaceOf, monotonic, publish } from '../chromium/driver.mjs';
 
 const HERE = import.meta.dirname;
-const EVENTS = { utterance: 'utterance_started', reply: 'first_audio' };
 const [, , path, observed] = process.argv;
 const durationOf = (path) => (statSync(path).size - 44) / 96;
 
@@ -65,9 +64,7 @@ async function exchange(endpoint, path, description) {
 
 const describe = () => ({ page: join(HERE, 'peer.js') });
 
-async function run({ page, call, fail, config, caller, room, emit, clip, wav, rtt, offset, version, signaled }) {
-	let heard;
-	await page.exposeFunction('ready', (address) => void process.stdout.write(JSON.stringify({ ready: address }) + '\n'));
+async function run({ page, call, fail, config, caller, room, clip, wav, rtt, offset, version, signaled }) {
 	if (caller) {
 		await page.exposeFunction('exchange', (path, sdp) => exchange(config.impairment_endpoint, path, sdp));
 	} else {
@@ -75,24 +72,22 @@ async function run({ page, call, fail, config, caller, room, emit, clip, wav, rt
 		await page.exposeFunction('answer', () => answer.promise);
 		await page.exposeFunction('restartOffer', () => Promise.race([
 			restart.promise,
-			signaled('restart-offer', 'finish').then(() => null),
+			signaled('finish').then(() => null),
 		]));
 		await page.exposeFunction('restartAnswer', restarted.resolve);
 	}
-	// The far end as the room heard it, not as the page decoded it.
 	const { origin_ms, audio, ...result } = await call('run', {
 		role: config.role, tuned: config.adapter === 'webrtc-chrome-tuned',
 		min_latency_ms: config.min_latency_ms, endpoint: config.impairment_endpoint,
 		cold: config.call_mode === 'cold-connect', aec: Boolean(room),
 		clip_ms: durationOf(clip), peer_clip_ms: durationOf(caller ? config.downlink : config.uplink), offset,
 	});
-	server?.close();
 	publish(observed, {
 		...result, signaling, clock_rtt_ms: rtt, chromium: version,
 		media_interface: interfaceOf(result.live.hop.local.split(':')[0]),
 		...(room && { presentation: { device: 'room' }, room: { gain: config.gain, render_tap_ms: durationOf(wav) } }),
 	});
-	return { origin_ms, audio: heard ?? audio };
+	return { origin_ms, audio };
 }
 
 try {

@@ -8,7 +8,7 @@ const TAIL_MS = 10000
 globalThis.run = async ({ mode, sending, url, token, min_latency_ms, max_latency_ms }) => {
   const { Room, RoomEvent, setLogLevel } = LivekitClient
   setLogLevel('warn')
-  const connections = liveKitPeers(!sending)
+  const connections = liveKitPeers({ receiving: !sending })
   const room = new Room({ dynacast: false })
   let closing = false
   for (const event of [RoomEvent.Reconnecting, RoomEvent.SignalReconnecting, RoomEvent.Disconnected]) {

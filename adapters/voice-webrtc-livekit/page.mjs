@@ -8,7 +8,8 @@ const RATE = 48000;
 
 const waits = [];
 const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
-const peers = liveKitPeers(true, (peer) => watch(peer).catch(fail));
+// The Voice namespace reaches no STUN server.
+const peers = liveKitPeers({ receiving: true, iceServers: [], observe: (peer) => watch(peer).catch(fail) });
 
 // Record how long decoded audio waited in the jitter buffer, over each 100 ms of the call.
 async function watch(peer) {

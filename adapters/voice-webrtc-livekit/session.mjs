@@ -8,7 +8,7 @@ import { driveVoice, interfaceOf, monotonic } from '../chromium/driver.mjs';
 import { HOST, PORT, mintToken, startLiveKit } from '../chromium/livekit.mjs';
 import { peerHistory } from '../chromium/webrtc-stats.mjs';
 
-// The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
+// Keep recording for the original 2 s drain allowance after speech ends.
 const QUEUE_TAIL_MS = 2000;
 const describe = () => ({
 	page: join(import.meta.dirname, 'page.mjs'),
@@ -147,7 +147,7 @@ async function caller(page) {
 	const began = await post('/drain');
 	let audio;
 	if (room) {
-		({ audio } = await room.command('stop'));
+		await page.call('stopRoom');
 		config.metadata.render_tap = true;
 		// The agent must hear the room's last reflection of the recorded speaker.
 		await sleep(statSync(config.impulse).size / 192 + config.max_latency_ms);

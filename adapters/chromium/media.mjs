@@ -350,7 +350,7 @@ export async function voiceSource() {
 }
 
 export function voiceCapture(track) {
-	// As for A/V, allow two seconds of 10 ms blocks (cellular-deep).
+	// Match the two-second Voice drain allowance in 10 ms blocks.
 	const { readable } = new MediaStreamTrackProcessor({ track, maxBufferSize: 200 });
 	const first = Promise.withResolvers();
 	const blocks = Promise.withResolvers();
