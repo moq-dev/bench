@@ -18,18 +18,18 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept(rawVoice())).toThrow("unknown format 1 for voice");
 	expect(() => acceptVoice(raw())).toThrow("unknown format 1 for av");
 	expect(() => acceptVoice({ ...rawVoice(), schema_version: 5 })).toThrow("schema version 5");
-	expect(() => acceptVoice({ ...rawVoice(), schema_version: 17 })).toThrow("schema version 17");
-	expect(() => accept({ ...raw(), schema_version: 14 })).toThrow("schema version 14");
+	expect(() => acceptVoice({ ...rawVoice(), schema_version: 18 })).toThrow("schema version 18");
+	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
 	expect(() => accept({ ...raw(), schema_version: 12 })).toThrow("schema version 12");
 });
 
 test("requires the new rate and two-way blackout only in the new schemas", () => {
 	const av = raw();
-	expect(av.schema_version).toBe(13);
+	expect(av.schema_version).toBe(14);
 	av.metrics["video.vmaf.mean"].with = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"];
 	expect(() => accept(av)).toThrow("needs link.offered_bitrate_bps");
 	const call = rawVoice();
-	expect(call.schema_version).toBe(18);
+	expect(call.schema_version).toBe(19);
 	call.scenarios["blackout-1500-mid"].links.down.steps = [];
 	expect(() => acceptVoice(call)).toThrow("both directions");
 });

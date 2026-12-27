@@ -50,8 +50,7 @@ Steps:
 - Reread the notes in `publish/voice.json`, which the site prints beside the
   numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
   setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
-- Run the full `voice-epoch-1` matrix (151 cells × 3 seeds = 453 captures once
-  `trim-epoch-1-matrices.md` lands) by dispatching
+- Run the full `voice-epoch-1` matrix (151 cells × 3 seeds = 453 captures) by dispatching
   `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
   complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
@@ -68,6 +67,5 @@ Steps:
 
 ## Required
 
-- [Trim Epoch 1 A/V workloads and Voice uplink-blackout grid before lock](/quest/m0/trim-epoch-1-matrices.md) - locks the trimmed 151-cell Voice matrix
 - [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - protects the launch run from single contention blips
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix

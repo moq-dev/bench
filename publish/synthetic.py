@@ -224,6 +224,11 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
 def site(output: Path, lay_out):
     """Lay out several marked runs. The newest shows every kind of gap."""
     cells = list(matrix())
+    failed_cell = next(
+        cell
+        for cell in cells
+        if cell.adapter == "webrtc-mediasoup-sfu" and cell.mode == "receiver" and cell.scenario == "bw-drop"
+    )
     for run_id, commit in RUNS:
         root = output / "bundles" / run_id
         bundle(root, salt=run_id)
@@ -232,7 +237,7 @@ def site(output: Path, lay_out):
         if run_id == RUNS[-1][0]:
             for cell, status, reason in ((cells[12], "missing", "Not in this run"),
                                          (cells[31], "void", "SYNTHETIC: contended host"),
-                                         (cells[-3], "failed", "SYNTHETIC: adapter exited early")):
+                                         (failed_cell, "failed", "SYNTHETIC: adapter exited early")):
                 gaps[cell] = dict(status=status, reason=reason)
                 del captures[cell]
         lay_out(run, output, run.describe(captures, gaps, run_id, commit, "synthetic", run.machine()),
