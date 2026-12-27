@@ -26,7 +26,7 @@ pub async fn dial(
     traffic: &Traffic,
     outgoing: &origin::Producer,
     incoming: &origin::Producer,
-) -> anyhow::Result<moq_tokio::Connection> {
+) -> anyhow::Result<(moq_tokio::Client, moq_tokio::Connection)> {
     let mut config = moq_tokio::connect::Config::default();
     config.bind = Some((bind, 0).into());
     // The peer's certificate is generated for this run.
@@ -36,9 +36,10 @@ pub async fn dial(
         .with_publisher(outgoing)
         .with_subscriber(incoming.clone())
         .with_stats(traffic.session());
-    Ok(client
+    let connection = client
         .connect(format!("moqt://{peer}").parse::<url::Url>()?)
-        .await?)
+        .await?;
+    Ok((client, connection))
 }
 
 /// The interface holding `ip`.
@@ -60,7 +61,7 @@ fn addresses(interface: &str, like: IpAddr) -> anyhow::Result<Vec<IpAddr>> {
         .collect())
 }
 
-/// Stay connected from whichever address the media interface holds, redialing when it changes.
+/// Stay connected from whichever address the media interface holds, migrating when it changes.
 async fn connected(
     args: Arc<Args>,
     interface: String,
@@ -71,7 +72,7 @@ async fn connected(
 ) -> anyhow::Result<()> {
     let mut bound = args.bind_ip;
     loop {
-        let connection = dial(
+        let (client, connection) = dial(
             bound,
             args.impairment_endpoint,
             &traffic,
@@ -82,15 +83,17 @@ async fn connected(
         eprintln!("connected from {:?}", connection.observed_address());
         // The replaced connection is dropped only now, so the broadcasts never go offline between.
         current.send_replace(Some(connection));
-        bound = loop {
+        loop {
             tokio::time::sleep(TICK).await;
             let held = addresses(&interface, bound)?;
             if let Some(rotated) = held.first()
                 && !held.contains(&bound)
             {
-                break *rotated;
+                client.rebind((*rotated, 0).into())?;
+                eprintln!("rebound from {bound} to {rotated}");
+                bound = *rotated;
             }
-        };
+        }
     }
 }
 

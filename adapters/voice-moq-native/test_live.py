@@ -123,9 +123,10 @@ class Live(unittest.TestCase):
         self.each("cold-connect-200", lambda manifest, _, heard: (
             self.assertGreater(heard["up"], 0), self.assertEqual(manifest["connects"], 1)))
 
-    def test_rebind_reconnects(self):
+    def test_rebind_migrates(self):
         def check(manifest, report, heard):
             self.assertEqual(report["rebinds"], 1)
+            self.assertEqual(manifest["connects"], 1)
             first, second = manifest["agent"]["peer_history"]
             self.assertTrue(first.startswith("10.231.0.1:") and second.startswith("10.231.0.3:"))
             self.assertEqual(manifest["hop"]["local"], second)
