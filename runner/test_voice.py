@@ -171,8 +171,8 @@ class VoiceRunner(Isolated):
 
     def test_epoch_profiles_and_seeds(self):
         cells = list(voice_matrix())
-        self.assertEqual(len(cells), 201)
-        self.assertEqual(len(matrix.voice_profiles()), 26)
+        self.assertEqual(len(cells), 151)
+        self.assertEqual(len(matrix.voice_profiles()), 21)
         self.assertFalse(any(name.startswith("cellular-") for name in matrix.voice_profiles()))
         self.assertEqual(VOICE_SEEDS, (1, 2, 3))
         self.assertIn("nat-rebind", {cell.profile for cell in cells})
@@ -180,8 +180,8 @@ class VoiceRunner(Isolated):
         for cell in cells:
             self.assertIn("seed = 3", cell.profile_text(3))
         # Every placement runs at the default budget, and the sweep changes only the budget.
-        for length in (200, 500, 1500):
-            for placement in ("early", "mid", "end"):
+        for length in (500, 1500):
+            for placement in ("mid", "end"):
                 self.assertEqual(latency_budget(scenario_policy(f"blackout-{length}-{placement}")), 750)
         sweep = {f"pareto-{length}-{budget}": (f"blackout-{length}-mid", budget) for length in (500, 1500) for budget in (150, 350, 1500, 3000)}
         sweep["pareto-1500-1500-end"] = ("blackout-1500-end", 1500)
@@ -195,7 +195,7 @@ class VoiceRunner(Isolated):
             return tomllib.loads(VoiceCell("ws-opus", name).profile_text(2))[way].get("steps", [])
 
         dropout = lambda start, end: [dict(at=start, bits_per_second=1_000_000, loss=1.0), dict(at=end, bits_per_second=1_000_000, loss=0.0)]
-        self.assertEqual(steps("blackout-200-end"), dropout("5.8s", "6s"))
+        self.assertEqual(steps("blackout-500-end"), dropout("5.5s", "6s"))
         self.assertEqual(steps("tts-blackout-2000", "down"), dropout("0.5s", "2.5s"))
         for name in matrix.voice_profiles():
             policy = scenario_policy(name)
@@ -335,6 +335,22 @@ class VoiceRunner(Isolated):
                 with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "signaling"):
                     self.verify(data)
             side["signaling"] = sockets
+
+    def test_diagnostic_accepts_active_local_moq_revision_only(self):
+        data = self.adapter("moq-native-direct", max_latency_ms=750)
+        data["agent"] = {**data["agent"], "max_latency_ms": 750}
+        data["versions"] = {"caller.moq": "unpinned", "agent.moq": "unpinned"}
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}):
+            with self.assertRaisesRegex(ValueError, "moq|pin"):
+                self.verify(data)
+            self.verify(data, diagnostic=True)
+
+    def test_diagnostic_rejects_unpinned_non_moq_component(self):
+        data = self.adapter("moq-native-direct", max_latency_ms=750)
+        data["agent"] = {**data["agent"], "max_latency_ms": 750}
+        data["versions"] = {"caller.moq": "unpinned", "agent.moq": "unpinned", "caller.chromium": "unpinned"}
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "chromium|pin"):
+            self.verify(data, diagnostic=True)
 
     def test_webrtc_signaling_rebind(self):
         data = self.adapter("webrtc-pion-p2p")

@@ -14,7 +14,7 @@ from grader.voice.model import model_dir
 from grader.voice.report import SCHEMA_VERSION, validate
 from ..batch import measure
 from ..build import build
-from ..bundle import Diagnostic, diagnostic_flags, selected_seeds, staged
+from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, staged
 from ..host import exclusive, sample
 from ..matrix import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
@@ -51,7 +51,8 @@ def _validate_role_assets(work: Path) -> None:
 
 @checked
 def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: float,
-           min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS, *, keep_failed=False):
+           min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS, *, keep_failed=False,
+           diagnostic: bool = False):
     """Capture one call and verify everything but its scores."""
     row = VOICE_ROWS[cell.adapter]
     policy = scenario_policy(cell.profile)
@@ -88,12 +89,12 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
         metadata["rebind_window_ms"] = 500
     metadata.update(scenario=cell.profile, scenario_kind=policy["kind"])
     metadata_path.write_text(json.dumps(metadata))
-    manifest, verified = verify_call(work, cell, seed, floor, latency)
+    manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
     write_impairment_report(work / "impairment.report.json", verified)
     present(row, policy["kind"], manifest.raw, work)
 
 
-def verify_call(path, cell, seed, floor, latency):
+def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     policy = scenario_policy(cell.profile)
     direction = policy["direction"]
     backend = path / "backend.json"
@@ -102,7 +103,8 @@ def verify_call(path, cell, seed, floor, latency):
     manifest = verify_adapter(
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
-        require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None)
+        require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
+        diagnostic=diagnostic)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
@@ -147,7 +149,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         raise ValueError("min_latency_ms must not exceed max_latency_ms")
     diagnostic = None
     if adapter is not None or profile is not None or seeds is not None or keep_failed or resume:
-        diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms)
+        diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms, diagnostic_source_identity())
     elif max_latency_ms != VOICE_DEFAULT_LATENCY_MS or min_latency_ms != VOICE_DEFAULT_MIN_LATENCY_MS:
         raise ValueError("full Voice publication uses the epoch default latency bounds")
     if profile is not None:
@@ -165,7 +167,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
             raise ValueError("wrong diagnostic profile")
         policy = scenario_policy(cell.profile)
         _, verified = verify_call(path, cell, seed, min_latency_budget(policy, min_latency_ms),
-                                  latency_budget(policy, max_latency_ms))
+                                  latency_budget(policy, max_latency_ms), diagnostic=True)
         if verified.as_dict() != json.loads((path / "impairment.report.json").read_text()):
             raise ValueError("wrong impairment verdict")
         check_report(cell, path)
@@ -184,7 +186,8 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
 
         def captured(cell, seed, work):
-            record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms, keep_failed=keep_failed)
+            record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms,
+                   keep_failed=keep_failed, diagnostic=diagnostic is not None)
             return source
 
         completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,

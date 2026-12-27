@@ -189,58 +189,6 @@
    "filter add dev veth-b egress matchall action pass",
    "qdisc change dev veth-b parent 2:1 handle 3: tbf rate 700000bit burst 1514 limit 8750",
    "qdisc change dev veth-b parent 2:1 handle 3: tbf rate 4000000bit burst 1514 limit 50000"
-  ],
-  "workloads/game-stream/sender": [
-   "qdisc add dev veth-a root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 10ms rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-a parent 2:1 handle 3: tbf rate 4000000bit burst 1514 limit 500000",
-   "qdisc add dev veth-a clsact",
-   "filter add dev veth-a egress matchall action pass",
-   "qdisc change dev veth-a parent 2:1 handle 3: tbf rate 450000bit burst 1514 limit 56250",
-   "qdisc change dev veth-a parent 2:1 handle 3: tbf rate 4000000bit burst 1514 limit 500000",
-   "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 10ms rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-b clsact",
-   "filter add dev veth-b egress matchall action pass"
-  ],
-  "workloads/game-stream/receiver": [
-   "qdisc add dev veth-a root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 10ms rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-a clsact",
-   "filter add dev veth-a egress matchall action pass",
-   "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 10ms rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-b parent 2:1 handle 3: tbf rate 4000000bit burst 1514 limit 500000",
-   "qdisc add dev veth-b clsact",
-   "filter add dev veth-b egress matchall action pass",
-   "qdisc change dev veth-b parent 2:1 handle 3: tbf rate 450000bit burst 1514 limit 56250",
-   "qdisc change dev veth-b parent 2:1 handle 3: tbf rate 4000000bit burst 1514 limit 500000"
-  ],
-  "workloads/screen-share/sender": [
-   "qdisc add dev veth-a root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 30ms 5ms distribution normal rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-a parent 2:1 handle 3: tbf rate 1000000bit burst 1514 limit 250000",
-   "qdisc add dev veth-a clsact",
-   "filter add dev veth-a egress matchall action pass",
-   "qdisc change dev veth-a parent 2:1 handle 3: tbf rate 300000bit burst 1514 limit 75000",
-   "qdisc change dev veth-a parent 2:1 handle 3: tbf rate 1000000bit burst 1514 limit 250000",
-   "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 30ms 5ms distribution normal rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-b clsact",
-   "filter add dev veth-b egress matchall action pass"
-  ],
-  "workloads/screen-share/receiver": [
-   "qdisc add dev veth-a root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-a parent 1:1 handle 2: netem delay 30ms 5ms distribution normal rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-a clsact",
-   "filter add dev veth-a egress matchall action pass",
-   "qdisc add dev veth-b root handle 1: tbf rate 100gbit burst 1514 limit 151400000",
-   "qdisc add dev veth-b parent 1:1 handle 2: netem delay 30ms 5ms distribution normal rate 100gbit limit 100000 seed 3",
-   "qdisc add dev veth-b parent 2:1 handle 3: tbf rate 1000000bit burst 1514 limit 250000",
-   "qdisc add dev veth-b clsact",
-   "filter add dev veth-b egress matchall action pass",
-   "qdisc change dev veth-b parent 2:1 handle 3: tbf rate 300000bit burst 1514 limit 75000",
-   "qdisc change dev veth-b parent 2:1 handle 3: tbf rate 1000000bit burst 1514 limit 250000"
   ]
  },
  "voice": {
@@ -252,14 +200,6 @@
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 1ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 1ms seed 3"
   ],
-  "blackout-1500-early": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
   "blackout-1500-end": [
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
@@ -269,38 +209,6 @@
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
   ],
   "blackout-1500-mid": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "blackout-200-early": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "blackout-200-end": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "blackout-200-mid": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "blackout-500-early": [
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",

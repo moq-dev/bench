@@ -29,6 +29,7 @@ from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenar
 from .testing import Folder, in_netns, on_linux, receipts
 from .voice import network
 from .voice.matrix import VOICE_ROWS, VoiceCell, voice_profiles
+from .quick import collect_metrics, render_summary, select_plan
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
@@ -180,6 +181,65 @@ class Runner(Folder):
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
 
+    def test_diagnostic_accepts_active_local_moq_revision_only(self):
+        cell = Cell("moq-native-direct", "livetok-parity", "low-bw", "sender")
+        self.manifest.update(adapter=cell.adapter, transport="quic", topology="direct", versions={"moq": "unpinned"},
+                             hop={"local": "10.231.0.1:1", "remote": "10.231.0.2:2"})
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}):
+            with self.assertRaisesRegex(ValueError, "moq|pin"):
+                transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000})
+            transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
+
+    def test_diagnostic_rejects_unpinned_non_moq_component(self):
+        self.manifest["versions"] = {"chromium": "unpinned"}
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "chromium|pin"):
+            transport.verify(SENDER, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
+
+    def test_quick_plan_and_paired_summary(self):
+        self.assertEqual(select_plan("av", baseline=True).av, ("moq-native-direct", "webrtc-chrome-p2p"))
+        self.assertEqual(select_plan("voice", baseline=True).voice, ("moq-js-direct", "webrtc-chrome-tuned"))
+        av = self.root / "quick/av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
+        av.parent.mkdir(parents=True)
+        av.write_text(json.dumps({"video": {"vmaf": {"mean": 90}, "frames_received_pct": 99,
+                                               "freeze_pct": 1, "latency_ms": {"p95": 120},
+                                               "recovery": {"time_to_latency_ms": 400}}}))
+        voice = self.root / "quick/voice/moq-js-direct/blackout-1500-mid/sender/1/report.json"
+        voice.parent.mkdir(parents=True)
+        voice.write_text(json.dumps({"suite": "voice", "uplink": {"wer": 0.1, "speech_coverage_pct": 98,
+                                                                      "end_of_turn_ms": 200, "trailing_lost_ms": 0,
+                                                                      "rebind_words_lost": 0},
+                                     "downlink": {"speech_coverage_pct": 99, "ttfa_ms": 300}}))
+        summary = render_summary(self.root / "quick")
+        self.assertIn("vmaf", summary)
+        self.assertIn("reply coverage", summary)
+        previous = self.root / "previous"
+        previous.mkdir()
+        prior = previous / "av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
+        prior.parent.mkdir(parents=True, exist_ok=True)
+        prior.write_text(json.dumps({"video": {"vmaf": {"mean": 89}, "frames_received_pct": 99,
+                                                  "freeze_pct": 1, "latency_ms": {"p95": 120},
+                                                  "recovery": {"time_to_latency_ms": 400}}}))
+        self.assertIn("vmaf=89->90 (delta 1)", render_summary(self.root / "quick", previous))
+        failed = self.root / "quick/av.failed/graded/report.json"
+        failed.parent.mkdir(parents=True)
+        failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
+        self.assertNotIn("invalid A/V quick report path", render_summary(self.root / "quick"))
+
+    def test_quick_summary_filters_selected_plan(self):
+        extra = self.root / "quick/voice/moq-js-direct/blackout-1500-mid/sender/1/report.json"
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_text(json.dumps({"suite": "voice", "uplink": {}, "downlink": {}}))
+        summary = render_summary(self.root / "quick", plan=select_plan("av"))
+        self.assertNotIn("reply coverage", summary)
+        self.assertNotIn("moq-js-direct", summary)
+
+    def test_diagnostic_receipt_binds_moq_source_identity(self):
+        with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-a", "BENCH_MOQ_REVISION": "unpinned"}):
+            first = bundle.Diagnostic(self.root / "first", False, None, None, bundle.diagnostic_source_identity())
+        with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-b", "BENCH_MOQ_REVISION": "unpinned"}):
+            second = bundle.Diagnostic(self.root / "second", False, None, None, bundle.diagnostic_source_identity())
+        self.assertNotEqual(first.receipt({"evidence": "hash"}), second.receipt({"evidence": "hash"}))
+
     def test_cpu_only_video(self):
         for key in ("encoder", "decoder"):
             for backend in ("VAAPI", "VA-API", "NVDEC", "nvenc", "V4L2", "VideoToolbox", "MediaCodec", "D3D11", "CUDA"):
@@ -225,6 +285,7 @@ class Runner(Folder):
         cells = runner.select("moq-js-direct", "livetok-parity", "3g", "receiver")
         self.assertEqual([(cell.scenario, cell.mode) for cell in cells], [("clean", "receiver"), ("3g", "receiver")])
         self.assertFalse(runner.select(None, "workloads", "3g", None))
+        self.assertNotIn("workloads", GROUPS)
         self.assertFalse(runner.select(SENDER.adapter, None, None, "receiver"))
         self.assertEqual(bundle.selected_seeds([2, 3, 2], SEEDS), (2, 3))
         for invalid in ([], [0], [1, 4]):
@@ -270,7 +331,8 @@ class Runner(Folder):
             seconds = int(path.parent.name)
             return range(seconds * runner.FPS)
 
-        for flags in (["--suite", "workloads"], ["--mode", "receiver"], ["--seed", "2", "--seed", "3"],
+        for flags in (["--suite", "bufferbloat"], ["--preset", "game-stream", "--adapter", "webrtc-chrome-p2p", "--scenario", "av-bloat"],
+                      ["--mode", "receiver"], ["--seed", "2", "--seed", "3"],
                       ["--keep-failed"], ["--resume"]):
             output, measured = self.root / flags[0], []
             with (self.subTest(flags=flags), patch.object(sys, "argv", ["runner", str(output), *flags]),
@@ -282,6 +344,8 @@ class Runner(Folder):
                 runner.main()
                 self.assertTrue(measured)
                 self.assertEqual({seed for _, seed in measured}, {2, 3} if "--seed" in flags else set(SEEDS))
+                if "--preset" in flags:
+                    self.assertEqual({cell.latency_budget for cell, _ in measured if cell.scenario != "clean"}, {(200, 1000)})
                 self.assertFalse((output / "index.json").exists())
 
     def test_contract_error_names_requested_cell_and_observation(self):
@@ -390,12 +454,11 @@ class Runner(Folder):
                 bundle.clean(good, bundle.metrics(good))
 
     def test_latency_budget_contract(self):
-        game = Cell("webrtc-chrome-p2p", "workloads", "game-stream", "sender")
+        game = Cell("webrtc-chrome-p2p", "bufferbloat", "av-bloat", "sender", 200, 1000)
         self.assertEqual(game.latency_budget, (200, 1000))
-        self.assertEqual(Cell("webrtc-chrome-p2p", "workloads", "screen-share", "sender").latency_budget, (1000, 1000))
         steps = [dict(direction="up", at_ms=at, bits_per_second=rate, scheduled_ms=35000 + at, applied_ms=35001 + at)
                  for at, rate in ((10000, 450_000), (25000, 4_000_000))]
-        self.impaired.update(profile="game-stream", steps=steps, scored=self.scored("game-stream"))
+        self.impaired.update(profile="av-bloat", steps=steps, scored=self.scored("av-bloat"))
         with self.assertRaisesRegex(ValueError, "missing latency_budget"):
             self.verify(game)
         # Chrome P2P supports a minimum floor (jitterBufferTarget) only and reports applied_max_ms as null.
@@ -420,19 +483,21 @@ class Runner(Folder):
                     with self.assertRaisesRegex(ValueError, f"cannot enforce {field}"):
                         self.verify(game)
         # MoQ supports both bounds, but min cannot exceed max.
-        native = Cell(NATIVE["adapter"], "workloads", "game-stream", "sender")
+        native = Cell(NATIVE["adapter"], "bufferbloat", "av-bloat", "sender", 200, 1000)
+        self.assertFalse(ROWS[native.adapter].supports_budget(200, 1000))
+        self.assertTrue(ROWS[native.adapter].supports_budget(1000, 1000))
         self.manifest.update(NATIVE, hop=self.manifest.pop("ice_pair"))
         self.manifest["latency_budget"]["applied_max_ms"] = 1000
         self.verify(native)
         self.manifest["latency_budget"]["applied_min_ms"] = 1200
         with self.assertRaisesRegex(ValueError, "exceeds"):
             self.verify(native)
-        # One-sided diagnostic overrides that invert a workload's preset default are rejected up front.
+        # Diagnostic overrides with an inverted latency range are rejected up front.
         from . import __main__ as runner_main
         with self.assertRaisesRegex(ValueError, "must not exceed"):
-            runner_main.run(self.root / "inv", adapter="webrtc-chrome-p2p", scenario="game-stream", max_latency_ms=100)
+            runner_main.run(self.root / "inv", adapter="webrtc-chrome-p2p", scenario="av-bloat", min_latency_ms=1200, max_latency_ms=100)
         with self.assertRaisesRegex(ValueError, "empty matrix"):
-            runner_main.run(self.root / "skip", adapter=native.adapter, scenario="game-stream")
+            runner_main.run(self.root / "skip", adapter=native.adapter, scenario="does-not-exist")
 
     def test_lock_and_contention(self):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
@@ -510,6 +575,7 @@ class Runner(Folder):
 
     def test_matrix(self):
         cells = list(matrix())
+        self.assertEqual(len(cells), 92)
         for scenario in SCENARIOS.values():
             self.assertFalse({"label", "about"} & scenario.keys())
         expected = {
@@ -519,9 +585,7 @@ class Runner(Folder):
             for mode in row.modes(scenario)
         }
         self.assertCountEqual(cells, expected)
-        self.assertEqual({cell.adapter for cell in cells if cell.scenario == "game-stream"},
-                         {"webrtc-chrome-p2p", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
-        self.assertEqual({cell.adapter for cell in cells if cell.scenario == "screen-share"}, ROWS.keys())
+        self.assertNotIn("workloads", GROUPS)
         both = {cell.adapter for cell in cells if cell.scenario != "clean" and cell.mode == "receiver"}
         self.assertEqual(both, {"moq-js-direct", "moq-js-relay", "moq-native-relay", "webrtc-livekit-sfu", "webrtc-mediasoup-sfu"})
         self.assertEqual(len(set(SEEDS)), 3)

@@ -16,7 +16,7 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   Chrome 160 is the stable release (planned for 2027-01-05), because the MoQ JS
   rows need its default `WebTransport.getStats()` send-rate estimates.
 - ✅ No retries: one disturbed capture ends a run, so the host that measures must
-  stay quiet for all 327 (rejected: recording a disturbed capture again).
+  stay quiet for all 276 (rejected: recording a disturbed capture again).
 - ✅ "wtf trim it down, use nixos, and set nice levels if you have to": the A/V
   matrix keeps only tests that no other repeats, and runs are measured on `nixos`
   with priority over other work there (rejected: cloud VMs created for each run).
@@ -63,9 +63,8 @@ Steps:
   seed 1 on 2026-12-24 found no fault of ours, but nothing has recorded the impaired cells
   at seeds 2 and 3, graded a whole run in batches, or sealed one. Its scores must not lead
   to a change in a gate, profile, formula or matrix.
-- Run the full matrix (92 cells × 3 seeds = 276 captures once
-  `trim-epoch-1-matrices.md` lands, about 4¾ hours including grading on 8
-  cores) by dispatching `.github/workflows/bench.yml` with `run` and
+- Run the full matrix (92 cells × 3 seeds = 276 captures, about 4¾ hours including
+  grading on 8 cores) by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.
 - Up to 2 `ContendedHost` voids may retry automatically and are recorded in
   `run.json`; a 3rd contention void or any adapter/grade failure still ends the
@@ -86,13 +85,8 @@ Steps:
 
 ## Required
 
-- [Trim Epoch 1 A/V workloads and Voice uplink-blackout grid before lock](/quest/m0/trim-epoch-1-matrices.md) - locks the trimmed 92-cell A/V matrix
 - [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - protects the multi-hour launch run from single contention blips
 
 ## Closes
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6)
-
-## Related
-
-- [Add a fast single-seed MoQ inner-loop benchmark](/quest/m3/fast-moq-inner-loop.md) - non-blocking developer inner loop

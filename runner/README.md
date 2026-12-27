@@ -37,7 +37,7 @@ Start a failed full run again in a new directory.
 
 Both runners accept `--adapter`, repeatable `--seed 1|2|3`, `--keep-failed` and
 `--resume`. Select a Voice scenario with `--profile`. For A/V, combine
-`--suite bufferbloat|livetok-parity|workloads`, `--scenario` and
+`--suite bufferbloat|livetok-parity`, `--scenario` and
 `--mode sender|receiver`. An empty intersection is an error. The runner checks
 Clean first for the selected rows and seeds. A relay or SFU uses its shared
 sender Clean baseline even for a receiver run. Omitting `--seed` selects all three.
@@ -48,11 +48,31 @@ quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter web
 quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1 --resume
 ```
 
+### Fast MoQ inner loop
+
+Use the diagnostic quick runner when iterating on a local MoQ checkout. It
+uses seed 1 and runs `moq-native-direct` for `clean`, `cellular-step`, and
+`av-bloat`, plus `moq-js-direct` for `clean`, `blackout-1500-mid`,
+`tts-blackout-2000`, and `nat-rebind`.
+
+```sh
+nix develop --override-input moq path:../moq --command just quick
+nix develop --override-input moq path:../moq --command just quick --suite av --baseline
+python3 -m runner.quick .tmp/quick --resume --compare .tmp/quick-pinned
+```
+
+The command is diagnostic only. It never writes `index.json`, still enforces
+the shared netem and Clean gates, and prints quality metrics paired with
+coverage, freezes or silence, latency, and recovery. A local flake revision is
+accepted for these diagnostic captures and recorded in each runtime manifest.
+Full matrix runs and publication checks continue to require the exact
+`flake.lock` MoQ revision.
+
 Any filter, A/V latency override, `--keep-failed` or `--resume` makes the run
 diagnostic. It never writes `index.json`. Diagnostics grade one seed at a time
 and save each accepted directory immediately. Add `--resume` to reuse it after
 a later failure. The runner compares the evidence hashes in `.verified.json`
-and rechecks the profile, transport, impairment and grades. It measures changed
+and rechecks the active MoQ source identity, profile, transport, impairment and grades. It measures changed
 seeds again and refuses destinations containing `index.json`. Move notes and
 extra files outside a seed directory before resuming. The runner refuses to
 replace a seed containing unexpected entries. Use a fresh destination to
@@ -103,7 +123,7 @@ roles crosses the impaired link. All file paths are absolute.
 | `--control-dir` | Empty directory shared by both roles for signaling files, Unix sockets and `origin.json` |
 | `--input-video`, `--input-audio` | Sending role only. Read-only stamped Y4M and WAV. Play both in real time from a shared monotonic origin |
 | `--output-video`, `--output-audio`, `--timestamps-out` | Receiving role only. Presentations, including gaps and repeats, per the [grader contract](../grader/README.md), timed as [below](#presentation) |
-| `--min-latency-ms`, `--max-latency-ms` | Optional decoupled playout floor and skip ceiling in ms (set on `workloads/*` scenarios or diagnostic overrides). Adapters apply only bounds their own stack can enforce and report `latency_budget` with `null` for unsupported bounds |
+| `--min-latency-ms`, `--max-latency-ms` | Optional decoupled playout floor and skip ceiling in ms for diagnostic runs. Adapters apply only bounds their own stack can enforce and report `latency_budget` with `null` for unsupported bounds |
 | `--manifest-out` | Write this role's JSON observations below |
 
 1. Signal through `--control-dir`, never across the link unless the protocol
@@ -354,7 +374,7 @@ The reverse path uses `seed ^ 0x5A17` so feedback has a distinct loss
 sequence in both sender and receiver modes. The runner verifies both
 seeds against the kernel readback.
 
-In A/V schema 13, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
+In A/V schema 14, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
 and as the clip ends. Each veth has a `clsact` match-all pass action that counts
 bytes before drops. Its growth in the media direction is `verdict.offered_bytes`.
 The filter reads bracket the queue reads in the same two batches.
@@ -606,7 +626,7 @@ the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitt
 floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
 rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
 
-Voice schema 18 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+Voice schema 19 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 

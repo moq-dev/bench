@@ -68,4 +68,13 @@ Override the pinned `moq` checkout locally while testing MoQ fixes:
 
 ```bash
 nix develop --override-input moq path:../moq
+nix develop --override-input moq path:../moq --command just quick
 ```
+
+`just quick` runs one deterministic seed through the five-scenario diagnostic
+inner loop (`clean`, `cellular-step`, `av-bloat`, `blackout-1500-mid`,
+`tts-blackout-2000`, and `nat-rebind`). It keeps the normal netem, runtime
+manifest, and Clean gates, never writes `index.json`, and prints paired
+quality, coverage, interruption, and recovery metrics. Use `--suite av|voice`,
+`--baseline`, `--adapter`, `--resume`, or `--compare PATH` to narrow or compare
+the run. The output defaults to `.tmp/quick`.
