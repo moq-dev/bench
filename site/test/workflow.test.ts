@@ -101,7 +101,12 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 		// Only the machine that measures is wiped with the run on it, so it sends the same file again if that failed.
 		const { "continue-on-error": tolerated, id, ...upload } = sent;
 		expect([from, tolerated ?? false]).toEqual([from, from === "measure"]);
-		const second = { ...upload, id: "resealed", if: `!cancelled() && steps.${id}.outcome == 'failure'` };
+		const second = {
+			...upload,
+			id: "resealed",
+			if: `!cancelled() && steps.${id}.outcome == 'failure'`,
+			...(from === "measure" && { with: { ...upload.with, overwrite: false } }),
+		};
 		expect(again).toEqual(tolerated ? [second] : []);
 		expect(jobs[from].outputs?.artifact).toBe(
 			`\${{ ${[...again, sent].map((each) => `steps.${each.id}.outputs.artifact-id`).join(" || ")} }}`,
