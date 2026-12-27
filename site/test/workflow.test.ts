@@ -120,7 +120,7 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 		expect(earlier.map((each) => each.if)).toEqual(
 			to === "upload"
 				? [
-						"github.run_attempt > 1 && inputs.action != 'publish' && inputs.action != 'deploy' && needs.measure.result != 'success'",
+						"github.run_attempt > 1 && inputs.action != 'publish' && inputs.action != 'deploy' && inputs.action != 'rehearse' && needs.measure.result != 'success'",
 						"inputs.action == 'publish'",
 					]
 				: [],
@@ -185,6 +185,16 @@ esac
 	]) {
 		expect(await accepts({ ...run, ...other })).toBeFalse();
 	}
+});
+
+test("a rehearsal is never published", () => {
+	// Later jobs need `upload`, and a rehearsal is measured by a run of this workflow that `publish` would accept.
+	expect(jobs.upload.if).toContain("(needs.measure.result == 'success' && inputs.action != 'rehearse' || ");
+	const names = (job: string) => jobs[job].steps.flatMap((each) => each.with?.name ?? []);
+	const name = `\${{ inputs.action == 'rehearse' && 'rehearsal' || 'run' }}`;
+	expect(names("measure")).toEqual([name, name]);
+	const taken = jobs.upload.steps.find((each) => each.with?.["run-id"]);
+	expect(taken?.with?.name).toBe("run");
 });
 
 test("GITHUB_TOKEN only reads, and checkouts do not keep it", () => {
