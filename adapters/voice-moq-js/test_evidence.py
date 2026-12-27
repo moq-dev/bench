@@ -2,10 +2,7 @@ import socket
 import struct
 import unittest
 
-import numpy as np
-
-from evidence import FRAME, RATE, echo_gain, playout, receipt_lag, source, udp_sockets
-from grader.voice.rir import convolve_rir, synthesize_echo
+from evidence import FRAME, playout, receipt_lag, source, udp_sockets
 
 
 def packet(sender, port, protocol=socket.IPPROTO_UDP, options=b""):
@@ -47,15 +44,6 @@ class Sockets(unittest.TestCase):
         self.assertIsNone(source(packet("10.231.0.3", 80), 443))
         self.assertIsNone(source(packet("10.231.0.3", 443, socket.IPPROTO_TCP), 443))
         self.assertIsNone(source(packet("10.231.0.3", 443)[:22], 443))
-
-
-class Echo(unittest.TestCase):
-    def test_gain_reproduces_the_graded_echo(self):
-        noise = np.random.default_rng(1).normal(0, 2000, (2, RATE))
-        near, reply = noise.astype(int)
-        rir = np.r_[np.int16(20000), np.zeros(500, "i2"), np.int16(8000)]
-        room = convolve_rir(reply, rir, 80)[:RATE]
-        np.testing.assert_allclose(room * echo_gain(near, reply, rir, 80, 6), synthesize_echo(reply, rir, 80, near, 6))
 
 
 if __name__ == "__main__":

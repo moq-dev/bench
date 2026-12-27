@@ -101,13 +101,15 @@ func TestSpeaker(t *testing.T) {
 	}
 }
 
-func TestScenarioKind(t *testing.T) {
-	if kind, err := scenarioKind(policyPath, "cold-connect-80"); err != nil || kind != "cold-connect" {
-		t.Fatal(kind, err)
+func TestCallMode(t *testing.T) {
+	for _, mode := range []string{"normal", "cold-connect"} {
+		if !validCallMode(mode) {
+			t.Errorf("rejected %s", mode)
+		}
 	}
-	for _, name := range []string{"aec", "missing"} {
-		if _, err := scenarioKind(policyPath, name); err == nil {
-			t.Errorf("accepted %s", name)
+	for _, mode := range []string{"", "aec", "nat-rebind", "cold-connect-80"} {
+		if validCallMode(mode) {
+			t.Errorf("accepted %s", mode)
 		}
 	}
 }
@@ -137,7 +139,7 @@ func loopback(t *testing.T, adapter, kind string) options {
 			t.Fatal(err)
 		}
 	}
-	return options{adapter: adapter, scenario: kind, kind: kind, latency: 750, speed: 6, input: dir, output: dir, control: dir,
+	return options{adapter: adapter, kind: kind, latency: 750, speed: 6, input: dir, output: dir, control: dir,
 		bind: "127.0.0.1", uplink: "up", downlink: "down"}
 }
 
@@ -183,7 +185,7 @@ func load(t *testing.T, path string, v any) {
 
 func TestConversation(t *testing.T) {
 	for adapter, codec := range map[string]string{"ws-opus": "opus", "ws-pcm16": "pcm16"} {
-		for _, kind := range []string{"clean", "cold-connect"} {
+		for _, kind := range []string{"normal", "cold-connect"} {
 			t.Run(adapter+"/"+kind, func(t *testing.T) {
 				t.Parallel()
 				o := loopback(t, adapter, kind)
@@ -192,15 +194,17 @@ func TestConversation(t *testing.T) {
 				}
 				for role, capture := range map[string]string{"agent": "audio.wav", "caller": "downlink.wav"} {
 					var m struct {
-						Codec     string         `json:"negotiated_codec"`
-						Latency   int            `json:"max_latency_ms"`
-						Encoded   map[string]int `json:"encoded_bytes"`
-						Peers     []string       `json:"peer_history"`
-						Interface string         `json:"media_interface"`
-						Received  int            `json:"received_payload_bytes"`
+						Codec      string         `json:"negotiated_codec"`
+						MinLatency *int           `json:"min_latency_ms"`
+						Latency    *int           `json:"max_latency_ms"`
+						Requested  int            `json:"requested_max_latency_ms"`
+						Encoded    map[string]int `json:"encoded_bytes"`
+						Peers      []string       `json:"peer_history"`
+						Interface  string         `json:"media_interface"`
+						Received   int            `json:"received_payload_bytes"`
 					}
 					load(t, filepath.Join(o.output, role+".json"), &m)
-					if m.Codec != codec || m.Latency != 750 || (role == "agent" && len(m.Peers) != 1) || (role == "caller" && m.Interface != "lo") {
+					if m.Codec != codec || m.MinLatency != nil || m.Latency != nil || m.Requested != 750 || (role == "agent" && len(m.Peers) != 1) || (role == "caller" && m.Interface != "lo") {
 						t.Errorf("%s: %+v", role, m)
 					}
 					got, err := readWAV(filepath.Join(o.output, capture))
@@ -223,7 +227,7 @@ func TestMismatchedSessionsFail(t *testing.T) {
 		"latency": func(o *options) { o.latency = 1500 },
 	} {
 		t.Run(name, func(t *testing.T) {
-			agent := loopback(t, "ws-opus", "clean")
+			agent := loopback(t, "ws-opus", "normal")
 			caller := agent
 			change(&caller)
 			if a, c := converse(t, agent, caller); a == nil || c == nil {

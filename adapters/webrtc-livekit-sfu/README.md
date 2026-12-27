@@ -1,11 +1,10 @@
 # LiveKit SFU
 
-From the repository root on Linux, install the pinned browser driver and SDK
-before starting the runner. The namespaces have no route for downloads. The
-dev shell supplies Chromium and LiveKit Server.
+Run from the repository root on Linux. The dev shell supplies Chromium,
+LiveKit Server and the [pinned browser SDK](client.nix) shared with the
+[Voice adapter](../voice-webrtc-livekit/). Both load it from `BENCH_LIVEKIT_CLIENT`.
 
 ```sh
-nix develop --command bun install --cwd adapters/webrtc-livekit-sfu --frozen-lockfile
 quest gate nix develop --command python3 -m runner .tmp/livekit --adapter webrtc-livekit-sfu --scenario low-bw
 ```
 
@@ -32,7 +31,7 @@ reports the codecs the SFU answered, in order, and how many packets the receiver
 discarded as redundant.
 
 The receiver negotiates mono Opus by removing the SDK's stereo request on
-renegotiation. It captures for six seconds after the clip ends, since epoch 1's
+renegotiation. It captures for ten seconds after the clip ends, since epoch 1's
 deepest queue has delayed presentations by 5.2 seconds.
 
 `adapter.json` combines both roles. The publisher reports its encodings,
@@ -41,11 +40,9 @@ RoomService which RIDs the track registered. The
 [runner](../../runner/simulcast.py) judges them, including layers left dormant
 by a narrow uplink. `receiver.presentation` holds the
 [delays](../chromium/README.md) that place both tracks at the user. In sender
-mode the byte count covers all three video layers and Opus. In receiver mode it
+mode the byte count covers all three video layers and Opus, without resends. In receiver mode it
 comes from the SFU's latest RTCP sender reports, which can lag the end of
 playback. Missing reports invalidate the sample.
 
-Chromium exposes interface addresses only with a device permission, and codec
-implementation names only while capturing a device. The adapter grants the
-microphone up front and opens an unpublished Chromium fake microphone for the
-final stats read. The stamped WAV is the only published audio source.
+Chromium names codec implementations only while capturing a device, so the page
+opens an unpublished fake microphone for the final stats read. The stamped WAV is the only published audio source.

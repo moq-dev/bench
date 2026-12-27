@@ -1,20 +1,38 @@
-"""Runtime evidence that an SFU simulcast or relay ABR ladder was really offered."""
+"""Runtime evidence for sending layers and WebRTC encoder limitations."""
 
-from .matrix import ROWS, Cell
+from .matrix import POLICY, ROWS, Cell
 
 LIMITATIONS = ("bandwidth", "cpu", "none", "other")
 
 
-def verify(cell: Cell, manifest: dict):
-    """Reject a missing or collapsed ladder for topologies that require one."""
+def verify(cell: Cell, manifest: dict) -> float | None:
+    """Validate the offered layers and return the highest active WebRTC CPU percentage."""
     topology = ROWS[cell.adapter].topology
     if topology == "sfu":
-        simulcast(cell, section(manifest, "simulcast"))
+        return simulcast(cell, section(manifest, "simulcast"))
+    elif topology == "p2p":
+        return cpu_percent(cell, manifest)
     elif topology == "relay":
-        ladder(cell, section(manifest, "ladder"))
+        ladder(cell, manifest)
 
 
-def simulcast(cell: Cell, observed: dict):
+def cpu_percent(cell: Cell, layer: dict) -> float:
+    """Use Chromium's four cumulative durations, even if the current reason changed."""
+    durations = section(layer, "quality_limitation_durations")
+    if (layer.get("quality_limitation_reason") not in LIMITATIONS
+            or not all(number(durations.get(reason)) for reason in LIMITATIONS)):
+        raise ValueError("invalid quality limitation observations")
+    bandwidth, cpu, none, other = (durations[key] for key in LIMITATIONS)
+    if cell.scenario == "clean" and cpu > 0:
+        raise ValueError("CPU limitation on Clean")
+    # Match the addition order in webrtc-stats.mjs for an exact cross-check.
+    total = bandwidth + cpu + none + other
+    if not number(total):
+        raise ValueError("invalid quality limitation total")
+    return 100 * cpu / total if total else 0.0
+
+
+def simulcast(cell: Cell, observed: dict) -> float:
     """Allow only bandwidth-limited top rungs of a shaped uplink to stay dormant."""
     encodings = records(observed, "encodings")
     rids = names(encodings, "encodings", "rid")
@@ -37,12 +55,9 @@ def simulcast(cell: Cell, observed: dict):
     # Encodings define the rung order, since getStats() does not promise one.
     layers = sorted(layers, key=lambda layer: rids.index(layer["rid"]))
     for layer in layers:
-        durations = layer.get("quality_limitation_durations")
-        if (layer.get("quality_limitation_reason") not in LIMITATIONS or not isinstance(durations, dict)
-                or not all(number(durations.get(reason)) for reason in LIMITATIONS)):
-            raise ValueError(f"missing quality limitation on {layer['rid']}")
         if layer.get("codec") not in (None, "video/h264"):
             raise ValueError(f"unexpected codec on {layer['rid']}")
+    percentages = [cpu_percent(cell, layer) for layer in layers]
     sending = [transmitted(layer, "rid") for layer in layers]
     active = [layer for layer, sent in zip(layers, sending) if sent]
     if not active:
@@ -65,10 +80,12 @@ def simulcast(cell: Cell, observed: dict):
             raise ValueError("dormant simulcast RID below a transmitting one")
         if not any(layer["quality_limitation_durations"]["bandwidth"] > 0 for layer in active):
             raise ValueError("dormant simulcast RID without bandwidth limitation")
+    return max(pct for pct, sent in zip(percentages, sending) if sent)
 
 
-def ladder(cell: Cell, observed: dict):
+def ladder(cell: Cell, manifest: dict):
     """Require the full catalog, and 720p delivery unless the link is impaired."""
+    observed = section(manifest, "ladder")
     catalog = records(observed, "catalog_renditions")
     offered = names(catalog, "catalog_renditions", "name")
     codecs = [rendition.get("codec") for rendition in catalog]
@@ -86,6 +103,23 @@ def ladder(cell: Cell, observed: dict):
         raise ValueError(f"active renditions {sent} are not in the catalog {offered}")
     if cell.scenario == "clean" and offered[-1] not in sent:
         raise ValueError("1280x720 rendition inactive on clean")
+    if cell.mode == "sender" and set(sent) != set(offered[:len(sent)]):
+        raise ValueError("dormant relay rendition below a transmitting one")
+    if cell.mode == "sender" and cell.scenario == "clean":
+        # Both publishers sample once per second. The browser keeps reporting
+        # while playout drains, when the camera has already stopped.
+        seconds = int(POLICY["warmup_s"] + POLICY["duration_s"]["clean"])
+        reports = records(manifest, "publisher_reports")
+        if len(reports) < seconds:
+            raise ValueError("publisher_reports do not cover the Clean clip")
+        totals = {r["name"]: r["frames_sent"] for r in active}
+        for name in offered[:2]:
+            previous = 0
+            for second, report in enumerate(reports[:seconds], 1):
+                frames = section(section(report, "renditions"), name).get("frames")
+                if type(frames) is not int or not previous < frames <= totals[name]:
+                    raise ValueError(f"{name} invalid frame progress in publisher report {second}")
+                previous = frames
 
 
 def section(manifest, key):
@@ -114,7 +148,7 @@ def names(entries, source, key):
 
 def number(value):
     """Accept a non-negative JSON number, which excludes booleans."""
-    return type(value) in (int, float) and value >= 0
+    return type(value) in (int, float) and 0 <= value < float("inf")
 
 
 def descending(values, strict=True):

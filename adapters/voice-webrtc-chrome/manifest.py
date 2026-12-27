@@ -9,7 +9,7 @@ def codec(observed):
     return name
 
 
-def build(adapter, role, endpoint, interface, version, result):
+def build(adapter, role, endpoint, interface, result):
     live, pairs = result["live"], [item["pair"] for item in result["pairs"]]
     caller = role == "caller"
     sent, received = live["sent"], live["received"]
@@ -20,7 +20,8 @@ def build(adapter, role, endpoint, interface, version, result):
         "useinbandfec=1" in (live["codec"][way].get("sdpFmtpLine") or "").split(";") for way in ("send", "receive"))
     # Chromium reports the codec inside RED, never RED itself. Its receiver
     # discards every redundant copy it does not need, which stock Opus has none of.
-    if features["red"] and 2 * received["packetsDiscarded"] < received["packetsReceived"]:
+    counted = before_move(result)
+    if not counted["packetsReceived"] or 2 * counted["packetsDiscarded"] < counted["packetsReceived"]:
         features["red"] = False
     if adapter == "webrtc-chrome-tuned" and not (features["red"] and features["inband_fec"]):
         raise ValueError("Chromium did not send RED with in-band FEC")
@@ -35,32 +36,38 @@ def build(adapter, role, endpoint, interface, version, result):
         "sample_rate_hz": live["codec"]["send"]["clockRate"],
         # Capture rejects any decoded block that is not mono.
         "channels": 1,
-        # Tuned reports the target its buffer really aimed for over the call. Stock
-        # Chromium takes no budget. Neither caps the wait, so both report it.
-        "max_latency_ms": None if result["applied"] is None else round(target),
+        # jitterBufferTarget sets a minimum playout floor only, never a skip cap.
+        # Report the live RTCRtpReceiver.jitterBufferTarget readback as min_latency_ms,
+        # and keep the cumulative adaptive average in jitter_buffer_target_delay_ms.
+        "min_latency_ms": None if result["applied"] is None else round(result["applied"]),
+        "max_latency_ms": None,
         "jitter_buffer_target_ms": result["applied"],
         "jitter_buffer_target_delay_ms": target,
         "buffer_wait_ms": result["buffer_wait_ms"],
         "bitrate_bps": round(sent["targetBitrate"]),
+        "opus_mode": None,
         "encoder_backend": "libwebrtc " + live["codec"]["send"]["mimeType"],
         "decoder_backend": "libwebrtc " + live["codec"]["receive"]["mimeType"],
         "sdp_features": features,
         "opus_fmtp": result["features"]["opus_fmtp"],
         "codecs": live["codec"],
-        "versions": {"chromium": version},
-        "encoded_bytes": {"up" if caller else "down": sent["bytesSent"]},
-        "received_bytes": received["bytesReceived"],
+        "versions": {"chromium": result["chromium"]},
+        "encoded_bytes": {"up" if caller else "down": result["encoded_bytes"]},
+        "received_bytes": result["received_bytes"],
         "media_interface": interface,
         "hop_history": result["pairs"],
         "ice_restarts": result["restarts"],
         "renegotiated": result["renegotiated"],
         "aec_mode": aec_mode(result.get("settings")),
+        "signaling": result["signaling"],
         "states": result["states"],
         "trace": result["trace"],
         "clock_rtt_ms": result["clock_rtt_ms"],
         "settle_ms": result["settle_ms"],
         "presentation": result.get("presentation"),
     }
+    if "room" in result:
+        data["room"] = result["room"]
     if caller:
         if pairs[0]["remote"] != endpoint:
             raise ValueError(f"ICE selected {pairs[0]} instead of {endpoint}")
@@ -75,6 +82,24 @@ def build(adapter, role, endpoint, interface, version, result):
         peers = [pair["remote"] for pair in pairs]
         data["peer_history"] = [peer for i, peer in enumerate(peers) if peer != (peers[i - 1] if i else None)]
     return data
+
+
+def before_move(result):
+    """Return the receive counters from before the address change, or the whole call's without one.
+
+    Chromium probes a new path with padding, which counts as received and never as discarded.
+    """
+    first = result["pairs"][0]["pair"]
+    remote = first["remote"]
+    for item in result["pairs"]:
+        pair = item["pair"]
+        # A withheld remote is unknown, not a different address.
+        remote = remote or pair["remote"]
+        if pair["local"] != first["local"] or pair["remote"] not in (None, remote):
+            seen = [point["received"] for point in result["trace"]
+                    if point["monotonic_ms"] < item["monotonic_ms"] and "received" in point]
+            return seen[-1] if seen else {"packetsReceived": 0, "packetsDiscarded": 0}
+    return result["live"]["received"]
 
 
 def aec_mode(settings):

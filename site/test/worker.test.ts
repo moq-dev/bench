@@ -9,6 +9,15 @@ import { getPlatformProxy } from "wrangler";
 import { site } from "./fixture";
 
 const KEY = "runs/1/2020-01-01T0000Z-0000000/a/b/c/sender/1/comparison.mp4";
+const REPORTS = [
+	["summary.json", "application/json"],
+	["results.md", "text/markdown; charset=utf-8"],
+	["charts/delay.svg", "image/svg+xml"],
+];
+const SUITES = [
+	["latest", "runs/1/video"],
+	["voice-latest", "runs/voice-epoch-1/voice"],
+];
 const BODY = new Uint8Array(1000).map((_, i) => i % 251);
 let server: Bun.Subprocess;
 let origin = "";
@@ -22,7 +31,23 @@ beforeAll(async () => {
 	await env.RUNS.put(KEY, BODY, {
 		httpMetadata: { contentType: "video/mp4", cacheControl: "public, max-age=31536000, immutable" },
 	});
-	await env.RUNS.put("latest.json", "{}", { httpMetadata: { contentType: "application/json" } });
+	for (const [alias, prefix] of SUITES) {
+		await env.RUNS.put(`${alias}.json`, JSON.stringify({ runs: [{ run: `${prefix}/run.json` }] }), {
+			httpMetadata: { contentType: "application/json" },
+		});
+		for (const [file, contentType] of REPORTS) {
+			await env.RUNS.put(`${prefix}/${file}`, prefix, {
+				httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" },
+			});
+		}
+		await env.RUNS.put(
+			`${prefix}/files.json`,
+			JSON.stringify(Object.fromEntries(REPORTS.map(([file]) => [file, {}]))),
+			{
+				httpMetadata: { contentType: "application/json" },
+			},
+		);
+	}
 	await dispose();
 	const child = Bun.spawn(["bun", "wrangler", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", state], {
 		cwd: site,
@@ -84,6 +109,21 @@ test("saves a transfer when nothing changed", async () => {
 	expect((await ask(KEY, { headers: { "If-None-Match": etag } })).status).toBe(304);
 });
 
+test("returns the correct status for failed write preconditions", async () => {
+	expect((await ask(KEY, { headers: { "If-Match": '"missing"' } })).status).toBe(412);
+});
+
+test("evaluates report preconditions before cache revalidation", async () => {
+	const path = "latest/summary.json";
+	const etag = (await ask(path)).headers.get("etag") ?? "";
+	const past = new Date(0).toUTCString();
+	const status = async (headers: Record<string, string>) => (await ask(path, { headers })).status;
+	expect(await status({ "If-Match": etag, "If-None-Match": etag })).toBe(304);
+	expect(await status({ "If-Match": '"missing"', "If-None-Match": etag })).toBe(412);
+	expect(await status({ "If-Unmodified-Since": past, "If-None-Match": etag })).toBe(412);
+	expect(await status({ "If-Match": etag, "If-Unmodified-Since": past })).toBe(200);
+});
+
 test("answers a missing file as JSON, and a missing page as a page", async () => {
 	const file = await ask("runs/1/nope/run.json");
 	expect([file.status, await file.json()]).toEqual([404, { error: "runs/1/nope/run.json does not exist" }]);
@@ -101,5 +141,24 @@ test("serves the site's own pages", async () => {
 
 test("never writes", async () => {
 	for (const method of ["POST", "PUT", "DELETE"]) expect((await ask("latest.json", { method })).status).toBe(405);
-	expect(await (await ask("latest.json")).text()).toBe("{}");
+	expect(await (await ask("latest.json")).json()).toEqual({ runs: [{ run: "runs/1/video/run.json" }] });
+});
+
+test.each(SUITES)("serves immutable reports and resolves %s through its own pointer", async (alias, prefix) => {
+	for (const [file, type] of REPORTS) {
+		for (const key of [prefix, alias]) {
+			const url = `${key}/${file}`;
+			const found = await ask(url);
+			expect(found.status).toBe(200);
+			expect(found.headers.get("access-control-allow-origin")).toBe("*");
+			expect(found.headers.get("content-type")).toBe(type);
+			expect(found.headers.get("cache-control")).toContain(key === prefix ? "immutable" : "max-age=60");
+			expect(await found.text()).toBe(prefix);
+			const head = await ask(url, { method: "HEAD" });
+			expect(head.headers.get("content-length")).toBe(String(prefix.length));
+			expect(head.headers.get("etag")).toBe(found.headers.get("etag"));
+		}
+	}
+	expect((await ask(`${alias}/charts/retired.svg`)).status).toBe(404);
+	expect((await ask(`${alias}/run.json`)).status).toBe(404);
 });

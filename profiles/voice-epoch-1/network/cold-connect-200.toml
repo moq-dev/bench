@@ -1,7 +1,0 @@
-name = "cold-connect-200"
-seed = 1
-shared = true
-[up]
-delay = "100ms"
-[down]
-delay = "100ms"

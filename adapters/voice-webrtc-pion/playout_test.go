@@ -12,7 +12,7 @@ func TestSpeakerQueue(t *testing.T) {
 	start := time.Now()
 	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
 	first := ^uint32(0) - samples + 1 // The second slot wraps the RTP clock.
-	s := speaker{limit: 50 * time.Millisecond}
+	var s speaker
 	var played []int
 	// Slots 1 and 2 arrive swapped, 3 is lost, then a stalled link releases a
 	// burst of 4 to 8 with one duplicate and one packet that is already late.
@@ -32,16 +32,41 @@ func TestSpeakerQueue(t *testing.T) {
 			s.play(make([]int16, samples), when)
 		}
 	}
-	// 50 ms holds two whole frames, so the burst keeps only its newest two.
-	if want := []int{0, 1, 2, 7, 8}; !reflect.DeepEqual(played, want) {
+	// Every distinct packet in the burst plays, including the oldest.
+	if want := []int{0, 1, 2, 4, 5, 6, 7, 8}; !reflect.DeepEqual(played, want) {
 		t.Fatalf("played %v, want %v", played, want)
-	}
-	if s.dropped != 3 {
-		t.Fatalf("dropped %d", s.dropped)
 	}
 	want := []block{{0, monotonicMS(at(0))}, {3 * samples, monotonicMS(at(100))}}
 	if !reflect.DeepEqual(s.blocks, want) {
 		t.Fatalf("blocks %v, want %v", s.blocks, want)
+	}
+}
+
+func TestSpeakerFloor(t *testing.T) {
+	start := time.Now()
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	s := speaker{floor: 60 * time.Millisecond}
+	s.push(&rtp.Packet{Header: rtp.Header{Timestamp: 0}}, at(0))
+	if p, _ := s.pop(at(59)); p != nil {
+		t.Fatal("popped before floor elapsed")
+	}
+	p, when := s.pop(at(60))
+	if p == nil || !when.Equal(at(60)) {
+		t.Fatalf("got (%v, %v), want packet at 60 ms", p, when)
+	}
+}
+
+func TestSpeakerBurstBeforeFloor(t *testing.T) {
+	start := time.Now()
+	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
+	s := speaker{floor: 100 * time.Millisecond}
+	// A full second arrives at once, exceeding the epoch's default 750 ms budget.
+	for i := range 50 {
+		s.push(&rtp.Packet{Header: rtp.Header{Timestamp: uint32(i * samples)}}, at(0))
+	}
+	p, when := s.pop(at(100))
+	if p == nil || p.Timestamp != 0 || !when.Equal(at(100)) {
+		t.Fatalf("got (%v, %v), want slot 0 at 100 ms", p, when)
 	}
 }
 
@@ -75,8 +100,8 @@ func TestOpusRoundTrip(t *testing.T) {
 	if _, err := c.decode(data); err != nil {
 		t.Fatal(err)
 	}
-	bps, hz, err := c.settings()
-	if err != nil || bps != opusRate || hz != rate || c.channels != 1 {
-		t.Fatalf("%d %d %d %v", bps, hz, c.channels, err)
+	bps, hz, mode, err := c.settings()
+	if err != nil || bps != opusRate || hz != rate || mode != "voip" || c.channels != 1 {
+		t.Fatalf("%d %d %s %d %v", bps, hz, mode, c.channels, err)
 	}
 }

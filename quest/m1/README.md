@@ -9,4 +9,4 @@ and a monthly + on-demand run, and link it from `moq.dev`.
 ## Plan
 
 The site and its pipeline build against local runs while `m0` finishes. The
-launch waits for all 11 verified v1 adapters and for Chrome 160 to be stable.
+launch waits for all 7 verified v1 adapters and for Chrome 160 to be stable.

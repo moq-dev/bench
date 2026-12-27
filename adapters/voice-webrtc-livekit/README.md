@@ -1,26 +1,26 @@
 # LiveKit SFU Voice AI
 
-The `webrtc-livekit-sfu` Voice row: a Chromium caller, a local `livekit-server` and a
-Chromium agent, both on `livekit-client` defaults. Run from the repository root on Linux.
+The `webrtc-livekit-sfu` Voice row uses a Chromium caller, a local `livekit-server`
+and a Chromium agent, both on `livekit-client` defaults. The dev shell supplies
+the same [pinned SDK](../webrtc-livekit-sfu/client.nix) as the A/V row through
+`BENCH_LIVEKIT_CLIENT`. Run from the repository root on Linux.
 
 ```sh
-nix develop --command bun install --cwd adapters/voice-webrtc-livekit --frozen-lockfile
 quest gate nix develop --command python3 -m unittest -v adapters/voice-webrtc-livekit/test_live.py
 quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter webrtc-livekit-sfu --profile aec
 ```
 
 - **Media:** the SFU binds one UDP port on the agent's veth address, with ICE over TCP
   off. Only the caller's leg crosses the impaired veth.
-- **Signaling:** a Unix socket in the control directory carries the caller's WebSocket,
-  so it neither crosses nor pads the impaired link.
+- **Signaling:** the caller's WebSocket reaches the SFU across the impaired veth, including
+  on reconnect. The local agent connects on loopback. Both pages load their WAV before joining.
 - **Options:** the SDK's Opus with RED, DTX, FEC and NACK stays on. `audioPreset` lowers
   its 48 kbit/s music default to the 32 kbit/s that every Opus row shares. The page removes
   the `stereo=1` that the SDK requests for mono tracks. The manifest reports the features
   found in both descriptions.
 - **Max latency:** stock Chromium has no cap on its jitter buffer, so nothing enforces the
   scenario's budget and Chromium picks its own delay. The manifest reports `max_latency_ms` as
-  `null`, beside the mean wait in the buffer over every 100 ms (`buffer_wait_ms`). The
-  budget sweep would only repeat itself here, so the matrix leaves this row out of it.
+  `null`, beside the mean wait in the buffer over every 100 ms (`buffer_wait_ms`).
 - **Speaker:** the caller's track is tapped before the output device plays it, so the reply's
   timestamps add `AudioContext.outputLatency`, reported as `presentation.audio_output_ms`. In
   `aec` the tap is the room's own device and `presentation` is `{"device": "room"}`. The agent
@@ -39,13 +39,5 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
 
 ## Echo cancellation
 
-`aec` replaces the synthetic microphone with a private PulseAudio server whose speaker
-and microphone are pipes paced by [`device.py`](device.py):
-
-```text
-Chromium speaker -> tap (downlink.wav) -> room response + 80 ms -> + caller speech -> Chromium microphone
-```
-
-One clock drives both ends, so the acoustic delay is exact to the sample. Chromium opens
-the microphone with the SDK's default echo cancellation, gain control and noise
-suppression. The echo level follows the profile's ENR, using the grader's own calibration.
+`aec` replaces the synthetic microphone with the [shared echo room](../chromium/README.md#echo-room).
+Chromium opens it with the SDK's default echo cancellation, gain control and noise suppression.

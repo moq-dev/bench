@@ -9,9 +9,9 @@ One pair of endpoints serves both rows of the [Voice runner](../../runner/README
 
 The caller is Chromium with `@moq/publish` as the microphone and `@moq/watch` as
 the speaker. The agent is a Bun process with `@moq/net`, `@moq/hang` and libopus
-(libav.js). The relay hop is the only difference between the rows. All packages
-are built from the pinned `moq` input into `$BENCH_VOICE_MOQ_JS`, because the
-capture namespaces have no network.
+(libav.js). The relay hop is the only difference between the rows. Before capture the runner
+builds the page, agent and worker offline in `.tmp/voice-moq-js/` using the
+pinned MoQ sources, packages and libav from the dev shell.
 
 Run from the repository root.
 
@@ -29,11 +29,11 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   `kind: "voice"`, as `Publish.Source.Microphone` does, so silence is not sent. The agent
   subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
-- **Downlink.** The agent encodes each 20 ms chunk as the runner's shared `--tts-speed`
-  schedule hands it over, and dates it in the future. `synthesizer.ts` keeps that schedule in its
+- **Downlink.** The agent encodes each chunk as it is synthesized, and dates it in the future. `synthesizer.ts` keeps that schedule in its
   own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
   whatever has arrived. The caller's `first_playout` event dates when the reply became audible.
-- **Speaker clock.** `speaker.mjs` dates the recording from `getOutputTimestamp()`. If Chromium's
+- **Speaker clock.** The [shared clock](../chromium/speaker.mjs) dates the recording from
+  `getOutputTimestamp()` and tracks confirmed jumps over one 20 ms Opus frame. If Chromium's
   audio thread stalls, the clock reads late until it catches up. Those jumps are withdrawn, and
   `playout.speaker_withdrawn_ms` adds them up. The speaker was silent for that long, but the recording
   isn't, so the runner voids the capture if it is above zero.

@@ -1,38 +1,18 @@
 import { recording } from './audio.mjs';
-import { features, requestNack, route } from './sdp.mjs';
-import { bufferWaits, observe, sample, selected, settled } from './stats.mjs';
+import { bufferWaits, conversation, currentPath, encodedBytes, features, pinCandidate, requestNack, sample, settled } from './webrtc-stats.mjs';
 
-const TAIL_MS = 1000;
+// Keep recording for the original 2 s drain allowance after speech ends.
+const TAIL_MS = 2000;
 const SETTLE_MS = 8000;
 // Workers and the page each start performance.now() at their own origin.
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function call(path, body) {
-	const response = await fetch(path, body === undefined ? {} : { method: 'POST', body });
-	if (!response.ok) throw Error(`${path}: ${response.status}`);
-	return response;
-}
-const post = (name, value = {}) => call('signal/' + name, JSON.stringify(value));
-const wait = async (name) => (await call('signal/' + name)).json();
-
-// Map this page's clock onto the host's CLOCK_MONOTONIC by the tightest round trip.
-async function monotonic() {
-	let best = { rtt: Infinity };
-	for (let i = 0; i < 50; ++i) {
-		const start = now();
-		const host = Number(await (await call('clock')).text());
-		const rtt = now() - start;
-		if (rtt < best.rtt) best = { rtt, offset: host - start - rtt / 2 };
-	}
-	return best;
-}
-
 function worker(handlers) {
 	const thread = new Worker(new URL('./track.mjs', import.meta.url), { type: 'module' });
-	thread.onerror = (event) => fail(Error(event.message));
+	thread.onerror = (event) => reportError(Error(event.message));
 	thread.onmessage = ({ data }) => {
-		if (data.error) return fail(Error(data.error));
+		if (data.error) return reportError(Error(data.error));
 		for (const [key, value] of Object.entries(data)) handlers[key].resolve(value);
 	};
 	return thread;
@@ -67,13 +47,12 @@ function capture(track) {
 	};
 }
 
-async function run() {
-	const config = await (await call('config')).json();
-	const { role, tuned, budget_ms, endpoint, rebind, cold, aec, clip_ms, peer_clip_ms } = config;
+globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset }) => {
 	const caller = role === 'caller';
-	const clock = await monotonic();
-	const stamp = (time) => time + clock.offset;
-	const pcm = new Int16Array(await (await call('clip')).arrayBuffer());
+	// The host placed performance.now() on its CLOCK_MONOTONIC.
+	const shift = offset - performance.timeOrigin;
+	const stamp = (time) => time + shift;
+	const pcm = new Int16Array((await (await fetch('clip')).arrayBuffer()).slice(44));
 
 	// Microphone permission is what makes Chromium enumerate the veth host
 	// candidate. Outside the AEC scenario the device itself is never sent.
@@ -89,7 +68,8 @@ async function run() {
 	const pc = new RTCPeerConnection();
 	const incoming = Promise.withResolvers();
 	pc.ontrack = ({ track, receiver }) => {
-		if (tuned) receiver.jitterBufferTarget = budget_ms;
+		// jitterBufferTarget sets a minimum playout floor only, never a skip cap.
+		if (tuned && min_latency_ms > 0) receiver.jitterBufferTarget = min_latency_ms;
 		incoming.resolve({ track, receiver });
 	};
 	const timing = {};
@@ -100,8 +80,6 @@ async function run() {
 		states.push({ monotonic_ms: stamp(now()), state: pc.connectionState });
 		if (pc.connectionState === 'connected') connected.resolve();
 		if (['disconnected', 'failed'].includes(pc.connectionState)) restart.resolve();
-		// ICE recovers from a disconnect by itself once a blackout ends.
-		if (pc.connectionState === 'failed' && !rebind) fail(Error('connection failed'));
 	};
 	pc.oniceconnectionstatechange = () => {
 		if (pc.iceConnectionState === 'connected') timing.ice ??= now();
@@ -126,45 +104,44 @@ async function run() {
 		await pc.setLocalDescription(description);
 		if (!(await (timeout ? Promise.race([found, sleep(timeout)]) : found))) return;
 		const { type, sdp } = pc.localDescription;
-		return { type, ...route(sdp) };
+		return { type, ...pinCandidate(sdp) };
 	}
 	const negotiated = () => features(pc.localDescription.sdp, pc.remoteDescription.sdp);
 
 	let spoken;
 	async function speak() {
 		({ origin: spoken } = await input.play(pcm));
-		await post('utterance', { origin_ms: stamp(spoken) });
+		await signal('utterance', { origin_ms: stamp(spoken) });
 	}
 
 	const local = [];
 	if (caller) {
-		const offer = await wait('offer');
 		timing.start = now();
 		// A cold caller speaks while dialing, so setup counts against its first words.
-		if (cold) speak().catch(fail);
-		const { sdp } = route(offer.sdp, endpoint);
+		if (cold) speak().catch(reportError);
+		const remote = await exchange('/offer');
+		const { sdp } = pinCandidate(remote.sdp, endpoint);
 		pc.addTrack(track);
 		await pc.setRemoteDescription({ type: 'offer', sdp });
 		prefer();
 		const answer = await describe(() => pc.createAnswer());
 		local.push(answer.address);
-		await post('answer', answer);
+		await exchange('/answer', answer);
 	} else {
 		pc.addTrack(track);
 		prefer();
-		const offer = await describe(() => pc.createOffer());
-		local.push(offer.address);
-		await post('offer', offer);
-		await call('ready', offer.address);
-		await pc.setRemoteDescription(await wait('answer'));
+		const localOffer = await describe(() => pc.createOffer());
+		local.push(localOffer.address);
+		await offer(localOffer);
+		await pc.setRemoteDescription(await answer());
 	}
 	await connected.promise;
 	timing.connected = now();
 
 	const { track: heard, receiver } = await incoming.promise;
 	// A target alone fills the buffer by stretching live speech at about 40 ms/s.
-	// Tuned playout starts once the buffer already holds its budget.
-	if (tuned) await sleep(budget_ms);
+	// Pre-fill only when a non-zero playout floor is requested on an already-connected call.
+	if (tuned && !cold && min_latency_ms > 0) await sleep(min_latency_ms);
 	// Chromium decodes remote audio only while something plays it.
 	const speaker = new Audio();
 	speaker.srcObject = new MediaStream([heard]);
@@ -181,44 +158,51 @@ async function run() {
 
 	const pairs = [];
 	const trace = [];
+	// The agent sends silence continuously. Its RTP proves the return path
+	// survived the end of the utterance, even before ICE notices a dead pair.
+	const canReply = Promise.withResolvers();
+	let atEnd;
 	let polling = true;
 	const poll = (async () => {
 		while (polling) {
 			const stats = await pc.getStats();
-			const pair = selected(stats);
+			const pair = currentPath(stats);
 			if (pair && JSON.stringify(pair) !== JSON.stringify(pairs.at(-1)?.pair))
 				pairs.push({ monotonic_ms: stamp(now()), pair });
-			trace.push({ monotonic_ms: stamp(now()), ...sample(stats) });
+			trace.push({ monotonic_ms: stamp(now()), ...sample(stats, ({ type }) => (type === 'outbound-rtp' ? 'sent' : 'received')) });
+			if (caller && !aec && spoken !== undefined && now() >= spoken + clip_ms) {
+				const packets = trace.at(-1).received?.packetsReceived;
+				atEnd ??= packets;
+				if (packets > atEnd) canReply.resolve();
+			}
 			await sleep(100);
 		}
 	})();
-	poll.catch(fail);
+	poll.catch(reportError);
 
 	// The standard recovery from a dead path: an ICE restart from the moved side.
 	let restarts = 0;
 	async function recover() {
 		await restart.promise;
 		connected = Promise.withResolvers();
-		if (caller) {
-			let offer;
-			// The old address goes before the new one arrives. Gather until it has.
-			while (!offer) {
-				pc.restartIce();
-				offer = await describe(() => pc.createOffer(), 500);
-			}
-			await post('restart-offer', offer);
-			const answer = await wait('restart-answer');
-			await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+		let offer;
+		// The old address goes before the new one arrives. Gather until it has.
+		while (!offer) {
+			pc.restartIce();
+			offer = await describe(() => pc.createOffer(), 500);
 		}
+		const answer = await exchange('/restart', offer);
+		await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
 		++restarts;
 		await connected.promise;
 	}
 	async function follow() {
-		const offer = await wait('restart-offer');
+		const offer = await restartOffer();
+		if (!offer) return;
 		await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
 		const answer = await describe(() => pc.createAnswer());
 		local.push(answer.address);
-		await post('restart-answer', answer);
+		await restartAnswer(answer);
 		++restarts;
 	}
 
@@ -230,61 +214,63 @@ async function run() {
 
 	let origin;
 	if (caller) {
-		await wait('listening');
+		await signaled('listening');
 		if (aec) {
 			// The room speaks for the caller once it hears the agent.
-			await post('turn');
-			spoken = (await wait('utterance')).origin_ms - clock.offset;
+			await signal('turn');
+			spoken = (await signaled('utterance')).origin_ms - shift;
 		} else if (!cold) {
 			await speak();
 		}
-		if (rebind) await recover();
+		recover().catch(reportError);
 		await sleep(spoken + clip_ms + TAIL_MS - now());
-		if (!aec) await post('turn');
-		origin = (await wait('reply')).origin_ms - clock.offset;
-		const ended = Math.max(origin + peer_clip_ms + budget_ms, spoken + clip_ms);
+		if (!aec) {
+			await canReply.promise;
+			await connected.promise;
+			await signal('turn');
+		}
+		origin = (await signaled('reply')).origin_ms - shift;
+		const ended = Math.max(origin + peer_clip_ms + min_latency_ms, spoken + clip_ms);
 		// In `aec` the last speech or echo still has to cross the uplink.
-		await sleep(ended + (aec ? budget_ms : 0) + TAIL_MS - now());
+		await sleep(ended + (aec ? min_latency_ms : 0) + TAIL_MS - now());
 	} else {
-		if (rebind) follow().catch(fail);
-		await post('listening');
-		await wait('turn');
+		const following = follow();
+		following.catch(reportError);
+		await signal('listening');
+		await signaled('turn');
 		const reply = await input.play(pcm);
 		// The reply counts from its first hand-off, 10 ms into the track's own origin.
-		await post('reply', { origin_ms: stamp(reply.handoff) });
-		origin = (await wait('utterance')).origin_ms - clock.offset;
-		await wait('finish');
+		await signal('reply', { origin_ms: stamp(reply.handoff) });
+		origin = (await signaled('utterance')).origin_ms - shift;
+		await signaled('finish');
+		await following;
 	}
 	polling = false;
 	await poll;
-	const live = await observe(pc);
+	const live = conversation(await pc.getStats());
 	const applied = receiver.jitterBufferTarget;
 	const final = negotiated();
 	const presentation = device && { audio_output_ms: device.outputLatency * 1000 };
 	if (device && !(device.state === 'running' && presentation.audio_output_ms > 0)) throw Error('unknown audio output latency');
+	// A stopped track starves the speaker, which the room takes for a failure.
+	if (aec) await stopRoom();
 	const blocks = await recorder.stop();
-	if (caller) await post('finish');
+	if (caller) await signal('finish');
 	const upload = recording(blocks, origin);
-	await call('capture', new Blob([upload.pcm]));
-	await post('done-' + role, {
+	if (!aec && !(await fetch('capture', { method: 'POST', body: upload.pcm })).ok) throw Error('capture upload failed');
+	return {
 		origin_ms: stamp(origin),
 		audio: upload.audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: stamp(capture_ms + (presentation?.audio_output_ms ?? 0)) })),
-		live, local, pairs, trace, states, restarts, applied, settings,
+		live, encoded_bytes: encodedBytes([live.sent]), received_bytes: encodedBytes([live.received]), local, pairs, trace, states, restarts, applied, settings,
 		features: agreed,
 		renegotiated: JSON.stringify(final) !== JSON.stringify(agreed),
 		buffer_wait_ms: bufferWaits(trace),
 		tts_handoff_ms: caller ? undefined : (await input.handoffs).map(stamp),
-		clock_rtt_ms: clock.rtt, settle_ms, presentation,
+		settle_ms, presentation,
 		connect_ms: caller ? {
 			ice: timing.ice - timing.start,
 			connected: timing.connected - timing.start,
 			first_playout: timing.playout - timing.start,
 		} : undefined,
-	});
-}
-
-function fail(error) {
-	void call('error', String(error?.stack ?? error));
-}
-window.onunhandledrejection = ({ reason }) => fail(reason);
-run().catch(fail);
+	};
+};

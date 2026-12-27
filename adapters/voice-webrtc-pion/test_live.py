@@ -5,7 +5,6 @@ import unittest
 
 from adapters.voice_live import Live
 from runner.test_voice import judged
-from runner.voice.matrix import POLICY
 
 
 class Pion(Live):
@@ -13,10 +12,15 @@ class Pion(Live):
     def test_clean_cold_and_rebind(self):
         cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
         for way in ("uplink", "downlink"):
-            self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
+            self.track(cells["clean"], way)
         manifest = self.manifest(cells["clean"])
         self.assertEqual(manifest["sdp_features"], {"red": False, "inband_fec": False, "dred": False, "audio_nack": False})
         self.assertEqual(manifest["ice_restarts"], 0)
+        for endpoint in (manifest, manifest["agent"]):
+            self.assertIsNone(endpoint["max_latency_ms"])
+        self.assert_p2p_signaling(manifest, "10.231.0.1")
+        self.assert_p2p_signaling(self.manifest(cells["cold-connect-200"]), "10.231.0.1")
+        self.assert_p2p_signaling(self.manifest(cells["nat-rebind"]), "10.231.0.1", "10.231.0.3")
         # The runner adds the caller's speaker.
         self.assertNotIn("presentation", manifest)
         self.assert_cold(cells["cold-connect-200"], 200)

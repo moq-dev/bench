@@ -10,6 +10,10 @@ FRAME_MS = 1000 / FPS
 # Exclude an extra 12 lines from VMAF for ringing around the strip.
 STRIP = 36
 CROP = 48
+# At 180p each band starts on a 4x4 transform boundary, with 4 pixels per bit.
+COPIES = 5
+COLUMNS = 16 * COPIES
+ID_ROWS = 16
 
 
 def header(stream) -> tuple[int, int, str]:
@@ -77,22 +81,32 @@ class Video:
 
 
 def barcode(index: int, width: int) -> bytes:
-    """Triplicate the ID and CRC across the frame to tolerate local damage."""
+    """Put the ID above its CRC, repeating both across the width."""
     payload = index.to_bytes(2)
     word = payload + crc_hqx(payload, 0xFFFF).to_bytes(2)
-    bits = np.unpackbits(np.frombuffer(word * 3, dtype=np.uint8))
-    row = np.where(bits[np.arange(width) * len(bits) // width], 235, 16)
-    return row.astype(np.uint8).tobytes() * STRIP
+    bits = np.unpackbits(np.frombuffer(word, dtype=np.uint8)).reshape(2, 16)
+    columns = np.arange(width) * COLUMNS // width % 16
+    top, bottom = np.where(bits[:, columns], 235, 16).astype(np.uint8)
+    return top.tobytes() * ID_ROWS + bottom.tobytes() * (STRIP - ID_ROWS)
 
 
 def decode(video: Video, index: int) -> int | None:
-    """Vote on central cell samples after scaling and reject corrupt IDs."""
+    """Vote on cell interiors away from scaling bleed, then require a valid CRC."""
     w = video.width
+    split = round(video.height * ID_ROWS / 720)
     rows = round(video.height * STRIP / 720)
     strip = video[index][: rows * w].reshape(rows, w)
-    centers = ((np.arange(96) + 0.5) * w / 96).astype(int)
-    bits = strip[1:-1, centers].mean(axis=0) > 125
-    word = np.packbits(bits.reshape(3, 32).sum(axis=0) >= 2).tobytes()
+    # Sample the middle half of each cell in both axes.
+    x = np.arange(w)
+    interior = np.abs((x + 0.5) * COLUMNS / w % 1 - 0.5) < 0.25
+    columns = x[interior] * COLUMNS // w
+    bands = []
+    for band in (strip[:split], strip[split:]):
+        margin = len(band) // 4
+        luma = band[margin : len(band) - margin, interior].mean(axis=0)
+        bits = np.bincount(columns, luma - 125) > 0
+        bands.append(bits.reshape(COPIES, 16).sum(axis=0) > COPIES // 2)
+    word = np.packbits(bands).tobytes()
     if crc_hqx(word[:2], 0xFFFF) != int.from_bytes(word[2:]):
         return None
     return int.from_bytes(word[:2])

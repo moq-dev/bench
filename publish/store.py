@@ -14,7 +14,7 @@ from botocore.exceptions import ClientError
 ENDPOINT = "https://dd618f5dbd5da77b8296f1613c301f5c.r2.cloudflarestorage.com"
 BUCKET = "bench-moq-dev"
 TYPES = {".json": "application/json", ".jsonl": "application/x-ndjson", ".toml": "application/toml", ".mp4": "video/mp4",
-         ".wav": "audio/wav"}
+         ".wav": "audio/wav", ".svg": "image/svg+xml", ".md": "text/markdown; charset=utf-8"}
 IMMUTABLE = "public, max-age=31536000, immutable"
 UPLOADS = 16
 

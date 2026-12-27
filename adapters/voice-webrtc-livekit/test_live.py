@@ -5,12 +5,12 @@ import unittest
 
 import numpy as np
 
-from adapters.voice_live import Live
+from adapters.voice_live import ROOM, Live
 from grader.audio import read_wav
 from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.score import _clock
 from runner.test_voice import judged
-from runner.voice.matrix import AEC, AEC_KEYS, POLICY
+from runner.voice.matrix import AEC, AEC_KEYS
 
 
 class LiveKit(Live):
@@ -18,8 +18,9 @@ class LiveKit(Live):
     def test_clean_cold_and_rebind(self):
         cells = self.run_cells("webrtc-livekit-sfu", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")
         for way in ("uplink", "downlink"):
-            self.assertGreaterEqual(self.coverage(cells["clean"], way), POLICY["min_speech_coverage_pct"])
+            self.track(cells["clean"], way)
         manifest = self.manifest(cells["clean"])
+        self.assert_processes(cells["clean"])
         self.assertEqual(manifest["aec_mode"], "none")
         self.assertEqual(manifest["reconnects"], 0)
         self.assertIsNone(manifest["max_latency_ms"])
@@ -28,6 +29,15 @@ class LiveKit(Live):
         self.assertEqual(manifest["bitrate_bps"], 32_000)
         self.assertTrue(manifest["sdp_features"]["audio_nack"])
         self.assert_cold(cells["cold-connect-200"], 200)
+        for profile in ("clean", "cold-connect-200", "nat-rebind"):
+            sockets = self.manifest(cells[profile])["signaling"]
+            self.assertEqual({(s["local"], s["remote"]) for s in sockets}, {(None, "10.231.0.2:7880")})
+            if profile == "nat-rebind":
+                phase, = json.loads((cells[profile] / "backend.json").read_text())["phase_evidence"]
+                self.assertLess(sockets[0]["monotonic_ms"], phase["rebound_ms"])
+                self.assertGreaterEqual(sockets[-1]["monotonic_ms"], phase["rebound_ms"])
+            else:
+                self.assertEqual(len(sockets), 1)
         self.assert_rebound(cells["nat-rebind"])
         self.assertGreaterEqual(self.manifest(cells["nat-rebind"])["reconnects"], 1)
 
@@ -37,8 +47,7 @@ class LiveKit(Live):
         folder = self.run_cells("webrtc-livekit-sfu", "aec")["aec"]
         self.assertEqual(self.manifest(folder)["aec_mode"], "browser-default")
         self.assertEqual(self.manifest(folder)["presentation"], {"device": "room"})
-        # A torn speaker tap would feed the canceller an echo it never played.
-        self.assertGreaterEqual(self.coverage(folder, "downlink"), POLICY["min_speech_coverage_pct"])
+        self.track(folder, "downlink")
         self.assert_interrupted(folder)
 
     def assert_interrupted(self, folder):
@@ -50,7 +59,7 @@ class LiveKit(Live):
         heard, origin_ms = _clock(folder / "timestamps.json", len(read_wav(folder / "audio.wav")))
         onset = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[0] * 480
         self.assertAlmostEqual(origin_ms - reply_ms - played[onset], AEC["far_lead_ms"], delta=1)
-        room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / "rir.wav")) / 48
+        room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / ROOM)) / 48
         self.assertLess(heard[0], 10)
         self.assertGreater(origin_ms + heard[-1], reply_ms + played[-1] + room_ms)
 

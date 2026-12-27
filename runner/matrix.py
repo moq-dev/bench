@@ -1,5 +1,6 @@
 """The complete A/V matrix and its epoch-locked impairment inputs."""
 
+import copy
 import json
 import tomllib
 from dataclasses import dataclass
@@ -12,10 +13,24 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
 MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
 SEEDS = (1, 2, 3)
-GROUPS = {
-    "bufferbloat": ("clean", "cellular-step", "cellular-deep", "av-bloat"),
-    "livetok-parity": ("3g", "lossy-wifi", "low-bw", "bw-drop"),
-}
+PRESETS = POLICY["presets"]
+SCENARIO_PRESET = POLICY.get("scenario_preset", {})
+SCENARIOS = tomllib.loads((ROOT / "profiles/epoch-1/scenarios.toml").read_text())["scenarios"]
+if SCENARIOS.keys() != POLICY["duration_s"].keys() or not SCENARIO_PRESET.keys() <= SCENARIOS.keys():
+    raise ValueError("A/V scenarios and policy disagree")
+GROUPS: dict[str, tuple[str, ...]] = {}
+for name, scenario in SCENARIOS.items():
+    group = scenario["group"]
+    GROUPS[group] = (*GROUPS.get(group, ()), name)
+
+
+def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
+    """Return the policy's (min_latency_ms, max_latency_ms) for a scenario, if preset."""
+    name = SCENARIO_PRESET.get(scenario)
+    if not name:
+        return None, None
+    preset = PRESETS[name]
+    return preset.get("min_latency_ms"), preset.get("max_latency_ms")
 
 
 # Who adds the display and speaker delay to timestamps.json. A native player logs when it hands
@@ -39,6 +54,17 @@ class Row:
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     components: tuple[str, ...]
     presentation: Presentation | ByMode
+    can_floor_min: bool = True
+    can_cap_max: bool = True
+    can_decoupled: bool = True
+
+    def supports_budget(self, min_ms: int | None, max_ms: int | None) -> bool:
+        """Whether this row enforces at least one bound of the requested budget."""
+        if min_ms is None and max_ms is None:
+            return True
+        if min_ms is not None and max_ms is not None and min_ms != max_ms and not self.can_decoupled:
+            return False
+        return (min_ms is not None and self.can_floor_min) or (max_ms is not None and self.can_cap_max)
 
     def modes(self, scenario: str) -> tuple[Mode, ...]:
         """Which end holds the impaired link.
@@ -57,18 +83,14 @@ class Row:
 
 
 ROWS = {
-    "moq-native-direct": Row("quic", "direct", ("moq",), "runner"),
-    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner"),
+    "moq-native-direct": Row("quic", "direct", ("moq",), "runner", can_decoupled=False),
+    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner", can_decoupled=False),
     "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"),
-                         ByMode(sender="runner", receiver="browser")),
-    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser"),
-    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser"),
-    "webrtc-pion-p2p": Row("webrtc-udp", "p2p", ("pion",), "runner"),
-    "webrtc-pion-mediasdk-p2p": Row("webrtc-udp", "p2p", ("pion", "media-sdk"), "runner"),
-    "webrtc-str0m-p2p": Row("webrtc-udp", "p2p", ("str0m",), "runner"),
-    "webrtc-str0m-neteq-p2p": Row("webrtc-udp", "p2p", ("str0m", "neteq"), "runner"),
-    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser"),
-    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser"),
+                         ByMode(sender="runner", receiver="browser"), can_decoupled=False),
+    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser", can_decoupled=False),
+    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser", can_cap_max=False),
+    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser", can_cap_max=False),
+    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser", can_cap_max=False),
 }
 
 
@@ -80,10 +102,21 @@ class Cell:
     group: str
     scenario: str
     mode: Mode
+    min_latency_ms: int | None = None
+    max_latency_ms: int | None = None
 
     @property
     def direction(self):
         return "up" if self.mode == "sender" else "down"
+
+    @property
+    def latency_budget(self) -> tuple[int | None, int | None]:
+        """Return the effective (min_latency_ms, max_latency_ms) requested for this cell."""
+        default_min, default_max = scenario_budget(self.scenario)
+        return (
+            default_min if self.min_latency_ms is None else self.min_latency_ms,
+            default_max if self.max_latency_ms is None else self.max_latency_ms,
+        )
 
     @property
     def presentation(self):
@@ -94,20 +127,40 @@ class Cell:
     def path(self):
         return Path(self.adapter, self.group, self.scenario, self.mode)
 
-    def profile(self, seed: int) -> str:
+    @property
+    def dynamic(self):
+        """Epoch 1 dynamic media links have exactly one drop followed by a step up."""
+        link = self.profile_data(SEEDS[0]).get(self.direction, {})
+        steps = link.get("steps", [])
+        if not steps:
+            return False
+        if (len(steps) != 2 or steps[0]["bits_per_second"] >= link["rate"]["bits_per_second"]
+                or steps[1]["bits_per_second"] <= steps[0]["bits_per_second"]):
+            raise ValueError(f"unsupported media steps for {self.path}")
+        return True
+
+    def profile_data(self, seed: int) -> dict:
         """Mirror the complete link when the original bottleneck points the other way."""
-        path = ROOT / "profiles" / "epoch-1" / self.group / f"{self.scenario}.toml"
-        data = tomllib.loads(path.read_text())
+        if self.scenario not in GROUPS.get(self.group, ()):
+            raise ValueError(f"unknown A/V scenario {self.group}/{self.scenario}")
+        data = copy.deepcopy(SCENARIOS[self.scenario])
+        del data["group"]
+        name = data.pop("name", self.scenario)
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
-        data["seed"] = seed
-        return tomli_w.dumps(data)
+        return dict(name=name, seed=seed, shared=True, **data)
+
+    def profile(self, seed: int) -> str:
+        return tomli_w.dumps(self.profile_data(seed))
 
 
 def matrix():
     """Gate all rows before impairment, including both browser/server roles."""
     for group, scenarios in GROUPS.items():
         for scenario in scenarios:
+            budget = scenario_budget(scenario)
             for adapter, row in ROWS.items():
+                if not row.supports_budget(*budget):
+                    continue
                 for mode in row.modes(scenario):
                     yield Cell(adapter, group, scenario, mode)

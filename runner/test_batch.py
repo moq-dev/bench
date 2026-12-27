@@ -1,18 +1,20 @@
 """Batches of real grader processes, with scripts in place of the graders."""
 
+import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import unittest
+from collections import Counter
 from itertools import product
-from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 from unittest.mock import patch
 
 from . import batch
+from .testing import Folder, on_linux
 
 # Each grader leaves a child in a session of its own, and both hold `alive` open.
 GRADER = """#!/bin/sh
@@ -23,17 +25,47 @@ case $3 in *bad) exit 3;; *good) exit 0;; esac
 wait
 """
 
+# Interrupts itself right after fork number `argv[3]`, then exits 0 if `grade` left no child behind.
+INTERRUPTED = """
+import os, signal, subprocess, sys
+from runner import batch
+signal.alarm(20)
+forks, fork_exec = 0, subprocess._fork_exec
+def interrupted(*args):
+    global forks
+    pid = fork_exec(*args)
+    forks += 1
+    if forks == int(sys.argv[3]):
+        signal.raise_signal(signal.SIGINT)
+    return pid
+subprocess._fork_exec = interrupted
+try:
+    batch.grade(sys.argv[1], [(sys.argv[2], sys.argv[2], "slow")] * 2)
+except KeyboardInterrupt:
+    try:
+        os.waitpid(-1, os.WNOHANG)
+    except ChildProcessError:
+        sys.exit(0)
+sys.exit(1)
+"""
+
+# Arms nothing until the test says so.
+SLOW_SETPRIV = """#!/bin/sh
+exec 3>"$ROOT/alive"
+echo setpriv > "$ROOT/started"
+read _ < "$ROOT/go"
+exec "$SETPRIV" "$@"
+"""
+
 
 class Cell(NamedTuple):
     path: str
 
 
-@unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
-class Batch(unittest.TestCase):
+@on_linux
+class Batch(Folder):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        super().setUp()
         self.grader = self.root / "grader"
         self.grader.write_text(GRADER)
         self.grader.chmod(0o755)
@@ -72,6 +104,36 @@ class Batch(unittest.TestCase):
                 self.assertEqual(os.read(self.alive, 1), b"")
                 os.set_blocking(self.alive, False)
 
+    def test_an_interrupted_launch_leaves_no_grader(self):
+        for fork in (1, 2):
+            with self.subTest(fork=fork):
+                subprocess.run([sys.executable, "-c", INTERRUPTED, self.grader, self.root, str(fork)], check=True)
+                self.assert_all_gone()
+
+    def test_no_grader_starts_after_the_runner_died(self):
+        os.mkfifo(self.root / "go")
+        started, go = (os.open(self.root / name, os.O_RDWR | os.O_NONBLOCK) for name in ("started", "go"))
+        self.addCleanup(os.close, started)
+        self.addCleanup(os.close, go)
+        path = self.root / "bin"
+        path.mkdir()
+        (path / "setpriv").write_text(SLOW_SETPRIV)
+        (path / "setpriv").chmod(0o755)
+        env = {**os.environ, "PATH": f"{path}:{os.environ['PATH']}", "ROOT": str(self.root),
+               "SETPRIV": shutil.which("setpriv")}
+        code = "import sys; from runner import batch; batch.grade(sys.argv[1], [(sys.argv[2], sys.argv[2], 'good')])"
+        runner = subprocess.Popen([sys.executable, "-c", code, self.grader, self.root], env=env)
+        os.set_blocking(started, True)
+        self.assertEqual(os.read(started, 100), b"setpriv\n")
+        os.set_blocking(started, False)
+        runner.kill()
+        runner.wait()
+        os.write(go, b"\n")
+        os.set_blocking(self.alive, True)
+        self.assertEqual(os.read(self.alive, 1), b"")
+        with self.assertRaises(BlockingIOError):
+            os.read(started, 1)
+
     def test_clean_passes_before_anything_else_is_captured(self):
         events = []
 
@@ -81,7 +143,9 @@ class Batch(unittest.TestCase):
             return "source"
 
         def grade(grader, captures, *options):
-            self.assertEqual((grader, options), ("grader", ("--option",)))
+            self.assertEqual((grader, options), ("grader", ("--option", "--threads", "1")))
+            for _, work, destination, flag, value in captures:
+                self.assertEqual((flag, value), ("--capture", f"{destination.parent.name}/{work.name}"))
             events.append(("grade", len(captures)))
 
         def accept(cell, work, destination):
@@ -91,10 +155,11 @@ class Batch(unittest.TestCase):
             return cell.path, seed
 
         jobs = list(product((Cell("low-bw"), Cell("clean")), (1, 2, 3)))
-        with (patch.object(batch, "size", return_value=2), patch.object(batch, "grade", grade),
+        with (patch.object(batch, "size", return_value=(2, 2)), patch.object(batch, "grade", grade),
               patch.object(batch.subprocess, "run", lambda command, check: events.append(command[0]))):
             completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, "grader",
-                                      ("--option",), accept)
+                                      ("--option",), accept,
+                                      per_capture=lambda cell, work: ("--capture", f"{cell.path}/{work.name}"))
         self.assertEqual(completed, {(cell, seed): (cell.path, seed) for cell, seed in jobs})
         expected = []
         for path in ("clean", "low-bw"):
@@ -104,21 +169,53 @@ class Batch(unittest.TestCase):
                 expected += [("grade", len(seeds))] + [("accept", path, seed) for seed in seeds]
         self.assertEqual(events, expected)
 
+    def test_voice_workers_share_clean_and_impaired_batches_separately(self):
+        self.grader.write_text("""#!/usr/bin/env python3
+import json, sys
+assert sys.argv[1] == "--batch"
+with open(sys.argv[2]) as manifest:
+    for source, work, destination in json.load(manifest):
+        with open(work + "/graded", "w") as out:
+            json.dump([source, destination, sys.argv[2]], out)
+""")
+        accepted = []
+
+        def record(cell, seed, work):
+            if cell.path != "clean":
+                self.assertEqual(accepted[:5], ["clean"] * 5)
+            return self.root / "input"
+
+        def accept(cell, work, destination):
+            source, output, worker = json.loads((work / "graded").read_text())
+            self.assertEqual((source, output), (str(self.root / "input"), str(destination)))
+            accepted.append(cell.path)
+            return worker
+
+        jobs = list(product((Cell("impaired"), Cell("clean")), range(5)))
+        with patch.object(batch, "size", return_value=(64, 2)), patch.object(batch.subprocess, "run"):
+            completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, self.grader,
+                                      (), accept, voice=True)
+        self.assertEqual(set(completed), set(jobs))
+        self.assertEqual(accepted, ["clean"] * 5 + ["impaired"] * 5)
+        self.assertEqual(sorted(Counter(completed.values()).values()), [2, 2, 3, 3])
+
     def test_a_batch_fits_the_host(self):
-        def size(cores, disk, memory):
+        def size(cores, disk, memory, voice=False):
             with (patch.object(batch.psutil, "cpu_count", return_value=cores),
                   patch.object(batch.psutil, "virtual_memory", return_value=SimpleNamespace(available=memory)),
                   patch.object(batch.shutil, "disk_usage", return_value=SimpleNamespace(free=disk))):
-                return batch.size(self.root)
+                return batch.size(self.root, voice)
 
         disk, memory = batch.DISK_BYTES, batch.MEMORY_BYTES
-        self.assertEqual(size(8, 100 * disk, 100 * memory), 8)
-        self.assertEqual(size(8, 4 * disk - 1, 100 * memory), 3)
-        self.assertEqual(size(8, 100 * disk, 5 * memory), 5)
+        self.assertEqual(size(8, 100 * disk, 100 * memory), (8, 8))
+        self.assertEqual(size(8, 4 * disk - 1, 100 * memory), (3, 3))
+        self.assertEqual(size(8, 100 * disk, 5 * memory), (5, 5))
+        self.assertEqual(size(8, disk, 5 * memory, True), (64, 5))
+        self.assertEqual(size(8, 3 * batch.VOICE_DISK_BYTES, 9 * memory, True), (3, 3))
+        self.assertEqual(size(2, 7 * batch.VOICE_DISK_BYTES, 9 * memory, True), (7, 2))
         for short in ((8, disk - 1, memory), (8, disk, memory - 1)):
             with self.assertRaisesRegex(ValueError, "no room"):
                 size(*short)
-
 
 if __name__ == "__main__":
     unittest.main()

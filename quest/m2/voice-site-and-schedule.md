@@ -16,16 +16,32 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   while Chrome's stable release is older, and nothing is published until
   Chrome 160 is the stable release (planned for 2027-01-05).
 
+Decided 2026-12-25 (maintainer, `/quest-plan`):
+
+- ✅ Hold the first Voice publication until Voice `p99`/stale-note cleanup,
+  per-role CPU/RSS attribution, and non-gating perceptual/DSP + AECMOS-48k
+  grading land (and are exercised by `epoch-1-verify.md`) so `voice-epoch-1`
+  locks with them in place (rejected: launch on schema 14 and defer to epoch 2;
+  keep non-blocking).
+- ✅ Hold the first Voice publication until the dark-matter measurement-bias
+  fixes (tightened `SpeakerClock`, bidirectional Voice blackouts with the three
+  uncongested `cellular-*` scenarios dropped, null-EoT + `trailing_lost_ms`,
+  in-band WebRTC signaling, Voice adapter timing/contract parity, and honest
+  per-seed Pareto charts with dropped-ending markers) land before
+  `voice-epoch-1` locks; drop epoch-2 matrix expansions (`1.5x–2x` TTS speeds,
+  cross-traffic bufferbloat, 5 seeds) from epoch-1 planning (rejected: gate
+  launch on matrix expansions too; publish unblocked and defer bias fixes to
+  epoch 2).
+
 Steps:
 
 - Confirm that Chrome 160 or later is stable on Linux. If it slipped, wait.
 - Reread the notes in `publish/voice.json`, which the site prints beside the
   numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
-  setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)), and the relay
-  holding a turn's end ([moq-dev/moq#13385](https://github.com/moq-dev/moq/issues/13385), now closed).
-- Run the full `voice-epoch-1` matrix (10 adapters × 29 scenarios, less 5 echo
-  cells without a browser and 36 budget cells on the 4 rows with no budget to set, × 3 seeds:
-  747 captures, about 4 hours with grading on 8 cores) by dispatching
+  setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
+- Run the full `voice-epoch-1` matrix (10 adapters × 26 scenarios, less 5 echo
+  cells without a browser and 54 budget cells on the 6 unbudgeted rows,
+  giving 201 cells × 3 seeds = 603 captures) by dispatching
   `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
   complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and
@@ -43,7 +59,3 @@ Steps:
 ## Required
 
 - [Record a complete three-seed `voice-epoch-1` matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
-
-## Closes
-
-- [moq-dev/bench#10](https://github.com/moq-dev/bench/issues/10)

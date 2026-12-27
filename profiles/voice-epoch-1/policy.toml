@@ -1,5 +1,5 @@
 epoch = 1
-schema_version = 12
+schema_version = 18
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
@@ -8,6 +8,7 @@ min_visqol_mos = 4.4
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2
+default_min_latency_ms = 0
 default_max_latency_ms = 750
 # Every agent's synthesizer hands over 20 ms chunks this many times faster than they play.
 # Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
@@ -16,9 +17,13 @@ tts_speed = 6
 uplink_asset_id = "caller-turn-01"
 downlink_asset_id = "downlink-reply-01"
 
+# Each scenario holds its whole link. A blackout or rebind step is derived from its `*_ms` keys, so it is
+# never spelled out twice.
 [scenarios.clean]
 kind = "clean"
 direction = "up"
+up = { delay = "1ms" }
+down = { delay = "1ms" }
 
 [scenarios.blackout-200-early]
 kind = "uplink-blackout"
@@ -27,6 +32,8 @@ blackout_ms = 200
 start_ms = 500
 placement = "early"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-200-mid]
 kind = "uplink-blackout"
 direction = "up"
@@ -34,6 +41,8 @@ blackout_ms = 200
 start_ms = 2500
 placement = "mid"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-200-end]
 kind = "uplink-blackout"
 direction = "up"
@@ -41,6 +50,8 @@ blackout_ms = 200
 start_ms = 5800
 placement = "end"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-500-early]
 kind = "uplink-blackout"
 direction = "up"
@@ -48,6 +59,8 @@ blackout_ms = 500
 start_ms = 500
 placement = "early"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-500-mid]
 kind = "uplink-blackout"
 direction = "up"
@@ -55,6 +68,8 @@ blackout_ms = 500
 start_ms = 2500
 placement = "mid"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-500-end]
 kind = "uplink-blackout"
 direction = "up"
@@ -62,6 +77,8 @@ blackout_ms = 500
 start_ms = 5500
 placement = "end"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-1500-early]
 kind = "uplink-blackout"
 direction = "up"
@@ -69,6 +86,8 @@ blackout_ms = 1500
 start_ms = 500
 placement = "early"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-1500-mid]
 kind = "uplink-blackout"
 direction = "up"
@@ -76,6 +95,8 @@ blackout_ms = 1500
 start_ms = 1500
 placement = "mid"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.blackout-1500-end]
 kind = "uplink-blackout"
 direction = "up"
@@ -83,6 +104,8 @@ blackout_ms = 1500
 start_ms = 4500
 placement = "end"
 anchor = "utterance"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 
 # The default budget's point is the blackout scenario with the same length and start.
 [scenarios.pareto-500-150]
@@ -93,6 +116,8 @@ blackout_ms = 500
 max_latency_ms = 150
 start_ms = 2500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.pareto-500-350]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -101,6 +126,8 @@ blackout_ms = 500
 max_latency_ms = 350
 start_ms = 2500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.pareto-500-1500]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -109,6 +136,8 @@ blackout_ms = 500
 max_latency_ms = 1500
 start_ms = 2500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.pareto-500-3000]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -117,6 +146,8 @@ blackout_ms = 500
 max_latency_ms = 3000
 start_ms = 2500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.pareto-1500-150]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -125,6 +156,8 @@ blackout_ms = 1500
 max_latency_ms = 150
 start_ms = 1500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.pareto-1500-350]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -133,6 +166,8 @@ blackout_ms = 1500
 max_latency_ms = 350
 start_ms = 1500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.pareto-1500-1500]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -141,6 +176,8 @@ blackout_ms = 1500
 max_latency_ms = 1500
 start_ms = 1500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 [scenarios.pareto-1500-3000]
 anchor = "utterance"
 kind = "uplink-pareto"
@@ -149,6 +186,8 @@ blackout_ms = 1500
 max_latency_ms = 3000
 start_ms = 1500
 placement = "mid"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 
 # Chrome WebRTC Tuned pays less for a bigger budget at the end of a turn than in the middle.
 [scenarios.pareto-1500-1500-end]
@@ -159,48 +198,50 @@ blackout_ms = 1500
 max_latency_ms = 1500
 start_ms = 4500
 placement = "end"
+up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+down = { delay = "30ms" }
 
-[scenarios.cellular-bursty]
-kind = "uplink-bufferbloat"
-direction = "up"
-anchor = "utterance"
-[scenarios.cellular-deep]
-kind = "uplink-bufferbloat"
-direction = "up"
-anchor = "utterance"
-[scenarios.cellular-step]
-kind = "uplink-bufferbloat"
-direction = "up"
-anchor = "utterance"
 [scenarios.tts-blackout-500]
 anchor = "first-audio"
 kind = "downlink-blackout"
 direction = "down"
 blackout_ms = 500
 after_ttfa_ms = 500
+up = { delay = "20ms" }
+down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
 [scenarios.tts-blackout-2000]
 anchor = "first-audio"
 kind = "downlink-blackout"
 direction = "down"
 blackout_ms = 2000
 after_ttfa_ms = 500
+up = { delay = "20ms" }
+down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
 [scenarios.nat-rebind]
 anchor = "utterance"
 kind = "nat-rebind"
 direction = "up"
 rebind_ms = 5000
+up = { delay = "30ms" }
+down = { delay = "30ms" }
 [scenarios.cold-connect-20]
 kind = "cold-connect"
 direction = "up"
 rtt_ms = 20
+up = { delay = "10ms" }
+down = { delay = "10ms" }
 [scenarios.cold-connect-80]
 kind = "cold-connect"
 direction = "up"
 rtt_ms = 80
+up = { delay = "40ms" }
+down = { delay = "40ms" }
 [scenarios.cold-connect-200]
 kind = "cold-connect"
 direction = "up"
 rtt_ms = 200
+up = { delay = "100ms" }
+down = { delay = "100ms" }
 [scenarios.aec]
 kind = "aec"
 direction = "up"
@@ -208,3 +249,5 @@ rir_asset_id = "rir-small-room"
 acoustic_delay_ms = 80
 far_lead_ms = 1000
 enr_db = 0
+up = { delay = "1ms" }
+down = { delay = "1ms" }

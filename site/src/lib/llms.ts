@@ -1,19 +1,22 @@
 import type { APIRoute } from "astro";
-import { VOICE_DOCS } from "@/voice/lib/files";
+import { VOICE_DOCS } from "@/lib/voice/files";
 import { runs } from "./data";
 import { DOCS, markdown } from "./files";
 
 /** Serve llms.txt, with a part for each suite that has a run. */
 export const GET: APIRoute = ({ site }) => {
 	const [[av], [voice]] = [runs(), runs("voice")];
+	const formatNotes = (list: { adapters?: string[]; about: string }[] = []) =>
+		list.length
+			? `\n### What is not equal\n\n${list.map((note) => `- ${note.adapters ? `${note.adapters.map((name) => `\`${name}\``).join(", ")}: ` : ""}${note.about}`).join("\n")}\n`
+			: "";
+	const reports = (alias: string, chart: string) =>
+		`- [Clean metrics, pins and chart URLs](${new URL(`${alias}/summary.json`, site)})\n- [Tables and recordings](${new URL(`${alias}/results.md`, site)})\n- [Example SVG](${new URL(`${alias}/charts/${chart}.svg`, site)})\n`;
 	const suites = [
-		av && `## Video calls\n\nStart at ${new URL("latest.json", site)}.\n\n${markdown(DOCS, av, av.suites)}`,
+		av &&
+			`## Video calls\n\nStart at ${new URL("latest.json", site)}.\n\n${reports("latest", "clean-sender-bitrate-vmaf")}\n${markdown(DOCS, av, av.suites)}${formatNotes(av.notes)}`,
 		voice &&
-			`## Voice AI\n\nStart at ${new URL("voice-latest.json", site)}.\n\n${markdown(VOICE_DOCS, voice, voice.groups)}
-### What is not equal
-
-${voice.notes.map((note) => `- ${note.adapters ? `${note.adapters.map((name) => `\`${name}\``).join(", ")}: ` : ""}${note.about}`).join("\n")}
-`,
+			`## Voice AI\n\nStart at ${new URL("voice-latest.json", site)}.\n\n${reports("voice-latest", "tts-blackout-2000")}\n${markdown(VOICE_DOCS, voice, voice.groups)}${formatNotes(voice.notes)}`,
 	].filter(Boolean);
 	return new Response(`# bench.moq.dev
 
