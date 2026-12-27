@@ -77,6 +77,12 @@ jobs:
           nix develop --command cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml
       - name: Check that this host can shape traffic
         run: nix develop --command python3 -m unittest -v runner.test_runner.Netns
+      # Make sure the host can be described before a capture is at stake.
+      - name: Describe this host
+        run: >-
+          nix develop --command python3 -c
+          'import json; from publish import run; print(json.dumps(run.machine()))'
+          > "$RUNNER_TEMP/host.json"
       - name: Measure every cell
         id: measured
         env:
@@ -87,11 +93,6 @@ jobs:
             voice) module=runner.voice ;;
           esac
           nix develop --command python3 -m "$module" "$RUNNER_TEMP/$RUN_ID"
-      - name: Describe this host
-        run: >-
-          nix develop --command python3 -c
-          'import json; from publish import run; print(json.dumps(run.machine()))'
-          > "$RUNNER_TEMP/host.json"
       - name: Validate the run
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
@@ -174,22 +175,24 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Accept only what this workflow measured on main
+        id: source
         if: inputs.action == 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT: ${{ inputs.measured }}
         run: |
-          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" --jq '"\(.name) \(.workflow_run.id)"')
-          [ "${artifact%% *}" = run ]
-          run_id=${artifact#* }
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" --jq 'select(.name == "run" and .expired == false) | .workflow_run.id')
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
           from=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '"\(.path) \(.head_branch) \(.head_repository.full_name)"')
           [ "$from" = ".github/workflows/bench.yml main $GITHUB_REPOSITORY" ]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.action == 'publish'
         with:
           artifact-ids: ${{ inputs.measured }}
+          run-id: ${{ steps.source.outputs.run_id }}
           github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
           path: ${{ runner.temp }}
       - name: Open the run
         id: open
