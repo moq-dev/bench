@@ -1,7 +1,6 @@
 """Two-namespace capture and the evidence checked before grading."""
 
 import json
-import math
 import re
 import sys
 import tempfile
@@ -16,10 +15,6 @@ from .supervisor import launch
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
 PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
-# MoQ audio-quality's 20 s bind allowance, then a 20 s connection deadline.
-STARTUP_MS = 40_000
-# The other role must finish draining within the bind allowance too.
-DRAIN_MS = 20_000
 WIRE_MS = 100
 # A single missed sample is invalid. Keep this tied to the sampling cadence,
 # rather than the much wider impairment-step lateness allowance.
@@ -291,8 +286,7 @@ def reading(start: bool):
 def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path,
               min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
-    netns.check_support()
-    netns.setup("peer", LINKS["up"].interface, LINKS["down"].interface)
+    supervisor = netns.PhaseSupervisor(LINKS)
     profile = tomllib.loads((work / "evidence/profile.toml").read_text())
     if profile.keys() - {"name", "seed", "shared", *LINKS} or profile["shared"] is not True:
         raise ValueError("unsupported impairment profile")
@@ -322,58 +316,52 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         else:
             args += ["--output-video", work / "video.y4m", "--output-audio", work / "audio.wav",
                      "--timestamps-out", work / "timestamps.json"]
-        return args if role == "impaired" else ["ip", "netns", "exec", "peer", *args]
+        return args
 
     # Read counters every 100 ms from frame zero through the scored end. No adapter is told of either.
     begin = round(1000 * warmup_s)
     end_ms = begin + round(1000 * scored_s)
-    pending = transitions(profile)
-    snapshots, readings = [snapshot()], []
-    steps, origin, drained = [], None, math.inf
-    started = now()
+    events = transitions(profile)
+    snapshots, readings, steps = [snapshot()], [], []
     sample_ms = 0
     changed = set()
-    with (netns.process(command("peer")) as peer, netns.process(command("impaired")) as impaired,
-          (work / "evidence/wire_series.jsonl").open("w") as wire):
-        for running in netns.watch(peer, impaired):
-            if origin is None:
-                origin = read_origin(control, started)
-                if origin is None and now() > started + STARTUP_MS:
-                    raise TimeoutError("adapter did not start frame 0")
-            stopped = not running
-            if len(running) == 1:
-                drained = min(drained, now() + DRAIN_MS)
-                if now() > drained:
-                    raise TimeoutError("one adapter role outlived the other")
-            if origin is None:
-                continue
-            while pending and now() >= origin + begin + pending[0][0]:
-                at, direction, rate = pending.pop(0)
-                scheduled = origin + begin + at
-                if not steps or steps[-1]["scheduled_ms"] != scheduled:
-                    before = snapshots[-1]
-                    changed.clear()
-                if direction in changed:
-                    raise ValueError(f"simultaneous {direction} steps at {at / 1000:g}s")
-                changed.add(direction)
-                netns.step(LINKS[direction], profile[direction], rate, netns.netem_seed(profile, direction))
-                steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
-                                  scheduled_ms=scheduled, applied_ms=now()))
-                snapshots.append(snapshot())
-                if sent(before, snapshots[-1], direction) <= 0:
-                    raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
-            if sample_ms <= end_ms and now() >= origin + sample_ms:
-                sample = reading(start=not readings)
-                row = wire_sample(sample, origin)
-                print(json.dumps(row), file=wire)
-                if len(readings) < 2 and row["time_ms"] >= (begin, end_ms)[len(readings)]:
-                    readings.append(sample)
-                sample_ms = (int(row["time_ms"] // WIRE_MS) + 1) * WIRE_MS
-            if stopped:
-                break
+    before = snapshots[0]
+
+    def apply(phase, due):
+        nonlocal before
+        at, direction, rate = events[phase]
+        if not phase or events[phase - 1][0] != at:
+            before = snapshots[-1]
+            changed.clear()
+        if direction in changed:
+            raise ValueError(f"simultaneous {direction} steps at {at / 1000:g}s")
+        changed.add(direction)
+        netns.step(LINKS[direction], profile[direction], rate, netns.netem_seed(profile, direction))
+        steps.append(dict(direction=direction, at_ms=round(at), bits_per_second=rate,
+                          scheduled_ms=due, applied_ms=now()))
+        snapshots.append(snapshot())
+        if sent(before, snapshots[-1], direction) <= 0:
+            raise ValueError(f"no {direction} traffic before the step at {at / 1000:g}s")
+        return True
+
+    def sample_wire(origin):
+        nonlocal sample_ms
+        if sample_ms <= end_ms and now() >= origin + sample_ms:
+            sample = reading(start=not readings)
+            row = wire_sample(sample, origin)
+            print(json.dumps(row), file=wire)
+            if len(readings) < 2 and row["time_ms"] >= (begin, end_ms)[len(readings)]:
+                readings.append(sample)
+            sample_ms = (int(row["time_ms"] // WIRE_MS) + 1) * WIRE_MS
+
+    with supervisor.peer(command("peer")) as peer, (work / "evidence/wire_series.jsonl").open("w") as wire:
+        origin, completed, impaired_pid = supervisor.run(
+            peer, command("impaired"), read_anchor=lambda started: read_origin(control, started),
+            phases=len(events), scheduled=lambda i, start: start + begin + events[i][0],
+            apply=apply, sample=sample_wire)
     if origin is None:
         raise ValueError("missing origin.json")
-    missing = len(pending) + 2 - len(readings)
+    missing = len(events) - completed + 2 - len(readings)
     if missing:
         raise ValueError(f"adapter exited before {missing} steps or readings")
     snapshots.append(snapshot())
@@ -382,7 +370,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             raise ValueError(f"no traffic after the last impairment step on {direction}")
     totals = {direction: dict(bytes=sent(snapshots[0], snapshots[-1], direction)) for direction in LINKS}
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
-                  pids=dict(impaired=impaired.pid, peer=peer.pid),
+                  pids=dict(impaired=impaired_pid, peer=peer.pid),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
     (work / "impairment.json").write_text(json.dumps(report))
 

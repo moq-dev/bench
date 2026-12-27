@@ -33,6 +33,20 @@ from runner.transport import capture
 GROUPS = {"clean": "bufferbloat", "cellular-step": "bufferbloat", "low-bw": "livetok-parity"}
 
 
+class RelayDiagnostics(unittest.TestCase):
+    def test_failure_after_bind_preserves_the_relay_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "capture failed"), ExitStack() as stack:
+                relay = adapter.Relay(stack, work, adapter.TOOLS / "bin/moq-relay", "127.0.0.1",
+                                      web_ip="127.0.0.1")
+                self.assertTrue(relay.pin)
+                raise RuntimeError("capture failed")
+            self.assertIsNotNone(relay.child.returncode)
+            log = (work / "relay.log").read_text()
+            self.assertIn("listening", log)
+
+
 class Clock(unittest.TestCase):
     def test_wall_step(self):
         self.assertEqual(adapter.monotonic(1500, [(1000, 10), (2000, 1010)]), 510)
@@ -293,7 +307,11 @@ class Live(unittest.TestCase):
               self.assertRaises(subprocess.CalledProcessError)):
             capture(cell, 1, self.root / "long", work, keep_failed=True)
         self.assertTrue(killed)
-        self.assertIn("video/mid exporter exited before clip end", (work / "evidence/stderr.log").read_text())
+        stderr = (work / "evidence/stderr.log").read_text()
+        self.assertIn("video/mid exporter exited before clip end", stderr)
+        relay = (work / "relay.log").read_text()
+        self.assertIn("listening", relay)
+        self.assertIn(relay, stderr)
 
     def test_drain(self):
         """The publisher must outlive what a slow link still queues when its files end."""

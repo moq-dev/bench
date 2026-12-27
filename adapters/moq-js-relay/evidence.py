@@ -1,16 +1,5 @@
 """Turn what each role observed into the runner's evidence."""
 
-import re
-
-
-def egress(metrics):
-    """Read the media payload the relay sent its subscribers, which excludes wire overhead."""
-    count, = re.findall(r'^moq_relay_bytes_total\{[^}]*role="publisher"[^}]*\} (\d+)$', metrics, re.M)
-    if not int(count):
-        raise ValueError("no relay egress")
-    return int(count)
-
-
 def video(renditions):
     """Keep the video renditions of a report or catalog."""
     return {name: entry for name, entry in renditions.items() if name.startswith("video/")}
