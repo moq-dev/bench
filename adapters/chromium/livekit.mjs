@@ -1,7 +1,7 @@
 // A single-use room and key in the SFU role's private network namespace.
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -19,7 +19,7 @@ export function mintToken(key, identity, grants = {}, lifetime = 300) {
 
 // Voice signals over the veth and gathers only that address for media.
 // A/V proxies signaling to loopback and allows the local client to use either address.
-export async function startLiveKit({ ip, voice, fail = () => {}, command = 'livekit-server', defer }) {
+export async function startLiveKit({ resources, ip, voice, fail = () => {}, command = 'livekit-server' }) {
 	const key = randomBytes(32).toString('hex');
 	const settings = {
 		port: PORT, bind_addresses: voice ? [HOST, ip] : [HOST], keys: { bench: key },
@@ -36,20 +36,20 @@ export async function startLiveKit({ ip, voice, fail = () => {}, command = 'live
 		} }),
 	};
 	// Keep the key out of process listings. The server reads the file before announcing readiness.
-	const directory = mkdtempSync(join(tmpdir(), 'livekit-'));
-	const path = join(directory, 'server.yaml');
+	const directory = resources.use(mkdtempDisposableSync(join(tmpdir(), 'livekit-')));
+	const path = join(directory.path, 'server.yaml');
 	writeFileSync(path, JSON.stringify(settings));
 	const server = spawn(command, ['--config', path], { stdio: ['ignore', 'ignore', 'pipe'] });
 	const started = Promise.withResolvers();
 	const logs = [];
 	let closing = false;
 	const closed = new Promise((resolve) => server.once('close', resolve));
-	function close() {
+	// A page failure can end the session while the server is still starting.
+	resources.defer(() => {
 		closing = true;
 		if (server.exitCode === null) server.kill('SIGKILL');
-		return closed.then(() => rmSync(directory, { recursive: true, force: true }));
-	}
-	defer?.(close);
+		return closed;
+	});
 	function failed(error) {
 		started.reject(error);
 		if (!closing) fail(error);
@@ -69,10 +69,5 @@ export async function startLiveKit({ ip, voice, fail = () => {}, command = 'live
 			failed(error);
 		}
 	});
-	try {
-		return { key, udp: UDP, logs, pid: server.pid, version: await started.promise, close };
-	} catch (error) {
-		await close();
-		throw error;
-	}
+	return { key, udp: UDP, logs, pid: server.pid, version: await started.promise };
 }

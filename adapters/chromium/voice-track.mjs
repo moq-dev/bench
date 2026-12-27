@@ -8,6 +8,7 @@ let clip;
 async function send(writable) {
 	const writer = writable.getWriter();
 	const start = now();
+	postMessage({ ready: true });
 	for (let block = 0; ; ++block) {
 		const due = start + block * 10;
 		if (due > now()) await new Promise((resolve) => setTimeout(resolve, due - now()));
@@ -59,7 +60,6 @@ async function receive(readable) {
 }
 
 self.onmessage = ({ data }) => {
-	if (data.writable) postMessage({ ready: true });
 	if (data.pcm) clip = { pcm: data.pcm, handoffs: [] };
 	const run = data.writable ? send(data.writable) : data.readable && receive(data.readable);
 	run?.catch((error) => postMessage({ error: error.stack ?? String(error) }));

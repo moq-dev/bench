@@ -107,8 +107,10 @@ test('LiveKit tokens contain the benchmark grants and verify with HS256', async 
 });
 
 test('LiveKit startup rejects a child that exits before readiness', { timeout: 60_000 }, async () => {
-	await assert.rejects(startLiveKit({ ip: '127.0.0.1', voice: true, command: 'false' }), /livekit-server exited/);
-	await assert.rejects(startLiveKit({ ip: '127.0.0.1', voice: true, command: join(work, 'missing') }), { code: 'ENOENT' });
+	await using resources = new AsyncDisposableStack();
+	const launch = (command) => startLiveKit({ resources, ip: '127.0.0.1', voice: true, command });
+	await assert.rejects(launch('false'), /livekit-server exited/);
+	await assert.rejects(launch(join(work, 'missing')), { code: 'ENOENT' });
 });
 
 test('driveVoice emits event anchors and propagates page failures', { timeout: 60_000 }, async () => {

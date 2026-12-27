@@ -41,7 +41,7 @@ async function report(page, extra) {
 
 async function agent(page) {
 	const { config, emit, fail } = page;
-	const server = await startLiveKit({ ip: config.bind_ip, voice: true, fail, defer: resources.defer.bind(resources) });
+	const server = await startLiveKit({ resources, ip: config.bind_ip, voice: true, fail });
 	const token = (identity) => mintToken(server.key, identity, { roomJoin: true });
 	const url = `ws://${HOST}:${PORT}`;
 	const joined = page.call('join', { url, token: token('agent') });
