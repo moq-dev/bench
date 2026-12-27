@@ -14,7 +14,7 @@ from grader.voice.model import model_dir
 from grader.voice.report import SCHEMA_VERSION, validate
 from ..batch import measure
 from ..build import build
-from ..bundle import Diagnostic, diagnostic_flags, selected_seeds, staged
+from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, staged
 from ..host import exclusive, sample
 from ..matrix import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
@@ -149,7 +149,7 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         raise ValueError("min_latency_ms must not exceed max_latency_ms")
     diagnostic = None
     if adapter is not None or profile is not None or seeds is not None or keep_failed or resume:
-        diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms)
+        diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms, diagnostic_source_identity())
     elif max_latency_ms != VOICE_DEFAULT_LATENCY_MS or min_latency_ms != VOICE_DEFAULT_MIN_LATENCY_MS:
         raise ValueError("full Voice publication uses the epoch default latency bounds")
     if profile is not None:

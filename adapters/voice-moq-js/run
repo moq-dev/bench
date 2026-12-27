@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import ssl
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from adapters.moq_relay import Relay  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 BUNDLE = ROOT / ".tmp/voice-moq-js"
+NATIVE = Path(os.environ["BENCH_MOQ_NATIVE"])
 TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
 # The epoch's equal-bitrate Opus rows all run at 32 kbps.
 BITRATE = 32_000
@@ -120,7 +122,7 @@ def agent(args, work):
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:
-        versions["moq-relay"] = subprocess.check_output(["moq-relay", "--version"], text=True).split()[-1]
+        versions["moq-relay"] = (NATIVE / "revision").read_text()
     transport, = {session["transport"] for session in observed["sessions"]}
     rendition = observed["rendition"]
     manifest = {

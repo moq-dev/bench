@@ -214,7 +214,18 @@ class Runner(Folder):
         prior.write_text(json.dumps({"video": {"vmaf": {"mean": 89}, "frames_received_pct": 99,
                                                   "freeze_pct": 1, "latency_ms": {"p95": 120},
                                                   "recovery": {"time_to_latency_ms": 400}}}))
-        self.assertIn("vmaf=1", render_summary(self.root / "quick", previous))
+        self.assertIn("vmaf=89->90 (delta 1)", render_summary(self.root / "quick", previous))
+        failed = self.root / "quick/av.failed/graded/report.json"
+        failed.parent.mkdir(parents=True)
+        failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
+        self.assertNotIn("invalid A/V quick report path", render_summary(self.root / "quick"))
+
+    def test_diagnostic_receipt_binds_moq_source_identity(self):
+        with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-a", "BENCH_MOQ_REVISION": "unpinned"}):
+            first = bundle.Diagnostic(self.root / "first", False, None, None, bundle.diagnostic_source_identity())
+        with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-b", "BENCH_MOQ_REVISION": "unpinned"}):
+            second = bundle.Diagnostic(self.root / "second", False, None, None, bundle.diagnostic_source_identity())
+        self.assertNotEqual(first.receipt({"evidence": "hash"}), second.receipt({"evidence": "hash"}))
 
     def test_cpu_only_video(self):
         for key in ("encoder", "decoder"):

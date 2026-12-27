@@ -72,7 +72,7 @@ Any filter, A/V latency override, `--keep-failed` or `--resume` makes the run
 diagnostic. It never writes `index.json`. Diagnostics grade one seed at a time
 and save each accepted directory immediately. Add `--resume` to reuse it after
 a later failure. The runner compares the evidence hashes in `.verified.json`
-and rechecks the profile, transport, impairment and grades. It measures changed
+and rechecks the active MoQ source identity, profile, transport, impairment and grades. It measures changed
 seeds again and refuses destinations containing `index.json`. Move notes and
 extra files outside a seed directory before resuming. The runner refuses to
 replace a seed containing unexpected entries. Use a fresh destination to

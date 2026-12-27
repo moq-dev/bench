@@ -133,7 +133,9 @@ def collect_metrics(root: Path) -> dict[tuple[str, str, str], dict[str, object]]
     rows: dict[tuple[str, str, str], dict[str, object]] = {}
     if not root.is_dir():
         return rows
-    for report_path in sorted(root.rglob("report.json")):
+    report_paths = [path for suite in ("av", "voice")
+                    for path in (root / suite).rglob("report.json") if (root / suite).is_dir()]
+    for report_path in sorted(report_paths):
         report = json.loads(report_path.read_text())
         relative = report_path.relative_to(root).parts
         if report.get("suite") == "voice":
@@ -182,7 +184,7 @@ def render_summary(root: Path, compare: Path | None = None) -> str:
             for label, _ in metric_set:
                 left, right = now[label], old[label]
                 delta = left - right if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool) else None
-                deltas.append(f"{label}={_number(delta)}")
+                deltas.append(f"{label}={_number(right)}->{_number(left)} (delta {_number(delta)})")
             lines.append(f"{key[0]} {key[1]} {key[2]} | " + ", ".join(deltas))
         lines.append("")
     return "\n".join(lines)
