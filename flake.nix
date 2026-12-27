@@ -29,7 +29,6 @@
     quest = {
       url = "github:kixel-ai/quest";
       inputs.flake-utils.follows = "moq/flake-utils";
-      inputs.nixpkgs-bun.follows = "nixpkgs";
     };
   };
 
