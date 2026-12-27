@@ -63,9 +63,8 @@ Steps:
   seed 1 on 2026-12-24 found no fault of ours, but nothing has recorded the impaired cells
   at seeds 2 and 3, graded a whole run in batches, or sealed one. Its scores must not lead
   to a change in a gate, profile, formula or matrix.
-- Run the full matrix (92 cells × 3 seeds = 276 captures once
-  `trim-epoch-1-matrices.md` lands, about 4¾ hours including grading on 8
-  cores) by dispatching `.github/workflows/bench.yml` with `run` and
+- Run the full matrix (92 cells × 3 seeds = 276 captures, about 4¾ hours including
+  grading on 8 cores) by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.
 - Up to 2 `ContendedHost` voids may retry automatically and are recorded in
   `run.json`; a 3rd contention void or any adapter/grade failure still ends the

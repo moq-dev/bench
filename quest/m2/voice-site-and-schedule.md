@@ -50,8 +50,7 @@ Steps:
 - Reread the notes in `publish/voice.json`, which the site prints beside the
   numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
   setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
-- Run the full `voice-epoch-1` matrix (151 cells × 3 seeds = 453 captures once
-  `trim-epoch-1-matrices.md` lands) by dispatching
+- Run the full `voice-epoch-1` matrix (151 cells × 3 seeds = 453 captures) by dispatching
   `.github/workflows/bench.yml` with `run` and `voice`. It publishes only a
   complete run. This first publication locks `voice-epoch-1`.
 - Verify that it renders on `bench.moq.dev/voice` with working Pareto charts and

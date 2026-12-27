@@ -424,13 +424,15 @@ class Runner(Folder):
                         self.verify(game)
         # MoQ supports both bounds, but min cannot exceed max.
         native = Cell(NATIVE["adapter"], "bufferbloat", "av-bloat", "sender", 200, 1000)
+        self.assertFalse(ROWS[native.adapter].supports_budget(200, 1000))
+        self.assertTrue(ROWS[native.adapter].supports_budget(1000, 1000))
         self.manifest.update(NATIVE, hop=self.manifest.pop("ice_pair"))
         self.manifest["latency_budget"]["applied_max_ms"] = 1000
         self.verify(native)
         self.manifest["latency_budget"]["applied_min_ms"] = 1200
         with self.assertRaisesRegex(ValueError, "exceeds"):
             self.verify(native)
-        # One-sided diagnostic overrides that invert a requested latency range are rejected up front.
+        # Diagnostic overrides with an inverted latency range are rejected up front.
         from . import __main__ as runner_main
         with self.assertRaisesRegex(ValueError, "must not exceed"):
             runner_main.run(self.root / "inv", adapter="webrtc-chrome-p2p", scenario="av-bloat", min_latency_ms=1200, max_latency_ms=100)
