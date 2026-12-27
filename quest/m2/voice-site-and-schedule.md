@@ -71,6 +71,3 @@ Steps:
 - [Trim Epoch 1 A/V workloads and Voice uplink-blackout grid before lock](/quest/m0/trim-epoch-1-matrices.md) - locks the trimmed 151-cell Voice matrix
 - [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - protects the launch run from single contention blips
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
-
-## Related
-

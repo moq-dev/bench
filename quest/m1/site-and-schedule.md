@@ -92,6 +92,3 @@ Steps:
 ## Closes
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6)
-
-## Related
-
