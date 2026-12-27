@@ -20,8 +20,8 @@ const gaps = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [] : [
 const [LATE, WRONG, HEARD] = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 
 test("the Voice matrix drops cellular scenarios and blackouts cover both directions", () => {
-	expect(Object.keys(run.scenarios)).toHaveLength(26);
-	expect(cells).toHaveLength(201);
+	expect(Object.keys(run.scenarios)).toHaveLength(21);
+	expect(cells).toHaveLength(151);
 	expect(run.groups.cellular).toBeUndefined();
 	for (const [name, scenario] of Object.entries(run.scenarios)) {
 		if (!scenario.blackout_ms) continue;

@@ -18,8 +18,8 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept(rawVoice())).toThrow("unknown format 1 for voice");
 	expect(() => acceptVoice(raw())).toThrow("unknown format 1 for av");
 	expect(() => acceptVoice({ ...rawVoice(), schema_version: 5 })).toThrow("schema version 5");
-	expect(() => acceptVoice({ ...rawVoice(), schema_version: 17 })).toThrow("schema version 17");
-	expect(() => accept({ ...raw(), schema_version: 15 })).toThrow("schema version 15");
+	expect(() => acceptVoice({ ...rawVoice(), schema_version: 18 })).toThrow("schema version 18");
+	expect(() => accept({ ...raw(), schema_version: 13 })).toThrow("schema version 13");
 	expect(() => accept({ ...raw(), schema_version: 12 })).toThrow("schema version 12");
 });
 

@@ -25,42 +25,6 @@ direction = "up"
 up = { delay = "1ms" }
 down = { delay = "1ms" }
 
-[scenarios.blackout-200-early]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 200
-start_ms = 500
-placement = "early"
-anchor = "utterance"
-up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
-down = { delay = "30ms" }
-[scenarios.blackout-200-mid]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 200
-start_ms = 2500
-placement = "mid"
-anchor = "utterance"
-up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
-down = { delay = "30ms" }
-[scenarios.blackout-200-end]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 200
-start_ms = 5800
-placement = "end"
-anchor = "utterance"
-up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
-down = { delay = "30ms" }
-[scenarios.blackout-500-early]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 500
-start_ms = 500
-placement = "early"
-anchor = "utterance"
-up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
-down = { delay = "30ms" }
 [scenarios.blackout-500-mid]
 kind = "uplink-blackout"
 direction = "up"
@@ -76,15 +40,6 @@ direction = "up"
 blackout_ms = 500
 start_ms = 5500
 placement = "end"
-anchor = "utterance"
-up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
-down = { delay = "30ms" }
-[scenarios.blackout-1500-early]
-kind = "uplink-blackout"
-direction = "up"
-blackout_ms = 1500
-start_ms = 500
-placement = "early"
 anchor = "utterance"
 up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
 down = { delay = "30ms" }

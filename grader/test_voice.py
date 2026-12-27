@@ -266,7 +266,7 @@ class VoiceGolden(unittest.TestCase):
         current = dict(report, schema_version=19, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
                        corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
-        for version in (16, 17, 18):
+        for version in (16, 17, 18, 19):
             validate(dict(current, schema_version=version))
         with self.assertRaisesRegex(ValueError, "end_of_turn_ms"):
             validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 100}})

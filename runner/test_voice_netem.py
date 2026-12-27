@@ -121,7 +121,7 @@ class VoiceNetem(Isolated):
     @patch.dict(os.environ, FIXTURE_SECONDS="3.5")
     def test_blackouts_drop_every_packet(self):
         cases = [(Early(name, profile), {}) for name, profile in (
-            ("moq-native-direct", "blackout-1500-early"), ("ws-opus", "blackout-1500-mid"),
+            ("moq-native-direct", "blackout-1500-mid"), ("ws-opus", "blackout-1500-mid"),
             ("moq-native-direct", "pareto-1500-1500"), ("ws-opus", "tts-blackout-2000"))]
 
         def capture(row, latency, source, work, *, capture=run.capture, **options):
