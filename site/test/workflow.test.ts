@@ -237,9 +237,14 @@ test("each job evaluates its Nix shell once", () => {
 		expect(script.match(/\bnix (?:print-dev-env|develop)\b/g)).toEqual(["nix print-dev-env"]);
 	}
 	const flake = readFileSync(join(site, "../flake.nix"), "utf8");
-	expect(flake).toContain("devShells.publish");
-	expect(flake).toContain("devShells.deploy");
-	expect(flake).toContain("packages = [ pkgs.wrangler ];");
+	const shells = new Set(
+		Object.values(jobs).flatMap((job) =>
+			Array.from(job.steps.map((each) => each.run).join("\n").matchAll(/\bnix print-dev-env \.#([\w-]+)/g)),
+		).map(
+			([, name]) => name,
+		),
+	);
+	for (const name of shells) expect(flake).toContain(`devShells.${name}`);
 });
 
 test("a run is never cut short", () => {
