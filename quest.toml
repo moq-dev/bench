@@ -206,5 +206,5 @@ run = "python3 -m unittest -v publish.test_publish"
 [tests.site]
 tier = "pr"
 dev_shell = "publish"
-paths = ["site/**", ".github/workflows/**", "adapters/*/package.json", "adapters/*/go.mod", "adapters/*/Cargo.toml", "publish/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["site/**", ".github/workflows/**", "adapters/*/package.json", "adapters/*/go.mod", "adapters/*/Cargo.toml", "publish/**", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.nix", "flake.lock"]
 run = "site/test/run"
