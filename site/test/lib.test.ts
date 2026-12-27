@@ -365,10 +365,20 @@ test("cards keep receiver evidence and CPU maxima within the requested scenario"
 	local.cells[prefix + "sender"] = { status: "void", reason: "preview" };
 	const receiver = local.cells[prefix + "receiver"];
 	if (receiver.status !== "ok") throw new Error("missing receiver");
+	receiver.seeds[1].latency_budget = {
+		requested_min_ms: 200,
+		requested_max_ms: 1000,
+		applied_min_ms: 200,
+		applied_max_ms: null,
+	};
 	receiver.seeds[3].cpu_limited_pct = 1.9;
 	local.scenarios[key].links.receiver.down.delay_ms = 37;
 	const example = () => cards(local, key).find((card) => card.id === id);
 	expect(example()?.source?.url).toContain(prefix + "receiver/1/adapter.json");
+	expect(example()?.facts).toContainEqual([
+		"Latency budget",
+		"Requested min 200 ms, max 1000 ms. Applied min 200 ms, max not enforced.",
+	]);
 	expect(example()?.facts).toContainEqual(["Propagation delay", "37 ms on the impaired downlink"]);
 	expect(example()?.cpu).toBe(1.9);
 	local.cells[prefix + "receiver"] = { status: "missing", reason: "preview" };

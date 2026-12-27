@@ -37,10 +37,6 @@ max_latency_ms = 1000
 min_latency_ms = 500
 max_latency_ms = 2000
 
-[scenario_preset]
-game-stream = "game-stream"
-screen-share = "screen-share"
-
 # Scored seconds after the warmup. One full fixture for stationary paths. Dynamic paths include recovery.
 [duration_s]
 clean = 10
@@ -51,5 +47,3 @@ av-bloat = 35
 lossy-wifi = 10
 low-bw = 10
 bw-drop = 40
-game-stream = 35
-screen-share = 30

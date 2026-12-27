@@ -214,7 +214,7 @@ test("objective completeness views are shaded, subjective views are neutral, and
 	for (const note of run.notes ?? []) {
 		expect(dataPage).toContain(note.about);
 	}
-	expect(texts(suite("workloads"), "span.unsupported").length).toBeGreaterThan(0);
+	expect(run.suites.workloads).toBeUndefined();
 });
 
 test("a suite with more than one run links to its trends", () => {
@@ -271,7 +271,6 @@ test("scenario and Method & data cards contain observations for the right media"
 		])
 			expect(facts).toContain(field);
 	}
-	expect(texts(page("/workloads/game-stream/"), ".method-card").join(" ")).toContain("Requested min 200 ms");
 	for (const path of ["/voice/clean/", "/voice/data/"]) {
 		const [card] = texts(page(path), '.method-card[data-adapter="ws-opus"]');
 		expect(card).toContain("Audio encoder / decoder");
