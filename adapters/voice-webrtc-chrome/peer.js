@@ -1,4 +1,4 @@
-import { recording } from './audio.mjs';
+import { uploadVoiceCapture, voiceCapture, voiceSource } from './media.mjs';
 import { bufferWaits, conversation, currentPath, encodedBytes, features, pinCandidate, requestNack, sample, settled } from './webrtc-stats.mjs';
 
 // Keep recording for the original 2 s drain allowance after speech ends.
@@ -8,51 +8,11 @@ const SETTLE_MS = 8000;
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function worker(handlers) {
-	const thread = new Worker(new URL('./track.mjs', import.meta.url), { type: 'module' });
-	thread.onerror = (event) => reportError(Error(event.message));
-	thread.onmessage = ({ data }) => {
-		if (data.error) return reportError(Error(data.error));
-		for (const [key, value] of Object.entries(data)) handlers[key].resolve(value);
-	};
-	return thread;
-}
-
-// A live track that stays silent until its clip plays.
-function source() {
-	const track = new MediaStreamTrackGenerator({ kind: 'audio' });
-	const handlers = { started: Promise.withResolvers(), handoffs: Promise.withResolvers() };
-	const thread = worker(handlers);
-	thread.postMessage({ writable: track.writable }, [track.writable]);
-	return {
-		track,
-		play(pcm) {
-			thread.postMessage({ pcm });
-			return handlers.started.promise;
-		},
-		handoffs: handlers.handoffs.promise,
-	};
-}
-
-function capture(track) {
-	const { readable } = new MediaStreamTrackProcessor({ track, maxBufferSize: 200 });
-	const handlers = { first: Promise.withResolvers(), blocks: Promise.withResolvers() };
-	worker(handlers).postMessage({ readable }, [readable]);
-	return {
-		started: handlers.first.promise,
-		stop() {
-			track.stop();
-			return handlers.blocks.promise;
-		},
-	};
-}
-
 globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset }) => {
 	const caller = role === 'caller';
 	// The host placed performance.now() on its CLOCK_MONOTONIC.
 	const shift = offset - performance.timeOrigin;
 	const stamp = (time) => time + shift;
-	const pcm = new Int16Array((await (await fetch('clip')).arrayBuffer()).slice(44));
 
 	// Microphone permission is what makes Chromium enumerate the veth host
 	// candidate. Outside the AEC scenario the device itself is never sent.
@@ -60,7 +20,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	// gone without noise suppression or gain control reshaping the words.
 	const processing = tuned ? { echoCancellation: true, noiseSuppression: false, autoGainControl: false } : true;
 	const microphone = await navigator.mediaDevices.getUserMedia({ audio: processing });
-	const input = aec ? undefined : source();
+	const input = aec ? undefined : await voiceSource();
 	const [track] = input ? [input.track] : microphone.getAudioTracks();
 	if (input) for (const item of microphone.getTracks()) item.stop();
 	const settings = aec ? track.getSettings() : undefined;
@@ -110,7 +70,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 
 	let spoken;
 	async function speak() {
-		({ origin: spoken } = await input.play(pcm));
+		({ origin: spoken } = await input.play());
 		await signal('utterance', { origin_ms: stamp(spoken) });
 	}
 
@@ -146,7 +106,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	const speaker = new Audio();
 	speaker.srcObject = new MediaStream([heard]);
 	await speaker.play();
-	const recorder = capture(heard);
+	const recorder = voiceCapture(heard);
 	// The processor taps audio as Chromium fills the output device's buffers. A
 	// context on that device reports how long they take. The echo room taps later,
 	// and the agent feeds a recognizer instead of a speaker.
@@ -238,8 +198,8 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 		following.catch(reportError);
 		await signal('listening');
 		await signaled('turn');
-		const reply = await input.play(pcm);
-		// The reply counts from its first hand-off, 10 ms into the track's own origin.
+		const reply = await input.play();
+		// The reply counts from the hand-off of its first complete 20 ms chunk.
 		await signal('reply', { origin_ms: stamp(reply.handoff) });
 		origin = (await signaled('utterance')).origin_ms - shift;
 		await signaled('finish');
@@ -250,17 +210,13 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	const live = conversation(await pc.getStats());
 	const applied = receiver.jitterBufferTarget;
 	const final = negotiated();
-	const presentation = device && { audio_output_ms: device.outputLatency * 1000 };
-	if (device && !(device.state === 'running' && presentation.audio_output_ms > 0)) throw Error('unknown audio output latency');
 	// A stopped track starves the speaker, which the room takes for a failure.
 	if (aec) await stopRoom();
 	const blocks = await recorder.stop();
 	if (caller) await signal('finish');
-	const upload = recording(blocks, origin);
-	if (!aec && !(await fetch('capture', { method: 'POST', body: upload.pcm })).ok) throw Error('capture upload failed');
+	const { audio, presentation } = aec ? {} : await uploadVoiceCapture(blocks, origin, shift, device);
 	return {
-		origin_ms: stamp(origin),
-		audio: upload.audio.map(({ sample, capture_ms }) => ({ sample, capture_ms: stamp(capture_ms + (presentation?.audio_output_ms ?? 0)) })),
+		origin_ms: stamp(origin), audio,
 		live, encoded_bytes: encodedBytes([live.sent]), received_bytes: encodedBytes([live.received]), local, pairs, trace, states, restarts, applied, settings,
 		features: agreed,
 		renegotiated: JSON.stringify(final) !== JSON.stringify(agreed),

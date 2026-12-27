@@ -1,28 +1,15 @@
 // The browser half of one endpoint. LiveKit's client keeps its default options, except for the
 // bitrate every Opus row shares.
-import { recording } from './audio.mjs';
-import { bufferWait, conversation, encodedBytes, features } from './webrtc-stats.mjs';
+import { uploadVoiceCapture, voiceCapture, voiceSource } from './media.mjs';
+import { bufferWait, conversation, encodedBytes, features, liveKitPeers } from './webrtc-stats.mjs';
 const { Room, RoomEvent, Track } = LivekitClient;
 const BITRATE = 32_000;
 const RATE = 48000;
-const STEP = 480;
 
-// Observe the connections LiveKit creates. The namespace reaches no STUN server.
-const peers = [];
 const waits = [];
-globalThis.RTCPeerConnection = class extends RTCPeerConnection {
-	constructor(config) {
-		super({ ...config, iceServers: [] });
-		peers.push(this);
-		watch(this).catch(fail);
-	}
-	// The SDK requests stereo on its receive section even for mono tracks.
-	// It signals this same object, so both sides see the mono default.
-	setLocalDescription(description) {
-		if (description?.sdp) description.sdp = description.sdp.replace(/;stereo=1\b/g, '');
-		return super.setLocalDescription(description);
-	}
-};
+const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
+// The Voice namespace reaches no STUN server.
+const peers = liveKitPeers({ receiving: true, iceServers: [], observe: (peer) => watch(peer).catch(fail) });
 
 // Record how long decoded audio waited in the jitter buffer, over each 100 ms of the call.
 async function watch(peer) {
@@ -34,101 +21,55 @@ async function watch(peer) {
 	}
 }
 
-const blocks = [];
 const heard = Promise.withResolvers();
 let room;
 // The caller's speaker. It reports how long it takes to play what the track processor taps.
 let output;
 let presentation;
 let restarts = 0;
-let pcm;
-let speech;
-let spoken;
+let input;
+let shift;
+const recorders = [];
 
-// A live microphone: silence, except while speech plays. Each 10 ms block is
-// handed over once its last sample has been captured.
-async function microphone(track) {
-	const writer = track.writable.getWriter();
-	const start = performance.now();
-	for (let i = 0; ; i++) {
-		const at = start + i * 10;
-		const wait = at + 10 - performance.now();
-		if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-		const data = new Int16Array(STEP);
-		if (speech) {
-			speech.origin ??= at;
-			// Two blocks make one 20 ms synthesized chunk.
-			data.set(pcm.subarray(speech.sent, (speech.sent += STEP)));
-			if (speech.sent % (2 * STEP) === 0) speech.handoffs.push(performance.now());
-		}
-		await writer.write(
-			new AudioData({ format: 's16', sampleRate: RATE, numberOfChannels: 1, numberOfFrames: STEP, timestamp: Math.round(at * 1000), data }),
-		);
-		if (!speech) continue;
-		if (speech.sent === 2 * STEP) speech.began.resolve({ origin: speech.origin, sent: speech.handoffs[0] });
-		if (speech.sent >= pcm.length && speech.sent % (2 * STEP) === 0) {
-			spoken.resolve(speech.handoffs);
-			speech = undefined;
-		}
-	}
-}
-
-async function listen(track) {
-	// Chromium decodes remote audio only while an element plays it.
+function listen(track) {
+	// Keep decoding while the SDK owns the element, including after a rejoin.
 	track.attach();
-	const reader = new MediaStreamTrackProcessor({ track: track.mediaStreamTrack, maxBufferSize: 100 }).readable.getReader();
-	for (;;) {
-		const { value: frame, done } = await reader.read();
-		if (done) return;
-		if (frame.sampleRate !== RATE || frame.numberOfChannels !== 1)
-			throw Error('unexpected decoded format ' + frame.sampleRate + '/' + frame.numberOfChannels);
-		const pcm = new Int16Array(frame.numberOfFrames);
-		frame.copyTo(pcm, { planeIndex: 0, format: 's16' });
-		blocks.push({ time: performance.now(), timestamp: frame.timestamp, pcm });
-		frame.close();
-		heard.resolve();
-	}
+	const recorder = voiceCapture(track.mediaStreamTrack);
+	recorders.push(recorder);
+	recorder.started.then(heard.resolve);
 }
-
-const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
 
 Object.assign(globalThis, {
 	async join({ url, token, device, speaker }) {
 		if (speaker) output = new AudioContext();
 		room = new Room({ publishDefaults: { audioPreset: { maxBitrate: BITRATE } } });
-		room.on(RoomEvent.TrackSubscribed, (track) => listen(track).catch(fail));
+		room.on(RoomEvent.TrackSubscribed, listen);
 		// A resume restarts ICE. Reconnecting means a full rejoin.
 		for (const event of [RoomEvent.SignalReconnecting, RoomEvent.Reconnecting]) room.on(event, () => restarts++);
 		room.on(RoomEvent.Disconnected, (reason) => fail('room disconnected: ' + reason));
 		const subscribed = new Promise((resolve) => room.once(RoomEvent.LocalTrackSubscribed, resolve));
-		// The microphone is open before the call, so that a cold caller can talk through the join.
-		const microphoneTrack = device ? undefined : new MediaStreamTrackGenerator({ kind: 'audio' });
-		if (microphoneTrack) microphone(microphoneTrack).catch(fail);
 		const dialed = performance.now();
 		await room.connect(url, token);
 		if (device) {
 			await room.localParticipant.setMicrophoneEnabled(true);
 		} else {
-			await room.localParticipant.publishTrack(microphoneTrack, { source: Track.Source.Microphone });
+			await room.localParticipant.publishTrack(input.track, { source: Track.Source.Microphone });
 		}
 		const connected = performance.now() - dialed;
 		await subscribed;
 		return connected;
 	},
 	heard: () => heard.promise,
-	// Finish local file I/O before dialing, even when the caller speaks immediately.
-	async prepare() {
-		const response = await fetch('speech');
-		if (!response.ok) throw Error('speech download failed');
-		pcm = new Int16Array((await response.arrayBuffer()).slice(44));
+	// Prepare the microphone before a cold caller speaks and dials concurrently.
+	async prepare({ device, offset }) {
+		shift = offset - performance.timeOrigin;
+		if (!device) input = await voiceSource();
 	},
-	speak() {
-		spoken = Promise.withResolvers();
-		speech = { sent: 0, handoffs: [], began: Promise.withResolvers() };
-		return speech.began.promise;
+	async speak() {
+		const { origin, handoff } = await input.play();
+		return { origin: origin + shift, handoff: handoff + shift };
 	},
-	// Resolves with the time each synthesized chunk entered the track.
-	spoken: () => spoken.promise,
+	spoken: async () => (await input.handoffs).map((time) => time + shift),
 	// Name what the live call negotiated and carried, in the runner's manifest fields.
 	async observe() {
 		const reports = await Promise.all(peers.map((peer) => peer.getStats()));
@@ -160,14 +101,11 @@ Object.assign(globalThis, {
 			capture_settings: settings,
 		};
 	},
-	async record(origin) {
-		if (output) {
-			presentation = { audio_output_ms: output.outputLatency * 1000 };
-			if (output.state !== 'running' || !(presentation.audio_output_ms > 0)) throw Error('unknown audio output latency');
-		}
-		const { audio, pcm } = recording(blocks, origin);
-		const response = await fetch('capture', { method: 'POST', body: pcm });
-		if (!response.ok) throw Error('capture upload failed');
-		return audio.map((block) => ({ ...block, capture_ms: block.capture_ms + (presentation?.audio_output_ms ?? 0) }));
+	async record(origin_ms) {
+		if (!recorders.length) throw Error('no remote audio track');
+		const blocks = await Promise.all(recorders.map((recorder) => recorder.stop()));
+		const upload = await uploadVoiceCapture(blocks.flat(), origin_ms - shift, shift, output);
+		presentation = upload.presentation;
+		return upload.audio;
 	},
 });

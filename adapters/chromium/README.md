@@ -8,6 +8,8 @@ Everything the browser rows share. Each adapter adds only its page and its topol
 | [`browser.py`](browser.py) | Run an A/V row's driver under the [runner's contract](../../runner/README.md#adapter-contract), and save its capture |
 | [`webrtc-stats.mjs`](webrtc-stats.mjs) | Read `getStats()` and SDP the same way for every WebRTC row |
 | [`room.py`](room.py) | The live [echo room](#echo-room) for Voice |
+| [`livekit.mjs`](livekit.mjs) | Launch the pinned LiveKit server and mint its benchmark JWTs |
+| [`voice-track.mjs`](voice-track.mjs) | Pace and capture Voice audio in a worker |
 | `media.mjs`, `worker.mjs`, `audio.mjs`, `tap.mjs`, `speaker.mjs`, `y4m.py` | [Track I/O](#track-io) |
 
 ## Driver
@@ -20,6 +22,7 @@ Everything the browser rows share. Each adapter adds only its page and its topol
 - Roles meet through whole JSON files in the control directory: `publish()` writes one, and
   `published()` waits for it.
 - `drive()` runs an A/V page: the config on stdin, the captured frames on stdout.
+- `driveVoice()` runs either browser Voice page with shared event, capture and room handling.
 
 `encodedBytes()` counts RTP payload once, without resends, and a missing counter fails the run.
 Chromium names codec implementations only while the page holds a device, and checks when the
