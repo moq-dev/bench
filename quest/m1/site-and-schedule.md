@@ -54,24 +54,14 @@ Steps:
 - If a capture is voided for contention, the run ends and can't resume. Fix the
   host, never the check, and start again.
 - Watch the first upload, since the publisher has only met a stub of R2. If R2
-  answers with an unexpected code, land a fix for `publish/store.py`, since
-  re-running the job would use the old commit. The machine that measured still
-  has the run, but must never get a token. Copy the run to a trusted machine and
-  upload it there, as [publish/README.md](/publish/README.md) shows under By
-  hand, with a short-lived R2 token. Then dispatch `deploy`.
+  answers with an unexpected code, land a fix for `publish/store.py`, then
+  dispatch `publish` with the ID of the workflow run that measured, as
+  [publish/README.md](/publish/README.md#when-publishing-fails) shows.
 - Verify the run on `bench.moq.dev` with working side-by-side video playback,
   then turn on the monthly cron, which `bench.yml` marks, and allow `schedule`
   in `site/test/workflow.test.ts`.
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev` from
   `moq.dev` and ask the maintainer to try and promote it.
-
-## Waiting
-
-- Maintainer (action): approve the runner that measures. It doesn't exist yet:
-  register it on `nixos`, with the priority over other work there that
-  [moq-dev/bench#94](https://github.com/moq-dev/bench/issues/94) settles. Verify
-  that the runner is online, admits only `bench.yml` on `main`, and has the label
-  that `measure` names in `bench.yml`.
 
 ## Scheduled
 

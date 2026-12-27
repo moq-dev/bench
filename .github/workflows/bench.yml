@@ -129,8 +129,9 @@ jobs:
   upload:
     needs: measure
     if: >-
-      !cancelled() && github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
-      && (needs.measure.result == 'success' || inputs.action == 'publish' || inputs.action == 'deploy')
+      always() && !cancelled() && github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
+      && (needs.measure.result == 'success' || inputs.action == 'publish' || inputs.action == 'deploy'
+      || github.run_attempt > 1)
     runs-on: ubuntu-24.04
     environment: publish
     permissions:
@@ -152,6 +153,13 @@ jobs:
         with:
           artifact-ids: ${{ needs.measure.outputs.artifact }}
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.run_attempt > 1
+        with:
+          name: run
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
       - name: Accept only what this workflow measured on main
         if: inputs.action == 'publish'
         env:
@@ -168,6 +176,7 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Open the run
+        id: open
         if: inputs.action != 'deploy'
         env:
           BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
@@ -175,6 +184,9 @@ jobs:
           mkdir "$RUNNER_TEMP/run"
           nix develop .#publish --command age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
             tar -x -C "$RUNNER_TEMP/run"
+          run_dirs=("$RUNNER_TEMP"/run/*/)
+          [ "${#run_dirs[@]}" -eq 1 ] || { printf 'expected one run directory, found %s\n' "${#run_dirs[@]}" >&2; exit 1; }
+          echo "run_id=$(basename "${run_dirs[0]}")" >> "$GITHUB_OUTPUT"
       - name: Validate it again, upload it, then point its suite's latest at it
         if: inputs.action != 'deploy'
         env:
@@ -192,7 +204,7 @@ jobs:
       - name: Summarize changes since the previous run
         if: inputs.action != 'deploy'
         env:
-          RUN_ID: ${{ needs.measure.outputs.run_id }}
+          RUN_ID: ${{ steps.open.outputs.run_id }}
         run: |
           data="$RUNNER_TEMP/data"
           python3 - "$data" "$SUITE" "$RUN_ID" > "$RUNNER_TEMP/pair" <<'PYTHON'

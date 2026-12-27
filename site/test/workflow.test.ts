@@ -79,7 +79,7 @@ test("everything runs for main of this repository only", () => {
 test("a finished run is never replaced by measuring again", () => {
 	expect(jobs.measure.if).toContain(" && github.run_attempt == 1");
 	// An interrupted upload is still repeated alone.
-	expect(jobs.upload.if).not.toContain("run_attempt");
+	expect(jobs.upload.if).toContain("github.run_attempt > 1");
 });
 
 test("only measuring runs on our own machine", () => {
@@ -112,7 +112,9 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 			"artifact-ids": `\${{ needs.${from}.outputs.artifact }}`,
 			path: expect.any(String),
 		});
-		expect(earlier.map((each) => each.if)).toEqual(to === "upload" ? ["inputs.action == 'publish'"] : []);
+		expect(earlier.map((each) => each.if)).toEqual(
+			to === "upload" ? ["github.run_attempt > 1", "inputs.action == 'publish'"] : [],
+		);
 	}
 });
 
@@ -241,7 +243,11 @@ test("a run reaches the upload sealed and whole", async () => {
 		const root = join(temp, machine);
 		mkdirSync(root);
 		cpSync(sealed, join(root, "run.tar.age"));
-		const { ok } = await step("upload", "Open the run", root, { RUNNER_TEMP: root, BUNDLE_KEY: key });
+		const { ok } = await step("upload", "Open the run", root, {
+			RUNNER_TEMP: root,
+			BUNDLE_KEY: key,
+			GITHUB_OUTPUT: join(root, "output"),
+		});
 		return { ok, index: join(root, "run", RUN_ID, "index.json") };
 	}
 
@@ -305,7 +311,7 @@ test("publish compares the uploaded run with its immediate predecessor in the sa
 	const steps = jobs.upload.steps;
 	const index = steps.findIndex((each) => each.name === name);
 	expect(steps[index].if).toBe("inputs.action != 'deploy'");
-	expect(steps[index]).toMatchObject({ env: { RUN_ID: "${{ needs.measure.outputs.run_id }}" } });
+	expect(steps[index]).toMatchObject({ env: { RUN_ID: `\${{ steps.open.outputs.run_id }}` } });
 	expect(steps[index - 1].run).toContain("publish pull");
 	expect(steps[index + 1].id).toBe("data");
 	for (const [suite, pointer] of Object.entries({ av: "latest.json", voice: "voice-latest.json" })) {
