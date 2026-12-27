@@ -74,4 +74,3 @@ Steps:
 
 ## Related
 
-- [Prune pre-launch schema shims and unused Voice catalog entries](/quest/m3/prune-prelaunch-site-shims.md) - deletes nonexistent-run schema shims and unused barge-in catalog entries before launch
