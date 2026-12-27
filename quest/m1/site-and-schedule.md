@@ -55,7 +55,7 @@ Steps:
   host, never the check, and start again.
 - Watch the first upload, since the publisher has only met a stub of R2. If R2
   answers with an unexpected code, land a fix for `publish/store.py`, then
-  dispatch `publish` with the ID of the workflow run that measured, as
+  dispatch `publish` with the ID of the sealed `run` artifact from the measuring workflow, as
   [publish/README.md](/publish/README.md#when-publishing-fails) shows.
 - Verify the run on `bench.moq.dev` with working side-by-side video playback,
   then turn on the monthly cron, which `bench.yml` marks, and allow `schedule`
