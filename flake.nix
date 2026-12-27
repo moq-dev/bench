@@ -145,7 +145,7 @@
               ];
           };
 
-          # What the credentialed jobs and their tests run.
+          # Upload, site build and their tests.
           devShells.publish = pkgs.mkShellNoCC {
             packages = with pkgs; [
               age
@@ -162,6 +162,11 @@
                 ps.tomli-w
               ]))
             ];
+          };
+
+          # The deploy job only needs the Worker source and the built assets.
+          devShells.deploy = pkgs.mkShellNoCC {
+            packages = [ pkgs.wrangler ];
           };
         };
     };

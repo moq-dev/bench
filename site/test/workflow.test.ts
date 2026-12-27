@@ -226,6 +226,25 @@ test("each job names only the secrets it needs, behind the publish environment",
 	}
 	// Packages from a registry never run beside the token that can write results.
 	expect(JSON.stringify(jobs.upload.steps)).not.toMatch(/\b(bun|npm|npx|go|cargo|pip|uv)\b/);
+	const deploy = jobs.deploy.steps.find((each) => secrets(each).includes("CLOUDFLARE_API_TOKEN"));
+	expect(deploy?.run).toContain("wrangler deploy --env live");
+	expect(JSON.stringify(jobs.deploy.steps)).not.toMatch(/\b(bun|bunx|npm|npx)\b/);
+});
+
+test("each job evaluates its Nix shell once", () => {
+	for (const job of Object.values(jobs)) {
+		const script = job.steps.map((each) => each.run).join("\n");
+		expect(script.match(/\bnix (?:print-dev-env|develop)\b/g)).toEqual(["nix print-dev-env"]);
+	}
+	const flake = readFileSync(join(site, "../flake.nix"), "utf8");
+	const shells = new Set(
+		Object.values(jobs).flatMap((job) =>
+			Array.from(job.steps.map((each) => each.run).join("\n").matchAll(/\bnix print-dev-env \.#([\w-]+)/g)),
+		).map(
+			([, name]) => name,
+		),
+	);
+	for (const name of shells) expect(flake).toContain(`devShells.${name}`);
 });
 
 test("a run is never cut short", () => {
@@ -241,20 +260,10 @@ async function step(job: string, name: string, cwd: string, env: Record<string, 
 	if (!script) throw new Error(`${job} has no step named ${name}`);
 	// GitHub's meaning of this setting. Without it, a pipe hides a failure.
 	expect(bench.defaults).toEqual({ run: { shell: "bash" } });
-	const bin = join(temp, "bin");
-	mkdirSync(bin, { recursive: true });
-	writeFileSync(
-		join(bin, "nix"),
-		`#!/usr/bin/env bash
-while [ "$1" != --command ]; do shift; done
-shift
-exec "$@"
-`,
-		{ mode: 0o755 },
-	);
+	if (env.RUNNER_TEMP) writeFileSync(join(env.RUNNER_TEMP, "bench-env"), "");
 	const child = Bun.spawn(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
 		cwd,
-		env: { PATH: `${tools}:${bin}:${process.env.PATH}`, ...env },
+		env: { PATH: tools ? `${tools}:${process.env.PATH}` : process.env.PATH, ...env },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -343,6 +352,18 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 	for (const [, name] of (builds[0].run ?? "").matchAll(/ adapters\/([\w-]+)/g)) {
 		expect(name).toStartWith("voice-");
 		expect(existsSync(join(site, "../adapters", name))).toBeTrue();
+	}
+});
+
+test("every native Voice build must succeed before measuring", async () => {
+	const root = join(temp, "native");
+	mkdirSync(root);
+	for (const tool of ["go", "cargo"]) {
+		writeFileSync(join(root, tool), '#!/usr/bin/env bash\n[[ "$*" != *"$FAIL"* ]]\n', { mode: 0o755 });
+	}
+	for (const FAIL of ["none", "voice-webrtc-pion", "voice-websocket-tcp", "voice-moq-native"]) {
+		const result = await step("measure", "Build the native Voice adapters", root, { RUNNER_TEMP: root, FAIL }, root);
+		expect(result.ok).toBe(FAIL === "none");
 	}
 });
 
