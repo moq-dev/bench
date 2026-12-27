@@ -3,42 +3,50 @@
 import hashlib
 import json
 import math
+import os
 import re
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import median, quantiles
 from tempfile import TemporaryDirectory
 
+from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from .matrix import POLICY, SEEDS, Cell, matrix
 
-TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl")
+TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl", "wire_series.jsonl")
 EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
 # The rows of either suite when no media arrived.
 MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
 
 METRICS = {
     "startup": STARTUP,
-    "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "effective_fps",
-              "latency_ms.p50", "latency_ms.p95", "vmaf.mean", "vmaf.p05"),
+    "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "cadence_jitter_ms", "unreadable_frames", "effective_fps",
+              "latency_ms.p50", "latency_ms.p95", "latency_ms.p99", "recovery.time_to_720p_ms",
+              "recovery.time_to_latency_ms", "vmaf.mean", "vmaf.p05"),
     "audio": ("audio_coverage_pct", "silence_pct", "underruns", "latency_ms.p50",
-              "latency_ms.p95", "visqol_mos"),
-    "av_sync": ("lip_sync_ms.p50", "lip_sync_ms.p95", "within_10ms_pct", "within_45ms_pct"),
+              "latency_ms.p95", "latency_ms.p99", "visqol_mos", *perceptual.METRICS),
+    "av_sync": ("lip_sync_ms.p05", "lip_sync_ms.p50", "lip_sync_ms.p95", "lip_sync_ms.p99", "lip_sync_ms.abs_p95",
+                "within_10ms_pct", "within_45ms_pct"),
 }
 
 
-def metrics(report):
+def metrics(report, dynamic=False):
     """Extract current-epoch scores, preserving unavailable measurements."""
     for field in ("schema_version", "epoch"):
         if type(report.get(field)) is not int or report[field] != (SCHEMA_VERSION if field == "schema_version" else EPOCH):
             raise ValueError(f"incompatible {field}")
-    serialize(report.get("startup"), report["video"], report["audio"], report["av_sync"])
-    if report["startup"]["warmup_s"] != POLICY["warmup_s"]:
+    serialize(report.get("startup"), report["video"], report["audio"], report["av_sync"],
+              dnsmos_model_sha256=report.get("dnsmos_model_sha256"))
+    if report["startup"].get("warmup_s") != POLICY["warmup_s"]:
         raise ValueError("incompatible warmup_s")
     result = {}
     for section, paths in METRICS.items():
         for path in paths:
+            if path.startswith("recovery.") and not dynamic:
+                continue
             value = report[section]
             for field in path.split("."):
                 if value is not None:
@@ -46,6 +54,8 @@ def metrics(report):
             if value is not None and (type(value) not in (float, int) or not math.isfinite(value)):
                 raise ValueError(f"invalid {path}")
             result[f"{section}.{path}"] = value
+    if ("recovery" in report["video"]) != dynamic:
+        raise ValueError("recovery metrics required only on dynamic profiles")
     return result
 
 
@@ -115,20 +125,87 @@ def reports(root: Path, completed: dict, cells, seeds, fingerprint):
 
 
 @contextmanager
-def staged(output: Path):
-    """Yield an empty folder. Its `bundle` becomes the output, whole, once the block succeeds."""
-    if output.exists():
-        raise FileExistsError(output)
+def staged(output: Path, *, diagnostic=False, resume=False):
+    """Only a complete unfiltered run renames its entire bundle into place."""
+    if os.path.lexists(output):
+        if not resume:
+            raise FileExistsError(output)
+        if output.is_symlink() or not output.is_dir() or os.path.lexists(output / "index.json"):
+            raise ValueError(f"cannot resume a published or invalid destination: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as folder:
         yield Path(folder)
-        Path(folder, "bundle").rename(output)
+        if not diagnostic and not resume:
+            Path(folder, "bundle").rename(output)
+
+
+def selected_seeds(requested, allowed):
+    if requested is None:
+        return allowed
+    if not requested or not set(requested) <= set(allowed):
+        raise ValueError(f"select deterministic seeds from {allowed}")
+    return tuple(dict.fromkeys(requested))
+
+
+def diagnostic_flags(parser, seeds):
+    parser.add_argument("--seed", dest="seeds", action="append", type=int, choices=seeds,
+                        help="measure only this seed (repeatable, diagnostic)")
+    parser.add_argument("--keep-failed", action="store_true", help="retain failed work beside output (diagnostic)")
+    parser.add_argument("--resume", action="store_true", help="reuse verified diagnostic seeds, never publish")
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    output: Path
+    keep_failed: bool
+    min_latency_ms: int | None
+    max_latency_ms: int | None
+
+    def receipt(self, hashes):
+        # An unsupported bound may leave no trace in the runtime manifest.
+        return dict(evidence=hashes, min_latency_ms=self.min_latency_ms, max_latency_ms=self.max_latency_ms)
+
+    def seed_path(self, cell, seed):
+        path = self.output / cell.path / str(seed)
+        if path.resolve() != self.output.resolve() / cell.path / str(seed):
+            raise ValueError(f"symlink in diagnostic path: {path}")
+        receipt = path / ".verified.json"
+        if path.exists() and (not receipt.is_file() or receipt.is_symlink()):
+            raise ValueError(f"unrecognized diagnostic directory: {path}")
+        return path
+
+    def pending(self, jobs, verify):
+        """Reuse only previously accepted, unchanged evidence that passes today's checks."""
+        for cell, seed in jobs:
+            path = self.seed_path(cell, seed)
+            if path.exists():
+                try:
+                    saved = json.loads((path / ".verified.json").read_text())
+                    if saved == self.receipt(verify(path, cell, seed)):
+                        print(f"Reusing {path}", flush=True)
+                        continue
+                except (ValueError, KeyError, TypeError, IndexError, AttributeError, FileNotFoundError) as error:
+                    print(f"Rechecking {path} failed: {error}", flush=True)
+            yield cell, seed
+
+    def save(self, destination, cell, seed, hashes):
+        (destination / ".verified.json").write_text(json.dumps(self.receipt(hashes)))
+        final = self.seed_path(cell, seed)
+        final.parent.mkdir(parents=True, exist_ok=True)
+        if final.exists():
+            # Only discard files this suite produces, never a user's notes or nested captures.
+            allowed = {*hashes, ".verified.json"}
+            for entry in final.iterdir():
+                if entry.name not in allowed or entry.is_symlink() or not entry.is_file():
+                    raise ValueError(f"refusing to replace unexpected diagnostic entry: {entry}")
+            final.rename(destination.parent / "invalid")
+        destination.rename(final)
 
 
 def index(root: Path, completed: dict[tuple[Cell, int], dict]):
     """Only the runner adds a receipt after successful capture, verification and grading."""
     cells = {}
     for cell, found in reports(root, completed, matrix(), SEEDS, fingerprint):
-        runs = [metrics(report) for report in found]
+        runs = [metrics(report, cell.dynamic) for report in found]
         cells[str(cell.path)] = {key: summarize([run[key] for run in runs]) for key in runs[0]}
     return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY, cells=cells)

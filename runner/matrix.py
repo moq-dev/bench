@@ -1,5 +1,6 @@
 """The complete A/V matrix and its epoch-locked impairment inputs."""
 
+import copy
 import json
 import tomllib
 from dataclasses import dataclass
@@ -126,16 +127,31 @@ class Cell:
     def path(self):
         return Path(self.adapter, self.group, self.scenario, self.mode)
 
-    def profile(self, seed: int) -> str:
+    @property
+    def dynamic(self):
+        """Epoch 1 dynamic media links have exactly one drop followed by a step up."""
+        link = self.profile_data(SEEDS[0]).get(self.direction, {})
+        steps = link.get("steps", [])
+        if not steps:
+            return False
+        if (len(steps) != 2 or steps[0]["bits_per_second"] >= link["rate"]["bits_per_second"]
+                or steps[1]["bits_per_second"] <= steps[0]["bits_per_second"]):
+            raise ValueError(f"unsupported media steps for {self.path}")
+        return True
+
+    def profile_data(self, seed: int) -> dict:
         """Mirror the complete link when the original bottleneck points the other way."""
         if self.scenario not in GROUPS.get(self.group, ()):
             raise ValueError(f"unknown A/V scenario {self.group}/{self.scenario}")
-        scenario = SCENARIOS[self.scenario]
-        data = {k: v for k, v in scenario.items() if k not in ("group", "label", "about", "name")}
-        name = scenario.get("name", self.scenario)
+        data = copy.deepcopy(SCENARIOS[self.scenario])
+        del data["group"]
+        name = data.pop("name", self.scenario)
         if self.scenario != "clean" and "rate" not in data[self.direction]:
             data["up"], data["down"] = data["down"], data["up"]
-        return tomli_w.dumps(dict(name=name, seed=seed, shared=True, **data))
+        return dict(name=name, seed=seed, shared=True, **data)
+
+    def profile(self, seed: int) -> str:
+        return tomli_w.dumps(self.profile_data(seed))
 
 
 def matrix():

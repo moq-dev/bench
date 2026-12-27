@@ -5,12 +5,13 @@ from __future__ import annotations
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import tomli_w
 
 from grader.stamp import VOICE_ROLES
+from ..matrix import ROOT, Presentation
 
-ROOT = Path(__file__).resolve().parents[2]
 POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
 VOICE_EPOCH = POLICY["epoch"]
 AEC = POLICY["scenarios"]["aec"]
@@ -19,29 +20,46 @@ VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 TTS_SPEED = POLICY["tts_speed"]
-# Transport, codec, topology, and who adds the caller's speaker delay: the runner, or the browser that
-# plays the reply.
-VOICE_ADAPTERS = {
-    "ws-opus": ("websocket", "opus", "direct", "runner"),
-    "ws-pcm16": ("websocket", "pcm16", "direct", "runner"),
-    "moq-native-direct": ("quic", "opus", "direct", "runner"),
-    "moq-native-relay": ("quic", "opus", "relay", "runner"),
-    "moq-js-direct": ("webtransport", "opus", "direct-browser-server", "browser"),
-    "moq-js-relay": ("webtransport", "opus", "relay", "browser"),
-    "webrtc-chrome-default": ("webrtc-udp", "opus", "p2p", "browser"),
-    "webrtc-chrome-tuned": ("webrtc-udp", "opus", "p2p", "browser"),
-    "webrtc-livekit-sfu": ("webrtc-udp", "opus", "sfu", "browser"),
-    "webrtc-pion-p2p": ("webrtc-udp", "opus", "p2p", "runner"),
-}
-# Browser rows play into the simulated room. MoQ JS cancels nothing yet, so it is the
-# uncancelled baseline. The other rows have neither a room nor a canceller.
-AEC_ROWS = frozenset(name for name, (*_, presentation) in VOICE_ADAPTERS.items() if presentation == "browser")
-# Stacks without a true skip ceiling on uplink dropouts (Chromium's jitterBufferTarget is a floor,
-# TCP delivers every byte in order, and Pion has no NACK/FEC/RED so a blackout leaves no burst to cap)
-# run each dropout once instead of repeating across max_latency_ms sweeps.
-UNBUDGETED = frozenset({
-    "ws-opus", "ws-pcm16", "webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p",
-})
+@dataclass(frozen=True)
+class VoiceRow:
+    """One executable's runtime contract and supported playout controls."""
+
+    name: str
+    directory: str
+    transport: Literal["websocket", "webtransport", "webrtc-udp", "quic"]
+    codec: Literal["opus", "pcm16"]
+    topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
+    presentation: Presentation
+    can_floor_min: bool = False
+    can_cap_max: bool = False
+
+    @property
+    def executable(self) -> Path:
+        return ROOT / "adapters" / f"voice-{self.directory}" / "run"
+
+    @property
+    def aec(self) -> bool:
+        # Browser callers play into the simulated room, including the uncancelled MoQ JS baseline.
+        return self.presentation == "browser"
+
+    @property
+    def budgeted(self) -> bool:
+        return self.can_cap_max
+
+
+VOICE_ROWS = {row.name: row for row in (
+    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner"),
+    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner"),
+    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner", can_cap_max=True),
+    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner", can_cap_max=True),
+    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser", can_cap_max=True),
+    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser", can_cap_max=True),
+    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser"),
+    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True),
+    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser"),
+    # Pion does not impose a playout queue ceiling. It reports a null max budget.
+    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True),
+)}
 
 
 @dataclass(frozen=True)
@@ -56,7 +74,7 @@ class VoiceCell:
 
     @property
     def codec(self):
-        return VOICE_ADAPTERS[self.adapter][1]
+        return VOICE_ROWS[self.adapter].codec
 
     def profile_text(self, seed: int) -> str:
         if seed not in VOICE_SEEDS:
@@ -66,6 +84,10 @@ class VoiceCell:
         links = {way: policy[way] for way in ("up", "down")}
         if steps := _steps(policy):
             links[direction] = {**links[direction], "steps": steps}
+            if "blackout_ms" in policy:
+                reverse = "down" if direction == "up" else "up"
+                links[reverse] = {**links[reverse], "steps": [
+                    dict(at=step["at"], loss=step["loss"]) for step in steps]}
         aec = {key: policy[key] for key in AEC_KEYS if key in policy}
         return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 
@@ -140,8 +162,8 @@ validate_profiles()
 def voice_matrix():
     """Yield the complete adapter/profile matrix in deterministic order."""
     for profile in voice_profiles():
-        for adapter in VOICE_ADAPTERS:
-            kind = scenario_policy(profile)["kind"]
-            if kind == "aec" and adapter not in AEC_ROWS or kind == "uplink-pareto" and adapter in UNBUDGETED:
+        kind = scenario_policy(profile)["kind"]
+        for row in VOICE_ROWS.values():
+            if kind == "aec" and not row.aec or kind == "uplink-pareto" and not row.budgeted:
                 continue
-            yield VoiceCell(adapter, profile)
+            yield VoiceCell(row.name, profile)

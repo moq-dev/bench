@@ -44,8 +44,8 @@ Implementation steps:
   build` / `cargo test` entries from `.github/workflows/bench.yml` and
   `quest.toml`.
 - `voice-moq-native` is the last Cargo crate. Verify zero remain in the repo and
-  remove `cargo`, `rustc`, `rustfmt`, and the `mbx` Cargo shim from
-  `flake.nix` (plus the Cargo/Rust dev-shell note in `AGENTS.md`).
+  remove `cargo`, `rustc`, and `rustfmt` from `flake.nix` (plus the Cargo/Rust
+  dev-shell note in `AGENTS.md`). Quest supplies the `mbx` shim hook.
 - Run `just check` and `just ci`.
 
 ## Waiting

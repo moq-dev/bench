@@ -3,15 +3,22 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { ref } from "@/lib/data";
-import { beside, GAPS, readout } from "@/lib/readout";
+import { beside, format, GAPS, readout } from "@/lib/readout";
 import { copies, ONCE } from "@/lib/views";
-import { data, dead, read, run, runs, site, texts, voices } from "./fixture";
+import { build, data, dead, folder, rawVoice, read, run, runs, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
 const html = await read(dist);
 const page = (path: string) => html.get(path) ?? "";
 
-const SCORES = ["video.vmaf.mean", "video.vmaf.p05", "audio.visqol_mos"];
+const SCORES = [
+	"video.vmaf.mean",
+	"video.vmaf.p05",
+	"audio.visqol_mos",
+	"audio.dnsmos_sig",
+	"audio.dnsmos_bak",
+	"audio.dnsmos_ovr",
+];
 const measured = Object.entries(run.cells).flatMap(([path, cell]) =>
 	cell.status === "ok" ? [{ at: ref(path), cell }] : [],
 );
@@ -19,6 +26,37 @@ const gaps = Object.entries(run.cells).flatMap(([path, cell]) =>
 	cell.status === "ok" ? [] : [{ at: ref(path), cell }],
 );
 const suite = (name: string) => page(name === Object.keys(run.suites)[0] ? "/" : `/${name}/`);
+
+test("both suites show neutral resource tables and the selected seed's role costs", () => {
+	for (const data of [run, voices[0]]) {
+		for (const served of [true, false]) {
+			const [path, cell] =
+				Object.entries(data.cells).find(
+					([name, cell]) =>
+						cell.status === "ok" && ["relay", "sfu"].includes(data.adapters[name.split("/")[0]].topology) === served,
+				) ?? [];
+			if (!path || cell?.status !== "ok") throw new Error("missing resource fixture");
+			const [adapter, scenario] = path.split("/");
+			const av = data.suite === "av";
+			const href = av ? ref(path).href : `/voice/${scenario}/${adapter}/`;
+			const index = av ? `/${scenario}/${ref(path).scenario}/` : `/voice/${scenario}/`;
+			const table = texts(page(index), '.sheet[aria-label^="Resources,"]');
+			const facts = texts(page(href), ".ran.s-1 dl div");
+			const keys = Object.keys(data.metrics).filter((key) => key.startsWith("resources."));
+			expect(keys).toHaveLength(6);
+			for (const key of keys) {
+				const metric = data.metrics[key];
+				expect(metric.better).toBe("none");
+				expect(metric.objective).toBeFalsy();
+				const value = readout(data, cell, key);
+				expect(table.some((text) => text.includes(metric.label) && text.includes(value.text))).toBeTrue();
+				const shown = facts.find((fact) => fact.startsWith(metric.label));
+				if (!served && key.startsWith("resources.server.")) expect(shown).toBeUndefined();
+				else expect(shown).toContain(value.seeds[0]);
+			}
+		}
+	}
+});
 
 test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence, and VMAF beside its bitrate", () => {
 	for (const { at, cell } of measured) {
@@ -32,6 +70,22 @@ test("the matrix shows VMAF and ViSQOL only beside coverage, freezes or silence,
 			for (const pair of found.paired) expect(text).toContain(beside(pair));
 			if (view === "picture") for (const part of copies(cell, at.mode)) expect(text).toContain(part);
 		}
+	}
+});
+
+test("only dynamic media links show recovery on the cell and scenario pages", () => {
+	for (const { at, cell } of measured) {
+		const path = `${at.suite}/${at.scenario}`;
+		const dynamic = run.scenarios[path].links.sender.up.steps.length > 0;
+		for (const key of ["video.recovery.time_to_720p_ms", "video.recovery.time_to_latency_ms"]) {
+			expect(key in cell.summary).toBe(dynamic);
+			for (const source of [page(at.href), page(`/${path}/`)]) {
+				expect(source.includes(run.metrics[key].label)).toBe(dynamic);
+				expect(source).toContain("Video delay, 99th percentile");
+			}
+			if (dynamic && cell.summary[key] === null) expect(readout(run, cell, key).text).toContain("not observed");
+		}
+		expect(page(at.href)).toContain("wire_series.jsonl");
 	}
 });
 
@@ -90,6 +144,18 @@ test("every page with a picture score says once that each stack picks its own bi
 	expect(measured.some(({ at, cell }) => copies(cell, at.mode).length > 0)).toBe(true);
 });
 
+test("WebRTC evidence reports the observed CPU-limited percentage", () => {
+	for (const { at } of measured) {
+		const facts = texts(page(at.href), ".ran dl div").filter((text) => text.startsWith("CPU-limited encoding"));
+		if (run.adapters[at.adapter].transport === "webrtc-udp") {
+			expect(facts).toHaveLength(run.seeds.length);
+			for (const fact of facts) expect(fact).toContain(at.scenario === "clean" ? "0%" : "1.3%");
+		} else {
+			expect(facts).toEqual([]);
+		}
+	}
+});
+
 test("gaps say what they are, everywhere", () => {
 	expect(gaps.map(({ cell }) => cell.status).sort()).toEqual(["failed", "missing", "void"]);
 	for (const { at, cell } of gaps) {
@@ -114,7 +180,11 @@ test("no page shows a blank, a NaN or an undefined value", () => {
 			...texts(source, "th"),
 			...texts(source, ".v b"),
 			...(glossary ? [] : texts(source, "dd")),
-		].filter((text) => /NaN|undefined|null|Infinity/.test(text) || (!text && !glossary));
+		].filter(
+			(text) =>
+				(/NaN|undefined|null|Infinity/.test(text) && !text.includes("recovery slower than about 9 seconds")) ||
+				(!text && !glossary),
+		);
 		expect([path, bad]).toEqual([path, []]);
 	}
 });
@@ -138,7 +208,7 @@ test("objective completeness views are shaded, subjective views are neutral, and
 		const source = page(`/${scenario}/`);
 		expect(source).toContain('class="av-tradeoff"');
 		expect(source).toContain("Video delay vs. frozen picture");
-		expect(source).toContain("Bitrate used vs. VMAF");
+		expect(source).toContain("Delivered bitrate vs. VMAF");
 	}
 	const dataPage = page("/data/");
 	for (const note of run.notes ?? []) {
@@ -162,3 +232,63 @@ test("synthetic pages say so and stay out of search", () => {
 		]).toEqual([path, true]);
 	}
 });
+
+test("A/V panels keep every seed, annotate frame loss on VMAF and list outages with coverage and freezes", () => {
+	let labels = 0;
+	let outages = 0;
+	for (const { at, cell } of measured) {
+		const source = page(`/${at.suite}/${at.scenario}/`);
+		const link = `.av-tradeoff svg a[href="${at.href}"]`;
+		const frames = readout(run, cell, "video.frames_received_pct");
+		const frozen = readout(run, cell, "video.freeze_pct");
+		const quality = readout(run, cell, "video.vmaf.mean");
+		if (quality.seeds.every((value) => value === "none")) {
+			expect(texts(source, `${link}.outage`)).toEqual(Array(2).fill(run.adapters[at.adapter].label));
+			expect(texts(source, ".av-tradeoff svg text")).toContain("Partial outage");
+			expect(source).toContain(`${beside(frames)}, ${beside(frozen)}`);
+			outages++;
+		} else {
+			expect(texts(source, `${link} circle.dot`)).toHaveLength(2);
+			expect(texts(source, `${link} circle.seed`)).toHaveLength(2 * (run.seeds.length - 1));
+			const low = frames.spread?.min;
+			const coverage = texts(
+				source,
+				`.av-tradeoff svg[aria-label^="Delivered bitrate vs. VMAF"] a[href="${at.href}"] text.coverage`,
+			);
+			if (low != null && low < 100) {
+				expect(coverage).toEqual([format(low, run.metrics[frames.key])]);
+				labels++;
+			} else expect(coverage).toEqual([]);
+		}
+	}
+	expect(Math.min(labels, outages)).toBeGreaterThan(0);
+});
+
+test("a dropped ending stays beside the two timed seeds at its own WER and entity score", async () => {
+	const voice = rawVoice();
+	const name = voice.groups.budget.scenarios[0];
+	const cell = voice.cells[`moq-native-direct/${name}/sender`];
+	if (cell.status !== "ok") throw new Error("expected a measured budget");
+	const late = "uplink.end_of_turn_ms";
+	cell.summary[late] = null;
+	const metrics = cell.seeds[1].metrics;
+	metrics[late] = null;
+	metrics["uplink.trailing_lost_ms"] = 321;
+	metrics["uplink.wer"] = 1;
+	metrics["uplink.entity_accuracy_pct"] = 100;
+	const heard = readout(voice, cell, "uplink.speech_coverage_pct");
+	const { code, text, home } = await build({ BENCH_DATA: folder({ voice }) });
+	expect([code, text]).toEqual([0, ""]);
+	const dropped = texts(home, ".pareto li p small").filter((line) => line.includes("321"));
+	expect(dropped).toHaveLength(2);
+	for (const line of dropped)
+		expect(line).toContain(`dropped ending, ${beside(heard, heard.seeds[0])}, 321\u00a0ms lost at the end`);
+	const marks = [...home.matchAll(/<g class="dropped" data-seed="1" transform="translate\(([\d.]+) ([\d.]+)\)"/g)];
+	// The synthetic complete outage adds one cross per panel and sets the entity-loss scale to 100%.
+	expect(marks.map((match) => Number(match[2]))).toEqual([12, 180, 168.8, 138, 12, 12]);
+	for (const match of marks) expect(Number(match[1])).toBeGreaterThan(241);
+	const group = '.pareto svg g[data-lines*="321\u00a0ms lost at the end"]';
+	expect(texts(home, `${group} circle.dot`)).toHaveLength(2);
+	expect(texts(home, `${group} circle.seed`)).toHaveLength(2);
+	expect(texts(home, `${group} .dropped`)).toHaveLength(2);
+}, 30_000);

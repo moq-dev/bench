@@ -1,6 +1,7 @@
 // Reads one seed's timeline.jsonl. Times are in seconds from the first scored moment.
 
 const FRAME_S = 1 / 30;
+const FREEZE_S = Math.max(3 * FRAME_S, FRAME_S + 0.15);
 
 export interface Row {
 	at: number;
@@ -57,10 +58,15 @@ export function parse(text: string, warmup: number): Row[] {
 /** Every moment the picture stood still past the next frame's due time, as the grader counts it. */
 export function holds(rows: Row[], start: number, end: number): Span[] {
 	const changes = [start - FRAME_S, ...rows.filter((row) => row.fresh).map((row) => row.at), end];
-	return changes
-		.slice(1)
-		.map((to, i) => ({ from: changes[i] + FRAME_S, to }))
-		.filter(({ from, to }) => to - from > 1e-6);
+	const still: Span[] = [];
+	for (let i = 1; i < changes.length; i++) {
+		const gap = changes[i] - changes[i - 1];
+		// Match the grader's rounding to nine decimal places in milliseconds.
+		if (Math.round(gap * 1e12) < Math.round(FREEZE_S * 1e12)) continue;
+		const from = Math.max(start, changes[i - 1] + FRAME_S);
+		if (changes[i] > from) still.push({ from, to: changes[i] });
+	}
+	return still;
 }
 
 /** Stretches of one picture size. */
@@ -105,6 +111,44 @@ export function seconds(rows: Row[], start: number, end: number): Second[] {
 			sync: middle(fresh.map((row) => row.sync)),
 			frozen: still.reduce((sum, { from, to }) => sum + Math.max(0, Math.min(to, at + 1) - Math.max(from, at)), 0),
 			size: inside.at(-1)?.size ?? "",
+		};
+	});
+}
+
+export interface Interval extends Span {
+	bps: number;
+	drops: number;
+}
+
+/** Differences of cumulative counters, divided by elapsed time on the capture clock. */
+export function wire(text: string, warmup: number, direction: "up" | "down"): Interval[] {
+	const samples = text
+		.trim()
+		.split("\n")
+		.map((line) => {
+			const row = JSON.parse(line);
+			const { bytes, drops } = row[direction];
+			if (
+				!Number.isFinite(row.time_ms) ||
+				!Number.isSafeInteger(bytes) ||
+				!Number.isSafeInteger(drops) ||
+				bytes < 0 ||
+				drops < 0
+			)
+				throw new Error("Invalid wire counters");
+			return { time: row.time_ms, bytes, drops };
+		});
+	if (samples.length < 2) throw new Error("Missing wire samples");
+	return samples.slice(1).map((sample, i) => {
+		const before = samples[i];
+		const elapsed = sample.time - before.time;
+		if (elapsed <= 0 || sample.bytes < before.bytes || sample.drops < before.drops)
+			throw new Error("Wire counters went backwards");
+		return {
+			from: before.time / 1000 - warmup,
+			to: sample.time / 1000 - warmup,
+			bps: (8000 * (sample.bytes - before.bytes)) / elapsed,
+			drops: sample.drops - before.drops,
 		};
 	});
 }

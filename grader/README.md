@@ -74,8 +74,10 @@ downloaded and cached bytes must match the SHA-256 pins in [stamp.py](stamp.py).
   [durian.blender.org](https://durian.blender.org/), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
   MoQ's ten-second lossless FFV1 talking-head clip is 720p24. FFmpeg repeats
   frames to 720p30 before assigning distinct IDs. The top 36 luma lines
-  carry three copies of a 16-bit frame number and CRC-16. Majority voting
-  corrects a damaged copy. An invalid CRC counts as a missed frame.
+  carry five copies of a 16-bit frame number above its CRC-16. At 180p
+  each bit spans four pixels across and four (ID) or five (CRC) down.
+  Vote on each bit across the five cell interiors. A failed CRC earns no
+  frame credit and increments `video.unreadable_frames` for scored captures.
 - [CA01_01.wav](https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech)
   from Google's ViSQOL test data repeats to fill the video. A deterministic
   6 kchip/s pilot at ±400 PCM units distinguishes repeats. Speech is scaled
@@ -85,6 +87,13 @@ downloaded and cached bytes must match the SHA-256 pins in [stamp.py](stamp.py).
 Use `grader/stamp --duration 30 .tmp/source` for longer scenarios. The
 stamper loops the raw clip before assigning unique frame IDs and generates
 one continuous pilot for the requested number of whole seconds.
+`grader/stamp .tmp/sources --durations 40 60 65 70` decodes once and writes
+the same fixtures under `.tmp/sources/40`, `.tmp/sources/60` and so on.
+
+`grader/grade --threads 1` limits VMAF, FFmpeg filters and x264 to one thread
+each for parallel grading. Omit the flag for four VMAF threads and automatic
+encoder threading. Thread count can change the encoded bytes of
+`comparison.mp4` while preserving its frame count, report and timeline.
 
 ## Output and formulas
 
@@ -105,34 +114,43 @@ audio and A/V sync cover only the frame IDs and source samples after it.
 - **Video** credits a frame only when its ID exceeds all earlier IDs.
   Repeated, reordered and looped frames stay in the timeline. Latency
   subtracts source time from presentation. Coverage divides advancing IDs by reference frames.
-  Effective FPS divides advancing IDs by the time between first and last new frames plus one frame interval
+  The playout window spans the first to last new pictures plus one frame interval
   and any missing prefix or tail at the source rate. Ignore capture slack
-  after the final source ID. A freeze is the excess over one frame interval
-  between advancing IDs or up to this end, including reduced cadence.
-  Report total frozen time as a percentage and the longest excess in ms.
-  After a warmup, the window opens at the warmup's end plus the latency of
-  the last new frame shown before then, or of the first scored frame if lower.
-  A stall that began earlier counts from there, even if its backlog arrives
-  in a burst. With no earlier frame, a missing prefix is also a freeze.
+  after the final source ID. After a warmup, the window opens at the warmup's
+  end plus the latency of the last new frame shown before then (zero if absent),
+  or of the first scored frame if lower. Effective FPS divides advancing scored
+  IDs by the longer of this window and the scored source duration in seconds.
+  Growing delay reduces FPS and draining a queue cannot raise it above 30.
+
+  Use the [WebRTC freeze threshold](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-freezecount)
+  with the fixed source interval T = 1000/30 ms. A gap between advancing IDs
+  qualifies at or above max(3T, T + 150 ms) = 183⅓ ms. Count the time after
+  the first T of each qualifying gap inside the scored window, including
+  any stall across warmup. Extend the last gap to the window end. For a
+  missing prefix, place a virtual previous frame one T before the window.
+  Report total frozen time divided by playout duration as a percentage,
+  and the longest counted interval in ms. Timeline `freeze_ms` shows the
+  excess so far on repeated or unreadable frames once the gap qualifies.
+  `cadence_jitter_ms` is p95 of |gap − T| across consecutive advancing scored
+  presentations, including stalls, or null with fewer than two. Delivering
+  two of every three frames at their original times gives 33⅓ ms of jitter
+  and zero freezes. LiveKit keeps its shipped 20 fps lower rungs.
+
   The resolution histogram counts the native size of every scored frame. libvmaf compares
   matched pairs in presentation order after
   removing 48 top rows from both images for the barcode and filter bleed.
   Report mean and p05 alongside frame coverage, freeze percentage and maximum.
-- **Audio** uses normalized cross-correlation of 100 ms anchors at 6 kHz
-  (up to four peaks at or above 0.5), refined at 48 kHz. Evaluate offsets
-  from the current and neighboring anchors for each 10 ms interval. Require
-  unbroken playback, RMS of at least 32 and normalized PCM correlation
-  of at least 0.5. A late packet breaks playback only if the capture clock waits 2 ms or more
-  in total inside an interval. Later intervals carry a shorter wait in their latency. The highest
-  total correlation in non-overlapping playback order resolves repeats. Each match contributes latency and source coverage.
-  A player that makes up missing speech closely enough gets credit for it, in every row.
-  NetEq, Chromium's player, repeats the last pitch period, which passed for 32 to 41% of the
-  lost audio at 5% random loss, 20% when packets were lost three at a time and 11% for ten
-  ([measured](https://github.com/moq-dev/bench/blob/aff556a/adapters/webrtc-str0m-p2p/README.md#made-up-audio)
-  with a port of NetEq). Missed audio around the gaps outweighed it, so coverage stayed below
-  the share of packets received.
-  Voice references may end in a partial 100 ms block. Its 10 ms intervals also
-  search within 100 ms of the nearest known offsets and pass the same checks.
+- **Audio** shares [Voice alignment](voice/align.py). Search for 40 ms
+  anchors at 12 kHz after filtering to 300–5,000 Hz. Refine at 48 kHz,
+  requiring each 10 ms step to have normalized correlation at least 0.5,
+  RMS at least 32 and unbroken playout. A late packet breaks playback
+  only if the clock waits at least 2 ms in total inside a step. Later
+  steps carry a shorter wait in their latency. The alignment penalizes
+  jumps to later repetitions, so repeating a lost packet's preceding
+  pitch period is less likely to earn credit. A time-compressed crossfade
+  can share playout only when speech without the pilot repeats at the
+  removed pitch period. Waveform matches measure recognizable playout,
+  not packet receipt. Concealment can still resemble real speech.
   Google ViSQOL 3.3.3 scores concatenated corresponding intervals using its
   full-band SVR model. Fewer than 45 analysis windows (960 ms) yields null.
   Count quiet playback intervals (RMS below 32 PCM units) independently
@@ -143,8 +161,10 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   matches, use the latency of the last warmup match, or else the reference
   duration starting at the first capture timestamp. Each consecutive quiet run is one underrun.
 - **A/V sync** subtracts each advancing ID's video latency from audio latency at
-  the nearest 10 ms source interval. Positive means audio is late. Report
-  signed p50/p95 and the fractions of paired observations within ±10 and
+  the same source time. Interpolate linearly between matched 10 ms steps.
+  Use a lone match only within 5 ms, otherwise omit the pair. Positive means
+  late audio and negative means late video. Report signed p05/p50/p95,
+  p95 of the absolute offset and the fractions of paired observations within ±10 and
   ±45 ms, expressed as percentages.
 - **Evidence** includes `timeline.jsonl` with one record per captured
   presentation, including its native size and `warmup` or `steady` phase. An
@@ -154,9 +174,55 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   `WARMUP` or `SCORED`. The replay holds
   the last presented picture across gaps.
 
+## Audio meters and listening estimates
+
+A/V report v10 adds these fields to `audio` after warmup. Voice report v15
+adds them to `uplink` and `downlink`. They describe the recording and never
+gate Clean. Read MOS estimates with the same direction's coverage and silence.
+
+- `clipped_samples` counts raw PCM16 samples at or beyond ±32767, including
+  −32768. `true_peak_dbtp` measures the raw waveform at four times the sample
+  rate using a polyphase windowed sinc. Values above 0 dBTP indicate that the
+  reconstructed waveform exceeds full scale. Silence has no finite peak.
+- For the other meters the grader subtracts the alignment pilot from matched
+  samples, keeping unmatched sound inside the projected playout window. This
+  excludes recorder lead-in and extra recording time while the opposite
+  direction drains. Consecutive capture blocks play seamlessly
+  across waits shorter than 2 ms. Each longer wait, including exactly 2 ms,
+  contributes its duration in zeros.
+- `clicks` counts isolated second-difference spikes. `buzz_ms` measures
+  64-quantum blocks with a noise envelope that repeats every 128 samples.
+  Both use the [MoQ detector's defaults](https://github.com/moq-dev/moq/blob/a2edfea521d64b10d706a3581bdf8a3c8c9a145f/test/audio-quality/clients/js/src/clicks.ts).
+- `loudness_lufs` follows [ITU-R BS.1770-4](https://www.itu.int/rec/R-REC-BS.1770-4-201510-I/en).
+  It averages K-weighted power over 400 ms blocks every 100 ms, excluding blocks
+  at or below −70 LUFS or 10 LU below the first gated average. No qualifying
+  blocks means a null result.
+- `dnsmos_sig`, `dnsmos_bak` and `dnsmos_ovr` estimate speech, background
+  and overall quality on a 1–5 scale without a reference. Fewer than 50 active
+  10 ms frames (RMS at least 32 PCM units) yields three nulls. The grader
+  low-passes and decimates to 16 kHz, tiles short clips to one 9.01 s window,
+  and averages calibrated scores over non-overlapping windows. A remainder
+  of at least one second adds one window ending with the recording.
+- Only Voice AEC reports include `aec.aecmos_echo` and `aec.aecmos_deg`.
+  Higher estimates mean less intrusive echo and less other degradation.
+  The model hears the aligned speaker, simulated microphone (caller plus
+  calibrated echo), and received microphone on the caller's clock, up to
+  the model's first 20 seconds. Read both with double-talk speech coverage
+  and uplink silence. A ducker can remove echo by suppressing the caller too.
+
+Each grader process uses single-threaded CPU inference. The runner fetches
+and verifies the unmodified weights in `~/.cache/moq-bench/perceptual/` before
+parallel grading. The report records `dnsmos_model_sha256` and, for AEC,
+`aecmos_model_sha256`. The publish shell needs neither weights nor ONNX Runtime.
+
+- Microsoft [DNSMOS P.835](https://github.com/microsoft/DNS-Challenge/tree/82f1b17e7776a43eee395d0f45bae8abb700ad00/DNSMOS),
+  `sig_bak_ovr.onnx`, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Microsoft [AECMOS-48k](https://github.com/microsoft/AEC-Challenge/tree/7e07e700817c45c729566ebcb255a68faaf33e58/AECMOS/AECMOS_local),
+  `Run_1668423760_Stage_0.onnx`, MIT.
+
 ## Voice scoring
 
-Late packets count as in A/V. The Voice graders differ from the other rules above:
+Voice shares the tracking and late-packet rules above.
 
 - **Tracking** ([align.py](voice/align.py)) correlates 10 ms steps between 300 Hz and 5 kHz,
   where Opus `voip` keeps the waveform. Each step needs its own playout and a normalized
@@ -174,6 +240,13 @@ Late packets count as in A/V. The Voice graders differ from the other rules abov
   the microphone recording must span every scored step.
 
 ## Voice corpus
+
+`grader/voice/grade REFERENCE CAPTURE OUTPUT` scores both directions concurrently.
+For multiple calls, `grader/voice/grade --batch jobs.json` takes a nonempty JSON
+array of `[reference, capture, output]` path triples relative to the working
+directory or absolute. It grades them in order with a shared recognizer and
+stops at the first failure. Each completed output is atomic. The runner stages
+the whole batch before publishing.
 
 `grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`.
@@ -205,6 +278,11 @@ It grades the whole pinned corpus with the live recognizer: Clean twice, Opus an
 stretch must keep its coverage and reply quality, while Opus concealment, repeats, noise, silence
 and splices must fail Clean. `just voice-verify` runs it through `quest test`, and the nightly tier
 runs it when the Voice graders or corpus pins change.
+
+The verifier also compares real speech with clock jitter, stalls, clipping,
+time stretch, concealment and zero-filled loss. In the small room it compares
+oracle and linear cancellation, a 95% ducker and uncancelled echo. It checks
+that repeated Clean and AEC grades yield byte-identical evidence.
 
 The PR suite (`nix develop --command just check`) generates its own media
 offline and exercises the production scorers. Nix also checks ViSQOL against

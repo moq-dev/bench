@@ -10,8 +10,8 @@ SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-early", "tts-blackout-2
 
 class WebSocket(Live):
     CELLS = tuple(VoiceCell(row, scenario) for row in ("ws-opus", "ws-pcm16") for scenario in SCENARIOS)
-    # The reply must outlast the loss as long as the pinned one does.
-    REPLY_S = 8
+    # At 6x, half the reply is still unsent 833 ms after the blackout is due.
+    REPLY_S = 16
 
     def test_clean(self):
         def check(folder, manifest, report):
@@ -22,6 +22,8 @@ class WebSocket(Live):
             # Counters read before the reply drains would miss most of it.
             self.assertGreater(manifest["agent"]["tcp"]["bytes_sent"], manifest["encoded_bytes"]["down"])
             opus = manifest["negotiated_codec"] == "opus"
+            for role in (manifest, manifest["agent"]):
+                self.assertEqual(role["opus_mode"], "voip" if opus else None)
             self.assertEqual(manifest["sample_rate_hz"], 48_000 if opus else 24_000)
             self.assertAlmostEqual(manifest["payload_bitrate_bps"], 32_000 if opus else 384_000,
                                    delta=5_000 if opus else 0)

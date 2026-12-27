@@ -99,6 +99,9 @@ def main():
         while bend.get("until_bps") and not reached(bend["until_bps"]):
             time.sleep(0.002)
         manifest.update(encoder="fixture", encoded_bytes={direction: int(sent * bend.get("inflate", 1))})
+        if transport == "webrtc-udp":
+            manifest.update(quality_limitation_reason="none", cpu_limited_pct=0,
+                            quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
     else:
         data = None
         while data != b"end":
@@ -114,7 +117,8 @@ def main():
             "origin_ms": origin + bend.get("skew", 0),
             "video": [{"capture_ms": origin + at, "width": 192, "height": 120} for at in shown],
             "audio": [{"sample": 0, "capture_ms": origin + 7}]}))
-        manifest.update(decoder="fixture", video_codec="h264", audio_codec="opus")
+        manifest.update(decoder="fixture", video_codec="h264", audio_codec="opus",
+                        h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None)
         if "chromium" in manifest["versions"]:
             manifest["receiver"] = {"presentation": {
                 "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "scanout_ms": 16.6, "display_feedback_ms": -0.2, "audio_output_ms": 30,

@@ -1,6 +1,8 @@
 """Adapters are compiled before a run, never during a capture."""
 
 import os
+import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from .build import build
 from .matrix import ROWS
 from .test_voice import Isolated
 from .voice import run as voice
+from .voice.matrix import VoiceRow
 
 
 def script(path, text):
@@ -35,8 +38,12 @@ def built(programs, runtimes=()):
     with tempfile.TemporaryDirectory() as directory:
         broken, ran = Path(directory) / "bin", Path(directory) / "ran"
         ran.touch()
-        for tool in {"bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"}.difference(runtimes):
-            script(broken / tool, f"echo {tool} ran during a capture | tee -a {ran} >&2; exit 1")
+        for tool in {"bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"}:
+            allow = ""
+            if tool in runtimes:
+                # Bun is both the Voice runtime and the bundler. Only the built agent may run.
+                allow = f'case "$1" in */.tmp/voice-moq-js/agent.js) exec {shlex.quote(shutil.which(tool))} "$@" ;; esac\n'
+            script(broken / tool, allow + f"echo {tool} ran during a capture | tee -a {ran} >&2; exit 1")
         # esbuild's launcher reads the path of its program from the environment.
         with (patch.dict(os.environ, PATH=f"{broken}:{os.environ['PATH']}", ESBUILD_BINARY_PATH=str(broken / "esbuild")),
               patch.object(voice, "build", lambda _: None)):
@@ -61,7 +68,7 @@ class Build(Isolated):
     def test_voice(self):
         # Rows that share a program share its build.
         program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
-        with (patch.object(voice, "executable", lambda name: program),
+        with (patch.object(VoiceRow, "executable", program),
               patch.object(voice, "stamp_voice_from_cache", lambda *_: subprocess.run([stamp], check=True))):
             self.check([program], voice.run_voice)
 

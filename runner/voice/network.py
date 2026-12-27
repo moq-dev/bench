@@ -3,7 +3,6 @@
 import json
 import re
 import select
-import subprocess
 import sys
 import time
 import threading
@@ -12,7 +11,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import now
-from .matrix import POLICY, TTS_SPEED, scenario_policy
+from .matrix import AEC_KEYS, POLICY, TTS_SPEED, scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -26,25 +25,49 @@ def setup():
     for link in LINKS.values():
         netns.split(link)
     # Counts each wire packet before netem, so a blackout cannot hide what it drops.
-    LINKS["down"].batch(("qdisc", "add", "dev", AGENT, "clsact"),
-                        ("filter", "add", "dev", AGENT, "egress", "matchall", "action", "pass"))
-    return supervisor
+    LINKS["down"].count_egress()
+    # Read back the permanent neighbor and warm the caller's ip batch pipe.
+    return supervisor, LINKS["up"].ip(f"neigh show {REMOTE} dev {CALLER}")["lladdr"]
 
 
 # What the agent has offered to its impaired queue, dropped packets included, and the queue itself.
-OFFERED = (("filter", "show", "dev", AGENT, "egress"), ("qdisc", "show", "dev", AGENT))
+OFFERED = (LINKS["down"].egress, ("qdisc", "show", "dev", AGENT))
 
 
 def offered(filters, queues):
     """Read the counters around a downlink blackout's edge."""
-    action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
-    return {"offered": {key: action["stats"][key] for key in ("bytes", "packets")}, "drops": netem(queues)["drops"]}
+    return {"offered": netns.offered(filters), "drops": netem(queues)["drops"]}
 
 
 def netem(queues):
     """Pick the impaired queue out of an interface's."""
     queue, = [item for item in queues if item["kind"] == "netem"]
     return queue
+
+
+def apply_step(profile, direction, phase, transition):
+    """Read back both queues before starting the blackout clock. Only the primary link is shaped."""
+    step = profile[direction]["steps"][phase]
+    if "loss" not in step:
+        netns.impair_packets(LINKS[direction], profile[direction], profile["seed"], step)
+        return
+    reverse = "up" if direction == "down" else "down"
+    # Keep the whole measured loss interval inside the reverse outage, including the reply probes.
+    ways = (reverse, direction) if step["loss"] else (direction, reverse)
+    losses = {}
+    for way in ways:
+        change = LINKS[way], profile[way], profile["seed"], profile[way]["steps"][phase]
+        if way == direction == "down":
+            if step["loss"]:
+                filters, queues, current = netns.impair_packets(*change, after=OFFERED)
+            else:
+                transition["delivered"] = delivered()
+                filters, queues, current = netns.impair_packets(*change, before=OFFERED)
+            transition.update(offered(filters, queues))
+        else:
+            current, = netns.impair_packets(*change)
+        losses[way] = netem(current)["options"].get("loss-random", {}).get("loss", 0)
+    transition["loss_by_direction"] = losses
 
 
 def counters(direction):
@@ -58,16 +81,18 @@ def delivered():
     return {key: int((stats / f"rx_{key}").read_text()) for key in ("bytes", "packets")}
 
 
-def rotate():
+def rotate(agent_mac):
     """Rotate the caller's address, as a NAT would."""
     # Losing its last address also drops the caller's neighbors, and a new ARP
     # exchange would stall media in both impaired queues.
-    subprocess.run(["sh", "-ec", """
-        agent=$(ip netns exec agent cat /sys/class/net/"$2"/address)
-        ip addr del "$3/29" dev "$1"
-        ip addr add "$4/29" dev "$1"
-        ip neigh replace "$5" lladdr "$agent" dev "$1" nud permanent
-    """, "rebind", CALLER, AGENT, netns.IMPAIRED_IP, netns.REBOUND_IP, REMOTE], check=True)
+    neighbor = LINKS["up"].ip(
+        f"addr del {netns.IMPAIRED_IP}/29 dev {CALLER}",
+        f"addr add {netns.REBOUND_IP}/29 dev {CALLER}",
+        f"neigh replace {REMOTE} lladdr {agent_mac} dev {CALLER} nud permanent",
+        f"neigh show {REMOTE} dev {CALLER}",
+    )
+    if neighbor["lladdr"] != agent_mac or "PERMANENT" not in neighbor["state"]:
+        raise ValueError("failed to restore the agent neighbor after rebind")
 
 
 def wire():
@@ -81,7 +106,7 @@ class WireSeries(threading.Thread):
     """Record cumulative media-interface counters every 10 ms.
 
     A dedicated thread on absolute deadlines keeps the cadence while the
-    supervisor forks tc and ip.
+    supervisor changes the link.
     """
 
     PERIOD_S = 0.01
@@ -123,7 +148,7 @@ class WireSeries(threading.Thread):
         self.join()
 
 
-def _anchor_time(work, anchor_name, started):
+def _anchor_time(work, anchor_name, started, offsets):
     """Use an endpoint's media event as the impairment clock origin.
 
     Adapters must report an explicit monotonic timestamp for anchored profiles.
@@ -136,30 +161,31 @@ def _anchor_time(work, anchor_name, started):
     roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
     for role in roles:
         path = work / f"{role}.events.jsonl"
-        if not path.is_file():
-            continue
         try:
-            lines = path.read_text().splitlines()
-        except OSError:
+            events = path.open("rb")
+        except FileNotFoundError:
             continue
-        for line in lines:
-            try:
+        with events:
+            events.seek(offsets.get(role, 0))
+            for line in events:
+                # An append may still be in progress, even inside a UTF-8 character.
+                if not line.endswith(b"\n"):
+                    break
+                offsets[role] = events.tell()
                 event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("event") not in event_names:
-                continue
-            stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-            if not netns.on_clock(stamp, started):
-                # Another clock would silently move the impairment off its target.
-                raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
-            return stamp
+                if event.get("event") not in event_names:
+                    continue
+                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
+                if not netns.on_clock(stamp, started):
+                    # Another clock would silently move the impairment off its target.
+                    raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
+                return stamp
     return None
 
 
 def run(executable, adapter, latency, source, work, min_latency="0"):
-    supervisor = setup()
-    profile = tomllib.loads((work / "profile.toml").read_text())
+    supervisor, agent_mac = setup()
+    profile = tomllib.loads((work / "evidence/profile.toml").read_text())
     scenario = profile["name"]
     policy = scenario_policy(scenario)
     direction = policy["direction"]
@@ -167,11 +193,14 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
     steps = profile[direction].get("steps", [])
     control = work / "control"
     control.mkdir()
-    args = [executable, "--adapter", adapter, "--scenario", scenario,
+    mode = policy["kind"] if policy["kind"] in ("cold-connect", "aec") else "normal"
+    args = [executable, "--adapter", adapter, "--call-mode", mode,
             "--min-latency-ms", str(min_latency), "--max-latency-ms", latency,
             "--input-dir", source, "--output-dir", work, "--control-dir", control,
             "--uplink-asset", POLICY["uplink_asset_id"], "--downlink-asset", POLICY["downlink_asset_id"],
             "--tts-speed", str(TTS_SPEED)]
+    if mode == "aec":
+        args += ["--aec-params", json.dumps({key: profile[key] for key in AEC_KEYS})]
 
     def command(role, ip, endpoint):
         return [*args, "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
@@ -180,7 +209,8 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
     # The agent always binds its veth address. This keeps UDP, TCP, QUIC, and
     # WebTransport on the same isolated L3 path with identical accounting.
     bind = REMOTE
-    with supervisor.peer(command("agent", bind, f"{bind}:0"), announce=True) as agent:
+    agent_command = command("agent", bind, f"{bind}:0")
+    with supervisor.peer(agent_command, announce=True) as agent:
         # Use MoQ audio-quality's 20 s bind allowance.
         deadline = now() + netns.BIND_MS
         line = bytearray()
@@ -203,35 +233,34 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         threading.Thread(target=agent.stdout.read, daemon=True).start()
         for way, link in LINKS.items():
             netns.impair_packets(link, profile[way], profile["seed"])
+        offsets = {}
         phase_evidence = []
-        offsets = [netns.duration(step["at"]) * 1000 for step in steps]
+        times = [netns.duration(step["at"]) * 1000 for step in steps]
         key = f"{direction}_bytes"
         with WireSeries(work / "wire_bytes_series.jsonl") as series:
-            initial = count = series.row[key]
-
-            def sample():
-                nonlocal count
-                series.check()
-                count = wire()[key]
+            initial = series.row[key]
 
             def read_anchor(started):
-                event = _anchor_time(work, anchor_name, started)
-                if event is not None:
-                    return event
-                if not anchor_name and count > initial:
+                series.check()
+                event = _anchor_time(work, anchor_name, started, offsets)
+                if event is None and not anchor_name and wire()[key] > initial:
                     return now()
-                return None
+                return event
 
             def scheduled(phase, anchor):
-                # Start recovery from the actual loss edge so a late step never shortens the blackout.
+                # A delayed start must never shorten the measured blackout.
                 if phase and steps[phase].get("loss") == 0.0 and phase_evidence[-1]["loss"] == 1.0:
                     return phase_evidence[-1]["timestamp_ms"] + policy["blackout_ms"]
-                return anchor + offsets[phase]
+                return anchor + times[phase]
 
             def apply(phase, due):
                 step = steps[phase]
                 previous = phase_evidence[-1]["counter"] if phase else initial
+                count = wire()[key]
                 if count <= previous and step.get("loss", 0) != 0.0:
+                    if now() >= due + netns.STEP_LATE_MS:
+                        raise ValueError(f"idle link on {direction} held back blackout at {step['at']} "
+                                         f"(bytes={count}, previous={previous})")
                     return False
                 transition = {
                     "phase": phase,
@@ -243,32 +272,24 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
                     "rebind": bool(step.get("rebind", False)),
                     "loss": step.get("loss", 0.0),
                 }
-                change = LINKS[direction], profile[direction], profile["seed"], step
-                if policy["kind"] != "downlink-blackout":
-                    netns.impair_packets(*change)
-                # Count outside the blackout's edges, so it never claims a packet it missed.
-                elif step["loss"]:
-                    transition.update(offered(*netns.impair_packets(*change, after=OFFERED)[:2]))
-                else:
-                    transition["delivered"] = delivered()
-                    transition.update(offered(*netns.impair_packets(*change, before=OFFERED)[:2]))
+                apply_step(profile, direction, phase, transition)
                 transition["timestamp_ms"] = wire()["timestamp_ms"]
                 if step.get("rebind"):
-                    rotate()
+                    rotate(agent_mac)
                     transition["rebound_ms"] = wire()["timestamp_ms"]
                 phase_evidence.append(transition)
                 return True
 
-            anchor, phase = supervisor.run(
+            anchor, phase, caller_pid = supervisor.run(
                 agent, command("caller", netns.IMPAIRED_IP, target), read_anchor=read_anchor,
-                phases=len(steps), scheduled=scheduled, apply=apply, sample=sample,
-                caller_budget_ms=max(offsets, default=0) + netns.STARTUP_MS)
+                phases=len(steps), scheduled=scheduled, apply=apply, sample=lambda _: series.check(),
+                caller_budget_ms=max(times, default=0) + netns.STARTUP_MS)
         series.check()
         row = series.row
         if anchor_name and anchor is None:
             raise ValueError(f"missing required Voice {anchor_name} event")
-        if phase != len(steps) or row[key] <= initial:
-            raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[key]}/{initial}")
+        if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
+            raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
         if policy["kind"] in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
             restored = [
                 (left, right) for left, right in zip(phase_evidence, phase_evidence[1:])
@@ -280,15 +301,17 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
             ):
                 raise ValueError("netem blackout was shortened by scheduling delay")
     raw = {key: counters(key) for key in ("up", "down")}
-    rebinds = sum(step["rebind"] for step in phase_evidence)
-    rebind_mode = "veth-address-rotation" if rebinds else None
-    if rebinds:
+    rebinds = 0
+    rebind_mode = None
+    if any(entry["rebind"] for entry in phase_evidence):
+        rebind_mode = "veth-address-rotation"
         agent_data = json.loads((work / "agent.json").read_text())
         peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
         if not peers or peers[0] != netns.IMPAIRED_IP or netns.REBOUND_IP not in peers[1:]:
             raise ValueError("agent did not observe caller source-IP migration")
         rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
+              "pids": {"caller": caller_pid, "agent": agent.pid},
               "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": target,
               "anchor": anchor_name, "phase_evidence": phase_evidence,
               "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,

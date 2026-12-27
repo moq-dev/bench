@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, wraps
 from pathlib import Path
 
 # The private PID namespace reaps every process in the tree with its first one.
@@ -25,6 +25,14 @@ LINE_RATE = "100gbit"
 LINE_LIMIT = 100_000
 # Coarse, because the host monitor already voids a supervisor that waited for the CPU.
 STEP_LATE_MS = 1000
+
+
+def netem_seed(profile: dict, direction: str) -> int:
+    """Derive an independent reverse loss stream for wireless A/V profiles."""
+    seed = profile["seed"]
+    if profile["name"] in {"3g", "lossy-wifi"} and "rate" not in profile[direction]:
+        return seed ^ 0x5A17
+    return seed
 
 
 @dataclass(frozen=True)
@@ -61,12 +69,43 @@ class Link:
         """Change this end's queue, failing on anything the kernel rejects."""
         self.batch(("qdisc", action, "dev", self.interface, *args))
 
+    @cached_property
+    def _ip(self):
+        # Keep the complete raw link report on both ends, including the end
+        # whose sysfs is mounted in another network namespace.
+        return subprocess.Popen(["ip", *self._args(), "-j", "-s", "-batch", "-"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def ip(self, *commands):
+        """Apply changes, then read one JSON query as their acknowledgement."""
+        self._ip.stdin.write("".join(command + "\n" for command in commands))
+        self._ip.stdin.flush()
+        line = self._ip.stdout.readline()
+        if not line:
+            raise subprocess.CalledProcessError(self._ip.wait(), commands)
+        item, = json.loads(line)
+        return item
+
+    def count_egress(self):
+        """Count wire bytes before any queue can drop them."""
+        self.batch(("qdisc", "add", "dev", self.interface, "clsact"),
+                   ("filter", "add", "dev", self.interface, "egress", "matchall", "action", "pass"))
+
+    @property
+    def egress(self):
+        return ("filter", "show", "dev", self.interface, "egress")
+
     def counters(self):
         """Read the raw interface and queue counters, outermost queue first."""
-        link, = json.loads(subprocess.check_output(
-            ["ip", *self._args(), "-j", "-s", "link", "show", "dev", self.interface]))
+        link = self.ip(f"link show dev {self.interface}")
         queues, = self.batch()
         return dict(link=link, qdiscs=queues)
+
+
+def offered(filters):
+    """Read the single egress action's pre-drop counters."""
+    action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
+    return {key: action["stats"][key] for key in ("bytes", "packets")}
 
 
 def check_support():
@@ -257,9 +296,51 @@ def on_clock(stamp_ms, started_ms):
     return type(stamp_ms) in (int, float) and started_ms <= stamp_ms <= now()
 
 
-def on_schedule(due_ms, actual_ms):
-    """Whether something happened when it was due, and not before."""
-    return 0 <= actual_ms - due_ms < STEP_LATE_MS
+def check_schedule(label, due_ms, actual_ms, limit_ms):
+    """Keep the lower edge inclusive and the lateness limit exclusive."""
+    delta = actual_ms - due_ms if all(type(v) in (float, int) for v in (due_ms, actual_ms)) else None
+    if delta is None or not 0 <= delta < limit_ms:
+        raise ValueError(f"{label} off schedule: field=time_ms expected={due_ms} actual={actual_ms} "
+                         f"due_ms={due_ms} actual_ms={actual_ms} delta_ms={delta} limit_ms={limit_ms}")
+
+
+def mismatch(field, expected, actual, reason):
+    return ValueError(f"{reason}: field={field} expected={expected!r} actual={actual!r}")
+
+
+def checked(function):
+    """Keep the requested seed and cell in errors, even when the evidence names another."""
+    @wraps(function)
+    def check(cell, seed, *args, **kwargs):
+        try:
+            return function(cell, seed, *args, **kwargs)
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+            context = f"cell={cell.path} seed={seed}"
+            if isinstance(error, ValueError) and type(error) is not ValueError:
+                error.add_note(context)
+                raise
+            raise ValueError(f"{context} {error}") from error
+    return check
+
+
+def verify_pids(pids, roles):
+    """Reject unusable capture roots before a diagnostic seed can be reused."""
+    if (not isinstance(pids, dict) or pids.keys() != roles
+            or any(type(pid) is not int or pid <= 0 for pid in pids.values())
+            or len(set(pids.values())) != len(roles)):
+        raise mismatch("pids", f"distinct positive integers for {sorted(roles)}", pids, "invalid capture PIDs")
+
+
+def verify_server(topology, role):
+    """Only a relay or SFU has a separate server process inside the capture namespace."""
+    if not isinstance(role, dict):
+        raise mismatch("server host", "object", role, "invalid endpoint manifest")
+    pid = role.get("server_pid")
+    if topology in ("relay", "sfu"):
+        if type(pid) is not int or pid <= 0:
+            raise mismatch("server_pid", "positive integer", pid, "missing or invalid server_pid")
+    elif pid is not None:
+        raise mismatch("server_pid", None, pid, "unexpected server_pid on a direct call")
 
 
 @contextmanager
@@ -277,6 +358,15 @@ def check_exit(child):
     """Raise once a child has failed."""
     if child.poll() not in (0, None):
         raise subprocess.CalledProcessError(child.returncode, child.args)
+
+
+def watch(*children):
+    """Yield the children still running every 10 ms, and raise once one has failed."""
+    while True:
+        for child in children:
+            check_exit(child)
+        yield [child for child in children if child.returncode is None]
+        time.sleep(0.01)
 
 
 Command = Sequence[str | Path]
@@ -308,46 +398,45 @@ class PhaseSupervisor:
     def run(self, peer: subprocess.Popen, command: Command, *,
             read_anchor: Callable[[float], float | None], phases: int,
             scheduled: Callable[[int, float], float], apply: Callable[[int, float], bool],
-            sample: Callable[[], None] | None = None, caller_budget_ms: float | None = None,
-            ) -> tuple[float | None, int]:
-        """Apply one due phase per tick. A false result keeps it pending until media flows.
+            sample: Callable[[float], None] | None = None, caller_budget_ms: float | None = None,
+            ) -> tuple[float | None, int, int]:
+        """Return the anchor in ms, completed phase count and local PID.
 
-        A/V requires frame zero within two bind allowances and drains either role.
-        Voice bounds the entire call from bind, and only the caller can start the drain.
-        All timestamps, including the media anchor and absolute deadlines, are in ms.
+        A/V drains either role and applies simultaneous changes before sampling.
+        Voice has a whole-call budget and only the caller can start the drain.
         """
         caller = caller_budget_ms is not None
         started = now() if caller else self.started
         anchor = drain = None
         phase = 0
         with process(command) as local:
-            while True:
-                check_exit(peer)
-                check_exit(local)
+            for running in watch(peer, local):
                 if caller_budget_ms is not None and now() >= started + caller_budget_ms:
                     raise TimeoutError("Voice capture exceeded its profile deadline")
-                if sample:
-                    sample()
-                local_done = local.returncode is not None
-                peer_done = peer.returncode is not None
-                if caller and local_done and (phase < phases or peer_done):
+                if caller and local not in running and (phase < phases or not running):
                     break
                 if anchor is None:
                     anchor = read_anchor(started)
                     if not caller and anchor is None and now() > started + STARTUP_MS:
                         raise TimeoutError("adapter did not start frame 0")
-                if local_done and peer_done:
-                    break
-                if local_done or (peer_done and not caller):
+                if len(running) == 1 and (not caller or local not in running):
                     if drain is None:
                         drain = now() + BIND_MS
                     if now() >= drain:
                         raise TimeoutError("Voice agent did not drain after caller exit" if caller else
                                            "one adapter role outlived the other")
-                if anchor is not None and phase < phases:
-                    due = scheduled(phase, anchor)
-                    if now() >= due and apply(phase, due):
+                if anchor is not None:
+                    while phase < phases:
+                        due = scheduled(phase, anchor)
+                        if now() < due or not apply(phase, due):
+                            break
                         phase += 1
-                time.sleep(0.01)
-        check_exit(peer)
-        return anchor, phase
+                        if caller:  # Recheck the caller and live flow between Voice edges.
+                            break
+                    if sample:
+                        sample(anchor)
+                if not running:
+                    break
+        if caller:
+            check_exit(peer)
+        return anchor, phase, local.pid

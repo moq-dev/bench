@@ -2,7 +2,7 @@
 
 import type { Adapter, AnyRun, Link, Metric, Seed } from "@/lib/data";
 import { format } from "@/lib/readout";
-import { facts } from "@/lib/views";
+import { facts, resources } from "@/lib/views";
 
 /** A place where the agent's transcript differs. `heard` is null for a word that is gone, and `before` marks one nobody said. */
 export type Slip = { word: number; heard: string | null } | { before: number; heard: string };
@@ -13,7 +13,7 @@ export interface VoiceSeed {
 	heard: string;
 	errors: Slip[];
 	hop: Seed["hop"];
-	codec: { name: string; sample_rate_hz: number; bits_per_second: number };
+	codec: { name: string; sample_rate_hz: number; bits_per_second: number; opus_mode: Seed["opus_mode"] };
 	encoder: string;
 	decoder: string;
 	/** Minimum playout floor applied by the stack, or null when not enforced. */
@@ -79,6 +79,7 @@ export const TABLES = [
 		label: "Caller to agent",
 		keys: [
 			"uplink.end_of_turn_ms",
+			"uplink.trailing_lost_ms",
 			"uplink.wer",
 			"uplink.speech_coverage_pct",
 			"uplink.entity_accuracy_pct",
@@ -89,6 +90,14 @@ export const TABLES = [
 			"uplink.silence_pct",
 			"uplink.underruns",
 			"uplink.audio_coverage_pct",
+			"uplink.clicks",
+			"uplink.buzz_ms",
+			"uplink.true_peak_dbtp",
+			"uplink.clipped_samples",
+			"uplink.loudness_lufs",
+			"uplink.dnsmos_sig",
+			"uplink.dnsmos_bak",
+			"uplink.dnsmos_ovr",
 		],
 	},
 	{
@@ -97,11 +106,20 @@ export const TABLES = [
 			"downlink.ttfa_ms",
 			"downlink.latency_ms.p50",
 			"downlink.latency_ms.p95",
+			"downlink.latency_ms.p99",
 			"downlink.speech_coverage_pct",
 			"downlink.audio_coverage_pct",
 			"downlink.silence_pct",
 			"downlink.underruns",
 			"downlink.visqol_mos",
+			"downlink.clicks",
+			"downlink.buzz_ms",
+			"downlink.true_peak_dbtp",
+			"downlink.clipped_samples",
+			"downlink.loudness_lufs",
+			"downlink.dnsmos_sig",
+			"downlink.dnsmos_bak",
+			"downlink.dnsmos_ovr",
 			"downlink.barge_in_stop_ms",
 			"downlink.barge_in_post_stop_leak_ms",
 			"downlink.post_interrupt_wire_bytes",
@@ -112,12 +130,15 @@ export const TABLES = [
 		label: "Echo, while both talk",
 		keys: [
 			"aec.erle_db",
+			"aec.aecmos_echo",
+			"aec.aecmos_deg",
 			"aec.false_barge_in_rate_pct",
 			"aec.double_talk_wer",
 			"aec.entity_accuracy_pct",
 			"aec.speech_coverage_pct",
 		],
 	},
+	resources("caller", "agent", "server"),
 ];
 
 /** The tables with only the metrics someone scored. */

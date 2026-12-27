@@ -18,7 +18,7 @@ const connection = () => ({
 	near: { type: 'local-candidate', candidateType: 'host', protocol: 'udp', address: '10.231.0.1', port: 4000 },
 	far: { type: 'remote-candidate', candidateType: 'host', protocol: 'udp', address: '10.231.0.2', port: 5000 },
 	opus: { type: 'codec', mimeType: 'audio/opus', payloadType: 111, sdpFmtpLine: OPUS, transportId: 'transport' },
-	h264: { type: 'codec', mimeType: 'video/H264', transportId: 'transport' },
+	h264: { type: 'codec', mimeType: 'video/H264', transportId: 'transport', sdpFmtpLine: 'packetization-mode=1;profile-level-id=42E01F' },
 });
 
 const outbound = { type: 'outbound-rtp', transportId: 'transport', bytesSent: 110, retransmittedBytesSent: 10 };
@@ -31,11 +31,14 @@ function call({ sending, rids = [undefined] }) {
 		rid ?? 'video',
 		{
 			...rtp, kind: 'video', mid: '8', codecId: 'h264', remoteId: 'sr-video',
-			...(sending ? { rid, active: true, framesSent: 30, frameWidth: 320 << i, frameHeight: 180 << i, encoderImplementation: 'encoder', qualityLimitationReason: 'none' } : { decoderImplementation: 'decoder' }),
+			...(sending ? {
+				rid, active: true, framesSent: 30, frameWidth: 320 << i, frameHeight: 180 << i, encoderImplementation: 'encoder',
+				qualityLimitationReason: 'none', qualityLimitationDurations: { bandwidth: 0, cpu: 0, none: 1, other: 0 },
+			} : { decoderImplementation: 'decoder' }),
 		},
 	]);
 	return report({
-		...connection(), audio: { ...rtp, kind: 'audio', mid: '5', codecId: 'opus', remoteId: 'sr-audio' }, ...Object.fromEntries(video),
+		...connection(), audio: { ...rtp, kind: 'audio', mid: '5', codecId: 'opus', remoteId: 'sr-audio', targetBitrate: 41000 }, ...Object.fromEntries(video),
 		...(!sending && {
 			probator: { ...rtp, kind: 'video', mid: 'probator', codecId: undefined },
 			'sr-audio': { type: 'remote-outbound-rtp', bytesSent: 90 }, 'sr-video': { type: 'remote-outbound-rtp', bytesSent: 90 },
@@ -58,7 +61,11 @@ const simulcast = () => ({
 test('each end of a peer call reports its own media and path', () => {
 	const common = { transport: 'webrtc-udp', video_codec: 'h264', audio_codec: 'opus', ice_pair: PATH };
 	const sent = media({ stats: call({ sending: true }), sending: true });
-	assert.deepEqual(sent.manifest, { ...common, encoder: 'encoder' });
+	assert.deepEqual(sent.manifest, {
+		...common, encoder: 'encoder', h264_profile: '42e01f', audio_bitrate_bps: 41000, opus_mode: null,
+		quality_limitation_reason: 'none',
+		quality_limitation_durations: { bandwidth: 0, cpu: 0, none: 1, other: 0 }, cpu_limited_pct: 0,
+	});
 	assert.equal(encodedBytes(sent.streams), 200);
 	// mediasoup's bandwidth prober carries no media.
 	const received = media({ stats: call({ sending: false }), sending: false });
@@ -66,6 +73,28 @@ test('each end of a peer call reports its own media and path', () => {
 	assert.equal(encodedBytes(received.streams), 160);
 	assert.equal(received.raw.streams.length, 2);
 	assert.equal(received.raw.pair.nominated, true);
+});
+
+test('reports the maximum CPU limitation fraction across sending layers', () => {
+	const input = simulcast();
+	Object.assign(input.stats.get('h'), { qualityLimitationReason: 'cpu', qualityLimitationDurations: { bandwidth: 2, cpu: 1, none: 1, other: 0 } });
+	Object.assign(input.stats.get('f'), { qualityLimitationReason: 'cpu', qualityLimitationDurations: { bandwidth: 0, cpu: 2, none: 2, other: 0 } });
+	assert.equal(media(input).manifest.cpu_limited_pct, 50);
+	Object.assign(input.stats.get('f'), { framesSent: 0, bytesSent: 0, retransmittedBytesSent: 0 });
+	assert.equal(media(input).manifest.cpu_limited_pct, 25);
+});
+
+test('a single sender reports all four durations and handles an empty interval', () => {
+	const stats = call({ sending: true });
+	const durations = { bandwidth: 2, cpu: 1, none: 3, other: 4 };
+	stats.get('video').qualityLimitationDurations = durations;
+	const { manifest } = media({ stats, sending: true });
+	assert.equal(manifest.cpu_limited_pct, 10);
+	assert.deepEqual(manifest.quality_limitation_durations, durations);
+	stats.get('video').qualityLimitationDurations = { bandwidth: 0, cpu: 0, none: 0, other: 0 };
+	assert.equal(media({ stats, sending: true }).manifest.cpu_limited_pct, 0);
+	delete stats.get('video').qualityLimitationDurations.cpu;
+	assert.throws(() => media({ stats, sending: true }), /quality limitation/);
 });
 
 test('offered media counts each payload once, however often it is resent', () => {

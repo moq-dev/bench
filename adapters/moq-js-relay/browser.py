@@ -13,13 +13,15 @@ from chromium.browser import leave, parse, save  # noqa: E402,F401
 
 def browse(args, host, server, work, ladder):
     """Run the page against this server. Return what it observed, and decoded_sizes if it received."""
-    return browser.browse(args, HERE / "driver.mjs", work, endpoint=f"{host}:{server['port']}", pin=server["pin"], ladder=ladder)
+    return browser.browse(args, HERE / "driver.mjs", work, endpoint=f"{host}:{server['port']}",
+                          pin=server["pin"], ladder=ladder, metrics=server.get("metrics"))
 
 
 def sent(args, observed):
     """Describe the publisher's encoders."""
     reports = observed["reports"]
-    manifest = {"encoder": observed["encoder"], "estimates": estimates(reports), "publisher_reports": reports}
+    manifest = {"encoder": observed["encoder"], "estimates": estimates(reports), "publisher_reports": reports,
+                "audio_bitrate_bps": reports[-1]["renditions"]["audio"]["bitrate"], "opus_mode": None}
     return manifest | ({"encoded_bytes": {"up": encoded(reports[-1])}} if args.mode == "sender" else {})
 
 
@@ -30,6 +32,7 @@ def received(args, observed, decoded, work):
     codecs = observed["codecs"]
     result = {"decoder": observed["decoder"], "audio_decoder": observed["audioDecoder"],
               "video_codec": "h264" if codecs["video"].startswith(("avc1.", "avc3.")) else codecs["video"],
+              "h264_profile": codecs["video"].partition(".")[2].lower(),
               "audio_codec": codecs["audio"], "decoded_sizes": decoded,
               "player": observed["player"], "receiver": {"presentation": observed["presentation"]}}
     if "latency_budget" in observed:

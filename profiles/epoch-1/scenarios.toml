@@ -5,19 +5,15 @@
 # path but treat nothing.
 [scenarios.clean]
 group = "bufferbloat"
-label = "Clean"
-about = "No impairment. The control for every other scenario."
 name = "near-zero"  # Epoch 1 uses this name in profile.toml and impairment evidence.
 
 # A cellular uplink whose capacity drops and comes back: 2 Mbit/s behind a
 # 500ms queue, down to 500 kbit/s at ten seconds and back at twenty.
 #
 # A sender has to see the queue build after the drop before it overflows, and
-# find the capacity again after the recovery. The way back is a plain delay.
+# find the capacity again after the recovery. Both directions see jitter.
 [scenarios.cellular-step]
 group = "bufferbloat"
-label = "Cellular step"
-about = "Capacity falls to a quarter, then returns."
 [scenarios.cellular-step.up]
 delay = "20ms"
 jitter = "3ms"
@@ -34,17 +30,17 @@ at = "20s"
 bits_per_second = 2000000
 [scenarios.cellular-step.down]
 delay = "20ms"
+jitter = "3ms"
+jitter_model = "gaussian"
 
 # A cellular uplink with a deep buffer: 1 Mbit/s behind a 2s queue, down to
 # 300 kbit/s at ten seconds and back at twenty.
 #
 # A sender that waits for loss fills the buffer before it sees a drop, so this is
 # where one that reads delay keeps its latency and one that waits does not. The
-# way back is a plain delay.
+# way back has the same jitter.
 [scenarios.cellular-deep]
 group = "bufferbloat"
-label = "Cellular deep"
-about = "A slow link with a two second queue."
 [scenarios.cellular-deep.up]
 delay = "30ms"
 jitter = "5ms"
@@ -61,6 +57,8 @@ at = "20s"
 bits_per_second = 1000000
 [scenarios.cellular-deep.down]
 delay = "30ms"
+jitter = "5ms"
+jitter_model = "gaussian"
 
 # A downlink that bloats mid-run under audio and a video ladder: 4 Mbit/s behind a one second queue,
 # collapsing to 450 kbit/s from 10 s to 25 s, then back. Times are from the end of the warmup.
@@ -70,8 +68,6 @@ delay = "30ms"
 # sent first, so it should play through while video freezes, skips, or steps down.
 [scenarios.av-bloat]
 group = "bufferbloat"
-label = "A/V bloat"
-about = "Capacity collapses behind a one second queue."
 [scenarios.av-bloat.up]
 delay = "10ms"
 [scenarios.av-bloat.down]
@@ -89,8 +85,6 @@ bits_per_second = 4000000
 
 [scenarios.3g]
 group = "livetok-parity"
-label = "3G"
-about = "A slow, laggy link with light loss."
 [scenarios.3g.up]
 delay = "75ms"
 loss = 0.005
@@ -100,11 +94,10 @@ burst = 1500
 queue = "100ms"
 [scenarios.3g.down]
 delay = "75ms"
+loss = 0.005
 
 [scenarios.lossy-wifi]
 group = "livetok-parity"
-label = "Lossy Wi-Fi"
-about = "Plenty of capacity, one packet in twenty lost."
 [scenarios.lossy-wifi.up]
 delay = "60ms"
 loss = 0.05
@@ -114,11 +107,10 @@ burst = 1500
 queue = "100ms"
 [scenarios.lossy-wifi.down]
 delay = "60ms"
+loss = 0.05
 
 [scenarios.low-bw]
 group = "livetok-parity"
-label = "Low bandwidth"
-about = "A tight cap and a short queue."
 [scenarios.low-bw.up]
 delay = "40ms"
 [scenarios.low-bw.up.rate]
@@ -130,8 +122,6 @@ delay = "40ms"
 
 [scenarios.bw-drop]
 group = "livetok-parity"
-label = "Bandwidth drop"
-about = "Capacity falls hard for 20 seconds."
 [scenarios.bw-drop.up.rate]
 bits_per_second = 4000000
 burst = 1500
@@ -148,8 +138,6 @@ bits_per_second = 4000000
 # collapse behind a 1 s queue as av-bloat, with an adaptive 200 ms to 1000 ms playout budget.
 [scenarios.game-stream]
 group = "workloads"
-label = "Game stream"
-about = "A/V bloat with a 200 ms playout floor and 1 s ceiling, measuring what a 1 s latency budget buys."
 [scenarios.game-stream.up]
 delay = "10ms"
 [scenarios.game-stream.down]
@@ -170,8 +158,6 @@ bits_per_second = 4000000
 # min and max playout budget so stacks can absorb jitter and retransmissions without rushing.
 [scenarios.screen-share]
 group = "workloads"
-label = "Screen share"
-about = "Cellular deep with a 1 s playout budget, modeling non-interactive screen sharing."
 [scenarios.screen-share.up]
 delay = "30ms"
 jitter = "5ms"
@@ -188,3 +174,5 @@ at = "20s"
 bits_per_second = 1000000
 [scenarios.screen-share.down]
 delay = "30ms"
+jitter = "5ms"
+jitter_model = "gaussian"
