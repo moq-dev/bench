@@ -276,6 +276,12 @@ export async function driveVoice(configPath, describe, run) {
 	};
 	const signaled = (name) => published(file(name));
 	let roomCapture;
+	let timestampsPublished = false;
+	const saveTimestamps = (value) => {
+		if (timestampsPublished) throw Error('voice timestamps already published');
+		publish(timestamps, value);
+		timestampsPublished = true;
+	};
 	const stopRoom = async () => {
 		roomCapture = await room.command('stop');
 	};
@@ -285,8 +291,8 @@ export async function driveVoice(configPath, describe, run) {
 	}
 	if (room) await session.page.exposeFunction('stopRoom', stopRoom);
 	const { rtt, offset } = await session.race(calibrate(session.page));
-	const { origin_ms, audio } = await session.race(run({ ...session, config, caller, clip, wav, room, emit, rtt, offset, signal, signaled }));
-	publish(timestamps, { origin_ms, audio: room ? roomCapture.audio : audio });
+	const { origin_ms, audio } = await session.race(run({ ...session, config, caller, clip, wav, room, emit, rtt, offset, signal, signaled, saveTimestamps }));
+	if (!timestampsPublished) saveTimestamps({ origin_ms, audio: room ? roomCapture.audio : audio });
 }
 
 // Frame stdout for the Python writer. The worker awaits each acknowledgement, so nothing piles up.

@@ -120,8 +120,11 @@ test('driveVoice emits event anchors and propagates page failures', { timeout: 6
 	}));
 	const script = file('voice-page.mjs', "globalThis.boom = () => reportError(Error('voice page failed'))");
 	const origin_ms = monotonic();
-	await assert.rejects(driveVoice(configPath, () => ({ page: script }), async ({ page, signal }) => {
+	await assert.rejects(driveVoice(configPath, () => ({ page: script }), async ({ page, signal, saveTimestamps }) => {
 		await signal('utterance', { origin_ms });
+		const timestamps = { origin_ms, audio: [] };
+		saveTimestamps(timestamps);
+		assert.deepEqual(JSON.parse(readFileSync(join(work, 'downlink_timestamps.json'))), timestamps);
 		await page.evaluate(() => boom());
 		return new Promise(() => {});
 	}), /voice page failed/);

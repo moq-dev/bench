@@ -41,7 +41,7 @@ async function report(page, extra) {
 }
 
 async function agent(page) {
-	const { config, emit, fail } = page;
+	const { config, emit, fail, saveTimestamps } = page;
 	const server = await startLiveKit({ resources, ip: config.bind_ip, voice: true, fail });
 	const token = (identity) => mintToken(server.key, identity, { roomJoin: true });
 	const url = `ws://${HOST}:${PORT}`;
@@ -69,6 +69,7 @@ async function agent(page) {
 		},
 		'/finish': async (origin) => {
 			timestamps = { origin_ms: origin, audio: await page.call('record', origin) };
+			saveTimestamps(timestamps);
 			const handoffs = await replied;
 			// Reply latency counts from the first synthesized chunk.
 			config.metadata.burst_origin_ms = handoffs[0];
