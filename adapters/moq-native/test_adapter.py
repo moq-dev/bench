@@ -119,7 +119,6 @@ class PlaybackStart(unittest.TestCase):
 
     def test_scheduling_delay_after_subscription(self):
         # Subscription at 1000 ms wall time (100 ms monotonic), then a delay before playback.
-        self.publisher.path.write_text("1970-01-01T00:00:01Z DEBUG publisher: subscribed started id=0 track=video id=1\n")
         self.enterContext(patch.object(adapter, "now", return_value=(2000, 1100)))
         args = SimpleNamespace(control_dir=self.work, relay=False, output_video=self.work / "video.y4m",
                                output_audio=self.work / "audio.wav", timestamps_out=self.work / "timestamps.json")
