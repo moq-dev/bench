@@ -5,25 +5,29 @@ default:
 	just --list
 
 # Check Linux prerequisites without installing quest.
-doctor:
-	python3 -m runner doctor
+[positional-arguments]
+doctor *args:
+	python3 -m runner doctor "$@"
 
 # Download and verify pinned benchmark assets.
+[positional-arguments]
 prefetch *args:
-	python3 -m runner prefetch {{args}}
+	python3 -m runner prefetch "$@"
 
 # Run one small diagnostic capture without quest.
-smoke output=".tmp/smoke" *args:
-	rm -rf {{output}}
-	python3 -m runner {{output}} --adapter webrtc-chrome-p2p --scenario low-bw {{args}}
+[positional-arguments]
+smoke *args:
+	output="${BENCH_OUTPUT:-.tmp/smoke}"; if test -e "$output"; then python3 -m runner "$output" --adapter webrtc-chrome-p2p --scenario low-bw --resume "$@"; else python3 -m runner "$output" --adapter webrtc-chrome-p2p --scenario low-bw "$@"; fi
 
 # Run the complete A/V matrix. Diagnostic flags can be appended.
-av output="runs/1/new-run" *args:
-	python3 -m runner {{output}} {{args}}
+[positional-arguments]
+av *args:
+	python3 -m runner "${BENCH_OUTPUT:-runs/1/new-run}" "$@"
 
 # Run the complete Voice matrix. Diagnostic flags can be appended.
-voice output="runs/voice-1/new-run" *args:
-	python3 -m runner.voice {{output}} {{args}}
+[positional-arguments]
+voice *args:
+	python3 -m runner.voice "${BENCH_OUTPUT:-runs/voice-epoch-1/new-run}" "$@"
 
 # Build synthetic site data locally.
 site:

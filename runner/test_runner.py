@@ -275,6 +275,7 @@ class Runner(Folder):
             output, measured = self.root / flags[0], []
             with (self.subTest(flags=flags), patch.object(sys, "argv", ["runner", str(output), *flags]),
                   patch.object(runner.perceptual, "prefetch"), patch.object(runner, "exclusive"),
+                  patch.object(runner, "check_support"),
                   patch.object(runner, "build"), patch.object(runner, "Video", video),
                   patch.object(runner.subprocess, "run", stamp), patch.object(runner, "measure", measure),
                   patch.object(runner, "index", side_effect=AssertionError("diagnostic publication"))):
