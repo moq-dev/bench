@@ -18,17 +18,7 @@ pub struct Relay {
 
 impl Relay {
     pub async fn spawn(bind: SocketAddr) -> anyhow::Result<Self> {
-        let output = Command::new("moq-relay")
-            .arg("--version")
-            .output()
-            .await
-            .context("moq-relay")?;
-        let version = String::from_utf8(output.stdout)?;
-        let version = version
-            .split_whitespace()
-            .last()
-            .context("moq-relay has no version")?
-            .to_owned();
+        let version = crate::moq_revision()?.to_owned();
         let mut child = Command::new("moq-relay")
             .args([
                 "--listen",

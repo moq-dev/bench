@@ -1,6 +1,7 @@
 """Two-namespace capture and the evidence checked before grading."""
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -93,8 +94,21 @@ def verify_wire(cell, report, path):
             raise ValueError("wire series disagrees with scored counters")
 
 
+def _expected_moq_revision(diagnostic: bool) -> str:
+    """Return the revision a runtime MoQ manifest must report.
+
+    The published matrix is locked to the flake lock. Diagnostic runs may use a
+    local flake override, whose shell exposes the active revision separately.
+    "unpinned" is meaningful only in that diagnostic path.
+    """
+    if not diagnostic:
+        return MOQ_REV
+    return os.environ.get("BENCH_MOQ_REVISION") or MOQ_REV
+
+
 @netns.checked
-def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict, wire: Path | None = None):
+def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict,
+           wire: Path | None = None, *, diagnostic: bool = False):
     """Cross-check the negotiated path, clocks and media counters with the kernel."""
     row = ROWS[cell.adapter]
     expected = dict(adapter=cell.adapter, mode=cell.mode, transport=row.transport,
@@ -117,12 +131,17 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     if "opus_mode" not in manifest or manifest["opus_mode"] not in (None, "voip", "audio"):
         raise mismatch("opus_mode", "null, voip or audio", manifest.get("opus_mode", "missing"), "invalid Opus mode")
     versions = manifest.get("versions")
+    expected_moq = _expected_moq_revision(diagnostic)
     for component in row.components:
         pin = versions.get(component) if isinstance(versions, dict) else None
-        if not isinstance(pin, str) or not PIN.fullmatch(pin):
+        valid_pin = isinstance(pin, str) and (
+            PIN.fullmatch(pin)
+            or (diagnostic and pin == "unpinned" and component in ("moq", "moq-relay"))
+        )
+        if not valid_pin:
             raise mismatch(f"versions.{component}", "version or commit", pin, f"missing pin for {component}")
-        if component in ("moq", "moq-relay") and pin != MOQ_REV:
-            raise mismatch(f"versions.{component}", MOQ_REV, pin, f"wrong {component} revision")
+        if component in ("moq", "moq-relay") and pin != expected_moq:
+            raise mismatch(f"versions.{component}", expected_moq, pin, f"wrong {component} revision")
     cpu = simulcast.verify(cell, manifest)
     if row.transport == "webrtc-udp":
         reported = manifest.get("cpu_limited_pct")
@@ -220,7 +239,7 @@ def scored(cell: Cell, report: dict):
     return dict(scored_bytes=delivered, offered_bytes=offered[cell.direction], scored_ms=last["time_ms"] - first["time_ms"])
 
 
-def capture(cell: Cell, seed: int, source: Path, work: Path, *, keep_failed=False):
+def capture(cell: Cell, seed: int, source: Path, work: Path, *, keep_failed=False, diagnostic=False):
     """Measure a fresh pair of adapter roles and return their validated version pins."""
     evidence = work / "evidence"
     evidence.mkdir()
@@ -240,7 +259,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, keep_failed=Fals
     (evidence / "adapter.json").write_text(json.dumps(manifest, indent=2) + "\n")
     report = json.loads((work / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()),
-                               evidence / "wire_series.jsonl")
+                               evidence / "wire_series.jsonl", diagnostic=diagnostic)
     shown = presentation.present(cell, seed, manifest, work)
     for name, value in (("impairment.report.json", report), ("presentation.json", shown)):
         (evidence / name).write_text(json.dumps(value, indent=2) + "\n")

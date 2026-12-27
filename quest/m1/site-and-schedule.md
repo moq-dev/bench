@@ -90,7 +90,3 @@ Steps:
 ## Closes
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6)
-
-## Related
-
-- [Add a fast single-seed MoQ inner-loop benchmark](/quest/m3/fast-moq-inner-loop.md) - non-blocking developer inner loop

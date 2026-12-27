@@ -154,16 +154,35 @@ def diagnostic_flags(parser, seeds):
     parser.add_argument("--resume", action="store_true", help="reuse verified diagnostic seeds, never publish")
 
 
+def diagnostic_source_identity() -> str | None:
+    """Identify the active MoQ source so resume cannot reuse another checkout."""
+    source = os.environ.get("BENCH_MOQ_SRC")
+    revision = os.environ.get("BENCH_MOQ_REVISION")
+    native = os.environ.get("BENCH_MOQ_NATIVE")
+    if native:
+        try:
+            native_revision = Path(native, "revision").read_text().strip()
+        except OSError:
+            native_revision = None
+        if native_revision:
+            revision = native_revision
+    if source or revision:
+        return json.dumps({"source": source, "revision": revision}, sort_keys=True, separators=(",", ":"))
+    return None
+
+
 @dataclass(frozen=True)
 class Diagnostic:
     output: Path
     keep_failed: bool
     min_latency_ms: int | None
     max_latency_ms: int | None
+    source_identity: str | None = None
 
     def receipt(self, hashes):
         # An unsupported bound may leave no trace in the runtime manifest.
-        return dict(evidence=hashes, min_latency_ms=self.min_latency_ms, max_latency_ms=self.max_latency_ms)
+        return dict(evidence=hashes, min_latency_ms=self.min_latency_ms, max_latency_ms=self.max_latency_ms,
+                    source_identity=self.source_identity)
 
     def seed_path(self, cell, seed):
         path = self.output / cell.path / str(seed)

@@ -48,11 +48,31 @@ quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter web
 quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1 --resume
 ```
 
+### Fast MoQ inner loop
+
+Use the diagnostic quick runner when iterating on a local MoQ checkout. It
+uses seed 1 and runs `moq-native-direct` for `clean`, `cellular-step`, and
+`av-bloat`, plus `moq-js-direct` for `clean`, `blackout-1500-mid`,
+`tts-blackout-2000`, and `nat-rebind`.
+
+```sh
+nix develop --override-input moq path:../moq --command just quick
+nix develop --override-input moq path:../moq --command just quick --suite av --baseline
+python3 -m runner.quick .tmp/quick --resume --compare .tmp/quick-pinned
+```
+
+The command is diagnostic only. It never writes `index.json`, still enforces
+the shared netem and Clean gates, and prints quality metrics paired with
+coverage, freezes or silence, latency, and recovery. A local flake revision is
+accepted for these diagnostic captures and recorded in each runtime manifest.
+Full matrix runs and publication checks continue to require the exact
+`flake.lock` MoQ revision.
+
 Any filter, A/V latency override, `--keep-failed` or `--resume` makes the run
 diagnostic. It never writes `index.json`. Diagnostics grade one seed at a time
 and save each accepted directory immediately. Add `--resume` to reuse it after
 a later failure. The runner compares the evidence hashes in `.verified.json`
-and rechecks the profile, transport, impairment and grades. It measures changed
+and rechecks the active MoQ source identity, profile, transport, impairment and grades. It measures changed
 seeds again and refuses destinations containing `index.json`. Move notes and
 extra files outside a seed directory before resuming. The runner refuses to
 replace a seed containing unexpected entries. Use a fresh destination to
