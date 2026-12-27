@@ -163,6 +163,10 @@ Cloudflare items go in the account that owns `moq.dev`.
    gh variable set BUNDLE_RECIPIENT -R moq-dev/bench --body "$(nix shell nixpkgs#age --command age-keygen -y bundle.key)"
    rm bundle.key
    ```
+   When rotating this key, retain every previous identity in `BUNDLE_KEY` until
+   the artifacts encrypted with it have expired or been published. Recovery
+   artifacts are retained for 30 days and cannot be opened by a replacement
+   identity alone.
 7. The runner that measures, in the `moq-dev` organization's group `public-bench`, limited to `bench.yml` on `main`. It
    is a VM with cores that nothing else on its host may use, since one disturbed capture ends a run and nothing is
    recorded again ([issue 94](https://github.com/moq-dev/bench/issues/94)). Only `measure` in `bench.yml` names its labels.
