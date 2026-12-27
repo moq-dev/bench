@@ -58,5 +58,4 @@ Implementation steps:
 
 ## Related
 
-- [Migrate voice-moq-native sessions with Client::rebind](/quest/m2/voice-harness/native-rebind.md) - adopts `Client::rebind` in the standalone crate first; stock `moq` CLI must match its single-session migration before retirement
 - [moq-dev/moq#13805](https://github.com/moq-dev/moq/issues/13805) - related upstream JS headless audio API that can later simplify `adapters/voice-moq-js/`

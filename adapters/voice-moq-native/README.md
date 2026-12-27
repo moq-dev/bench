@@ -36,9 +36,9 @@ and the flake pin the same moq commit, and a test holds them together.
 - **Playout.** Both ends log hand-off times: the player's own schedule at the caller, and
   arrival at the agent. The runner adds the caller's
   [speaker delay](../../runner/README.md#voice-timing).
-- **Address change.** The caller redials when its interface's address changes and
-  keeps the old connection until the new one is up. Both carry the same
-  broadcasts, so speech resumes where it stopped.
+- **Address change.** The caller moves its live QUIC session to a new socket when
+  its interface's address changes. The session stays open and carries the same
+  broadcasts, so speech resumes where it stopped without a redial.
 - **Relay.** The last hop to the agent stays on the agent's veth address and
   never crosses netem. `peer_history` comes from the relay's session list.
 

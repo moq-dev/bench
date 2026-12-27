@@ -543,8 +543,9 @@ settings. WebRTC-UDP roles also report a non-empty `signaling` list of
 `{local, remote, monotonic_ms}` live-socket observations. P2P rows report it
 from both roles, and NAT-rebind rows include an observation at or after the
 supervisor's `rebound_ms`. Uplink profiles must emit a monotonic `utterance_started` or
-`speech_started` event. NAT-rebind callers bind the initial caller veth address
-and reconnect after the supervisor rotates it. Place
+`speech_started` event. NAT-rebind callers bind the initial caller veth address. The supervisor rotates
+it during the call. Transports with connection migration rebind their live
+session, while other transports reconnect from the new address. Place
 `agent.metadata.json` and `caller.metadata.json` in the output
 directory alongside the grader's uplink and downlink captures. Every Opus row
 encodes mono speech at 32 kbit/s. The caller finishes its turn, recovering from any address
