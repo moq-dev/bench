@@ -73,6 +73,14 @@ class Manifest(unittest.TestCase):
         padded["received"].update(packetsReceived=300, packetsDiscarded=120)
         self.assertTrue(self.build(live=padded)["sdp_features"]["red"])
 
+    def test_sparse_redundancy_is_void(self):
+        # A single redundant packet cannot prove that the rest of the call did
+        # not silently fall back to single-copy Opus.
+        result = observation()
+        result["red_media"] = {**result["red_media"], "redundant_packets": 1, "redundant_blocks": 1}
+        with self.assertRaisesRegex(ValueError, "did not send RED"):
+            self.build(**result)
+
     def test_latency_is_what_the_receiver_did(self):
         self.assertIsNone(self.build()["max_latency_ms"])
         self.assertEqual(self.build()["min_latency_ms"], 750)
