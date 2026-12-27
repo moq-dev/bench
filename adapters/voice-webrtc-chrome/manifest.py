@@ -25,6 +25,8 @@ def build(adapter, role, endpoint, interface, result):
         # Stock calls do not attach an encoded transform. Their negotiated
         # feature flag is still a live observation from both SDP descriptions.
         red_media = {}
+        if adapter == "webrtc-chrome-tuned":
+            features["red"] = False
     else:
         media_packets = red_media.get("media_packets", 0)
         redundant_packets = red_media.get("redundant_packets", 0)

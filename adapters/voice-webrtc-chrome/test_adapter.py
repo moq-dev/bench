@@ -56,6 +56,8 @@ class Manifest(unittest.TestCase):
     def test_tuned_without_live_redundancy_is_void(self):
         # Negotiated RED that never reaches the wire is a silent fallback.
         result = observation()
+        with self.assertRaisesRegex(ValueError, "did not send RED"):
+            self.build(red_media=None)
         result["red_media"] = {**result["red_media"], "redundant_packets": 0, "redundant_blocks": 0}
         with self.assertRaisesRegex(ValueError, "did not send RED"):
             self.build(**result)
