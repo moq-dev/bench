@@ -71,10 +71,6 @@ Steps:
 
 - 2027-01-05 - Chrome 160 is planned to become stable
 
-## Required
-
-- [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
-
 ## Closes
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6)
