@@ -8,8 +8,8 @@ import type { VoiceRun } from "@/lib/voice/run";
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
 export const KNOWN: Record<Suite, Record<number, readonly number[]>> = {
-	av: { 1: [10, 11, 12] },
-	voice: { 1: [15, 16, 17] },
+	av: { 1: [10, 11, 12, 13] },
+	voice: { 1: [15, 16, 17, 18] },
 };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
@@ -24,7 +24,7 @@ const V15_TRAILING: Metric = {
 	with: ["uplink.end_of_turn_ms"],
 };
 
-/** Metrics introduced by schemas 11 and 12, shown as unavailable for retained runs. */
+/** Metrics introduced by schema 12, shown as unavailable for retained runs. */
 const V12_AV_UNAVAILABLE: Record<string, Metric> = {
 	"video.latency_ms.p99": {
 		label: "Video delay, 99th percentile",
@@ -68,6 +68,16 @@ const V12_AV_UNAVAILABLE: Record<string, Metric> = {
 		about: "Unavailable in the retained A/V schema",
 		unavailable: true,
 		with: ["video.frames_received_pct", "video.freeze_pct", "video.latency_ms.p95"],
+	},
+};
+const V13_AV_UNAVAILABLE: Record<string, Metric> = {
+	"link.offered_bitrate_bps": {
+		label: "Bitrate offered",
+		unit: "bps",
+		better: "none",
+		about: "Unavailable in A/V schema 10–12",
+		short: "offered",
+		unavailable: true,
 	},
 };
 const V10_AV_UNAVAILABLE: Record<string, Metric> = {
@@ -200,11 +210,18 @@ function voiceLegacy(value: any): any {
 	return { ...value, metrics, scenarios, cells };
 }
 
-/** Add schema-11 metrics as explicit unavailable values to retained schema-10 A/V runs. */
-function avSchema10(value: any): any {
-	if (value?.suite !== "av" || value.epoch !== 1 || ![10, 11].includes(value.schema_version)) return value;
-	const unavailable = value.schema_version === 10 ? { ...V10_AV_UNAVAILABLE } : { ...V12_AV_UNAVAILABLE };
+/** Mark newer measurements unavailable without replacing any retained measurements. */
+function avLegacy(value: any): any {
+	if (value?.suite !== "av" || value.epoch !== 1 || ![10, 11, 12].includes(value.schema_version)) return value;
+	const unavailable = {
+		...(value.schema_version === 10 ? V10_AV_UNAVAILABLE : value.schema_version === 11 ? V12_AV_UNAVAILABLE : {}),
+		...V13_AV_UNAVAILABLE,
+	};
 	const metrics = { ...value.metrics, ...unavailable };
+	for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
+		const metric = metrics[key];
+		if (metric) metrics[key] = { ...metric, with: [...new Set([...(metric.with ?? []), "link.offered_bitrate_bps"])] };
+	}
 	const scenarios = Object.fromEntries(
 		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => {
 			if (Array.isArray(scenario.metrics)) return [name, scenario];
@@ -385,7 +402,7 @@ interface Runs {
 
 /** Accept a run only if this site knows how to read every field of its schema. */
 export function parse<S extends Suite>(value: unknown, path: string, suite: S): Runs[S] {
-	const run = avSchema10(voiceLegacy(voiceSchema15(value))) as Runs[Suite] & {
+	const run = avLegacy(voiceLegacy(voiceSchema15(value))) as Runs[Suite] & {
 		format: number;
 	};
 	if (run.format !== FORMAT || run.suite !== suite)
@@ -394,6 +411,24 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		throw new Error(`${path}: unknown epoch ${run.epoch}, schema version ${run.schema_version}`);
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
+	if (run.suite === "av" && run.schema_version >= 13) {
+		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
+			for (const rate of ["link.bitrate_bps", "link.offered_bitrate_bps"]) {
+				if (!run.metrics[key]?.with?.includes(rate)) throw new Error(`${path}: ${key} needs ${rate}`);
+			}
+		}
+	}
+	if ("groups" in run && run.schema_version >= 18) {
+		for (const [name, scenario] of Object.entries(run.scenarios)) {
+			if (!scenario.blackout_ms) continue;
+			for (const way of ["up", "down"] as const) {
+				const link = scenario.links[way];
+				const [loss, restored] = link.steps;
+				if (link.steps.length !== 2 || loss.loss_pct !== 100 || restored.loss_pct !== 0)
+					throw new Error(`${path}: ${name} needs a blackout and restoration in both directions`);
+			}
+		}
+	}
 	for (const [key, metric] of Object.entries(run.metrics)) {
 		for (const other of metric.with ?? []) {
 			if (!run.metrics[other]) throw new Error(`${path}: ${key} needs the missing metric ${other}`);

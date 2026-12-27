@@ -15,6 +15,7 @@ from grader.perceptual import DNSMOS_MODEL
 from grader.report import EPOCH, SCHEMA_VERSION
 from grader.video import freeze
 from runner.bundle import fingerprint, index
+from runner import netns
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
 from runner.netns import IMPAIRED_IP, PEER_IP
 from runner.transport import WIRE_MS, transitions, verify, wire_sample
@@ -128,9 +129,15 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     per_ms = (0.5 + 0.5 * draw(cell, seed, "link").random()) * min(capacity, 4_000_000) / 8000
 
     def reading(ms):
-        queues = dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0, drops=0),
-                              dict(options=dict(seed=seed), drops=ms // 3000 if cell.scenario != "clean" else 0)])
-        return dict(time_ms=5000 + ms, up=queues, down=queues)
+        def side(direction):
+            offered = int(per_ms * ms / (1 - profile.get(direction, {}).get("loss", 0)))
+            stats = dict(bytes=offered, packets=offered // 1200)
+            drops = ms // 3000 if cell.scenario != "clean" else 0
+            return dict(qdiscs=[dict(bytes=int(per_ms * ms), backlog=0, drops=drops),
+                                dict(options=dict(seed=netns.netem_seed(profile, direction)), drops=drops)],
+                        filters=[dict(options=dict(actions=[dict(stats=stats)]))])
+
+        return dict(time_ms=5000 + ms, up=side("up"), down=side("down"))
 
     warmup, whole = 1000 * POLICY["warmup_s"], 1000 * (POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario])
     crossed = dict(bytes=int(per_ms * whole))
