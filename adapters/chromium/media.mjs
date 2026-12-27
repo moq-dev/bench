@@ -336,9 +336,11 @@ export async function voiceSource() {
 	if (!response.ok) throw Error('clip download failed');
 	const pcm = new Int16Array((await response.arrayBuffer()).slice(44));
 	const track = new MediaStreamTrackGenerator({ kind: 'audio' });
+	const ready = Promise.withResolvers();
 	const started = Promise.withResolvers();
 	const handoffs = Promise.withResolvers();
-	const thread = voiceWorker({ started, handoffs }, { writable: track.writable });
+	const thread = voiceWorker({ ready, started, handoffs }, { writable: track.writable });
+	await ready.promise;
 	return {
 		track,
 		play() {

@@ -19,7 +19,7 @@ export function mintToken(key, identity, grants = {}, lifetime = 300) {
 
 // Voice signals over the veth and gathers only that address for media.
 // A/V proxies signaling to loopback and allows the local client to use either address.
-export async function startLiveKit({ ip, voice, fail = () => {}, command = 'livekit-server' }) {
+export async function startLiveKit({ ip, voice, fail = () => {}, command = 'livekit-server', defer }) {
 	const key = randomBytes(32).toString('hex');
 	const settings = {
 		port: PORT, bind_addresses: voice ? [HOST, ip] : [HOST], keys: { bench: key },
@@ -49,6 +49,7 @@ export async function startLiveKit({ ip, voice, fail = () => {}, command = 'live
 		if (server.exitCode === null) server.kill('SIGKILL');
 		return closed.then(() => rmSync(directory, { recursive: true, force: true }));
 	}
+	defer?.(close);
 	function failed(error) {
 		started.reject(error);
 		if (!closing) fail(error);

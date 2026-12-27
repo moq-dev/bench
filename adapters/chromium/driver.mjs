@@ -110,8 +110,7 @@ export async function openRoom(config) {
 		},
 		async close() {
 			room.stdin.end();
-			const code = await closed;
-			if (code !== 0) throw Error('echo room exited: ' + code);
+			await closed;
 		},
 	};
 }

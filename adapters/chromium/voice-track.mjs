@@ -59,6 +59,7 @@ async function receive(readable) {
 }
 
 self.onmessage = ({ data }) => {
+	if (data.writable) postMessage({ ready: true });
 	if (data.pcm) clip = { pcm: data.pcm, handoffs: [] };
 	const run = data.writable ? send(data.writable) : data.readable && receive(data.readable);
 	run?.catch((error) => postMessage({ error: error.stack ?? String(error) }));

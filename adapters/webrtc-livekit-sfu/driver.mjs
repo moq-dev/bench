@@ -18,8 +18,7 @@ await drive(describe, async ({ page, call, config, signal, signaled, fail }) => 
 	// The signaling WebSocket crosses between the namespaces on a Unix socket.
 	const socket = join(config.control_dir, 'signal.sock');
 	const peer = config.role === 'peer';
-	const server = peer && await startLiveKit({ ip: config.local_ip, voice: false, fail });
-	if (server) resources.defer(server.close);
+	const server = peer && await startLiveKit({ ip: config.local_ip, voice: false, fail, defer: resources.defer.bind(resources) });
 	const host = HOST + ':' + PORT;
 	const proxy = createServer((near) => {
 		const far = createConnection(peer ? { host: HOST, port: PORT } : { path: socket });
