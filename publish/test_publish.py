@@ -279,7 +279,7 @@ class Reports(unittest.TestCase):
                     self.assertEqual(ET.fromstring(body).tag, "{http://www.w3.org/2000/svg}svg")
                     self.assertIn(b"prefers-color-scheme:dark", body)
                     self.assertNotIn(b"<script", body)
-            for scenario in ("cellular-step", "cellular-deep", "av-bloat", "bw-drop", "game-stream", "screen-share"):
+            for scenario in ("cellular-step", "cellular-deep", "av-bloat", "bw-drop"):
                 for mode in ("sender", "receiver"):
                     chart = files[f"latest/charts/{scenario}-{mode}-timeline.svg"]
                     for label in (b"capacity", b"720p", b"360p", b'class="freeze"', b"Video delay"):
@@ -808,7 +808,7 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ROWS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
-        self.assertEqual(len(described), 26)
+        self.assertEqual(len(described), 21)
         self.assertNotIn("cellular", catalog["groups"])
         for scenario in described.values():
             if "blackout_ms" in scenario:

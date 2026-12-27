@@ -16,7 +16,7 @@ Decided 2026-12-24 (maintainer, `/quest-yolo`):
   Chrome 160 is the stable release (planned for 2027-01-05), because the MoQ JS
   rows need its default `WebTransport.getStats()` send-rate estimates.
 - ✅ No retries: one disturbed capture ends a run, so the host that measures must
-  stay quiet for all 327 (rejected: recording a disturbed capture again).
+  stay quiet for all 276 (rejected: recording a disturbed capture again).
 - ✅ "wtf trim it down, use nixos, and set nice levels if you have to": the A/V
   matrix keeps only tests that no other repeats, and runs are measured on `nixos`
   with priority over other work there (rejected: cloud VMs created for each run).
@@ -86,7 +86,6 @@ Steps:
 
 ## Required
 
-- [Trim Epoch 1 A/V workloads and Voice uplink-blackout grid before lock](/quest/m0/trim-epoch-1-matrices.md) - locks the trimmed 92-cell A/V matrix
 - [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - protects the multi-hour launch run from single contention blips
 
 ## Closes

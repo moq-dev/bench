@@ -26,7 +26,6 @@ What remains is a rehearsal on the `nixos` runner, before the published run:
 
 ## Required
 
-- [Trim Epoch 1 A/V workloads and Voice uplink-blackout grid before lock](/quest/m0/trim-epoch-1-matrices.md) - rehearses the trimmed 151-cell (453-capture) Voice matrix
 - [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - exercises bounded contention retries on the runner
 
 ## Hosts

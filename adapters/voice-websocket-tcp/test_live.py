@@ -5,7 +5,7 @@ import unittest
 from adapters.voice_live import Live
 from runner.voice.matrix import VoiceCell
 
-SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-early", "tts-blackout-2000", "nat-rebind")
+SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid", "tts-blackout-2000", "nat-rebind")
 
 
 class WebSocket(Live):
@@ -51,7 +51,7 @@ class WebSocket(Live):
                                restored["requested_ms"] - lost["timestamp_ms"])
             self.assertGreater(manifest["tcp"]["retransmits"], 0)
 
-        self.each("blackout-1500-early", check)
+        self.each("blackout-1500-mid", check)
 
     def test_downlink_blackout_hits_the_reply(self):
         def check(folder, manifest, report):

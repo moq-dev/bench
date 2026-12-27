@@ -37,7 +37,6 @@ Implementation steps:
 
 ## Related
 
-- [Trim Epoch 1 A/V workloads and Voice uplink-blackout grid before lock](/quest/m0/trim-epoch-1-matrices.md) - bumps the active Epoch 1 schema versions
 - [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - updates `run.json` schema acceptance
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - first public run locks the real schema baseline
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - first public Voice run locks the real schema baseline
