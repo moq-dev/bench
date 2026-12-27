@@ -154,7 +154,7 @@ jobs:
           artifact-ids: ${{ needs.measure.outputs.artifact }}
           path: ${{ runner.temp }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.run_attempt > 1 && inputs.action == 'run' && needs.measure.result != 'success'
+        if: github.run_attempt > 1 && inputs.action != 'publish' && inputs.action != 'deploy' && needs.measure.result != 'success'
         with:
           name: run
           run-id: ${{ github.run_id }}

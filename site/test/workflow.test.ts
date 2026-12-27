@@ -115,7 +115,7 @@ test("each job reads the very artifact that the job before it uploaded", () => {
 		expect(earlier.map((each) => each.if)).toEqual(
 			to === "upload"
 				? [
-						"github.run_attempt > 1 && inputs.action == 'run' && needs.measure.result != 'success'",
+						"github.run_attempt > 1 && inputs.action != 'publish' && inputs.action != 'deploy' && needs.measure.result != 'success'",
 						"inputs.action == 'publish'",
 					]
 				: [],

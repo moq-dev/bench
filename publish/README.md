@@ -139,7 +139,7 @@ shares nothing with the ones that hold a token:
 
 - `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
   that fails the checks in `upload` must never be seen. `upload` opens it and checks every seed again.
-- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a normal `run` dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` and `deploy` re-runs keep their normal measured-run and site-artifact downloads.
+- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` and `deploy` re-runs keep their normal measured-run and site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 
 ## One-time setup
