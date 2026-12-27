@@ -120,10 +120,6 @@ export const TABLES = [
 			"downlink.dnsmos_sig",
 			"downlink.dnsmos_bak",
 			"downlink.dnsmos_ovr",
-			"downlink.barge_in_stop_ms",
-			"downlink.barge_in_post_stop_leak_ms",
-			"downlink.post_interrupt_wire_bytes",
-			"downlink.post_interrupt_tail_wire_bytes",
 		],
 	},
 	{
@@ -204,7 +200,7 @@ export function conditions(scenario: VoiceScenario): string[] {
 
 /** The metrics that the results page shows for a group. The caller's own side is what every other test is about. */
 export function shown(run: VoiceRun, group: string): string[] {
-	const side = { reply: "downlink.", "barge-in": "downlink.", echo: "aec." }[group] ?? "uplink.";
+	const side = { reply: "downlink.", echo: "aec." }[group] ?? "uplink.";
 	return run.scenarios[run.groups[group].scenarios[0]].metrics.filter((key) => key.startsWith(side));
 }
 

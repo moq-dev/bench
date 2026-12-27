@@ -31,6 +31,10 @@ def observation(tuned=True, **changes):
                  "received": {"packetsReceived": 100, "packetsDiscarded": 90 if tuned else 0,
                               "jitterBufferTargetDelay": 750 if tuned else 40, "jitterBufferEmittedCount": 1000},
                  "codec": {"send": codec, "receive": codec}},
+        "red_media": {"packets": 100, "media_packets": 100, "padding_packets": 0, "red_packets": 100,
+                      "redundant_packets": 90 if tuned else 0, "redundant_blocks": 90 if tuned else 0,
+                      "malformed_packets": 0, "sequence_gaps": 0, "duplicate_packets": 0,
+                      "out_of_order_packets": 0, "missing_sequence_numbers": 0},
         "features": {"red": tuned, "inband_fec": True, "dred": False, "audio_nack": tuned, "opus_fmtp": {}},
         "pairs": [{"monotonic_ms": 1, "pair": pair}], "local": [pair["local"]],
         "applied": 750 if tuned else None, "buffer_wait_ms": [30, 60], "tts_handoff_ms": [1], "restarts": 0, "renegotiated": False,
@@ -45,13 +49,21 @@ class Manifest(unittest.TestCase):
     def test_rows_report_live_features(self):
         self.assertEqual(self.build()["sdp_features"], dict(red=True, inband_fec=True, dred=False, audio_nack=True))
         self.assertFalse(self.build("default")["sdp_features"]["red"])
+        self.assertTrue(self.build("default", red_media=None,
+                                   features={"red": True, "inband_fec": True, "dred": False,
+                                             "audio_nack": False, "opus_fmtp": {}})["sdp_features"]["red"])
 
     def test_tuned_without_live_redundancy_is_void(self):
         # Negotiated RED that never reaches the wire is a silent fallback.
         result = observation()
-        result["live"]["received"]["packetsDiscarded"] = 0
         with self.assertRaisesRegex(ValueError, "did not send RED"):
-            self.build(live=result["live"])
+            self.build(red_media=None)
+        result["red_media"] = {**result["red_media"], "redundant_packets": 0, "redundant_blocks": 0}
+        with self.assertRaisesRegex(ValueError, "did not send RED"):
+            self.build(**result)
+        result["red_media"] = {**result["red_media"], "red_packets": 0}
+        with self.assertRaisesRegex(ValueError, "did not send RED"):
+            self.build(**result)
         with self.assertRaisesRegex(ValueError, "did not send RED"):
             self.build(features={**result["features"], "inband_fec": False})
         live = observation()["live"]
@@ -59,37 +71,20 @@ class Manifest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "did not send RED"):
             self.build(live=live)
 
-    def test_redundancy_is_judged_before_an_address_change(self):
-        def pair(at, local="10.231.0.1:6000", remote=ENDPOINT):
-            return {"monotonic_ms": at, "pair": {"local": local, "remote": remote}}
-
-        def point(at, received, discarded):
-            return {"monotonic_ms": at, "received": {"packetsReceived": received, "packetsDiscarded": discarded}}
-
-        # Padding after the move drags the whole call below half.
+    def test_padding_does_not_dilute_parsed_redundancy(self):
+        # Padding after the move inflates the old packet counters, while parsed
+        # RED media remains valid throughout the call.
         padded = observation()["live"]
         padded["received"].update(packetsReceived=300, packetsDiscarded=120)
-        moves = {"local": pair(500, local="10.231.0.3:6000"), "remote": pair(500, remote="10.231.0.2:5001")}
-        trace = [{"monotonic_ms": 100}, point(200, 50, 45), point(400, 100, 90), point(500.1, 300, 120)]
-        for name, move in moves.items():
-            with self.subTest(name):
-                self.assertTrue(self.build(live=padded, pairs=[pair(1), move], trace=trace)["sdp_features"]["red"])
-                # Neither copies that only follow the move nor an empty window prove RED.
-                for early in ([point(400, 100, 0)], [point(400, 0, 0)], [{"monotonic_ms": 400}], []):
-                    with self.assertRaisesRegex(ValueError, "did not send RED"):
-                        self.build(pairs=[pair(1), move], trace=[*early, point(500.1, 1000, 900)])
-        with self.assertRaisesRegex(ValueError, "did not send RED"):
-            self.build(live=padded, trace=trace)
+        self.assertTrue(self.build(live=padded)["sdp_features"]["red"])
 
-        # The agent learns the caller's withheld address without anyone moving.
-        agent = dict(role="agent", local=[ENDPOINT])
-        caller = "10.231.0.1:6000"
-        known = [pair(1, ENDPOINT, None), pair(150, ENDPOINT, caller)]
-        self.assertTrue(self.build(pairs=known, trace=[point(100, 10, 0)], **agent)["sdp_features"]["red"])
+    def test_sparse_redundancy_is_void(self):
+        # A single redundant packet cannot prove that the rest of the call did
+        # not silently fall back to single-copy Opus.
+        result = observation()
+        result["red_media"] = {**result["red_media"], "redundant_packets": 1, "redundant_blocks": 1}
         with self.assertRaisesRegex(ValueError, "did not send RED"):
-            self.build(live=padded, pairs=known, trace=trace, **agent)
-        known += [pair(300, ENDPOINT, None), pair(500, ENDPOINT, "10.231.0.3:6000")]
-        self.assertTrue(self.build(live=padded, pairs=known, trace=trace, **agent)["sdp_features"]["red"])
+            self.build(**result)
 
     def test_latency_is_what_the_receiver_did(self):
         self.assertIsNone(self.build()["max_latency_ms"])

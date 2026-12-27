@@ -8,259 +8,11 @@ import type { VoiceRun } from "@/lib/voice/run";
 export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
 export const KNOWN: Record<Suite, Record<number, readonly number[]>> = {
-	av: { 1: [10, 11, 12, 13, 14] },
-	voice: { 1: [15, 16, 17, 18, 19] },
+	av: { 1: [13, 14] },
+	voice: { 1: [18, 19] },
 };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
-
-const V15_TRAILING: Metric = {
-	label: "Speech lost at the end",
-	unit: "ms",
-	better: "lower",
-	about: "Unavailable in Voice schema 15",
-	short: "lost at end",
-	unavailable: true,
-	with: ["uplink.end_of_turn_ms"],
-};
-
-/** Metrics introduced by schema 12, shown as unavailable for retained runs. */
-const V12_AV_UNAVAILABLE: Record<string, Metric> = {
-	"video.latency_ms.p99": {
-		label: "Video delay, 99th percentile",
-		unit: "ms",
-		better: "lower",
-		about: "Unavailable in the retained A/V schema",
-		short: "p99",
-		unavailable: true,
-		with: ["video.frames_received_pct", "video.freeze_pct"],
-	},
-	"audio.latency_ms.p99": {
-		label: "Audio delay, 99th percentile",
-		unit: "ms",
-		better: "lower",
-		about: "Unavailable in the retained A/V schema",
-		short: "p99",
-		unavailable: true,
-		with: ["audio.audio_coverage_pct", "audio.silence_pct"],
-	},
-	"av_sync.lip_sync_ms.p99": {
-		label: "Lip sync offset, 99th percentile",
-		unit: "ms",
-		better: "zero",
-		about: "Unavailable in the retained A/V schema",
-		short: "p99",
-		unavailable: true,
-		with: ["video.frames_received_pct", "video.freeze_pct", "audio.audio_coverage_pct", "audio.silence_pct"],
-	},
-	"video.recovery.time_to_720p_ms": {
-		label: "Time back to 720p",
-		unit: "ms",
-		better: "lower",
-		about: "Unavailable in the retained A/V schema",
-		unavailable: true,
-		with: ["video.frames_received_pct", "video.freeze_pct"],
-	},
-	"video.recovery.time_to_latency_ms": {
-		label: "Time back to baseline delay",
-		unit: "ms",
-		better: "lower",
-		about: "Unavailable in the retained A/V schema",
-		unavailable: true,
-		with: ["video.frames_received_pct", "video.freeze_pct", "video.latency_ms.p95"],
-	},
-};
-const V13_AV_UNAVAILABLE: Record<string, Metric> = {
-	"link.offered_bitrate_bps": {
-		label: "Bitrate offered",
-		unit: "bps",
-		better: "none",
-		about: "Unavailable in A/V schema 10–12",
-		short: "offered",
-		unavailable: true,
-	},
-};
-const V10_AV_UNAVAILABLE: Record<string, Metric> = {
-	"video.cadence_jitter_ms": {
-		label: "Cadence jitter, 95th percentile",
-		unit: "ms",
-		better: "lower",
-		about: "Unavailable in A/V schema 10",
-		short: "jitter",
-		unavailable: true,
-	},
-	"video.unreadable_frames": {
-		label: "Unreadable frame IDs",
-		unit: "",
-		better: "lower",
-		about: "Unavailable in A/V schema 10",
-		short: "unreadable",
-		unavailable: true,
-	},
-	"av_sync.lip_sync_ms.p05": {
-		label: "Lip sync offset, 5th percentile",
-		unit: "ms",
-		better: "zero",
-		about: "Unavailable in A/V schema 10",
-		short: "p05",
-		unavailable: true,
-	},
-	"av_sync.lip_sync_ms.abs_p95": {
-		label: "Absolute lip sync offset, 95th percentile",
-		unit: "ms",
-		better: "lower",
-		about: "Unavailable in A/V schema 10",
-		short: "absolute p95",
-		unavailable: true,
-	},
-	...V12_AV_UNAVAILABLE,
-};
-
-/** Add the schema-16 ending metric as an explicit unavailable value to retained schema-15 runs. */
-function voiceSchema15(value: any): any {
-	if (value?.suite !== "voice" || value.epoch !== 1 || value.schema_version !== 15) return value;
-	const trailing = "uplink.trailing_lost_ms";
-	const metrics = { ...value.metrics, [trailing]: V15_TRAILING };
-	const scenarios = Object.fromEntries(
-		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
-			name,
-			{
-				...scenario,
-				metrics:
-					scenario.metrics.includes("uplink.end_of_turn_ms") && !scenario.metrics.includes(trailing)
-						? [...scenario.metrics, trailing]
-						: scenario.metrics,
-			},
-		]),
-	);
-	const cells = Object.fromEntries(
-		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
-			if (cell.status !== "ok") return [name, cell];
-			return [
-				name,
-				{
-					...cell,
-					summary: { ...cell.summary, [trailing]: null },
-					seeds: Object.fromEntries(
-						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
-							seed,
-							{
-								...found,
-								metrics: {
-									...found.metrics,
-									[trailing]: null,
-								},
-							},
-						]),
-					),
-				},
-			];
-		}),
-	);
-	return { ...value, metrics, scenarios, cells };
-}
-
-/** Add the schema-17 p99 metric to retained Voice schemas. */
-function voiceLegacy(value: any): any {
-	if (value?.suite !== "voice" || value.epoch !== 1 || ![15, 16].includes(value.schema_version)) return value;
-	const key = "downlink.latency_ms.p99";
-	const metric: Metric = {
-		label: "Reply behind, 99th percentile",
-		unit: "ms",
-		better: "lower",
-		about: `Unavailable in Voice schema ${value.schema_version}`,
-		short: "p99",
-		unavailable: true,
-		with: ["downlink.audio_coverage_pct"],
-	};
-	const metrics = { ...value.metrics, [key]: metric };
-	const scenarios = Object.fromEntries(
-		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => [
-			name,
-			{
-				...scenario,
-				metrics:
-					scenario.metrics.includes("downlink.latency_ms.p95") && !scenario.metrics.includes(key)
-						? [...scenario.metrics, key]
-						: scenario.metrics,
-			},
-		]),
-	);
-	const cells = Object.fromEntries(
-		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
-			if (cell.status !== "ok") return [name, cell];
-			return [
-				name,
-				{
-					...cell,
-					summary: { ...cell.summary, [key]: null },
-					seeds: Object.fromEntries(
-						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
-							seed,
-							{
-								...found,
-								metrics: { ...found.metrics, [key]: null },
-							},
-						]),
-					),
-				},
-			];
-		}),
-	);
-	return { ...value, metrics, scenarios, cells };
-}
-
-/** Mark newer measurements unavailable without replacing any retained measurements. */
-function avLegacy(value: any): any {
-	if (value?.suite !== "av" || value.epoch !== 1 || ![10, 11, 12].includes(value.schema_version)) return value;
-	const unavailable = {
-		...(value.schema_version === 10 ? V10_AV_UNAVAILABLE : value.schema_version === 11 ? V12_AV_UNAVAILABLE : {}),
-		...V13_AV_UNAVAILABLE,
-	};
-	const metrics = { ...value.metrics, ...unavailable };
-	for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
-		const metric = metrics[key];
-		if (metric) metrics[key] = { ...metric, with: [...new Set([...(metric.with ?? []), "link.offered_bitrate_bps"])] };
-	}
-	const scenarios = Object.fromEntries(
-		Object.entries(value.scenarios).map(([name, scenario]: [string, any]) => {
-			if (Array.isArray(scenario.metrics)) return [name, scenario];
-			const dynamic = Object.values(scenario.links ?? {}).some((mode: any) =>
-				Object.values(mode ?? {}).some((link: any) => (link?.steps?.length ?? 0) > 0),
-			);
-			const scored = Object.keys(metrics).filter((key) => dynamic || !key.startsWith("video.recovery."));
-			return [name, { ...scenario, metrics: scored }];
-		}),
-	);
-	const cells = Object.fromEntries(
-		Object.entries(value.cells).map(([name, cell]: [string, any]) => {
-			if (cell.status !== "ok") return [name, cell];
-			return [
-				name,
-				{
-					...cell,
-					summary: {
-						...cell.summary,
-						...Object.fromEntries(Object.keys(unavailable).map((key) => [key, null])),
-					},
-					seeds: Object.fromEntries(
-						Object.entries(cell.seeds).map(([seed, found]: [string, any]) => [
-							seed,
-							{
-								...found,
-								metrics: {
-									...found.metrics,
-									...Object.fromEntries(Object.keys(unavailable).map((key) => [key, null])),
-								},
-							},
-						]),
-					),
-				},
-			];
-		}),
-	);
-	return { ...value, metrics, scenarios, cells };
-}
 
 export type Mode = "sender" | "receiver";
 export type ResourceRole = Mode | "caller" | "agent" | "server";
@@ -411,7 +163,7 @@ interface Runs {
 
 /** Accept a run only if this site knows how to read every field of its schema. */
 export function parse<S extends Suite>(value: unknown, path: string, suite: S): Runs[S] {
-	const run = avLegacy(voiceLegacy(voiceSchema15(value))) as Runs[Suite] & {
+	const run = value as Runs[Suite] & {
 		format: number;
 	};
 	if (run.format !== FORMAT || run.suite !== suite)
@@ -447,14 +199,14 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		}
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
-	if (run.suite === "av" && run.schema_version >= 13) {
+	if (run.suite === "av") {
 		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
 			for (const rate of ["link.bitrate_bps", "link.offered_bitrate_bps"]) {
 				if (!run.metrics[key]?.with?.includes(rate)) throw new Error(`${path}: ${key} needs ${rate}`);
 			}
 		}
 	}
-	if ("groups" in run && run.schema_version >= 18) {
+	if ("groups" in run) {
 		for (const [name, scenario] of Object.entries(run.scenarios)) {
 			if (!scenario.blackout_ms) continue;
 			for (const way of ["up", "down"] as const) {
