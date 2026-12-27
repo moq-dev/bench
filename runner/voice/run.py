@@ -17,7 +17,7 @@ from ..build import build
 from ..bundle import Diagnostic, diagnostic_flags, selected_seeds, staged
 from ..host import exclusive, sample
 from ..matrix import ROOT
-from ..netns import UNSHARE, checked, mismatch
+from ..netns import UNSHARE, check_support, checked, mismatch
 from ..supervisor import launch
 from .bundle import clean, fingerprint, index
 from .contract import merge_roles, rebound_ms, verify_adapter, verify_synthesis
@@ -204,6 +204,9 @@ def main():
     parser.add_argument("--cache", type=Path)
     diagnostic_flags(parser, VOICE_SEEDS)
     args = parser.parse_args()
+    check_support()
+    if args.cache is not None:
+        args.cache = args.cache.expanduser()
     with exclusive():
         model_dir(args.cache)  # Unpack once, before parallel graders share it.
         perceptual.prefetch(args.cache, aec=args.profile in (None, "aec"))

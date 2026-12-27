@@ -13,16 +13,17 @@ prefetch *args:
 	python3 -m runner prefetch {{args}}
 
 # Run one small diagnostic capture without quest.
-smoke *args:
-	python3 -m runner .tmp/smoke --adapter webrtc-chrome-p2p --scenario low-bw {{args}}
+smoke output=".tmp/smoke" *args:
+	rm -rf {{output}}
+	python3 -m runner {{output}} --adapter webrtc-chrome-p2p --scenario low-bw {{args}}
 
 # Run the complete A/V matrix. Diagnostic flags can be appended.
-av *args:
-	python3 -m runner runs/1/new-run {{args}}
+av output="runs/1/new-run" *args:
+	python3 -m runner {{output}} {{args}}
 
 # Run the complete Voice matrix. Diagnostic flags can be appended.
-voice *args:
-	python3 -m runner.voice runs/voice-1/new-run {{args}}
+voice output="runs/voice-1/new-run" *args:
+	python3 -m runner.voice {{output}} {{args}}
 
 # Build synthetic site data locally.
 site:

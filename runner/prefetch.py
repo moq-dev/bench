@@ -29,7 +29,7 @@ def prefetch(suite: str = "all", cache: Path | None = None) -> None:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("av", "voice", "all"), default="all")
-    parser.add_argument("--cache", type=Path, default=default_cache())
+    parser.add_argument("--cache", type=lambda value: Path(value).expanduser(), default=default_cache())
     args = parser.parse_args(argv)
     prefetch(args.suite, args.cache)
 

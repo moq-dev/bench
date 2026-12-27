@@ -19,6 +19,7 @@ from .bundle import (TRANSPORT, clean, diagnostic_flags, fingerprint, index, met
                      Diagnostic, selected_seeds, staged)
 from .host import exclusive
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
+from .netns import check_support
 from .transport import capture, verify
 
 
@@ -178,6 +179,9 @@ def main():
     parser.add_argument("--mode", choices=("sender", "receiver"), help="impaired role (diagnostic)")
     diagnostic_flags(parser, SEEDS)
     args = parser.parse_args()
+    check_support()
+    if args.cache is not None:
+        args.cache = args.cache.expanduser()
     perceptual.prefetch(args.cache)
     args.output = args.output.absolute()
     run(**vars(args))

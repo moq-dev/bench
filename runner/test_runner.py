@@ -446,7 +446,9 @@ class Runner(Folder):
 
     def test_lock_creation_is_permission_safe_and_existing_open_has_no_create(self):
         lock = self.root / "lock"
-        with patch.object(host, "LOCK", lock), patch.object(host.os, "umask", return_value=0o077):
+        previous_umask = os.umask(0o077)
+        self.addCleanup(os.umask, previous_umask)
+        with patch.object(host, "LOCK", lock):
             with host.exclusive():
                 self.assertEqual(lock.stat().st_mode & 0o777, 0o644)
             with patch.object(host.os, "open", wraps=host.os.open) as opened, host.exclusive():
@@ -481,6 +483,29 @@ class Runner(Folder):
         with patch.object(os.sys, "argv", ["runner", "doctor"]), patch.object(doctor, "main", return_value=0) as called:
             self.assertEqual(runner.main(), 0)
             called.assert_called_once_with()
+
+    def test_default_cache_uses_environment(self):
+        from grader.stamp import default_cache
+
+        with patch.dict(os.environ, {"BENCH_CACHE_DIR": "~/bench-cache"}, clear=False):
+            self.assertEqual(default_cache(), Path.home() / "bench-cache")
+
+    def test_doctor_reports_supported_host(self):
+        from . import doctor
+
+        usage = type("Usage", (), {"free": doctor.DOCTOR_DISK_BYTES + 1})()
+        memory = type("Memory", (), {"available": doctor.MEMORY_BYTES})()
+        tc = type("Result", (), {"returncode": 0, "stderr": ""})()
+        with (patch.object(doctor.platform, "system", return_value="Linux"),
+              patch.object(doctor.platform, "platform", return_value="Linux test"),
+              patch.object(doctor.platform, "release", return_value="6.13.0"),
+              patch.object(doctor, "_tc_version", return_value=(6, 7)),
+              patch.object(doctor.subprocess, "run", return_value=tc),
+              patch.object(doctor.Path, "is_file", return_value=True),
+              patch.object(doctor.shutil, "disk_usage", return_value=usage),
+              patch.object(doctor, "_tmpfs", return_value=None),
+              patch("psutil.virtual_memory", return_value=memory)):
+            self.assertTrue(doctor.check(self.root))
 
     def test_matrix(self):
         cells = list(matrix())
