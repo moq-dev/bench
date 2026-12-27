@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..matrix import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from .matrix import VoiceRow
 
@@ -51,6 +53,13 @@ def rebound_ms(backend: dict) -> float | None:
     return None
 
 
+def _expected_moq_revision(diagnostic: bool) -> str:
+    """Return the active revision for a Voice runtime manifest."""
+    if not diagnostic:
+        return MOQ_REV
+    return os.environ.get("BENCH_MOQ_REVISION") or MOQ_REV
+
+
 def _signaling(data, media, p2p, rebind_at_ms):
     # P2P serves HTTP and UDP on the same port. LiveKit has a separate WebSocket port.
     target = media if p2p else f"{PEER_IP}:7880"
@@ -89,7 +98,7 @@ def _signaling(data, media, p2p, rebind_at_ms):
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
                    expected_interface: str | None = None, require_rebind: bool = False,
-                   rebind_at_ms: float | None = None) -> VoiceManifest:
+                   rebind_at_ms: float | None = None, diagnostic: bool = False) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
@@ -168,8 +177,16 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     if "aec_mode" not in data or not isinstance(data["aec_mode"], str) or not data["aec_mode"]:
         raise mismatch("aec_mode", "observed mode", data.get("aec_mode"), "runtime AEC mode is required")
     versions = data.get("versions")
-    if not isinstance(versions, dict) or not versions or any(not isinstance(v, str) or not _PIN.fullmatch(v) for v in versions.values()):
+    expected_moq = _expected_moq_revision(diagnostic)
+    if not isinstance(versions, dict) or not versions:
         raise mismatch("versions", "pinned versions", versions, "runtime component pins are required")
+    for name, pin in versions.items():
+        component = name.rsplit(".", 1)[-1]
+        valid_pin = isinstance(pin, str) and (_PIN.fullmatch(pin) or (diagnostic and pin == "unpinned"))
+        if not valid_pin:
+            raise mismatch(f"versions.{name}", "pinned version or commit", pin, "invalid runtime component pin")
+        if component in ("moq", "moq-relay") and pin != expected_moq:
+            raise mismatch(f"versions.{name}", expected_moq, pin, f"wrong {component} revision")
     hop = data.get("hop", data.get("ice_pair"))
     if not isinstance(hop, dict) or _endpoint(hop.get("remote")) is None:
         raise mismatch("hop", "address pair", hop, "missing runtime media hop")

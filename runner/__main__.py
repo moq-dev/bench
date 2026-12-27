@@ -57,7 +57,8 @@ def recheck(path, cell, seed):
     manifest = json.loads((path / "adapter.json").read_text())
     impairment = json.loads((path / "impairment.report.json").read_text())
     verdict = impairment.pop("verdict")
-    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]}, path / "wire_series.jsonl"):
+    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]},
+                         path / "wire_series.jsonl", diagnostic=True):
         raise ValueError("wrong impairment verdict")
     report = json.loads((path / "report.json").read_text())
     values = metrics(report, cell.dynamic)
@@ -144,7 +145,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
             """Capture one run and return the input it played."""
             source = sources[POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]]
             print(cell.path / str(seed), flush=True)
-            pins = capture(cell, seed, source, work, keep_failed=keep_failed)
+            pins = capture(cell, seed, source, work, keep_failed=keep_failed, diagnostic=diagnostic is not None)
             if versions.setdefault(cell.adapter, pins) != pins:
                 raise ValueError(f"changed versions for {cell.adapter}")
             return source

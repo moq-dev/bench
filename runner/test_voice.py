@@ -336,6 +336,15 @@ class VoiceRunner(Isolated):
                     self.verify(data)
             side["signaling"] = sockets
 
+    def test_diagnostic_accepts_active_local_moq_revision_only(self):
+        data = self.adapter("moq-native-direct", max_latency_ms=750)
+        data["agent"] = {**data["agent"], "max_latency_ms": 750}
+        data["versions"] = {"caller.moq": "unpinned", "agent.moq": "unpinned"}
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}):
+            with self.assertRaisesRegex(ValueError, "moq|pin"):
+                self.verify(data)
+            self.verify(data, diagnostic=True)
+
     def test_webrtc_signaling_rebind(self):
         data = self.adapter("webrtc-pion-p2p")
         data["signaling"].append(dict(data["signaling"][0], local="10.231.0.3:65535", monotonic_ms=10))

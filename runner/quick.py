@@ -1,0 +1,221 @@
+"""A deterministic, diagnostic-only inner loop for the highest-signal cells."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+from . import __main__ as av_runner
+from .matrix import MOQ_REV, ROWS
+from .voice import run as voice_runner
+from .voice.matrix import VOICE_ROWS
+
+
+AV_DEFAULT = "moq-native-direct"
+AV_BASELINE = "webrtc-chrome-p2p"
+AV_SCENARIOS = ("clean", "cellular-step", "av-bloat")
+VOICE_DEFAULT = "moq-js-direct"
+VOICE_BASELINE = "webrtc-chrome-tuned"
+VOICE_PROFILES = ("clean", "blackout-1500-mid", "tts-blackout-2000", "nat-rebind")
+
+AV_METRICS = (
+    ("vmaf", "video.vmaf.mean"),
+    ("frames", "video.frames_received_pct"),
+    ("freeze", "video.freeze_pct"),
+    ("p95 delay (ms)", "video.latency_ms.p95"),
+    ("recovery (ms)", "video.recovery.time_to_latency_ms"),
+)
+VOICE_METRICS = (
+    ("WER", "uplink.wer"),
+    ("speech coverage", "uplink.speech_coverage_pct"),
+    ("EoT (ms)", "uplink.end_of_turn_ms"),
+    ("trailing loss (ms)", "uplink.trailing_lost_ms"),
+    ("reply coverage", "downlink.speech_coverage_pct"),
+    ("TTFA (ms)", "downlink.ttfa_ms"),
+    ("rebind words lost", "uplink.rebind_words_lost"),
+)
+
+
+@dataclass(frozen=True)
+class QuickPlan:
+    """The exact diagnostic cells selected by the command line."""
+
+    av: tuple[str, ...]
+    voice: tuple[str, ...]
+
+
+def _kinds(adapter: str) -> tuple[str, ...]:
+    kinds = tuple(kind for kind, rows in (("av", ROWS), ("voice", VOICE_ROWS)) if adapter in rows)
+    if kinds:
+        return kinds
+    raise ValueError(f"unknown adapter: {adapter}")
+
+
+def select_plan(suite: str = "all", adapters: Iterable[str] = (), baseline: bool = False) -> QuickPlan:
+    """Resolve suite, adapter and baseline flags without touching the network."""
+    explicit = tuple(dict.fromkeys(adapters))
+    for adapter in explicit:
+        _kinds(adapter)
+    if suite not in {"av", "voice", "all"}:
+        raise ValueError(f"unknown suite: {suite}")
+    selected = {"av": [], "voice": []}
+    if explicit:
+        for adapter in explicit:
+            kinds = _kinds(adapter)
+            if suite != "all" and suite not in kinds:
+                raise ValueError(f"--adapter {adapter} does not belong to --suite {suite}")
+            for kind in kinds if suite == "all" else (suite,):
+                selected[kind].append(adapter)
+    else:
+        if suite in ("av", "all"):
+            selected["av"].append(AV_DEFAULT)
+        if suite in ("voice", "all"):
+            selected["voice"].append(VOICE_DEFAULT)
+    for kind, name in (("av", AV_BASELINE), ("voice", VOICE_BASELINE)):
+        if baseline and selected[kind] and name not in selected[kind]:
+            selected[kind].append(name)
+    if not selected["av"] and not selected["voice"]:
+        raise ValueError("no adapters selected")
+    return QuickPlan(tuple(selected["av"]), tuple(selected["voice"]))
+
+
+def _check_native_override(adapters: Iterable[str]) -> None:
+    """Prevent a standalone Voice native crate from silently comparing itself."""
+    active = os.environ.get("BENCH_MOQ_REVISION", MOQ_REV)
+    if active != MOQ_REV and any(adapter in {"moq-native-direct", "moq-native-relay"} for adapter in adapters):
+        raise ValueError(
+            "Voice moq-native adapters require BENCH_MOQ_REVISION to match flake.lock "
+            f"({MOQ_REV}), got {active!r}. Use moq-js-direct until retire-voice-moq-native-crate lands."
+        )
+
+
+def _run_av(output: Path, adapters: tuple[str, ...], *, resume: bool, keep_failed: bool) -> None:
+    continued = False
+    for adapter in adapters:
+        for scenario in AV_SCENARIOS:
+            av_runner.run(output, adapter=adapter, scenario=scenario, seeds=(1,),
+                          keep_failed=keep_failed, resume=resume or continued)
+            continued = True
+
+
+def _run_voice(output: Path, adapters: tuple[str, ...], *, resume: bool, keep_failed: bool) -> None:
+    continued = False
+    for adapter in adapters:
+        for profile in VOICE_PROFILES:
+            voice_runner.run_voice(output, adapter=adapter, profile=profile, seeds=(1,),
+                                  keep_failed=keep_failed, resume=resume or continued)
+            continued = True
+
+
+def _value(data: dict, path: str):
+    value = data
+    for field in path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(field)
+    return value
+
+
+def _number(value) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    return f"{value:.2f}" if isinstance(value, float) else str(value)
+
+
+def collect_metrics(root: Path) -> dict[tuple[str, str, str], dict[str, object]]:
+    """Read one-seed reports from a quick output tree without trusting indexes."""
+    rows: dict[tuple[str, str, str], dict[str, object]] = {}
+    if not root.is_dir():
+        return rows
+    for report_path in sorted(root.rglob("report.json")):
+        report = json.loads(report_path.read_text())
+        relative = report_path.relative_to(root).parts
+        if report.get("suite") == "voice":
+            if len(relative) < 5:
+                raise ValueError(f"invalid Voice quick report path: {report_path}")
+            adapter, profile, mode = relative[-5], relative[-4], relative[-3]
+            metrics = {label: _value(report, path) for label, path in VOICE_METRICS}
+            key = ("voice", adapter, profile)
+        else:
+            if len(relative) < 6:
+                raise ValueError(f"invalid A/V quick report path: {report_path}")
+            adapter, scenario, mode = relative[-6], relative[-4], relative[-3]
+            metrics = {label: _value(report, path) for label, path in AV_METRICS}
+            key = ("av", adapter, f"{scenario}/{mode}")
+        if key in rows:
+            raise ValueError(f"duplicate quick report for {key}")
+        rows[key] = metrics
+    return rows
+
+
+def render_summary(root: Path, compare: Path | None = None) -> str:
+    """Render paired objective metrics and optional deltas from an earlier run."""
+    current = collect_metrics(root)
+    lines = ["Quick diagnostic summary", ""]
+    for kind, title, metric_set in (("av", "A/V", AV_METRICS), ("voice", "Voice", VOICE_METRICS)):
+        rows = [(key, values) for key, values in sorted(current.items()) if key[0] == kind]
+        if not rows:
+            continue
+        lines.append(title)
+        lines.append(" | ".join(("adapter", "scenario", *(label for label, _ in metric_set))))
+        for (_, adapter, scenario), values in rows:
+            lines.append(" | ".join((adapter, scenario, *(_number(values[label]) for label, _ in metric_set))))
+        lines.append("")
+    if compare is not None:
+        if not compare.is_dir():
+            raise FileNotFoundError(compare)
+        previous = collect_metrics(compare)
+        lines.extend((f"Comparison to {compare}", ""))
+        for key in sorted(set(current) | set(previous)):
+            now, old = current.get(key), previous.get(key)
+            if now is None or old is None:
+                lines.append(f"{key[0]} {key[1]} {key[2]} | missing paired row")
+                continue
+            deltas = []
+            metric_set = VOICE_METRICS if key[0] == "voice" else AV_METRICS
+            for label, _ in metric_set:
+                left, right = now[label], old[label]
+                delta = left - right if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool) else None
+                deltas.append(f"{label}={_number(delta)}")
+            lines.append(f"{key[0]} {key[1]} {key[2]} | " + ", ".join(deltas))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (), baseline: bool = False,
+              resume: bool = False, keep_failed: bool = False, compare: Path | None = None) -> str:
+    """Run seed 1 for the selected cells, then return the terminal summary."""
+    plan = select_plan(suite, adapters, baseline)
+    _check_native_override(plan.voice)
+    output = output.absolute()
+    if plan.av:
+        _run_av(output / "av", plan.av, resume=resume, keep_failed=keep_failed)
+    if plan.voice:
+        _run_voice(output / "voice", plan.voice, resume=resume, keep_failed=keep_failed)
+    summary = render_summary(output, compare)
+    print(summary, end="" if summary.endswith("\n") else "\n")
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", nargs="?", type=Path, default=Path(".tmp/quick"))
+    parser.add_argument("--suite", choices=("av", "voice", "all"), default="all")
+    parser.add_argument("--baseline", action="store_true", help="include the paired Chrome baseline")
+    parser.add_argument("--adapter", action="append", choices=tuple(dict.fromkeys((*ROWS, *VOICE_ROWS))))
+    parser.add_argument("--compare", type=Path, help="show deltas against another quick output")
+    parser.add_argument("--resume", action="store_true", help="reuse accepted seed-1 evidence")
+    parser.add_argument("--keep-failed", action="store_true", help="retain failed captures")
+    args = parser.parse_args()
+    run_quick(output=args.output, suite=args.suite, adapters=args.adapter or (), baseline=args.baseline,
+              resume=args.resume, keep_failed=args.keep_failed, compare=args.compare)
+
+
+if __name__ == "__main__":
+    main()
