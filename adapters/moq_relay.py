@@ -2,10 +2,8 @@
 
 import os
 import re
-import shutil
 import signal
 import subprocess
-import sys
 import time
 from urllib.request import urlopen
 
@@ -76,9 +74,6 @@ class Relay(Process):
             command += ["--web-http-listen", "127.0.0.1:0"]
         if metrics:
             command += ["--internal-listen", "127.0.0.1:0"]
-        # The runner keeps the capture directory with --keep-failed. Also send
-        # diagnostics to stderr on failure before an ordinary run discards it.
-        stack.push(self._report_failure)
         super().__init__(stack, "relay", work, *command, log=log)
         self.address = self.listener("quic")
         self.port = int(self.address.rpartition(":")[2])
@@ -86,11 +81,6 @@ class Relay(Process):
         if web_ip:
             with urlopen(f"http://{self.listener('http')}/certificate.sha256") as response:
                 self.pin = response.read().decode().strip()
-
-    def _report_failure(self, exc_type, exc, traceback):
-        if exc_type is not None and self.path.is_file():
-            with self.path.open(errors="replace") as log:
-                shutil.copyfileobj(log, sys.stderr)
 
     def listener(self, kind):
         return self.find(rf'listening addr=(\S+) kind="{kind}"')[1]

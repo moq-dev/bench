@@ -1,5 +1,6 @@
 """Negative contracts plus live captures across real network namespaces."""
 
+import io
 import json
 import math
 import os
@@ -988,6 +989,25 @@ class Commands(unittest.TestCase):
 
 class Launch(Folder):
     """Every capture of either suite runs through one launch, which refuses a changed input."""
+
+    def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        command = [sys.executable, "-c", """
+import os, signal, sys
+from pathlib import Path
+Path(sys.argv[1]).write_bytes(b"relay after bind\\n")
+os.kill(os.getpid(), signal.SIGKILL)
+""", self.root / "relay.log"]
+        stderr = io.BytesIO()
+        with (patch.object(sys, "stderr", Mock(buffer=stderr)),
+              self.assertRaises(subprocess.CalledProcessError) as failure):
+            supervisor.launch(command, source, evidence, 0)
+        self.assertEqual(failure.exception.returncode, -signal.SIGKILL)
+        self.assertEqual(stderr.getvalue(), b"relay after bind\n")
+        self.assertFalse((evidence / "stderr.log").exists())
 
     def launch(self, change):
         source, evidence = self.root / "source", self.root / "evidence"

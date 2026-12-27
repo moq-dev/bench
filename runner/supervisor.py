@@ -32,6 +32,12 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
                     except ProcessLookupError:
                         pass
         except BaseException:
+            # The relay's adapter can be SIGKILLed when the other role fails.
+            # Report its log here, before the runner discards the capture.
+            relay = evidence.parent / "relay.log"
+            if relay.is_file():
+                with relay.open("rb") as stream:
+                    shutil.copyfileobj(stream, log if log is not None else sys.stderr.buffer)
             if log is not None:
                 log.seek(0)
                 shutil.copyfileobj(log, sys.stderr.buffer)

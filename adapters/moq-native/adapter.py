@@ -342,7 +342,7 @@ def run(args, stack, work):
     if args.role == "impaired":
         connection = dialing(args.peer_ip, await_file(control / "ready.json")["port"], args.local_ip)
     elif args.relay:
-        relay = Relay(stack, work, TOOLS / "bin/moq-relay", "0.0.0.0", log=LOG)
+        relay = Relay(stack, args.manifest_out.parent, TOOLS / "bin/moq-relay", "0.0.0.0", log=LOG)
         port = relay.port
         connection = dialing("127.0.0.1", port, "127.0.0.1")
         publish(control / "ready.json", dict(port=port))
