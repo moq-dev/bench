@@ -139,7 +139,7 @@ shares nothing with the ones that hold a token:
 
 - `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
   that fails the checks in `upload` must never be seen. `upload` opens it and checks every seed again.
-- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` and `deploy` re-runs keep their normal measured-run and site-artifact downloads.
+- Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` takes an immutable sealed artifact ID, so a later rerun cannot replace the selected capture. `deploy` re-runs keep their normal site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 
 ## One-time setup
@@ -174,11 +174,11 @@ exception is a checkout that changed while it measured, since such a run isn't i
 for 30 days, and nothing has to be measured again:
 
 - **An upload was interrupted:** re-run the `upload` job.
-- **The publisher has a bug:** land the fix on `main`, then dispatch `publish` with the suite and the ID of the workflow run
-  that measured:
+- **The publisher has a bug:** land the fix on `main`, then dispatch `publish` with the suite and the ID of the sealed artifact
+  from the measuring workflow:
 
   ```bash
-  gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<workflow run ID>
+  gh workflow run bench.yml -R moq-dev/bench -f action=publish -f suite=av -f measured=<sealed artifact ID>
   ```
 
 Nobody picks between finished runs. Publish a kept run before its suite is measured again. If it can't be published, first

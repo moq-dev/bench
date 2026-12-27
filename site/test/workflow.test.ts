@@ -140,15 +140,20 @@ test("a finished run is kept even if its check fails, and nothing else is", () =
 
 test("only this workflow's runs of main can be published later", async () => {
 	const steps = jobs.upload.steps.filter((each) => each.if === "inputs.action == 'publish'");
-	expect(steps.map((each) => each.name ?? each.with?.["run-id"])).toEqual([
+	expect(steps.map((each) => each.name ?? each.with?.["artifact-ids"])).toEqual([
 		"Accept only what this workflow measured on main",
 		`\${{ inputs.measured }}`,
 	]);
 	const bin = join(temp, "gh");
 	mkdirSync(bin);
 	const accepts = async (run: object) => {
-		writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\njq -r "$4" <<< '${JSON.stringify(run)}'\n`, { mode: 0o755 });
-		const env = { GITHUB_REPOSITORY: "moq-dev/bench", MEASURED: "1" };
+		const artifact = { name: "run", workflow_run: { id: 1 } };
+		writeFileSync(
+			join(bin, "gh"),
+			`#!/usr/bin/env bash\nif [[ "$2" == */artifacts/* ]]; then jq -r "$4" <<< '${JSON.stringify(artifact)}'; else jq -r "$4" <<< '${JSON.stringify(run)}'; fi\n`,
+			{ mode: 0o755 },
+		);
+		const env = { GITHUB_REPOSITORY: "moq-dev/bench", ARTIFACT: "1" };
 		return (await step("upload", steps[0].name ?? "", temp, env, bin)).ok;
 	};
 	const run = {
