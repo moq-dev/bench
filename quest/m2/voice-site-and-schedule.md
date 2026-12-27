@@ -72,5 +72,4 @@ Steps:
 
 ## Related
 
-- [Prune pre-launch schema shims and unused Voice catalog entries](/quest/m3/prune-prelaunch-site-shims.md) - deletes nonexistent-run schema shims and unused barge-in catalog entries before launch
 - [Add a fast single-seed MoQ inner-loop benchmark](/quest/m3/fast-moq-inner-loop.md) - non-blocking developer inner loop

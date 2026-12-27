@@ -1,5 +1,5 @@
 import { uploadVoiceCapture, voiceCapture, voiceSource } from './media.mjs';
-import { bufferWaits, conversation, currentPath, encodedBytes, features, pinCandidate, requestNack, sample, settled } from './webrtc-stats.mjs';
+import { bufferWaits, conversation, currentPath, encodedBytes, features, pinCandidate, redMedia, requestNack, sample, settled } from './webrtc-stats.mjs';
 
 // Keep recording for the original 2 s drain allowance after speech ends.
 const TAIL_MS = 2000;
@@ -30,7 +30,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	pc.ontrack = ({ track, receiver }) => {
 		// jitterBufferTarget sets a minimum playout floor only, never a skip cap.
 		if (tuned && min_latency_ms > 0) receiver.jitterBufferTarget = min_latency_ms;
-		incoming.resolve({ track, receiver });
+		incoming.resolve({ track, receiver, red: tuned ? redMedia(receiver) : undefined });
 	};
 	const timing = {};
 	const states = [];
@@ -98,7 +98,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	await connected.promise;
 	timing.connected = now();
 
-	const { track: heard, receiver } = await incoming.promise;
+	const { track: heard, receiver, red } = await incoming.promise;
 	// A target alone fills the buffer by stretching live speech at about 40 ms/s.
 	// Pre-fill only when a non-zero playout floor is requested on an already-connected call.
 	if (tuned && !cold && min_latency_ms > 0) await sleep(min_latency_ms);
@@ -208,6 +208,8 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	polling = false;
 	await poll;
 	const live = conversation(await pc.getStats());
+	if (red) await red.flush();
+	const red_media = red?.(live.received);
 	const applied = receiver.jitterBufferTarget;
 	const final = negotiated();
 	// A stopped track starves the speaker, which the room takes for a failure.
@@ -217,7 +219,7 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	const { audio, presentation } = aec ? {} : await uploadVoiceCapture(blocks, origin, shift, device);
 	return {
 		origin_ms: stamp(origin), audio,
-		live, encoded_bytes: encodedBytes([live.sent]), received_bytes: encodedBytes([live.received]), local, pairs, trace, states, restarts, applied, settings,
+		live, red_media, encoded_bytes: encodedBytes([live.sent]), received_bytes: encodedBytes([live.received]), local, pairs, trace, states, restarts, applied, settings,
 		features: agreed,
 		renegotiated: JSON.stringify(final) !== JSON.stringify(agreed),
 		buffer_wait_ms: bufferWaits(trace),
