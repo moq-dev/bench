@@ -54,6 +54,7 @@ jobs:
     # GitHub's limit for a self-hosted job. The default six hours is shorter than one full run.
     timeout-minutes: 7200
     outputs:
+      run_id: ${{ steps.name.outputs.run_id }}
       artifact: ${{ steps.resealed.outputs.artifact-id || steps.sealed.outputs.artifact-id }}
     env:
       # A public key. BUNDLE_KEY opens what it seals.
