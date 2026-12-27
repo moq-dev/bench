@@ -163,6 +163,9 @@ Cloudflare items go in the account that owns `moq.dev`.
    gh variable set BUNDLE_RECIPIENT -R moq-dev/bench --body "$(nix shell nixpkgs#age --command age-keygen -y bundle.key)"
    rm bundle.key
    ```
+   Before removing it, retain `bundle.key` in an approved secret manager. GitHub
+   cannot show the old secret again, so if no copy of a previous identity exists,
+   rotate only after every artifact using it has been published or has expired.
    When rotating this key, retain every previous identity in `BUNDLE_KEY` until
    the artifacts encrypted with it have expired or been published. Recovery
    artifacts are retained for 30 days and cannot be opened by a replacement
