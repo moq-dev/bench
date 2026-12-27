@@ -296,10 +296,14 @@ export function observeRed(evidence, { metadata, data: raw }) {
 		if (evidence._previous !== undefined) {
 			const delta = (sequence - evidence._previous + 65536) % 65536;
 			if (delta === 0) ++evidence.duplicate_packets;
-			else if (delta < 32768) evidence.sequence_gaps += delta - 1;
+			else if (delta < 32768) {
+				evidence.sequence_gaps += delta - 1;
+				evidence._previous = sequence;
+			}
 			else ++evidence.out_of_order_packets;
+		} else {
+			evidence._previous = sequence;
 		}
-		evidence._previous = sequence;
 	} else ++evidence.missing_sequence_numbers;
 	if (metadata.mimeType?.toLowerCase() !== 'audio/red') return evidence;
 	++evidence.red_packets;

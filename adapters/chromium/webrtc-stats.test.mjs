@@ -269,14 +269,16 @@ test('encoded audio evidence separates padding from RED', () => {
 	const frames = [
 		{ data: redPayload().buffer, metadata: { mimeType: 'audio/red', payloadType: 63, sequenceNumber: 10 } },
 		{ data: new Uint8Array().buffer, metadata: { mimeType: 'audio/red', payloadType: 63, sequenceNumber: 12 } },
+		{ data: new Uint8Array().buffer, metadata: { mimeType: 'audio/red', payloadType: 63, sequenceNumber: 11 } },
+		{ data: new Uint8Array().buffer, metadata: { mimeType: 'audio/red', payloadType: 63, sequenceNumber: 13 } },
 	];
 	const evidence = redEvidence();
 	frames.forEach((frame) => observeRed(evidence, frame));
 	const { _previous, ...observed } = evidence;
 	assert.deepEqual(observed, {
-		packets: 2, media_packets: 1, padding_packets: 1, red_packets: 2, redundant_packets: 1, redundant_blocks: 1,
-		malformed_packets: 0, sequence_gaps: 1, duplicate_packets: 0, out_of_order_packets: 0,
-		missing_sequence_numbers: 0, payload_types: { 63: 2 }, red_payload_types: { 111: 2 },
+		packets: 4, media_packets: 1, padding_packets: 3, red_packets: 4, redundant_packets: 1, redundant_blocks: 1,
+		malformed_packets: 0, sequence_gaps: 1, duplicate_packets: 0, out_of_order_packets: 1,
+		missing_sequence_numbers: 0, payload_types: { 63: 4 }, red_payload_types: { 111: 2 },
 	});
 });
 
