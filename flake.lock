@@ -27,15 +27,19 @@
           "nixpkgs"
         ],
         "quest": "quest",
-        "rust-overlay": "rust-overlay_2",
+        "rust-overlay": [
+          "moq",
+          "quest",
+          "rust-overlay"
+        ],
         "swole": "swole"
       },
       "locked": {
-        "lastModified": 1798109019,
-        "narHash": "sha256-p8ZYJbZvPEzpHGEAOpYTubCaexP9G7+1KNhD0VwF3k8=",
+        "lastModified": 1798325531,
+        "narHash": "sha256-2xQ3ByLuN3Z3UfWFpefpi7Z6FnSUbAamVDpVTij+q9g=",
         "owner": "moq-dev",
         "repo": "moq",
-        "rev": "28b35028748e01b2b914a6df633f730d10ce244a",
+        "rev": "ef3cb72403060c3810bfbe11332eb6f3b4212afd",
         "type": "github"
       },
       "original": {
@@ -61,22 +65,6 @@
       }
     },
     "nixpkgs-bun": {
-      "locked": {
-        "lastModified": 1796878850,
-        "narHash": "sha256-TlmpqH6o1ciXoNPdBIHY8RT2AiH9EOpE5wBr7PCz4eI=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "aa994752b26810444f71141fd14eb427c0748824",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixpkgs-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
-    "nixpkgs-bun_2": {
       "locked": {
         "lastModified": 1796122893,
         "narHash": "sha256-yWdn0ZJynCd2MH6Phnh4CBRNBgvkEQt07eGAvPh0yQ8=",
@@ -148,17 +136,16 @@
           "flake-utils"
         ],
         "nixpkgs": "nixpkgs",
-        "nixpkgs-bun": "nixpkgs-bun",
         "rust-overlay": "rust-overlay",
         "token-max": "token-max",
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1797981179,
-        "narHash": "sha256-yW5QR+qDjraP1A3u6JwhUGe+A+2aC09z2rYIDQABAMk=",
+        "lastModified": 1798299887,
+        "narHash": "sha256-HNsqVSIO8/Wod7Ei7M76ZN4uYbY4ZJXnGEXXhOV3/5I=",
         "owner": "kixel-ai",
         "repo": "quest",
-        "rev": "199c0f447e5b5fd2e4a5fa767c10fcb571b6f84d",
+        "rev": "36a8fafb5df1ce804fee304c16dad1803f0a3a89",
         "type": "github"
       },
       "original": {
@@ -175,8 +162,8 @@
           "flake-utils"
         ],
         "nixpkgs": "nixpkgs_2",
-        "nixpkgs-bun": "nixpkgs-bun_2",
-        "rust-overlay": "rust-overlay_3",
+        "nixpkgs-bun": "nixpkgs-bun",
+        "rust-overlay": "rust-overlay_2",
         "token-max": "token-max_2",
         "treefmt-nix": "treefmt-nix_2"
       },
@@ -204,7 +191,7 @@
         "nixpkgs-bun": [
           "nixpkgs"
         ],
-        "rust-overlay": "rust-overlay_5",
+        "rust-overlay": "rust-overlay_4",
         "token-max": "token-max_3",
         "treefmt-nix": "treefmt-nix_3"
       },
@@ -242,11 +229,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797011676,
-        "narHash": "sha256-KXEAssYuJ2WRdhxEYNBnWWFpcAk7MFJwJxNb5y35FHc=",
+        "lastModified": 1798188568,
+        "narHash": "sha256-zR9G53h4TAvsmN52sMBS+rL/vtlmomckxqg9Fj0D1aY=",
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "50e7fb59e4cb12a3371e42eebfb392fe9ffc963d",
+        "rev": "cd348bd66904e06aa4b086710f02488146d47b65",
         "type": "github"
       },
       "original": {
@@ -256,27 +243,6 @@
       }
     },
     "rust-overlay_2": {
-      "inputs": {
-        "nixpkgs": [
-          "moq",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1797928851,
-        "narHash": "sha256-pXkQXqGyuZ4H110nYi+pavdaaCNVsfbCxShLK3Ay378=",
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "rev": "89ad41d86bb5421d52198948dcbaf30279c071cc",
-        "type": "github"
-      },
-      "original": {
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "type": "github"
-      }
-    },
-    "rust-overlay_3": {
       "inputs": {
         "nixpkgs": [
           "moq",
@@ -299,7 +265,7 @@
         "type": "github"
       }
     },
-    "rust-overlay_4": {
+    "rust-overlay_3": {
       "inputs": {
         "nixpkgs": [
           "moq",
@@ -321,7 +287,7 @@
         "type": "github"
       }
     },
-    "rust-overlay_5": {
+    "rust-overlay_4": {
       "inputs": {
         "nixpkgs": [
           "quest",
@@ -355,7 +321,7 @@
           "nixpkgs"
         ],
         "quest": "quest_2",
-        "rust-overlay": "rust-overlay_4"
+        "rust-overlay": "rust-overlay_3"
       },
       "locked": {
         "lastModified": 1797974196,
@@ -404,11 +370,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797798654,
-        "narHash": "sha256-qgtAPLgf+G7z0RftLjn/8BLMZZQZ7Ypg86jw/1sPBds=",
+        "lastModified": 1798074862,
+        "narHash": "sha256-jBSC5Xa9Psw4D+ynvqFd71rZaJTDWd5/OG7QRWEhnic=",
         "owner": "kixel-ai",
         "repo": "token-max",
-        "rev": "6b61d9092a26319e9754498209b1ffd44cd675fb",
+        "rev": "0a2060bb12a53d328c103dbfa7de41797f9d049f",
         "type": "github"
       },
       "original": {

@@ -69,14 +69,20 @@
             withWebkit = false;
             withChromiumHeadlessShell = false;
           }}";
-          # Upstream's own opt-in feature. Its default build has no software H.264 encoder for GPU-less hosts.
-          moq-cli = moq.packages.${system}.moq.override {
-            features = [
-              "default"
-              "jemalloc"
-              "kodecs-h264-encode"
-            ];
-          };
+          # moq's custom build phase embeds the Cargo features at evaluation time.
+          # Enable its pure-Rust H.264 encoder on GPU-less hosts.
+          moq-cli = moq.packages.${system}.moq.overrideAttrs (
+            old:
+            let
+              flags = features: "--features ${pkgs.lib.concatStringsSep "," features}";
+              buildFeatures = old.buildFeatures ++ [ "kodecs-h264-encode" ];
+            in
+            assert pkgs.lib.hasInfix (flags old.buildFeatures) old.buildPhase;
+            {
+              inherit buildFeatures;
+              buildPhase = pkgs.lib.replaceString (flags old.buildFeatures) (flags buildFeatures) old.buildPhase;
+            }
+          );
           moq-native = pkgs.runCommand "moq-native" { } ''
             mkdir -p $out/bin
             ln -s ${moq-cli}/bin/moq ${moq.packages.${system}.moq-relay}/bin/moq-relay $out/bin/
@@ -120,7 +126,7 @@
                   ps.numpy
                   ps.pillow
                   ps.psutil
-                ps.onnxruntime
+                  ps.onnxruntime
                   ps.sherpa-onnx
                   ps.tomli-w
                 ]))
