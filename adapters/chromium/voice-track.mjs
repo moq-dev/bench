@@ -8,6 +8,7 @@ let clip;
 async function send(writable) {
 	const writer = writable.getWriter();
 	const start = now();
+	postMessage({ ready: true });
 	for (let block = 0; ; ++block) {
 		const due = start + block * 10;
 		if (due > now()) await new Promise((resolve) => setTimeout(resolve, due - now()));
@@ -24,14 +25,15 @@ async function send(writable) {
 			format: 's16', sampleRate: 48000, numberOfChannels: 1, numberOfFrames: 480,
 			timestamp: Math.round((due - 10) * 1000), data,
 		});
-		// A 20 ms chunk enters the track in full on its second block.
-		if (live && at % 960 === 480) {
-			clip.handoffs.push(now());
-			if (at === 480) postMessage({ started: { origin: clip.origin, handoff: clip.handoffs[0] } });
-			if (at + 480 >= Math.ceil(clip.pcm.length / 960) * 960) postMessage({ handoffs: clip.handoffs });
-		}
 		try {
 			await writer.write(frame);
+			// A 20 ms chunk enters the track in full on its second block. Report
+			// acceptance only after the track has accepted that block.
+			if (live && at % 960 === 480) {
+				clip.handoffs.push(now());
+				if (at === 480) postMessage({ started: { origin: clip.origin, handoff: clip.handoffs[0] } });
+				if (at + 480 >= Math.ceil(clip.pcm.length / 960) * 960) postMessage({ handoffs: clip.handoffs });
+			}
 		} finally {
 			frame.close();
 		}

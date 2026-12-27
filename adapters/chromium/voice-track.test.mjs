@@ -29,18 +29,28 @@ test('a clip starts after it is requested and each block follows its last sample
 			callback();
 		});
 	play = new Int16Array(1440).fill(1234, 0, 480).fill(5678, 480, 960).fill(999, 960);
+	const blocked = Promise.withResolvers();
+	let unblock;
 	const writable = new WritableStream({
 		write({ timestamp, data }) {
 			written.push({ at: Math.round(clock), timestamp, first: data[0], last: data[479] });
+			if (written.length === 6) {
+				blocked.resolve();
+				return new Promise((resolve) => { unblock = resolve; });
+			}
 			if (written.length < 9) return;
 			done.resolve();
 			return new Promise(() => {});
 		},
 	});
-	await import('./track.mjs');
+	await import('./voice-track.mjs');
 	self.onmessage({ data: { writable } });
+	await blocked.promise;
+	assert.deepEqual(posted, [{ ready: true }]);
+	unblock();
 	await done.promise;
 
+	assert.deepEqual(posted.shift(), { ready: true });
 	const [{ started }, { handoffs }] = posted;
 	assert.deepEqual([started.origin, started.handoff, ...handoffs].map(Math.round), [30, 50, 50, 70]);
 	assert.equal(posted.length, 2);

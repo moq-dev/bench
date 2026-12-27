@@ -1,87 +1,21 @@
 #!/usr/bin/env python3
 """Run one role of an isolated LiveKit room. The peer role hosts the server."""
 
-import base64
-import hmac
-import json
-import secrets
-import subprocess
 import sys
 import tempfile
-import threading
-import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from chromium.browser import leave, parse, webrtc  # noqa: E402
 
-# Each role has its own network namespace, so these ports are always free.
-SIGNAL, MEDIA = 7880, 7882
-LOOPBACK = "127.0.0.1"
-
-
-def token(key, name, **grants):
-    def encode(data):
-        return base64.urlsafe_b64encode(data).rstrip(b"=")
-
-    claims = dict(iss="bench", sub=name, exp=int(time.time()) + 600, video=dict(room="bench", **grants))
-    body = b".".join(encode(json.dumps(part).encode()) for part in (dict(alg="HS256", typ="JWT"), claims))
-    return (body + b"." + encode(hmac.digest(key.encode(), body, "sha256"))).decode()
-
-
-def serve(ip, config):
-    """Start the SFU on the peer's veth address, and on loopback for the unimpaired client."""
-    key = secrets.token_hex(32)
-    room = dict(
-        # By default the SFU puts each track in its own stream, which turns off WebRTC's lip sync.
-        sync_streams=True,
-        enabled_codecs=[dict(mime=mime) for mime in ("audio/opus", "audio/red", "video/h264", "video/rtx")],
-    )
-    config.write_text(json.dumps(dict(
-        port=SIGNAL, bind_addresses=[LOOPBACK], keys=dict(bench=key),
-        room=room,
-        # An explicit node_ip would advertise the loopback socket as the veth address too.
-        rtc=dict(udp_port=MEDIA, tcp_port=0, use_external_ip=False, use_ice_lite=True,
-                 enable_loopback_candidate=True, ips=dict(includes=[f"{LOOPBACK}/32", f"{ip}/32"])))))
-    server = subprocess.Popen(["livekit-server", "--config", config], stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True)
-    for line in server.stdout:
-        print(line, file=sys.stderr, end="")
-        if "starting LiveKit server" in line:
-            break
-    else:
-        raise RuntimeError("LiveKit startup failed")
-    threading.Thread(target=lambda: sys.stderr.writelines(server.stdout), daemon=True).start()
-    tokens = dict(sender=token(key, "sender", roomJoin=True, canPublish=True, canSubscribe=False),
-                  receiver=token(key, "receiver", roomJoin=True, canPublish=False, canSubscribe=True),
-                  admin=token(key, "admin", roomAdmin=True))
-    return server, dict(tokens=tokens, versions=dict(livekit=json.loads(line.split("\t")[-1])["version"]))
-
 
 def main():
     args = parse(__doc__)
-    peer = args.role == "peer"
-    with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as directory:
-        work = Path(directory)
-        server, session = serve(args.local_ip, work / "server.yaml") if peer else (None, None)
-        try:
-            # The peer shares the server's namespace, where either address may win at each end.
-            own = [LOOPBACK, args.local_ip] if peer else None
-            manifest = webrtc(args, HERE / "driver.mjs", work, "sfu", local=own, remote=own,
-                              url=f"ws://{LOOPBACK}:{SIGNAL}", session=session)
-            if server:
-                manifest["server_pid"] = server.pid
-            # The server must outlive the client on the impaired link.
-            left = args.control_dir / "left"
-            if not peer:
-                left.touch()
-            while not left.exists():
-                time.sleep(0.01)
-        finally:
-            if server:
-                server.kill()
-                server.wait()
+    # In the SFU's namespace either address may win at each end.
+    own = ["127.0.0.1", args.local_ip] if args.role == "peer" else None
+    with tempfile.TemporaryDirectory(dir=args.manifest_out.parent) as work:
+        manifest = webrtc(args, HERE / "driver.mjs", Path(work), "sfu", local=own, remote=own)
     leave(args, {"adapter": "webrtc-livekit-sfu", **manifest})
 
 
