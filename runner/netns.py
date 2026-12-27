@@ -25,6 +25,14 @@ LINE_LIMIT = 100_000
 STEP_LATE_MS = 1000
 
 
+def netem_seed(profile: dict, direction: str) -> int:
+    """Derive an independent reverse loss stream for wireless A/V profiles."""
+    seed = profile["seed"]
+    if profile["name"] in {"3g", "lossy-wifi"} and "rate" not in profile[direction]:
+        return seed ^ 0x5A17
+    return seed
+
+
 @dataclass(frozen=True)
 class Link:
     """One veth end. Its egress queue impairs the direction it sends."""
@@ -76,11 +84,26 @@ class Link:
         item, = json.loads(line)
         return item
 
+    def count_egress(self):
+        """Count wire bytes before any queue can drop them."""
+        self.batch(("qdisc", "add", "dev", self.interface, "clsact"),
+                   ("filter", "add", "dev", self.interface, "egress", "matchall", "action", "pass"))
+
+    @property
+    def egress(self):
+        return ("filter", "show", "dev", self.interface, "egress")
+
     def counters(self):
         """Read the raw interface and queue counters, outermost queue first."""
         link = self.ip(f"link show dev {self.interface}")
         queues, = self.batch()
         return dict(link=link, qdiscs=queues)
+
+
+def offered(filters):
+    """Read the single egress action's pre-drop counters."""
+    action, = [action for item in filters for action in item.get("options", {}).get("actions", [])]
+    return {key: action["stats"][key] for key in ("bytes", "packets")}
 
 
 def check_support():

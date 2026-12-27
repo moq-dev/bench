@@ -367,7 +367,7 @@ class Golden(unittest.TestCase):
         output = self.temp / "result"
         grade(self.ref, self.temp, output)
         report = json.loads((output / "report.json").read_text())
-        self.assertEqual(report["schema_version"], 12)
+        self.assertEqual(report["schema_version"], 13)
         self.assertEqual(report["dnsmos_model_sha256"], perceptual.DNSMOS_MODEL[1])
         v, a, sync = report["video"], report["audio"], report["av_sync"]
         self.assertEqual(v["resolution_histogram"], {"426x240": 90})

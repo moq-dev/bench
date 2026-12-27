@@ -6,15 +6,15 @@
   },
   "scenarios": {
     "bufferbloat/clean": {"label": "Clean", "about": "No impairment. The control for every other scenario."},
-    "bufferbloat/cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns."},
-    "bufferbloat/cellular-deep": {"label": "Cellular deep", "about": "A slow link with a two second queue."},
+    "bufferbloat/cellular-step": {"label": "Cellular step", "about": "Capacity falls to a quarter, then returns. Both directions see 3 ms of jitter."},
+    "bufferbloat/cellular-deep": {"label": "Cellular deep", "about": "A slow link with a two second queue and 5 ms of jitter both ways."},
     "bufferbloat/av-bloat": {"label": "A/V bloat", "about": "Capacity collapses behind a one second queue."},
-    "livetok-parity/3g": {"label": "3G", "about": "A slow, laggy link with light loss."},
-    "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, one packet in twenty lost."},
+    "livetok-parity/3g": {"label": "3G", "about": "A slow link with 0.5% loss both ways."},
+    "livetok-parity/lossy-wifi": {"label": "Lossy Wi-Fi", "about": "Plenty of capacity, with 5% loss in both directions."},
     "livetok-parity/low-bw": {"label": "Low bandwidth", "about": "A tight cap and a short queue."},
     "livetok-parity/bw-drop": {"label": "Bandwidth drop", "about": "Capacity falls hard for 20 seconds."},
     "workloads/game-stream": {"label": "Game stream", "about": "A/V bloat with a 200 ms playout floor and 1 s ceiling, measuring what a 1 s latency budget buys."},
-    "workloads/screen-share": {"label": "Screen share", "about": "Cellular deep with a 1 s playout budget, modeling non-interactive screen sharing."}
+    "workloads/screen-share": {"label": "Screen share", "about": "Cellular deep with 5 ms of jitter both ways and a 1 s playout budget for non-interactive screen sharing."}
   },
   "adapters": {
     "moq-native-direct": {"label": "MoQ Native Direct", "stack": "Rust moq to Rust moq"},
@@ -37,9 +37,10 @@
     "video.latency_ms.p99": {"label": "Video delay, 99th percentile", "unit": "ms", "better": "lower", "about": "Camera to screen, over the frames that arrived. Read beside freezes and frames received.", "with": ["video.frames_received_pct", "video.freeze_pct"], "short": "p99"},
     "video.recovery.time_to_720p_ms": {"label": "Time back to 720p", "unit": "ms", "better": "lower", "dynamic": true, "about": "From capacity returning to the first full second with at least 15 new pictures and every picture at 1280×720. Zero means uninterrupted 720p across the step. Every dynamic profile ends 10 seconds after step-up and recovery requires a full 1 second window, so recovery slower than about 9 seconds appears as null. Null also covers the case with no pre-drop baseline.", "with": ["video.frames_received_pct", "video.freeze_pct"]},
     "video.recovery.time_to_latency_ms": {"label": "Time back to baseline delay", "unit": "ms", "better": "lower", "dynamic": true, "about": "From capacity returning to the first full second with at least 15 new pictures, each within 50 ms above this seed’s pre-drop 95th percentile delay or lower. Zero means delay stayed within that limit across the step. Every dynamic profile ends 10 seconds after step-up and recovery requires a full 1 second window, so recovery slower than about 9 seconds appears as null. Null also covers a missing pre-drop baseline.", "with": ["video.frames_received_pct", "video.freeze_pct", "video.latency_ms.p95"]},
-    "video.vmaf.mean": {"label": "Picture quality (VMAF)", "unit": "", "better": "higher", "scale": [0, 100], "about": "Netflix VMAF of the frames that arrived. It says nothing about missing ones, or how many bits the picture took.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"]},
-    "video.vmaf.p05": {"label": "VMAF, worst 5%", "unit": "", "better": "higher", "scale": [0, 100], "about": "The 5th percentile frame of those that arrived.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"]},
-    "link.bitrate_bps": {"label": "Bitrate used", "unit": "bps", "better": "none", "about": "All that entered the impaired link in the media's direction, averaged over the scored seconds: video, sound, headers, resends and every size sent. The kernel counts it, the same way for every stack. What the link dropped is not in it.", "short": "used"},
+    "video.vmaf.mean": {"label": "Picture quality (VMAF)", "unit": "", "better": "higher", "scale": [0, 100], "about": "Netflix VMAF of the frames that arrived. It says nothing about missing ones, or how many bits the picture took.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"]},
+    "video.vmaf.p05": {"label": "VMAF, worst 5%", "unit": "", "better": "higher", "scale": [0, 100], "about": "The 5th percentile frame of those that arrived.", "with": ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps", "link.offered_bitrate_bps"]},
+    "link.bitrate_bps": {"label": "Bitrate delivered", "unit": "bps", "better": "none", "about": "All bytes delivered across the impaired link in the media's direction after netem drops, averaged over the scored seconds: video, sound, headers, resends and every size sent. The kernel counts it, the same way for every stack, with queue backlog adjustment.", "short": "delivered"},
+    "link.offered_bitrate_bps": {"label": "Bitrate offered", "unit": "bps", "better": "none", "about": "All bytes offered to the impaired link in the media's direction, including packets dropped by netem, averaged over the scored seconds.", "short": "offered"},
     "audio.audio_coverage_pct": {"label": "Sound received", "unit": "%", "better": "higher", "objective": true, "about": "Source audio matched in the output.", "scale": [0, 100], "short": "heard"},
     "audio.silence_pct": {"label": "Silence", "unit": "%", "better": "lower", "objective": true, "about": "Share of playback with no sound.", "short": "silent"},
     "audio.underruns": {"label": "Audio gaps", "unit": "", "better": "lower", "about": "Separate quiet stretches."},
@@ -77,7 +78,7 @@
     {"metrics": ["resources.sender.cpu_per_s", "resources.receiver.cpu_per_s"], "about": "Endpoint CPU and memory include the adapter drivers and media capture. That work varies by stack."},
     {"adapters": ["moq-native-relay", "moq-js-relay"], "metrics": ["resources.receiver.cpu_per_s", "resources.server.cpu_per_s"], "about": "In sender mode, receiver resources include two local subscribers that request the low and middle video renditions. Server resources include the work of serving both subscribers."},
     {"metrics": ["audio.visqol_mos"], "about": "Shipped Opus bitrates differ across stacks. Each run reports its encoder target in adapter.json as audio_bitrate_bps. Native MoQ codes the mono clip as stereo. Do not compare ViSQOL across different bitrates as transport quality."},
-    {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside bitrate used and encoder."},
+    {"metrics": ["video.vmaf.mean", "video.vmaf.p05"], "about": "Video encoders differ across stacks: MoQ native uses pure-Rust kodecs-h264, and Chromium rows use OpenH264. Compare VMAF alongside delivered and offered bitrate and encoder."},
     {"adapters": ["webrtc-livekit-sfu", "webrtc-mediasoup-sfu", "moq-native-relay", "moq-js-relay"], "about": "In sender mode all server rows upload three video rungs as bandwidth allows. LiveKit disables dynacast and uses 20 fps lower rungs. mediasoup sends simulcast. MoQ adds video-only subscribers for the lower rungs on the relay’s loopback. In receiver mode the downlink adapts to the viewer."},
     {"adapters": ["webrtc-livekit-sfu"], "metrics": ["startup.time_to_first_frame_ms", "startup.time_to_720p_ms"], "about": "The receiver joins the LiveKit room before the clip starts. The SFU announces video only after it receives publisher RTP, so video startup includes the handoff to the subscriber."},
     {"suites": ["workloads"], "about": "Each workload runs only on stacks that can enforce at least one of its latency bounds without repeating the underlying profile: Chrome P2P, LiveKit and mediasoup enforce a minimum playout floor via jitterBufferTarget (max null), and MoQ runs fixed min == max budgets (screen-share) until decoupled (min, max) bounds land upstream.", "url": "https://github.com/moq-dev/moq/issues/13803"}
