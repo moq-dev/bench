@@ -64,5 +64,4 @@ Implementation steps:
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - consumes the trimmed A/V matrix
 - [Publish the first Voice run on bench.moq.dev/voice](/quest/m2/voice-site-and-schedule.md) - consumes the trimmed Voice matrix
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - rehearses the trimmed Voice matrix
-- [Prune pre-launch schema shims and unused Voice catalog entries](/quest/m3/prune-prelaunch-site-shims.md) - removes obsolete schema shims after pre-launch bumps settle
 - [moq-dev/moq#13803](https://github.com/moq-dev/moq/issues/13803) - decoupled playout bounds needed before latency-budgeted A/V workloads return in Epoch 2
