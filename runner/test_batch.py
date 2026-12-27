@@ -217,6 +217,5 @@ with open(sys.argv[2]) as manifest:
             with self.assertRaisesRegex(ValueError, "no room"):
                 size(*short)
 
-
 if __name__ == "__main__":
     unittest.main()

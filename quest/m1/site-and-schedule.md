@@ -81,10 +81,6 @@ Steps:
 
 - [Verify all 4 v1 MoQ adapters end-to-end](/quest/m0/adapters-moq/README.md) - all 4 MoQ rows validated through `runner/`
 
-## Related
-
-- [Add interactive side-by-side comparator, Methodology Cards, and cell repro receipts](/quest/m1/side-by-side-comparator-and-cards.md) - enriches `bench.moq.dev` scenario and cell pages
-
 ## Closes
 
 - [moq-dev/bench#6](https://github.com/moq-dev/bench/issues/6)

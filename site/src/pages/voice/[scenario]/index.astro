@@ -1,4 +1,5 @@
 ---
+import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
@@ -88,6 +89,7 @@ const PRICE = down
 		/>
 		<Notes run={run} notes={notes(run, group, scenario.metrics)} />
 	</section>
+	<MethodCards run={run} scenario={name} />
 </Page>
 
 <style>

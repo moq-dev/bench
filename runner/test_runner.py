@@ -275,6 +275,7 @@ class Runner(Folder):
             output, measured = self.root / flags[0], []
             with (self.subTest(flags=flags), patch.object(sys, "argv", ["runner", str(output), *flags]),
                   patch.object(runner.perceptual, "prefetch"), patch.object(runner, "exclusive"),
+                  patch.object(runner, "check_support"),
                   patch.object(runner, "build"), patch.object(runner, "Video", video),
                   patch.object(runner.subprocess, "run", stamp), patch.object(runner, "measure", measure),
                   patch.object(runner, "index", side_effect=AssertionError("diagnostic publication"))):
@@ -443,6 +444,69 @@ class Runner(Folder):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
         adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
+
+    def test_lock_creation_is_permission_safe_and_existing_open_has_no_create(self):
+        lock = self.root / "lock"
+        previous_umask = os.umask(0o077)
+        self.addCleanup(os.umask, previous_umask)
+        with patch.object(host, "LOCK", lock):
+            with host.exclusive():
+                self.assertEqual(lock.stat().st_mode & 0o777, 0o644)
+            with patch.object(host.os, "open", wraps=host.os.open) as opened, host.exclusive():
+                flags = [call.args[1] for call in opened.call_args_list]
+                self.assertTrue(flags)
+                self.assertFalse(flags[0] & host.os.O_CREAT)
+
+    def test_lock_creation_race_reopens_existing_file(self):
+        lock = self.root / "lock"
+        real_open = host.os.open
+        calls = []
+
+        def raced(path, flags, mode=0o777):
+            calls.append(flags)
+            if len(calls) == 1:
+                raise FileNotFoundError
+            if len(calls) == 2:
+                real_open(path, flags, mode)
+                raise FileExistsError
+            return real_open(path, flags, mode)
+
+        with patch.object(host, "LOCK", lock), patch.object(host.os, "open", side_effect=raced), host.exclusive():
+            self.assertEqual(len(calls), 3)
+            self.assertFalse(calls[0] & host.os.O_CREAT)
+            self.assertTrue(calls[1] & host.os.O_EXCL)
+            self.assertFalse(calls[2] & host.os.O_CREAT)
+
+    def test_doctor_subcommand_is_reachable(self):
+        from . import doctor
+        from . import __main__ as runner
+
+        with patch.object(os.sys, "argv", ["runner", "doctor"]), patch.object(doctor, "main", return_value=0) as called:
+            self.assertEqual(runner.main(), 0)
+            called.assert_called_once_with()
+
+    def test_default_cache_uses_environment(self):
+        from grader.stamp import default_cache
+
+        with patch.dict(os.environ, {"BENCH_CACHE_DIR": "~/bench-cache"}, clear=False):
+            self.assertEqual(default_cache(), Path.home() / "bench-cache")
+
+    def test_doctor_reports_supported_host(self):
+        from . import doctor
+
+        usage = type("Usage", (), {"free": doctor.DOCTOR_DISK_BYTES + 1})()
+        memory = type("Memory", (), {"available": doctor.MEMORY_BYTES})()
+        tc = type("Result", (), {"returncode": 0, "stderr": ""})()
+        with (patch.object(doctor.platform, "system", return_value="Linux"),
+              patch.object(doctor.platform, "platform", return_value="Linux test"),
+              patch.object(doctor.platform, "release", return_value="6.13.0"),
+              patch.object(doctor, "_tc_version", return_value=(6, 7)),
+              patch.object(doctor.subprocess, "run", return_value=tc),
+              patch.object(doctor.Path, "is_file", return_value=True),
+              patch.object(doctor.shutil, "disk_usage", return_value=usage),
+              patch.object(doctor, "_tmpfs", return_value=None),
+              patch("psutil.virtual_memory", return_value=memory)):
+            self.assertTrue(doctor.check(self.root))
 
     def test_matrix(self):
         cells = list(matrix())

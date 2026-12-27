@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -26,6 +27,15 @@ SPEECH = (
 
 
 USER_AGENT = "moq-bench/1"
+
+
+def default_cache() -> Path:
+    """Return the cache directory used by every benchmark entry point."""
+    configured = os.environ.get("BENCH_CACHE_DIR")
+    if configured:
+        return Path(configured).expanduser()
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    return (Path(xdg) if xdg else Path.home() / ".cache") / "moq-bench"
 
 VOICE_MANIFEST = (
     "https://corpus.moq.dev/voice-epoch-1/v2/manifest.json",
@@ -179,7 +189,7 @@ def stamp(video: Video | Stream, speech: np.ndarray, output: Path, durations=())
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/moq-bench")
+    parser.add_argument("--cache", type=Path, default=default_cache())
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--voice", action="store_true", help="stamp the voice-epoch-1 corpus")
     mode.add_argument("--duration", type=int, help="loop the unstamped clip to this many seconds")

@@ -11,6 +11,24 @@ quest gate nix develop --command python3 -m runner runs/1/new-run
 quest gate nix develop --command python3 -m runner .tmp/smoke --adapter webrtc-chrome-p2p --scenario low-bw
 ```
 
+## Reproduce in one command
+
+The external setup path does not require `quest`. On Linux, check prerequisites
+and run a small diagnostic capture directly inside `nix develop`.
+
+```sh
+nix develop --command just doctor
+nix develop --command just smoke
+```
+
+Prefetch all pinned media, model and perceptual inputs for offline media and grading with
+`nix develop --command just prefetch`.
+
+The capture recipes use `runs/1/new-run`, `runs/voice-epoch-1/new-run`, and
+`.tmp/smoke` by default. Set `BENCH_OUTPUT=/path/to/run` to choose another
+destination. A repeated smoke run resumes verified seeds. Remove its output
+directory when you want a fresh diagnostic capture.
+
 A full run needs a new destination. It holds an exclusive host lock through
 grading and publishes the whole matrix by rename only after every seed passes.
 Start a failed full run again in a new directory.

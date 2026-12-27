@@ -107,6 +107,10 @@
             MEDIASOUP_WORKER_BIN = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${
               pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/worker.nix { }
             }/bin/mediasoup-worker";
+            shellHook = pkgs.lib.optionalString (!pkgs.stdenv.hostPlatform.isLinux) ''
+              echo "bench: runner requires Linux kernel >= 6.13 with unprivileged netns and tc netem."
+              echo "bench: site, publish, and non-netem unit tests run locally on this host."
+            '';
             packages =
               with pkgs;
               [
