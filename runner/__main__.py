@@ -15,8 +15,8 @@ from grader.stamp import default_cache
 from grader.y4m import FPS, Video
 from .batch import measure
 from .build import build
-from .bundle import (TRANSPORT, clean, diagnostic_flags, fingerprint, index, metrics, native_resolution,
-                     Diagnostic, selected_seeds, staged)
+from .bundle import (TRANSPORT, clean, diagnostic_flags, diagnostic_source_identity, fingerprint, index,
+                     metrics, native_resolution, Diagnostic, selected_seeds, staged)
 from .host import exclusive
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .netns import check_support
@@ -57,7 +57,8 @@ def recheck(path, cell, seed):
     manifest = json.loads((path / "adapter.json").read_text())
     impairment = json.loads((path / "impairment.report.json").read_text())
     verdict = impairment.pop("verdict")
-    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]}, path / "wire_series.jsonl"):
+    if verdict != verify(cell, seed, manifest, impairment, {"origin_ms": impairment["origin_ms"]},
+                         path / "wire_series.jsonl", diagnostic=True):
         raise ValueError("wrong impairment verdict")
     report = json.loads((path / "report.json").read_text())
     values = metrics(report, cell.dynamic)
@@ -95,7 +96,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
     cells = select(adapter, suite, scenario, mode)
     diagnostic = None
     if custom_latency or keep_failed or resume or any(value is not None for value in (adapter, suite, mode, scenario, seeds)):
-        diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms)
+        diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms, diagnostic_source_identity())
     requested = selected_seeds(seeds, SEEDS)
     if custom_latency:
         cells = [
@@ -144,7 +145,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
             """Capture one run and return the input it played."""
             source = sources[POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]]
             print(cell.path / str(seed), flush=True)
-            pins = capture(cell, seed, source, work, keep_failed=keep_failed)
+            pins = capture(cell, seed, source, work, keep_failed=keep_failed, diagnostic=diagnostic is not None)
             if versions.setdefault(cell.adapter, pins) != pins:
                 raise ValueError(f"changed versions for {cell.adapter}")
             return source

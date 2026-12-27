@@ -19,6 +19,11 @@ prefetch *args:
 smoke *args:
 	output="${BENCH_OUTPUT:-.tmp/smoke}"; if test -e "$output"; then python3 -m runner "$output" --adapter webrtc-chrome-p2p --scenario low-bw --resume "$@"; else python3 -m runner "$output" --adapter webrtc-chrome-p2p --scenario low-bw "$@"; fi
 
+# Run the seed-1 diagnostic inner loop. Set BENCH_OUTPUT for a fresh destination.
+[positional-arguments]
+quick *args:
+	python3 -m runner.quick "${BENCH_OUTPUT:-.tmp/quick}" {{args}}
+
 # Run the complete A/V matrix. Set BENCH_OUTPUT to choose the output directory.
 [positional-arguments]
 av *args:

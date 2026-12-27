@@ -69,7 +69,3 @@ Steps:
 
 - [Allow bounded, logged capture reruns strictly for ContendedHost voids](/quest/m0/bounded-contention-retries.md) - protects the launch run from single contention blips
 - [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - finds what would end the published run, and proves the packager on a whole matrix
-
-## Related
-
-- [Add a fast single-seed MoQ inner-loop benchmark](/quest/m3/fast-moq-inner-loop.md) - non-blocking developer inner loop

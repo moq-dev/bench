@@ -29,6 +29,7 @@ from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenar
 from .testing import Folder, in_netns, on_linux, receipts
 from .voice import network
 from .voice.matrix import VOICE_ROWS, VoiceCell, voice_profiles
+from .quick import collect_metrics, render_summary, select_plan
 
 SENDER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
 RECEIVER = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "receiver")
@@ -179,6 +180,65 @@ class Runner(Folder):
         del self.manifest["decoder"]
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
+
+    def test_diagnostic_accepts_active_local_moq_revision_only(self):
+        cell = Cell("moq-native-direct", "livetok-parity", "low-bw", "sender")
+        self.manifest.update(adapter=cell.adapter, transport="quic", topology="direct", versions={"moq": "unpinned"},
+                             hop={"local": "10.231.0.1:1", "remote": "10.231.0.2:2"})
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}):
+            with self.assertRaisesRegex(ValueError, "moq|pin"):
+                transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000})
+            transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
+
+    def test_diagnostic_rejects_unpinned_non_moq_component(self):
+        self.manifest["versions"] = {"chromium": "unpinned"}
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "chromium|pin"):
+            transport.verify(SENDER, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
+
+    def test_quick_plan_and_paired_summary(self):
+        self.assertEqual(select_plan("av", baseline=True).av, ("moq-native-direct", "webrtc-chrome-p2p"))
+        self.assertEqual(select_plan("voice", baseline=True).voice, ("moq-js-direct", "webrtc-chrome-tuned"))
+        av = self.root / "quick/av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
+        av.parent.mkdir(parents=True)
+        av.write_text(json.dumps({"video": {"vmaf": {"mean": 90}, "frames_received_pct": 99,
+                                               "freeze_pct": 1, "latency_ms": {"p95": 120},
+                                               "recovery": {"time_to_latency_ms": 400}}}))
+        voice = self.root / "quick/voice/moq-js-direct/blackout-1500-mid/sender/1/report.json"
+        voice.parent.mkdir(parents=True)
+        voice.write_text(json.dumps({"suite": "voice", "uplink": {"wer": 0.1, "speech_coverage_pct": 98,
+                                                                      "end_of_turn_ms": 200, "trailing_lost_ms": 0,
+                                                                      "rebind_words_lost": 0},
+                                     "downlink": {"speech_coverage_pct": 99, "ttfa_ms": 300}}))
+        summary = render_summary(self.root / "quick")
+        self.assertIn("vmaf", summary)
+        self.assertIn("reply coverage", summary)
+        previous = self.root / "previous"
+        previous.mkdir()
+        prior = previous / "av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
+        prior.parent.mkdir(parents=True, exist_ok=True)
+        prior.write_text(json.dumps({"video": {"vmaf": {"mean": 89}, "frames_received_pct": 99,
+                                                  "freeze_pct": 1, "latency_ms": {"p95": 120},
+                                                  "recovery": {"time_to_latency_ms": 400}}}))
+        self.assertIn("vmaf=89->90 (delta 1)", render_summary(self.root / "quick", previous))
+        failed = self.root / "quick/av.failed/graded/report.json"
+        failed.parent.mkdir(parents=True)
+        failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
+        self.assertNotIn("invalid A/V quick report path", render_summary(self.root / "quick"))
+
+    def test_quick_summary_filters_selected_plan(self):
+        extra = self.root / "quick/voice/moq-js-direct/blackout-1500-mid/sender/1/report.json"
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_text(json.dumps({"suite": "voice", "uplink": {}, "downlink": {}}))
+        summary = render_summary(self.root / "quick", plan=select_plan("av"))
+        self.assertNotIn("reply coverage", summary)
+        self.assertNotIn("moq-js-direct", summary)
+
+    def test_diagnostic_receipt_binds_moq_source_identity(self):
+        with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-a", "BENCH_MOQ_REVISION": "unpinned"}):
+            first = bundle.Diagnostic(self.root / "first", False, None, None, bundle.diagnostic_source_identity())
+        with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-b", "BENCH_MOQ_REVISION": "unpinned"}):
+            second = bundle.Diagnostic(self.root / "second", False, None, None, bundle.diagnostic_source_identity())
+        self.assertNotEqual(first.receipt({"evidence": "hash"}), second.receipt({"evidence": "hash"}))
 
     def test_cpu_only_video(self):
         for key in ("encoder", "decoder"):
