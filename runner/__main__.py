@@ -151,8 +151,7 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
 
         measure_kwargs = {"diagnostic": diagnostic}
         contention_reruns = []
-        if "contention_reruns" in inspect.signature(measure).parameters:
-            measure_kwargs["contention_reruns"] = contention_reruns
+        measure_kwargs["contention_reruns"] = contention_reruns
         if "per_capture" in inspect.signature(measure).parameters:
             measure_kwargs["per_capture"] = step_options
         completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,

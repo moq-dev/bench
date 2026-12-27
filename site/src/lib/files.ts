@@ -55,6 +55,8 @@ const FIELDS = {
 	notes:
 		"What is not equal between stacks (shipped bitrates, encoders, playout buffers, latency controls). Read these before comparing them.",
 	"epoch, schema_version": "Compare runs only when both match.",
+	contention_reruns:
+		"Run-wide records of captures voided by host contention before rerun. `attempt` counts voids across the whole run, not per cell.",
 };
 
 const RULES = [

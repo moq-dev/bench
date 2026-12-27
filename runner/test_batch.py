@@ -197,6 +197,26 @@ class Batch(Folder):
         self.assertEqual([entry["seed"] for entry in reruns], [1, 1])
         self.assertEqual([entry["reason"] for entry in reruns], ["contention 1", "contention 2"])
 
+    def test_contention_retry_waits_for_the_remaining_phase(self):
+        jobs = [(Cell("first"), 1), (Cell("second"), 1)]
+        seen, reruns = [], []
+
+        def record(cell, seed, work):
+            seen.append(cell.path)
+            if cell.path == "first" and seen.count("first") == 1:
+                raise batch.host.ContendedHost("brief contention")
+            return "source"
+
+        def accept(cell, work, destination):
+            return "accepted"
+
+        with (patch.object(batch, "size", return_value=(1, 1)), patch.object(batch, "grade"),
+              patch.object(batch.subprocess, "run")):
+            batch.measure(self.root, jobs, lambda cell: True, record, "grader", (), accept,
+                          contention_reruns=reruns)
+        self.assertEqual(seen, ["first", "second", "first"])
+        self.assertEqual([entry["cell"] for entry in reruns], ["first"])
+
     def test_third_contention_void_aborts_without_a_third_rerun_record(self):
         attempts, reruns = 0, []
 

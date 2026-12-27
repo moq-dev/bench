@@ -261,7 +261,7 @@ class Runner(Folder):
             for seconds in command[3:]:
                 (command[1] / seconds).mkdir(parents=True)
 
-        def measure(stage, jobs, *args, diagnostic):
+        def measure(stage, jobs, *args, diagnostic, **kwargs):
             measured.extend(jobs)
             self.assertEqual(diagnostic.output, output)
             self.assertEqual(diagnostic.keep_failed, "--keep-failed" in flags)
@@ -444,6 +444,11 @@ class Runner(Folder):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
         adapter.poll.side_effect = lambda: setattr(adapter, "returncode", 0)
         host.monitor(adapter, self.root / "spike.jsonl", 5, Mock(side_effect=samples[:2]))
+        failed = Mock(returncode=1, pid=os.getpid())
+        with self.assertRaises(subprocess.CalledProcessError):
+            host.monitor(failed, self.root / "failed.jsonl", 5,
+                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
+                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
 
     def test_lock_creation_is_permission_safe_and_existing_open_has_no_create(self):
         lock = self.root / "lock"
@@ -1098,6 +1103,21 @@ os.kill(os.getpid(), signal.SIGKILL)
                                ("impairment profile", lambda _, evidence: (evidence / "profile.toml").write_text("other"))):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, f"changed .*{reason}"):
                 self.launch(change)
+
+    def test_contention_rejects_a_changed_reference(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (source / "input.wav").write_text("same")
+        (evidence / "profile.toml").write_text("same")
+
+        def contend(*_):
+            (source / "new.wav").touch()
+            raise host.ContendedHost("contended host")
+
+        with patch.object(supervisor, "monitor", side_effect=contend):
+            with self.assertRaisesRegex(ValueError, "changed the stamped reference"):
+                supervisor.launch([sys.executable, "-c", ""], source, evidence, 5)
 
     def test_output_appears_whole_or_not_at_all(self):
         output = self.root / "runs/output"

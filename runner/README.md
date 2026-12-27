@@ -80,8 +80,9 @@ memory per worker. No grader competes with a live capture.
   loads Parakeet once and starts a fresh stream per call.
 - **Failures.** All Clean captures are graded and gated before the first impaired
   one starts, and never share a batch with one. A failed capture still ends the run at
-  once. A failed grade ends it after the rest of its batch was captured. Either
-  way nothing is published.
+  once, except a `ContendedHost` void, which a full run may rerun twice after the
+  remaining captures in its phase finish. A failed grade ends it after the rest of
+  its batch was captured. Either way nothing is published.
 - **Between captures.** Every grader process is gone and every file is written back
   before a capture starts, so it competes with nothing from the one before it.
 - **Interrupts.** The kernel kills every grader with the runner. A run stopped by

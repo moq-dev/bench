@@ -866,9 +866,11 @@ class VoiceRunner(Isolated):
                   patch.object(supervisor.os, "killpg") as cleanup):
                 Path(work, "evidence").mkdir()
                 Path(work, "evidence/profile.toml").touch()
+                source = Path(work, "source")
+                source.mkdir()
                 spawn.return_value.__enter__.return_value = process
                 with self.assertRaisesRegex(host.ContendedHost, reason):
-                    run.capture(matrix.VOICE_ROWS["ws-opus"], 750, Path(work), Path(work))
+                    run.capture(matrix.VOICE_ROWS["ws-opus"], 750, source, Path(work))
                 cleanup.assert_called_once()
 
     @on_linux

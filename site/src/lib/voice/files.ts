@@ -60,6 +60,8 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		groups: "Tests that answer the same question. The default budget's tests are also in the budget sweep.",
 		notes: "What is not equal between stacks. Read these before comparing them.",
 		"epoch, schema_version": "Compare runs only when both match.",
+		contention_reruns:
+			"Run-wide records of captures voided by host contention before rerun. `attempt` counts voids across the whole run, not per cell.",
 	},
 	rules: [
 		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Report `uplink.trailing_lost_ms` alongside both. A null delay means no speech arrived or the ending lost at least 200 ms of speech.",

@@ -8,7 +8,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from itertools import groupby, islice
+from itertools import groupby
 from pathlib import Path
 
 import psutil
@@ -55,45 +55,52 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
 
     completed = {}
     for _, group in groupby(sorted(jobs, key=impaired), key=impaired):
-        for first in group:
+        pending = list(group)
+        while pending:
             count, workers = size(stage, voice)
             if diagnostic:  # Save a verified seed before the next capture can fail.
                 count = workers = 1
-            batch = [first, *islice(group, count - 1)]
+            batch, pending = pending[:count], pending[count:]
+            retry = []
             with workspace(stage, diagnostic) as tmp:
                 captures = []
+                measured = []
                 for number, (cell, seed) in enumerate(batch):
                     work = tmp / ("work" if diagnostic else str(number))
-                    while True:
-                        work.mkdir()
-                        # No capture competes with writes that the stamper, a grader or another capture left behind.
-                        subprocess.run(["sync", "-f", stage], check=True)
-                        try:
-                            source = record(cell, seed, work)
-                        except host.ContendedHost as error:
-                            if diagnostic or contention_count >= MAX_CONTENTION_RETRIES:
-                                raise
-                            contention_count += 1
-                            contention_reruns.append({
-                                "cell": str(cell.path),
-                                "seed": seed,
-                                "attempt": contention_count,
-                                "reason": str(error),
-                                "timestamp_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                            })
-                            shutil.rmtree(work)
-                            continue
-                        break
+                    work.mkdir()
+                    # No capture competes with writes that the stamper, a grader or another capture left behind.
+                    subprocess.run(["sync", "-f", stage], check=True)
+                    try:
+                        source = record(cell, seed, work)
+                    except host.ContendedHost as error:
+                        if diagnostic or contention_count >= MAX_CONTENTION_RETRIES:
+                            raise
+                        contention_count += 1
+                        contention_reruns.append({
+                            "cell": str(cell.path),
+                            "seed": seed,
+                            "attempt": contention_count,
+                            "reason": str(error),
+                            "timestamp_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                        })
+                        shutil.rmtree(work)
+                        retry.append((cell, seed))
+                        continue
                     destination = tmp / "graded" if diagnostic else stage / "bundle" / cell.path / str(seed)
                     captures.append((source, work, destination, *per_capture(cell, work)))
-                if voice:
-                    grade(grader, captures, *options, voice_workers=workers)
-                else:
-                    grade(grader, captures, *options, "--threads", "1")
-                for (cell, seed), (_, work, destination, *_) in zip(batch, captures):
-                    hashes = completed[cell, seed] = accept(cell, work, destination)
-                    if diagnostic:
-                        diagnostic.save(destination, cell, seed, hashes)
+                    measured.append((cell, seed))
+                if captures:
+                    if voice:
+                        grade(grader, captures, *options, voice_workers=workers)
+                    else:
+                        grade(grader, captures, *options, "--threads", "1")
+                    for (cell, seed), (_, work, destination, *_) in zip(measured, captures):
+                        hashes = completed[cell, seed] = accept(cell, work, destination)
+                        if diagnostic:
+                            diagnostic.save(destination, cell, seed, hashes)
+            # Let the rest of this phase run before replaying voided captures. This avoids
+            # spending the whole bounded retry budget inside one short host disturbance.
+            pending.extend(retry)
     return completed
 
 

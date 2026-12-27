@@ -312,6 +312,11 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
         while True:
             current = sample(waits)
             print(json.dumps(current), file=log, flush=True)
+            capture.poll()
+            if capture.returncode is not None:
+                if capture.returncode:
+                    raise subprocess.CalledProcessError(capture.returncode, capture.args)
+                return
             worst = current["max_wait"]
             if worst["wait_ms"] > MAX_WAIT_MS:
                 raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
@@ -326,10 +331,6 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
                     if low and saturated:
                         raise ContendedHost("contended host: sustained CPU saturation")
                     saturated = low
-            if capture.returncode is not None:
-                if capture.returncode:
-                    raise subprocess.CalledProcessError(capture.returncode, capture.args)
-                return
             previous = current
             # A wide gap between scans loosens the bound on a wait, so other work must not add to it.
             judged = time.monotonic()
