@@ -192,6 +192,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.measured }}
           run-id: ${{ steps.source.outputs.run_id }}
+          repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Open the run

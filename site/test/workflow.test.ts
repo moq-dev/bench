@@ -148,6 +148,7 @@ test("only this workflow's runs of main can be published later", async () => {
 	]);
 	const bin = join(temp, "gh");
 	mkdirSync(bin);
+	expect(steps[1].with?.repository).toBe(`\${{ github.repository }}`);
 	expect(steps[1].with?.["run-id"]).toBe(`\${{ steps.${steps[0].id}.outputs.run_id }}`);
 	const output = join(bin, "output");
 	const accepts = async (run: object, overrides = {}, id = "42") => {
