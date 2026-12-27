@@ -19,7 +19,7 @@ Rules the code holds you to:
   with a run is also the home page, and before any run the home page says that there are no results. A page's
   `getStaticPaths` leaves it out while its suite has no run.
 - A suite's Trends link shows from its second run. The page is there from the first.
-- `src/scripts/scrubber.ts` alone keeps a chart and its player in step. A new chart only says what to read and draw.
+- `src/scripts/scrubber.ts` keeps each cell chart and player in step. The side-by-side comparator is a separate two-track companion because it owns two media clocks and one shared timeline.
 - `src/lib/data.ts` alone reads `run.json`. A new epoch or schema version stops the build until `KNOWN` lists it, so
   check what changed first.
 - `src/lib/readout.ts` alone turns a metric into text, and returns the metrics it must be shown with. VMAF and ViSQOL

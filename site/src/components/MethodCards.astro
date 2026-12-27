@@ -1,0 +1,56 @@
+---
+import type { Run } from "@/lib/data";
+import { cards } from "@/lib/method";
+import type { VoiceRun } from "@/lib/voice/run";
+
+interface Props { run: Run | VoiceRun; scenario?: string }
+const { run, scenario } = Astro.props;
+---
+<section class="method-cards" aria-labelledby="method-cards-title">
+	<h2 id="method-cards-title">Methodology Cards</h2>
+	<p>Each stack links to one measured example {scenario ? "from this scenario" : "from the run"}. CPU figures show the maximum across measured seeds and modes {scenario ? "in this scenario" : "in the run"}.</p>
+	<div class="method-card-grid">
+		{cards(run, scenario).map(({ id, adapter, facts, source, cpu }) => (
+			<article class="method-card" data-adapter={id}>
+				<h3>{adapter.label}</h3>
+				<p>{source ? <a data-manifest-link href={source.url}>{source.label}</a> : "No measured cell"}</p>
+				<dl>
+					{facts.map(([label,value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
+					{cpu != null && <div><dt>CPU-limited encoding</dt><dd><span class="objective-badge">{cpu}% of call time</span></dd></div>}
+				</dl>
+			</article>
+		))}
+	</div>
+</section>
+<script>
+	import { extras } from "@/lib/method";
+	import { get, why } from "@/scripts/load";
+
+	for (const link of document.querySelectorAll<HTMLAnchorElement>("[data-manifest-link]")) {
+		const list = link.closest("article")?.querySelector("dl");
+		if (!list) continue;
+		const add = (name: string, value: string) => {
+			const row = document.createElement("div");
+			const key = document.createElement("dt");
+			const field = document.createElement("dd");
+			key.textContent = name;
+			field.textContent = value;
+			row.append(key,field);
+			list.append(row);
+		};
+		get(link.href).then(file => file.json()).then(raw => {
+			for (const [name, value] of extras(raw)) add(name,value);
+		}).catch(error => add("Adapter details", `Unavailable (${why(error)})`));
+	}
+</script>
+<style>
+	.method-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+	.method-card { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem; background: var(--surface); }
+	.method-card h3 { margin: 0; }
+	.method-card p { font-size: .9rem; margin: .35rem 0 1rem; }
+	.method-card dl { display: grid; gap: .45rem; margin: 0; }
+	.method-card dl :global(div) { display: grid; grid-template-columns: minmax(8rem, .8fr) minmax(0, 1.2fr); gap: .6rem; border-top: 1px solid var(--rule); padding-top: .4rem; }
+	.method-card :global(dt) { color: var(--soft); }
+	.method-card :global(dd) { margin: 0; overflow-wrap: anywhere; }
+	.objective-badge { background: var(--surface); border: 1px solid var(--axis); border-radius: 3px; padding: .1rem .35rem; }
+</style>

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ref } from "@/lib/data";
 import { beside, format, GAPS, readout } from "@/lib/readout";
 import { copies, ONCE } from "@/lib/views";
-import { build, data, dead, folder, rawVoice, read, run, runs, site, texts, voices } from "./fixture";
+import { build, data, dead, folder, rawVoice, read, run, runs, site, texts, voice, voices } from "./fixture";
 
 const dist = join(site, "dist");
 const html = await read(dist);
@@ -230,6 +230,82 @@ test("synthetic pages say so and stay out of search", () => {
 			path,
 			source.includes("Synthetic data. Every number here is made up.") && source.includes("noindex, nofollow"),
 		]).toEqual([path, true]);
+	}
+});
+
+test("every A/V scenario has exactly one neutral comparator with two pickers and two clips", () => {
+	const expected = Object.keys(run.scenarios)
+		.map((key) => `/${key}/compare/`)
+		.sort();
+	expect([...html.keys()].filter((path) => path.endsWith("/compare/")).sort()).toEqual(expected);
+	for (const path of expected) {
+		const source = page(path);
+		expect(page(path.replace("compare/", ""))).toContain(`href="${path}"`);
+		expect(texts(source, "video")).toHaveLength(2);
+		expect(texts(source, "select[name=a] option")).toEqual(texts(source, "select[name=b] option"));
+		expect(texts(source, "select[name=seed] option")).toEqual(run.seeds.map(String));
+		expect(source).toContain("data-comparator");
+		expect(source).not.toMatch(/winner|best stack/i);
+	}
+	for (const { at } of measured)
+		expect(page(at.href)).toContain(`/${at.suite}/${at.scenario}/compare/?a=${at.adapter}&amp;mode=${at.mode}`);
+});
+
+test("scenario and Method & data cards contain observations for the right media", () => {
+	for (const path of ["/livetok-parity/bw-drop/", "/data/"]) {
+		const source = page(path);
+		const cards = texts(source, ".method-card");
+		expect(cards.length).toBeGreaterThan(1);
+		const labels = texts(source, ".method-card h3");
+		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
+		const facts = cards.join(" ");
+		for (const field of [
+			"Video encoder / decoder synthetic encoder / synthetic decoder",
+			"H.264 profile 42c01f",
+			"Audio target 32000 bps",
+			"1280×720",
+			"Simulcast layers",
+			"Ladder renditions",
+			"CPU-limited encoding",
+			"Propagation delay 0 ms",
+		])
+			expect(facts).toContain(field);
+	}
+	expect(texts(page("/workloads/game-stream/"), ".method-card").join(" ")).toContain("Requested min 200 ms");
+	for (const path of ["/voice/clean/", "/voice/data/"]) {
+		const [card] = texts(page(path), '.method-card[data-adapter="ws-opus"]');
+		expect(card).toContain("Audio encoder / decoder");
+		expect(card).toContain("Audio codec opus · 32000 bps");
+		expect(card).toContain("Opus mode voip");
+		expect(card).not.toContain("Video encoder");
+	}
+	expect(texts(page("/voice/clean/ws-opus/"), ".method-card")).toEqual([]);
+});
+
+test("all cells have rerun commands and only measured cells link evidence", () => {
+	for (const { at, cell } of [...measured, ...gaps]) {
+		const source = page(at.href);
+		expect(texts(source, ".receipt .command")).toEqual(
+			run.seeds.map(
+				(seed) =>
+					`nix develop --command python3 -m runner .tmp/reproduce/${at.path}/${seed} --adapter ${at.adapter} --suite ${at.suite} --scenario ${at.scenario} --mode ${at.mode} --seed ${seed}`,
+			),
+		);
+		expect(texts(source, ".receipt")[0]).toContain(run.commit);
+		expect(texts(source, ".receipt dt")).toEqual(cell.status === "ok" ? run.seeds.map(() => "Profile SHA-256") : []);
+	}
+	for (const [path, cell] of Object.entries(voice.cells)) {
+		const [adapter, scenario] = path.split("/");
+		const source = page(`/voice/${scenario}/${adapter}/`);
+		expect(texts(source, ".receipt .command")).toEqual(
+			voice.seeds.map(
+				(seed) =>
+					`nix develop --command python3 -m runner.voice .tmp/reproduce/${path}/${seed} --adapter ${adapter} --profile ${scenario} --seed ${seed}`,
+			),
+		);
+		expect(texts(source, ".receipt")[0]).toContain(voice.commit);
+		if (cell.status === "ok") expect(texts(source, ".receipt dt")).toContain("Corpus manifest SHA-256");
+		else expect(texts(source, ".receipt dt")).toEqual([]);
 	}
 });
 

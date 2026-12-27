@@ -3,6 +3,7 @@ import Bitrates from "@/components/Bitrates.astro";
 import Evidence from "@/components/Evidence.astro";
 import Gap from "@/components/Gap.astro";
 import Notes from "@/components/Notes.astro";
+import Reproduce from "@/components/Reproduce.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Seeds from "@/components/Seeds.astro";
 import Switch from "@/components/Switch.astro";
@@ -52,6 +53,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 		<p>{scenario.about}{modes.length > 1 ? ` ${MODES[at.mode].about}` : limited(media(scenario)) && ` This stack runs once. ${ONCE}`}</p>
 		<ul class="facts">{[...facts(media(scenario)), ...budgetFacts(scenario)].map((fact) => <li>{fact}</li>)}</ul>
 	</div>
+	<p><a href={`/${suite}/${name}/compare/?a=${at.adapter}&mode=${at.mode}`}>Compare stacks</a></p>
 
 	<Switch
 		label="Same network"
@@ -62,7 +64,10 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 	/>
 
 	{cell.status !== "ok" ? (
-		<Gap cell={cell} />
+		<Fragment>
+			<Gap cell={cell} />
+			<Reproduce run={run} path={at.path} />
+		</Fragment>
 	) : (
 		<Fragment>
 			<section class="seeded" aria-labelledby="watch">
@@ -83,6 +88,8 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				)}
 				<Timeline run={run} scenario={scenario} mode={at.mode} />
 			</section>
+
+			<Reproduce run={run} path={at.path} />
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>

@@ -1,0 +1,81 @@
+---
+import type { AnyRun } from "@/lib/data";
+import { command } from "@/lib/reproduce";
+
+interface Props { run: AnyRun; path: string }
+const { run, path } = Astro.props;
+const measured = run.cells[path].status === "ok";
+const published = run.kind === "published";
+---
+<details class="receipt" data-base={run.base} data-manifest={published ? "yes" : "no"}>
+	<summary>{!measured ? "Run this cell" : run.kind === "preview" ? "Reproduce this local preview" : "Reproduce this exact cell"}</summary>
+	{!measured ? <p>This cell has no verified capture. The commands use the run configuration.</p> : run.kind === "preview" && <p>Local evidence can change after a rerun. Rebuild the preview to keep the results, links and hashes in sync.</p>}
+	<p>{run.kind === "synthetic" ? "Example command for synthetic data. The commit is fictional." : "Run from a clean checkout of this commit."} <a href={`https://github.com/moq-dev/bench/commit/${run.commit}`}><code>{run.commit}</code></a></p>
+	{run.seeds.map(seed => (
+		<div class={measured ? `s s-${seed}` : "unmeasured"} data-folder={`${path}/${seed}/`}>
+			<div class="bar"><strong>Seed {seed}</strong><button type="button">Copy command</button></div>
+			<code class="command">{command(run.suite,path,seed)}</code>
+			{measured && <Fragment>
+				<p>{published ? <a href={`${run.base}files.json`}>Check against files.json</a> : "Local evidence without a published manifest"}</p>
+				<dl>
+					<div><dt><a href={`${run.base}${path}/${seed}/profile.toml`}>Profile</a> SHA-256</dt><dd><code>—</code></dd></div>
+					{run.suite === "voice" && <div><dt><a href={`${run.base}${path}/${seed}/report.json`}>Corpus manifest</a> SHA-256</dt><dd><code>—</code></dd></div>}
+				</dl>
+				<p role="status" />
+			</Fragment>}
+		</div>
+	))}
+</details>
+
+<script>
+	import { hashes } from "@/lib/reproduce";
+	import { get, keep, why } from "@/scripts/load";
+
+	for (const receipt of document.querySelectorAll<HTMLDetailsElement>(".receipt")) {
+		const base = receipt.dataset.base;
+		const files = keep(async url => (await get(url)).json());
+		for (const row of receipt.querySelectorAll<HTMLElement>("[data-folder]")) {
+			const button = row.querySelector("button");
+			button?.addEventListener("click", async () => {
+				try {
+					await navigator.clipboard.writeText(row.querySelector(".command")?.textContent ?? "");
+					button.textContent = "Copied";
+				} catch {
+					button.textContent = "Select and copy the command below";
+				}
+			});
+			const folder = row.dataset.folder ?? "";
+			const status = row.querySelector("[role=status]");
+			if (!status) continue;
+			const load = async () => {
+				if (!receipt.open || row.offsetParent === null || row.dataset.loaded) return;
+				status.textContent = "Checking evidence…";
+				try {
+					const listing = receipt.dataset.manifest === "yes" ? files(`${base}files.json`) : undefined;
+					const read = (file: string) => get(base + folder + file).then(response => response.arrayBuffer());
+					const [manifest, profile, report] = await Promise.all([listing, read("profile.toml"), read("report.json")]);
+					const result = await hashes(folder,manifest,profile,report);
+					const [p,c] = row.querySelectorAll("dd code");
+					p.textContent = result.profile;
+					if (c) c.textContent = result.corpus;
+					status.textContent = manifest ? "Profile and report match files.json." : "";
+					row.dataset.loaded = "yes";
+				} catch(error) {
+					status.textContent = `Could not verify evidence (${why(error)}).`;
+				}
+			};
+			receipt.addEventListener("toggle", load);
+			for (const pick of document.querySelectorAll("input[name=seed]")) pick.addEventListener("change",load);
+		}
+	}
+</script>
+<style>
+	.receipt { border: 1px solid var(--rule); border-radius: 6px; padding: 1rem; background: var(--surface); overflow-wrap: anywhere; }
+	summary { cursor: pointer; font-weight: 600; }
+	.receipt > p, .s, .unmeasured { margin-top: .8rem; }
+	.unmeasured { display: grid; }
+	.s, .unmeasured, dl { gap: .6rem; min-width: 0; }
+	.command { padding: .8rem; background: var(--paper); user-select: all; }
+	dl { display: grid; }
+	dt, p { color: var(--soft); font-size: .9rem; }
+</style>

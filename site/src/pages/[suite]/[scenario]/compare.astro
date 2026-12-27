@@ -1,0 +1,81 @@
+---
+import Page from "@/layouts/Page.astro";
+import { comparison, select } from "@/lib/compare";
+import { latest } from "@/lib/data";
+import { MODES } from "@/lib/views";
+
+export function getStaticPaths() {
+	return Object.keys(latest()?.scenarios ?? {}).map(key => {
+		const [suite,scenario] = key.split("/");
+		return {params:{suite, scenario}};
+	});
+}
+const run = latest();
+const { suite, scenario } = Astro.params;
+const key = `${suite}/${scenario}`;
+const config = comparison(run,key);
+const initial = select(config,new URLSearchParams());
+const { label, about } = run.scenarios[key];
+---
+<Page run={run} tab={suite} title={`Compare stacks · ${label} · bench.moq.dev`} description={about}>
+	<div class="lede">
+		<p class="crumbs"><a href={`/${key}/`}>{label}</a></p>
+		<h1>Compare two stacks</h1>
+		<p>{about}</p>
+	</div>
+	{!initial ? <p>This run has no pair of measured stacks in the same mode.</p> : (
+		<section data-comparator aria-label="Synchronized playback">
+			<script is:inline type="application/json" set:html={JSON.stringify(config).replaceAll("<","\\u003c")} />
+			<div class="bar">
+				<label>Mode <select name="mode">{config.modes.map(({mode}) => <option value={mode}>{MODES[mode].label}</option>)}</select></label>
+				<label>Seed <select name="seed">{run.seeds.map(seed => <option>{seed}</option>)}</select></label>
+			</div>
+			<div class="pair">
+				{initial.pair.map((stack,i)=>(
+					<div class="side">
+						<label>Stack {i ? "B" : "A"}
+							<select name={i ? "b":"a"}>{initial.stacks.map(({id,label})=><option value={id} selected={id===stack.id}>{label}</option>)}</select>
+						</label>
+						<video data-side muted playsinline preload="metadata" aria-label={stack.label} />
+						<div class="bar"><span>Source · Received</span><a href={stack.href}>Cell evidence</a></div>
+					</div>
+				))}
+			</div>
+			<div class="bar controls">
+				<button type="button" data-play disabled>Play both</button>
+				<input type="range" data-seek min="0" max="0" step="any" value="0" aria-label="Seek both videos" disabled />
+				<output data-time>0.00 s</output>
+				<label>Speed <select name="speed">{[0.25,0.5,1,1.5,2].map(rate=><option value={rate} selected={rate===1}>{rate}×</option>)}</select></label>
+				<label>Audio <select name="sound"><option>Muted</option><option>Stack A</option><option>Stack B</option></select></label>
+			</div>
+			<p role="alert" />
+			<h2>Timeline</h2>
+			<p><span class="key">Stack A</span> <span class="key dashed">Stack B</span> · Zero marks scoring after {config.warmup} s of warmup. Select a moment to seek both clips.</p>
+			<p role="status">Loading timelines…</p>
+			<div class="plot" />
+			<div class="pair readings" />
+			<noscript>Enable JavaScript to synchronize the videos, or open either cell for individual clips.</noscript>
+			{run.kind !== "synthetic" && <p>Resized, looped and numbered clips from <a href="https://durian.blender.org/">Sintel</a>, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. Speech from <a href="https://github.com/google/visqol/tree/v3.3.3/testdata/clean_speech">ViSQOL</a>, Apache 2.0.</p>}
+		</section>
+	)}
+</Page>
+<script>
+	import "@/scripts/comparator";
+</script>
+<style>
+	section, .side { display: grid; gap: .8rem; min-width: 0; }
+	.pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }
+	.side, .controls { background: var(--surface); padding: .8rem; border: 1px solid var(--rule); border-radius: 8px; }
+	label { display: flex; align-items: center; gap: .6rem; font-weight: 600; }
+	select { min-width: 0; flex: 1; }
+	video { width: 100%; aspect-ratio: 32/9; background: black; border-radius: 4px; }
+	input { flex: 1; min-width: 7rem; accent-color: var(--ink); }
+	output, .readings { font-variant-numeric: tabular-nums; }
+	output { min-width: 5rem; }
+	.side .bar, .readings, [role=status] { font-size: .9rem; color: var(--soft); }
+	.key::before { content: ""; display: inline-block; width: 2rem; border-top: 2px solid; vertical-align: middle; margin-right: .45rem; }
+	.dashed::before { border-top-style: dashed; margin-left: 1rem; }
+	.plot { cursor: crosshair; min-width: 0; overflow-x: auto; }
+	[role=alert]:empty { display: none; }
+	@media (max-width: 44rem) { .pair { grid-template-columns: minmax(0,1fr); } }
+</style>

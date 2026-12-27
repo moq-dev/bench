@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { comparison, intervals, select } from "@/lib/compare";
 import type { Metric } from "@/lib/data";
 import { contrast, DARK, heated, ink, LIGHT, scale } from "@/lib/heat";
+import { cards, extras } from "@/lib/method";
 import { beside, between, format, pairs, readout, type Value } from "@/lib/readout";
+import { command, hashes } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
@@ -148,6 +152,60 @@ test("rows are alphabetical within each path shape, whoever made them", () => {
 		const labels = adapters.map((adapter) => adapter.label);
 		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
 	}
+});
+
+test("comparator selection is alphabetical and respects the requested mode", () => {
+	const key = Object.keys(run.scenarios)[0];
+	const config = comparison(run, key);
+	const group = config.modes[0];
+	expect(group.stacks.map((stack) => stack.label)).toEqual(
+		[...group.stacks.map((stack) => stack.label)].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+	);
+	const picked = select(
+		config,
+		new URLSearchParams({ mode: group.mode, a: group.stacks[1].id, b: group.stacks[0].id, seed: "2" }),
+	);
+	expect(picked?.pair.map((stack) => stack.id)).toEqual([group.stacks[1].id, group.stacks[0].id]);
+	expect(picked?.pair[0].folder).toContain(`/${group.mode}/2/`);
+	expect(select(config, new URLSearchParams("a=bogus&seed=999"))?.pair.map((stack) => stack.id)).toEqual(
+		group.stacks.slice(0, 2).map((stack) => stack.id),
+	);
+	expect(select({ ...config, modes: [] }, new URLSearchParams())).toBeUndefined();
+	for (const mode of ["sender", "receiver"] as const) {
+		const only = { ...config, modes: [{ ...group, mode }] };
+		const missing = mode === "sender" ? "receiver" : "sender";
+		expect(select(only, new URLSearchParams({ mode: missing }))).toBeUndefined();
+		expect(select(only, new URLSearchParams({ mode }))?.mode).toBe(mode);
+		expect(select(only, new URLSearchParams())?.mode).toBe(mode);
+		expect(select(only, new URLSearchParams("mode=unsupported"))?.mode).toBe(mode);
+	}
+});
+
+test("the wire series uses origin-relative milliseconds and per-direction outermost counters", () => {
+	const first = JSON.stringify({
+		time_ms: 1000,
+		up: { bytes: 100, drops: 1, backlog: 123 },
+		down: { bytes: 200, drops: 2, backlog: 0 },
+	});
+	const second = JSON.stringify({
+		time_ms: 1125,
+		up: { bytes: 200, drops: 3, backlog: 0 },
+		down: { bytes: 450, drops: 3, backlog: 12 },
+	});
+	expect(intervals([first, second].join("\n"), "sender", 1)).toEqual([{ from: 0, to: 0.125, bps: 6400, drops: 2 }]);
+	expect(intervals([first, second].join("\n"), "receiver", 1)).toEqual([{ from: 0, to: 0.125, bps: 16000, drops: 1 }]);
+	expect(() => intervals(first, "sender", 1)).toThrow("Missing wire samples");
+	expect(() => intervals([second, first].join("\n"), "sender", 1)).toThrow("Wire counters went backwards");
+	expect(() => intervals('{"up":{}}', "sender", 1)).toThrow("Invalid wire counters");
+});
+
+test("receipt commands select the exact A/V and Voice cells", () => {
+	expect(command("av", "moq-js-direct/livetok-parity/low-bw/sender", 3)).toContain(
+		"runner .tmp/reproduce/moq-js-direct/livetok-parity/low-bw/sender/3 --adapter moq-js-direct --suite livetok-parity --scenario low-bw --mode sender --seed 3",
+	);
+	expect(command("voice", "moq-js-direct/nat-rebind/sender", 2)).toContain(
+		"runner.voice .tmp/reproduce/moq-js-direct/nat-rebind/sender/2 --adapter moq-js-direct --profile nat-rebind --seed 2",
+	);
 });
 
 test("heat text is readable on every step", () => {
@@ -297,4 +355,78 @@ test("ties, constant axes and partial seeds retain their numeric seed identities
 	expect(sample([10, 2, 2], [3, 2, 2], [20, 2, 2]).points[0].seed).toBe(3);
 	expect(sample([1, null, 1], [2, 2, null]).points).toEqual([]);
 	expect(sample([1, null, 1], [5, 0, 0]).points[0]).toMatchObject({ seed: 5, x: 0, y: 0 });
+});
+
+test("cards keep receiver evidence and CPU maxima within the requested scenario", () => {
+	const local = structuredClone(run);
+	const key = "livetok-parity/bw-drop";
+	const id = "webrtc-livekit-sfu";
+	const prefix = `${id}/${key}/`;
+	local.cells[prefix + "sender"] = { status: "void", reason: "preview" };
+	const receiver = local.cells[prefix + "receiver"];
+	if (receiver.status !== "ok") throw new Error("missing receiver");
+	receiver.seeds[3].cpu_limited_pct = 1.9;
+	local.scenarios[key].links.receiver.down.delay_ms = 37;
+	const example = () => cards(local, key).find((card) => card.id === id);
+	expect(example()?.source?.url).toContain(prefix + "receiver/1/adapter.json");
+	expect(example()?.facts).toContainEqual(["Propagation delay", "37 ms on the impaired downlink"]);
+	expect(example()?.cpu).toBe(1.9);
+	local.cells[prefix + "receiver"] = { status: "missing", reason: "preview" };
+	expect(example()?.source).toBeNull();
+});
+
+test("cards read signaling sockets on both ends, including a rebind and LiveKit's missing local address", () => {
+	const local = "10.231.0.1:40001";
+	const remote = "10.231.0.2:50000";
+	expect(
+		extras({
+			signaling: [{ local, remote, monotonic_ms: 0 }],
+			agent: {
+				signaling: [
+					{ local: remote, remote: local, monotonic_ms: 0 },
+					{ local: remote, remote: "10.231.0.3:40001", monotonic_ms: 5002 },
+				],
+			},
+		}),
+	).toEqual([["Signaling path", "On impaired link · 10.231.0.2, 10.231.0.1, 10.231.0.3"]]);
+	expect(extras({ signaling: [{ local: null, remote: "10.231.0.2:7880", monotonic_ms: 0 }] })).toEqual([
+		["Signaling path", "On impaired link · 10.231.0.2"],
+	]);
+	expect(extras({})).toEqual([["Signaling path", "Not observed"]]);
+});
+
+test("cards distinguish video limits from observed targets and ignore Opus renditions", () => {
+	expect(extras({ video_codec: "h264" })).toContainEqual(["Video bitrate target", "Not observed"]);
+	expect(
+		extras({
+			video_codec: "h264",
+			audio_decoder: "libopus",
+			simulcast: { encodings: [{ rid: "q", max_bitrate: 160000 }] },
+		}),
+	).toEqual([
+		["Signaling path", "Not observed"],
+		["Audio decoder", "libopus"],
+		["Video bitrate limits", "q · 160000 bps"],
+	]);
+	expect(
+		extras({
+			publisher_reports: [
+				{ renditions: { "0.avc3": { bitrate: 1000 }, "1.opus": { bitrate: 32000 } } },
+				{ renditions: { "0.avc3": { bitrate: 3000 }, "video/low": { bitrate: 500 }, audio: { bitrate: 32000 } } },
+				{ renditions: { "0.avc3": { bitrate: 2000 } } },
+			],
+		}),
+	).toContainEqual(["Video targets, first / highest observed", "0.avc3 · 1000 / 3000 bps, video/low · 500 / 500 bps"]);
+});
+
+test("receipts check both raw files before showing a corpus digest", async () => {
+	const corpus = "a".repeat(64);
+	const profile = new TextEncoder().encode("seed = 1");
+	const report = new TextEncoder().encode(JSON.stringify({ corpus_manifest_sha256: corpus }));
+	const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+	const manifest = { "x/profile.toml": { sha256: digest(profile) }, "x/report.json": { sha256: digest(report) } };
+	expect(await hashes("x/", manifest, profile.buffer, report.buffer)).toEqual({ profile: digest(profile), corpus });
+	await expect(hashes("x/", manifest, report.buffer, report.buffer)).rejects.toThrow("profile.toml");
+	await expect(hashes("x/", manifest, profile.buffer, profile.buffer)).rejects.toThrow("report.json");
+	expect(() => command("av", "bad/../clean/sender", 1)).toThrow("Invalid");
 });
