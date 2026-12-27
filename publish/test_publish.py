@@ -411,6 +411,18 @@ class Cases:
         pull(self.bucket, self.root / "site")
         self.assertEqual(sorted(path.name for path in (self.root / "site").rglob("*.json")), sorted([*LATEST, "run.json", "run.json"]))
 
+    def test_contention_reruns_are_published_and_bounded(self):
+        rerun = dict(cell=str(self.impaired.path), seed=1, attempt=1, reason="contended host", timestamp_utc="2026-12-27T18:00:00Z")
+        root = self.copy()
+        self.rewrite(root / "index.json", lambda value: value.update(contention_reruns=[rerun]))
+        self.publish(root)
+        description = self.held(self.held(self.suite.LATEST)["runs"][0]["run"])
+        self.assertEqual(description["contention_reruns"], [rerun])
+        root = self.copy()
+        self.rewrite(root / "index.json", lambda value: value.update(contention_reruns=[rerun] * 3))
+        with self.assertRaisesRegex(ValueError, "at most 2"):
+            self.suite.check(root)
+
     def test_before_the_first_run_the_site_gets_an_empty_list(self):
         pull(self.bucket, self.root / "site")
         self.assertEqual(sorted(path.name for path in (self.root / "site").rglob("*.json")), LATEST)

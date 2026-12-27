@@ -683,6 +683,13 @@ class VoiceRunner(Isolated):
             with self.assertRaisesRegex(ValueError, "unsupported voice report"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
 
+    def test_index_carries_contention_rerun_provenance(self):
+        cells = [VoiceCell("ws-opus", "clean")]
+        completed = receipts(self.root, cells, VOICE_SEEDS, bundle.REQUIRED, json.dumps(good_report()), bundle.fingerprint)
+        rerun = dict(cell=str(cells[0].path), seed=1, attempt=1, reason="contended host", timestamp_utc="2026-12-27T18:00:00Z")
+        with patch.object(bundle, "voice_matrix", return_value=cells):
+            self.assertEqual(index(self.root, completed, [rerun])["contention_reruns"], [rerun])
+
     def test_only_live_capture_keeps_a_second_of_step_margin(self):
         from adapters.voice_live import Live
 

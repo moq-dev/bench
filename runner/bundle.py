@@ -202,10 +202,11 @@ class Diagnostic:
         destination.rename(final)
 
 
-def index(root: Path, completed: dict[tuple[Cell, int], dict]):
+def index(root: Path, completed: dict[tuple[Cell, int], dict], contention_reruns=()):
     """Only the runner adds a receipt after successful capture, verification and grading."""
     cells = {}
     for cell, found in reports(root, completed, matrix(), SEEDS, fingerprint):
         runs = [metrics(report, cell.dynamic) for report in found]
         cells[str(cell.path)] = {key: summarize([run[key] for run in runs]) for key in runs[0]}
-    return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY, cells=cells)
+    return dict(epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=SEEDS, policy=POLICY,
+                contention_reruns=list(contention_reruns), cells=cells)

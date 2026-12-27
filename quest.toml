@@ -35,7 +35,7 @@ run = "python3 -m unittest -v runner.test_runner"
 
 [tests.batch]
 tier = "pr"
-paths = ["runner/__init__.py", "runner/test_batch.py", "runner/batch.py", "runner/testing.py", "runner/netns.py", "grader/*.py", "grader/voice/**"]
+paths = ["runner/__init__.py", "runner/test_batch.py", "runner/batch.py", "runner/host.py", "runner/testing.py", "runner/netns.py", "grader/*.py", "grader/voice/**"]
 run = "python3 -m unittest -v runner.test_batch"
 
 [tests.build]

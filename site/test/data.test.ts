@@ -20,16 +20,36 @@ test("never mixes up the suites, whose schemas share numbers", () => {
 	expect(() => accept(rawVoice())).toThrow("unknown format 1 for voice");
 	expect(() => acceptVoice(raw())).toThrow("unknown format 1 for av");
 	expect(() => acceptVoice({ ...rawVoice(), schema_version: 5 })).toThrow("schema version 5");
-	expect(() => accept({ ...raw(), schema_version: 14 })).toThrow("schema version 14");
+	expect(() => accept({ ...raw(), schema_version: 15 })).toThrow("schema version 15");
+});
+
+test("validates bounded host-contention provenance", () => {
+	const rerun = {
+		cell: "stack/clean/sender",
+		seed: 1,
+		attempt: 1,
+		reason: "contended host",
+		timestamp_utc: "2026-12-27T18:00:00Z",
+	};
+	const av = accept({ ...raw(), contention_reruns: [rerun] });
+	expect(av.contention_reruns).toEqual([rerun]);
+	for (const bad of [
+		{ ...rerun, reason: "" },
+		{ ...rerun, attempt: 3 },
+		{ ...rerun, timestamp_utc: "tomorrow" },
+	]) {
+		expect(() => accept({ ...raw(), contention_reruns: [bad] })).toThrow("malformed contention_reruns");
+	}
+	expect(() => accept({ ...raw(), contention_reruns: [rerun, rerun, rerun] })).toThrow("too many contention_reruns");
 });
 
 test("requires the new rate and two-way blackout only in the new schemas", () => {
 	const av = raw();
-	expect(av.schema_version).toBe(13);
+	expect(av.schema_version).toBe(14);
 	av.metrics["video.vmaf.mean"].with = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"];
 	expect(() => accept(av)).toThrow("needs link.offered_bitrate_bps");
 	const call = rawVoice();
-	expect(call.schema_version).toBe(18);
+	expect(call.schema_version).toBe(19);
 	call.scenarios["blackout-1500-mid"].links.down.steps = [];
 	expect(() => acceptVoice(call)).toThrow("both directions");
 });

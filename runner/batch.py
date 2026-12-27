@@ -7,10 +7,13 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from itertools import groupby, islice
 from pathlib import Path
 
 import psutil
+
+from . import host
 
 # Round up the measured 2.9 GB raw 70 s capture for audio scratch and the MP4.
 # VMAF reads both streams through pipes. Voice needs ~3 MB per call plus up to
@@ -18,6 +21,7 @@ import psutil
 DISK_BYTES, VOICE_DISK_BYTES = 4 * 10**9, 10 * 10**6
 MEMORY_BYTES = 2 * 10**9  # A Voice worker peaks at 1.6 GB.
 VOICE_BATCH = 64
+MAX_CONTENTION_RETRIES = 2
 # The kernel kills all that a grader started when the runner dies, however it dies. Without a
 # failure, `unshare` exits only after the last of those processes. The shell, given the runner's PID
 # as `$0`, stops a grader whose runner died before `setpriv` could ask for that.
@@ -41,8 +45,11 @@ def workspace(stage, diagnostic):
             raise
 
 
-def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, diagnostic=None, per_capture=lambda cell, work: ()):
+def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=False, diagnostic=None,
+            per_capture=lambda cell, work: (), contention_reruns=None):
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
+    contention_reruns = [] if contention_reruns is None else contention_reruns
+    contention_count = 0
     def impaired(job):
         return not clean(job[0])
 
@@ -57,10 +64,26 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
                 captures = []
                 for number, (cell, seed) in enumerate(batch):
                     work = tmp / ("work" if diagnostic else str(number))
-                    work.mkdir()
-                    # No capture competes with writes that the stamper, a grader or another capture left behind.
-                    subprocess.run(["sync", "-f", stage], check=True)
-                    source = record(cell, seed, work)
+                    while True:
+                        work.mkdir()
+                        # No capture competes with writes that the stamper, a grader or another capture left behind.
+                        subprocess.run(["sync", "-f", stage], check=True)
+                        try:
+                            source = record(cell, seed, work)
+                        except host.ContendedHost as error:
+                            if diagnostic or contention_count >= MAX_CONTENTION_RETRIES:
+                                raise
+                            contention_count += 1
+                            contention_reruns.append({
+                                "cell": str(cell.path),
+                                "seed": seed,
+                                "attempt": contention_count,
+                                "reason": str(error),
+                                "timestamp_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                            })
+                            shutil.rmtree(work)
+                            continue
+                        break
                     destination = tmp / "graded" if diagnostic else stage / "bundle" / cell.path / str(seed)
                     captures.append((source, work, destination, *per_capture(cell, work)))
                 if voice:

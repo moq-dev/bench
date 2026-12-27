@@ -573,6 +573,12 @@ class Runner(Folder):
             with self.assertRaisesRegex(ValueError, "missing evidence"):
                 bundle.index(self.root, ready)
 
+    def test_index_carries_contention_rerun_provenance(self):
+        ready = receipts(self.root, [SENDER], SEEDS, bundle.EVIDENCE, json.dumps(report()), bundle.fingerprint)
+        rerun = dict(cell=str(SENDER.path), seed=1, attempt=1, reason="contended host", timestamp_utc="2026-12-27T18:00:00Z")
+        with patch.object(bundle, "matrix", return_value=[SENDER]):
+            self.assertEqual(bundle.index(self.root, ready, [rerun])["contention_reruns"], [rerun])
+
     def test_webtransport_without_local_port(self):
         cell = Cell("moq-js-direct", SENDER.group, SENDER.scenario, SENDER.mode)
         self.manifest.update(adapter=cell.adapter, topology="direct-browser-server", transport="webtransport",

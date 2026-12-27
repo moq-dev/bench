@@ -187,11 +187,12 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
             record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms, keep_failed=keep_failed)
             return source
 
+        contention_reruns = []
         completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
                             ROOT / "grader/voice/grade", (), accept, voice=True,
-                            diagnostic=diagnostic)
+                            diagnostic=diagnostic, contention_reruns=contention_reruns)
         if not diagnostic:
-            (bundle / "index.json").write_text(json.dumps(index(bundle, completed), indent=2) + "\n")
+            (bundle / "index.json").write_text(json.dumps(index(bundle, completed, contention_reruns), indent=2) + "\n")
 
 
 def main():

@@ -32,6 +32,35 @@ GAPS = ("missing", "void", "failed")
 # What a description of the machine that measured holds.
 HOST = dict(cpu=str, arch=str, cores=int, kernel=str)
 RUN_ID = re.compile(r"(\d{4}-\d\d-\d\dT\d{4}Z)-([0-9a-f]{7})")
+MAX_CONTENTION_RETRIES = 2
+CONTENTION_RERUN_KEYS = {"cell", "seed", "attempt", "reason", "timestamp_utc"}
+
+
+def validate_contention_reruns(value) -> list[dict]:
+    """Validate the bounded host-contention void log before it reaches a run description."""
+    if not isinstance(value, list) or len(value) > MAX_CONTENTION_RETRIES:
+        raise ValueError(f"contention_reruns must be a list of at most {MAX_CONTENTION_RETRIES} records")
+    for record in value:
+        if not isinstance(record, dict) or set(record) != CONTENTION_RERUN_KEYS:
+            raise ValueError("malformed contention_reruns record")
+        if type(record["cell"]) is not str or not record["cell"]:
+            raise ValueError("malformed contention_reruns cell")
+        if type(record["seed"]) is not int or record["seed"] < 0:
+            raise ValueError("malformed contention_reruns seed")
+        if type(record["attempt"]) is not int or not 1 <= record["attempt"] <= MAX_CONTENTION_RETRIES:
+            raise ValueError("malformed contention_reruns attempt")
+        if type(record["reason"]) is not str or not record["reason"]:
+            raise ValueError("malformed contention_reruns reason")
+        timestamp = record["timestamp_utc"]
+        if type(timestamp) is not str:
+            raise ValueError("malformed contention_reruns timestamp_utc")
+        try:
+            parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValueError("malformed contention_reruns timestamp_utc") from error
+        if parsed.tzinfo is None or parsed.utcoffset() is None or parsed.utcoffset().total_seconds() != 0:
+            raise ValueError("malformed contention_reruns timestamp_utc")
+    return value
 
 
 def started_at(run_id: str) -> str:
@@ -143,7 +172,11 @@ def complete(root: Path, cells, seeds, capture, index) -> tuple[dict, dict[str, 
     if extra:
         raise ValueError(f"unexpected files in the bundle: {sorted(extra)[:5]}")
     # Recompute the summaries, since index.json is the only file no hash covers.
-    expected = json.loads(json.dumps(index(root, completed)))
+    index_data = json.loads((root / "index.json").read_text())
+    if not isinstance(index_data, dict):
+        raise ValueError("index.json must be an object")
+    contention_reruns = validate_contention_reruns(index_data.get("contention_reruns"))
+    expected = json.loads(json.dumps(index(root, completed, contention_reruns)))
     if json.loads((root / "index.json").read_text()) != expected:
         raise ValueError("index.json does not match the evidence")
     return captures, files
@@ -219,11 +252,14 @@ def header(run_id: str, commit: str) -> dict:
 
 
 def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_id: str, commit: str, kind: str,
-             host: dict, seeds: list[int] = SEEDS) -> dict:
+             host: dict, seeds: list[int] = SEEDS, contention_reruns=None) -> dict:
     """Build run.json, giving every cell of the matrix either numbers or the reason it has none."""
+    contention_reruns = [] if contention_reruns is None else contention_reruns
+    validate_contention_reruns(contention_reruns)
     cells, versions = tabulate(matrix(), captures, gaps, kind)
     return dict(
         header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds,
+        contention_reruns=list(contention_reruns),
         warmup_s=POLICY["warmup_s"], host=host, metrics=CATALOG["metrics"],
         suites={group: dict(CATALOG["suites"][group], scenarios=list(names)) for group, names in GROUPS.items()},
         scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},

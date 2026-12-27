@@ -26,3 +26,15 @@ const { run } = Astro.props;
 		<li><h3>All or nothing</h3><p>A run is published only when every cell passes. A cell that did not reads <b>{GAPS.missing}</b>, <b>{GAPS.void}</b> or <b>{GAPS.failed}</b>.</p></li>
 	</ul>
 </section>
+
+{run.contention_reruns?.length ? (
+	<section aria-labelledby="run-provenance">
+		<h2 id="run-provenance">Run provenance</h2>
+		<p>{run.contention_reruns.length} capture {run.contention_reruns.length === 1 ? "rerun was" : "reruns were"} caused by host contention. The voided attempts remain listed here.</p>
+		<ul>
+			{run.contention_reruns.map((rerun) => (
+				<li><code>{rerun.cell}</code>, seed {rerun.seed}, {rerun.reason}</li>
+			))}
+		</ul>
+	</section>
+) : null}

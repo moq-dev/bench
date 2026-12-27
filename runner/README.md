@@ -354,7 +354,7 @@ The reverse path uses `seed ^ 0x5A17` so feedback has a distinct loss
 sequence in both sender and receiver modes. The runner verifies both
 seeds against the kernel readback.
 
-In A/V schema 13, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
+In A/V schema 13 and later, `scored` holds raw `tc` queue and egress filter counters as the warmup ends
 and as the clip ends. Each veth has a `clsact` match-all pass action that counts
 bytes before drops. Its growth in the media direction is `verdict.offered_bytes`.
 The filter reads bracket the queue reads in the same two batches.
@@ -476,8 +476,11 @@ An adapter that starves itself keeps its result. The wait rule ignores:
   runner itself was denied some cores.
 
 One case stays ambiguous. When an adapter's own threads queue behind each other
-while other work also runs, the wait counts as contention. Rerun on a quiet
-host, where the last rule keeps the result.
+while other work also runs, the wait counts as contention. The full runner
+allows at most two capture reruns for these voids across the whole run. It
+discards each voided capture and records its cell, seed, reason and UTC time in
+`index.json` and the published run provenance. A third contention void aborts
+the run. Diagnostic captures never retry.
 
 The Clean gates, `[clean]` in the [policy](../profiles/epoch-1/policy.toml), enforce objective
 capture integrity only, on the scored window of every seed. They also require native 1280×720 in
@@ -605,7 +608,7 @@ the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitt
 floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
 rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
 
-Voice schema 18 pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
+Voice schema 18 and later pairs `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms`. The latter counts
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 

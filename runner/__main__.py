@@ -150,13 +150,16 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
             return source
 
         measure_kwargs = {"diagnostic": diagnostic}
+        contention_reruns = []
+        if "contention_reruns" in inspect.signature(measure).parameters:
+            measure_kwargs["contention_reruns"] = contention_reruns
         if "per_capture" in inspect.signature(measure).parameters:
             measure_kwargs["per_capture"] = step_options
         completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,
                             ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept,
                             **measure_kwargs)
         if not diagnostic:
-            result = index(bundle, completed)
+            result = index(bundle, completed, contention_reruns)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
 
 
