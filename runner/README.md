@@ -356,7 +356,7 @@ a profile field it cannot apply.
 
 Voice puts a whole profile in one `netem` behind the first stage, which also
 bounds its queue by 1200-byte packets. [`fixtures/tc.json`](fixtures/tc.json)
-locks the `tc` commands of every epoch-1 profile in both suites.
+locks the `tc` commands of every current profile in both suites.
 
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
@@ -432,7 +432,7 @@ Profile steps count from the end of the warmup and always follow a 10-second
 scored baseline. The upstream `av-bloat` had a 30-second lead-in, which is now the
 shared warmup plus that baseline.
 
-Every scenario must add something no other one tests. Neither epoch-1 suite
+Every scenario must add something no other one tests. Neither suite
 tests burst grants (`cellular-bursty`). Voice also omits the other cellular
 profiles because their caps leave the Opus rows uncongested. A/V omits
 `av-staircase`, which drops twice over the range `av-bloat` crosses at once.

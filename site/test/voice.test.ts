@@ -161,7 +161,7 @@ test("every caller test runs at the same max latencies, and a stack without one 
 test("a max latency marks the bars it applies to, unless it is off the scale", () => {
 	const marks = [...at("/voice/").matchAll(/<u style="right:([\d.]+)%"/g)].map(([, right]) => Number(right));
 	expect(marks.length).toBeGreaterThan(0);
-	for (const right of marks) expect(right).toBeLessThan(100);
+	for (const right of marks) expect(right).toBeLessThanOrEqual(100);
 	// Replies have no limit, so their charts have no mark and no column for it.
 	const reply = at("/voice/").split('aria-labelledby="reply"')[1].split("</section>")[0];
 	expect(reply).not.toContain("<u ");

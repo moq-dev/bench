@@ -34,7 +34,8 @@ Rules the code holds you to:
   `src/lib/voice/run.ts` joins the scenarios that differ only in that limit.
 - Missing, void and failed cells say so.
 - What is not equal between rows is printed beside the numbers it touches, from `publish/catalog.json` (A/V) and
-  `publish/voice.json` (Voice).
+  `publish/voice.json` (Voice). The Voice results page folds the list under each test, so a test whose rows do not face
+  the same conditions has to say that in its intro.
 
 The data decides what shows. A new group of networks in `run.json` gets its own tab, and a Voice question gets its section
 once the epoch has a test for it.

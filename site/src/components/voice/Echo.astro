@@ -2,7 +2,7 @@
 // What each stack with a microphone and a loudspeaker sends back while both sides talk.
 import { beside, GAPS, readout } from "@/lib/readout";
 import { rows } from "@/lib/views";
-import { canceller, cell, page, type VoiceRun } from "@/lib/voice/run";
+import { canceller, cell, ECHO, page, type VoiceRun } from "@/lib/voice/run";
 
 interface Props {
 	run: VoiceRun;
@@ -10,7 +10,6 @@ interface Props {
 }
 
 const { run, name } = Astro.props;
-const KEYS = ["aec.erle_db", "aec.double_talk_wer", "aec.speech_coverage_pct"];
 const groups = rows(run)
 	.map((group) => ({ ...group, stacks: group.adapters.flatMap((adapter) => {
 		const found = run.cells[cell(adapter.id, name)];
@@ -25,7 +24,7 @@ const groups = rows(run)
 			<tr>
 				<th scope="col">Stack</th>
 				<th scope="col">Echo canceller</th>
-				{KEYS.map((key) => <th scope="col" title={run.metrics[key].about}>{run.metrics[key].label}</th>)}
+				{ECHO.map((key) => <th scope="col" title={run.metrics[key].about}>{run.metrics[key].label}</th>)}
 			</tr>
 		</thead>
 		{groups.map((group) => (
@@ -36,12 +35,12 @@ const groups = rows(run)
 						{found.status === "ok" ? (
 							<Fragment>
 								<td>{canceller(Object.values(found.seeds)[0].canceller)}</td>
-								{KEYS.map((key) => {
+								{ECHO.map((key) => {
 									const value = readout(run, found, key);
 									return <td title={[value.range, ...value.paired.map((other) => beside(other))].filter(Boolean).join(", ")}><b>{value.text}</b></td>;
 								})}
 							</Fragment>
-						) : <td class="gap" colspan={1 + KEYS.length}><b>{GAPS[found.status]}</b> <span>{found.reason}</span></td>}
+						) : <td class="gap" colspan={1 + ECHO.length}><b>{GAPS[found.status]}</b> <span>{found.reason}</span></td>}
 					</tr>
 				))}
 			</tbody>

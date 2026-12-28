@@ -202,10 +202,29 @@ export function conditions(scenario: VoiceScenario): string[] {
 	return found;
 }
 
-/** The metrics that the results page shows for a group. The caller's own side is what every other test is about. */
+/** What the results page draws for a test, by the direction it impairs: a delay, what was lost, and what is said beside them. */
+export const PRICES = {
+	up: {
+		late: "uplink.end_of_turn_ms",
+		lost: "uplink.wer",
+		also: ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
+	},
+	down: {
+		late: "downlink.latency_ms.p95",
+		/** Shown as what it falls short of 100% by. */
+		lost: "downlink.speech_coverage_pct",
+		also: ["downlink.audio_coverage_pct", "downlink.underruns"],
+	},
+};
+
+/** What it shows for the echo test. */
+export const ECHO = ["aec.erle_db", "aec.double_talk_wer", "aec.speech_coverage_pct"];
+
+/** Every metric that the results page shows for a group. */
 export function shown(run: VoiceRun, group: string): string[] {
-	const side = { reply: "downlink.", echo: "aec." }[group] ?? "uplink.";
-	return run.scenarios[run.groups[group].scenarios[0]].metrics.filter((key) => key.startsWith(side));
+	if (group === "echo") return ECHO;
+	const { late, lost, also } = PRICES[run.scenarios[run.groups[group].scenarios[0]].direction];
+	return [late, lost, ...also];
 }
 
 /** The notes that matter where a group's metrics are shown, or for one row of it. The rest are on the data page. */

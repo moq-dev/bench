@@ -4,7 +4,7 @@
 import type { Spread } from "@/lib/data";
 import { beside, between, format, GAPS, readout } from "@/lib/readout";
 import { PROTOCOLS, rows, short } from "@/lib/views";
-import { cell, choice, page, settings, tests, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
+import { cell, choice, PRICES, page, settings, tests, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
 import Picker from "./Picker.astro";
 
 interface Props {
@@ -19,19 +19,14 @@ interface Props {
 
 const SIDES = {
 	up: {
-		late: "uplink.end_of_turn_ms",
-		lost: "uplink.wer",
-		also: ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
+		...PRICES.up,
 		titles: ["Turn ends late", "Words wrong"],
 		/** What the time column says when the last of the speech never came. */
 		never: "end lost",
 	},
 	down: {
-		late: "downlink.latency_ms.p95",
-		/** Shown as what it falls short of 100% by. */
-		lost: "downlink.speech_coverage_pct",
-		also: ["downlink.audio_coverage_pct", "downlink.underruns"],
-		titles: ["Reply behind", "Reply lost"],
+		...PRICES.down,
+		titles: ["Reply behind, p95", "Reply lost"],
 		never: "never",
 	},
 };
@@ -96,7 +91,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 	{(panels.length > 1 || capped) && (
 		<div class="bar controls">
 			<Picker id={id} options={panels.map((panel) => panel.choice)} start={start} />
-			{capped && <p class="key"><i aria-hidden="true" />The max latency we set. A bar past it ran over.</p>}
+			{capped && <p class="key"><i aria-hidden="true" />The max latency we set. Normal network delay comes on top.</p>}
 		</div>
 	)}
 	{panels.map(({ name, groups }, panel) => (
@@ -134,6 +129,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 										const lines = [
 											`${titles[0]}: ${delay.text}`,
 											delay.range && `${delay.range}, IQR ${delay.iqr}`,
+											!delay.spread && delay.seeds.join(", "),
 											`${titles[1]}: ${said}`,
 											`${range(words.spread, words.range)}, IQR ${words.iqr}`,
 											...others.map((each) => `${each.label}: ${each.text}`),
@@ -143,13 +139,13 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 											<a class="run" href={href} data-tip={title} data-lines={lines.join("|")}>
 												<span class="hide">{title}: </span>
 												<span class="limit">{limit}</span>
-												<span class="late value">{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
+												<span class="late value"><span class="hide">{titles[0]}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
 												<span class="late track" aria-hidden="true">
 													<i class:list={{ never: !delay.spread }} style={`width:${delay.spread ? share(delay.spread.median, ends.late) : "100%"}`} />
-													{ms && ms < ends.late && <u style={`right:${share(ms, ends.late)}`} />}
+													{ms && ms <= ends.late && <u style={`right:${share(ms, ends.late)}`} />}
 												</span>
 												<span class="lost track" aria-hidden="true"><i style={`width:${share(amount, ends.lost)}`} /></span>
-												<span class="lost value">{said}</span>
+												<span class="lost value"><span class="hide">{titles[1]}: </span>{said}</span>
 												<span class="hide">{others.map((each) => `, ${beside(each)}`).join("")}</span>
 											</a>
 										);
