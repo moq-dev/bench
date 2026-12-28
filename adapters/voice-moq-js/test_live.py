@@ -14,7 +14,7 @@ from runner.test_voice import blame_host
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
 ROWS = ("moq-js-direct", "moq-js-relay")
-SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
+SCENARIOS = ("clean", "blackout-1500-mid-max-150", "blackout-1500-mid-max-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
 
 
 def offset(signal, reference):
@@ -49,7 +49,7 @@ class MoqJs(Live):
 
     def test_max_latency_reaches_the_agent(self):
         for row in ROWS:
-            folders = [self.folders[VoiceCell(row, f"pareto-1500-{budget}")] for budget in (150, 3000)]
+            folders = [self.folders[VoiceCell(row, f"blackout-1500-mid-max-{budget}")] for budget in (150, 3000)]
             with self.subTest(row=row), blame_host(folders):
                 tight, loose = map(self.manifest, folders)
                 self.assertEqual([tight["agent"]["max_latency_ms"], loose["agent"]["max_latency_ms"]], [150, 3000])

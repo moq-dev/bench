@@ -94,7 +94,7 @@ test("the build stops on an unknown schema version", async () => {
 	const nextVoice = rawVoice().schema_version + 1;
 	const voice = await build({ BENCH_DATA: folder({ voice: { ...rawVoice(), schema_version: nextVoice } }) });
 	expect(voice.code).not.toBe(0);
-	expect(voice.text).toContain(`unknown epoch 1, schema version ${nextVoice}`);
+	expect(voice.text).toContain(`unknown epoch ${rawVoice().epoch}, schema version ${nextVoice}`);
 }, 30_000);
 
 test("a public build stops on data that was not published", async () => {
@@ -153,7 +153,7 @@ test("a public build with only Voice calls is about nothing else", async () => {
 	expect(home).not.toContain("Video calls");
 	// The same page answers at both addresses, and search engines keep the one that lasts.
 	expect(home).toContain('rel="canonical" href="https://bench.moq.dev/voice/"');
-	expect(texts(home, "h1")).toEqual(["How live transports carry Voice AI under impairment"]);
+	expect(texts(home, "h1")).toEqual(["What a bad network does to a voice AI call"]);
 	expect(pages.filter((page) => !calls(page))).toEqual(["/404.html", "/"]);
 	expect(pages).toContain("/voice/");
 	expect(pages).toContain("/voice/data/");

@@ -8,14 +8,17 @@ interface Props {
 	/** Leave out the names where the page is about one stack. */
 	bare?: boolean;
 	title?: string;
+	/** Say how many there are, and list them on request. */
+	fold?: boolean;
 }
 
-const { run, notes, bare = false, title = "Not equal here" } = Astro.props;
+const { run, notes, bare = false, title = "Not equal here", fold = false } = Astro.props;
+const List = fold ? "details" : "div";
 ---
 
 {notes.length > 0 && (
-	<div class="notes">
-		{title && <h3>{title}</h3>}
+	<List class="notes">
+		{fold ? <summary>{notes.length === 1 ? "1 thing isn't" : `${notes.length} things aren't`} equal between these stacks</summary> : title && <h3>{title}</h3>}
 		<ul>
 			{notes.map((note) => (
 				<li>
@@ -25,7 +28,7 @@ const { run, notes, bare = false, title = "Not equal here" } = Astro.props;
 				</li>
 			))}
 		</ul>
-	</div>
+	</List>
 )}
 
 <style is:global>
@@ -33,6 +36,15 @@ const { run, notes, bare = false, title = "Not equal here" } = Astro.props;
 		display: grid;
 		gap: 0.4rem;
 		font-size: 0.95rem;
+	}
+
+	.notes summary {
+		color: var(--soft);
+		cursor: pointer;
+	}
+
+	.notes summary + ul {
+		padding-top: 0.6rem;
 	}
 
 	.notes h3 {

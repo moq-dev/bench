@@ -1,9 +1,10 @@
 ---
-import "@fontsource-variable/archivo/standard.css";
+import "@fontsource-variable/bricolage-grotesque/wght.css";
+import "@fontsource-variable/dm-sans/wght.css";
 import "@/styles/global.css";
 import { type AnyRun, runs } from "@/lib/data";
 import { DARK, LIGHT, variables } from "@/lib/heat";
-import { day } from "@/lib/views";
+import { day, type Protocol } from "@/lib/views";
 
 interface Props {
 	title: string;
@@ -14,9 +15,11 @@ interface Props {
 	tab?: string;
 	/** Where search engines should look, if not here. */
 	canonical?: string;
+	/** What the page's one stack speaks, which colors its charts. */
+	protocol?: Protocol;
 }
 
-const { title, description, run, tab, canonical = Astro.url.pathname } = Astro.props;
+const { title, description, run, tab, canonical = Astro.url.pathname, protocol } = Astro.props;
 const root = run?.suite === "voice" ? "/voice/" : "/";
 const tabs = run && [
 	...("suites" in run
@@ -49,8 +52,8 @@ const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		{run && <link rel="alternate" type="application/json" href={run.suite === "voice" ? "/voice-latest.json" : "/latest.json"} title="Latest run" />}
 		<meta name="color-scheme" content="light dark" />
-		<meta name="theme-color" content="#eef2eb" media="(prefers-color-scheme: light)" />
-		<meta name="theme-color" content="#0f1512" media="(prefers-color-scheme: dark)" />
+		<meta name="theme-color" content="#f7f9fc" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
 		<style is:inline set:html={heat} />
 	</head>
 	<body>
@@ -69,7 +72,7 @@ const heat = `:root{${variables(LIGHT)}}@media (prefers-color-scheme:dark){:root
 				</nav>
 			)}
 		</header>
-		<main id="main"><slot /></main>
+		<main id="main" data-protocol={protocol}><slot /></main>
 		<footer>
 			{run && (
 				<p>

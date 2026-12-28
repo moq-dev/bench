@@ -91,7 +91,7 @@ export function cards(run: Run | VoiceRun, scenario?: string) {
 				facts.push(
 					["Audio encoder / decoder", `${seed.encoder} / ${seed.decoder}`],
 					["Audio codec", `${seed.codec.name} · ${seed.codec.bits_per_second} bps`],
-					["Latency budget", budget(config.min_latency_ms, config.budget_ms, seed.min_latency_ms, seed.budget_ms)],
+					["Max latency", budget(config.min_latency_ms, config.budget_ms, seed.min_latency_ms, seed.budget_ms)],
 					["Scenario disclosure", config.about],
 				);
 			}

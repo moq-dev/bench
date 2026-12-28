@@ -290,7 +290,7 @@ class Reports(unittest.TestCase):
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
             sweep = files["voice-latest/charts/budget-500-2500.svg"]
-            for label in [*VOICE_ROWS, "750 ms", "350 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", "Lost at end ms", 'class="outage"']:
+            for label in [*VOICE_ROWS, "150 ms", "750 ms", "3000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", "Lost at end ms", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
             self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
@@ -820,7 +820,7 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ROWS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
-        self.assertEqual(len(described), 21)
+        self.assertEqual(len(described), 30)
         self.assertNotIn("cellular", catalog["groups"])
         for scenario in described.values():
             if "blackout_ms" in scenario:
@@ -828,14 +828,11 @@ class Voice(Cases, unittest.TestCase):
                     self.assertEqual([step["loss_pct"] for step in link["steps"]], [100, 0])
                     self.assertEqual(link["bits_per_second"] is None, way != scenario["direction"])
         grouped = {name: group["scenarios"] for name, group in voice.groups(described).items()}
-        # The sweep borrows its default budget from the dropout tests. Nothing else is in two groups.
-        borrowed = ["blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"]
-        self.assertEqual(sorted(sum(grouped.values(), [])), sorted([*described, *borrowed]))
-        budgets = {}
-        for name in grouped["budget"]:
-            budgets.setdefault((described[name]["blackout_ms"], described[name]["placement"]), []).append(described[name]["budget_ms"])
-        self.assertEqual(budgets, {(500, "mid"): [150, 350, 750, 1500, 3000], (1500, "mid"): [150, 350, 750, 1500, 3000], (1500, "end"): [750, 1500]})
-        self.assertLessEqual(set(borrowed), set(grouped["budget"]))
+        self.assertEqual(sorted(sum(grouped.values(), [])), sorted(described))
+        # Each caller test comes at every limit, shortest first. Replies and echo have only the default.
+        for group, names in grouped.items():
+            limits = [described[name]["budget_ms"] for name in names]
+            self.assertEqual(limits, [750] * len(names) if group in ("reply", "echo") else [150, 750, 3000] * (len(names) // 3), group)
         self.assertLessEqual(catalog["scenarios"].keys(), described.keys())
         labels = Counter(text["label"] for text in described.values())
         self.assertEqual(set(labels.values()), {1}, labels)

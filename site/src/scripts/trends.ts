@@ -1,4 +1,4 @@
-// Draws one small chart per transport, all on the same scale and in the same color.
+// Draws one small chart per transport, all on the same scale and in its protocol's color.
 
 import type { Metric, Mode } from "@/lib/data";
 import { absent, between, format, GAPS } from "@/lib/readout";
@@ -19,9 +19,11 @@ const note = root?.querySelector<HTMLElement>(".note");
 const pins = root?.querySelector<HTMLElement>(".pins");
 const twin = root?.querySelector<HTMLElement>(".twin");
 if (!root || !form || !panels || !note || !twin || !pins) throw new Error("the trends markup changed");
-const config: { base: string; metrics: Record<string, Metric>; adapters: { id: string; label: string }[] } = JSON.parse(
-	root.querySelector("script")?.textContent ?? "",
-);
+const config: {
+	base: string;
+	metrics: Record<string, Metric>;
+	adapters: { id: string; label: string; protocol: string }[];
+} = JSON.parse(root.querySelector("script")?.textContent ?? "");
 const histories = keep<History>(async (network) => (await get(`${config.base}${network}.json`)).json());
 let turn = 0;
 
@@ -59,6 +61,7 @@ function domain(all: Point[][], key: string): [number, number] {
 
 interface Row {
 	label: string;
+	protocol: string;
 	points: Point[];
 	changes: ReturnType<typeof versionTransitions>;
 }
@@ -231,7 +234,7 @@ async function update() {
 		if (mine !== turn) return;
 		const rows = config.adapters
 			.filter(({ id }) => history[id])
-			.map(({ id, label }) => ({ label, points: history[id], changes: versionTransitions(history[id]) }));
+			.map(({ id, ...adapter }) => ({ ...adapter, points: history[id], changes: versionTransitions(history[id]) }));
 		const keys = lanes(config.metrics, metric);
 		const domains = keys.map((key) =>
 			domain(
@@ -245,6 +248,7 @@ async function update() {
 				const caption = document.createElement("figcaption");
 				caption.textContent = row.label;
 				figure.className = "card";
+				figure.dataset.protocol = row.protocol;
 				figure.append(caption, draw(row, keys, domains));
 				return figure;
 			}),

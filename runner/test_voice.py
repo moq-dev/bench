@@ -28,7 +28,7 @@ from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
-from grader.voice.report import EVIDENCE, SCHEMA_VERSION
+from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION
 
 # How a browser caller reports the device that played the reply.
 SPEAKER = {"audio_output_ms": 30}
@@ -40,7 +40,7 @@ def good_report(scenario="clean"):
     paired = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0,
                   clicks=2, buzz_ms=0, clipped_samples=4, true_peak_dbtp=0.1, loudness_lufs=-23,
                   dnsmos_sig=3.7, dnsmos_bak=4.1, dnsmos_ovr=3.4)
-    report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=1,
+    report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=EPOCH,
                   scenario=scenario, text_normalizer_version=TEXT_NORMALIZER_VERSION,
                   asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
                   uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, trailing_lost_ms=0),
@@ -171,23 +171,23 @@ class VoiceRunner(Isolated):
 
     def test_epoch_profiles_and_seeds(self):
         cells = list(voice_matrix())
-        self.assertEqual(len(cells), 151)
-        self.assertEqual(len(matrix.voice_profiles()), 21)
+        self.assertEqual(len(cells), 187)
+        self.assertEqual(len(matrix.voice_profiles()), 30)
         self.assertFalse(any(name.startswith("cellular-") for name in matrix.voice_profiles()))
         self.assertEqual(VOICE_SEEDS, (1, 2, 3))
         self.assertIn("nat-rebind", {cell.profile for cell in cells})
-        self.assertIn("pareto-500-150", {cell.profile for cell in cells})
         for cell in cells:
             self.assertIn("seed = 3", cell.profile_text(3))
-        # Every placement runs at the default budget, and the sweep changes only the budget.
-        for length in (500, 1500):
-            for placement in ("mid", "end"):
-                self.assertEqual(latency_budget(scenario_policy(f"blackout-{length}-{placement}")), 750)
-        sweep = {f"pareto-{length}-{budget}": (f"blackout-{length}-mid", budget) for length in (500, 1500) for budget in (150, 350, 1500, 3000)}
-        sweep["pareto-1500-1500-end"] = ("blackout-1500-end", 1500)
-        self.assertEqual(sweep.keys(), {cell.profile for cell in cells if scenario_policy(cell.profile)["kind"] == "uplink-pareto"})
-        for name, (default, budget) in sweep.items():
-            self.assertEqual(scenario_policy(name), {**scenario_policy(default), "kind": "uplink-pareto", "max_latency_ms": budget})
+        # Every caller test runs at the same three limits, which change nothing else. The limit does not cover replies.
+        self.assertEqual(matrix.VOICE_DEFAULT_LATENCY_MS, 750)
+        tests = {name for name in matrix.POLICY["scenarios"] if name != "aec" and not name.startswith("tts-")}
+        self.assertEqual(tests, {"clean", "nat-rebind", *(f"blackout-{ms}-{at}" for ms in (500, 1500) for at in ("mid", "end")),
+                                 *(f"cold-connect-{rtt}" for rtt in (20, 80, 200))})
+        sweep = {f"{name}-max-{limit}": (name, limit) for name in tests for limit in (150, 3000)}
+        self.assertEqual(set(matrix.voice_profiles()), {*matrix.POLICY["scenarios"], *sweep})
+        for name, (default, limit) in sweep.items():
+            self.assertEqual(latency_budget(scenario_policy(default)), 750)
+            self.assertEqual(scenario_policy(name), {**scenario_policy(default), "max_latency_ms": limit})
             self.assertEqual(VoiceCell("moq-js-direct", name).profile_text(1), VoiceCell("moq-js-direct", default).profile_text(1).replace(default, name))
 
     def test_profiles_time_their_steps_from_the_policy(self):
@@ -216,12 +216,14 @@ class VoiceRunner(Isolated):
         rows = {}
         for cell in voice_matrix():
             rows.setdefault(cell.adapter, set()).add(cell.profile)
-        swept = {name for name in matrix.voice_profiles() if scenario_policy(name)["kind"] == "uplink-pareto"}
+        swept = {name for name in matrix.voice_profiles() if "max_latency_ms" in scenario_policy(name)}
         for name, profiles in rows.items():
             self.assertEqual(profiles & swept, set() if not matrix.VOICE_ROWS[name].budgeted else swept, name)
             self.assertLessEqual({"blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"}, profiles)
-        copy = {**matrix.POLICY["scenarios"], "pareto-500-350": {**scenario_policy("pareto-500-350"), "max_latency_ms": 750}}
-        with patch.dict(matrix.POLICY, scenarios=copy), self.assertRaisesRegex(ValueError, "repeats another: pareto-500-350"):
+        with patch.object(matrix, "VOICE_SWEPT_LATENCY_MS", (150, 750)), self.assertRaisesRegex(ValueError, "repeats another: .*-max-750"):
+            matrix.validate_profiles()
+        copy = {**matrix.POLICY["scenarios"], "tts-blackout-501": scenario_policy("tts-blackout-500")}
+        with patch.dict(matrix.POLICY, scenarios=copy), self.assertRaisesRegex(ValueError, "repeats another: tts-blackout-501"):
             matrix.validate_profiles()
 
     def test_clean_and_publication(self):
@@ -238,7 +240,7 @@ class VoiceRunner(Isolated):
         report["uplink"]["audio_coverage_pct"] = 80
         clean(report)
         report = good_report()
-        report["epoch"] = 2
+        report["epoch"] = EPOCH + 1
         with self.assertRaises(ValueError):
             clean(report)
         with self.assertRaisesRegex(ValueError, "incomplete"):
@@ -573,7 +575,7 @@ class VoiceRunner(Isolated):
         self.assertEqual({cell.adapter for cell in cells if cell.profile == "aec"}, rows)
         # Every other pair of row and profile stays, but for the budgets that a row has none of.
         others = [name for name in matrix.voice_profiles() if name != "aec"]
-        swept = sum(scenario_policy(name)["kind"] == "uplink-pareto" for name in others)
+        swept = sum("max_latency_ms" in scenario_policy(name) for name in others)
         self.assertEqual(len(cells), len(matrix.VOICE_ROWS) * len(others) - sum(not row.budgeted for row in matrix.VOICE_ROWS.values()) * swept + len(rows))
         for name in matrix.VOICE_ROWS.keys() - rows:
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "no Voice cell"):
@@ -689,14 +691,14 @@ class VoiceRunner(Isolated):
             partial.popitem()
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 index(self.root, partial)
-            with patch.dict(bundle.POLICY, epoch=2), self.assertRaisesRegex(ValueError, "different epochs"):
+            with patch.dict(bundle.POLICY, epoch=EPOCH + 1), self.assertRaisesRegex(ValueError, "different epochs"):
                 index(self.root, completed)
             # A report from another epoch voids the bundle even with a matching receipt.
             report = path / "report.json"
-            report.write_text(json.dumps({**good_report(), "epoch": 2}))
+            report.write_text(json.dumps({**good_report(), "epoch": EPOCH - 1}))
             with self.assertRaisesRegex(ValueError, "changed evidence"):
                 index(self.root, completed)
-            with self.assertRaisesRegex(ValueError, "unsupported voice report"):
+            with self.assertRaisesRegex(ValueError, "mismatched Voice epoch"):
                 index(self.root, {**completed, (cell, seed): bundle.fingerprint(path)})
 
     def test_index_carries_contention_rerun_provenance(self):

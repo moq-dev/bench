@@ -1,6 +1,6 @@
 # Voice AI over WebSocket and TCP
 
-One Go executable serves both rows of the [Voice runner](../../runner/README.md#voice-ai-epoch-1-harness).
+One Go executable serves both rows of the [Voice runner](../../runner/README.md#voice-ai-harness).
 
 | Row | Subprotocol | Binary message |
 | --- | --- | --- |

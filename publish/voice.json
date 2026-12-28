@@ -1,12 +1,11 @@
 {
   "groups": {
-    "control": {"kind": "clean", "label": "Nothing goes wrong", "about": "No loss, no limit and 1 ms of delay each way. The control for every other test."},
-    "dropout": {"kind": "uplink-blackout", "label": "The line drops while the caller talks", "about": "Both directions lose every packet for a moment, then the line returns."},
-    "budget": {"kind": "uplink-pareto", "label": "How long to wait for lost speech", "about": "The same dropout again, with the agent told to wait a little or a lot for what is missing."},
-    "reply": {"kind": "downlink-blackout", "label": "The line drops while the agent talks", "about": "Both directions lose every packet starting half a second into the agent's reply."},
-    "connect": {"kind": "cold-connect", "label": "Talking before the call connects", "about": "The caller speaks at once, while the call is still being set up."},
-    "rebind": {"kind": "nat-rebind", "label": "Changing networks mid-sentence", "about": "The caller's address changes 5 seconds in, as it does when a phone leaves Wi-Fi."},
-    "echo": {"kind": "aec", "label": "Talking over the agent on a loudspeaker", "about": "The caller interrupts the reply, and the microphone hears both."}
+    "dropout": {"kind": "uplink-blackout", "label": "The network drops while the caller talks", "about": "Every packet is lost for a moment, then the network returns. A stack can wait for the missing speech, or skip it."},
+    "reply": {"kind": "downlink-blackout", "label": "The network drops while the agent talks", "about": "Every packet is lost, starting half a second into the agent's reply."},
+    "connect": {"kind": "cold-connect", "label": "The caller talks before the call connects", "about": "They speak right away, while the call is still being set up."},
+    "rebind": {"kind": "nat-rebind", "label": "The caller changes networks mid-sentence", "about": "Their address changes 5 seconds in, as it does when a phone leaves Wi-Fi."},
+    "echo": {"kind": "aec", "label": "The caller talks over the agent on a loudspeaker", "about": "The microphone hears both voices, so the agent's own has to be cancelled out."},
+    "control": {"kind": "clean", "label": "Nothing goes wrong", "about": "No loss, no bandwidth limit and 1 ms of delay each way. The control for every other test."}
   },
   "scenarios": {
     "clean": {"label": "Clean", "about": "No impairment."},
@@ -14,16 +13,16 @@
     "aec": {"label": "Echo", "about": "The reply comes out of a loudspeaker in a small room, as loud as the caller, who talks over it."}
   },
   "adapters": {
-    "moq-native-direct": {"label": "MoQ Native Direct", "stack": "Rust moq to Rust moq", "budget": "Skips speech older than the max_latency_ms ceiling."},
-    "moq-native-relay": {"label": "MoQ Native Relay", "stack": "Rust moq, moq-relay, Rust moq", "budget": "Skips speech older than the max_latency_ms ceiling."},
-    "moq-js-direct": {"label": "MoQ JS Direct", "stack": "Chromium and a Bun agent", "budget": "Skips speech older than the max_latency_ms ceiling."},
-    "moq-js-relay": {"label": "MoQ JS Relay", "stack": "Chromium, moq-relay, a Bun agent", "budget": "Skips speech older than the max_latency_ms ceiling."},
-    "webrtc-chrome-default": {"label": "Chrome WebRTC", "stack": "Chromium to Chromium, as it ships", "budget": "Has no latency cap to set. Chromium picks its own delay."},
-    "webrtc-chrome-tuned": {"label": "Chrome WebRTC Tuned", "stack": "Chromium to Chromium, with RED, FEC and audio NACK turned on", "budget": "jitterBufferTarget sets a minimum playout floor only, never a skip cap."},
-    "webrtc-livekit-sfu": {"label": "LiveKit SFU", "stack": "Chromium, LiveKit, Chromium", "budget": "Has no latency cap to set. Chromium picks its own delay."},
-    "webrtc-pion-p2p": {"label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion", "budget": "No skip ceiling or queue cap. Pion plays received packets in order without NACK, FEC or RED."},
-    "ws-opus": {"label": "WebSocket Opus", "stack": "Go WebSocket over TLS and TCP", "budget": "Can't skip anything. TCP delivers every byte in order."},
-    "ws-pcm16": {"label": "WebSocket PCM16", "stack": "Go WebSocket over TLS and TCP, uncompressed", "budget": "Can't skip anything. TCP delivers every byte in order."}
+    "moq-native-direct": {"label": "MoQ Native Direct", "stack": "Rust moq to Rust moq", "budget": "Skips speech later than the max latency."},
+    "moq-native-relay": {"label": "MoQ Native Relay", "stack": "Rust moq, moq-relay, Rust moq", "budget": "Skips speech later than the max latency."},
+    "moq-js-direct": {"label": "MoQ JS Direct", "stack": "Chromium and a Bun agent", "budget": "Skips speech later than the max latency."},
+    "moq-js-relay": {"label": "MoQ JS Relay", "stack": "Chromium, moq-relay, a Bun agent", "budget": "Skips speech later than the max latency."},
+    "webrtc-chrome-default": {"label": "Chrome WebRTC", "stack": "Chromium to Chromium, as it ships", "budget": "Has no max latency to set. Chromium picks its own delay."},
+    "webrtc-chrome-tuned": {"label": "Chrome WebRTC Tuned", "stack": "Chromium to Chromium, with RED, FEC and audio NACK turned on", "budget": "Has no max latency to set. jitterBufferTarget only sets a minimum delay."},
+    "webrtc-livekit-sfu": {"label": "LiveKit SFU", "stack": "Chromium, LiveKit, Chromium", "budget": "Has no max latency to set. Chromium picks its own delay."},
+    "webrtc-pion-p2p": {"label": "Pion WebRTC P2P", "stack": "Go Pion to Go Pion", "budget": "Has no max latency to set. Pion plays received packets in order, without NACK, FEC or RED."},
+    "ws-opus": {"label": "WebSocket Opus", "stack": "Go WebSocket over TLS and TCP", "budget": "Has no max latency to set. TCP delivers every byte in order."},
+    "ws-pcm16": {"label": "WebSocket PCM16", "stack": "Go WebSocket over TLS and TCP, uncompressed", "budget": "Has no max latency to set. TCP delivers every byte in order."}
   },
   "metrics": {
     "uplink.wer": {"label": "Words wrong", "unit": "ratio", "better": "lower", "about": "Words the agent's transcript missed, changed or added, per word the caller said (word error rate).", "short": "wrong", "with": ["uplink.speech_coverage_pct", "uplink.end_of_turn_ms", "uplink.trailing_lost_ms"]},
@@ -82,9 +81,9 @@
     {"metrics": ["downlink.visqol_mos"], "adapters": ["moq-js-direct", "moq-js-relay"], "about": "MoQ JS encodes the reply in Opus's general audio mode, and every other Opus row uses the speech mode. On this reply that favors MoQ JS by about 0.04 MOS, or 0.05 when the line drops.", "url": "https://github.com/moq-dev/moq/issues/13582"},
     {"groups": ["reply"], "adapters": ["webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p"], "about": "The agent makes speech six times faster than it plays. MoQ and WebSocket send it as fast as it is made, so the caller may already hold seconds of it when the line drops. A WebRTC track takes speech only as fast as it plays, so nothing is saved up. That is a real limit of WebRTC, but it is not the same test."},
     {"groups": ["reply"], "adapters": ["ws-pcm16"], "about": "WebSocket PCM16 sends uncompressed audio: 2.3 Mbps of new speech into a 1 Mbps link."},
-    {"groups": ["reply"], "adapters": ["webrtc-pion-p2p", "ws-opus", "ws-pcm16"], "about": "The Pion and WebSocket callers play each packet as it arrives, with no buffer. The MoQ and Chromium players keep one, so uneven arrival costs them less."},
-    {"groups": ["dropout", "budget"], "adapters": ["webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p", "ws-opus", "ws-pcm16"], "about": "These stacks have no skip ceiling to sweep on uplink dropouts: Chromium's jitterBufferTarget is a minimum floor only, TCP delivers every byte in order, and Pion has no NACK/FEC/RED to resend lost speech. Each is measured once per dropout, not once per budget."},
-    {"groups": ["dropout", "budget", "control"], "adapters": ["webrtc-chrome-tuned"], "about": "Chrome WebRTC Tuned enables RED, in-band FEC and audio NACK. Its jitterBufferTarget sets a minimum playout floor only (0 ms by default in this epoch) and cannot cap late arrivals."},
+    {"groups": ["reply"], "adapters": ["webrtc-pion-p2p", "ws-opus", "ws-pcm16"], "about": "The Pion and WebSocket callers start playing as soon as speech arrives, and queue whatever comes early. The MoQ and Chromium players hold some back before they start, so uneven arrival costs them less."},
+    {"groups": ["dropout", "connect", "rebind", "control"], "adapters": ["webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p", "ws-opus", "ws-pcm16"], "about": "These stacks have no max latency to set, so each runs once per test. Chromium's jitterBufferTarget only sets a minimum delay, TCP delivers every byte in order, and Pion plays whatever arrives."},
+    {"groups": ["dropout", "control"], "adapters": ["webrtc-chrome-tuned"], "about": "Chrome WebRTC Tuned turns on RED, in-band FEC and audio NACK. Its jitterBufferTarget stays at 0 ms."},
     {"groups": ["connect", "rebind"], "adapters": ["webrtc-chrome-default", "webrtc-chrome-tuned", "webrtc-livekit-sfu", "webrtc-pion-p2p"], "about": "WebRTC signaling is plain HTTP or WebSocket in this isolated benchmark, so its setup does not include the TLS round trips a deployed HTTPS or WSS service would add."},
     {"groups": ["echo"], "adapters": ["moq-js-direct", "moq-js-relay"], "about": "Chrome and LiveKit cancel echo with Chromium's own canceller, AEC3. MoQ JS cancels nothing yet, so its rows show what happens without one."},
     {"groups": ["echo"], "about": "Rows without a browser have no loudspeaker or canceller to test, so they are not here."},

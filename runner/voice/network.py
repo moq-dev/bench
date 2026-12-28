@@ -290,7 +290,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
             raise ValueError(f"missing required Voice {anchor_name} event")
         if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
             raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
-        if policy["kind"] in {"uplink-blackout", "uplink-pareto", "downlink-blackout"}:
+        if policy["kind"] in {"uplink-blackout", "downlink-blackout"}:
             restored = [
                 (left, right) for left, right in zip(phase_evidence, phase_evidence[1:])
                 if left.get("loss") == 1.0 and right.get("loss") == 0.0

@@ -1,4 +1,4 @@
-"""Voice epoch-1 report and timeline validation."""
+"""Voice report and timeline validation."""
 
 import json
 import math
@@ -9,7 +9,9 @@ from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 SCHEMA_VERSION = 19
 TURN_LOSS_MS = 200.0
 SUPPORTED_SCHEMA_VERSIONS = tuple(range(1, SCHEMA_VERSION + 1))
-EPOCH = 1
+EPOCH = 2
+# The first schema of each epoch.
+EPOCHS = {1: 1, 2: 19}
 SUITE = "voice"
 # Every file a graded cell holds.
 EVIDENCE = ("report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "reply-timeline.jsonl", "reply.wav")
@@ -19,7 +21,7 @@ PAIRED = ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns
 def validate(report):
     """Reject reports that expose conditional scores without interruption data."""
     version = report.get("schema_version")
-    if version not in SUPPORTED_SCHEMA_VERSIONS or report.get("suite") != SUITE or report.get("epoch") != EPOCH:
+    if version not in SUPPORTED_SCHEMA_VERSIONS or report.get("suite") != SUITE or version < EPOCHS.get(report.get("epoch"), math.inf):
         raise ValueError("unsupported voice report schema")
     sections = [value for value in (report.get("uplink"), report.get("downlink")) if isinstance(value, dict)]
     if not sections:

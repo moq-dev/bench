@@ -9,7 +9,8 @@
     "fix": "biome check --write"
   },
   "dependencies": {
-    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.2",
+    "@fontsource-variable/dm-sans": "^6.0.1",
     "astro": "^7.5.3"
   },
   "devDependencies": {

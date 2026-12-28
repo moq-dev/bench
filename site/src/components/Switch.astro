@@ -3,14 +3,16 @@
 interface Props {
 	label: string;
 	groups: { label: string; href: string; here: boolean }[][];
+	/** What each group changes, printed before it. */
+	names?: string[];
 }
 
-const { label, groups } = Astro.props;
+const { label, groups, names = [] } = Astro.props;
 ---
 
 <nav class="switch" aria-label={label}>
-	{groups.filter((links) => links.length > 1).map((links) => (
-		<div>{links.map((link) => <a href={link.href} aria-current={link.here ? "page" : undefined}>{link.label}</a>)}</div>
+	{groups.map((links, i) => links.length > 1 && (
+		<div>{names[i] && <span>{names[i]}</span>}{links.map((link) => <a href={link.href} aria-current={link.here ? "page" : undefined}>{link.label}</a>)}</div>
 	))}
 </nav>
 
@@ -27,10 +29,17 @@ const { label, groups } = Astro.props;
 		gap: 0.3rem;
 	}
 
+	.switch span {
+		align-self: center;
+		min-width: 6.5rem;
+		color: var(--soft);
+		font-size: 0.9rem;
+	}
+
 	.switch a {
 		padding: 0.35rem 0.7rem;
 		border: 1px solid var(--rule);
-		border-radius: 5px;
+		border-radius: 8px;
 		font-size: 0.9rem;
 		text-decoration: none;
 	}

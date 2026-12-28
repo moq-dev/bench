@@ -1,7 +1,7 @@
 # Chromium P2P voice
 
 Two headless Chromium peers hold one Opus call across the
-[Voice AI harness](../../runner/README.md#voice-ai-epoch-1-harness). Each role
+[Voice AI harness](../../runner/README.md#voice-ai-harness). Each role
 runs in its own network namespace, so the media veth is the only route. The
 [shared driver](../chromium/) launches the browser.
 

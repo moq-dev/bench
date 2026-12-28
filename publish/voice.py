@@ -100,15 +100,15 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
                 or (presentation["downlink"]["plane"], presentation["downlink"]["source"]) not in allowed):
             raise ValueError("presentation.json names the wrong plane or source")
         validate(report)
-        if report["schema_version"] != SCHEMA_VERSION or report["scenario"] != cell.profile:
-            raise ValueError("report.json has another schema_version or scenario")
+        if (report["epoch"], report["schema_version"], report["scenario"]) != (EPOCH, SCHEMA_VERSION, cell.profile):
+            raise ValueError("report.json has another epoch, schema_version or scenario")
         rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
         reply = (path / "reply-timeline.jsonl").read_text().splitlines()
         values = scores(report, kind, rows)
         pids = backend["pids"]
         values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
                                         manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
-        if kind == "clean":
+        if cell.profile == "clean":
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])
         wrong = word_errors(caller["words"], heard)
@@ -153,19 +153,19 @@ def scenario(name: str) -> dict:
     policy = scenario_policy(name)
     kind, budget = policy["kind"], latency_budget(policy)
     profile = tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(SEEDS[0]))
-    if kind in ("uplink-blackout", "uplink-pareto"):
+    if kind == "uplink-blackout":
         gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy["placement"]]
         text = dict(label=f"{gone} dropout {place}",
                     about=f"Both directions lose every packet for {gone}, {place} of the sentence.")
-        if kind == "uplink-pareto":
-            text["label"] += f", {seconds(budget)} budget"
     elif kind == "downlink-blackout":
         gone = seconds(policy["blackout_ms"])
         text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting half a second in.")
     elif kind == "cold-connect":
         text = dict(label=f"{policy['rtt_ms']} ms round trip", about=f"The caller starts talking and dialing at once, {policy['rtt_ms']} ms away.")
     else:
-        text = CATALOG["scenarios"][name]
+        text = dict(CATALOG["scenarios"][kind])
+    if "max_latency_ms" in policy:
+        text["label"] += f", {seconds(budget)} max latency"
     facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "placement", "rtt_ms") if key in policy}
     return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
                 budget_ms=budget, **facts,
@@ -176,14 +176,8 @@ def groups(scenarios: dict) -> dict:
     """Sort the scenarios into the catalog's groups, leaving out a group this epoch has no scenario for."""
     order = lambda name: [scenarios[name].get(key) or 0 for key in ("blackout_ms", "rtt_ms", "start_ms", "budget_ms")]
     found = {name: [] for name in CATALOG["groups"]}
-    drop = lambda each: (each.get("blackout_ms"), each.get("start_ms"))
-    swept = {drop(each) for each in scenarios.values() if each["kind"] == "uplink-pareto"}
     for name in sorted(scenarios, key=order):
-        each = scenarios[name]
-        found[KINDS[each["kind"]]].append(name)
-        # A dropout test is also the default budget's point in the sweep of that dropout.
-        if each["kind"] == "uplink-blackout" and drop(each) in swept:
-            found[KINDS["uplink-pareto"]].append(name)
+        found[KINDS[scenarios[name]["kind"]]].append(name)
     return {name: dict(label=group["label"], about=group["about"], scenarios=found[name])
             for name, group in CATALOG["groups"].items() if found[name]}
 

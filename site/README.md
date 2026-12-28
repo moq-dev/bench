@@ -26,9 +26,12 @@ Rules the code holds you to:
   never appear without coverage and freezes or silence, VMAF never without the bitrate it cost, and words wrong never
   without how late the turn ended.
 - `src/lib/trend.ts` breaks lines where the epoch or schema version changes.
-- Stacks are listed alphabetically and share one color. Heat shading applies strictly to objective delivery
-  completeness (missing frames or sound); subjective trade-offs (latency, freezes, VMAF, ViSQOL, lip sync, startup)
-  render neutrally beside paired metrics and scatter plots without declaring a winner.
+- Stacks are grouped by protocol, then by whether a server sits between, and listed alphabetically within each.
+  `rows()` in `src/lib/views.ts` sets that order, and `data-protocol` gives each protocol one color that says nothing
+  about how well it did. Heat shading marks only missing frames or sound. Latency, freezes, VMAF, ViSQOL, lip sync and
+  startup are neutral numbers beside the metrics they trade against, with no declared winner.
+- A Voice stack with a max latency shows every limit it ran, as thin bars in one lane. `tests()` in
+  `src/lib/voice/run.ts` joins the scenarios that differ only in that limit.
 - Missing, void and failed cells say so.
 - What is not equal between rows is printed beside the numbers it touches, from `publish/catalog.json` (A/V) and
   `publish/voice.json` (Voice).

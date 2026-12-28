@@ -23,7 +23,7 @@ from runner.voice import run
 from runner.voice.matrix import POLICY, VoiceCell
 
 ROWS = ("moq-native-direct", "moq-native-relay")
-SCENARIOS = ("clean", "cold-connect-200", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-2000", "nat-rebind")
+SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid-max-150", "blackout-1500-mid-max-3000", "tts-blackout-2000", "nat-rebind")
 
 
 def stamp(_, source):
@@ -116,7 +116,7 @@ class Live(unittest.TestCase):
 
     def test_max_latency_reaches_the_call(self):
         for budget in (150, 3000):
-            self.each(f"pareto-1500-{budget}", lambda manifest, _, heard: (
+            self.each(f"blackout-1500-mid-max-{budget}", lambda manifest, _, heard: (
                 self.assertEqual(manifest["max_latency_ms"], budget), self.assertGreater(heard["up"], 0)))
 
     def test_cold_connect(self):
