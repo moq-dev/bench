@@ -290,13 +290,13 @@ class Live(unittest.TestCase):
         report = work / "moq-impaired/report.out"
         killed = False
 
-        def sample(waits):
+        def sample(running):
             nonlocal killed
-            snapshot = host.sample(waits)
+            snapshot = host.sample(running)
             if not killed and report.exists():
                 line, newline, _ = report.read_text().partition("\n")
                 if newline and json.loads(line)["renditions"]["video/mid"]["frames"] > 0:
-                    exporter, = [child for child in psutil.Process(waits.root).children(recursive=True)
+                    exporter, = [child for child in psutil.Process(running.pid).children(recursive=True)
                                  if "video/mid" in child.cmdline()]
                     exporter.kill()
                     killed = True
