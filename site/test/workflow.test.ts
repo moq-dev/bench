@@ -46,7 +46,8 @@ const workflows = await Promise.all(
 			on: Record<string, unknown>;
 			permissions: unknown;
 			defaults: unknown;
-			env?: unknown;
+			"run-name": string;
+			env: Record<string, string>;
 			concurrency: unknown;
 			jobs: Record<string, Job>;
 		},
@@ -55,12 +56,28 @@ const workflows = await Promise.all(
 const found = workflows.find(({ name }) => name === "bench.yml");
 if (!found) throw new Error("no bench.yml");
 const { jobs, ...bench } = found.value;
+/** The suite that each cron measures. */
+const SCHEDULED: Record<string, string> = { "0 8 1 * *": "av" };
 const secrets = (value: unknown) => [
 	...new Set([...JSON.stringify(value ?? null).matchAll(/secrets\.(\w+)/g)].map(([, name]) => name)),
 ];
 
-test("nothing starts from a pull request, a push or a schedule", () => {
-	for (const { name, value } of workflows) expect([name, Object.keys(value.on)]).toEqual([name, ["workflow_dispatch"]]);
+test("nothing starts from a pull request or a push, and only a suite's own monthly schedule publishes by itself", () => {
+	for (const { name, value } of workflows) {
+		const allowed = name === "bench.yml" ? ["schedule", "workflow_dispatch"] : ["workflow_dispatch"];
+		expect([name, Object.keys(value.on).sort()]).toEqual([name, allowed]);
+	}
+	const crons = (bench.on.schedule as { cron: string }[]).map(({ cron }) => cron);
+	for (const cron of crons) expect(cron).toMatch(/^\d+ \d+ ([1-9]|1\d|2[0-8]) \* \*$/);
+	// A schedule has no inputs, so its cron alone names the suite, the same one everywhere.
+	for (const value of [bench.env.SUITE, bench["run-name"]]) {
+		const named = [...value.matchAll(/github\.event\.schedule == '([^']+)' && '(\w+)'/g)];
+		expect(named.map(([, cron, suite]) => [cron, suite])).toEqual(crons.map((cron) => [cron, SCHEDULED[cron]]));
+	}
+	// Both dispatches and schedules reach every step that measures and publishes.
+	expect(bench["run-name"]).toStartWith(`\${{ inputs.action || 'run' }} `);
+	expect(JSON.stringify(jobs)).not.toContain("inputs.action == 'run'");
+	expect(JSON.stringify(jobs)).not.toContain("inputs.suite");
 });
 
 test("everything runs for main of this repository only", () => {
@@ -332,7 +349,8 @@ test("a link in the built site stops the deploy", async () => {
 test("each suite is measured, checked and uploaded as itself", async () => {
 	const { suite } = (bench.on.workflow_dispatch as { inputs: Record<string, { options: string[] }> }).inputs;
 	expect(suite.options).toEqual(Object.keys(KNOWN));
-	expect(bench.env).toEqual({ SUITE: `\${{ inputs.suite }}` });
+	expect(bench.env.SUITE).toStartWith(`\${{ inputs.suite || `);
+	for (const scheduled of Object.values(SCHEDULED)) expect(suite.options).toContain(scheduled);
 	const root = join(temp, "suites");
 	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@" >&2\n');
 	chmodSync(join(root, "bin/python3"), 0o755);
