@@ -486,15 +486,18 @@ Waits come from each thread's `schedstat`, read every 10 ms along with whether
 the thread sleeps. Linux 6.12 and later can book a sleep as a wait
 ([proposed fix](https://ratatoskr.run/lkml/2026/09/17538628)). A sleeping thread
 waits for no core, so only the part of a wait after the thread was last seen
-asleep counts, in `max_wait` and `wait_s` alike. A thread never seen asleep has
-its whole wait counted.
+asleep counts, in `max_wait` and `wait_s` alike. Each scan also looks for new
+threads, and a new one counts as asleep up to the last scan that did not find
+it. Any other thread never seen asleep has its whole wait counted.
 
 An adapter that starves itself keeps its result. The wait rule ignores:
 
 - a thread that narrowed its own CPU affinity or lowered its own priority.
 - a wait during which the adapter used over 95% of the host by itself.
 - a wait longer than everything else on the host ran meanwhile, unless the
-  runner itself was denied some cores.
+  runner itself was denied some cores. The adapter's share comes from its process
+  clocks and from the CPU of the children it has waited for, so that a thread or
+  process that exits between two scans does not pass for other work.
 
 One case stays ambiguous. When an adapter's own threads queue behind each other
 while other work also runs, the wait counts as contention. The full runner
