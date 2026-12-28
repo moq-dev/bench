@@ -93,12 +93,77 @@ def own_choice(pid, tid, cpus, nice):
     return True  # Nothing is left to blame on the host.
 
 
-def outside(wait_ns, tree_ns, busy_ns, elapsed_ns, cores, restricted, min_idle_pct):
-    """Whether something besides the capture explains how long one of its threads waited."""
-    if 100 * tree_ns > (100 - min_idle_pct) * cores * elapsed_ns:
-        return False  # The capture filled the whole host by itself.
-    # Others cannot delay a thread for longer than they ran, unless they took its cores away.
-    return restricted or wait_ns <= busy_ns - tree_ns
+def after_name(stat):
+    """The fields of a stat line from the state on."""
+    return stat[stat.rindex(b")") + 2:].split()
+
+
+def reaped_ns(fields):
+    """CPU of all the descendants that a process has waited for, down to a clock tick."""
+    return sum(map(int, fields[13:15])) * TICK_NS
+
+
+def cpu_ns(pid):
+    """Exact CPU of a whole process, whoever owns it."""
+    return time.clock_gettime_ns(~pid << 3 | 2)  # As clock_getcpuclockid(3) does.
+
+
+class Outside:
+    """CPU used by every process but the capture's and this one, each read from its own clock.
+
+    The host's busy time less the capture's would not do. It comes in clock ticks, and holds steal, which a
+    hypervisor can make up by booking an idle core's sleep as a wait. Neither is another process at work.
+    """
+
+    def __init__(self):
+        Path("/proc/1/stat").read_text()  # Fail here if this user cannot see the processes of others.
+        self.clocks, self.reaped, self.lost_ns, self.ran_ns = {}, {}, 0, 0
+        self.readings = deque(maxlen=1024)  # To look back over a wait of several seconds.
+
+    def read(self, tree):
+        """Add up what ran since the last reading. `tree` holds the capture's known processes."""
+        tree, me, before, clocks, parents, reaped = set(tree), os.getpid(), self.clocks, {}, {}, {}
+        for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
+            if pid in tree or pid == me:
+                continue
+            try:
+                clocks[pid] = now_ns = cpu_ns(pid)
+                if now_ns != before.get(pid):  # Starting or reaping a child takes CPU.
+                    with open(f"/proc/{pid}/stat", "rb") as file:
+                        fields = after_name(file.read())
+                    parents[pid], reaped[pid] = int(fields[1]), reaped_ns(fields)
+            except (OSError, ValueError):
+                clocks.pop(pid, None)  # It has exited, which its parent will show.
+        for pid in list(parents):
+            parent = pid
+            while parent in parents:
+                parent = parents[parent]
+            if parent in tree:  # The capture started it after the last walk.
+                del clocks[pid], reaped[pid]
+        ran_ns = found_ns = 0
+        for pid, total_ns in reaped.items():
+            last_ns = before.get(pid, 0)
+            if pid not in before or clocks[pid] < last_ns:  # It is new, even if it took over an ID.
+                ran_ns += clocks[pid]
+                found_ns += total_ns
+            else:
+                ran_ns += clocks[pid] - last_ns
+                found_ns += total_ns - self.reaped[pid]
+        # A parent counts its child's whole life, so leave out what the child's own clock had shown.
+        for pid, last_ns in before.items():
+            if clocks.get(pid, -1) < last_ns:
+                found_ns -= last_ns + self.reaped.pop(pid)
+        # Its parent may only have waited for it after being read, so carry a shortfall over once.
+        missed_ns, self.lost_ns = found_ns + self.lost_ns, min(found_ns, 0)
+        if self.readings:  # The first reading is only what came before.
+            self.ran_ns += ran_ns + max(missed_ns, 0)
+        self.clocks = clocks
+        self.reaped.update(reaped)
+        self.readings.append((time.monotonic_ns(), self.ran_ns))
+
+    def since(self, began):
+        """CPU ns from the last reading that was complete by `began`, up to the latest."""
+        return self.ran_ns - next((ran for at, ran in reversed(self.readings) if at <= began), self.readings[0][1])
 
 
 class Thread:
@@ -111,7 +176,8 @@ class Thread:
         self.read_ns = time.monotonic_ns() if absent_ns is None else absent_ns
         # A thread that does not exist waits for no core, just like one that sleeps.
         self.asleep_ns, self.suspect_ns, self.last, self.stat = absent_ns, None, b"", b""
-        self.waits, self.files = deque(), []
+        # Waits since the last full scan, then what other work explains of the earlier ones.
+        self.fresh, self.waits, self.files = [], deque(), []
         try:
             for name in ("stat", "schedstat", "children"):
                 self.files.append(os.open(f"/proc/{pid}/task/{tid}/{name}", os.O_RDONLY | os.O_CLOEXEC))
@@ -139,9 +205,8 @@ class Thread:
         ran, waited, _ = map(int, booked.split())
         return self.update(asked, asleep, time.monotonic_ns(), ran, waited)
 
-    def reaped_ns(self):
-        """CPU of all the descendants that this thread's process has waited for, as of the last reading."""
-        return sum(map(int, self.stat[self.stat.rindex(b")") + 2:].split()[13:15])) * TICK_NS
+    def name(self):
+        return self.stat[self.stat.index(b"(") + 1:self.stat.rindex(b")")].decode(errors="replace")
 
     def children(self):
         found = b""
@@ -164,7 +229,9 @@ class Thread:
                 self.suspect_ns = now
             wait_ns = min(wait_ns, possible_ns)
         if wait_ns:
-            self.waits.append((self.read_ns, now, wait_ns))
+            # The kernel books a wait once it is over. So it ended after the last reading, but may have begun
+            # before, though not before the thread was last seen asleep.
+            self.fresh.append((max(self.read_ns - wait_ns, self.asleep_ns or 0), now, wait_ns))
         self.ran, self.waited, self.read_ns = ran, waited, asked
         if asleep:
             self.asleep_ns = asked
@@ -172,13 +239,15 @@ class Thread:
 
 
 class Waits:
-    """How long each thread of a process tree was ready to run without getting a core."""
+    """How long other work kept each thread of a process tree off a core while it was ready to run."""
 
     def __init__(self, root: int, min_idle_pct: float):
         self.root, self.min_idle_pct = root, min_idle_pct
         self.cpus, self.nice = os.sched_getaffinity(0), os.getpriority(os.PRIO_PROCESS, 0)
         Path("/proc/self/schedstat").read_text()  # Fail here on a kernel without it.
-        self.live, self.threads, self.watched, self.longest = [], {}, {}, {}
+        self.live, self.threads, self.watched, self.longest = [root], {}, {}, {}
+        # Without all the cores, any wait can be the host's fault, whatever else ran.
+        self.outside, self.waited = Outside() if len(self.cpus) >= os.cpu_count() else None, set()
         self.walked_ns, self.wait_ns, self.worst = None, {}, dict(wait_ms=0)
         # The capture's CPU: what its processes' clocks showed, and what only their parents saw.
         self.clocks, self.ran_ns, self.gone_ns, self.missed_ns, self.tree_ns = {}, 0, 0, 0, 0
@@ -189,7 +258,7 @@ class Waits:
         Files.raise_limit()
         self.scan()  # What came before the monitor is not the capture's.
         self.wait_ns, self.longest = {}, {}
-        self.history.append((*self._clock(), self.tree_ns))
+        self.history.append(self._clock())
         for thread in self.threads.values():
             thread.waits.clear()
         return self
@@ -199,12 +268,11 @@ class Waits:
             self.forget(tid)
         Files.restore_limit()
 
-    @staticmethod
-    def _clock():
-        """Return the time and the host's CPU ns, leaving out what this monitor itself used."""
+    def _clock(self):
+        """Return the time, and the CPU ns of the capture, of the host, and of its hypervisor's other guests."""
         times = psutil.cpu_times()
         busy = times.user + times.nice + times.system + times.irq + times.softirq + times.steal
-        return time.monotonic_ns(), 1e9 * busy - time.process_time_ns()
+        return time.monotonic_ns(), self.tree_ns, 1e9 * busy, 1e9 * times.steal
 
     def walk(self):
         """Find the live threads of the process tree, and return the new ones."""
@@ -233,14 +301,14 @@ class Waits:
 
     def count(self):
         """Add up the capture's CPU, with that of threads and processes that came and went between scans."""
-        clocks, reaped_ns = {}, 0
+        clocks, found_ns = {}, 0
         for pid in self.live:
             try:
-                clocks[pid] = time.clock_gettime_ns(~pid << 3 | 2)  # As clock_getcpuclockid(3) does.
+                clocks[pid] = cpu_ns(pid)
             except OSError:
                 continue  # It has exited.
             if pid in self.threads:
-                reaped_ns += self.threads[pid].reaped_ns()
+                found_ns += reaped_ns(after_name(self.threads[pid].stat))
         for pid, last_ns in self.clocks.items():
             if clocks.get(pid, 0) < last_ns:  # It has exited, even if another took over its ID.
                 self.gone_ns += last_ns
@@ -250,7 +318,7 @@ class Waits:
         self.ran_ns += sum(clocks.values())
         # Parents count a process once it is gone, down to a clock tick. So this can only fall short,
         # as it also does after a process that nobody waited for.
-        self.missed_ns = max(self.missed_ns, reaped_ns - self.gone_ns)
+        self.missed_ns = max(self.missed_ns, found_ns - self.gone_ns)
         self.tree_ns = self.ran_ns + self.missed_ns
 
     def forget(self, tid):
@@ -258,11 +326,14 @@ class Waits:
         self.threads.pop(tid).close()
 
     def scan(self, threads=None):
-        """Read these threads, or the whole tree, and keep the longest 100 ms of waiting of each."""
+        """Read these threads, or the whole tree and what ran outside it."""
         if threads is None:
+            if self.outside:
+                self.outside.read(self.live)
             self.scan(self.threads)  # This forgets the dead, so the walk can tell a reused ID.
             self.scan(self.walk())
             self.count()
+            self.settle()
             return
         for tid, thread in list(threads.items()):
             try:
@@ -289,28 +360,48 @@ class Waits:
     def note(self, thread, wait_ns):
         """Add a wait that has just ended."""
         self.wait_ns[thread.pid] = self.wait_ns.get(thread.pid, 0) + wait_ns
-        waits = thread.waits
-        while waits[0][1] <= waits[-1][1] - 1e9 * WINDOW_S:
-            waits.popleft()
-        total = sum(ns for *_, ns in waits)
-        if total > self.longest.get(thread.tid, (0,))[0]:
-            before, _, first = waits[0]
-            # The first wait ended after the reading before it, and began at most that long earlier.
-            self.longest[thread.tid] = total, before - first, thread.pid
+        self.waited.add(thread)
+
+    def settle(self):
+        """Bound the waits since the last full scan, and keep the longest 100 ms of each thread's."""
+        latest = False
+        for thread in self.waited:
+            began, now = min(wait[0] for wait in thread.fresh), thread.fresh[-1][1]
+            wait_ns = sum(ns for *_, ns in thread.fresh)
+            thread.fresh = []
+            if self.outside:
+                # Others cannot delay a thread for longer than they ran meanwhile.
+                if wait_ns > self.outside.since(began) and not latest:
+                    self.outside.read(self.live)  # The last reading came before this scan.
+                    latest = True
+                wait_ns = min(wait_ns, self.outside.since(began))
+            waits = thread.waits
+            waits.append((began, now, wait_ns))
+            while waits[0][1] <= now - 1e9 * WINDOW_S:
+                waits.popleft()
+            total = sum(ns for *_, ns in waits)
+            if self.outside:  # Neighbours can share a reading, so do not count what ran then twice.
+                total = min(total, self.outside.since(waits[0][0]))
+            if total > self.longest.get(thread.tid, (0,))[0]:
+                self.longest[thread.tid] = total, thread, tuple(waits)
+        self.waited = set()
 
     def judge(self):
         """Keep the longest wait that the capture did not cause itself."""
-        now = (*self._clock(), self.tree_ns)
-        cores = os.cpu_count()
-        for tid, (wait_ns, began, pid) in sorted(self.longest.items(), key=lambda item: -item[1][0]):
+        now = self._clock()
+        for tid, (wait_ns, thread, waits) in sorted(self.longest.items(), key=lambda item: -item[1][0]):
             if wait_ns <= 1e6 * self.worst["wait_ms"]:
                 break
+            began = waits[0][0]
             start = next((past for past in reversed(self.history) if past[0] <= began), self.history[0])
-            elapsed_ns, busy_ns, tree_ns = (after - before for after, before in zip(now, start))
-            if (outside(wait_ns, tree_ns, busy_ns, elapsed_ns, cores, len(self.cpus) < cores, self.min_idle_pct)
-                    and not own_choice(pid, tid, self.cpus, self.nice)):
-                self.worst = dict(wait_ms=wait_ns / 1e6, pid=pid, tid=tid, span_ms=elapsed_ns / 1e6,
-                                  tree_cpu_ms=tree_ns / 1e6, host_cpu_ms=busy_ns / 1e6)
+            elapsed_ns, tree_ns, host_ns, steal_ns = (after - before for after, before in zip(now, start))
+            if 100 * tree_ns > (100 - self.min_idle_pct) * os.cpu_count() * elapsed_ns:
+                continue  # The capture filled the whole host by itself.
+            if not own_choice(thread.pid, tid, self.cpus, self.nice):
+                self.worst = dict(wait_ms=wait_ns / 1e6, waits_ms=[round(ns / 1e6, 3) for *_, ns in waits if ns],
+                                  pid=thread.pid, tid=tid, name=thread.name(), span_ms=elapsed_ns / 1e6,
+                                  outside_cpu_ms=self.outside and self.outside.since(began) / 1e6,
+                                  tree_cpu_ms=tree_ns / 1e6, host_cpu_ms=host_ns / 1e6, steal_ms=steal_ns / 1e6)
                 break
         self.longest = {}
         self.history.append(now)

@@ -93,6 +93,10 @@ def check(path: Path = Path.cwd()) -> bool:
     schedstat = Path("/proc/self/schedstat").is_file() if linux else False
     ok &= _line("schedstat", schedstat, "/proc/self/schedstat is present" if schedstat else "missing /proc/self/schedstat")
 
+    # The monitor reads the CPU of other users' processes. A hidepid= mount or systemd's ProtectProc= hides them.
+    others = Path("/proc/1/stat").is_file() if linux else False
+    ok &= _line("processes", others, "other users' processes are visible" if others else "missing /proc/1/stat")
+
     path = path.absolute()
     while not path.exists() and path != path.parent:
         path = path.parent
