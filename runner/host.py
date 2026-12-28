@@ -128,7 +128,7 @@ class Outside:
                 continue
             try:
                 clocks[pid] = now_ns = cpu_ns(pid)
-                if self.readings and now_ns != before.get(pid):  # Starting or reaping a child takes CPU.
+                if now_ns != before.get(pid):  # Starting or reaping a child takes CPU.
                     with open(f"/proc/{pid}/stat", "rb") as file:
                         fields = after_name(file.read())
                     parents[pid], reaped[pid] = int(fields[1]), reaped_ns(fields)
@@ -148,14 +148,15 @@ class Outside:
                 found_ns += total_ns
             else:
                 ran_ns += clocks[pid] - last_ns
-                found_ns += total_ns - self.reaped.get(pid, total_ns)  # From the first time it runs.
+                found_ns += total_ns - self.reaped[pid]
         # A parent counts its child's whole life, so leave out what the child's own clock had shown.
         for pid, last_ns in before.items():
             if clocks.get(pid, -1) < last_ns:
-                found_ns -= last_ns + self.reaped.pop(pid, 0)
+                found_ns -= last_ns + self.reaped.pop(pid)
         # Its parent may only have waited for it after being read, so carry a shortfall over once.
         missed_ns, self.lost_ns = found_ns + self.lost_ns, min(found_ns, 0)
-        self.ran_ns += ran_ns + max(missed_ns, 0)
+        if self.readings:  # The first reading is only what came before.
+            self.ran_ns += ran_ns + max(missed_ns, 0)
         self.clocks = clocks
         self.reaped.update(reaped)
         self.readings.append((time.monotonic_ns(), self.ran_ns))
@@ -399,8 +400,8 @@ class Waits:
             if not own_choice(thread.pid, tid, self.cpus, self.nice):
                 self.worst = dict(wait_ms=wait_ns / 1e6, waits_ms=[round(ns / 1e6, 3) for *_, ns in waits if ns],
                                   pid=thread.pid, tid=tid, name=thread.name(), span_ms=elapsed_ns / 1e6,
-                                  outside_cpu_ms=self.outside and self.outside.since(start[0]) / 1e6, tree_cpu_ms=tree_ns / 1e6,
-                                  host_cpu_ms=host_ns / 1e6, steal_ms=steal_ns / 1e6)
+                                  outside_cpu_ms=self.outside and self.outside.since(began) / 1e6,
+                                  tree_cpu_ms=tree_ns / 1e6, host_cpu_ms=host_ns / 1e6, steal_ms=steal_ns / 1e6)
                 break
         self.longest = {}
         self.history.append(now)

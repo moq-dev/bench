@@ -504,7 +504,7 @@ Steal is not other work here. A guest cannot tell a core that was taken away fro
 an idle one whose sleep the hypervisor booked as a wait. It still counts as busy
 for the idle rule, and `max_wait` shows it as `steal_ms` beside each single wait
 (`waits_ms`), the thread's name and the CPU of the adapter, other processes and
-the whole host over the same span.
+the whole host meanwhile.
 
 One case stays ambiguous. When an adapter's own threads queue behind each other
 while other work also runs, the wait counts as contention. The full runner
