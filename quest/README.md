@@ -18,3 +18,6 @@ be built and verified in parallel without weakening benchmark integrity.
   `bench.moq.dev/voice` shootout view.
 - [m3](/quest/m3/README.md): simplify adapters, runner, publisher, and site
   without breaking published epoch-1 schemas or weakening anti-tamper rules.
+- [m4](/quest/m4/README.md): Epoch 2 playback arms (MoQ JS QMux WebSocket,
+  LL-HLS, classic HLS) and static consumer JS bundle-size comparison, gated
+  behind the first public Epoch 1 launch.
