@@ -1,0 +1,186 @@
+---
+// One dropout as the agent heard it: the caller's sentence, with what each protocol lost of it.
+import { GAPS, readout } from "@/lib/readout";
+import { PROTOCOLS, type Protocol, protocol, short } from "@/lib/views";
+import { cell, page, type Slip, settings, type Test, time, type VoiceRun } from "@/lib/voice/run";
+import Words from "./Words.astro";
+
+interface Props {
+	run: VoiceRun;
+	test: Test;
+}
+
+interface Take {
+	protocol: Protocol;
+	about: string;
+	href: string;
+	/** Why there is nothing to show. */
+	gap?: string;
+	errors: Slip[];
+	late: string;
+	/** The end of the sentence never came, so nothing dates it. */
+	cut: boolean;
+}
+
+/** One stack stands for each protocol: what a browser ships, or the nearest to it. */
+const LEADS = ["webrtc-chrome-default", "moq-js-direct", "ws-opus"];
+const LATE = "uplink.end_of_turn_ms";
+const WRONG = "uplink.wer";
+
+const { run, test } = Astro.props;
+const { blackout_ms: gone = 0, placement = "mid" } = run.scenarios[test.name];
+const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
+	settings(run, id, test).flatMap(({ name, ms }): Take[] => {
+		const adapter = run.adapters[id];
+		const found = run.cells[cell(id, name)];
+		if (!found) return [];
+		const take = { errors: [], late: "", cut: false, protocol: protocol(adapter), about: `${short(adapter)}${ms ? `, ${time(ms)} max latency` : ""}`, href: page(name, id) };
+		if (found.status !== "ok") return [{ ...take, gap: GAPS[found.status] }];
+		// The seed with the middle score, so its words, count and delay all come from one capture.
+		const seeds = Object.values(found.seeds);
+		const at = seeds.map((_, i) => i).sort((a, b) => (seeds[a].metrics[WRONG] ?? 0) - (seeds[b].metrics[WRONG] ?? 0))[Math.floor(seeds.length / 2)];
+		return [{ ...take, errors: seeds[at].errors, late: readout(run, found, LATE).seeds[at], cut: seeds[at].metrics[LATE] === null }];
+	}),
+);
+---
+
+<figure class="heard card">
+	<figcaption>
+		<b>The network drops for {time(gone)}, {{ early: "as the sentence starts", mid: "mid-sentence", end: "as the sentence ends" }[placement]}. What did the agent hear?</b>
+	</figcaption>
+	{takes.map((take) => (
+		<a class="take" href={take.href} data-protocol={take.protocol}>
+			<span class="name"><b>{PROTOCOLS[take.protocol]}</b> <small>{take.about}</small></span>
+			{take.gap ? <span class="gap"><b>{take.gap}</b></span> : (
+				<Fragment>
+					<Words run={run} errors={take.errors} />
+					<span class="stat">{take.cut ? "never" : take.late} <small>{take.cut ? "heard the end" : "late"}</small></span>
+					<span class="stat">{take.errors.length} of {run.caller.words.length} <small>words wrong</small></span>
+				</Fragment>
+			)}
+		</a>
+	))}
+	<p>Struck words never made it, and bold ones were heard instead. {run.seeds.length > 1 && `Each row is the middle one of ${run.seeds.length} calls.`}</p>
+</figure>
+
+<style>
+	.heard {
+		margin: 0;
+		overflow: hidden;
+	}
+
+	figcaption {
+		padding: 1rem 1.25rem;
+		font-size: 1.05rem;
+	}
+
+	figcaption b {
+		font-weight: 620;
+	}
+
+	.take {
+		display: grid;
+		grid-template-columns: 13rem minmax(0, 1fr) 5rem 5.8rem;
+		gap: 0.25rem 1.25rem;
+		align-items: center;
+		padding: 0.8rem 1.25rem;
+		border-top: 1px solid var(--rule);
+		text-decoration: none;
+	}
+
+	.take:hover {
+		background: var(--raise);
+	}
+
+	/* The limits of one stack read as one block. */
+	.take[data-protocol="moq"] + .take[data-protocol="moq"] {
+		border-top: 0;
+		padding-top: 0;
+	}
+
+	.name {
+		display: grid;
+		align-content: center;
+		align-self: stretch;
+		padding-left: 0.85rem;
+		border-left: 4px solid var(--pen);
+		line-height: 1.3;
+	}
+
+	.name b {
+		font-weight: 650;
+	}
+
+	small {
+		color: var(--soft);
+		font-size: 0.86rem;
+		font-weight: 400;
+	}
+
+	.take :global(.key) {
+		text-decoration: none;
+	}
+
+	.take :global(del.key) {
+		text-decoration: line-through;
+		text-decoration-color: var(--pen);
+	}
+
+	.stat {
+		font-size: 1.1rem;
+		font-weight: 650;
+		line-height: 1.2;
+		text-align: right;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.stat small {
+		display: block;
+	}
+
+	.take .gap {
+		grid-column: 2 / -1;
+		padding: 0.4rem;
+		text-align: center;
+		border-radius: 4px;
+	}
+
+	.take .gap b {
+		padding: 0.1rem 0.4rem;
+		background: var(--surface);
+	}
+
+	p {
+		max-width: none;
+		padding: 0.7rem 1.25rem;
+		border-top: 1px solid var(--rule);
+		color: var(--soft);
+		font-size: 0.88rem;
+	}
+
+	@media (max-width: 48rem) {
+		figcaption,
+		.take,
+		p {
+			padding-inline: 1rem;
+		}
+
+		.take {
+			grid-template-columns: minmax(0, 1fr) auto auto;
+		}
+
+		.take[data-protocol="moq"] + .take[data-protocol="moq"] {
+			border-top: 1px solid var(--rule);
+			padding-top: 0.8rem;
+		}
+
+		.take :global(.words) {
+			grid-area: 2 / 1 / 3 / -1;
+		}
+
+		.stat {
+			font-size: 1rem;
+		}
+	}
+</style>

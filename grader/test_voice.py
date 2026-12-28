@@ -238,7 +238,7 @@ class VoiceGolden(unittest.TestCase):
         self.assertIsNone(scores["end_of_turn_ms"])
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (19, 1))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (19, 2))
         self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 20)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
@@ -268,6 +268,11 @@ class VoiceGolden(unittest.TestCase):
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         for version in (16, 17, 18, 19):
             validate(dict(current, schema_version=version))
+        # Epoch 2 began at schema 19.
+        validate(dict(current, epoch=2))
+        for epoch, version in ((2, 18), (0, 19), (3, 19), (None, 19)):
+            with self.subTest(epoch=epoch, version=version), self.assertRaisesRegex(ValueError, "unsupported voice report schema"):
+                validate(dict(current, epoch=epoch, schema_version=version))
         with self.assertRaisesRegex(ValueError, "end_of_turn_ms"):
             validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 100}})
         validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 200}})

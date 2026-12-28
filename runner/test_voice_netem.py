@@ -122,11 +122,11 @@ class VoiceNetem(Isolated):
     def test_blackouts_drop_every_packet(self):
         cases = [(Early(name, profile), {}) for name, profile in (
             ("moq-native-direct", "blackout-1500-mid"), ("ws-opus", "blackout-1500-mid"),
-            ("moq-native-direct", "pareto-1500-1500"), ("ws-opus", "tts-blackout-2000"))]
+            ("moq-native-direct", "blackout-1500-mid-max-3000"), ("ws-opus", "tts-blackout-2000"))]
 
         def capture(row, latency, source, work, *, capture=run.capture, **options):
             profile = tomllib.loads((work / "evidence/profile.toml").read_text())["name"]
-            self.assertEqual(latency, 1500 if profile == "pareto-1500-1500" else 750)
+            self.assertEqual(latency, 3000 if profile == "blackout-1500-mid-max-3000" else 750)
             capture(row, latency, source, work, **options)
 
         with patch.object(run, "capture", capture):

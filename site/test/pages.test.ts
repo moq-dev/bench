@@ -339,31 +339,22 @@ test("A/V panels keep every seed, annotate frame loss on VMAF and list outages w
 	expect(Math.min(labels, outages)).toBeGreaterThan(0);
 });
 
-test("a dropped ending stays beside the two timed seeds at its own WER and entity score", async () => {
-	const voice = rawVoice();
-	const name = voice.groups.budget.scenarios[0];
-	const cell = voice.cells[`moq-native-direct/${name}/sender`];
-	if (cell.status !== "ok") throw new Error("expected a measured budget");
+test("an ending that one seed lost is not drawn as a delay", async () => {
+	const value = rawVoice();
+	const name = value.groups.dropout.scenarios[0];
+	const cell = value.cells[`moq-native-direct/${name}/sender`];
+	if (cell.status !== "ok") throw new Error("expected a measured dropout");
 	const late = "uplink.end_of_turn_ms";
 	cell.summary[late] = null;
-	const metrics = cell.seeds[1].metrics;
-	metrics[late] = null;
-	metrics["uplink.trailing_lost_ms"] = 321;
-	metrics["uplink.wer"] = 1;
-	metrics["uplink.entity_accuracy_pct"] = 100;
-	const heard = readout(voice, cell, "uplink.speech_coverage_pct");
-	const { code, text, home } = await build({ BENCH_DATA: folder({ voice }) });
+	cell.seeds[1].metrics[late] = null;
+	cell.seeds[1].metrics["uplink.trailing_lost_ms"] = 321;
+	const wrong = readout(value, cell, "uplink.wer");
+	const { code, text, home } = await build({ BENCH_DATA: folder({ voice: value }) });
 	expect([code, text]).toEqual([0, ""]);
-	const dropped = texts(home, ".pareto li p small").filter((line) => line.includes("321"));
-	expect(dropped).toHaveLength(2);
-	for (const line of dropped)
-		expect(line).toContain(`dropped ending, ${beside(heard, heard.seeds[0])}, 321\u00a0ms lost at the end`);
-	const marks = [...home.matchAll(/<g class="dropped" data-seed="1" transform="translate\(([\d.]+) ([\d.]+)\)"/g)];
-	// The synthetic complete outage adds one cross per panel and sets the entity-loss scale to 100%.
-	expect(marks.map((match) => Number(match[2]))).toEqual([12, 180, 168.8, 138, 12, 12]);
-	for (const match of marks) expect(Number(match[1])).toBeGreaterThan(241);
-	const group = '.pareto svg g[data-lines*="321\u00a0ms lost at the end"]';
-	expect(texts(home, `${group} circle.dot`)).toHaveLength(2);
-	expect(texts(home, `${group} circle.seed`)).toHaveLength(2);
-	expect(texts(home, `${group} .dropped`)).toHaveLength(2);
+	const bar = `a.run[href="/voice/${name}/moq-native-direct/"]`;
+	const [said, ...more] = texts(home, bar);
+	expect(more).toEqual([]);
+	expect(said).toContain("1 of 3 lost");
+	expect(said).toContain(wrong.text);
+	expect(texts(home, `${bar} .late i.never`)).toHaveLength(1);
 }, 30_000);

@@ -1,7 +1,7 @@
 ---
 // A suite's history: one small chart per stack, and every run behind them.
 import type { AnyRun, Metric } from "@/lib/data";
-import { day, rows } from "@/lib/views";
+import { day, protocol, rows } from "@/lib/views";
 
 interface Props {
 	/** Every run, newest first. */
@@ -24,7 +24,7 @@ const metrics: Record<string, Metric> = run.metrics;
 const config = {
 	base,
 	metrics,
-	adapters: rows({ adapters }).flatMap((group) => group.adapters).map(({ id, label }) => ({ id, label })),
+	adapters: rows({ adapters }).flatMap((group) => group.adapters).map((adapter) => ({ id: adapter.id, label: adapter.label, protocol: protocol(adapter) })),
 };
 ---
 
@@ -177,7 +177,7 @@ const config = {
 	}
 
 	.trends .hit:hover {
-		fill: var(--wash);
+		fill: color-mix(in oklab, var(--pen) 12%, transparent);
 	}
 </style>
 

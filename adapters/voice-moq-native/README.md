@@ -1,6 +1,6 @@
 # Voice AI over native MoQ
 
-One Rust executable serves both rows of the [Voice runner](../../runner/README.md#voice-ai-epoch-1-harness).
+One Rust executable serves both rows of the [Voice runner](../../runner/README.md#voice-ai-harness).
 
 | Row | Path |
 | --- | --- |

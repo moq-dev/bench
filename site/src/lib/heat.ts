@@ -9,9 +9,9 @@ export function heated(metric: Pick<Metric, "objective">): boolean {
 }
 
 /** Background steps from perfect to worst. */
-export const LIGHT = ["#f6f8f4", "#fbe9dc", "#f7d2b9", "#f0b48f", "#e49266", "#cf7244", "#a04a22", "#742f10"];
-export const DARK = ["#1a231e", "#2b221a", "#43291a", "#61351d", "#864624", "#a9592a", "#e08d55", "#ffc49a"];
-export const INK = ["#141d18", "#ffffff"];
+export const LIGHT = ["#f4f7fb", "#fbe9dc", "#f7d2b9", "#f0b48f", "#e49266", "#cf7244", "#a04a22", "#742f10"];
+export const DARK = ["#18223a", "#2b221a", "#43291a", "#61351d", "#864624", "#a9592a", "#e08d55", "#ffc49a"];
+export const INK = ["#131c2e", "#ffffff"];
 
 /** WCAG relative luminance contrast between two hex colors. */
 export function contrast(a: string, b: string): number {

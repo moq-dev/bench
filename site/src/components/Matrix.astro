@@ -78,7 +78,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 				<tr>{scenarios.flatMap(() => modes.map((mode) => <th scope="col" class="mode">{MODES[mode].label}</th>))}</tr>
 			</thead>
 			{rows(run).map((group) => (
-				<tbody>
+				<tbody data-protocol={group.protocol}>
 					<tr class="group"><th scope="rowgroup" colspan={1 + scenarios.length * modes.length}><span>{group.label}</span></th></tr>
 					{group.adapters.map((adapter) => (
 						<tr>
@@ -179,7 +179,6 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		margin: 0;
 		padding: 0;
 		font-size: 0.78rem;
-		font-stretch: var(--numbers);
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -212,7 +211,7 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 
 	/* A scenario that most stacks run once needs less room. */
 	.matrix .once {
-		width: 4.9rem;
+		width: 5.7rem;
 	}
 
 	.matrix .who {
@@ -246,7 +245,6 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 		color: var(--soft);
 		font-size: 0.8rem;
 		font-weight: 420;
-		font-stretch: var(--numbers);
 	}
 
 	.matrix tbody th {
@@ -309,13 +307,11 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 	.matrix td b {
 		font-size: 1.02rem;
 		font-weight: 620;
-		font-stretch: var(--numbers);
 		white-space: nowrap;
 	}
 
 	.matrix td small {
 		font-size: 0.76rem;
-		font-stretch: 80%;
 		white-space: nowrap;
 	}
 

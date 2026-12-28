@@ -9,7 +9,7 @@ import { command, hashes } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
-import { copies, rows, TABLES, VIEWS } from "@/lib/views";
+import { copies, PROTOCOLS, protocol, rows, short, TABLES, VIEWS } from "@/lib/views";
 import { keep } from "@/scripts/load";
 import { run, runs } from "./fixture";
 
@@ -145,8 +145,19 @@ test("a client that sends several sizes says how many, and which one was watched
 	expect(copies(cell, "sender")).toEqual([]);
 });
 
-test("rows are alphabetical within each path shape, whoever made them", () => {
+test("rows are grouped by protocol, then path shape, and alphabetical within", () => {
 	const groups = rows(run);
+	const order = Object.keys(PROTOCOLS);
+	const rank = groups.map(({ protocol, served }) => 2 * order.indexOf(protocol) + Number(served));
+	expect(rank).toEqual([...rank].sort((a, b) => a - b));
+	for (const group of groups) {
+		// A stack keeps a name of its own once its protocol and path are said.
+		const names = group.adapters.map(short);
+		expect(names.every(Boolean)).toBe(true);
+		expect(new Set(names).size).toBe(names.length);
+		for (const adapter of group.adapters) expect(protocol(adapter)).toBe(group.protocol);
+	}
+	expect(() => protocol({ transport: "carrier-pigeon" })).toThrow("no protocol is known");
 	expect(groups.flatMap((group) => group.adapters)).toHaveLength(Object.keys(run.adapters).length);
 	for (const { adapters } of groups) {
 		const labels = adapters.map((adapter) => adapter.label);

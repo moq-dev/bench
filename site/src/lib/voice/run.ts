@@ -18,7 +18,7 @@ export interface VoiceSeed {
 	decoder: string;
 	/** Minimum playout floor applied by the stack, or null when not enforced. */
 	min_latency_ms?: number | null;
-	/** How long the stack may wait for late speech, or null when it has no such setting. */
+	/** The max latency: how long the stack may wait for late speech, or null when it has no such setting. */
 	budget_ms: number | null;
 	webrtc: Record<"red" | "inband_fec" | "dred" | "audio_nack", boolean> | null;
 	/** The echo canceller that ran, as its row names it. */
@@ -52,9 +52,9 @@ export interface VoiceScenario {
 
 export interface VoiceAdapter extends Adapter {
 	codec: string;
-	/** Whether the stack has a latency budget to set. One without is not in the tests that change it. */
+	/** Whether the stack has a max latency to set. One without runs each test once. */
 	budgeted: boolean;
-	/** What the stack does with the budget. */
+	/** What the stack does with the max latency. */
 	budget: string;
 }
 
@@ -157,32 +157,36 @@ export const time = (ms: number) => (ms < 1000 ? `${ms} ms` : `${ms / 1000} s`);
 export const dropout = ({ blackout_ms = 0, placement = "mid" }: VoiceScenario) =>
 	`${time(blackout_ms)}, ${{ early: "start", mid: "middle", end: "end" }[placement]}`;
 
-/** What sets tests of one kind apart. */
-const AXES: { label: string; of: (scenario: VoiceScenario) => string | undefined }[] = [
-	{ label: "Dropout", of: ({ blackout_ms: gone }) => (gone ? time(gone) : undefined) },
-	{ label: "Where", of: ({ placement }) => placement && { early: "Start", mid: "Middle", end: "End" }[placement] },
-	{ label: "Round trip", of: ({ rtt_ms: rtt }) => (rtt ? `${rtt} ms` : undefined) },
-	{ label: "Agent waits up to", of: ({ budget_ms }) => time(budget_ms) },
-];
-
-export interface Picker {
-	label: string;
-	options: string[];
+/** Name a test among the others of its kind. */
+export function choice(scenario: VoiceScenario): string {
+	const { blackout_ms: gone, placement, rtt_ms: rtt, label } = scenario;
+	if (gone) return placement ? dropout(scenario) : time(gone);
+	return rtt ? `${rtt} ms round trip` : label;
 }
 
-/** The choices that lead to each of these tests. One choice per test when nothing but the name differs. */
-export function pickers(run: VoiceRun, names: string[]): { pickers: Picker[]; choices: Record<string, string[]> } {
-	const axes = AXES.map(({ label, of }) => ({ label, values: names.map((name) => of(run.scenarios[name])) })).filter(
-		({ values }) => new Set(values).size > 1,
-	);
-	const picks = axes.length ? axes : [{ label: "Test", values: names.map((name) => run.scenarios[name].label) }];
-	return {
-		pickers:
-			names.length > 1
-				? picks.map(({ label, values }) => ({ label, options: [...new Set(values.map((value) => value ?? ""))] }))
-				: [],
-		choices: Object.fromEntries(names.map((name, i) => [name, picks.map(({ values }) => values[i] ?? "")])),
+/** One network test. A stack with a max latency runs it once per limit, and any other once, as `name`. */
+export interface Test {
+	name: string;
+	/** Shortest first. */
+	limits: { ms: number; name: string }[];
+}
+
+/** Join the scenarios that differ only in the max latency. */
+export function tests(run: VoiceRun, names: string[]): Test[] {
+	const network = (name: string) => {
+		const { links, direction, metrics } = run.scenarios[name];
+		return JSON.stringify([links, direction, metrics]);
 	};
+	const free = Object.keys(run.adapters).filter((id) => !run.adapters[id].budgeted);
+	return [...Map.groupBy(names, network).values()].map((found) => ({
+		name: found.find((name) => free.some((id) => run.cells[cell(id, name)])) ?? found[0],
+		limits: found.map((name) => ({ ms: run.scenarios[name].budget_ms, name })).sort((a, b) => a.ms - b.ms),
+	}));
+}
+
+/** The scenarios that measure a stack on a test, each with the max latency it set. The limit covers only what the caller says. */
+export function settings(run: VoiceRun, adapter: string, { name, limits }: Test): { name: string; ms?: number }[] {
+	return run.adapters[adapter].budgeted && run.scenarios[name].direction === "up" ? limits : [{ name }];
 }
 
 /** Say what a test does to the impaired direction in a few short facts. */
@@ -198,10 +202,29 @@ export function conditions(scenario: VoiceScenario): string[] {
 	return found;
 }
 
-/** The metrics that the results page shows for a group. The caller's own side is what every other test is about. */
+/** What the results page draws for a test, by the direction it impairs: a delay, what was lost, and what is said beside them. */
+export const PRICES = {
+	up: {
+		late: "uplink.end_of_turn_ms",
+		lost: "uplink.wer",
+		also: ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
+	},
+	down: {
+		late: "downlink.latency_ms.p95",
+		/** Shown as what it falls short of 100% by. */
+		lost: "downlink.speech_coverage_pct",
+		also: ["downlink.audio_coverage_pct", "downlink.underruns"],
+	},
+};
+
+/** What it shows for the echo test. */
+export const ECHO = ["aec.erle_db", "aec.double_talk_wer", "aec.speech_coverage_pct"];
+
+/** Every metric that the results page shows for a group. */
 export function shown(run: VoiceRun, group: string): string[] {
-	const side = { reply: "downlink.", echo: "aec." }[group] ?? "uplink.";
-	return run.scenarios[run.groups[group].scenarios[0]].metrics.filter((key) => key.startsWith(side));
+	if (group === "echo") return ECHO;
+	const { late, lost, also } = PRICES[run.scenarios[run.groups[group].scenarios[0]].direction];
+	return [late, lost, ...also];
 }
 
 /** The notes that matter where a group's metrics are shown, or for one row of it. The rest are on the data page. */
@@ -213,7 +236,7 @@ export function notes(run: VoiceRun, group: string, shown: string[], adapter?: s
 	);
 }
 
-/** The group a test belongs to. A dropout that the budget chart also shows belongs with the dropouts, which come first. */
+/** The group a scenario belongs to. */
 export function groupOf(run: VoiceRun, scenario: string): string {
 	const found = Object.entries(run.groups).find(([, group]) => group.scenarios.includes(scenario));
 	if (!found) throw new Error(`${scenario} is in no group`);

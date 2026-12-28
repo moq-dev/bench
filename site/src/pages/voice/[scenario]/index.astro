@@ -3,14 +3,15 @@ import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
 import Numbers from "@/components/Numbers.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
+import Switch from "@/components/Switch.astro";
 import Channels from "@/components/voice/Channels.astro";
 import Tradeoff from "@/components/voice/Tradeoff.astro";
 import Words from "@/components/voice/Words.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
 import { beside, GAPS, readout } from "@/lib/readout";
-import { rows } from "@/lib/views";
-import { cell, conditions, dropout, groupOf, notes, page, tables, time } from "@/lib/voice/run";
+import { protocol, rows } from "@/lib/views";
+import { cell, conditions, groupOf, notes, page, tables, tests, time } from "@/lib/voice/run";
 
 export function getStaticPaths() {
 	return Object.keys(latest("voice")?.scenarios ?? {}).map((scenario) => ({ params: { scenario } }));
@@ -25,9 +26,9 @@ const stacks = rows(run).flatMap((each) => each.adapters).flatMap((adapter) => {
 	return found ? [{ adapter, found }] : [];
 });
 const down = scenario.direction === "down";
-/** The stacks this test can't change, and the same dropout where each has its one result. */
-const fixed = group === "budget" ? rows(run).flatMap((each) => each.adapters).filter(({ id }) => !run.adapters[id].budgeted) : [];
-const once = run.groups[group].scenarios.find((each) => groupOf(run, each) !== group && dropout(run.scenarios[each]) === dropout(scenario));
+/** The same network at every max latency. Stacks without one ran it once. */
+const [test] = tests(run, run.groups[group].scenarios).filter(({ limits }) => limits.some((limit) => limit.name === name));
+const once = rows(run).flatMap((each) => each.adapters).filter(({ id }) => !run.cells[cell(id, name)] && run.cells[cell(id, test.name)]);
 const clip = down ? "reply.wav" : "conversation.wav";
 const PRICE = down
 	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
@@ -41,15 +42,18 @@ const PRICE = down
 		<p>{scenario.about}</p>
 		<ul class="facts">
 			{conditions(scenario).map((fact) => <li>{fact}</li>)}
-			<li>Agent waits up to {time(scenario.budget_ms)}</li>
+			{!down && test.limits.length > 1 && <li>{time(scenario.budget_ms)} max latency, for stacks that have one</li>}
 		</ul>
 	</div>
+
+	{test.limits.length > 1 && (
+		<Switch label="Same test" names={["Max latency"]} groups={[test.limits.map((limit) => ({ label: time(limit.ms), href: page(limit.name), here: limit.name === name }))]} />
+	)}
 
 	{!down && (
 		<section aria-labelledby="price">
 			<h2 id="price">Late, or lost</h2>
-			<Tradeoff run={run} id="t" scenarios={[name]} more={false} />
-			{once && fixed.length > 0 && <p class="fixed">No budget to set: {fixed.map(({ label }) => label).join(", ")}. They are in the <a href={page(once)}>{run.scenarios[once].label}</a> test.</p>}
+			<Tradeoff run={run} id="t" scenarios={test.limits.map((limit) => limit.name)} more={false} />
 		</section>
 	)}
 
@@ -58,10 +62,11 @@ const PRICE = down
 			<h2 id="heard">{down ? "What each caller heard" : "What each agent heard"}</h2>
 			<div class="bar"><Channels /><SeedPicker seeds={run.seeds} /></div>
 		</div>
-		{down ? <p>Late speech plays late.</p> : <p>Hatched words never made it, and boxed ones were heard instead. Underlined words carry the facts. Late speech plays late.</p>}
+		{down ? <p>Late speech plays late.</p> : <p>Struck words never made it, and bold ones were heard instead. Underlined words carry the facts. Late speech plays late.</p>}
+		{once.length > 0 && <p class="fixed">No max latency to set: {once.map(({ label }) => label).join(", ")}. They ran this once, in <a href={page(test.name)}>{run.scenarios[test.name].label}</a>.</p>}
 		<ul class="heard">
 			{stacks.map(({ adapter, found }) => (
-				<li>
+				<li data-protocol={protocol(adapter)}>
 					<h3><a href={page(name, adapter.id)}>{adapter.label}</a></h3>
 					{found.status === "ok" ? (
 						run.seeds.map((seed, i) => (

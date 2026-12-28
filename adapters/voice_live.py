@@ -35,10 +35,10 @@ ROOM = VOICE_ROLES[AEC["rir_asset_id"]][1]
 
 
 def utterance_s(profile):
-    kind = scenario_policy(profile)["kind"]
-    if kind in ("clean", "cold-connect", "downlink-blackout"):
+    policy = scenario_policy(profile)
+    if policy["kind"] in ("clean", "cold-connect", "downlink-blackout"):
         return 2.5
-    if kind == "uplink-pareto":
+    if policy.get("placement") == "mid":
         # The mid-turn loss ends at 3 s. Keep a full second of recovery.
         return 4
     return UTTERANCE_S

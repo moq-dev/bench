@@ -166,23 +166,47 @@ export const ONCE =
 
 const SERVED = ["sfu", "relay"];
 
-/** Rows that share a path shape, each in alphabetical order. Nobody gets a better seat. */
+/** What a stack speaks, in the order every page lists them. Each has one color, which global.css sets by `data-protocol`. */
+export const PROTOCOLS = { webrtc: "WebRTC", moq: "MoQ", websocket: "WebSocket" } as const;
+export type Protocol = keyof typeof PROTOCOLS;
+const CARRIERS: Record<string, Protocol> = {
+	"webrtc-udp": "webrtc",
+	quic: "moq",
+	webtransport: "moq",
+	websocket: "websocket",
+};
+
+export function protocol({ transport }: Pick<Adapter, "transport">): Protocol {
+	const found = CARRIERS[transport];
+	if (!found) throw new Error(`no protocol is known for the transport ${transport}`);
+	return found;
+}
+
+/** Name a stack where its protocol and path are already said. */
+export function short({ label }: Pick<Adapter, "label">): string {
+	return label
+		.replace(/\b(WebRTC|MoQ|WebSocket|Direct|Relay|SFU|P2P)\b/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+/** Rows by protocol, then by whether a server sits between, each in alphabetical order. */
 export function rows<A extends Adapter>(run: {
 	adapters: Record<string, A>;
-}): { label: string; adapters: (A & { id: string })[] }[] {
+}): { label: string; protocol: Protocol; served: boolean; adapters: (A & { id: string })[] }[] {
 	const all = Object.entries(run.adapters)
 		.map(([id, adapter]) => ({ id, ...adapter }))
 		.sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" }));
-	return [
-		{
-			label: "Direct",
-			adapters: all.filter((row) => !SERVED.includes(row.topology)),
-		},
-		{
-			label: "Through a server",
-			adapters: all.filter((row) => SERVED.includes(row.topology)),
-		},
-	];
+	return (Object.keys(PROTOCOLS) as Protocol[])
+		.flatMap((id) =>
+			[false, true].map((served) => ({
+				label: `${PROTOCOLS[id]}, ${served ? "through a server" : "direct"}`,
+				protocol: id,
+				served,
+				adapters: all.filter((row) => protocol(row) === id && SERVED.includes(row.topology) === served),
+			})),
+		)
+		.filter((group) => group.adapters.length);
 }
 
 /** Format a bit rate. */

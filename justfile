@@ -32,7 +32,7 @@ av *args:
 # Run the complete Voice matrix. Set BENCH_OUTPUT to choose the output directory.
 [positional-arguments]
 voice *args:
-	python3 -m runner.voice "${BENCH_OUTPUT:-runs/voice-epoch-1/new-run}" "$@"
+	python3 -m runner.voice "${BENCH_OUTPUT:-runs/voice-epoch-2/new-run}" "$@"
 
 # Build synthetic site data locally.
 site:

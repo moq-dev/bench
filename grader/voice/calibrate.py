@@ -36,7 +36,7 @@ PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))
 # Each grade holds about 1-3 GB, so bound them by memory, not cores.
 GRADE_JOBS = 6
 
-POLICY = tomllib.loads((ROOT / "profiles/voice-epoch-1/policy.toml").read_text())
+POLICY = tomllib.loads((ROOT / "profiles/voice-epoch-2/policy.toml").read_text())
 
 
 def raw_corpus(cache):

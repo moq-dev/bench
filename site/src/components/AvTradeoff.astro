@@ -3,7 +3,7 @@
 import { type Mode, type Run, ref } from "@/lib/data";
 import { beside, format, readout } from "@/lib/readout";
 import { observations, place, span } from "@/lib/tradeoff";
-import { rows } from "@/lib/views";
+import { PROTOCOLS, protocol, rows } from "@/lib/views";
 import SeedDots from "./SeedDots.astro";
 
 interface Props {
@@ -99,6 +99,9 @@ const panels = PLOTS.map((plot) => {
 ---
 
 {stacks.length > 0 && (
+	<ul class="facts protocols">
+		{Object.entries(PROTOCOLS).filter(([id]) => stacks.some(({ adapter }) => protocol(adapter) === id)).map(([id, label]) => <li data-protocol={id}>{label}</li>)}
+	</ul>
 	<div class="av-tradeoff">
 		{panels.map(({ title, about, yKey, xMetric, yMetric, plotted, outages, description, edge, xTop, yLow, yTop, x, y }) => {
 			const base = HEIGHT - BOTTOM;
@@ -127,7 +130,7 @@ const panels = PLOTS.map((plot) => {
 						<text x={edge} y={HEIGHT - 3} text-anchor="end">{xMetric.label}</text>
 						<path class="axis" d={`M${LEFT} ${TOP}V${base}H${edge}`} />
 						{plotted.map(({ adapter, at, dots, lines, coverage }) => (
-							<a href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>
+							<a href={at.href} data-protocol={protocol(adapter)} data-tip={adapter.label} data-lines={lines.join("|")}>
 								<SeedDots points={dots} />
 								{coverage && (
 									<Fragment>
@@ -142,7 +145,7 @@ const panels = PLOTS.map((plot) => {
 								<path class="axis" d={`M${edge + 12} ${TOP}V${base}`} stroke-dasharray="3 3" />
 								<text x={edge + 22} y={TOP + 6}>Partial outage</text>
 								{outages.map(({ adapter, at, lines }, i) => (
-									<a class="outage" href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>
+									<a class="outage" data-protocol={protocol(adapter)} href={at.href} data-tip={adapter.label} data-lines={lines.join("|")}>
 										<g transform={`translate(${edge + 26} ${TOP + 25 + i * 22})`}>
 											<path d="M-4 -4L4 4M-4 4L4 -4" stroke="var(--pen)" stroke-width="2" />
 											<text x="10" y="4">{adapter.label}</text>
@@ -159,6 +162,16 @@ const panels = PLOTS.map((plot) => {
 )}
 
 <style is:global>
+	.protocols li::before {
+		content: "";
+		display: inline-block;
+		width: 0.65rem;
+		height: 0.65rem;
+		margin-right: 0.4rem;
+		border-radius: 50%;
+		background: var(--pen);
+	}
+
 	.av-tradeoff {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));

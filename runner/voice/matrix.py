@@ -12,14 +12,17 @@ import tomli_w
 from grader.stamp import VOICE_ROLES
 from ..matrix import ROOT, Presentation
 
-POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
+POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-2" / "policy.toml").read_text())
 VOICE_EPOCH = POLICY["epoch"]
 AEC = POLICY["scenarios"]["aec"]
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
+VOICE_SWEPT_LATENCY_MS = tuple(POLICY["swept_max_latency_ms"])
 TTS_SPEED = POLICY["tts_speed"]
+
+
 @dataclass(frozen=True)
 class VoiceRow:
     """One executable's runtime contract and supported playout controls."""
@@ -108,14 +111,24 @@ def _steps(policy: dict) -> list[dict]:
     return derived or link.get("steps", [])
 
 
+def _scenarios() -> dict[str, dict]:
+    """Repeat every caller test at each swept limit. A limit covers only what the caller says, and aec scores the canceller."""
+    found = {}
+    for name, policy in POLICY["scenarios"].items():
+        found[name] = policy
+        if policy["direction"] == "up" and policy["kind"] != "aec":
+            found.update({f"{name}-max-{limit}": {**policy, "max_latency_ms": limit} for limit in VOICE_SWEPT_LATENCY_MS})
+    return found
+
+
 def voice_profiles() -> tuple[str, ...]:
-    return ("clean", *(name for name in sorted(POLICY["scenarios"]) if name != "clean"))
+    return ("clean", *(name for name in sorted(_scenarios()) if name != "clean"))
 
 
 def scenario_policy(name: str) -> dict:
     """Return the epoch-locked metadata for a Voice scenario."""
     try:
-        return dict(POLICY["scenarios"][name])
+        return dict(_scenarios()[name])
     except KeyError as error:
         raise ValueError(f"unknown Voice scenario {name}") from error
 
@@ -162,8 +175,9 @@ validate_profiles()
 def voice_matrix():
     """Yield the complete adapter/profile matrix in deterministic order."""
     for profile in voice_profiles():
-        kind = scenario_policy(profile)["kind"]
+        policy = scenario_policy(profile)
         for row in VOICE_ROWS.values():
-            if kind == "aec" and not row.aec or kind == "uplink-pareto" and not row.budgeted:
+            # A stack that ignores the limit would only repeat its default cell.
+            if policy["kind"] == "aec" and not row.aec or "max_latency_ms" in policy and not row.budgeted:
                 continue
             yield VoiceCell(row.name, profile)

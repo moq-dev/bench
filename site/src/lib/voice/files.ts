@@ -47,17 +47,17 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
 		'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
 		'cells[…].seeds["<seed>"]':
-			"`metrics`, the transcript in `heard`, its `errors`, and the observed route, codec, budget, repair features and canceller.",
+			"`metrics`, the transcript in `heard`, its `errors`, and the observed route, codec, max latency (`budget_ms`), repair features and canceller.",
 		"cells[…].seeds[…].errors":
 			"`{word, heard}` for word number `word` of `caller.words`, where `heard` is null if it is gone, or `{before, heard}` for a word nobody said.",
 		caller: "The sentence every caller says, split into `words`. `key` lists the ones that carry its facts.",
 		'metrics["<metric>"]':
 			"`label`, `unit`, `better` (`lower`, `higher` or `none` for a neutral cost) and `with` (metrics to report beside it). A `ratio` of 0.1 is 10%.",
 		'adapters["<adapter>"].budgeted':
-			"Whether the stack has a latency budget to set. One without has no cell in the tests that change it.",
+			"Whether the stack has a max latency to set. One without runs each test once, at the scenario without a `-max-<ms>` suffix.",
 		'scenarios["<scenario>"]':
-			"The link in each direction with every step, the latency budget, and the `metrics` it scores.",
-		groups: "Tests that answer the same question. The default budget's tests are also in the budget sweep.",
+			"The link in each direction with every step, the max latency (`budget_ms`), and the `metrics` it scores. `<test>-max-<ms>` repeats a test at another max latency.",
+		groups: "Tests that answer the same question.",
 		notes: "What is not equal between stacks. Read these before comparing them.",
 		"epoch, schema_version": "Compare runs only when both match.",
 		contention_reruns:

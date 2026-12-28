@@ -50,8 +50,8 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]], co
     for cell, reports in evidence.reports(root, completed, voice_matrix(), VOICE_SEEDS, fingerprint):
         for report in reports:
             validate(report)
-            if report["schema_version"] != SCHEMA_VERSION or report.get("scenario") != cell.profile:
-                raise ValueError("mismatched Voice schema or scenario")
+            if (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile):
+                raise ValueError("mismatched Voice epoch, schema or scenario")
             if cell.profile == "clean":
                 clean(report)
         metrics = {}

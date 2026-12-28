@@ -192,15 +192,27 @@
   ]
  },
  "voice": {
-  "clean": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 1ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 1ms seed 3"
-  ],
   "aec": [
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 1ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 1ms seed 3"
   ],
   "blackout-1500-end": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
+  "blackout-1500-end-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
+  "blackout-1500-end-max-3000": [
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
@@ -216,7 +228,39 @@
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
   ],
+  "blackout-1500-mid-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
+  "blackout-1500-mid-max-3000": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
   "blackout-500-end": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
+  "blackout-500-end-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
+  "blackout-500-end-max-3000": [
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
@@ -232,7 +276,43 @@
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
   ],
+  "blackout-500-mid-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
+  "blackout-500-mid-max-3000": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
+  ],
+  "clean": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 1ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 1ms seed 3"
+  ],
+  "clean-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 1ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 1ms seed 3"
+  ],
+  "clean-max-3000": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 1ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 1ms seed 3"
+  ],
   "cold-connect-20": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 10ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 10ms seed 3"
+  ],
+  "cold-connect-20-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 10ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 10ms seed 3"
+  ],
+  "cold-connect-20-max-3000": [
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 10ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 10ms seed 3"
   ],
@@ -240,7 +320,23 @@
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 100ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 100ms seed 3"
   ],
+  "cold-connect-200-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 100ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 100ms seed 3"
+  ],
+  "cold-connect-200-max-3000": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 100ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 100ms seed 3"
+  ],
   "cold-connect-80": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 40ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 40ms seed 3"
+  ],
+  "cold-connect-80-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 40ms seed 3",
+   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 40ms seed 3"
+  ],
+  "cold-connect-80-max-3000": [
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 40ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 40ms seed 3"
   ],
@@ -249,76 +345,14 @@
    "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
   ],
-  "pareto-1500-150": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+  "nat-rebind-max-150": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
   ],
-  "pareto-1500-1500": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "pareto-1500-1500-end": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "pareto-1500-3000": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "pareto-1500-350": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "pareto-500-150": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "pareto-500-1500": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "pareto-500-3000": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
-  ],
-  "pareto-500-350": [
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms loss 100% limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms limit 52 rate 1000000bit seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3",
-   "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms loss 100% seed 3",
+  "nat-rebind-max-3000": [
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms seed 3",
+   "qdisc replace dev veth-c parent 1:1 handle 10: netem delay 30ms seed 3",
    "qdisc replace dev veth-a parent 1:1 handle 10: netem delay 30ms seed 3"
   ],
   "tts-blackout-2000": [

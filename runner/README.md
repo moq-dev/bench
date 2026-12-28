@@ -24,7 +24,7 @@ nix develop --command just smoke
 Prefetch all pinned media, model and perceptual inputs for offline media and grading with
 `nix develop --command just prefetch`.
 
-The capture recipes use `runs/1/new-run`, `runs/voice-epoch-1/new-run`, and
+The capture recipes use `runs/1/new-run`, `runs/voice-epoch-2/new-run`, and
 `.tmp/smoke` by default. Set `BENCH_OUTPUT=/path/to/run` to choose another
 destination. A repeated smoke run resumes verified seeds. Remove its output
 directory when you want a fresh diagnostic capture.
@@ -356,7 +356,7 @@ a profile field it cannot apply.
 
 Voice puts a whole profile in one `netem` behind the first stage, which also
 bounds its queue by 1200-byte packets. [`fixtures/tc.json`](fixtures/tc.json)
-locks the `tc` commands of every epoch-1 profile in both suites.
+locks the `tc` commands of every current profile in both suites.
 
 Steps change the last stage in place, so nothing queued is dropped. `tbf`
 drains the backlog at the new rate. `netem` keeps the departure times of
@@ -432,7 +432,7 @@ Profile steps count from the end of the warmup and always follow a 10-second
 scored baseline. The upstream `av-bloat` had a 30-second lead-in, which is now the
 shared warmup plus that baseline.
 
-Every scenario must add something no other one tests. Neither epoch-1 suite
+Every scenario must add something no other one tests. Neither suite
 tests burst grants (`cellular-bursty`). Voice also omits the other cellular
 profiles because their caps leave the Opus rows uncongested. A/V omits
 `av-staircase`, which drops twice over the range `av-bloat` crosses at once.
@@ -520,7 +520,7 @@ every frame, 720p reached within the warmup, and silence within `max_silence_pct
 offset) are reported neutrally rather than gated on Clean. Offline stamping and
 grading are outside the monitored window, and never overlap it.
 
-## Voice AI epoch-1 harness
+## Voice AI harness
 
 Voice adapters use the audio-only contract exposed by `python3 -m runner.voice`.
 The runner passes the flags in [`network.py`](voice/network.py) to each adapter. The asset flags
@@ -630,14 +630,15 @@ Anchor events (`utterance_started`, `speech_started`, `first_audio`) carry
 happened. The runner voids a capture whose stamp falls outside it, so convert
 browser `performance.now()` readings before writing them.
 
-Every adapter runs a scenario at the same `max_latency` budget. The `pareto-*` scenarios repeat
-dropout cells at other budgets. The end of a turn has its own test because `webrtc-chrome-tuned`
-pays less for a bigger budget there. Rows with `VoiceRow.budgeted` false in
-[the matrix](voice/matrix.py), skip `pareto-*`, which would only repeat their dropout cells.
-The runner refuses two scenarios with the same link and budget.
+Every caller test runs at three `max_latency_ms` limits: 750 ms under its own name, and 150 ms and 3 s as
+`<test>-max-150` and `<test>-max-3000`. [The matrix](voice/matrix.py) generates those two from
+`swept_max_latency_ms`, so no test can miss one. Rows with `VoiceRow.budgeted` false have no limit
+to set and skip them, because they would only repeat the same cell. The limit covers what the caller says, so
+`tts-blackout-*` has no sweep, and neither does `aec`, which scores the canceller.
+The runner refuses two scenarios with the same link and limit.
 
 A manifest's `max_latency_ms` is the skip ceiling the live receiver applied, and `min_latency_ms` is
-the playout floor it applied (`0` by default in voice epoch 1). Chromium's `jitterBufferTarget` is a
+the playout floor it applied (`0` by default). Chromium's `jitterBufferTarget` is a
 floor only, Pion has no queue cap, and TCP delivers every byte in order. All WebRTC and WebSocket
 rows report `max_latency_ms: null`. Browser WebRTC rows also report `buffer_wait_ms`.
 
@@ -645,10 +646,10 @@ Voice schema 18 and later pairs `uplink.end_of_turn_ms` with `uplink.trailing_lo
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 
-Publish to `runs/voice-epoch-1/<run-id>/`, apart from the A/V runs:
+Publish to `runs/voice-epoch-2/<run-id>/`, apart from the A/V runs:
 
 ```sh
-quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-1/new-run
+quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-2/new-run
 ```
 
 netem counts queue entries, and segmentation offload would let one entry carry a

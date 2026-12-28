@@ -301,7 +301,7 @@ def charts(data, root):
                 yield f"{slug}-timeline", plot
     else:
         sweeps = defaultdict(lambda: defaultdict(list))
-        for name in data["groups"]["budget"]["scenarios"]:
+        for name in data["groups"]["dropout"]["scenarios"]:
             scenario = data["scenarios"][name]
             drop = scenario["blackout_ms"], scenario["start_ms"]
             for adapter, paths in by_test.get(f"{name}/sender", {}).items():

@@ -11,7 +11,7 @@ from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, default_cache, stamp_voice_from_cache
 from grader import perceptual
 from grader.voice.model import model_dir
-from grader.voice.report import SCHEMA_VERSION, validate
+from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from ..batch import measure
 from ..build import build
 from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, staged
@@ -115,8 +115,8 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
 def check_report(cell, destination):
     report = json.loads((destination / "report.json").read_text())
     validate(report)
-    if report["schema_version"] != SCHEMA_VERSION or report.get("scenario") != cell.profile:
-        raise ValueError("mismatched Voice schema or scenario")
+    if (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile):
+        raise ValueError("mismatched Voice epoch, schema or scenario")
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout" and not isinstance(report.get("downlink"), dict):
         raise ValueError(f"{cell.profile} grading omitted downlink evidence")
     if cell.profile == "clean":
