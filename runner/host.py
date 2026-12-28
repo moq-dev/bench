@@ -3,29 +3,19 @@
 import fcntl
 import json
 import os
-import resource
 import subprocess
-import threading
 import time
-from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 
 import psutil
 
 LOCK = Path("/tmp/moq-bench.lock")
-# One 20 ms Opus packet, the media period every row shares. A thread kept off a core for
-# longer hands at least one packet on late, and the receiver keeps that delay for good.
-MAX_WAIT_MS = 20
-# Short enough that harmless waits do not add up to the limit.
-WINDOW_S = 0.1
-# How closely a thread seen asleep bounds the wait that follows. Half the limit, so that one
-# wait the kernel made up stays under it.
-SCAN_S = MAX_WAIT_MS / 2000
-# A thread that wakes for each video frame can have three made-up waits in 100 ms. So after the
-# first, bound that thread's next ones more closely.
-CLOSE_SCAN_S = SCAN_S / 4
-CLOSE_FOR_S = 1
+INTERVAL_S = 1
+# What one interval may lose to a hypervisor, and to work that is not the capture's. Neither can
+# hold up a thread for longer than it ran.
+STEAL_LIMIT_MS = 20  # One Opus packet, the media period every row shares.
+OUTSIDE_LIMIT_MS = 100
 QUIET_SAMPLES = 3
 QUIET_INTERVAL_S = 1
 
@@ -60,229 +50,6 @@ def exclusive():
         yield
 
 
-class Files:
-    """Room for three open files per thread, only while something is monitored. No adapter inherits it."""
-
-    lock, users, before = threading.Lock(), 0, None
-
-    @classmethod
-    def raise_limit(cls):
-        with cls.lock:
-            if not cls.users:
-                cls.before = soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-                resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, min(hard, 1 << 16)), hard))
-            cls.users += 1
-
-    @classmethod
-    def restore_limit(cls):
-        with cls.lock:
-            cls.users -= 1
-            if not cls.users:
-                resource.setrlimit(resource.RLIMIT_NOFILE, cls.before)
-
-
-def own_choice(pid, tid, cpus, nice):
-    """Whether a thread gave up cores or priority that the runner had left it."""
-    for task in (tid, pid):
-        try:
-            return (not cpus <= os.sched_getaffinity(task) or os.getpriority(os.PRIO_PROCESS, task) > nice
-                    or os.sched_getscheduler(task) == os.SCHED_IDLE)
-        except ProcessLookupError:
-            continue
-    return True  # Nothing is left to blame on the host.
-
-
-def outside(wait_ns, tree_ns, busy_ns, elapsed_ns, cores, restricted, min_idle_pct):
-    """Whether something besides the capture explains how long one of its threads waited."""
-    if 100 * tree_ns > (100 - min_idle_pct) * cores * elapsed_ns:
-        return False  # The capture filled the whole host by itself.
-    # Others cannot delay a thread for longer than they ran, unless they took its cores away.
-    return restricted or wait_ns <= busy_ns - tree_ns
-
-
-class Thread:
-    """One thread's scheduler readings, through files held open to keep each scan cheap."""
-
-    def __init__(self, pid, tid):
-        self.pid, self.tid = pid, tid
-        self.ran = self.waited = 0
-        self.read_ns = time.monotonic_ns() - round(1e9 * WINDOW_S)  # It may be as old as the last walk.
-        self.asleep_ns, self.suspect_ns, self.last = None, None, b""
-        self.waits, self.files = deque(), []
-        try:
-            for name in ("stat", "schedstat", "children"):
-                self.files.append(os.open(f"/proc/{pid}/task/{tid}/{name}", os.O_RDONLY | os.O_CLOEXEC))
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self):
-        for file in self.files:
-            os.close(file)
-
-    def scan(self):
-        """Take one reading. Return the CPU ns and the real wait ns since the last."""
-        asked = time.monotonic_ns()
-        stat = os.pread(self.files[0], 1024, 0)
-        booked = os.pread(self.files[1], 96, 0)
-        # The name may hold anything, so find the state after its last parenthesis.
-        asleep = stat[stat.rindex(b")") + 2] != ord("R")
-        if booked == self.last:  # Most threads sleep through most scans.
-            self.read_ns = asked
-            if asleep:
-                self.asleep_ns = asked
-            return 0, 0
-        self.last = booked
-        ran, waited, _ = map(int, booked.split())
-        return self.update(asked, asleep, time.monotonic_ns(), ran, waited)
-
-    def children(self):
-        found = b""
-        while part := os.pread(self.files[2], 1 << 16, len(found)):
-            found += part
-        return map(int, found.split())
-
-    def update(self, asked, asleep, now, ran, waited):
-        """Judge what the kernel booked by `now`, for a thread whose state was read after `asked`."""
-        if ran < self.ran or waited < self.waited:  # Another thread took over this ID to exec.
-            self.ran, self.waited, self.asleep_ns = 0, 0, None
-        ran_ns, wait_ns = ran - self.ran, waited - self.waited
-        # Linux 6.12 and later can start a wait while the thread still sleeps, and book all of that
-        # sleep. No sleeping thread waits for a core, so only what followed the sleep can be real.
-        # Core busy time would not do: Hyper-V does not tell its guests when it takes a core away.
-        if self.asleep_ns is not None:
-            possible_ns = now - self.asleep_ns
-            # A sleep shorter than a scan leaves a wait that is possible, but fills most of the gap.
-            if 2 * wait_ns > max(possible_ns, 1e9 * CLOSE_SCAN_S):
-                self.suspect_ns = now
-            wait_ns = min(wait_ns, possible_ns)
-        if wait_ns:
-            self.waits.append((self.read_ns, now, wait_ns))
-        self.ran, self.waited, self.read_ns = ran, waited, asked
-        if asleep:
-            self.asleep_ns = asked
-        return ran_ns, wait_ns
-
-
-class Waits:
-    """How long each thread of a process tree was ready to run without getting a core."""
-
-    def __init__(self, root: int, min_idle_pct: float):
-        self.root, self.min_idle_pct = root, min_idle_pct
-        self.cpus, self.nice = os.sched_getaffinity(0), os.getpriority(os.PRIO_PROCESS, 0)
-        Path("/proc/self/schedstat").read_text()  # Fail here on a kernel without it.
-        self.live, self.threads, self.watched, self.longest = [], {}, {}, {}
-        self.wait_ns, self.tree_ns, self.worst = {}, 0, dict(wait_ms=0)
-        # Host and capture CPU over time, to look back over a wait of several seconds.
-        self.history = deque([(*self._clock(), 0)], maxlen=64)
-
-    def __enter__(self):
-        Files.raise_limit()
-        self.walk()
-        self.scan()  # What came before the monitor is not the capture's.
-        self.wait_ns, self.tree_ns, self.longest = {}, 0, {}
-        for thread in self.threads.values():
-            thread.waits.clear()
-        return self
-
-    def __exit__(self, *_):
-        for tid in list(self.threads):
-            self.forget(tid)
-        Files.restore_limit()
-
-    @staticmethod
-    def _clock():
-        """Return the time and the host's CPU ns, leaving out what this monitor itself used."""
-        times = psutil.cpu_times()
-        busy = times.user + times.nice + times.system + times.irq + times.softirq + times.steal
-        return time.monotonic_ns(), 1e9 * busy - time.process_time_ns()
-
-    def walk(self):
-        """Find the live threads of the process tree."""
-        self.live, pending, seen = [], [self.root], set()
-        while pending:
-            pid = pending.pop()
-            self.live.append(pid)
-            try:
-                tids = os.listdir(f"/proc/{pid}/task")
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            for tid in map(int, tids):
-                try:
-                    if tid not in self.threads:
-                        self.threads[tid] = Thread(pid, tid)
-                    pending += self.threads[tid].children()
-                except (FileNotFoundError, ProcessLookupError):
-                    continue
-                seen.add(tid)
-        # An open file never moves on to a new thread with a reused ID.
-        for tid in self.threads.keys() - seen:
-            self.forget(tid)
-
-    def forget(self, tid):
-        self.watched.pop(tid, None)
-        self.threads.pop(tid).close()
-
-    def scan(self, threads=None):
-        """Read these threads, or all known ones, and keep the longest 100 ms of waiting of each."""
-        for tid, thread in list((self.threads if threads is None else threads).items()):
-            try:
-                ran_ns, wait_ns = thread.scan()
-            except ProcessLookupError:
-                self.forget(tid)
-                continue
-            self.tree_ns += ran_ns
-            if wait_ns:
-                self.note(thread, wait_ns)
-            if thread.suspect_ns is not None:
-                if thread.read_ns - thread.suspect_ns < 1e9 * CLOSE_FOR_S:
-                    self.watched[tid] = thread
-                else:
-                    thread.suspect_ns = None
-                    self.watched.pop(tid, None)
-
-    def sleep(self, due):
-        """Sleep until the next full scan. Meanwhile, watch the threads with suspect waits."""
-        while (left := due - time.monotonic()) > 0:
-            time.sleep(min(left, CLOSE_SCAN_S) if self.watched else left)
-            if self.watched and left > CLOSE_SCAN_S:
-                self.scan(self.watched)
-
-    def note(self, thread, wait_ns):
-        """Add a wait that has just ended."""
-        self.wait_ns[thread.pid] = self.wait_ns.get(thread.pid, 0) + wait_ns
-        waits = thread.waits
-        while waits[0][1] <= waits[-1][1] - 1e9 * WINDOW_S:
-            waits.popleft()
-        total = sum(ns for *_, ns in waits)
-        if total > self.longest.get(thread.tid, (0,))[0]:
-            before, _, first = waits[0]
-            # The first wait ended after the reading before it, and began at most that long earlier.
-            self.longest[thread.tid] = total, before - first, thread.pid
-
-    def judge(self):
-        """Keep the longest wait that the capture did not cause itself."""
-        now = (*self._clock(), self.tree_ns)
-        cores = os.cpu_count()
-        for tid, (wait_ns, began, pid) in sorted(self.longest.items(), key=lambda item: -item[1][0]):
-            if wait_ns <= 1e6 * self.worst["wait_ms"]:
-                break
-            start = next((past for past in reversed(self.history) if past[0] <= began), self.history[0])
-            elapsed_ns, busy_ns, tree_ns = (after - before for after, before in zip(now, start))
-            if (outside(wait_ns, tree_ns, busy_ns, elapsed_ns, cores, len(self.cpus) < cores, self.min_idle_pct)
-                    and not own_choice(pid, tid, self.cpus, self.nice)):
-                self.worst = dict(wait_ms=wait_ns / 1e6, pid=pid, tid=tid, span_ms=elapsed_ns / 1e6,
-                                  tree_cpu_ms=tree_ns / 1e6, host_cpu_ms=busy_ns / 1e6)
-                break
-        self.longest = {}
-        self.history.append(now)
-
-    def take(self):
-        """Return the worst window since the last call."""
-        worst, self.worst = self.worst, dict(wait_ms=0)
-        return worst
-
-
 def capture_pid(pid):
     """The first namespace inside the host's, even for a browser that nested another."""
     with open(f"/proc/{pid}/status", "rb") as status:
@@ -293,66 +60,78 @@ def capture_pid(pid):
     raise ValueError(f"missing NSpid for process {pid}")
 
 
-def sample(waits: Waits):
-    """Use cumulative CPU seconds so the last short interval is measurable."""
-    times = psutil.cpu_times()
-    processes = []
-    for pid in [os.getpid(), *waits.live]:
+def tree(capture: subprocess.Popen):
+    """Read this process and the capture's live ones, and all CPU seconds they and their reaped children used."""
+    while True:
+        processes, cpu_s = [], 0
+        found = [psutil.Process()]
+        if capture.returncode is None:
+            root = psutil.Process(capture.pid)
+            found += [root, *root.children(recursive=True)]
         try:
-            proc = psutil.Process(pid)
-            with proc.oneshot():
-                cpu = proc.cpu_times()
-                processes.append(dict(pid=pid, ppid=proc.ppid(), ns_pid=capture_pid(pid),
-                                      name=proc.name(), cpu_s=cpu.user + cpu.system,
-                                      wait_s=waits.wait_ns.get(pid, 0) / 1e9, rss_bytes=proc.memory_info().rss))
+            # Parents come first. So a child that exits now goes missing here, not from the sum.
+            for proc in found:
+                with proc.oneshot():
+                    cpu = proc.cpu_times()
+                    cpu_s += sum(cpu[:4])
+                    processes.append(dict(pid=proc.pid, ppid=proc.ppid(), ns_pid=capture_pid(proc.pid), name=proc.name(),
+                                          cpu_s=cpu.user + cpu.system, rss_bytes=proc.memory_info().rss))
+            return processes, cpu_s
         except (psutil.NoSuchProcess, FileNotFoundError, ProcessLookupError):
-            continue
+            continue  # Its parent now holds its CPU time.
+
+
+def sample(capture: subprocess.Popen):
+    """Use cumulative CPU seconds so the last short interval is measurable."""
+    now, times = time.monotonic_ns(), psutil.cpu_times()
+    processes, capture_cpu_s = tree(capture)
     # Guest time is already included in Linux user/nice time.
     total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
-    return dict(time_ns=time.monotonic_ns(), cpu_s=total - times.idle, idle_s=times.idle,
-                steal_s=times.steal,
-                used_bytes=psutil.virtual_memory().used, max_wait=waits.take(), processes=processes)
+    return dict(time_ns=now, cpu_s=total - times.idle, idle_s=times.idle, iowait_s=times.iowait, steal_s=times.steal,
+                capture_cpu_s=capture_cpu_s, used_bytes=psutil.virtual_memory().used, processes=processes)
+
+
+def saturated(previous, current, min_idle_pct):
+    """Whether a full interval stayed below the idle policy. I/O wait and steal count as busy."""
+    idle, busy = (current[key] - previous[key] for key in ("idle_s", "cpu_s"))
+    return 100 * idle < min_idle_pct * (idle + busy)
+
+
+def lost_ms(previous, current):
+    """The CPU time that went to the hypervisor and to work outside the capture, in whole kernel ticks."""
+    def outside(row):
+        return row["cpu_s"] - row["iowait_s"] - row["steal_s"] - row["capture_cpu_s"]
+    return round(1000 * (current["steal_s"] - previous["steal_s"])), round(1000 * (outside(current) - outside(previous)))
 
 
 def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=sample):
     """Log the capture's process tree once a second through exit. Void it if the host starved it."""
     previous = None
-    saturated = False
-    due = time.monotonic()
-    with Waits(capture.pid, min_idle_pct) as waits, path.open("x") as log:
+    low = False
+    with path.open("x") as log:
         while True:
-            current = sample(waits)
+            current = sample(capture)
             print(json.dumps(current), file=log, flush=True)
             capture.poll()
             if capture.returncode:
                 raise subprocess.CalledProcessError(capture.returncode, capture.args)
-            worst = current["max_wait"]
-            if worst["wait_ms"] > MAX_WAIT_MS:
-                raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
             if previous:
                 elapsed = current["time_ns"] - previous["time_ns"]
                 if elapsed <= 0:
                     raise ValueError("host monitor clock regressed")
-                if elapsed >= 1e9:
-                    idle = current["idle_s"] - previous["idle_s"]
-                    busy = current["cpu_s"] - previous["cpu_s"]
-                    low = 100 * idle < min_idle_pct * (idle + busy)
-                    if low and saturated:
+                stolen, outside = lost_ms(previous, current)
+                if stolen > STEAL_LIMIT_MS:
+                    raise ContendedHost(f"contended host: the hypervisor took {stolen} ms in {elapsed / 1e9:.2f} s")
+                if outside > OUTSIDE_LIMIT_MS:
+                    raise ContendedHost(f"contended host: other work used {outside} ms of CPU in {elapsed / 1e9:.2f} s")
+                if elapsed >= 1e9 * INTERVAL_S:
+                    was_low, low = low, saturated(previous, current, min_idle_pct)
+                    if was_low and low:
                         raise ContendedHost("contended host: sustained CPU saturation")
-                    saturated = low
             previous = current
             if capture.returncode is not None:
                 return
-            # A wide gap between scans loosens the bound on a wait, so other work must not add to it.
-            judged = time.monotonic()
-            end = judged + 1
-            while capture.returncode is None and due < end:
-                due = max(due + SCAN_S, time.monotonic())
-                waits.sleep(due)
-                capture.poll()
-                waits.scan()
-                if due >= judged + WINDOW_S or due >= end or capture.returncode is not None:
-                    judged = due
-                    waits.judge()
-                    waits.walk()
-            waits.scan()  # The next sample takes a while.
+            try:
+                capture.wait(INTERVAL_S)
+            except subprocess.TimeoutExpired:
+                pass

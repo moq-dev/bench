@@ -463,9 +463,11 @@ scored about 3.21, 3.59 and 3.72 ViSQOL MOS, each with 100% audio coverage,
 zero silence and no underruns. This calibration is separate from the contender
 matrix.
 
-The runner logs cumulative host CPU, idle and steal seconds, used memory and
-per-process CPU seconds, run-queue wait (`wait_s`) and RSS for its process tree
-to `host.jsonl`. Each entry carries host `pid` and `ppid` and capture-namespace
+The runner logs cumulative host CPU, idle, I/O wait and steal seconds, used memory
+and per-process CPU seconds and RSS for its process tree to `host.jsonl`.
+`capture_cpu_s` adds up the CPU of the runner, the capture's live processes and
+the children they have reaped, so no exit loses any. Each entry carries host
+`pid` and `ppid` and capture-namespace
 `ns_pid` (null outside the capture). The supervisor records both endpoint
 PIDs in the shared capture namespace under `pids` in the A/V impairment report
 or Voice `backend.json`. Take differences between monotonic samples for utilization.
@@ -473,36 +475,29 @@ Sampling starts as the runner creates the namespaces, repeats every second and
 ends once both roles exit. A/V and Voice share this monitor,
 [`host.py`](host.py).
 
-Two rules void a capture on a contended host, from launch to exit:
+Published runs come from a [VM that owns its cores](../publish/README.md#one-time-setup),
+and the runner holds an exclusive lock, so nothing else should run beside a
+capture. Four rules void one where something did, from launch to exit:
 
 - **Idle.** Two consecutive full one-second intervals below 5% host idle. I/O
   wait and steal count as busy.
-- **Wait.** Any adapter thread spent more than 20 ms of any 100 ms ready to run
-  without getting a core. That is one Opus packet, the media period every row
-  shares. `max_wait` in each sample holds the longest wait since the last one
-  that counts against the host.
+- **Steal.** The hypervisor took over 20 ms of CPU between two samples. That is
+  one Opus packet, the media period every row shares.
+- **Outside work.** Anything but the runner and the capture used over 100 ms of
+  CPU between two samples. Kernel threads and interrupts count, I/O wait doesn't.
+- **Late step.** An impairment step or scored reading came 100 ms or more after
+  it was due, which would stretch a 500 ms blackout by a fifth. This one is an
+  error and never retried.
 
-Waits come from each thread's `schedstat`, read every 10 ms along with whether
-the thread sleeps. Linux 6.12 and later can book a sleep as a wait
-([proposed fix](https://ratatoskr.run/lkml/2026/09/17538628)). A sleeping thread
-waits for no core, so only the part of a wait after the thread was last seen
-asleep counts, in `max_wait` and `wait_s` alike. A thread never seen asleep has
-its whole wait counted.
+These rules see how much CPU was taken, not which thread missed it. An adapter
+that starves itself keeps its result unless it fills the host. A VM that hides
+steal, as Azure's do, always reads 0.
 
-An adapter that starves itself keeps its result. The wait rule ignores:
-
-- a thread that narrowed its own CPU affinity or lowered its own priority.
-- a wait during which the adapter used over 95% of the host by itself.
-- a wait longer than everything else on the host ran meanwhile, unless the
-  runner itself was denied some cores.
-
-One case stays ambiguous. When an adapter's own threads queue behind each other
-while other work also runs, the wait counts as contention. The full runner
-allows at most two capture reruns for these voids across the whole run. It
-discards each voided capture and records its cell, seed, reason and UTC time in
-`index.json` and the published run provenance. A third contention void aborts
-the run. Before a retry, the runner waits for the host to meet the policy's idle
-level for three consecutive samples. Diagnostic captures never retry.
+The full runner allows at most two capture reruns for contention voids across
+the whole run. It discards each voided capture and records its cell, seed, reason
+and UTC time in `index.json` and the published run provenance. A third contention
+void aborts the run. Before a retry, the runner waits for the host to meet the
+policy's idle level for three consecutive samples. Diagnostic captures never retry.
 
 The Clean gates, `[clean]` in the [policy](../profiles/epoch-1/policy.toml), enforce objective
 capture integrity only, on the scored window of every seed. They also require native 1280×720 in

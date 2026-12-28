@@ -23,8 +23,8 @@ PACKET = 1200
 # Far above every profile, so these stages only segment, order and delay.
 LINE_RATE = "100gbit"
 LINE_LIMIT = 100_000
-# Coarse, because the host monitor already voids a supervisor that waited for the CPU.
-STEP_LATE_MS = 1000
+# A fifth of the shortest blackout. The host monitor sees CPU time once a second, not a supervisor that stalls.
+STEP_LATE_MS = 100
 
 
 def netem_seed(profile: dict, direction: str) -> int:

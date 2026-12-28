@@ -25,7 +25,7 @@ from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
 from grader.y4m import Video, decode
-from runner import host, transport
+from runner import host, netns, transport
 from runner.matrix import POLICY, Cell
 from runner.netns import duration
 from runner.transport import capture
@@ -219,7 +219,8 @@ class Live(unittest.TestCase):
     def setUpClass(cls):
         # Nothing here is graded, so it needs no benchmark lock, idle host or warmup.
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
-        cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
+        cls.enterClassContext(patch.multiple(host, STEAL_LIMIT_MS=math.inf, OUTSIDE_LIMIT_MS=math.inf))
+        cls.enterClassContext(patch.object(netns, "STEP_LATE_MS", 1000))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         for name, seconds in (("source", 2), ("long", 6)):
             raw = cls.root / f"{name}.y4m"

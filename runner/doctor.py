@@ -90,9 +90,6 @@ def check(path: Path = Path.cwd()) -> bool:
         detail += "; Ubuntu may require kernel.apparmor_restrict_unprivileged_userns=0"
     ok &= _line("user namespaces", namespaces, detail)
 
-    schedstat = Path("/proc/self/schedstat").is_file() if linux else False
-    ok &= _line("schedstat", schedstat, "/proc/self/schedstat is present" if schedstat else "missing /proc/self/schedstat")
-
     path = path.absolute()
     while not path.exists() and path != path.parent:
         path = path.parent

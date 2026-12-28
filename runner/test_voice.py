@@ -76,37 +76,46 @@ def graded_by(grade):
     return patch.object(batch, "grade", lambda grader, captures, *, voice_workers: [grade(*capture) for capture in captures])
 
 
-# The longest wait of the call each thread is recording.
+# The call each thread is recording, and why it was starved of CPU, if it was.
 recording = threading.local()
 
 
-def idle_sample(waits):
+def idle_sample(capture):
     """Keep the real process evidence, but do not void the call for other work on this host."""
-    current = host.sample(waits)
-    wait_ms = current["max_wait"]["wait_ms"]
-    recording.wait_ms = max(getattr(recording, "wait_ms", 0), wait_ms)
-    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9, "max_wait": dict(wait_ms=0),
-            "ignored_wait_ms": wait_ms}
+    current, previous = host.sample(capture), None
+    if getattr(recording, "capture", None) is capture:
+        previous = recording.previous
+    recording.capture, recording.previous = capture, current
+    starved = None
+    if previous:
+        # A shared host always runs other work, so that alone says nothing.
+        if (stolen := host.lost_ms(previous, current)[0]) > host.STEAL_LIMIT_MS:
+            starved = f"the hypervisor took {stolen} ms in a second"
+        elif (current["time_ns"] - previous["time_ns"] >= 1e9 * host.INTERVAL_S
+              and host.saturated(previous, current, matrix.POLICY["min_idle_pct"])):
+            starved = f"under {matrix.POLICY['min_idle_pct']}% of the CPU was idle for a second"
+    recording.starved = getattr(recording, "starved", None) or starved
+    return {**current, "cpu_s": 0, "idle_s": current["time_ns"] / 1e9, "iowait_s": 0, "steal_s": 0, "capture_cpu_s": 0,
+            "starved": starved}
 
 
 @contextmanager
 def blame_host(calls=None):
-    """Name the host when a check has failed on a call that waited too long for a core.
+    """Name the host when a check has failed on a call that the host starved.
 
     The check still fails, and a passing one still passes. `calls` holds the evidence folders the
     check read. Without it, judge the call that this thread records inside the block.
     """
-    recording.wait_ms = 0
+    recording.starved = None
     try:
         yield
     except Exception as error:
-        wait_ms = recording.wait_ms if calls is None else max((
-            json.loads(line)["ignored_wait_ms"] for call in calls
-            for line in (call / "host.jsonl").read_text().splitlines()), default=0)
-        if wait_ms <= host.MAX_WAIT_MS:
+        starved = recording.starved if calls is None else next((
+            reason for call in calls for line in (call / "host.jsonl").read_text().splitlines()
+            if (reason := json.loads(line)["starved"])), None)
+        if not starved:
             raise
-        reason = (f"contended host: the call waited {wait_ms:.0f} ms for a core, and a benchmark run allows "
-                  f"{host.MAX_WAIT_MS}. This failure may not be the adapter's.")
+        reason = f"contended host: {starved}. This failure may not be the adapter's."
         if isinstance(error, AssertionError):
             raise AssertionError(reason) from error
         error.add_note(reason)
@@ -151,7 +160,8 @@ class Isolated(Folder):
         # may hold the lock that excludes real benchmarks and other checkouts.
         lock = tempfile.NamedTemporaryFile()
         self.addCleanup(lock.close)
-        for target, name, value in ((host, "LOCK", Path(lock.name)), (run, "sample", idle_sample)):
+        for target, name, value in ((host, "LOCK", Path(lock.name)), (run, "sample", idle_sample),
+                                    (netns, "STEP_LATE_MS", 1000)):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -847,23 +857,27 @@ class VoiceRunner(Isolated):
             (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
 
     def test_a_starved_call_names_the_host(self):
-        for number, wait_ms in enumerate((host.MAX_WAIT_MS, host.MAX_WAIT_MS + 1)):
+        for number, reason in enumerate((None, "no idle CPU")):
             call = self.root / str(number)
             call.mkdir()
-            (call / "host.jsonl").write_text("".join(json.dumps(dict(ignored_wait_ms=ms)) + "\n" for ms in (wait_ms, 0)))
+            (call / "host.jsonl").write_text("".join(json.dumps(dict(starved=why)) + "\n" for why in (reason, None)))
         quiet, starved = self.root / "0", self.root / "1"
         # A pass is a pass, however starved.
         with blame_host([starved]):
             pass
         with self.assertRaisesRegex(AssertionError, "^lost speech$"), blame_host([quiet]):
             raise AssertionError("lost speech")
-        with self.assertRaisesRegex(AssertionError, "contended host.* 21 ms") as raised, blame_host([quiet, starved]):
+        with self.assertRaisesRegex(AssertionError, "contended host: no idle CPU") as raised, blame_host([quiet, starved]):
             raise AssertionError("lost speech")
         self.assertEqual(str(raised.exception.__cause__), "lost speech")
         # An adapter's own error keeps its type.
         with self.assertRaisesRegex(ValueError, "no FEC") as raised, blame_host():
-            with patch.object(host, "sample", return_value=dict(time_ns=0, max_wait=dict(wait_ms=90))):
-                idle_sample(None)
+            rows = [dict(time_ns=i * 10**9, cpu_s=i, idle_s=0, iowait_s=0, steal_s=0, capture_cpu_s=0) for i in range(3)]
+            with patch.object(host, "sample", side_effect=rows):
+                capture = object()
+                self.assertEqual([bool(idle_sample(capture)["starved"]) for _ in range(2)], [False, True])
+                # Another call starts over.
+                self.assertIsNone(idle_sample(object())["starved"])
             raise ValueError("no FEC")
         self.assertIn("contended host", raised.exception.__notes__[0])
         with self.assertRaises(ValueError) as raised, blame_host():
@@ -871,9 +885,10 @@ class VoiceRunner(Isolated):
         self.assertFalse(hasattr(raised.exception, "__notes__"))
 
     def test_contended_capture_is_void(self):
-        idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0))
-        for reason, samples in (("saturation", [{**idle, "time_ns": i * 10**9, "cpu_s": i} for i in range(3)]),
-                                ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
+        quiet = dict(time_ns=0, idle_s=0, cpu_s=0, iowait_s=0, steal_s=0, capture_cpu_s=0)
+        for reason, samples in (("saturation", [{**quiet, "time_ns": i * 10**9, "cpu_s": i, "capture_cpu_s": i} for i in range(3)]),
+                                ("hypervisor", [quiet, {**quiet, "time_ns": 10**9, "idle_s": 1, "cpu_s": 1, "steal_s": 1}]),
+                                ("other work", [quiet, {**quiet, "time_ns": 10**9, "idle_s": 1, "cpu_s": 1}])):
             process = MagicMock(returncode=None, pid=os.getpid())
             with (self.subTest(reason=reason), tempfile.TemporaryDirectory(dir=self.root) as work,
                   patch.object(matrix.VoiceRow, "executable", FIXTURE),

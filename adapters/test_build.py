@@ -28,7 +28,7 @@ class Live(unittest.TestCase):
         names.add("webrtc-livekit-sfu")  # The shell supplies its prebuilt browser SDK.
         # Nothing here is graded, so it needs no lock, idle host or warmup. A clip this short also proves
         # nothing about the link.
-        with (tempfile.TemporaryDirectory() as directory, patch.object(host, "MAX_WAIT_MS", math.inf),
+        with (tempfile.TemporaryDirectory() as directory, patch.multiple(host, STEAL_LIMIT_MS=math.inf, OUTSIDE_LIMIT_MS=math.inf),
               patch.object(transport, "verify", lambda *_args, **_kwargs: {}), patch.object(transport.presentation, "present", lambda *_: {}),
               patch.dict(POLICY, warmup_s=0, min_idle_pct=0, duration_s={"low-bw": SECONDS})):
             root = Path(directory)

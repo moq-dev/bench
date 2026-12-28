@@ -17,8 +17,7 @@ ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP,
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
 PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 WIRE_MS = 100
-# A single missed sample is invalid. Keep this tied to the sampling cadence,
-# rather than the much wider impairment-step lateness allowance.
+# A single missed sample is invalid.
 WIRE_GAP_MS = 150
 
 
