@@ -494,10 +494,17 @@ An adapter that starves itself keeps its result. The wait rule ignores:
 
 - a thread that narrowed its own CPU affinity or lowered its own priority.
 - a wait during which the adapter used over 95% of the host by itself.
-- a wait longer than everything else on the host ran meanwhile, unless the
-  runner itself was denied some cores. The adapter's share comes from its process
-  clocks and from the CPU of the children it has waited for, so that a thread or
-  process that exits between two scans does not pass for other work.
+- the part of a wait that is longer than other processes ran meanwhile, unless
+  the runner itself was denied some cores. Their CPU comes from the clock of every
+  process outside the adapter and the runner, whoever owns it. Each scan starts by
+  reading them, and reads them again if that leaves a wait unexplained. The CPU of
+  one that exited in between comes from its parent, once that has waited for it.
+
+Steal is not other work here. A guest cannot tell a core that was taken away from
+an idle one whose sleep the hypervisor booked as a wait. It still counts as busy
+for the idle rule, and `max_wait` shows it as `steal_ms` beside each single wait
+(`waits_ms`), the thread's name and the CPU of the adapter, other processes and
+the whole host meanwhile.
 
 One case stays ambiguous. When an adapter's own threads queue behind each other
 while other work also runs, the wait counts as contention. The full runner

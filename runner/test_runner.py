@@ -933,11 +933,10 @@ while True:
     thread.start()
     thread.join()
 """, core)
-        waits = host.Waits(child.pid, 5)
-        waits.cpus = {core}  # As if the runner had left it only this one.
         starved = set()
         # A host with one core has nothing to deny, so the hog's CPU must explain the wait.
-        with patch.object(os, "cpu_count", return_value=1), waits:
+        with patch.object(os, "cpu_count", return_value=1), host.Waits(child.pid, 5) as waits:
+            waits.cpus = {core}  # As if the runner had left it only this one.
             end = time.monotonic() + 10
             while len(starved) < 3 and time.monotonic() < end:
                 for _ in range(10):
@@ -948,6 +947,138 @@ while True:
                     starved.add(worst["tid"])
         self.assertEqual(len(starved - {child.pid}), len(starved))
         self.assertEqual(len(starved), 3)
+
+    def test_burst_by_itself(self):
+        """A capture's threads that queue behind each other blame nobody, whatever the host's own counters show."""
+        child = self.python("""
+import threading
+os.sched_setaffinity(0, {int(sys.argv[1])})
+def work():
+    while True:
+        end = time.thread_time() + 0.002
+        while time.thread_time() < end: pass
+        time.sleep(0.001)
+for _ in range(8): threading.Thread(target=work, daemon=True).start()
+os.write(1, b"0")
+time.sleep(60)
+""", max(self.cpus))
+        times, scans = host.psutil.cpu_times(), 0
+        steal = lambda: times._replace(steal=times.steal + scans * 0.0183)
+        # Only the other processes of this shared host are left out.
+        with (patch.object(os, "cpu_count", return_value=1), patch.object(host.psutil, "cpu_times", steal),
+              patch.object(host.Outside, "read", lambda outside, _: outside.readings.append((0, 0))),
+              host.Waits(child.pid, 5) as waits):
+            waits.cpus = {max(self.cpus)}  # As if the runner had left it only this one, on a host with no other.
+            for scans in range(1, 51):
+                time.sleep(host.SCAN_S)
+                waits.scan()
+                if scans % 10 == 0:
+                    waits.judge()
+        self.assertGreater(max(waits.wait_ns.values()), 5e6 * host.MAX_WAIT_MS)
+        self.assertEqual(waits.take(), dict(wait_ms=0))
+
+    def outside(self, script, *args, ours=False):
+        """Return the CPU s that a process says it used in a second, and what the capture's monitor saw outside."""
+        child = self.python("""
+import struct
+def spin(seconds):
+    end = time.process_time() + seconds
+    while time.process_time() < end: pass
+def spent():
+    return sum(os.times()[:4])
+os.write(1, b"0")
+os.read(0, 1)
+before, end = spent(), time.monotonic() + 1
+while time.monotonic() < end:
+""" + script + """
+os.write(1, struct.pack("d", spent() - before))
+os.read(0, 1)
+""", *args)
+        others = {int(pid) for pid in os.listdir("/proc") if pid.isdigit()} - {child.pid}
+        listed = os.listdir
+
+        def listdir(path):
+            """Hide what else runs on this host, but not what the child started."""
+            return [name for name in listed(path) if path != "/proc" or not name.isdigit() or int(name) not in others
+                    and self.descends(int(name), child.pid)]
+        idle = self.python("os.write(1, b'0'); time.sleep(60)")
+        with (patch.object(os, "listdir", listdir), patch.object(os, "cpu_count", return_value=1),
+              host.Waits(child.pid if ours else idle.pid, 5) as waits):
+            before = waits.outside.ran_ns
+            child.stdin.write(b"1")
+            while not select.select([child.stdout], [], [], host.SCAN_S)[0]:
+                waits.scan()
+            waits.scan()
+            spent, = struct.unpack("d", child.stdout.read(8))
+            return spent, (waits.outside.ran_ns - before) / 1e9
+
+    @staticmethod
+    def descends(pid, ancestor):
+        try:
+            while pid > 1 and pid != ancestor:
+                pid = int(host.after_name(Path(f"/proc/{pid}/stat").read_bytes())[1])
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        return pid == ancestor
+
+    def test_outside_cpu(self):
+        steady, children = "    spin(0.01)", """
+    if not (pid := os.fork()):
+        spin(0.012)
+        os._exit(0)
+    os.waitpid(pid, 0)"""
+        for name, script in dict(steady=steady, children=children).items():
+            with self.subTest(name):
+                spent, seen = self.outside(script)
+                self.assertGreater(spent, 0.3)
+                self.assertAlmostEqual(seen, spent, delta=0.1 * spent + 0.04)
+            with self.subTest(name, ours=True):
+                self.assertEqual(self.outside(script, ours=True)[1], 0)
+
+    def test_other_users_count(self):
+        """Root's processes have clocks that anyone can read."""
+        if Path("/proc/1").stat().st_uid == os.getuid():
+            self.skipTest("requires another user's process")
+        self.assertGreater(host.cpu_ns(1), 0)
+        outside = host.Outside()
+        outside.read([])
+        self.assertIn(1, outside.clocks)
+
+    def test_starved_by_other_processes(self):
+        """One long process outside starves a capture, and so do many that each live for a few ms."""
+        core = min(self.cpus)
+        if len(self.cpus) == 1:
+            self.skipTest("requires a second core")
+        os.sched_setaffinity(0, self.cpus - {core})
+        pin = "os.sched_setaffinity(0, {int(sys.argv[1])}); os.write(1, b'0')\nwhile True:"
+        for name, work in dict(long=" pass", short="""
+    if not (pid := os.fork()):
+        end = time.process_time() + 0.006
+        while time.process_time() < end: pass
+        os._exit(0)
+    os.waitpid(pid, 0)
+""").items():
+            with self.subTest(name):
+                others = [self.python(pin + work, core) for _ in range(2)]
+                child, worst = self.python(pin + " pass", core), dict(wait_ms=0)
+                with patch.object(os, "cpu_count", return_value=1), host.Waits(child.pid, 5) as waits:
+                    waits.cpus = {core}  # As if the runner had left it only this one, on a host with no other.
+                    end = time.monotonic() + 10
+                    while worst["wait_ms"] <= host.MAX_WAIT_MS and time.monotonic() < end:
+                        for _ in range(10):
+                            time.sleep(host.SCAN_S)
+                            waits.scan()
+                        waits.judge()
+                        worst = waits.take()
+                self.assertGreater(worst["wait_ms"], host.MAX_WAIT_MS)
+                # The void explains itself.
+                self.assertGreaterEqual(sum(worst["waits_ms"]) + 0.1, worst["wait_ms"])
+                self.assertTrue(worst["name"].startswith("python"))
+                self.assertGreaterEqual(worst["outside_cpu_ms"], worst["wait_ms"])
+                self.assertIn("steal_ms", worst)
+                for process in (*others, child):
+                    process.kill()
+                    process.wait()
 
     def test_short_lives_count(self):
         """The capture's CPU includes threads and processes that came and went between two scans."""
@@ -1024,7 +1155,7 @@ while os.read(0, 1):
                 original = getattr(os, step)
 
                 def exits(path, *args, **kwargs):
-                    if child.returncode is None:
+                    if child.returncode is None and path != "/proc":
                         # The kernel has found the process, but not yet what was asked of it.
                         if step == "listdir":
                             found = os.open(os.path.dirname(path), os.O_RDONLY)
@@ -1093,26 +1224,35 @@ while os.read(0, 1):
         # Each full row spans the second that the idle rule needs.
         self.assertTrue(all(1 <= after - before < 1.05 for before, after in zip(rows, rows[1:-1])))
 
-    def scan(self, *windows, busy_ms=(6400,) * 4):
+    def scan(self, *windows, outside_ms=(6400,) * 4, host_ms=0):
         """Feed one thread's cumulative (CPU, wait) in ms through 100 ms windows of a 64-core host."""
-        clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
+        def read(outside, _):
+            outside.ran_ns = sum(outside_ms[:scans]) * 10**6
+            outside.readings.append((scans * 10**8, outside.ran_ns))
         # This process stands for a live thread nobody restricted.
         thread = host.Thread(os.getpid(), os.getpid())
+        thread.stat, thread.read_ns = b"1 (a (b) c) R", 0
         updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else 0
                    for i, window in enumerate([None, *windows]))
+
+        def clock(waits):
+            # What the host shows beyond the capture is steal, or rounding.
+            return scans * 10**8, waits.tree_ns, waits.tree_ns + scans * host_ms * 10**6, scans * host_ms * 10**6
 
         def walk(waits):
             found = {} if waits.threads else {thread.tid: thread}
             waits.threads.update(found)
             return found
-        with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
+        scans = 0
+        with (patch.object(host.Waits, "_clock", clock), patch.object(os, "cpu_count", return_value=64),
+              patch.object(host.Outside, "read", read),
               patch.object(host.Waits, "walk", walk),
               patch.object(host.Waits, "count", lambda waits: setattr(waits, "tree_ns", thread.ran)),
               patch.object(thread, "scan", lambda: next(updates)),
               patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
             peaks = []
             with host.Waits(1, 5) as waits:
-                for _ in windows:
+                for scans in range(1, len(windows) + 1):
                     waits.scan()
                     waits.judge()
                     peaks.append(waits.take()["wait_ms"])
@@ -1123,23 +1263,50 @@ while os.read(0, 1):
         self.assertEqual(self.scan((10, 3), (20, 17), (30, 42)), [3, 14, 25])
         # A scan can miss a thread. A smaller reading is a new thread with a reused ID.
         self.assertEqual(self.scan((10, 50), None, (20, 51), (1, 2)), [50, 0, 1, 2])
-        # Others ran for 10 ms in all, so they cannot explain a 30 ms wait.
-        self.assertEqual(self.scan((40, 0), (80, 30), busy_ms=(45, 45)), [0, 0])
+        # Others ran for 10 ms in all, so they explain no more than that of a 30 ms wait.
+        self.assertEqual(self.scan((40, 0), (80, 30), outside_ms=(5, 5)), [0, 10])
+        # Nor does steal, which a hypervisor can make up.
+        self.assertEqual(self.scan((40, 0), (80, 30), outside_ms=(0, 0), host_ms=1830), [0, 0])
         # Others filled the host in the window where the wait began, then stopped.
-        self.assertEqual(self.scan((10, 0), (20, 50), busy_ms=(6400, 10)), [0, 50])
+        self.assertEqual(self.scan((10, 0), (20, 50), outside_ms=(6400, 10)), [0, 50])
         # The capture filled the host by itself.
         self.assertEqual(self.scan((6100, 30)), [0])
         with patch.object(os, "getpriority", side_effect=[0, 10]):
             self.assertEqual(self.scan((10, 30)), [0])
 
-    def longest(self, *readings, absent_ns=None):
-        """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart."""
+    def longest(self, *readings, absent_ns=None, outside_ms=None):
+        """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart.
+
+        Other work fills the host, or runs for `outside_ms` before each scan.
+        """
         thread, waits = host.Thread(os.getpid(), os.getpid(), absent_ns), host.Waits(os.getpid(), 5)
         self.addCleanup(thread.close)
-        for i, (asleep, waited) in enumerate(readings, 1):
-            if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)):
-                waits.note(thread, wait)
-        return waits.longest[thread.tid][0] / 1e6
+        waits.outside = waits.outside or host.Outside()
+        ran = [0, *(outside_ms or [10**6] * len(readings))]
+        with patch.object(waits.outside, "read"):
+            waits.outside.readings.append((0, 0))
+            for i, (asleep, waited) in enumerate(readings, 1):
+                waits.outside.ran_ns = sum(ran[:i + 1]) * 10**6
+                waits.outside.readings.append((i * 10**7, waits.outside.ran_ns))
+                if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)):
+                    waits.note(thread, wait)
+                waits.settle()
+        return waits.longest.get(thread.tid, (0,))[0] / 1e6
+
+    def test_each_wait_needs_its_own_cause(self):
+        asleep, ready = True, False
+        # Ten waits of 3 ms each, of a thread that also sleeps in between.
+        burst = [(asleep, 3 * i) for i in range(11)]
+        self.assertEqual(self.longest(*burst), 30)
+        # Other work before or after a wait did not cause it, however much there was.
+        self.assertEqual(self.longest(*burst, outside_ms=[500] + [0] * 10), 0)
+        self.assertEqual(self.longest(*burst, outside_ms=[0, 0, 500] + [0] * 8), 3)
+        self.assertEqual(self.longest(*burst, outside_ms=[0] + [2] * 10), 20)
+        # A thread never seen asleep may have begun each wait before the last scan, but nothing counts twice.
+        self.assertEqual(self.longest(*[(ready, 3 * i) for i in range(11)], outside_ms=[0] + [1] * 10), 10)
+        # One long wait shows only once it is over. All that ran since it began can have caused it.
+        self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 4, (ready, 45), outside_ms=[0] + [9] * 5), 45)
+        self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 4, (ready, 45), outside_ms=[0, 9, 0, 0, 0, 0]), 9)
 
     def test_suspect_waits(self):
         thread = host.Thread(os.getpid(), os.getpid())
