@@ -32,7 +32,7 @@ const [test] = tests(run, run.groups[group].scenarios).filter(({ limits }) => li
 const once = rows(run).flatMap((each) => each.adapters).filter(({ id }) => !run.cells[cell(id, name)] && run.cells[cell(id, test.name)]);
 const PRICE = down
 	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
-	: ["uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.wer", "uplink.speech_coverage_pct"];
+	: ["uplink.end_of_turn_ms", ...(run.metrics["uplink.speech_arrived_ms"] ? ["uplink.speech_arrived_ms"] : []), "uplink.trailing_lost_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 ---
 
 <Page run={run} tab="results" title={`${scenario.label} · Voice AI · bench.moq.dev`} description={`${scenario.about} What each ${down ? "caller" : "agent"} heard, and how late.`}>

@@ -245,7 +245,7 @@ func (p *peer) listen(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			p.speaker.play(pcm, at)
+			p.speaker.play(pcm, packet.at, at)
 		}
 	}
 }

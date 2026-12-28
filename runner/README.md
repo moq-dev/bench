@@ -24,7 +24,7 @@ nix develop --command just smoke
 Prefetch all pinned media, model and perceptual inputs for offline media and grading with
 `nix develop --command just prefetch`.
 
-The capture recipes use `runs/1/new-run`, `runs/voice-epoch-2/new-run`, and
+The capture recipes use `runs/1/new-run`, `runs/voice-epoch-3/new-run`, and
 `.tmp/smoke` by default. Set `BENCH_OUTPUT=/path/to/run` to choose another
 destination. A repeated smoke run resumes verified seeds. Remove its output
 directory when you want a fresh diagnostic capture.
@@ -646,10 +646,15 @@ Voice schema 18 and later pairs `uplink.end_of_turn_ms` with `uplink.trailing_lo
 unreceived active 10 ms steps after the last received speech, excluding pauses. The delay of the
 last received speech is null when no speech arrived or the missing ending reaches 200 ms.
 
-Publish to `runs/voice-epoch-2/<run-id>/`, apart from the A/V runs:
+Voice schema 20 and later adds `uplink.speech_arrived_ms`, for the same 10 ms of speech. It is when the
+stack handed that speech to the agent. `uplink.end_of_turn_ms` adds the time an agent
+that listens no faster than people talk still needs for what is queued ahead of it. Speech that
+arrives in one late burst scores low on the first and high on the second, so neither is quoted alone.
+
+Publish to `runs/voice-epoch-3/<run-id>/`, apart from the A/V runs:
 
 ```sh
-quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-2/new-run
+quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-3/new-run
 ```
 
 netem counts queue entries, and segmentation offload would let one entry carry a
@@ -696,6 +701,12 @@ identifies who adds the speaker's delay.
   included. An agent manifest that reports a `presentation` voids the run. With no start buffer,
   a packet later than every one before it leaves a small gap. The 10 ms step across that gap
   counts as lost if the gap is [2 ms or more](../grader/README.md#output-and-formulas).
+- An agent that queues speech behind what it is still playing also logs `received`: when its stack
+  delivered each chunk, as `{"sample": <first 48 kHz sample>, "received_ms": <monotonic ms>}`. The
+  grader reads `uplink.speech_arrived_ms` from it. Chunks are used in order, so one that overtakes
+  another counts from the later of the two. Chromium hands audio over only as it plays, so
+  `VoiceRow.browser_agent` rows log none and both numbers are equal. The runner refuses a
+  capture that logs `received` on such a row, or leaves it out on another.
 - Read `audio_output_ms` from a running `AudioContext`'s `outputLatency`. Chromium rounds
   it to 3 ms for a page with microphone permission and to 8 ms without, so grant it.
 - Both captures are required, and every block must fall inside the run on `CLOCK_MONOTONIC`.

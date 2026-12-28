@@ -25,6 +25,8 @@ Rules the code holds you to:
 - `src/lib/readout.ts` alone turns a metric into text, and returns the metrics it must be shown with. VMAF and ViSQOL
   never appear without coverage and freezes or silence, VMAF never without the bitrate it cost, and words wrong never
   without how late the turn ended.
+- From Voice epoch 3, a caller test's bar has a solid part that ends when the last speech arrived, and a light part for
+  an agent that listens no faster than people talk. Phones print only the whole delay, so the tap leads to both numbers.
 - `src/lib/trend.ts` breaks lines where the epoch or schema version changes.
 - Stacks are grouped by protocol, then by whether a server sits between, and listed alphabetically within each.
   `rows()` in `src/lib/views.ts` sets that order, and `data-protocol` gives each protocol one color that says nothing

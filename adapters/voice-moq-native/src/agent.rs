@@ -135,7 +135,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     capture.write(
         &args.output_dir.join("audio.wav"),
         &args.output_dir.join("timestamps.json"),
-        origin_ms,
+        json!({"origin_ms": origin_ms, "received": capture.received()}),
     )?;
     args.signaled("done").await?;
 

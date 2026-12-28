@@ -49,7 +49,7 @@ test("requires the new rate and two-way blackout only in the new schemas", () =>
 	av.metrics["video.vmaf.mean"].with = ["video.frames_received_pct", "video.freeze_pct", "link.bitrate_bps"];
 	expect(() => accept(av)).toThrow("needs link.offered_bitrate_bps");
 	const call = rawVoice();
-	expect(call.schema_version).toBe(19);
+	expect(call.schema_version).toBe(20);
 	call.scenarios["blackout-1500-mid"].links.down.steps = [];
 	expect(() => acceptVoice(call)).toThrow("both directions");
 });

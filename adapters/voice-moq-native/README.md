@@ -34,7 +34,8 @@ and the flake pin the same moq commit, and a test holds them together.
   the reply as it is synthesized. The caller plays it through
   `moq_watch::Player` with 30 s of `lookahead`.
 - **Playout.** Both ends log hand-off times: the player's own schedule at the caller, and
-  arrival at the agent. The runner adds the caller's
+  arrival at the agent, or once everything before it has played. The agent's `received`
+  keeps the arrivals. The runner adds the caller's
   [speaker delay](../../runner/README.md#voice-timing).
 - **Address change.** The caller moves its live QUIC session to a new socket when
   its interface's address changes. The session stays open and carries the same

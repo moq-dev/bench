@@ -76,7 +76,7 @@ export function between(low: number, high: number, metric: Pick<Metric, "unit" |
 }
 
 /** Startup and voice moments that did not come. "None" would read as no delay at all. */
-const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn)|downlink\.(ttfa|latency))_ms/;
+const NEVER = /^(startup\.time_to_720p|uplink\.(first_heard|end_of_turn|speech_arrived)|downlink\.(ttfa|latency))_ms/;
 
 /** Recovery was not observed, which includes a missing baseline and a window that ran out. */
 const NOT_OBSERVED = /^video\.recovery\.time_to_(720p|latency)_ms$/;
@@ -84,7 +84,7 @@ const NOT_OBSERVED = /^video\.recovery\.time_to_(720p|latency)_ms$/;
 /** What an unmeasured value means for this metric. */
 export function absent(key: string, metric?: Pick<Metric, "unavailable">): string {
 	if (metric?.unavailable) return "unavailable";
-	if (key === "uplink.end_of_turn_ms") return "cut short";
+	if (key === "uplink.end_of_turn_ms" || key === "uplink.speech_arrived_ms") return "cut short";
 	if (key === "video.cadence_jitter_ms") return "too few frames";
 	if (key.startsWith("av_sync.")) return "no pairs";
 	if (NOT_OBSERVED.test(key)) return "not observed";

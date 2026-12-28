@@ -43,7 +43,7 @@ def good_report(scenario="clean"):
     report = dict(suite="voice", schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1], epoch=EPOCH,
                   scenario=scenario, text_normalizer_version=TEXT_NORMALIZER_VERSION,
                   asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
-                  uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, trailing_lost_ms=0),
+                  uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, speech_arrived_ms=60, trailing_lost_ms=0),
                   downlink=dict(paired, visqol_mos=4.6))
     if scenario == "aec":
         report["aecmos_model_sha256"] = AECMOS_MODEL[1]
@@ -464,20 +464,22 @@ class VoiceRunner(Isolated):
             with patch.object(run, "AEC", {**run.AEC, "far_lead_ms": 900}), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
 
-    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None):
+    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""
         folder = tempfile.TemporaryDirectory(dir=self.root)
         self.addCleanup(folder.cleanup)
         work = Path(folder.name)
         raw = {}
+        row = matrix.VOICE_ROWS[name]
         for capture, stamps, times in (("audio.wav", "timestamps.json", up), ("downlink.wav", "downlink_timestamps.json", down)):
             write_wav(work / capture, np.zeros(960 * len(times), "i2"))
             raw[stamps] = dict(origin_ms=origin, audio=[dict(sample=960 * i, capture_ms=origin + at) for i, at in enumerate(times)])
+            if stamps == "timestamps.json" and (not row.browser_agent if received is None else received):
+                raw[stamps]["received"] = [dict(sample=960 * i, received_ms=origin + at) for i, at in enumerate(times)]
             (work / stamps).write_text(json.dumps(raw[stamps]))
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
         (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
         manifest = dict(agent=dict(tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
-        row = matrix.VOICE_ROWS[name]
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
         self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
@@ -490,6 +492,11 @@ class VoiceRunner(Isolated):
             present(row, kind, manifest, work)
         self.assertEqual(json.loads((work / "downlink_timestamps.json").read_text()), reply)
         return evidence["downlink"], [block["capture_ms"] - origin for block in reply["audio"]]
+
+    def test_agents_that_queue_speech_say_when_they_got_it(self):
+        for name, row in matrix.VOICE_ROWS.items():
+            with self.subTest(row=name), self.assertRaisesRegex(ValueError, "when this agent received speech"):
+                self.present(name, SPEAKER if row.presentation == "browser" else None, received=row.browser_agent)
 
     def test_every_row_shares_the_speaker(self):
         native = {"ws-opus", "ws-pcm16", "moq-native-direct", "moq-native-relay", "webrtc-pion-p2p"}

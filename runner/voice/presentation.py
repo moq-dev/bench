@@ -36,6 +36,9 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
     # The agent feeds a recognizer. It has no speaker to wait for.
     if manifest["agent"].get("presentation") is not None:
         raise ValueError("an agent must log hand-off times, because it has no output device")
+    # Every other agent queues speech behind what it is still playing, and has to say when it got it.
+    if row.browser_agent == ("received" in caller):
+        raise ValueError(f"timestamps.json must {'not ' if row.browser_agent else ''}log when this agent received speech")
     observed = manifest.get("presentation")
     downlink = dict(plane="user", source=row.presentation, device=SPEAKER)
     if row.presentation == "browser":

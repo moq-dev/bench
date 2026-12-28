@@ -244,7 +244,8 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := a.speaker.write(filepath.Join(o.output, "audio.wav"), filepath.Join(o.output, "timestamps.json"), a.origin); err != nil {
+	clock := map[string]any{"origin_ms": a.origin, "received": a.speaker.receipts}
+	if err := a.speaker.write(filepath.Join(o.output, "audio.wav"), filepath.Join(o.output, "timestamps.json"), clock); err != nil {
 		return err
 	}
 	if a.sent == 0 {

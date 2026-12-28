@@ -123,8 +123,11 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	if err := writeWAV(filepath.Join(c.OutputDir, name+".wav"), p.speaker.pcm); err != nil {
 		return err
 	}
-	if err := writeJSON(filepath.Join(c.OutputDir, clock+".json"),
-		map[string]any{"origin_ms": origin, "audio": p.speaker.blocks}); err != nil {
+	stamps := map[string]any{"origin_ms": origin, "audio": p.speaker.blocks}
+	if name == "audio" {
+		stamps["received"] = p.speaker.receipts
+	}
+	if err := writeJSON(filepath.Join(c.OutputDir, clock+".json"), stamps); err != nil {
 		return err
 	}
 	version, err := pionVersion()

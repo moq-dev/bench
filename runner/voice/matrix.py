@@ -12,7 +12,7 @@ import tomli_w
 from grader.stamp import VOICE_ROLES
 from ..matrix import ROOT, Presentation
 
-POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-2" / "policy.toml").read_text())
+POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-3" / "policy.toml").read_text())
 VOICE_EPOCH = POLICY["epoch"]
 AEC = POLICY["scenarios"]["aec"]
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
@@ -35,6 +35,8 @@ class VoiceRow:
     presentation: Presentation
     can_floor_min: bool = False
     can_cap_max: bool = False
+    # The agent is a browser too, which hands speech over only as fast as it plays.
+    browser_agent: bool = False
 
     @property
     def executable(self) -> Path:
@@ -57,9 +59,9 @@ VOICE_ROWS = {row.name: row for row in (
     VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner", can_cap_max=True),
     VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser", can_cap_max=True),
     VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser", can_cap_max=True),
-    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser"),
-    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True),
-    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser"),
+    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", browser_agent=True),
+    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True, browser_agent=True),
+    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser", browser_agent=True),
     # Pion does not impose a playout queue ceiling. It reports a null max budget.
     VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True),
 )}

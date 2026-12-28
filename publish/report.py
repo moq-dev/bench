@@ -16,8 +16,9 @@ from .store import encode
 SITE = "https://bench.moq.dev"
 DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
 RATE, VMAF = run.BITRATE, "video.vmaf.mean"
-TURN, WER, TRAILING, HEARD = (
+TURN, ARRIVED, WER, TRAILING, HEARD = (
     "uplink.end_of_turn_ms",
+    "uplink.speech_arrived_ms",
     "uplink.wer",
     "uplink.trailing_lost_ms",
     "uplink.speech_coverage_pct",
@@ -29,6 +30,7 @@ CODEC = "codec.bits_per_second"
 SCALE = {RATE: .001, run.OFFERED: .001, CODEC: .001, WER: 100}
 CALLER = {
     TURN: "End of turn ms",
+    ARRIVED: "Speech arrived ms",
     WER: "WER %",
     TRAILING: "Lost at end ms",
     HEARD: "Speech heard %",
