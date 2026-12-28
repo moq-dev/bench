@@ -44,9 +44,15 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
   and allow up to 2 logged reruns per full run strictly for `ContendedHost`
   voids (rejected: keep all 9 blackout cells; keep zero retries).
 
+Decided 2026-12-27 (maintainer, /quest-run):
+
+- ✅ Drop the `2027-01-05` Chrome 160 stable hold, superseding the `2026-12-24`
+  `"Use 161, publish later"` date gate: publish both Voice and A/V live runs
+  now on pinned Chromium 161 without waiting for Chrome 160 to hit stable
+  (rejected: hold Voice publication until `2027-01-05`).
+
 Steps:
 
-- Confirm that Chrome 160 or later is stable on Linux. If it slipped, wait.
 - Reread the notes in `publish/voice.json`, which the site prints beside the
   numbers. Each must still be true for the pinned `moq`, such as the MoQ JS Opus
   setting ([moq-dev/moq#13582](https://github.com/moq-dev/moq/issues/13582)).
@@ -60,7 +66,3 @@ Steps:
   it, since a schedule has no inputs, and allow `schedule` in `site/test/workflow.test.ts`.
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev/voice`
   from the Voice AI blog posts and ask the maintainer to try and promote it.
-
-## Scheduled
-
-- 2027-01-05 - Chrome 160 is planned to become stable

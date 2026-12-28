@@ -55,10 +55,18 @@ Decided 2026-12-27 (maintainer, `/quest-plan`):
   per full run strictly for `ContendedHost` voids, superseding the 2026-12-24
   zero-retries rule (rejected: keep `workloads/`; keep zero retries).
 
+Decided 2026-12-27 (maintainer, /quest-run):
+
+- ✅ Drop the `2027-01-05` Chrome 160 stable hold, superseding the `2026-12-24`
+  `"Use 161, publish later"` date gate: run the full 3-seed A/V rehearsal now
+  and publish both A/V and Voice live runs on pinned Chromium 161 without
+  waiting for Chrome 160 to hit stable (rejected: hold A/V publication until
+  `2027-01-05`; hold both live publications until `2027-01-05`).
+
 Steps:
 
-- Confirm that Chrome 160 or later is stable on Linux and that the pinned
-  Chromium exposes the estimates with no feature flag. If it slipped, wait.
+- Confirm that the pinned Chromium 161 exposes `WebTransport.getStats()`
+  send-rate estimates with no feature flag.
 - Dispatch `bench.yml` with `rehearse` and `av`, which nothing can publish. A rehearsal of
   seed 1 on 2026-12-24 found no fault of ours, but nothing has recorded the impaired cells
   at seeds 2 and 3, graded a whole run in batches, or sealed one. Its scores must not lead
@@ -78,10 +86,6 @@ Steps:
   in `site/test/workflow.test.ts`.
 - File a follow-up issue in `moq-dev/moq.dev` to link `bench.moq.dev` from
   `moq.dev` and ask the maintainer to try and promote it.
-
-## Scheduled
-
-- 2027-01-05 - Chrome 160 is planned to become stable
 
 ## Closes
 
