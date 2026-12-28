@@ -176,8 +176,11 @@ test("the opening example is one capture per setting, with its own words, count 
 		settings(run, id, lead).map(({ name }) => run.cells[cellOf(id, name)]),
 	);
 	expect(takes).toHaveLength(wanted.length);
-	wanted.forEach((cell, i) => {
-		if (cell.status !== "ok") return expect(takes[i]).toContain(GAPS[cell.status]);
+	for (const [i, cell] of wanted.entries()) {
+		if (cell.status !== "ok") {
+			expect(takes[i]).toContain(GAPS[cell.status]);
+			continue;
+		}
 		const late = readout(run, cell, LATE);
 		const matches = Object.values(cell.seeds).filter(
 			(seed, at) =>
@@ -185,7 +188,7 @@ test("the opening example is one capture per setting, with its own words, count 
 				takes[i].includes(seed.metrics[LATE] === null ? "never" : late.seeds[at]),
 		);
 		expect([takes[i], matches.length > 0]).toEqual([takes[i], true]);
-	});
+	}
 });
 
 test("echo rows say what removes the echo and where the reply was captured", () => {
