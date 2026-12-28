@@ -1066,10 +1066,8 @@ while os.read(0, 1):
             now += seconds
 
         def scan(_, threads=None):
-            if threads == {}:
-                return
             scans.append(now)
-            spend(0.003)
+            spend(0.007 if threads is None else 0.003)  # A full scan also walks the tree.
 
         def sample(_):
             rows.append(now)
@@ -1078,7 +1076,7 @@ while os.read(0, 1):
         capture = Mock(returncode=None, pid=os.getpid())
         capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
         with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
-              patch.object(host.Waits, "scan", scan), patch.object(host.Waits, "walk", lambda _: spend(0.004)),
+              patch.object(host.Waits, "scan", scan),
               patch.object(host.Waits, "judge", lambda _: None)):
             host.monitor(capture, self.log, 5, sample)
         gaps = [after - before for before, after in zip(scans[1:], scans[2:])]

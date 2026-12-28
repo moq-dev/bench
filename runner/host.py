@@ -210,6 +210,7 @@ class Waits:
         """Find the live threads of the process tree, and return the new ones."""
         began, found = time.monotonic_ns(), {}
         # The kernel can leave a child out while its siblings exit, so start from every known process.
+        # A new child left out this way loses at most the part of its wait before this walk.
         self.live, pending, seen = [], [*{thread.pid for thread in self.threads.values()}, self.root], set()
         while pending:
             if (pid := pending.pop()) in seen:
@@ -247,7 +248,8 @@ class Waits:
                 self.ran_ns -= last_ns
         self.clocks = clocks
         self.ran_ns += sum(clocks.values())
-        # Parents count a process once it is gone, down to a clock tick. So this can only fall short.
+        # Parents count a process once it is gone, down to a clock tick. So this can only fall short,
+        # as it also does after a process that nobody waited for.
         self.missed_ns = max(self.missed_ns, reaped_ns - self.gone_ns)
         self.tree_ns = self.ran_ns + self.missed_ns
 
@@ -390,4 +392,4 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
                 if due >= judged + WINDOW_S or due >= end or capture.returncode is not None:
                     judged = due
                     waits.judge()
-            waits.scan()  # The next sample takes a while.
+            waits.scan(waits.threads)  # The next sample takes a while, so do not add a walk to it.
