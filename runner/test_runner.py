@@ -864,6 +864,127 @@ while os.read(0, 1):
                     return
         self.skipTest("this kernel books no sleep as a wait")
 
+    def test_sleep_of_a_new_thread_booked_as_a_wait(self):
+        """A thread's first sleep is no wait either, whether or not a scan falls into it."""
+        busy = min(self.cpus)
+        self.hog(busy)
+        other = min(self.cpus - {busy})
+        child = self.python("""
+import struct, threading
+def sleeper():
+    os.sched_setaffinity(0, {int(sys.argv[1])})
+    end = time.thread_time() + 0.001
+    while time.thread_time() < end: pass
+    os.write(1, struct.pack("i", threading.get_native_id()))
+    os.read(0, 1)
+    os.write(1, b"2")
+    os.read(0, 1)
+os.write(1, b"0")
+while os.read(0, 1):
+    thread = threading.Thread(target=sleeper)
+    thread.start()
+    thread.join()
+""", busy)
+        made_up = [0, 0]
+        with host.Waits(child.pid, 5) as waits:
+            for i in range(80):
+                began = time.monotonic_ns()
+                waits.scan()
+                child.stdin.write(b"1")
+                tid, = struct.unpack("i", child.stdout.read(4))
+                while Path(f"/proc/{tid}/stat").read_text().rpartition(")")[2].split()[0] == "R":
+                    pass
+                os.sched_setaffinity(tid, {other})
+                time.sleep(0.03 + i % 8 / 2000)
+                scanned, booked, counted = i % 2, 0, 0
+                if scanned:
+                    began = time.monotonic_ns()
+                    waits.scan()
+                    booked, counted = waits.threads[tid].waited, sum(ns for *_, ns in waits.threads[tid].waits)
+                child.stdin.write(b"2")
+                self.assertEqual(child.stdout.read(1), b"2")
+                waits.scan()
+                # The thread slept, or did not exist, at `began`. It cannot have waited longer since.
+                possible = time.monotonic_ns() - began
+                thread = waits.threads[tid]
+                booked, counted = thread.waited - booked, sum(ns for *_, ns in thread.waits) - counted
+                self.assertLessEqual(counted, possible)
+                if booked > 1e6 * host.MAX_WAIT_MS + (possible if scanned else 0) and 2 * booked > possible:
+                    made_up[scanned] += 1
+                    self.assertIn(tid, waits.watched)
+                child.stdin.write(b"3")
+                if all(made_up):
+                    return
+        self.skipTest(f"this kernel booked too few sleeps as waits: {made_up}")
+
+    def test_new_thread_starved_from_outside(self):
+        """Threads that each live for less than 100 ms are starved all the same."""
+        core = min(self.cpus)
+        self.hog(core)
+        child = self.python("""
+import threading
+def work():
+    end = time.thread_time() + 0.03
+    while time.thread_time() < end: pass
+os.sched_setaffinity(0, {int(sys.argv[1])})
+os.write(1, b"0")
+while True:
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+""", core)
+        waits = host.Waits(child.pid, 5)
+        waits.cpus = {core}  # As if the runner had left it only this one.
+        starved = set()
+        # A host with one core has nothing to deny, so the hog's CPU must explain the wait.
+        with patch.object(os, "cpu_count", return_value=1), waits:
+            end = time.monotonic() + 10
+            while len(starved) < 3 and time.monotonic() < end:
+                for _ in range(10):
+                    time.sleep(host.SCAN_S)
+                    waits.scan()
+                waits.judge()
+                if (worst := waits.take())["wait_ms"] > host.MAX_WAIT_MS:
+                    starved.add(worst["tid"])
+        self.assertEqual(len(starved - {child.pid}), len(starved))
+        self.assertEqual(len(starved), 3)
+
+    def test_short_lives_count(self):
+        """The capture's CPU includes threads and processes that came and went between two scans."""
+        child = self.python("""
+import struct, threading, warnings
+warnings.simplefilter("ignore")  # Python warns of forking next to threads.
+def work():
+    end = time.thread_time() + 0.004
+    while time.thread_time() < end: pass
+def spent():
+    return sum(os.times()[:4])
+os.write(1, b"0")
+os.read(0, 1)
+before, end = spent(), time.monotonic() + 1
+while time.monotonic() < end:
+    if not (pid := os.fork()):
+        work()
+        os._exit(0)
+    os.waitpid(pid, 0)
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+os.write(1, struct.pack("d", spent() - before))
+os.read(0, 1)
+""")
+        with host.Waits(child.pid, 5) as waits:
+            before = waits.tree_ns
+            child.stdin.write(b"1")
+            while not select.select([child.stdout], [], [], host.SCAN_S)[0]:
+                waits.scan()
+            waits.scan()
+            spent, = struct.unpack("d", child.stdout.read(8))
+            seen = (waits.tree_ns - before) / 1e9
+        self.assertGreater(spent, 0.5)
+        # Each of the four times that make up `spent` is only good to a clock tick, before and after.
+        self.assertAlmostEqual(seen, spent, delta=8 * host.TICK_NS / 1e9)
+
     def test_wait_after_a_sleep(self):
         """The monitor counts at least what a thread that times its own waits saw."""
         core = min(self.cpus)
@@ -945,10 +1066,8 @@ while os.read(0, 1):
             now += seconds
 
         def scan(_, threads=None):
-            if threads == {}:
-                return
             scans.append(now)
-            spend(0.003)
+            spend(0.007 if threads is None else 0.003)  # A full scan also walks the tree.
 
         def sample(_):
             rows.append(now)
@@ -957,7 +1076,7 @@ while os.read(0, 1):
         capture = Mock(returncode=None, pid=os.getpid())
         capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
         with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
-              patch.object(host.Waits, "scan", scan), patch.object(host.Waits, "walk", lambda _: spend(0.004)),
+              patch.object(host.Waits, "scan", scan),
               patch.object(host.Waits, "judge", lambda _: None)):
             host.monitor(capture, self.log, 5, sample)
         gaps = [after - before for before, after in zip(scans[1:], scans[2:])]
@@ -979,10 +1098,16 @@ while os.read(0, 1):
         clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
         # This process stands for a live thread nobody restricted.
         thread = host.Thread(os.getpid(), os.getpid())
-        updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else (0, 0)
+        updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else 0
                    for i, window in enumerate([None, *windows]))
+
+        def walk(waits):
+            found = {} if waits.threads else {thread.tid: thread}
+            waits.threads.update(found)
+            return found
         with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
-              patch.object(host.Waits, "walk", lambda waits: waits.threads.update({thread.tid: thread})),
+              patch.object(host.Waits, "walk", walk),
+              patch.object(host.Waits, "count", lambda waits: setattr(waits, "tree_ns", thread.ran)),
               patch.object(thread, "scan", lambda: next(updates)),
               patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
             peaks = []
@@ -1007,12 +1132,12 @@ while os.read(0, 1):
         with patch.object(os, "getpriority", side_effect=[0, 10]):
             self.assertEqual(self.scan((10, 30)), [0])
 
-    def longest(self, *readings):
+    def longest(self, *readings, absent_ns=None):
         """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart."""
-        thread, waits = host.Thread(os.getpid(), os.getpid()), host.Waits(os.getpid(), 5)
+        thread, waits = host.Thread(os.getpid(), os.getpid(), absent_ns), host.Waits(os.getpid(), 5)
         self.addCleanup(thread.close)
         for i, (asleep, waited) in enumerate(readings, 1):
-            if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)[1]):
+            if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)):
                 waits.note(thread, wait)
         return waits.longest[thread.tid][0] / 1e6
 
@@ -1034,6 +1159,11 @@ while os.read(0, 1):
         self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 3, (ready, 45)), 40)
         # Never seen asleep, so all of it may be real.
         self.assertEqual(self.longest(*[(ready, 0)] * 4, (ready, 45)), 45)
+        # The last scan found no such thread, so no more than the time since can be real.
+        self.assertEqual(self.longest((ready, 45), absent_ns=0), 10)
+        self.assertEqual(self.longest((asleep, 45), absent_ns=0), 10)
+        # It started right after that scan, and has been ready since.
+        self.assertEqual(self.longest(*[(ready, 0)] * 3, (ready, 39), absent_ns=0), 39)
         # Seen asleep only after the wait ended.
         self.assertEqual(self.longest(*[(ready, 0)] * 4, (asleep, 45)), 45)
         # A move between cores books a wait in parts.
