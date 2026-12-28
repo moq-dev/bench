@@ -533,6 +533,46 @@ button[aria-pressed="true"] {
 	border-color: var(--ink);
 }
 
+/* Plays a row's recording. Each kind of row sizes it. */
+button.play {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 2.4rem;
+	height: 2.4rem;
+	min-height: 0;
+	padding: 0;
+	border-radius: 50%;
+}
+
+.play:hover {
+	border-color: currentcolor;
+}
+
+.play svg {
+	width: 1.1rem;
+	fill: currentcolor;
+	stroke: currentcolor;
+	stroke-width: 1.5;
+	stroke-linejoin: round;
+}
+
+.play:not([aria-pressed="true"]) .stop,
+.play[aria-pressed="true"] .go {
+	display: none;
+}
+
+/* It did not play, and its title says why. */
+.play.failed svg {
+	display: none;
+}
+
+.play.failed::after {
+	content: "!";
+	font-weight: 700;
+	line-height: 1;
+}
+
 /* What every drawing shares, easy for each kind to override. */
 :where(.chart) {
 	display: block;

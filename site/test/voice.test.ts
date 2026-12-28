@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
-import { canceller, cell as cellOf, notes, page, settings, shown, TABLES, tests, time } from "@/lib/voice/run";
+import { canceller, cell as cellOf, middle, notes, page, settings, shown, TABLES, tests, time } from "@/lib/voice/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
@@ -276,6 +276,50 @@ test("both turns can be heard, and the chart follows the one the test drops", ()
 			expect(at(page(scenario))).toContain(`${adapter}/${scenario}/sender/${seed}/${clips[0]}"`);
 	}
 	expect([...seen].sort()).toEqual(["down", "up"]);
+});
+
+test("every row of the results plays what its listener received on the middle call", () => {
+	const source = at("/voice/");
+	const clips = [...source.matchAll(/data-clip="([^"]*)"/g)].map(([, clip]) => clip);
+	const wanted = new Set<string>();
+	for (const { adapter, scenario, cell } of measured) {
+		const { direction, metrics } = run.scenarios[scenario];
+		const file = direction === "down" ? "reply.wav" : "conversation.wav";
+		const found = clips.filter((clip) => clip.includes(`/${cellOf(adapter, scenario)}/`));
+		expect([adapter, scenario, found.length > 0, new Set(found).size]).toEqual([adapter, scenario, true, 1]);
+		const [seed, name] = found[0].split("/").slice(-2);
+		expect([adapter, scenario, name]).toEqual([adapter, scenario, file]);
+		const key =
+			[WRONG, "aec.double_talk_wer", "downlink.speech_coverage_pct"].find((key) => metrics.includes(key)) ?? "";
+		const scores = Object.values(cell.seeds).map((each) => each.metrics[key] ?? 0);
+		expect([adapter, scenario, cell.seeds[seed].metrics[key]]).toEqual([
+			adapter,
+			scenario,
+			scores.sort((a, b) => a - b)[Math.floor(scores.length / 2)],
+		]);
+		wanted.add(found[0]);
+	}
+	// A row without a measurement has nothing to play.
+	expect(new Set(clips)).toEqual(wanted);
+	// Each bar's button sits right before it and plays that same bar.
+	const pairs = [
+		...source.matchAll(
+			/data-clip="[^"]*\/([^/]+)\/([^/]+)\/sender\/[^"]*"(?:(?!<button|<a ).)*<a class="run" href="([^"]+)"/gs,
+		),
+	];
+	expect(pairs.length).toBe(bars(source).length - texts(source, "a.run.none").length);
+	for (const [, adapter, scenario, href] of pairs) expect(href).toBe(page(scenario, adapter));
+});
+
+test("the middle call breaks ties by the next metric, and a null sorts last", () => {
+	const seeds = (...scores: [number, number | null][]) =>
+		Object.fromEntries(
+			scores.map(([wrong, late], i) => [i + 1, { metrics: { [WRONG]: wrong, [LATE]: late } }]),
+		) as never;
+	expect(middle(seeds([0.3, 1], [0.1, 2], [0.2, 3]), [WRONG, LATE])).toBe(3);
+	expect(middle(seeds([0, 900], [0, 100], [0, 400]), [WRONG, LATE])).toBe(3);
+	expect(middle(seeds([0, null], [0, 100], [0, 400]), [WRONG, LATE])).toBe(3);
+	expect(middle(seeds([0, 7]), [WRONG, LATE])).toBe(1);
 });
 
 test("what is not equal is said beside the numbers it touches", () => {

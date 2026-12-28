@@ -5,6 +5,7 @@ import Numbers from "@/components/Numbers.astro";
 import SeedPicker from "@/components/SeedPicker.astro";
 import Switch from "@/components/Switch.astro";
 import Channels from "@/components/voice/Channels.astro";
+import Play from "@/components/voice/Play.astro";
 import Tradeoff from "@/components/voice/Tradeoff.astro";
 import Words from "@/components/voice/Words.astro";
 import Page from "@/layouts/Page.astro";
@@ -29,7 +30,6 @@ const down = scenario.direction === "down";
 /** The same network at every max latency. Stacks without one ran it once. */
 const [test] = tests(run, run.groups[group].scenarios).filter(({ limits }) => limits.some((limit) => limit.name === name));
 const once = rows(run).flatMap((each) => each.adapters).filter(({ id }) => !run.cells[cell(id, name)] && run.cells[cell(id, test.name)]);
-const clip = down ? "reply.wav" : "conversation.wav";
 const PRICE = down
 	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
 	: ["uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.wer", "uplink.speech_coverage_pct"];
@@ -73,7 +73,7 @@ const PRICE = down
 							<div class={`s take s-${seed}`}>
 								<p>{PRICE.map((key) => readout(run, found, key)).map((value) => beside(value, value.seeds[i])).join(", ")}</p>
 								{!down && <Words run={run} errors={found.seeds[seed].errors} />}
-								<button type="button" aria-pressed="false" data-clip={`${run.base}${cell(adapter.id, name)}/${seed}/${clip}`} aria-label={`Play ${adapter.label}, seed ${seed}`}>Play</button>
+								<Play run={run} adapter={adapter.id} scenario={name} seed={seed} />
 							</div>
 						))
 					) : <p class="gap"><b>{GAPS[found.status]}</b> <span>{found.reason}</span></p>}
@@ -133,10 +133,9 @@ const PRICE = down
 		font-variant-numeric: tabular-nums;
 	}
 
-	.take button {
+	.take :global(.play) {
 		grid-column: 2;
 		grid-row: 1 / 3;
-		min-width: 5rem;
 	}
 
 	.heard .gap {

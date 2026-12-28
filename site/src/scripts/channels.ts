@@ -1,4 +1,5 @@
 // Plays one side of a stereo clip in both ears, and lets `button[data-clip]` play without a player of its own.
+// A page without the picker plays what arrived.
 
 const ROUTES: Record<string, [left: number, right: number]> = { said: [0, 0], heard: [1, 1], both: [0, 1] };
 const picks = [...document.querySelectorAll<HTMLInputElement>("input[name=side]")];
@@ -16,7 +17,7 @@ function route(audio: HTMLAudioElement) {
 		source.connect(splitter);
 		merger.connect(context.destination);
 		connect = () => {
-			const ears = ROUTES[picks.find((pick) => pick.checked)?.value ?? "both"];
+			const ears = ROUTES[picks.find((pick) => pick.checked)?.value ?? "heard"];
 			splitter.disconnect();
 			ears.forEach((side, ear) => {
 				splitter.connect(merger, side, ear);
@@ -40,13 +41,9 @@ for (const audio of players)
 
 const shared = new Audio();
 let playing: HTMLButtonElement | undefined;
-const label = (button: HTMLButtonElement, now: boolean) => {
-	button.setAttribute("aria-pressed", String(now));
-	button.textContent = now ? "Stop" : "Play";
-};
 const halt = () => {
 	shared.pause();
-	if (playing) label(playing, false);
+	playing?.setAttribute("aria-pressed", "false");
 	playing = undefined;
 };
 shared.addEventListener("ended", halt);
@@ -57,7 +54,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-c
 		if (again) return;
 		shared.src = button.dataset.clip ?? "";
 		playing = button;
-		label(button, true);
+		button.setAttribute("aria-pressed", "true");
+		button.classList.remove("failed");
 		route(shared);
 		try {
 			await shared.play();
@@ -65,8 +63,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-c
 			// Another click may have replaced this clip while it loaded.
 			if (playing !== button) return;
 			halt();
-			button.textContent = "Did not load";
-			button.title = String(error);
+			button.classList.add("failed");
+			button.title = `Did not play: ${error}`;
 		}
 	});
 }

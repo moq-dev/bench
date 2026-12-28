@@ -189,6 +189,16 @@ export function settings(run: VoiceRun, adapter: string, { name, limits }: Test)
 	return run.adapters[adapter].budgeted && run.scenarios[name].direction === "up" ? limits : [{ name }];
 }
 
+/** The seed whose call stands for a cell: the middle one by the first of these metrics, then by the next where they tie. A null sorts last. */
+export function middle(seeds: Record<string, VoiceSeed>, keys: string[]): number {
+	const value = (seed: string, key: string) => seeds[seed].metrics[key] ?? Number.POSITIVE_INFINITY;
+	const order = Object.keys(seeds).sort((a, b) => {
+		const key = keys.find((key) => value(a, key) !== value(b, key));
+		return key ? value(a, key) - value(b, key) : 0;
+	});
+	return Number(order[Math.floor(order.length / 2)]);
+}
+
 /** Say what a test does to the impaired direction in a few short facts. */
 export function conditions(scenario: VoiceScenario): string[] {
 	const link = scenario.links[scenario.direction];

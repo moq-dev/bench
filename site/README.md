@@ -32,6 +32,9 @@ Rules the code holds you to:
   startup are neutral numbers beside the metrics they trade against, with no declared winner.
 - A Voice stack with a max latency shows every limit it ran, as thin bars in one lane. `tests()` in
   `src/lib/voice/run.ts` joins the scenarios that differ only in that limit.
+- Every measured Voice row has a play button for what its listener received: the agent, or the caller where the test
+  drops the reply. A row that sums up several seeds plays the middle one, which `middle()` picks by words lost and then
+  by delay, so nobody picks a clip by ear.
 - Missing, void and failed cells say so.
 - What is not equal between rows is printed beside the numbers it touches, from `publish/catalog.json` (A/V) and
   `publish/voice.json` (Voice). The Voice results page folds the list under each test, so a test whose rows do not face
