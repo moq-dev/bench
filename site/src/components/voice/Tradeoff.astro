@@ -545,6 +545,13 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 			grid-column: 7 / -1;
 		}
 	}
+
+	/* The headings outgrow their columns on the narrowest phones. */
+	@container (max-width: 20rem) {
+		.lane.heads {
+			font-size: 0.74rem;
+		}
+	}
 </style>
 
 <script>
