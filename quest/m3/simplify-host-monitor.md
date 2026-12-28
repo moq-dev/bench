@@ -56,10 +56,6 @@ Implementation steps:
   isolation.
 - Run `just check`.
 
-## Required
-
-- [Rehearse the full voice-epoch-1 matrix on the runner](/quest/m2/voice-harness/epoch-1-verify.md) - records the first full-matrix baseline on the dedicated `nixos` VM needed to derive empirical 1 Hz `steal_s` and outside-CPU void thresholds
-
 ## Hosts
 
 - linux - host contention and netns runner tests run on Linux

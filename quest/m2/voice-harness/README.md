@@ -1,4 +1,4 @@
-# Voice AI harness
+# [XS] Voice AI harness
 
 ## Goal
 
