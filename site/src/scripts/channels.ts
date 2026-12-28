@@ -1,5 +1,5 @@
 // Plays one side of a stereo clip in both ears, and lets `button[data-clip]` play without a player of its own.
-// A page without the picker plays what arrived.
+// A button plays what arrived, unless it has `data-picked` to follow the picker.
 
 const ROUTES: Record<string, [left: number, right: number]> = { said: [0, 0], heard: [1, 1], both: [0, 1] };
 const picks = [...document.querySelectorAll<HTMLInputElement>("input[name=side]")];
@@ -17,7 +17,8 @@ function route(audio: HTMLAudioElement) {
 		source.connect(splitter);
 		merger.connect(context.destination);
 		connect = () => {
-			const ears = ROUTES[picks.find((pick) => pick.checked)?.value ?? "heard"];
+			const follows = audio !== shared || playing?.dataset.picked !== undefined;
+			const ears = ROUTES[(follows && picks.find((pick) => pick.checked)?.value) || "heard"];
 			splitter.disconnect();
 			ears.forEach((side, ear) => {
 				splitter.connect(merger, side, ear);
@@ -48,6 +49,7 @@ const halt = () => {
 };
 shared.addEventListener("ended", halt);
 for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-clip]")) {
+	const { title } = button;
 	button.addEventListener("click", async () => {
 		const again = playing === button;
 		halt();
@@ -56,6 +58,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-c
 		playing = button;
 		button.setAttribute("aria-pressed", "true");
 		button.classList.remove("failed");
+		button.title = title;
 		route(shared);
 		try {
 			await shared.play();
@@ -68,6 +71,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-c
 		}
 	});
 }
-document.addEventListener("change", (event) => {
-	if ((event.target as HTMLInputElement).name === "seed") halt();
+// Another test or seed may have hidden the only button that stops the clip.
+document.addEventListener("change", () => {
+	if (playing?.offsetParent === null) halt();
 });

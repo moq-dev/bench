@@ -73,7 +73,7 @@ const PRICE = down
 							<div class={`s take s-${seed}`}>
 								<p>{PRICE.map((key) => readout(run, found, key)).map((value) => beside(value, value.seeds[i])).join(", ")}</p>
 								{!down && <Words run={run} errors={found.seeds[seed].errors} />}
-								<Play run={run} adapter={adapter.id} scenario={name} seed={seed} />
+								<Play run={run} adapter={adapter.id} scenario={name} seed={seed} picked />
 							</div>
 						))
 					) : <p class="gap"><b>{GAPS[found.status]}</b> <span>{found.reason}</span></p>}

@@ -489,8 +489,14 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 			display: none;
 		}
 
+		/* Wider than its column, over the end of the name's, for fingers. */
 		.lane .play {
-			width: 1.4rem;
+			width: 1.75rem;
+			margin-left: -0.3rem;
+		}
+
+		.lane:not(.many) .play {
+			height: 2.1rem;
 		}
 
 		/* Without a limit to print, a long value such as "1 of 3 lost" may use its room. */
