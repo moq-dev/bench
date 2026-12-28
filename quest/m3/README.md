@@ -5,8 +5,8 @@
 Consolidate duplicated browser/WebRTC adapter infrastructure, shared runner and
 publisher primitives, premature site code, and redundant Voice toolchains so
 `moq-dev/bench` stays lean, fast to test, and easy to extend across future
-epochs without weakening any `AGENTS.md` Anti-Tamper rule or blocking the
-`2027-01-05` launches.
+epochs without weakening any `AGENTS.md` Anti-Tamper rule or blocking the Epoch 1
+launches.
 
 ## Plan
 

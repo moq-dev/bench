@@ -3,7 +3,7 @@
 ## Goal
 
 Extend `moq-dev/bench` into Epoch 2 (`profiles/epoch-2/`) after the first
-public Epoch 1 launch (`2027-01-05`) with receiver-side playback arms—MoQ JS
+public Epoch 1 launch with receiver-side playback arms—MoQ JS
 over QMux WebSocket fallback, LL-HLS (`hls.js`), and classic HLS (`hls.js`)—on
 the uniform Linux `tc netem` harness (`clean`, `av-bloat`, `cellular-step`),
 plus a deterministic static minified/gzip/Brotli consumer JS bundle-size
