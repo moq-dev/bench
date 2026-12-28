@@ -2,7 +2,8 @@
 // One dropout as the agent heard it: the caller's sentence, with what each protocol lost of it.
 import { GAPS, readout } from "@/lib/readout";
 import { PROTOCOLS, type Protocol, protocol, short } from "@/lib/views";
-import { cell, page, type Slip, settings, type Test, time, type VoiceRun } from "@/lib/voice/run";
+import { cell, middle, page, type Slip, settings, type Test, time, type VoiceRun } from "@/lib/voice/run";
+import Play from "./Play.astro";
 import Words from "./Words.astro";
 
 interface Props {
@@ -14,6 +15,10 @@ interface Take {
 	protocol: Protocol;
 	about: string;
 	href: string;
+	adapter: string;
+	scenario: string;
+	/** The call that is shown and played. */
+	seed: number;
 	/** Why there is nothing to show. */
 	gap?: string;
 	errors: Slip[];
@@ -34,12 +39,12 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 		const adapter = run.adapters[id];
 		const found = run.cells[cell(id, name)];
 		if (!found) return [];
-		const take = { errors: [], late: "", cut: false, protocol: protocol(adapter), about: `${short(adapter)}${ms ? `, ${time(ms)} max latency` : ""}`, href: page(name, id) };
+		const take = { errors: [], late: "", cut: false, seed: 0, adapter: id, scenario: name, protocol: protocol(adapter), about: `${short(adapter)}${ms ? `, ${time(ms)} max latency` : ""}`, href: page(name, id) };
 		if (found.status !== "ok") return [{ ...take, gap: GAPS[found.status] }];
-		// The seed with the middle score, so its words, count and delay all come from one capture.
-		const seeds = Object.values(found.seeds);
-		const at = seeds.map((_, i) => i).sort((a, b) => (seeds[a].metrics[WRONG] ?? 0) - (seeds[b].metrics[WRONG] ?? 0))[Math.floor(seeds.length / 2)];
-		return [{ ...take, errors: seeds[at].errors, late: readout(run, found, LATE).seeds[at], cut: seeds[at].metrics[LATE] === null }];
+		// One call, so its words, count, delay and sound all belong together.
+		const seed = middle(found.seeds, [WRONG, LATE]);
+		const { errors, metrics } = found.seeds[seed];
+		return [{ ...take, seed, errors, late: readout(run, found, LATE).seeds[run.seeds.indexOf(seed)], cut: metrics[LATE] === null }];
 	}),
 );
 ---
@@ -49,18 +54,19 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 		<b>The network drops for {time(gone)}, {{ early: "as the sentence starts", mid: "mid-sentence", end: "as the sentence ends" }[placement]}. What did the agent hear?</b>
 	</figcaption>
 	{takes.map((take) => (
-		<a class="take" href={take.href} data-protocol={take.protocol}>
-			<span class="name"><b>{PROTOCOLS[take.protocol]}</b> <small>{take.about}</small></span>
+		<div class="take" data-protocol={take.protocol}>
+			<a class="name" href={take.href}><b>{PROTOCOLS[take.protocol]}</b> <small>{take.about}</small></a>
 			{take.gap ? <span class="gap"><b>{take.gap}</b></span> : (
 				<Fragment>
+					<Play run={run} adapter={take.adapter} scenario={take.scenario} seed={take.seed} />
 					<Words run={run} errors={take.errors} />
 					<span class="stat">{take.cut ? "never" : take.late} <small>{take.cut ? "heard the end" : "late"}</small></span>
 					<span class="stat">{take.errors.length} of {run.caller.words.length} <small>words wrong</small></span>
 				</Fragment>
 			)}
-		</a>
+		</div>
 	))}
-	<p>Struck words never made it, and bold ones were heard instead. {run.seeds.length > 1 && `Each row is the middle one of ${run.seeds.length} calls.`}</p>
+	<p>Press play to hear the raw audio that the agent received. Late speech plays late. Struck words never made it, and bold ones were heard instead. {run.seeds.length > 1 && `Each row is the middle one of ${run.seeds.length} calls.`}</p>
 </figure>
 
 <style>
@@ -79,17 +85,28 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 	}
 
 	.take {
+		position: relative;
 		display: grid;
-		grid-template-columns: 13rem minmax(0, 1fr) 5rem 5.8rem;
+		grid-template-columns: 13rem 2.4rem minmax(0, 1fr) 5rem 5.8rem;
 		gap: 0.25rem 1.25rem;
 		align-items: center;
 		padding: 0.8rem 1.25rem;
 		border-top: 1px solid var(--rule);
-		text-decoration: none;
 	}
 
 	.take:hover {
 		background: var(--raise);
+	}
+
+	/* The whole row follows the link, except its button. */
+	.name::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+	}
+
+	.take :global(.play) {
+		z-index: 1;
 	}
 
 	/* The limits of one stack read as one block. */
@@ -105,6 +122,7 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 		padding-left: 0.85rem;
 		border-left: 4px solid var(--pen);
 		line-height: 1.3;
+		text-decoration: none;
 	}
 
 	.name b {
@@ -117,13 +135,8 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 		font-weight: 400;
 	}
 
-	.take :global(.key) {
+	.take :global(span.key) {
 		text-decoration: none;
-	}
-
-	.take :global(del.key) {
-		text-decoration: line-through;
-		text-decoration-color: var(--pen);
 	}
 
 	.stat {
@@ -167,7 +180,15 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 		}
 
 		.take {
-			grid-template-columns: minmax(0, 1fr) auto auto;
+			grid-template-columns: 2.4rem minmax(0, 1fr) auto auto;
+		}
+
+		.name {
+			grid-column: 1 / 3;
+		}
+
+		.take :global(.play) {
+			grid-area: 2 / 1;
 		}
 
 		.take[data-protocol="moq"] + .take[data-protocol="moq"] {
@@ -176,7 +197,7 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 		}
 
 		.take :global(.words) {
-			grid-area: 2 / 1 / 3 / -1;
+			grid-area: 2 / 2 / 3 / -1;
 		}
 
 		.stat {
