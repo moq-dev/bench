@@ -28,10 +28,11 @@ DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received 
 QUALITY = {RATE: "Delivered kb/s", VMAF: "VMAF", run.OFFERED: "Offered kb/s", **DELIVERY}
 CODEC = "codec.bits_per_second"
 SCALE = {RATE: .001, run.OFFERED: .001, CODEC: .001, WER: 100}
+# The first two columns are the axes of each chart.
 CALLER = {
     TURN: "End of turn ms",
-    ARRIVED: "Speech arrived ms",
     WER: "WER %",
+    ARRIVED: "Speech arrived ms",
     TRAILING: "Lost at end ms",
     HEARD: "Speech heard %",
     "uplink.silence_pct": "Caller silent %",

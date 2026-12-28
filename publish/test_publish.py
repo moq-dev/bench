@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -294,6 +295,9 @@ class Reports(unittest.TestCase):
             for label in [*VOICE_ROWS, "150 ms", "750 ms", "3000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "Speech arrived ms", "WER %", "Lost at end ms", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
+            # Lateness against words. A new column belongs in the table under the plot.
+            axes = [re.search(rf'<text x="{x}" y="{y}"[^>]*>([^<]*)<', sweep.decode())[1] for x, y in ((498, 433), (86, 98))]
+            self.assertEqual(axes, ["End of turn ms", "WER %"])
             self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
 
 
@@ -851,8 +855,11 @@ class Voice(Cases, unittest.TestCase):
                            ("downlink.visqol_mos", {"downlink.audio_coverage_pct", "downlink.silence_pct"}),
                            ("aec.erle_db", {"aec.speech_coverage_pct", "aec.double_talk_wer"})):
             self.assertLessEqual(needs, set(catalog["metrics"][key]["with"]))
-        for metric in catalog["metrics"].values():
+        for key, metric in catalog["metrics"].items():
             self.assertLessEqual(set(metric.get("with", [])), catalog["metrics"].keys())
+            # Neither lateness is quoted without the other, whatever it is quoted for.
+            delays = {"uplink.end_of_turn_ms", "uplink.speech_arrived_ms"}
+            self.assertIn(len(delays & {key, *metric.get("with", [])}), (0, 2), key)
 
     def test_voice_opus_mode(self):
         for cell in self.cells:

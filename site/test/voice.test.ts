@@ -39,8 +39,8 @@ test("the Voice matrix drops cellular scenarios and blackouts cover both directi
 
 test("words, lateness and quality always come with what they cost or do not cover", () => {
 	const pairs = {
-		[WRONG]: [HEARD, LATE, "uplink.trailing_lost_ms"],
-		"uplink.entity_accuracy_pct": [HEARD, LATE],
+		[WRONG]: [HEARD, LATE, ARRIVED, "uplink.trailing_lost_ms"],
+		"uplink.entity_accuracy_pct": [HEARD, LATE, ARRIVED],
 		[LATE]: [ARRIVED, "uplink.trailing_lost_ms", WRONG, HEARD],
 		[ARRIVED]: [LATE, "uplink.trailing_lost_ms", WRONG, HEARD],
 		"downlink.visqol_mos": ["downlink.audio_coverage_pct", "downlink.silence_pct"],

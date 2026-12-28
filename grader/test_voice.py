@@ -276,7 +276,8 @@ class VoiceGolden(unittest.TestCase):
                 path.write_text(json.dumps(dict(origin_ms=1000, audio=[dict(sample=0, capture_ms=1050)], received=bad)))
                 with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "receipts|before it was received"):
                     score_uplink(reference, reference, corpus, hypothesis="hello", timestamps=path)
-        for name, wanted in {"on time": (50, 50), "burst": (50, 1050), "swapped": (70, 90), "late ending": (1120, 2020)}.items():
+        # The last speech starts at 1890 ms, halfway into a chunk that arrives whole.
+        for name, wanted in {"on time": (40, 50), "burst": (40, 1050), "swapped": (60, 90), "late ending": (1110, 2020)}.items():
             with self.subTest(name=name):
                 self.assertAlmostEqual(found[name][0], wanted[0], delta=0.1)
                 self.assertAlmostEqual(found[name][1], wanted[1], delta=0.1)

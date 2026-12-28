@@ -73,7 +73,7 @@ def _clock(path, samples):
 
 
 def _received(path, clock):
-    """Date every sample as if the agent had nothing left to play: when the stack handed over its chunk.
+    """Date every sample by when the stack handed its whole chunk to the agent.
 
     Chunks are used in order, so one waits for any before it. An agent that only gets audio as it
     plays logs no `received`, because its hand-off is the only time there is.
@@ -90,11 +90,8 @@ def _received(path, clock):
             or any(start >= end for start, end in zip(starts, [*starts[1:], len(clock)]))
             or any(type(time) not in (int, float) or not math.isfinite(time) for time in times)):
         raise ValueError("invalid voice receipts")
-    received = np.empty(len(clock))
-    latest = -math.inf
-    for start, end, time in zip(starts, [*starts[1:], len(clock)], times):
-        latest = max(latest, time - log["origin_ms"])
-        received[start:end] = latest + np.arange(end - start) / 48
+    latest = np.maximum.accumulate(np.array(times, dtype=float)) - log["origin_ms"]
+    received = np.repeat(latest, np.diff([*starts, len(clock)]))
     # An agent may round a chunk half a sample early onto the end of the one before it.
     if np.any(received > clock + 1 / 48):
         raise ValueError("voice audio was handed off before it was received")

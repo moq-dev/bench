@@ -464,7 +464,7 @@ class VoiceRunner(Isolated):
             with patch.object(run, "AEC", {**run.AEC, "far_lead_ms": 900}), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
 
-    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None):
+    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None, lead=0):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""
         folder = tempfile.TemporaryDirectory(dir=self.root)
         self.addCleanup(folder.cleanup)
@@ -475,7 +475,7 @@ class VoiceRunner(Isolated):
             write_wav(work / capture, np.zeros(960 * len(times), "i2"))
             raw[stamps] = dict(origin_ms=origin, audio=[dict(sample=960 * i, capture_ms=origin + at) for i, at in enumerate(times)])
             if stamps == "timestamps.json" and (not row.browser_agent if received is None else received):
-                raw[stamps]["received"] = [dict(sample=960 * i, received_ms=origin + at) for i, at in enumerate(times)]
+                raw[stamps]["received"] = [dict(sample=960 * i, received_ms=origin + at - lead) for i, at in enumerate(times)]
             (work / stamps).write_text(json.dumps(raw[stamps]))
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
         (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
@@ -550,6 +550,9 @@ class VoiceRunner(Isolated):
         for origin in (12.5, 3995.0, 5980.0, 1.8e12):
             with self.subTest(origin=origin), self.assertRaisesRegex(ValueError, "monotonic clock"):
                 self.present("ws-opus", origin=origin, down=(0, 25))
+        # The receipts have a clock of their own to get wrong.
+        with self.assertRaisesRegex(ValueError, "monotonic clock"):
+            self.present("ws-opus", lead=4990)
 
     @on_linux
     @patch.object(run, "stamp_voice_from_cache", stamp_reply)

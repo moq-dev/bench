@@ -12,7 +12,8 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 	evidence: {
 		"report.json": "The grader's metrics for this seed",
 		"transcript.json": "What the caller said and what the agent's speech recognizer heard",
-		"voice-timeline.jsonl": "One line per 10 ms of the caller's sentence: how late it arrived, or that it never did",
+		"voice-timeline.jsonl":
+			"One line per 10 ms of the caller's sentence: how late an agent that listens at normal speed heard it, or that it never arrived",
 		"conversation.wav":
 			"The caller on the left channel and what the agent received on the right, on one clock. Late speech plays late",
 		"reply-timeline.jsonl":

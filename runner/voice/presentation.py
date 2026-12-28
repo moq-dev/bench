@@ -18,7 +18,8 @@ def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> 
             raise ValueError(f"missing Voice capture {name}")
     clock, origin = _clock(work / stamps, len(read_wav(work / capture)))
     log = json.loads((work / stamps).read_text())
-    if not window[0] <= origin <= window[1] or any(not window[0] <= block["capture_ms"] <= window[1] for block in log["audio"]):
+    times = [origin, *(block["capture_ms"] for block in log["audio"]), *(chunk["received_ms"] for chunk in log.get("received", ()))]
+    if any(not window[0] <= time <= window[1] for time in times):
         raise ValueError(f"{stamps} is not on the capture's monotonic clock")
     return log, origin + clock[-1] if len(clock) else origin
 

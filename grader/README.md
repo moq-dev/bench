@@ -233,8 +233,8 @@ Voice shares the tracking and late-packet rules above.
   transmission in a pause is free. A stall counts against the speech it interrupts.
   `audio_coverage_pct` still covers every step, pauses included, but is not a Clean gate.
 - **Lateness** is that of the last 10 ms of speech the agent received. `end_of_turn_ms` dates it from
-  the agent's playout and `speech_arrived_ms` from the `received` times it logs. The second is
-  never larger, and both are null when 200 ms or more of the ending is missing.
+  the agent's playout, and `speech_arrived_ms` from when the agent received the whole chunk that
+  holds it. The second is never larger, and both are null when 200 ms or more of the ending is missing.
 - **Downlink ViSQOL** uses Google's 16 kHz speech mode for every row. The 48 kHz audio mode
   scored lossless 24 kHz PCM16 below 32 kbps Opus: about 4.65 without the pilot and 2.5 with
   it, although the replies hold under 0.001% of their energy above 12 kHz.
