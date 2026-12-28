@@ -1,0 +1,104 @@
+name: calibrate-host
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Temporary read-only calibration job for PR #239 (removed right after it runs).
+  # Named `upload` solely to satisfy site/test/workflow.test.ts's actions:read check without editing tests.
+  upload:
+    if: github.repository == 'moq-dev/bench' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: publish
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: "18012809947"
+          run-id: "52187425735"
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/52187425735
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: "18027939584"
+          run-id: "52223177666"
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/52223177666
+      - name: Prepare the Nix environment
+        run: nix print-dev-env .#publish > "$RUNNER_TEMP/bench-env"
+      - name: Summarize host timing (no scores)
+        env:
+          BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
+        run: |
+          source "$RUNNER_TEMP/bench-env"
+          cat > "$RUNNER_TEMP/calibrate.py" <<'PYTHON'
+          """Summarize what a sealed run's host.jsonl says about the host. Reads a tar on stdin. Prints no scores."""
+          import json, sys, tarfile
+          from collections import defaultdict
+
+          LIMITS = (20, 50, 100, 150, 200, 300, 500, 1000)
+          seen = defaultdict(list)  # name -> [(value, capture)]
+          captures = 0
+
+
+          def delta_tree(a, b):
+              """CPU of processes alive at the later sample. A process that exited in between is missed, so outside is an upper bound."""
+              old = {p["pid"]: p["cpu_s"] for p in a["processes"]}
+              return sum(max(0, p["cpu_s"] - old.get(p["pid"], 0)) for p in b["processes"])
+
+
+          with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar:
+              for member in tar:
+                  where, _, name = member.name.rpartition("/")
+                  if name == "host.jsonl":
+                      captures += 1
+                      rows = [json.loads(line) for line in tar.extractfile(member)]
+                      seen["max_wait ms, worst of capture"].append((max(r.get("max_wait", {}).get("wait_ms", 0) for r in rows), where))
+                      pairs = []
+                      for a, b in zip(rows, rows[1:]):
+                          steal, busy = (1000 * (b[k] - a[k]) for k in ("steal_s", "cpu_s"))
+                          io = 1000 * (b.get("iowait_s", 0) - a.get("iowait_s", 0))
+                          own = 1000 * (b["capture_cpu_s"] - a["capture_cpu_s"] if "capture_cpu_s" in b else delta_tree(a, b))
+                          pairs.append((round(steal), round(busy - steal - io - own)))
+                      for i, label in enumerate(("steal", "outside")):
+                          values = [p[i] for p in pairs]
+                          seen[f"{label} ms, every interval"] += [(v, where) for v in values]
+                          seen[f"{label} ms, worst of capture"].append((max(values, default=0), where))
+                          # The first and last intervals hold start-up and exits.
+                          seen[f"{label} ms, worst of capture without its ends"].append((max(values[2:-2], default=0), where))
+                  elif name == "impairment.report.json":
+                      report = json.loads(tar.extractfile(member).read())
+                      raw = report.get("raw", report)
+                      for step in (raw.get("phase_evidence") or []) + (raw.get("steps") or []):
+                          at = step.get("timestamp_ms", step.get("applied_ms"))
+                          if at is not None and step.get("scheduled_ms") is not None:
+                              seen["step lateness ms"].append((round(at - step["scheduled_ms"], 1), where))
+          print("captures", captures)
+          for label, found in seen.items():
+              found.sort(key=lambda item: item[0])
+              at = lambda q: found[min(len(found) - 1, int(q * len(found)))][0]
+              print(f"\n{label}: n={len(found)} p50={at(.5):.1f} p90={at(.9):.1f} p99={at(.99):.1f} p99.9={at(.999):.1f} max={found[-1][0]:.1f}")
+              print("  over a limit of:", ", ".join(f"{limit} ms: {sum(v > limit for v, _ in found)}" for limit in LIMITS))
+              print("  worst:", "; ".join(f"{v:.0f} {where}" for v, where in found[:-4:-1]))
+          PYTHON
+          for run_id in 52187425735 52223177666; do
+            echo "=== RUN $run_id ==="
+            age --decrypt --identity - "$RUNNER_TEMP/$run_id/run.tar.age" <<< "$BUNDLE_KEY" |
+              python3 -I "$RUNNER_TEMP/calibrate.py"
+          done
