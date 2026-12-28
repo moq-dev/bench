@@ -1,11 +1,12 @@
 name: bench
-run-name: ${{ inputs.action }} ${{ inputs.action != 'deploy' && inputs.suite || '' }}
+run-name: ${{ inputs.action || 'run' }} ${{ inputs.action != 'deploy' && (inputs.suite || github.event.schedule == '0 8 2 * *' && 'voice') || '' }}
 
-# Each launch adds its suite's monthly schedule here and names it in SUITE and run-name, since a schedule has no inputs
-# (quest/m1/site-and-schedule.md, quest/m2/voice-site-and-schedule.md):
-#   schedule:
+# A schedule has no inputs, so it measures and publishes a `run`, and SUITE and run-name tell the suite from its cron.
+# The A/V launch adds its own cron, on another day, to all three (quest/m1/site-and-schedule.md):
 #     - cron: "0 8 1 * *"
 on:
+  schedule:
+    - cron: "0 8 2 * *"
   workflow_dispatch:
     inputs:
       suite:
@@ -32,7 +33,7 @@ concurrency:
   queue: max
 
 env:
-  SUITE: ${{ inputs.suite }}
+  SUITE: ${{ inputs.suite || github.event.schedule == '0 8 2 * *' && 'voice' }}
 
 defaults:
   run:
