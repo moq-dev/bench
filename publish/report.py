@@ -312,8 +312,10 @@ def charts(data, root):
         for (length, start), groups in sweeps.items():
             title = f"WER and end of turn · {length} ms dropout at {start} ms"
             yield f"budget-{length}-{start}", scatter(data, title, groups, labels(data, "caller"))
-        if groups := by_test.get("tts-blackout-2000/sender"):
-            yield "tts-blackout-2000", scatter(data, "Reply speech and TTFA · 2 s dropout", groups, labels(data, "answer"))
+        # How long it lasts depends on the epoch.
+        gone, longest = max((data["scenarios"][name]["blackout_ms"], name) for name in data["groups"]["reply"]["scenarios"])
+        if groups := by_test.get(f"{longest}/sender"):
+            yield longest, scatter(data, f"Reply speech and TTFA · {gone / 1000:g} s dropout", groups, labels(data, "answer"))
 
 
 def markdown(data, base, pins):

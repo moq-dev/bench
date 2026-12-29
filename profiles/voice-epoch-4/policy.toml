@@ -1,5 +1,5 @@
 epoch = 4
-schema_version = 20
+schema_version = 21
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
@@ -9,10 +9,10 @@ max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2
 default_min_latency_ms = 0
-default_max_latency_ms = 750
+default_max_latency_ms = 1000
 # Stacks that can skip late speech also run every caller test, except aec, at these limits.
-# The matrix names each one after its test, such as blackout-500-mid-max-150.
-swept_max_latency_ms = [150, 3000]
+# The matrix names each one after its test, such as blackout-500-mid-max-100.
+swept_max_latency_ms = [100, 5000]
 # Every agent's synthesizer hands over 20 ms chunks this many times faster than they play.
 # Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
 # https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md
@@ -79,11 +79,12 @@ blackout_ms = 500
 after_ttfa_ms = 500
 up = { delay = "20ms" }
 down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
-[scenarios.tts-blackout-2000]
+# As long as the caller's long dropout, so the two halves of a call can be compared.
+[scenarios.tts-blackout-1500]
 anchor = "first-audio"
 kind = "downlink-blackout"
 direction = "down"
-blackout_ms = 2000
+blackout_ms = 1500
 after_ttfa_ms = 500
 up = { delay = "20ms" }
 down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
