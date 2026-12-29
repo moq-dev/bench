@@ -25,7 +25,7 @@ def offset(signal, reference):
 
 
 class MoqJs(Live):
-    # Eight concurrent browser calls exceed 3.5 GiB on ARM64 and starve Chromium's audio thread.
+    # Eight calls peaked at 4.57 GiB cgroup RSS on x64, while four calls peaked at 2.73 GiB.
     MAX_CAPTURE_CONCURRENCY = 4
     CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
                   if (row, scenario) != ("moq-js-relay", "tts-blackout-500"))
