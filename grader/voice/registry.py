@@ -143,6 +143,11 @@ def _since(entries: dict, schema: int) -> dict:
     return {key: entry for key, entry in entries.items() if entry.get("since_schema", 1) <= schema}
 
 
+def readable_epoch(number: int) -> bool:
+    """Keep the staged epoch private until the process explicitly selects it."""
+    return number in EPOCHS and (number != STAGED or SELECTED.number == STAGED)
+
+
 def metrics(schema: int) -> dict[str, dict]:
     """List the metrics of a report schema in reading order, each paired only with others it has."""
     found = _since(METRICS, schema)

@@ -148,4 +148,3 @@ Implementation steps:
 
 - [Reject untrusted tarball links in upload and re-verify host.jsonl contention at publish](/quest/m3/harden-upload-tarball-and-host-recheck.md) - adds `host.verify_log()` and tarball/symlink safety alongside `verify_seed()`
 - [Enforce per-role ownership, decoded_sizes, and latency bounds in A/V adapter.json](/quest/m3/harden-av-manifest-contract.md) - strengthens the A/V manifest checks invoked by `verify_seed()`
-- [Require per-role component pins and bilateral runtime checks in Voice adapter.json](/quest/m3/harden-voice-manifest-contract.md) - strengthens the Voice manifest checks invoked by `verify_seed()`

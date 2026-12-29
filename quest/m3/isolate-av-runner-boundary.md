@@ -114,5 +114,4 @@ Implementation steps:
 
 ## Related
 
-- [Isolate Voice runner evidence, remove corpus.json from adapters, and pass direct WAVs](/quest/m3/isolate-voice-runner-boundary.md) - shares `runner/supervisor.py`'s allowlisted env and compiler-trap helpers for Voice
 - [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md) - builds on the isolated supervisor boundary in Epoch 2

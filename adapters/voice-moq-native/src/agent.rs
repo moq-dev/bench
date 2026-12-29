@@ -49,7 +49,7 @@ enum Hop {
 }
 
 pub async fn run(args: Args) -> anyhow::Result<()> {
-    let reply = args.wav(&args.downlink_asset)?;
+    let reply = media::read_wav(&args.input_audio)?;
     let traffic = Arc::new(Traffic::new());
     let (outgoing, incoming) = (moq_tokio::origin::spawn(), moq_tokio::origin::spawn());
     let mut speech = Speech::publish(&outgoing, "agent")?;
@@ -88,9 +88,9 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             Hop::Relay(relay, client, connection)
         }
     };
-    let local = match &hop {
-        Hop::Direct(addr) => *addr,
-        Hop::Relay(relay, _, _) => relay.addr,
+    let (local, topology) = match &hop {
+        Hop::Direct(addr) => (*addr, "direct"),
+        Hop::Relay(relay, _, _) => (relay.addr, "relay"),
     };
     println!("{}", json!({"ready": local.to_string()}));
 
@@ -110,7 +110,32 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     ))?;
 
     let mut capture = Capture::default();
-    while let Some(read) = heard.read().await? {
+    let recovery_deadline = if args.epoch >= 4 {
+        let origin = args.signaled("utterance").await?["origin_ms"]
+            .as_f64()
+            .context("utterance origin")?;
+        let deadline = origin + args.peer_audio_ms + args.recovery_timeout_ms as f64;
+        let remaining = (deadline - media::monotonic_ms()).max(0.0);
+        Some(tokio::time::Instant::now() + Duration::from_secs_f64(remaining / 1000.0))
+    } else {
+        None
+    };
+    let mut stalled = false;
+    loop {
+        let read = if let Some(deadline) = recovery_deadline {
+            match tokio::time::timeout_at(deadline, heard.read()).await {
+                Ok(read) => read?,
+                Err(_) => {
+                    stalled = true;
+                    break;
+                }
+            }
+        } else {
+            heard.read().await?
+        };
+        let Some(read) = read else {
+            break;
+        };
         let decode::Read::Frame(frame) = read else {
             continue;
         };
@@ -122,6 +147,39 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             .map(|pcm| i16::from_ne_bytes(*pcm))
             .collect();
         capture.push(media::monotonic_ms(), &samples);
+    }
+
+    if stalled {
+        // Keep the pre-rebind prompt evidence and publish a valid empty reply
+        // observation when the shipped transport never delivered the turn end.
+        let origin_ms = args.signaled("utterance").await?["origin_ms"]
+            .as_f64()
+            .context("utterance origin")?;
+        capture.write(
+            &args.output_dir.join("audio.wav"),
+            &args.output_dir.join("timestamps.json"),
+            json!({"origin_ms": origin_ms, "received": capture.received()}),
+            true,
+        )?;
+        let transport = transport.wait_for(Option::is_some).await?.clone();
+        let mut manifest = json!({
+            "adapter": args.adapter.name(), "mode": "agent", "transport": transport,
+            "topology": if matches!(&hop, Hop::Relay(..)) { "relay" } else { "direct" },
+            "local": local.to_string(), "peer_history": peers.history(),
+            "negotiated_codec": negotiated.codec, "codec": negotiated.codec,
+            "sample_rate_hz": negotiated.sample_rate,
+            "channels": negotiated.channels, "bitrate_bps": negotiated.bitrate_bps,
+            "opus_mode": null, "min_latency_ms": Value::Null, "max_latency_ms": max_latency_ms,
+            "encoder_backend": media::encoder_backend()?, "decoder_backend": heard.name(),
+            "encoded_bytes": {"down": 0}, "tts_handoff_ms": [],
+            "received_bytes": heard.stats().bytes, "versions": {"moq": crate::moq_revision()?},
+            "rebind_detected_ms": Value::Null,
+        });
+        if let Hop::Relay(relay, _, _) = &hop {
+            manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
+            manifest["versions"]["moq-relay"] = relay.version.clone().into();
+        }
+        return args.report(&manifest, &json!({}));
     }
 
     // The caller's turn is over.
@@ -136,6 +194,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         &args.output_dir.join("audio.wav"),
         &args.output_dir.join("timestamps.json"),
         json!({"origin_ms": origin_ms, "received": capture.received()}),
+        args.epoch >= 4,
     )?;
     args.signaled("done").await?;
 
@@ -144,6 +203,8 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "adapter": args.adapter.name(),
         "mode": "agent",
         "transport": transport,
+        "topology": topology,
+        "codec": negotiated.codec,
         "local": local.to_string(),
         "peer_history": peers.history(),
         "negotiated_codec": negotiated.codec,
@@ -159,19 +220,13 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "tts_handoff_ms": tts_handoff_ms,
         "received_bytes": heard.stats().bytes,
         "versions": {"moq": crate::moq_revision()?},
+        "rebind_detected_ms": Value::Null,
     });
     if let Hop::Relay(relay, _, _) = &hop {
         manifest["versions"]["moq-relay"] = relay.version.clone().into();
         manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
     }
-    args.report(
-        &manifest,
-        &json!({
-            "uplink_asset_id": args.uplink_asset,
-            "downlink_asset_id": args.downlink_asset,
-            "burst_origin_ms": burst_origin_ms,
-        }),
-    )?;
+    args.report(&manifest, &json!({"burst_origin_ms": burst_origin_ms}))?;
     // The caller hung up. Draining the relay would wait on its reader at an address that is gone.
     Ok(())
 }

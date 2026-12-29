@@ -21,6 +21,7 @@ VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_SWEPT_LATENCY_MS = tuple(POLICY["swept_max_latency_ms"])
 TTS_SPEED = POLICY["tts_speed"]
+RECOVERY_TIMEOUT_MS = POLICY.get("recovery_timeout_ms", 5000)
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,8 @@ class VoiceRow:
     codec: Literal["opus", "pcm16"]
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     presentation: Presentation
+    caller_components: tuple[str, ...]
+    agent_components: tuple[str, ...]
     can_floor_min: bool = False
     can_cap_max: bool = False
     # The agent is a browser too, which hands speech over only as fast as it plays.
@@ -53,17 +56,27 @@ class VoiceRow:
 
 
 VOICE_ROWS = {row.name: row for row in (
-    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner"),
-    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner"),
-    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner", can_cap_max=True),
-    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner", can_cap_max=True),
-    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser", can_cap_max=True),
-    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser", can_cap_max=True),
-    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", browser_agent=True),
-    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True, browser_agent=True),
-    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser", browser_agent=True),
+    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner",
+             ("go", "coder-websocket", "libopus"), ("go", "coder-websocket", "libopus")),
+    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner",
+             ("go", "coder-websocket"), ("go", "coder-websocket")),
+    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner",
+             ("moq",), ("moq",), can_cap_max=True),
+    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner",
+             ("moq",), ("moq", "moq-relay"), can_cap_max=True),
+    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser",
+             ("moq", "chromium"), ("moq", "bun", "web-transport"), can_cap_max=True),
+    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser",
+             ("moq", "chromium"), ("moq", "moq-relay", "bun", "web-transport"), can_cap_max=True),
+    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser",
+             ("chromium",), ("chromium",), browser_agent=True),
+    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser",
+             ("chromium",), ("chromium",), can_floor_min=True, browser_agent=True),
+    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser",
+             ("chromium",), ("chromium", "livekit"), browser_agent=True),
     # Pion does not impose a playout queue ceiling. It reports a null max budget.
-    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True),
+    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner",
+             ("pion",), ("pion",), can_floor_min=True),
 )}
 
 
@@ -87,7 +100,7 @@ class VoiceCell:
         policy = scenario_policy(self.profile)
         direction = policy["direction"]
         links = {way: policy[way] for way in ("up", "down")}
-        if steps := _steps(policy):
+        if steps := _steps(policy, seed):
             links[direction] = {**links[direction], "steps": steps}
             if "blackout_ms" in policy:
                 reverse = "down" if direction == "up" else "up"
@@ -97,12 +110,22 @@ class VoiceCell:
         return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 
 
-def _steps(policy: dict) -> list[dict]:
+def _steps(policy: dict, seed: int | None = None) -> list[dict]:
     """Time the impaired link's changes from the scenario's own keys, unless it lists them."""
     link = policy[policy["direction"]]
     derived = []
     if "blackout_ms" in policy:
-        start = policy["start_ms"] if "start_ms" in policy else policy["after_ttfa_ms"]
+        if policy["direction"] == "up":
+            start = policy["start_ms"]
+            offsets = policy.get("uplink_blackout_start_offsets_ms", POLICY.get("uplink_blackout_start_offsets_ms", ()))
+        else:
+            start = policy["after_ttfa_ms"]
+            offsets = policy.get("tts_blackout_after_ttfa_offsets_ms", POLICY.get("tts_blackout_after_ttfa_offsets_ms", ()))
+        if seed is not None and offsets:
+            try:
+                start += offsets[VOICE_SEEDS.index(seed)]
+            except (ValueError, IndexError, TypeError) as error:
+                raise ValueError("Voice blackout offsets must cover every deterministic seed") from error
         rate = link["rate"]["bits_per_second"]
         derived = [{"at": f"{at / 1000:g}s", "bits_per_second": rate, "loss": loss}
                    for at, loss in ((start, 1.0), (start + policy["blackout_ms"], 0.0))]
