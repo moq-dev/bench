@@ -23,6 +23,14 @@ WIRE_MS = 100
 WIRE_GAP_MS = 150
 
 
+def verify_backend(key: str, name) -> None:
+    """Require a named software codec implementation on the capture host."""
+    if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
+        raise mismatch(key, "observed backend", name, f"missing {key} backend")
+    if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
+        raise mismatch(key, "software backend", name, f"hardware {key} backend")
+
+
 def endpoint(address, ip):
     """Accept only a bound port on the expected end of the impaired veth."""
     host, _, port = str(address).partition(":")
@@ -118,11 +126,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         if manifest.get(key) != value:
             raise mismatch(key, value, manifest.get(key), f"expected {key}={value}")
     for key in ("encoder", "decoder"):
-        name = manifest.get(key)
-        if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
-            raise mismatch(key, "observed backend", name, f"missing {key} backend")
-        if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
-            raise mismatch(key, "software backend", name, f"hardware {key} backend")
+        verify_backend(key, manifest.get(key))
     profile_id = manifest.get("h264_profile")
     if not isinstance(profile_id, str) or not re.fullmatch(r"[0-9a-f]{6}", profile_id):
         raise mismatch("h264_profile", "six lowercase hex digits", profile_id, "invalid profile-level-id")

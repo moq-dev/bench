@@ -11,11 +11,14 @@ from .matrix import VoiceRow
 SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}
 
 
-def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> tuple[dict, float]:
+def _log(work: Path, role: str, capture: str, stamps: str, window: tuple[float, float]) -> tuple[dict, float]:
     """Read one endpoint's own capture times, rejecting a bad clock before a delay could hide it."""
     for name in (capture, stamps):
-        if not (work / name).is_file():
+        path = work / role / name
+        if path.is_symlink() or not path.is_file():
             raise ValueError(f"missing Voice capture {name}")
+        # Only the receiving role can supply this direction to the grader.
+        path.rename(work / name)
     clock, origin = _clock(work / stamps, len(read_wav(work / capture)))
     log = json.loads((work / stamps).read_text())
     times = [origin, *(block["capture_ms"] for block in log["audio"]), *(chunk["received_ms"] for chunk in log.get("received", ()))]
@@ -26,10 +29,12 @@ def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> 
 
 def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
     """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
+    if (work / "presentation.json").exists():
+        raise FileExistsError(work / "presentation.json")
     first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
     window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]
-    caller, heard = _log(work, "audio.wav", "timestamps.json", window)
-    reply, played = _log(work, "downlink.wav", "downlink_timestamps.json", window)
+    caller, heard = _log(work, "agent", "audio.wav", "timestamps.json", window)
+    reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window)
     metadata = json.loads((work / "metadata.json").read_text())
     handoff = manifest["agent"]["tts_handoff_ms"][0]
     if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):

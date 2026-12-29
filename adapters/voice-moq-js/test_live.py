@@ -105,7 +105,7 @@ class MoqJs(Live):
                 folder / "audio.wav", folder / "source" / VOICE_ROLES[POLICY["uplink_asset_id"]][1], folder / "downlink.wav"))
             rir = read_wav(folder / "source" / ROOM)
             events = {event["event"]: event["monotonic_ms"]
-                      for event in map(json.loads, (folder / "caller.events.jsonl").read_text().splitlines())}
+                      for event in map(json.loads, (folder / "caller/caller.events.jsonl").read_text().splitlines())}
             spoke_at = events["utterance_started"]
             self.assertAlmostEqual(spoke_at - events["first_playout"], AEC["far_lead_ms"], delta=10)
             # The room hears the reply when the caller does, and nothing cancels it.

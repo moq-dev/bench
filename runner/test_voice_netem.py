@@ -8,14 +8,16 @@ import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import patch
 
 import tomli_w
 
+from grader.stamp import VOICE_ROLES
 from .testing import in_netns, on_linux
 from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, fixture_inputs, graded_by, stamp_reply
 from .voice import run
-from .voice.matrix import VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
+from .voice.matrix import POLICY, VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
 
 
 class Early(VoiceCell):
@@ -74,26 +76,92 @@ class VoiceNetem(Isolated):
                 run.run_voice(output, resume=True)
             self.assertEqual((output / "index.json").read_text(), "published")
 
-    def calls(self, cases):
+    def calls(self, cases, seconds=1):
         """Run one matrix per worker. Only the main thread enters subTest and inspects results."""
         thread = threading.local()
 
-        def stamp(cache, source):
-            stamp_reply(cache, source)
-            (source / "fixture.json").write_text(json.dumps(thread.options))
+        programs = [self.fixture(seconds=seconds, **options) for _, options in cases]
 
-        def record(index, cell, options):
-            thread.cell, thread.options = cell, options
+        def record(index, cell):
+            thread.cell, thread.program = cell, programs[index]
             output = self.root / str(index)
             with blame_host():
                 run.run_voice(output, adapter=cell.adapter, profile=cell.profile)
             return output / cell.path / "1"
 
-        with (graded_by(fixture_grade), patch.object(VoiceRow, "executable", FIXTURE),
-              patch.multiple(run, voice_matrix=lambda: [thread.cell], voice_inputs=fixture_inputs(stamp),
+        with (graded_by(fixture_grade), patch.object(VoiceRow, "executable", property(lambda _: thread.program)),
+              patch.multiple(run, voice_matrix=lambda: [thread.cell], voice_inputs=fixture_inputs(stamp_reply),
                              exclusive=nullcontext, VOICE_SEEDS=(1,)),
               ThreadPoolExecutor(len(cases)) as pool):
-            return [pool.submit(record, index, *case) for index, case in enumerate(cases)]
+            return [pool.submit(record, index, cell) for index, (cell, _) in enumerate(cases)]
+
+    def capture_fixture(self, cell, **options):
+        source, work = self.root / f"{cell.profile}-corpus", self.root / cell.profile
+        stamp_reply(None, source)
+        (source / "corpus.json").write_text('{"transcript":"private words","entities":["private name"],"pilot_seed":23}')
+        work.mkdir()
+        policy = scenario_policy(cell.profile)
+        with patch.object(VoiceRow, "executable", self.fixture(**options)):
+            run.capture(VOICE_ROWS[cell.adapter], latency_budget(policy), source, work,
+                        policy=policy, profile=cell.profile_text(1), keep_failed=True)
+        return work
+
+    @on_linux
+    @blame_host()
+    @patch.dict(os.environ, MOQ_TEST="private words", HTTP_PROXY="http://proxy.invalid", https_proxy="private name")
+    def test_roles_receive_only_isolated_inputs_and_environment(self):
+        near, reply = (VOICE_ROLES[POLICY[key]][1] for key in ("uplink_asset_id", "downlink_asset_id"))
+        for cell in (VoiceCell("ws-opus", "clean"), VoiceCell("moq-js-direct", "aec")):
+            work = self.capture_fixture(cell, inspect=True)
+            policy = scenario_policy(cell.profile)
+            for role, own, peer, duration in (("caller", near, reply, 1000), ("agent", reply, near, 2000)):
+                with self.subTest(cell=cell, role=role):
+                    output = work / role
+                    view = json.loads((output / "view.json").read_text())
+                    self.assertEqual(view["stdin"], "")
+                    self.assertEqual(view["supervisor"][1:], ["-m", "runner.voice.network", ""])
+                    self.assertFalse(any(key.startswith("MOQ_") or key.lower().endswith("_proxy") for key in view["env"]))
+                    self.assertTrue(view["scratch"].endswith(f"/{role}"))
+                    self.assertEqual(set(view["control"]), {"done", "first_audio"})
+                    captures = {"audio.wav", "timestamps.json"} if role == "agent" else {"downlink.wav", "downlink_timestamps.json"}
+                    self.assertEqual(set(view["outputs"]), captures | {
+                        role, f"{role}.json", f"{role}.metadata.json", f"{role}.events.jsonl"})
+                    argv = view["argv"]
+                    flags = dict(zip(argv[1::2], argv[2::2], strict=True))
+                    self.assertEqual(Path(flags["--output-dir"]), output)
+                    self.assertEqual(Path(flags["--manifest-out"]), output / f"{role}.json")
+                    self.assertEqual(Path(flags["--events-out"]), output / f"{role}.events.jsonl")
+                    self.assertFalse(Path(flags["--control-dir"]).is_relative_to(work))
+                    audio = Path(flags["--input-audio"])
+                    self.assertTrue(audio.is_absolute())
+                    self.assertEqual(audio.parts[-3:], ("inputs", role, own))
+                    self.assertEqual(float(flags["--peer-audio-ms"]), duration)
+                    inputs = {own: 0o444}
+                    if role == "caller" and cell.profile == "aec":
+                        rir = VOICE_ROLES[policy["rir_asset_id"]][1]
+                        inputs[rir] = 0o444
+                        self.assertEqual(Path(flags["--aec-rir-wav"]), audio.parent / rir)
+                        params = json.loads(flags["--aec-params"])
+                        self.assertGreater(params.pop("echo_gain"), 0)
+                        self.assertEqual(params, {k: policy[k] for k in ("acoustic_delay_ms", "enr_db", "far_lead_ms")})
+                    self.assertEqual(view["inputs"], inputs)
+                    other = "agent" if role == "caller" else "caller"
+                    for private in (peer, str(work / other), "profile.toml", "host.jsonl", "wire_bytes_series.jsonl",
+                                    "backend.json", "stderr.log", "corpus.json", "private words", "private name", "pilot_seed"):
+                        self.assertNotIn(private, json.dumps(view))
+
+    @on_linux
+    def test_compiler_during_capture_fails_loud(self):
+        for role, profile in (("caller", "clean"), ("agent", "aec")):
+            with self.subTest(role=role), self.assertRaises(RuntimeError) as error:
+                self.capture_fixture(VoiceCell("moq-js-direct", profile), compile=role)
+            for tool in ("bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"):
+                self.assertIn(f"{tool} ran during a capture", str(error.exception))
+
+    @on_linux
+    def test_adapter_cannot_modify_staged_audio(self):
+        with self.assertRaisesRegex(ValueError, "changed its staged Voice inputs"):
+            self.capture_fixture(VoiceCell("ws-opus", "clean"), touch="caller")
 
     @on_linux
     def test_missing_live_rebind_aborts_run(self):
@@ -105,10 +173,9 @@ class VoiceNetem(Isolated):
         self.assertEqual(list(self.root.iterdir()), [])
 
     @on_linux
-    @patch.dict(os.environ, FIXTURE_SECONDS="1.5")
     def test_live_rebind(self):
         cases = [(Early(name, "nat-rebind"), {}) for name in ("moq-native-direct", "ws-opus")]
-        for (cell, _), result in zip(cases, self.calls(cases)):
+        for (cell, _), result in zip(cases, self.calls(cases, seconds=1.5)):
             with self.subTest(cell=cell):
                 folder = result.result()
                 self.assertEqual(json.loads((folder / "impairment.report.json").read_text())["rebinds"], 1)
@@ -118,19 +185,18 @@ class VoiceNetem(Isolated):
                 self.assertTrue(second.startswith("10.231.0.3:"))
 
     @on_linux
-    @patch.dict(os.environ, FIXTURE_SECONDS="3.5")
     def test_blackouts_drop_every_packet(self):
         cases = [(Early(name, profile), {}) for name, profile in (
             ("moq-native-direct", "blackout-1500-mid"), ("ws-opus", "blackout-1500-mid"),
             ("moq-native-direct", "blackout-1500-mid-max-3000"), ("ws-opus", "tts-blackout-2000"))]
 
         def capture(row, latency, source, work, *, capture=run.capture, **options):
-            profile = tomllib.loads((work / "evidence/profile.toml").read_text())["name"]
+            profile = tomllib.loads(options["profile"])["name"]
             self.assertEqual(latency, 3000 if profile == "blackout-1500-mid-max-3000" else 750)
-            capture(row, latency, source, work, **options)
+            return capture(row, latency, source, work, **options)
 
         with patch.object(run, "capture", capture):
-            results = self.calls(cases)
+            results = self.calls(cases, seconds=3.5)
         for (cell, _), result in zip(cases, results):
             with self.subTest(cell=cell):
                 folder = result.result()
@@ -155,9 +221,7 @@ class VoiceNetem(Isolated):
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
 
     @on_linux
-    @patch.object(VoiceRow, "executable", FIXTURE)
     @blame_host()
-    @patch.dict(os.environ, FIXTURE_SECONDS="2")
     def test_steps_do_not_wait_for_a_new_process(self):
         # On a busy host a new process waits for a CPU before it does anything.
         slow, work = self.root / "bin", self.root / "work"
@@ -170,24 +234,22 @@ class VoiceNetem(Isolated):
         stamp_reply(None, source)
         cell = VoiceCell("moq-native-direct", "tts-blackout-500")
         policy = scenario_policy(cell.profile)
-        (work / "evidence").mkdir()
-        (work / "evidence/profile.toml").write_text(cell.profile_text(1))
-        with patch.dict(os.environ, PATH=f"{slow}:{os.environ['PATH']}"):
-            run.capture(VOICE_ROWS[cell.adapter], latency_budget(policy), source, work)
+        with (patch.dict(os.environ, PATH=f"{slow}:{os.environ['PATH']}"),
+              patch.object(VoiceRow, "executable", self.fixture(seconds=2))):
+            run.capture(VOICE_ROWS[cell.adapter], latency_budget(policy), source, work, policy=policy, profile=cell.profile_text(1))
         lost, restored = json.loads((work / "backend.json").read_text())["phase_evidence"]
         for step in (lost, restored):
             self.assertLess(step["timestamp_ms"] - step["requested_ms"], 500)
         self.assertLess(restored["timestamp_ms"] - lost["timestamp_ms"], policy["blackout_ms"] + 500)
 
     @on_linux
-    @patch.dict(os.environ, FIXTURE_SECONDS="3.5")
     def test_unfair_replies_void_the_run(self):
         # With 50 payloads sent up front, less than half of the reply is left for the loss.
         cases = [(VoiceCell("moq-native-direct", "tts-blackout-2000"), {"burst": 50}),
                  (VoiceCell("moq-native-direct", "tts-blackout-2000"), {"speed": 1000}),
                  (VoiceCell("ws-opus", "tts-blackout-2000"), {"speed": 1})]
         reasons = ("unsent when the downlink blackout began", "outran the shared schedule", "fell behind the shared schedule")
-        for (_, change), reason, result in zip(cases, reasons, self.calls(cases), strict=True):
+        for (_, change), reason, result in zip(cases, reasons, self.calls(cases, seconds=3.5), strict=True):
             with self.subTest(change), self.assertRaisesRegex(ValueError, reason):
                 result.result()
         self.assertEqual(list(self.root.iterdir()), [])
