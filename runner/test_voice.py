@@ -412,10 +412,9 @@ class VoiceRunner(Isolated):
             self.verify(data, diagnostic=True)
 
     def test_diagnostic_rejects_unpinned_non_moq_component(self):
-        data = self.adapter("moq-native-direct", max_latency_ms=750)
-        data["agent"] = {**data["agent"], "max_latency_ms": 750}
-        data["versions"] = {"caller.moq": "unpinned", "agent.moq": "unpinned", "caller.chromium": "unpinned"}
-        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "chromium|pin"):
+        data = self.adapter("moq-js-direct")
+        data["versions"].update(dict.fromkeys(("caller.moq", "agent.moq", "caller.chromium"), "unpinned"))
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "invalid runtime component pin: field=versions.caller.chromium"):
             self.verify(data, diagnostic=True)
 
     def test_exact_component_pins_per_role(self):
@@ -940,7 +939,7 @@ class VoiceRunner(Isolated):
                                 ({}, "speaker clock"), ({"speaker_withdrawn_ms": -1}, "speaker clock")):
             path.write_text(json.dumps({**data, "playout": playout}))
             with self.subTest(playout), self.assertRaisesRegex(ValueError, reason) if reason else nullcontext():
-                verify_adapter(path, row, mode="sender", max_latency_ms=data["max_latency_ms"])
+                verify_adapter(path, row, mode="sender", max_latency_ms=data["max_latency_ms"], diagnostic=True)
 
     def write_roles(self, **agent):
         """Write what a good call's two roles report, with these changes to the agent's."""
