@@ -54,8 +54,8 @@ Fields match the relay and native rows where they report the same thing.
 - `hop` is Chromium's socket. The run fails unless the server accepted that same
   address over HTTP/3, so no relay or raw QUIC client can sit in between.
 - `estimates` are Chromium's `WebTransport.getStats()` rates when it sends. When
-  the server sends, they are the rates its encoders follow, from its trace log,
-  because its media report omits them. The run fails without any.
+  the server sends, they are the rates its media report lists. The run fails
+  without any.
 - `encoded_bytes` sums the publisher's encoder counters.
 - `player` holds the counters of whichever player ran.
 

@@ -20,10 +20,10 @@ def active(final):
 
 
 def estimates(reports):
-    """List Chromium's send estimates. Without any, MoQ never adapts, which no shipping browser does."""
+    """List the send estimates a publisher reported. Without any, its encoders never adapt."""
     rates = [report["transport"]["rate"] for report in reports if report["transport"].get("rate")]
     if not rates:
-        raise ValueError("WebTransport.getStats() reported no estimatedSendRate")
+        raise ValueError("the publisher reported no send estimate")
     return rates
 
 

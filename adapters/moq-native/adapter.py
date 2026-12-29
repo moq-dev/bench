@@ -176,12 +176,51 @@ def reports(process):
     return [json.loads(line) for line in process.output.read_text().splitlines()]
 
 
-def estimates(log):
-    """List the send estimates a listening publisher's encoders followed. Its report omits them."""
-    rates = [int(rate) for rate in re.findall(r"inbound send estimate .*rate=Some\(Rate\((\d+)", log)]
-    if not rates:
-        raise ValueError("the listener reported no send estimate")
-    return rates
+def micros(ms):
+    """Whole microseconds, the resolution upstream reads its clocks at before it writes milliseconds."""
+    return round(ms * 1000)
+
+
+def metric(line):
+    """Read a line of `moq --metrics` as the record the pinned CLI writes, in integer microseconds.
+
+    Since moq#14762 each line is a versioned envelope in fractional milliseconds. Drop the unversioned
+    form once the flake pins that release.
+    """
+    record = json.loads(line)
+    if "schema" not in record:
+        return record
+    schema = record.pop("schema")
+    if schema["version"] != 1:
+        raise ValueError(f"unsupported moq metrics schema version {schema['version']}")
+    if record["type"] in ("start", "frame"):
+        return {key: micros(value) if key in ("pts", "clock", "wall", "at") else value
+                for key, value in record.items()}
+    if record["type"] != "summary" or "media" not in schema:
+        return record
+    # The manifest keeps one shape across both, so published evidence does not depend on the pin.
+    media, transport = schema["media"], schema.get("transport", {})
+    manifest = media | dict(type="manifest", start=micros(media["start"]))
+    if "clock" in media:
+        manifest["clock"] = micros(media["clock"])
+    for name, key in (("transport", "kind"), ("version", "version"), ("peer_implementation", "peerImplementation")):
+        if key in transport:
+            manifest[name] = transport[key]
+    if "audio" in media:
+        audio = manifest["audio"] = dict(media["audio"])
+        if "sampleRate" in audio:
+            audio["sample_rate"] = audio.pop("sampleRate")
+        for key in audio.keys() & {"start", "at", "trimmed", "accelerated"}:
+            audio[key] = micros(audio[key])
+    return manifest
+
+
+def playback(path):
+    """Read the pictures a player presented and the manifest it ended with, skipping other records."""
+    records = [metric(line) for line in path.read_text().splitlines()]
+    if not records or records[-1].get("type") != "manifest":
+        raise ValueError("the player's metrics do not end with its manifest")
+    return [record for record in records if record.get("type") == "frame"], records[-1]
 
 
 def ladder(final, catalog):
@@ -219,7 +258,7 @@ def playback_start(publisher):
         if exited:
             raise RuntimeError(f"publisher exited before writing its start metrics\n{publisher.tail()}")
         time.sleep(0.005)
-    record = json.loads(line)
+    record = metric(line)
     if record.get("type") != "start":
         raise ValueError(f"expected a publisher start record, got {record}")
     try:
@@ -294,7 +333,7 @@ def received(args, player, work, clocks, restamped=False):
     player.wait()
     publish(args.control_dir / "received", {})
     clocks = [*clocks, now()]
-    *shown, played = map(json.loads, (work / "metrics.ndjson").read_text().splitlines())
+    shown, played = playback(work / "metrics.ndjson")
     origin = await_file(args.control_dir / "origin.json")["origin_ms"]
 
     video = Video(args.output_video)

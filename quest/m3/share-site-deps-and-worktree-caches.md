@@ -117,5 +117,4 @@ Implementation steps:
 
 ## Related
 
-- [Fix local MoQ flake override, versioned CLI metrics, and cached JS builds](/quest/m3/moq-override-and-js-build.md) - adds content-hashed caching to `adapters/moq-js-build` (`moq-js-relay` / `voice-moq-js`)
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - removes `adapters/voice-moq-native/build` altogether once upstream lands
