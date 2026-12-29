@@ -80,7 +80,7 @@ async function run({ page, call, fail, config, caller, room, clip, wav, rtt, off
 		role: config.role, tuned: config.adapter === 'webrtc-chrome-tuned',
 		min_latency_ms: config.min_latency_ms, endpoint: config.impairment_endpoint,
 		cold: config.call_mode === 'cold-connect', aec: Boolean(room),
-		clip_ms: durationOf(clip), peer_clip_ms: durationOf(caller ? config.downlink : config.uplink), offset,
+		clip_ms: durationOf(clip), peer_clip_ms: config.peer_audio_ms, offset,
 	});
 	publish(observed, {
 		...result, signaling, clock_rtt_ms: rtt, chromium: version,

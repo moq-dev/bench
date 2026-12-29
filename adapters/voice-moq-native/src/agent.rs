@@ -49,7 +49,7 @@ enum Hop {
 }
 
 pub async fn run(args: Args) -> anyhow::Result<()> {
-    let reply = args.wav(&args.downlink_asset)?;
+    let reply = media::read_wav(&args.input_audio)?;
     let traffic = Arc::new(Traffic::new());
     let (outgoing, incoming) = (moq_tokio::origin::spawn(), moq_tokio::origin::spawn());
     let mut speech = Speech::publish(&outgoing, "agent")?;
@@ -164,14 +164,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         manifest["versions"]["moq-relay"] = relay.version.clone().into();
         manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
     }
-    args.report(
-        &manifest,
-        &json!({
-            "uplink_asset_id": args.uplink_asset,
-            "downlink_asset_id": args.downlink_asset,
-            "burst_origin_ms": burst_origin_ms,
-        }),
-    )?;
+    args.report(&manifest, &json!({"burst_origin_ms": burst_origin_ms}))?;
     // The caller hung up. Draining the relay would wait on its reader at an address that is gone.
     Ok(())
 }
