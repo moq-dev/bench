@@ -34,6 +34,10 @@ Implementation steps:
   `Symbol.for("@moq/` private-symbol reach-ins (`AGENTS.md` Rule 8).
 - Run live Linux tests for `voice-moq-js`, plus `just check` and `just ci`.
 
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - keeps the published A/V path frozen until launch
+
 ## Waiting
 
 - moq-dev/moq: wait until [moq-dev/moq#13805](https://github.com/moq-dev/moq/issues/13805) (public post-gain played-audio PCM output tap on `@moq/watch` retiring `Symbol.for("@moq/watch/rendered")`, owned by `quest/0.23.x/browser-audio-tap-and-system-aec.md`) is closed on `moq-dev/moq` `main`. Check: `#13805` is closed on upstream `main` (bumping `flake.lock` is this quest's first implementation step).

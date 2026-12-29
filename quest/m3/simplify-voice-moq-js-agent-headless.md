@@ -43,6 +43,10 @@ Implementation steps:
 - Run `python3 -m unittest discover -v -s adapters/voice-moq-js`, `just check`,
   and `just ci` on Linux.
 
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - keeps the published A/V path frozen until launch
+
 ## Waiting
 
 - moq-dev/moq: wait until upstream [`quest/0.23.x/agent/js.md`](https://github.com/moq-dev/moq/blob/main/quest/0.23.x/agent/js.md) (headless Node/Bun audio support in `@moq/publish` and `@moq/watch` with local offline Opus backend) lands on `moq-dev/moq` `main`. Check: `quest/0.23.x/agent/js.md` is retired on `moq-dev/moq` `main` and `@moq/publish` / `@moq/watch` run audio headlessly in Bun without browser DOM globals (bumping `flake.lock` is this quest's first implementation step).
