@@ -164,14 +164,21 @@ def scenario(name: str) -> dict:
     """Describe one test: its link each way, and the settings that set it apart from others of its kind."""
     policy = scenario_policy(name)
     kind, budget = policy["kind"], latency_budget(policy)
-    profile = tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(SEEDS[0]))
+    links = {}
+    for seed in SEEDS:
+        profile = tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(seed))
+        links[str(seed)] = {way: link(profile.get(way, {})) for way in ("up", "down")}
+    offsets = policy.get("start_offsets_ms")
+    if offsets is not None:
+        starts = [each[policy["direction"]]["steps"][0]["at_s"] for each in links.values()]
+        when = f"{min(starts):g} to {max(starts):g} s in, at a different moment for each seed."
     if kind == "uplink-blackout":
         gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy["placement"]]
         text = dict(label=f"{gone} dropout {place}",
-                    about=f"Both directions lose every packet for {gone}, {place} of the sentence.")
+                    about=f"Both directions lose every packet for {gone}, {place} of the sentence." + (f" It starts {when}" if offsets else ""))
     elif kind == "downlink-blackout":
         gone = seconds(policy["blackout_ms"])
-        text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting half a second in.")
+        text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting {when if offsets else 'half a second in.'}")
     elif kind == "cold-connect":
         text = dict(label=f"{policy['rtt_ms']} ms round trip", about=f"The caller starts talking and dialing at once, {policy['rtt_ms']} ms away.")
     else:
@@ -179,9 +186,12 @@ def scenario(name: str) -> dict:
     if "max_latency_ms" in policy:
         text["label"] += f", {seconds(budget)} max latency"
     facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "placement", "rtt_ms") if key in policy}
+    if offsets is not None:
+        facts["seed_start_offsets_ms" if policy["direction"] == "up" else "seed_after_ttfa_offsets_ms"] = offsets
+        facts["seed_links"] = links
     return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
                 budget_ms=budget, **facts,
-                metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")})
+                metrics=keys(kind), links=links[str(SEEDS[0])])
 
 
 def groups(scenarios: dict) -> dict:
