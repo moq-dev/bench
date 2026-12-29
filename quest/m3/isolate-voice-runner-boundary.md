@@ -26,12 +26,11 @@ Grounded in audit of `runner/voice/run.py`, `runner/voice/network.py`,
   `(args.output_dir / "profile.toml").exists()` while `evidence/profile.toml` is
   readable one directory down, and `runner/fixtures/voice:190` reads
   `agent.events.jsonl` straight out of the shared `--output-dir`.
-- `runner/voice/run.py:175` stamps the full Voice corpus into `source`
-  (including `corpus.json` with ground-truth `transcript`,
-  `normalized_transcript`, `entities`, `word_timestamps_ms`,
-  `speech_windows_ms`, `pilot_seed`, `pilot_amplitude`, `pilot_chip_rate_hz`,
-  and all 11 WAVs), never sets `0o444` permissions (unlike A/V
-  `runner/__main__.py:140`), and passes `--input-dir source` to every adapter.
+- `runner/voice/run.py` passes the cached stamped corpus directory from
+  `runner/stamped.py:voice_inputs()` (including `corpus.json` with
+  ground-truth `transcript`, `normalized_transcript`, `entities`,
+  `word_timestamps_ms`, `speech_windows_ms`, `pilot_seed`, `pilot_amplitude`,
+  `pilot_chip_rate_hz`, and all 11 WAVs) as `--input-dir` to every adapter.
   Adapters parse `corpus.json` only to map asset IDs to WAV filenames,
   `adapters/voice-webrtc-chrome/session.mjs:83` reads the peer WAV solely to
   compute its duration (`peer_clip_ms`) for `peer.js:193` call-end timing, and
@@ -77,7 +76,7 @@ Implementation steps:
   - Give each role its own disjoint directory (`work/caller/`, `work/agent/`)
     for `--output-dir`, `--manifest-out`, and `--events-out`, with `--control-dir`
     (a separate temp dir outside `work/`) as the only shared cross-role channel.
-  - Mark every stamped Voice input WAV `0o444` (matching A/V) and keep
+  - Preserve `0o444` permissions on role-isolated WAVs and keep
     `ctimes(source)` verification intact.
 - **Replace `--input-dir` / `corpus.json` with role-isolated read-only WAV
   flags and `--peer-audio-ms`** (`runner/voice/network.py`, `runner/voice/run.py`,

@@ -128,5 +128,4 @@ Implementation steps:
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - relies on explicit pilot metadata from `corpus.json` so Epoch 4 never falls back to Epoch 1's 8-sample pilot
 - [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - coordinates explicit empty `downlink.wav` handling on non-recovered Epoch 4 `nat-rebind`
-- [Make quick a true ~5-minute diagnostic loop with cached inputs and multi-core grading](/quest/m3/fast-quick-inner-loop.md) - benefits from atomic A/V `grader/stamp.py` when populating `$BENCH_CACHE_DIR/stamped/`
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - locks `profiles/epoch-1/{policy,scenarios}.toml` into `profiles/LOCK.json` once published
