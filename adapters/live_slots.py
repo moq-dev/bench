@@ -4,6 +4,7 @@ import errno
 import fcntl
 import itertools
 import os
+import pwd
 import random
 import stat
 import tempfile
@@ -81,7 +82,14 @@ def _directory(pool, count):
                 os.close(directory)
         directory = os.open(root, flags)
     try:
-        _populate(directory, count)
+        try:
+            _populate(directory, count)
+        except PermissionError as error:
+            name = f"BENCH_LIVE_SLOTS_{pool.upper()}"
+            owner = pwd.getpwuid(os.stat(root).st_uid).pw_name
+            raise PermissionError(
+                f"cannot grow {root} for {name}={count}: directory is owned by {owner}"
+            ) from error
         yield directory
     finally:
         os.close(directory)
