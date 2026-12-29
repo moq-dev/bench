@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 from contextlib import ExitStack
+from functools import partial
 from itertools import product
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from grader.stamp import default_cache
 from grader import perceptual
 from grader.voice import registry
 from grader.voice.model import model_dir
-from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
+from grader.voice.report import EPOCH
 from ..batch import measure
 from ..build import build
 from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
@@ -22,7 +23,7 @@ from ..matrix import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
-from .bundle import clean, fingerprint, index
+from .bundle import index, verify_seed
 from .contract import merge_roles, rebound_ms, verify_adapter, verify_synthesis
 from .impairment import verify_impairment, write_impairment_report
 from .inputs import role_inputs
@@ -103,6 +104,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
     manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
     write_impairment_report(work / "impairment.report.json", verified)
     present(row, policy["kind"], manifest.raw, work)
+    return manifest.versions
 
 
 def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
@@ -126,26 +128,14 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     return manifest, verified
 
 
-def check_report(cell, destination):
-    report = json.loads((destination / "report.json").read_text())
-    validate(report)
-    if (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile):
-        raise ValueError("mismatched Voice epoch, schema or scenario")
-    if scenario_policy(cell.profile)["kind"] == "downlink-blackout" and not isinstance(report.get("downlink"), dict):
-        raise ValueError(f"{cell.profile} grading omitted downlink evidence")
-    if cell.profile == "clean":
-        clean(report)
-
-
-def accept(cell, work: Path, destination: Path):
-    """Gate a graded call, then move its evidence beside its scores."""
-    check_report(cell, destination)
+def accept(cell, seed, work: Path, destination: Path, **options):
+    """Assemble and verify the complete call before issuing its receipt."""
     for name in ("profile.toml", "host.jsonl"):
         (work / "evidence" / name).rename(destination / name)
     for name in ("adapter.json", "backend.json",
                  "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
         (work / name).rename(destination / name)
-    return fingerprint(destination)
+    return verify_seed(destination, cell, seed, **options).hashes
 
 
 def run_voice(output: Path, *, adapter=None, profile=None,
@@ -177,22 +167,22 @@ def run_voice(output: Path, *, adapter=None, profile=None,
     if not cells:
         raise ValueError(f"no Voice cell for adapter={adapter} profile={profile}")
 
+    options = dict(min_latency_ms=min_latency_ms, max_latency_ms=max_latency_ms,
+                   diagnostic=diagnostic is not None)
+    versions = {}
+
+    def pin(cell, pins):
+        if versions.setdefault(cell.adapter, pins) != pins:
+            raise ValueError(f"changed versions for {cell.adapter}")
+
     def recheck(path, cell, seed):
-        hashes = fingerprint(path)
-        if (path / "profile.toml").read_text() != cell.profile_text(seed):
-            raise ValueError("wrong diagnostic profile")
-        policy = scenario_policy(cell.profile)
-        _, verified = verify_call(path, cell, seed, min_latency_budget(policy, min_latency_ms),
-                                  latency_budget(policy, max_latency_ms), diagnostic=True)
-        if verified.as_dict() != json.loads((path / "impairment.report.json").read_text()):
-            raise ValueError("wrong impairment verdict")
-        check_report(cell, path)
-        return hashes
+        return verify_seed(path, cell, seed, **options)
 
     jobs = product(cells, selected_seeds(seeds, VOICE_SEEDS))
     with exclusive(), staged(output, diagnostic=diagnostic, resume=resume) as stage:
         if resume:
-            jobs = list(diagnostic.pending(jobs, recheck))
+            jobs = list(diagnostic.pending(jobs, recheck,
+                                           reused=lambda cell, call: pin(cell, call.manifest.versions)))
             if not jobs:
                 return
             cells = {cell for cell, _ in jobs}
@@ -200,13 +190,14 @@ def run_voice(output: Path, *, adapter=None, profile=None,
         bundle = stage / "bundle"
         with voice_inputs(cache) as source:
             def captured(cell, seed, work):
-                record(cell, seed, source, work, max_latency_ms, min_latency_ms,
-                       keep_failed=keep_failed, diagnostic=diagnostic is not None)
+                pins = record(cell, seed, source, work, max_latency_ms, min_latency_ms,
+                              keep_failed=keep_failed, diagnostic=diagnostic is not None)
+                pin(cell, pins)
                 return source
 
             contention_reruns = []
             completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
-                                ROOT / "grader/voice/grade", (), accept, voice=True,
+                                ROOT / "grader/voice/grade", (), partial(accept, **options), voice=True,
                                 diagnostic=diagnostic, contention_reruns=contention_reruns,
                                 settle=lambda: wait_for_quiet(POLICY["min_idle_pct"]))
         if not diagnostic:
