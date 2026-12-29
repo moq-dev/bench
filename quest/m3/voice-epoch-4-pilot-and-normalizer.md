@@ -5,7 +5,7 @@
 Eliminate pilot self-contamination of `buzz_ms` and ViSQOL in Voice grading
 (`#251`) and normalize month abbreviations (`#252`) in staged Voice Epoch 4
 (`profiles/voice-epoch-4/`), keeping active Voice Epoch 3 untouched until
-cutover.
+the staged Epoch 4 cutover.
 
 ## Plan
 
@@ -24,7 +24,7 @@ Implementation steps:
 
 - **Stage `profiles/voice-epoch-4/policy.toml`** (registered as `staged` in
   `profiles/voice/epochs.toml` while keeping active Voice Epoch 3 unchanged
-  until [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)).
+  until the staged Epoch 4 cutover).
 - **Fix pilot vs. `buzz_ms` and ViSQOL (`#251`)**:
   - In `grader/audio.py` and `grader/stamp.py`, select a Voice Epoch 4 pilot
     chip length coprime to 128 samples (e.g., 7 or 9 samples at 48 kHz,
@@ -63,6 +63,3 @@ Implementation steps:
 - [moq-dev/bench#251](https://github.com/moq-dev/bench/issues/251)
 - [moq-dev/bench#252](https://github.com/moq-dev/bench/issues/252)
 
-## Related
-
-- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - rehearses and cuts over all staged Voice Epoch 4 changes together
