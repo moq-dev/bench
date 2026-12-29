@@ -12,10 +12,10 @@ from grader.voice import registry
 from grader.voice.rir import VAD_RMS, convolve_rir, window_power
 from grader.voice.score import _clock
 from runner.test_voice import blame_host
-from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
+from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy, voice_profiles
 
 ROWS = ("moq-js-direct", "moq-js-relay")
-SCENARIOS = ("clean", "blackout-1500-mid-max-150", "blackout-1500-mid-max-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
+SCENARIOS = voice_profiles()
 
 
 def offset(signal, reference):
@@ -50,10 +50,12 @@ class MoqJs(Live):
 
     def test_max_latency_reaches_the_agent(self):
         for row in ROWS:
-            folders = [self.folders[VoiceCell(row, f"blackout-1500-mid-max-{budget}")] for budget in (150, 3000)]
+            profiles = [name for name in SCENARIOS if name.startswith("blackout-1500-mid-max-")]
+            folders = [self.folders[VoiceCell(row, name)] for name in profiles]
             with self.subTest(row=row), blame_host(folders):
                 tight, loose = map(self.manifest, folders)
-                self.assertEqual([tight["agent"]["max_latency_ms"], loose["agent"]["max_latency_ms"]], [150, 3000])
+                budgets = [scenario_policy(name)["max_latency_ms"] for name in profiles]
+                self.assertEqual([tight["agent"]["max_latency_ms"], loose["agent"]["max_latency_ms"]], budgets)
                 for folder in folders:
                     self.track(folder, "uplink")
                 # A blackout longer than the budget costs the speech that outlived it.
@@ -67,13 +69,14 @@ class MoqJs(Live):
         self.each("tts-blackout-500", check)
 
     def test_a_long_downlink_blackout_hits_the_reply(self):
+        profile = next(name for name in SCENARIOS if name.startswith("tts-blackout-") and scenario_policy(name)["blackout_ms"] > 500)
         def check(folder, _, report):
             lost, restored = report["raw"]["phase_evidence"]
             self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], 1900)
             self.assertGreaterEqual(report["unsent_share"], 0.5)
             self.track(folder, "downlink")
 
-        self.each("tts-blackout-2000", check)
+        self.each(profile, check)
 
     def test_rebind_reconnects(self):
         def check(folder, manifest, report):
@@ -109,6 +112,8 @@ class MoqJs(Live):
                 self.assertFalse(settings["echoCancellation"])
                 self.assertFalse(settings["noiseSuppression"])
                 self.assertFalse(settings["autoGainControl"])
+                self.assertEqual(settings["sampleRate"], 48000)
+                self.assertEqual(settings["channelCount"], 1)
             microphone, near, speaker = (read_wav(path).astype(float) for path in (
                 folder / "audio.wav", folder / "source" / VOICE_ROLES[POLICY["uplink_asset_id"]][1], folder / "downlink.wav"))
             rir = read_wav(folder / "source" / ROOM)

@@ -94,7 +94,10 @@ async function converse(options, watch) {
 	let source;
 	if (options.room) {
 		const stream = await navigator.mediaDevices.getUserMedia({
-			audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+			audio: {
+				sampleRate: { exact: RATE }, channelCount: { exact: 1 },
+				echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+			},
 		});
 		[roomTrack] = stream.getAudioTracks();
 		if (!roomTrack) throw Error("the Epoch 4 room did not provide a microphone track");
@@ -112,8 +115,8 @@ async function converse(options, watch) {
 			kind: "voice",
 		};
 	}
-	// Keep the complete device settings above, while asking the shipped capture path to remix the
-	// PulseAudio source to the mono Voice contract when Chromium reports its source as stereo.
+	// Keep the complete device settings above, while asking the shipped capture path to preserve the
+	// mono Voice contract if a browser reports a wider source despite the exact room constraints.
 	const capture = new Publish.Audio.Capture({ source, channelCount: 1 });
 	const broadcast = new Publish.Broadcast({
 		origin: connection.origin,
@@ -335,6 +338,6 @@ async function converse(options, watch) {
 		capture_settings: captureSettings,
 		aec_mode: options.room
 			? (captureSettings?.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
-			: "browser-baseline",
+			: (options.epoch >= 4 ? "none" : "browser-baseline"),
 	};
 }

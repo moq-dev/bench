@@ -545,6 +545,24 @@ class VoiceRunner(Isolated):
                 with self.subTest(missing=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
                     verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
                                    expected_interface="veth-c", scenario_kind="aec")
+            for name, mode in (("webrtc-chrome-default", "libwebrtc-aec3 echoCancellation"),
+                               ("webrtc-livekit-sfu", "browser-default")):
+                browser = self.adapter(name, max_latency_ms=None, aec_mode=mode, playout={"speaker_withdrawn_ms": 0},
+                                       capture_settings={"echoCancellation": True, "noiseSuppression": True,
+                                                         "autoGainControl": True, "voiceIsolation": False,
+                                                         "sampleRate": 48000, "channelCount": 1})
+                browser_path = self.root / f"{name}.json"
+                browser_path.write_text(json.dumps(browser))
+                verify_adapter(browser_path, matrix.VOICE_ROWS[name], mode="sender", max_latency_ms=750,
+                               expected_interface="veth-c", scenario_kind="aec")
+                for bad in (False,):
+                    wrong = json.loads(json.dumps(browser))
+                    wrong["capture_settings"]["echoCancellation"] = bad
+                    wrong["aec_mode"] = "off"
+                    browser_path.write_text(json.dumps(wrong))
+                    with self.subTest(name=name, bad=bad), self.assertRaisesRegex(ValueError, "echoCancellation"):
+                        verify_adapter(browser_path, matrix.VOICE_ROWS[name], mode="sender", max_latency_ms=750,
+                                       expected_interface="veth-c", scenario_kind="aec")
 
     def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None, lead=0):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""

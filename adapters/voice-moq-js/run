@@ -231,7 +231,7 @@ def caller(args, work):
     manifest = {
         "mode": "sender", "transport": transport, "hop": {"local": seen[0]["local"], "remote": observed["remote"]},
         "hop_history": seen, "media_interface": interfaces.pop(),
-        "aec_mode": observed.get("aec_mode", "browser-baseline"),
+        "aec_mode": observed["aec_mode"],
         "capture_settings": observed.get("capture_settings"),
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],

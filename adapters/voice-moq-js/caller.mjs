@@ -31,7 +31,7 @@ try {
 		}
 		publish(join(config.control, event), { event, monotonic_ms: toHost(at) });
 	});
-	const { speaker, ...result } = await call("call", { ...config.call, room: Boolean(room) });
+	const { speaker, ...result } = await call("call", { ...config.call, epoch: config.epoch, room: Boolean(room) });
 	if (room) {
 		await interrupt;
 		if (!roomCapture) throw Error("the Epoch 4 room did not capture its stop boundary");

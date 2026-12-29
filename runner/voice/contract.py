@@ -206,6 +206,10 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
                 if settings.get(key) is not False:
                     raise mismatch(f"capture_settings.{key}", False, settings.get(key),
                                    "MoQ JS Epoch 4 AEC must disable browser processing")
+        else:
+            if settings["echoCancellation"] is not True or data["aec_mode"] in ("off", "none"):
+                raise mismatch("capture_settings.echoCancellation", True, settings["echoCancellation"],
+                               "Epoch 4 browser AEC rows must retain a live browser canceller")
     versions = data.get("versions")
     expected_moq = _expected_moq_revision(diagnostic)
     if not isinstance(versions, dict) or not versions:

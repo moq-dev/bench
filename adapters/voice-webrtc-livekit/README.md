@@ -46,16 +46,10 @@ Chromium opens it with the SDK's default echo cancellation, gain control and noi
 The staged Epoch 4 manifest keeps the complete `MediaStreamTrack.getSettings()` object, including
 `voiceIsolation`, so changes in the browser's capture path remain visible. Its `far_lead_ms` check
 uses the first audible sample in the room's downlink timeline. The SFU hand-off timestamp is recorded
-separately and is not used as the acoustic onset. The Epoch 4 diagnostic capture measured the caller
-with `aec_mode: browser-default`, `echoCancellation: true`, `noiseSuppression: true`,
-`autoGainControl: true`, 48 kHz mono, 34.8 dB ERLE, 41.2% WER, and 88.9% entity accuracy.
-Issue [#250](https://github.com/moq-dev/bench/issues/250) remains open and is a required
-pre-cutover diagnosis in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md).
-The historical Epoch 1
-comparison does not identify a LiveKit-specific root cause. Chrome and LiveKit shared the 0 dB
-echo-to-near ratio, 1000 ms lead, and browser AEC3 family, yet LiveKit produced 107% WER and 0%
-key-entity accuracy while Chrome was materially better. Replaying the staged row with a -6 dB ratio,
-a 1500 ms lead, and the actual room onset reduced WER to 41.2% and raised entity accuracy to 88.9%,
-with the full capture settings recorded above. That is calibration evidence, not a causal explanation
-of the Chrome-versus-LiveKit gap. The remaining error and the old/new timing signals stay visible so
-the issue can be diagnosed without closing it by assertion.
+separately and is not used as the acoustic onset. The full staged measurements, including WER, entity
+accuracy, ERLE, double-talk WER, AECMOS, and `getSettings()` values, live in
+[`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
+Issue [#250](https://github.com/moq-dev/bench/issues/250) remains a required pre-cutover diagnosis
+in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md). The room and SFU
+hand-off timestamps are retained with each capture so the diagnosis can distinguish browser AEC
+behavior from signaling or room timing.

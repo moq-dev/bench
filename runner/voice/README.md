@@ -77,7 +77,11 @@ Neither role receives a scenario name or reads `profile.toml`; the runner stamps
      ordered `peer_history` on NAT rebind, and `server_pid` when hosting a relay
      or SFU.
    - Caller reports `encoded_bytes.up`, `hop` (or `ice_pair`), `media_interface`
-     (`veth-c`), `aec_mode`, and playout settings.
+     (`veth-c`), `aec_mode`, and playout settings. Epoch 4 browser `aec` rows
+     also report the complete `capture_settings` object from
+     `MediaStreamTrack.getSettings()`, including boolean
+     `echoCancellation`, `noiseSuppression`, `autoGainControl`, and
+     `voiceIsolation`, plus positive integer `sampleRate` and `channelCount`.
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
      P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
