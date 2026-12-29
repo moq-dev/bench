@@ -743,6 +743,20 @@ class VoiceRunner(Isolated):
         self.assertEqual(evidence["active_ms"][0], origin)
         self.assertAlmostEqual(evidence["active_ms"][1], origin + 959 / 48)
 
+    def test_chrome_outage_can_record_silence_without_a_handoff(self):
+        work = self.root
+        for role, wav, stamps in (("caller", "downlink.wav", "downlink_timestamps.json"),
+                                  ("agent", "audio.wav", "timestamps.json")):
+            (work / role).mkdir()
+            write_wav(work / role / wav, np.zeros(960, "i2"))
+            log = dict(origin_ms=5000, audio=[dict(sample=0, capture_ms=5000)])
+            (work / role / stamps).write_text(json.dumps(log))
+        (work / "wire_bytes_series.jsonl").write_text('{"timestamp_ms":4000}\n{"timestamp_ms":6000}\n')
+        (work / "metadata.json").write_text('{"rebind_outage":true}')
+        manifest = dict(agent=dict(tts_handoff_ms=[], encoded_bytes=dict(down=0)), presentation=SPEAKER)
+        present(matrix.VOICE_ROWS["webrtc-chrome-default"], "nat-rebind", manifest, work, allow_empty_downlink=True)
+        self.assertEqual(json.loads((work / "downlink_timestamps.json").read_text()), log)
+
     def test_browser_on_another_device(self):
         # 32 is how Chromium rounds the same speaker for a page without a microphone.
         for bad in (0, 10, 28.9, 32, 60, None, "30"):

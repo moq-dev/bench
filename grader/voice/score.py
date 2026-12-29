@@ -551,9 +551,15 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         raise ValueError("missing or invalid scenario")
     speaker = audio.read_wav(capture_dir / "downlink.wav")
     down_clock, down_origin = _clock(capture_dir / "downlink_timestamps.json", len(speaker))
-    # Only a non-recovered Epoch 4 NAT rotation can have no synthesized chunk to time.
+    adapter_path = capture_dir / "adapter.json"
+    manifest = json.loads(adapter_path.read_text()) if adapter_path.is_file() else {}
+    metadata["min_latency_ms"] = manifest.get("min_latency_ms") or 0
+    # Chrome can record silence during an outage. Keep the actual capture and
+    # clock, and require a zero-byte agent observation before waiving its hand-off.
     rebind = scenario.partition("-max-")[0] == "nat-rebind"
-    outage = EPOCH == 4 and rebind and metadata.get("rebind_outage") is True and not len(speaker)
+    down_bytes = manifest.get("agent", {}).get("encoded_bytes", {}).get("down")
+    outage = (EPOCH == 4 and rebind and metadata.get("rebind_outage") is True
+              and (not len(speaker) or (type(down_bytes) is int and down_bytes == 0)))
     required = [] if outage else ["burst_origin_ms"]
     if scenario == "aec":
         if metadata.get("render_tap") is not True:
@@ -576,10 +582,6 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         raise ValueError("caller corpus asset is missing transcript metadata")
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_dir / "audio.wav")
     down_ref = audio.read_wav(reference_dir / asset["path"])
-    adapter_path = capture_dir / "adapter.json"
-    if adapter_path.is_file():
-        manifest = json.loads(adapter_path.read_text())
-        metadata["min_latency_ms"] = manifest.get("min_latency_ms") or 0
     wire = capture_dir / "wire_bytes_series.jsonl"
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
@@ -589,7 +591,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
                      timestamps=capture_dir / "timestamps.json", metadata=metadata, cache=cache)
         leaks = set()
         if outage:
-            # The empty capture projects to silence over the full pinned reply.
+            # No synthesized reply reached the caller during the turn.
             def down():
                 return empty_downlink_scores(), [None] * ((len(down_ref) + audio.STEP - 1) // audio.STEP)
         else:

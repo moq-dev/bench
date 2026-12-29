@@ -46,10 +46,6 @@ class Manifest(unittest.TestCase):
         result = copy.deepcopy(observation(row == "tuned", **changes))
         return manifest.build(f"webrtc-chrome-{row}", role, ENDPOINT, "veth-c", result)
 
-    def test_unrecovered_nat_rebind_uploads_an_empty_capture(self):
-        source = (HERE / "peer.js").read_text()
-        self.assertIn("uploadVoiceCapture(recovered ? blocks : [], origin, shift, device)", source)
-
     def test_rows_report_live_features(self):
         self.assertEqual(self.build()["sdp_features"], dict(red=True, inband_fec=True, dred=False, audio_nack=True))
         self.assertFalse(self.build("default")["sdp_features"]["red"])

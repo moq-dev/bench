@@ -44,7 +44,8 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, allow_empty
     reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window,
                          allow_empty=allow_empty_downlink)
     metadata = json.loads((work / "metadata.json").read_text())
-    if reply["audio"] or not allow_empty_downlink:
+    # A browser may record silence even though the agent never started a reply.
+    if not allow_empty_downlink:
         handoffs = manifest["agent"].get("tts_handoff_ms", [])
         if not handoffs:
             raise ValueError("the agent must report its first synthesized chunk")

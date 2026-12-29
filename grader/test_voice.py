@@ -1135,6 +1135,29 @@ class VoiceCorpus(CorpusFixture):
         self.assertEqual(len(ticks), len(self.render) // STEP)
         self.assertTrue(all(json.loads(tick)["latency_ms"] is None for tick in ticks))
 
+    def test_chrome_rebind_outage_preserves_the_recorded_silence(self):
+        self.conversation(timed=True)
+        self.meta.update(scenario="nat-rebind", rebind_ms=250, rebind_outage=True)
+        del self.meta["burst_origin_ms"]
+        write_wav(self.capture / "downlink.wav", np.zeros(len(self.render) + 4800))
+        self.clock("downlink_timestamps.json", 990, [(0, 990)])
+        with (patch.object(registry, "SELECTED", registry.EPOCHS[4]),
+              patch.object(score, "EPOCH", 4), patch.object(score, "SCHEMA_VERSION", registry.EPOCHS[4].schema_version)):
+            for count in (1, False, None, 0):
+                agent = dict(encoded_bytes=dict(down=count), tts_handoff_ms=[])
+                (self.capture / "adapter.json").write_text(json.dumps(dict(agent=agent)))
+                if type(count) is int and count == 0:
+                    report, _ = self.run_grade(self.mic)
+                else:
+                    with self.assertRaisesRegex(ValueError, "burst_origin_ms"):
+                        self.run_grade(self.mic)
+        self.assertEqual(report["downlink"]["silence_pct"], 100)
+        self.assertIsNone(report["downlink"]["ttfa_ms"])
+        self.assertGreater(report["uplink"]["audio_coverage_pct"], 0)
+        _, played = self.clip("reply.wav")
+        self.assertEqual(len(played), len(self.render) + 4800)
+        self.assertFalse(played.any())
+
     def test_clips_keep_the_waits_and_both_turns(self):
         self.conversation()
         self.meta["scenario"] = "tts-blackout-500"

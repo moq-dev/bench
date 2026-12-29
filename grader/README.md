@@ -276,7 +276,9 @@ and `burst_origin_ms`. For `aec`, include `rir_asset_id`, `far_lead_ms`, `acoust
 `enr_db` and `render_tap: true`. For `nat-rebind`, supply the measured `rebind_ms` and use
 a caller asset with `word_timestamps_ms`. Only a Voice Epoch 4 NAT outage explicitly
 marked `rebind_outage: true` permits an empty reply with no burst origin. The empty
-WAV and its timestamps are still required and the entire reply counts as silence.
+WAV and its timestamps are still required. When Chrome records silence instead,
+the agent must report zero encoded reply bytes. The grader retains the recording
+and counts the entire missing reply as silence.
 
 `conversation.wav` places what the agent received on the caller's clock, so late speech sounds
 late for every stack. `reply.wav` and `reply-timeline.jsonl` do the same for the reply, counted

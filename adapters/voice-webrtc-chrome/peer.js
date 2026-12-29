@@ -235,7 +235,7 @@ globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, ae
 	if (aec) await stopRoom();
 	const blocks = await recorder.stop();
 	if (caller) await signal('finish');
-	const { audio, presentation } = aec ? {} : await uploadVoiceCapture(recovered ? blocks : [], origin, shift, device);
+	const { audio, presentation } = aec ? {} : await uploadVoiceCapture(blocks, origin, shift, device);
 	return {
 		origin_ms: stamp(origin), audio,
 		live, red_media, encoded_bytes: encodedBytes([live.sent]), received_bytes: encodedBytes([live.received]), local, pairs, trace, states, restarts, applied, settings,
