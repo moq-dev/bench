@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import math
 import os
 import resource
 import subprocess
@@ -443,10 +444,58 @@ def sample(waits: Waits):
                 used_bytes=psutil.virtual_memory().used, max_wait=waits.take(), processes=processes)
 
 
+class Contention:
+    """Apply the same full-capture checks to live samples and saved evidence."""
+
+    def __init__(self, min_idle_pct):
+        self.min_idle_pct = min_idle_pct
+        self.previous = None
+        self.saturated = False
+
+    def check(self, current):
+        if not isinstance(current, dict) or type(current.get("time_ns")) is not int:
+            raise ValueError("invalid host.jsonl time_ns")
+        worst = current.get("max_wait")
+        if not isinstance(worst, dict):
+            raise ValueError("invalid host.jsonl max_wait")
+        for key in ("cpu_s", "idle_s", "steal_s", "used_bytes", "wait_ms"):
+            value = (worst if key == "wait_ms" else current).get(key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"invalid host.jsonl {key}")
+        if worst["wait_ms"] > MAX_WAIT_MS:
+            raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
+        previous = self.previous
+        self.previous = current
+        if previous is None:
+            return
+        elapsed = current["time_ns"] - previous["time_ns"]
+        if elapsed <= 0:
+            raise ValueError("host monitor clock regressed")
+        for key in ("cpu_s", "idle_s", "steal_s"):
+            if current[key] < previous[key]:
+                raise ValueError(f"host.jsonl {key} regressed")
+        if elapsed >= 10**9:
+            idle = current["idle_s"] - previous["idle_s"]
+            busy = current["cpu_s"] - previous["cpu_s"]
+            low = 100 * idle < self.min_idle_pct * (idle + busy)
+            if low and self.saturated:
+                raise ContendedHost("contended host: sustained CPU saturation")
+            self.saturated = low
+
+
+def verify_log(path: Path, min_idle_pct: float):
+    """Replay every sample, including warmup and shutdown."""
+    contention = Contention(min_idle_pct)
+    with path.open() as log:
+        for line in log:
+            contention.check(json.loads(line))
+    if contention.previous is None:
+        raise ValueError("empty host.jsonl")
+
+
 def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=sample):
     """Log the capture's process tree once a second through exit. Void it if the host starved it."""
-    previous = None
-    saturated = False
+    contention = Contention(min_idle_pct)
     due = time.monotonic()
     with Waits(capture.pid, min_idle_pct) as waits, path.open("x") as log:
         while True:
@@ -455,21 +504,7 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
             capture.poll()
             if capture.returncode:
                 raise subprocess.CalledProcessError(capture.returncode, capture.args)
-            worst = current["max_wait"]
-            if worst["wait_ms"] > MAX_WAIT_MS:
-                raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
-            if previous:
-                elapsed = current["time_ns"] - previous["time_ns"]
-                if elapsed <= 0:
-                    raise ValueError("host monitor clock regressed")
-                if elapsed >= 1e9:
-                    idle = current["idle_s"] - previous["idle_s"]
-                    busy = current["cpu_s"] - previous["cpu_s"]
-                    low = 100 * idle < min_idle_pct * (idle + busy)
-                    if low and saturated:
-                        raise ContendedHost("contended host: sustained CPU saturation")
-                    saturated = low
-            previous = current
+            contention.check(current)
             if capture.returncode is not None:
                 return
             # A wide gap between scans loosens the bound on a wait, so other work must not add to it.

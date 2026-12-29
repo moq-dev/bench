@@ -11,11 +11,12 @@ from pathlib import Path
 from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
+from runner import host
 from runner.voice.bundle import clean, fingerprint, index
 from runner.voice.contract import rebound_ms, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
+    POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import resources, run
@@ -91,8 +92,9 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
     kind, direction = policy["kind"], policy["direction"]
     with run.judging(cell, seed):
         hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
-            path, fingerprint, cell.profile_text(seed),
+            root, path, fingerprint, cell.profile_text(seed),
             "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
+        host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
         rebind = kind == "nat-rebind"
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),

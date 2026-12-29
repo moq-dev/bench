@@ -27,7 +27,7 @@ from grader.audio import write_wav
 from . import bundle, host, netns, presentation, quick, stamped, supervisor, transport
 from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenario_budget
-from .testing import Folder, in_netns, on_linux, receipts
+from .testing import Folder, host_log, in_netns, on_linux, receipts
 from .voice import network
 from .voice.matrix import VOICE_ROWS, VoiceCell, voice_profiles
 from .quick import collect_metrics, render_summary, select_plan
@@ -525,7 +525,8 @@ class Runner(Folder):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
             with self.assertRaises(BlockingIOError), host.exclusive():
                 self.fail("two concurrent runs")
-        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
+        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, steal_s=0, used_bytes=0,
+                        max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
         adapter = Mock(returncode=None, pid=os.getpid())
         with self.assertRaisesRegex(host.ContendedHost, "saturation"):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
@@ -534,13 +535,49 @@ class Runner(Folder):
         finished = Mock(returncode=0, pid=os.getpid())
         with self.assertRaisesRegex(host.ContendedHost, "waited"):
             host.monitor(finished, self.root / "final-wait.jsonl", 5,
-                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
-                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+                         Mock(return_value=dict(samples[0], max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
         failed = Mock(returncode=1, pid=os.getpid())
         with self.assertRaises(subprocess.CalledProcessError):
             host.monitor(failed, self.root / "failed.jsonl", 5,
-                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
-                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+                         Mock(return_value=dict(samples[0], max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+
+        for name, reason in (("host", "saturation"), ("final-wait", "waited")):
+            with self.assertRaisesRegex(host.ContendedHost, reason):
+                host.verify_log(self.root / f"{name}.jsonl", 5)
+        host.verify_log(self.root / "spike.jsonl", 5)
+
+    def test_host_log_requires_complete_monotonic_counters(self):
+        path = self.root / "host.jsonl"
+        path.write_text("")
+        with self.assertRaisesRegex(ValueError, "empty"):
+            host.verify_log(path, 5)
+        row = dict(time_ns=1, cpu_s=1, idle_s=1, steal_s=1, used_bytes=100, max_wait=dict(wait_ms=host.MAX_WAIT_MS))
+        path.write_text(host_log(idle=5, wait=host.MAX_WAIT_MS))
+        host.verify_log(path, 5)
+        for change in [dict(time_ns=1), dict(time_ns=0), dict(time_ns=2.0), dict(time_ns=True),
+                       dict(max_wait={}), dict(max_wait=dict(wait_ms=-1)), dict(max_wait=dict(wait_ms=math.nan)),
+                       dict(used_bytes=-1), dict(used_bytes=math.inf), dict(cpu_s=True), dict(idle_s=math.nan),
+                       dict(cpu_s=0), dict(idle_s=0), dict(steal_s=0)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                path.write_text(json.dumps(row) + "\n" + json.dumps(dict(row, time_ns=2) | change))
+                host.verify_log(path, 5)
+
+    def test_fingerprint_checks_every_directory_and_file(self):
+        path = self.root / SENDER.path / "1"
+        path.mkdir(parents=True)
+        file = path / "adapter.json"
+        file.write_text("{}")
+        for target in (self.root / SENDER.adapter, path.parent, path, file):
+            with self.subTest(target=target):
+                saved = target.rename(target.with_suffix(".saved"))
+                target.symlink_to(saved)
+                with self.assertRaises(ValueError):
+                    bundle.fingerprint(path, (file.name,), root=self.root)
+                target.unlink()
+                saved.rename(target)
+        (self.root / "link").hardlink_to(file)
+        with self.assertRaises(ValueError):
+            bundle.fingerprint(path, (file.name,), root=self.root)
 
     def test_wait_for_quiet_requires_three_policy_samples(self):
         reads = Mock(side_effect=[96, 97, 4, 96, 97, 4, 4, 4])
@@ -1225,7 +1262,7 @@ while os.read(0, 1):
         def sample(_):
             rows.append(now)
             spend(0.015)
-            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), max_wait=dict(wait_ms=0))
+            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), steal_s=0, used_bytes=0, max_wait=dict(wait_ms=0))
         capture = Mock(returncode=None, pid=os.getpid())
         capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
         with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
@@ -1627,6 +1664,7 @@ class Netns(unittest.TestCase):
             for name in ("timeline.jsonl", "comparison.mp4"):
                 (graded / name).write_bytes(b"test-only")
             (graded / "report.json").write_text(json.dumps(report()))
+            (work / "evidence/host.jsonl").write_text(host_log())
             hashes = runner.accept(cell, work, graded)
             diagnostic.save(graded, cell, 2, hashes)
             jobs = [(cell, 2)]
@@ -1634,6 +1672,11 @@ class Netns(unittest.TestCase):
             with patch.object(transport, "POLICY", dict(warmup_s=0.1, duration_s={cell.scenario: 0.1})):
                 self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), [])
                 path = diagnostic.output / cell.path / "2"
+                for log in (host_log(idle=0), host_log(wait=host.MAX_WAIT_MS + 1)):
+                    (path / "host.jsonl").write_text(log)
+                    (path / ".verified.json").write_text(json.dumps(diagnostic.receipt(bundle.fingerprint(path))))
+                    self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), jobs)
+                (path / "host.jsonl").write_text(host_log())
                 impairment = json.loads((path / "impairment.report.json").read_text())
                 impairment["seed"] = 3
                 (path / "impairment.report.json").write_text(json.dumps(impairment))

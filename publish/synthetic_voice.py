@@ -209,13 +209,11 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     completed, shared = {}, {}
 
     def write(path: Path, key, make):
-        """Write each distinct body once and link the rest, since most cells tell the same story."""
-        if first := shared.get((path.name, key)):
-            path.hardlink_to(first)
-        else:
+        """Generate each distinct body once, giving each seed its own regular file."""
+        if (path.name, key) not in shared:
             body = make()
-            path.write_bytes(body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode())
-            shared[path.name, key] = path
+            shared[path.name, key] = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        path.write_bytes(shared[path.name, key])
 
     # Exercise a completely lost turn on one seed, even as the scenario list changes.
     # Draw the row by hash and keep it separate from the missing, void and failed cells.

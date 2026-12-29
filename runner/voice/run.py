@@ -13,6 +13,7 @@ from grader import perceptual
 from grader.voice import registry
 from grader.voice.model import model_dir
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
+from .. import host
 from ..batch import measure
 from ..build import build
 from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
@@ -167,6 +168,7 @@ def run_voice(output: Path, *, adapter=None, profile=None,
 
     def recheck(path, cell, seed):
         hashes = fingerprint(path)
+        host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
         if (path / "profile.toml").read_text() != cell.profile_text(seed):
             raise ValueError("wrong diagnostic profile")
         policy = scenario_policy(cell.profile)

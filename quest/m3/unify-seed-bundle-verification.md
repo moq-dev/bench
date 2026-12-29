@@ -63,11 +63,7 @@ Decided 2026-12-29 (afk, /quest-afk):
   full `presentation.json`, consistent `timeline.jsonl` / `decoded_sizes`, and
   matching `tts_handoff_ms` duration) with zero synthetic exemptions in the
   verifier (rejected: skip checks when `"synthetic" in manifest`).
-- ✅ Keep this quest parallel with
-  `/quest/m3/harden-upload-tarball-and-host-recheck.md` via `## Related`: if
-  `host.verify_log()` already exists on `main`, invoke it inside `verify_seed()`;
-  otherwise keep `verify_seed()` structured for it to plug straight in
-  (rejected: chain with `## Required` and serialize two independent workstreams).
+- ✅ Invoke `host.verify_log()` inside `verify_seed()` for both suites.
 
 Implementation steps:
 
@@ -146,6 +142,5 @@ Implementation steps:
 
 ## Related
 
-- [Reject untrusted tarball links in upload and re-verify host.jsonl contention at publish](/quest/m3/harden-upload-tarball-and-host-recheck.md) - adds `host.verify_log()` and tarball/symlink safety alongside `verify_seed()`
 - [Enforce per-role ownership, decoded_sizes, and latency bounds in A/V adapter.json](/quest/m3/harden-av-manifest-contract.md) - strengthens the A/V manifest checks invoked by `verify_seed()`
 - [Require per-role component pins and bilateral runtime checks in Voice adapter.json](/quest/m3/harden-voice-manifest-contract.md) - strengthens the Voice manifest checks invoked by `verify_seed()`

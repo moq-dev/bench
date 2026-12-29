@@ -1,5 +1,6 @@
 """Helpers that both suites' runner tests share."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -36,3 +37,10 @@ def receipts(root, cells, seeds, names, report, fingerprint):
                 (path / name).write_text(report if name == "report.json" else "test fixture")
             completed[cell, seed] = fingerprint(path)
     return completed
+
+
+def host_log(*, idle=50, wait=0):
+    """Two complete intervals, with the longest wait in the final sample."""
+    return "".join(json.dumps(dict(time_ns=i * 10**9, cpu_s=(100 - idle) * i, idle_s=idle * i, steal_s=0,
+                                   used_bytes=1024, max_wait=dict(wait_ms=wait if i == 2 else 0))) + "\n"
+                   for i in range(3))

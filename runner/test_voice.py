@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from . import batch, host, netns, stamped, supervisor
-from .testing import Folder, on_linux, receipts
+from .testing import Folder, host_log, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import merge_roles, verify_adapter, verify_synthesis
@@ -183,6 +183,29 @@ class VoiceRunner(Isolated):
         self.assertCountEqual(list(measure.call_args.args[1]),
                               [(VoiceCell(name, profile), 1) for name in ("moq-js-direct", "ws-opus")
                                for profile in ("clean", "nat-rebind")] + [(VoiceCell("moq-js-direct", "aec"), 1)])
+
+    @on_linux
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
+    @graded_by(fixture_grade)
+    def test_resume_rechecks_contention_with_matching_receipts(self):
+        output = self.root / "diagnostic"
+        cell = VoiceCell("ws-opus", "clean")
+        args = dict(adapter=cell.adapter, profile=cell.profile, seeds=[1])
+        run.run_voice(output, **args)
+        path = output / cell.path / "1"
+        receipt = path / ".verified.json"
+        saved = json.loads(receipt.read_text())
+        with patch.object(run, "measure") as measure:
+            run.run_voice(output, resume=True, **args)
+            measure.assert_not_called()
+            for log in (host_log(idle=0), host_log(wait=host.MAX_WAIT_MS + 1)):
+                (path / "host.jsonl").write_text(log)
+                receipt.write_text(json.dumps(dict(saved, evidence=bundle.fingerprint(path))))
+                run.run_voice(output, resume=True, **args)
+                measure.assert_called_once()
+                self.assertEqual(list(measure.call_args.args[1]), [(cell, 1)])
+                measure.reset_mock()
 
     def test_voice_cache_checks_wavs_and_corpus_on_each_hit(self):
         def build(cache, source):
@@ -948,7 +971,7 @@ class VoiceRunner(Isolated):
         self.assertFalse(hasattr(raised.exception, "__notes__"))
 
     def test_contended_capture_is_void(self):
-        idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0))
+        idle = dict(time_ns=0, idle_s=0, cpu_s=0, steal_s=0, used_bytes=0, max_wait=dict(wait_ms=0))
         for reason, samples in (("saturation", [{**idle, "time_ns": i * 10**9, "cpu_s": i} for i in range(3)]),
                                 ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
             process = MagicMock(returncode=None, pid=os.getpid())
