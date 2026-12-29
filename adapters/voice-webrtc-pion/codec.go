@@ -50,6 +50,7 @@ func (c *codec) encode(pcm []int16) ([]byte, error) {
 	if n <= 0 {
 		return nil, fmt.Errorf("opus encode failed: %d", n)
 	}
+	c.channels = int(C.opus_packet_get_nb_channels((*C.uchar)(&out[0])) )
 	return out[:n], nil
 }
 

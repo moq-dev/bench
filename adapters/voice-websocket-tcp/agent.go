@@ -152,11 +152,7 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 		case m.Type == "start" && a.origin == 0:
 			a.origin = m.At
 			if timer == nil && a.epoch >= 4 {
-				prompt, readErr := readWAV(filepath.Join(a.input, a.uplink+".wav"))
-				if readErr != nil {
-					return readErr
-				}
-				timer = time.AfterFunc(time.Duration(float64(len(prompt)*1000/rate)+float64(a.recoveryTimeout))*time.Millisecond, func() {
+				timer = time.AfterFunc(time.Duration(a.peerAudioMS+float64(a.recoveryTimeout))*time.Millisecond, func() {
 					close(deadline)
 					cancel()
 				})

@@ -67,7 +67,9 @@ def build(adapter, role, endpoint, interface, result):
         "opus_fmtp": result["features"]["opus_fmtp"],
         "codecs": live["codec"],
         "versions": {"chromium": result["chromium"]},
-        "encoded_bytes": {"up" if caller else "down": result["encoded_bytes"] if result.get("recovered", True) else 0},
+		"encoded_bytes": {"up" if caller else "down": (
+			result["encoded_bytes"] if caller or result.get("recovered", True) else 0
+		)},
         "received_bytes": result["received_bytes"],
         "media_interface": interface,
         "hop_history": result["pairs"],

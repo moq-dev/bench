@@ -25,19 +25,21 @@ import (
 )
 
 type config struct {
-	Adapter      string         `json:"adapter"`
-	Role         string         `json:"role"`
-	BindIP       string         `json:"bind_ip"`
-	Endpoint     string         `json:"impairment_endpoint"`
-	MinLatencyMS int            `json:"min_latency_ms"`
-	OutputDir    string         `json:"output_dir"`
-	ManifestOut  string         `json:"manifest_out"`
-	EventsOut    string         `json:"events_out"`
-	ControlDir   string         `json:"control_dir"`
-	InputAudio   string         `json:"input_audio"`
-	PeerAudioMS  float64        `json:"peer_audio_ms"`
-	CallMode     string         `json:"call_mode"`
-	Metadata     map[string]any `json:"metadata"`
+	Adapter           string         `json:"adapter"`
+	Role              string         `json:"role"`
+	BindIP            string         `json:"bind_ip"`
+	Endpoint          string         `json:"impairment_endpoint"`
+	MinLatencyMS      int            `json:"min_latency_ms"`
+	OutputDir         string         `json:"output_dir"`
+	ManifestOut       string         `json:"manifest_out"`
+	EventsOut         string         `json:"events_out"`
+	ControlDir        string         `json:"control_dir"`
+	InputAudio        string         `json:"input_audio"`
+	PeerAudioMS       float64        `json:"peer_audio_ms"`
+	CallMode          string         `json:"call_mode"`
+	Epoch             int            `json:"epoch"`
+	RecoveryTimeoutMS int            `json:"recovery_timeout_ms"`
+	Metadata          map[string]any `json:"metadata"`
 }
 
 // The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
@@ -126,6 +128,9 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	stamps := map[string]any{"origin_ms": origin, "audio": p.speaker.blocks}
 	if name == "audio" {
 		stamps["received"] = p.speaker.receipts
+		if c.Epoch >= 4 {
+			delete(stamps, "audio")
+		}
 	}
 	if err := writeJSON(filepath.Join(c.OutputDir, clock+".json"), stamps); err != nil {
 		return err
@@ -140,22 +145,24 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	}
 	p.Lock()
 	defer p.Unlock()
-	kind, name, _ := strings.Cut(p.mime, "/")
-	if kind != "audio" || p.received == 0 || len(p.routes) == 0 {
+	kind, negotiatedName, _ := strings.Cut(p.mime, "/")
+	if negotiatedName == "" {
+		negotiatedName = p.negotiatedMime()
+		kind = "audio"
+	}
+	if kind != "audio" || negotiatedName == "" || len(p.routes) == 0 ||
+		(p.received == 0 && (name != "downlink" || c.Epoch < 4)) {
 		return errors.New("no media observed")
 	}
 	last := p.routes[len(p.routes)-1]
-	host, _, err := net.SplitHostPort(last.Local)
-	if err != nil {
-		return err
-	}
-	media, err := interfaceOf(host)
-	if err != nil {
-		return err
+	media := p.mediaInterface
+	channels := p.codec.channels
+	if channels <= 0 {
+		return errors.New("no runtime Opus channel count observed")
 	}
 	manifest := map[string]any{
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
-		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
+		"negotiated_codec": negotiatedName, "codec": negotiatedName, "sample_rate_hz": hz, "channels": channels,
 		"bitrate_bps": bps, "opus_mode": mode, "min_latency_ms": p.speaker.floor.Milliseconds(),
 		"max_latency_ms":  nil,
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
@@ -167,10 +174,36 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	for k, v := range extra {
 		manifest[k] = v
 	}
+	if c.Epoch >= 4 {
+		detected := p.rebindDetected
+		if detected > 0 {
+			manifest["rebind_detected_ms"] = detected
+		} else if _, ok := manifest["rebind_detected_ms"]; !ok {
+			manifest["rebind_detected_ms"] = nil
+		}
+	}
 	if err := writeJSON(c.ManifestOut, manifest); err != nil {
 		return err
 	}
 	return writeJSON(filepath.Join(c.OutputDir, c.Role+".metadata.json"), c.Metadata)
+}
+
+func (p *peer) negotiatedMime() string {
+	for _, sender := range p.GetSenders() {
+		for _, codec := range sender.GetParameters().Codecs {
+			if strings.HasPrefix(strings.ToLower(codec.MimeType), "audio/") {
+				return strings.ToLower(strings.TrimPrefix(codec.MimeType, "audio/"))
+			}
+		}
+	}
+	for _, receiver := range p.GetReceivers() {
+		for _, codec := range receiver.GetParameters().Codecs {
+			if strings.HasPrefix(strings.ToLower(codec.MimeType), "audio/") {
+				return strings.ToLower(strings.TrimPrefix(codec.MimeType, "audio/"))
+			}
+		}
+	}
+	return ""
 }
 
 func (c *config) agent(ctx context.Context) error {
@@ -265,6 +298,32 @@ func (c *config) agent(ctx context.Context) error {
 				return c.emit("first_audio", at)
 			})
 		}()
+		return nil, nil
+	})
+	handle(controlRoutes, "/abort", func(body []byte) (any, error) {
+		var origin float64
+		if err := json.Unmarshal(body, &origin); err != nil {
+			return nil, err
+		}
+		silence()
+		if err := <-listening; err != nil {
+			return nil, err
+		}
+		history := []string{}
+		p.Lock()
+		for _, r := range p.routes {
+			if len(history) == 0 || history[len(history)-1] != r.Remote {
+				history = append(history, r.Remote)
+			}
+		}
+		p.Unlock()
+		if err := c.report(p, "audio", origin, map[string]any{
+			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
+			"encoded_bytes": map[string]int{"down": 0}, "tts_handoff_ms": []float64{},
+		}); err != nil {
+			return nil, err
+		}
+		close(finished)
 		return nil, nil
 	})
 	handle(controlRoutes, "/finish", func(body []byte) (any, error) {
@@ -503,15 +562,22 @@ func (c *config) caller(ctx context.Context) error {
 		if s != webrtc.ICEConnectionStateDisconnected {
 			return
 		}
-		go func() {
-			host, _, _ := net.SplitHostPort(p.selected().Local)
-			if host != "" {
-				if _, err := interfaceOf(host); err == nil {
-					return
+		p.Lock()
+		if p.rebindDetected == 0 {
+			p.rebindDetected = monotonicMS(time.Now())
+		}
+		p.Unlock()
+		if c.Epoch < 4 {
+			go func() {
+				host, _, _ := net.SplitHostPort(p.selected().Local)
+				if host != "" {
+					if _, err := interfaceOf(host); err == nil {
+						return
+					}
 				}
-			}
-			restartICE()
-		}()
+				restartICE()
+			}()
+		}
 	})
 	failures := make(chan error, 3)
 	var workers sync.WaitGroup
@@ -554,40 +620,54 @@ func (c *config) caller(ctx context.Context) error {
 		return errors.New("WebRTC startup timed out")
 	}
 	connect := float64(time.Since(dialed)) / float64(time.Millisecond)
-	moved := make(chan struct{}, 1)
-	stopWatch, err := watchAddr(moved)
-	if err != nil {
-		return err
-	}
-	defer stopWatch()
-	go func() {
-		currentIP := c.BindIP
-		for {
-			select {
-			case <-live.Done():
-				return
-			case <-moved:
-				ip, err := ipv4Of(ifaceName)
-				if err == nil && ip != "" && ip != currentIP {
-					currentIP = ip
-					restartICE()
+	if c.Epoch < 4 {
+		moved := make(chan struct{}, 1)
+		stopWatch, err := watchAddr(moved)
+		if err != nil {
+			return err
+		}
+		defer stopWatch()
+		go func() {
+			currentIP := c.BindIP
+			for {
+				select {
+				case <-live.Done():
+					return
+				case <-moved:
+					ip, err := ipv4Of(ifaceName)
+					if err == nil && ip != "" && ip != currentIP {
+						currentIP = ip
+						restartICE()
+					}
 				}
 			}
-		}
-	}()
+		}()
+	}
 	if !cold {
 		if err := talk(time.Now()); err != nil {
 			return err
 		}
 	}
 	var began float64
+	type completion struct {
+		began     float64
+		recovered bool
+		err       error
+	}
+	completed := make(chan completion, 1)
 	go func() {
 		time.Sleep(time.Until(origin.Add(time.Duration(len(turn)) * time.Second / rate)))
 		// The agent answers once the turn ends, over whatever address the call recovered on.
+		deadline := time.Now().Add(time.Duration(c.RecoveryTimeoutMS) * time.Millisecond)
 		for {
 			host, _, _ := net.SplitHostPort(p.selected().Local)
 			if _, err := interfaceOf(host); err == nil {
 				break
+			}
+			if c.Epoch >= 4 && time.Now().After(deadline) {
+				completed <- completion{began: monotonicMS(origin), recovered: false,
+					err: c.postControl("/abort", monotonicMS(origin), nil)}
+				return
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
@@ -595,9 +675,25 @@ func (c *config) caller(ctx context.Context) error {
 			failures <- err
 			return
 		}
-		failures <- c.postControl("/finish", monotonicMS(origin), &began)
+		completed <- completion{began: began, recovered: true,
+			err: c.postControl("/finish", monotonicMS(origin), &began)}
 	}()
 	select {
+	case result := <-completed:
+		began = result.began
+		hangup()
+		workers.Wait()
+		if result.err != nil {
+			return result.err
+		}
+		encodedDown := p.received
+		if !result.recovered {
+			encodedDown = 0
+		}
+		return c.report(p, "downlink", began, map[string]any{
+			"mode": "sender", "aec_mode": "none", "connect_ms": connect,
+			"encoded_bytes": map[string]int{"up": p.sent, "down": encodedDown},
+		})
 	case err := <-failures:
 		if err != nil {
 			return err
@@ -605,12 +701,7 @@ func (c *config) caller(ctx context.Context) error {
 	case err := <-p.failed:
 		return err
 	}
-	hangup()
-	workers.Wait()
-	return c.report(p, "downlink", began, map[string]any{
-		"mode": "sender", "aec_mode": "none", "connect_ms": connect,
-		"encoded_bytes": map[string]int{"up": p.sent, "down": p.received},
-	})
+	return nil
 }
 
 func execute() error {

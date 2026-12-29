@@ -8,7 +8,7 @@ const SETTLE_MS = 8000;
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset, recovery_timeout_ms }) => {
+globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset, recovery_timeout_ms }) => {
 	const caller = role === 'caller';
 	// The host placed performance.now() on its CLOCK_MONOTONIC.
 	const shift = offset - performance.timeOrigin;
@@ -186,7 +186,9 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 		recover().catch(reportError);
 		await sleep(spoken + clip_ms - now());
 		if (!aec) {
-			const arrived = await Promise.race([canReply.promise.then(() => true), sleep(recovery_timeout_ms).then(() => false)]);
+			const arrived = await (epoch >= 4
+				? Promise.race([canReply.promise.then(() => true), sleep(recovery_timeout_ms).then(() => false)])
+				: canReply.promise);
 			if (!arrived) {
 				recovered = false;
 				await signal('finish');

@@ -75,7 +75,7 @@ async function agent(page) {
 				local: `${config.bind_ip}:${server.udp}`,
 				server_pid: server.pid,
 				peer_history: peerHistory(server.logs),
-				tts_handoff_ms: [], recovered: false,
+				tts_handoff_ms: [], recovered: false, encoded_bytes: { down: 0 },
 				versions: { livekit: server.version, chromium: page.version },
 			});
 		},
@@ -161,9 +161,9 @@ async function caller(page) {
 	await sleep(Math.max(0, origin + turn - monotonic()));
 	// The agent answers once the turn ends, over whatever address the call recovered on.
 	// Chromium can select a pair on the new address that never reaches the SFU, so ask the SFU.
-	const deadline = monotonic() + config.recovery_timeout_ms;
+	const deadline = config.epoch >= 4 ? monotonic() + config.recovery_timeout_ms : Infinity;
 	while (!interfaceOf(await post('/route'))) {
-		if (!room && monotonic() >= deadline) {
+		if (config.epoch >= 4 && !room && monotonic() >= deadline) {
 			recovered = false;
 			break;
 		}

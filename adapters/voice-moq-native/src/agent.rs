@@ -110,19 +110,28 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     ))?;
 
     let mut capture = Capture::default();
+    let recovery_deadline = if args.epoch >= 4 {
+        let origin = args.signaled("utterance").await?["origin_ms"]
+            .as_f64()
+            .context("utterance origin")?;
+        let deadline = origin + args.peer_audio_ms + args.recovery_timeout_ms as f64;
+        let remaining = (deadline - media::monotonic_ms()).max(0.0);
+        Some(tokio::time::Instant::now() + Duration::from_secs_f64(remaining / 1000.0))
+    } else {
+        None
+    };
     let mut stalled = false;
     loop {
-        let read = match tokio::time::timeout(
-            Duration::from_millis(args.recovery_timeout_ms),
-            heard.read(),
-        )
-        .await
-        {
-            Ok(read) => read?,
-            Err(_) => {
-                stalled = true;
-                break;
+        let read = if let Some(deadline) = recovery_deadline {
+            match tokio::time::timeout_at(deadline, heard.read()).await {
+                Ok(read) => read?,
+                Err(_) => {
+                    stalled = true;
+                    break;
+                }
             }
+        } else {
+            heard.read().await?
         };
         let Some(read) = read else {
             break;
@@ -169,7 +178,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
             manifest["versions"]["moq-relay"] = relay.version.clone().into();
         }
-        return args.report(&manifest, &json!({"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}));
+        return args.report(&manifest, &json!({}));
     }
 
     // The caller's turn is over.

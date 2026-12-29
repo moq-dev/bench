@@ -126,7 +126,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
 
     let call = async {
         // A call is normally up before the caller speaks. In a cold connect they already are.
-        let (settings, origin_ms) = match args.call_mode {
+        let ((settings, negotiated), origin_ms) = match args.call_mode {
             crate::CallMode::ColdConnect => {
                 let (settings, origin_ms) =
                     tokio::try_join!(settings, speak(&args, &mut speech, &prompt))?;
@@ -166,8 +166,9 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                     let manifest = json!({
                         "adapter": args.adapter.name(), "mode": "sender",
                         "transport": connection.transport().context("no transport")?.as_str(),
-                        "codec": "opus", "negotiated_codec": "opus", "topology": topology,
-                        "sample_rate_hz": 48_000, "channels": 1, "bitrate_bps": 32_000,
+                        "codec": negotiated.codec, "negotiated_codec": negotiated.codec, "topology": topology,
+                        "sample_rate_hz": negotiated.sample_rate, "channels": negotiated.channels,
+                        "bitrate_bps": negotiated.bitrate_bps,
                         "opus_mode": null, "min_latency_ms": Value::Null,
                         "max_latency_ms": settings["max_latency_ms"],
                         "lookahead_ms": LOOKAHEAD.as_millis() as u64,
@@ -179,7 +180,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                         "encoded_bytes": {"up": traffic.sent(), "down": 0},
                         "versions": {"moq": crate::moq_revision()?},
                     });
-                    args.report(&manifest, &json!({"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}))?;
+                    args.report(&manifest, &json!({}))?;
                     args.signal("done", &json!({}))?;
                     return anyhow::Ok(None);
                 }
@@ -267,12 +268,13 @@ async fn speak(args: &Args, speech: &mut Speech, prompt: &[i16]) -> anyhow::Resu
 }
 
 /// The settings the agent reports from its live subscription to our speech.
-async fn agent_settings(incoming: origin::Producer) -> anyhow::Result<Value> {
-    let (broadcast, _) = media::follow(&incoming, "agent").await?;
+async fn agent_settings(incoming: origin::Producer) -> anyhow::Result<(Value, Negotiated)> {
+    let (broadcast, catalog) = media::follow(&incoming, "agent").await?;
+    let negotiated = Negotiated::read(&catalog)?;
     let mut track = broadcast.track(media::SESSION)?.subscribe(None).await?;
     let mut group = track.recv_group().await?.context("no agent settings")?;
     let frame = group.read_frame().await?.context("empty agent settings")?;
-    Ok(serde_json::from_slice(&frame.payload)?)
+    Ok((serde_json::from_slice(&frame.payload)?, negotiated))
 }
 
 /// Follow the agent's reply, playing into PCM that is pulled in real time.
