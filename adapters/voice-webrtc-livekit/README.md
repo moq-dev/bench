@@ -50,6 +50,6 @@ separately and is not used as the acoustic onset. The full staged measurements, 
 accuracy, ERLE, double-talk WER, AECMOS, and `getSettings()` values, live in
 [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
 Issue [#250](https://github.com/moq-dev/bench/issues/250) remains a required pre-cutover diagnosis
-in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md). The room and SFU
-hand-off timestamps are retained with each capture so the diagnosis can distinguish browser AEC
-behavior from signaling or room timing.
+in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md). During each live
+capture the runner checks the room onset against the SFU hand-off so the diagnosis can distinguish
+browser AEC behavior from signaling or room timing.
