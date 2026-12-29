@@ -69,7 +69,7 @@ Implementation steps:
   - Delete `localHop()` (`/proc/net/udp` parsing) from
     `adapters/chromium/driver.mjs`, and remove the retired `rule8-socket-scraper`
     entries from `adapters/integrity_allowlist.json` once
-    [Add PR-tier static linter for AGENTS.md Rules 3 and 8](/quest/m3/static-adapter-integrity-lint.md)
+    `adapters/test_integrity_lint.py`
     is in place.
 - **Validation**:
   - Add unit and live Linux two-netns tests proving the runner-owned observers

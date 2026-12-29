@@ -32,7 +32,7 @@ Implementation steps:
   `first_playout`, and recorded PCM fidelity).
 - Delete the `rule8-private-symbol` entry for `adapters/voice-moq-js/page.js`
   from `adapters/integrity_allowlist.json` (from
-  [Add PR-tier static linter for AGENTS.md Rules 3 and 8](/quest/m3/static-adapter-integrity-lint.md)),
+  `adapters/test_integrity_lint.py`),
   or add the `Symbol.for("@moq/` check to `adapters/` unit tests if the shared
   linter has not landed yet (`AGENTS.md` Rule 8).
 - Run live Linux tests for `voice-moq-js`, plus `just check` and `just ci`.

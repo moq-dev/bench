@@ -1,0 +1,31 @@
+{
+  "adapters/chromium/driver.mjs": {
+    "rule8-socket-scraper": "quest/m4/runner-owned-netns-anti-bypass.md"
+  },
+  "adapters/moq-js-direct/run": {
+    "rule8-rust-log-scrape": "quest/m4/retire-moq-rust-log-scraping.md"
+  },
+  "adapters/moq-js-relay/page.js": {
+    "rule8-prototype": "quest/m3/retire-moq-js-flush-and-prototype-patches.md"
+  },
+  "adapters/moq-native/adapter.py": {
+    "rule8-rust-log-scrape": "quest/m4/retire-moq-rust-log-scraping.md",
+    "rule8-socket-scraper": "quest/m4/runner-owned-netns-anti-bypass.md"
+  },
+  "adapters/moq_relay.py": {
+    "rule8-rust-log-scrape": "quest/m4/retire-moq-rust-log-scraping.md"
+  },
+  "adapters/voice-moq-js/agent.ts": {
+    "rule8-prototype": "quest/m3/retire-moq-js-flush-and-prototype-patches.md"
+  },
+  "adapters/voice-moq-js/evidence.py": {
+    "rule8-socket-scraper": "quest/m4/runner-owned-netns-anti-bypass.md"
+  },
+  "adapters/voice-moq-js/page.js": {
+    "rule8-private-symbol": "quest/m3/retire-moq-watch-rendered-symbol.md",
+    "rule8-prototype": "quest/m3/retire-moq-js-flush-and-prototype-patches.md"
+  },
+  "adapters/voice-moq-native/src/caller.rs": {
+    "rule3-hardcoded-manifest": "quest/m3/revert-voice-epoch-4-rebind-and-clocks.md"
+  }
+}

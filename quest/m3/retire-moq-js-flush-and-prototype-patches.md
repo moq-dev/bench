@@ -68,7 +68,7 @@ Implementation steps:
   - Delete the `rule8-prototype` entries for `adapters/moq-js-relay/page.js`,
     `adapters/voice-moq-js/page.js`, and `adapters/voice-moq-js/agent.ts` from
     `adapters/integrity_allowlist.json` (from
-    [Add PR-tier static linter for AGENTS.md Rules 3 and 8](/quest/m3/static-adapter-integrity-lint.md));
+    `adapters/test_integrity_lint.py`);
     if that shared linter has not landed yet, add a focused prototype-assignment
     lint check in `adapters/` unit tests instead (and register it in
     `quest.toml`).
