@@ -67,5 +67,4 @@ Implementation steps:
 
 ## Related
 
-- [Fix local MoQ flake override, versioned CLI metrics, and cached JS builds](/quest/m3/moq-override-and-js-build.md) - complements this by eliminating redundant `moq-js-build` rebuilds and unblocking local `--override-input moq`
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - removes the `_check_native_override` restriction in `runner/quick.py`

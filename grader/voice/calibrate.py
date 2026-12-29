@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -18,6 +17,7 @@ import numpy as np
 
 from .. import audio, perceptual
 from ..stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice_from_cache
+from . import registry
 from .align import PERIOD, REPEATS, SPLICE_STEPS
 from .full_band import locate as full_band_locate
 from .model import ASR_MODEL_SHA256, model_dir
@@ -37,7 +37,7 @@ PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))
 # Each grade holds about 1-3 GB, so bound them by memory, not cores.
 GRADE_JOBS = 6
 
-POLICY = tomllib.loads((ROOT / "profiles/voice-epoch-3/policy.toml").read_text())
+POLICY = registry.policy()
 
 
 def raw_corpus(cache):
@@ -540,6 +540,7 @@ def verify_table(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    registry.choose(parser)
     parser.add_argument("--verify", action="store_true", required=True, help="regress the active recognizer over the full corpus")
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/moq-bench")
     parser.add_argument("--output", type=Path, help="JSON report path (default: .tmp/voice-calibrate/verify.json)")
@@ -549,7 +550,7 @@ def main():
     started = time.monotonic()
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
         report = verify(args.cache.resolve(), Path(work))
-    report = dict(schema_version=SCHEMA_VERSION, mode="verify", machine=platform.machine(), elapsed_s=time.monotonic() - started, **report)
+    report = dict(schema_version=SCHEMA_VERSION, mode="verify", epoch=registry.SELECTED.number, machine=platform.machine(), elapsed_s=time.monotonic() - started, **report)
     output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(verify_table(report), f"\nElapsed {report['elapsed_s']:.0f} s. Report: {output}", *(f"FAIL {item}" for item in report["failures"]), sep="\n")
     sys.exit(bool(report["failures"]))

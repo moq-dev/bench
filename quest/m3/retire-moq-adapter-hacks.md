@@ -55,10 +55,6 @@ Implementation steps:
     `voice-moq-js`.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Fix local MoQ flake override, versioned CLI metrics, and cached JS builds](/quest/m3/moq-override-and-js-build.md) - lands the `#14762` schema-v1 millisecond metrics parser before this quest bumps `flake.lock` and drops legacy microsecond fallback
-
 ## Waiting
 
 - moq-dev/moq: wait until [moq-dev/moq#13805](https://github.com/moq-dev/moq/issues/13805) (headless `@moq/publish` & `@moq/watch` audio API, public rendered tap, voice flush, codec backend stats) and [moq-dev/moq#14879](https://github.com/moq-dev/moq/issues/14879) (structured listener, accepted/dialed peer, encoder backend, and send-estimate telemetry on `moq` and `moq-relay`) are both closed on `moq-dev/moq` `main`. Check: both issues are closed on upstream `main` (bumping `flake.lock` is this quest's first implementation step).

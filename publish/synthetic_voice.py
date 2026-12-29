@@ -11,6 +11,7 @@ from functools import cache
 from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
+from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
@@ -64,6 +65,22 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
                             speech_coverage_pct=100 - 30 * bad)
     else:
         value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad, p99=100 + 2000 * bad))
+    return invent(value, kind, wobble)
+
+
+def invent(value: dict, kind: str, wobble) -> dict:
+    """Make up any other metric that this kind of scenario is scored on, within the bounds that the registry gives it."""
+    for key in voice.keys(kind):
+        metric = voice.CATALOG["metrics"][key]
+        if metric.get("derived"):
+            continue
+        *sections, name = key.split(".")
+        held = value
+        for section in sections:
+            held = held.setdefault(section, {})
+        low = metric.get("min", 0)
+        made_up = low + (metric.get("max", low + 1) - low) * wobble.random()
+        held.setdefault(name, round(made_up) if metric["type"] == "integer" else made_up)
     return value
 
 

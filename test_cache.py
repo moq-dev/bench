@@ -184,8 +184,9 @@ class CacheScopes(unittest.TestCase):
                                     if p / "__init__.py" in FILES and p / "__init__.py" not in seen)
                 if Path("runner/matrix.py") in seen:
                     seen.update(map(Path, ("profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock")))
-                if Path("runner/voice/matrix.py") in seen:
-                    seen.add(Path("profiles/voice-epoch-3/policy.toml"))
+                if Path("grader/voice/registry.py") in seen:
+                    # Epoch 99 stands for the next one, which must need no edit to quest.toml.
+                    seen.update(map(Path, ("profiles/voice/schema.toml", "profiles/voice/epochs.toml", "profiles/voice-epoch-99/policy.toml")))
                 self.assertEqual(sorted(str(p) for p in seen if not covers(task, p)), [])
 
     def test_scans(self):

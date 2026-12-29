@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accept, acceptVoice, build, data, folder, raw, rawVoice, texts, voice, whole } from "./fixture";
+import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
 
 test("reads a run it knows", () => {
 	expect(accept(raw()).base).toBe("/runs/1/x/");
@@ -106,6 +106,57 @@ test("a public build stops on data that was not published", async () => {
 	expect(mixed.code).not.toBe(0);
 	expect(mixed.text).toContain("a public build cannot show synthetic data");
 }, 30_000);
+
+test("a Voice run without its own tables gets those of its schema", () => {
+	const { tables: carried, ...bare } = rawVoice();
+	expect(acceptVoice(bare).tables).toEqual(carried);
+	for (const epoch of [1, 2, 3]) {
+		const old = retained(epoch);
+		expect([old.epoch, "tables" in old]).toEqual([epoch, false]);
+		const { tables, metrics } = acceptVoice(old);
+		expect(tables.map((table) => table.label)).toEqual(carried.map((table) => table.label));
+		// Only epoch 3 says when the last speech arrived.
+		const missing = epoch < 3 ? ["uplink.speech_arrived_ms"] : [];
+		const keys = carried.flatMap((table) => table.keys).filter((key) => !missing.includes(key));
+		expect(tables.flatMap((table) => table.keys)).toEqual(keys);
+		expect(Object.keys(metrics).sort()).toEqual(keys.sort());
+	}
+});
+
+test("refuses tables that leave out a metric, repeat one or name one the run lacks", () => {
+	for (const change of [
+		(keys: string[]) => keys.slice(1),
+		(keys: string[]) => [...keys, keys[0]],
+		(keys: string[]) => [...keys, "uplink.unknown"],
+	]) {
+		const call = rawVoice();
+		call.tables[0].keys = change(call.tables[0].keys);
+		expect(() => acceptVoice(call)).toThrow("do not hold every metric once");
+	}
+});
+
+test("builds retained Voice runs, and shows a metric that only the run names", async () => {
+	const grown = rawVoice();
+	const key = "uplink.made_up_ms";
+	grown.metrics[key] = { label: "Made up delay", unit: "ms", better: "lower", about: "Only in this test." };
+	grown.tables[0].keys.push(key);
+	for (const scenario of Object.values(grown.scenarios)) scenario.metrics.push(key);
+	for (const cell of Object.values(grown.cells)) {
+		if (cell.status !== "ok") continue;
+		for (const seed of Object.values(cell.seeds)) seed.metrics[key] = 1234;
+		cell.summary[key] = { median: 1234, iqr: 0, min: 1234, max: 1234 };
+	}
+	const built = await Promise.all(
+		[retained(1), retained(2), retained(3), grown].map((voice) => build({ BENCH_DATA: folder({ voice }) })),
+	);
+	for (const { code, text, broken } of built) expect([code, text, broken]).toEqual([0, "", []]);
+	const pages = ["/voice/data/", "/voice/trends/", "/voice/clean/", "/voice/clean/ws-opus/"];
+	const shows = (label: string) =>
+		built.map(({ html }) => pages.map((page) => (html.get(page) ?? "").includes(label)).join());
+	const [all, none] = [true, false].map((each) => pages.map(() => each).join());
+	expect(shows("Last speech arrives late")).toEqual([none, none, all, all]);
+	expect(shows("Made up delay")).toEqual([none, none, none, all]);
+}, 60_000);
 
 const calls = (page: string) => page.startsWith("/voice/");
 
