@@ -60,8 +60,13 @@ class Turn(unittest.TestCase):
         return [[0, int(edges[0])], [int(edges[1]), int(edges[2])], [int(edges[2]) + 10, 20 * CHUNKS - 10 * int(random.integers(0, 6))]]
 
     def score(self, capture, chunks, windows, origin=0.0):
-        """Grade raw receipts, the only log that an agent in the current epoch keeps."""
-        self.path.write_text(json.dumps(dict(origin_ms=origin, received=[
+        """Log when each chunk arrived, and when an agent that plays them in order and in real time reached it."""
+        blocks, free = [], -math.inf
+        for index, at in enumerate(chunks):
+            start = max(at, free)
+            free = start + 20
+            blocks.append(dict(sample=CHUNK * index, capture_ms=origin + start))
+        self.path.write_text(json.dumps(dict(origin_ms=origin, audio=blocks, received=[
             dict(sample=CHUNK * index, received_ms=origin + at) for index, at in enumerate(chunks)])))
         return score_uplink(self.reference, capture, {"transcript": "hi", "speech_windows_ms": windows},
                             hypothesis="hi", timestamps=self.path)
