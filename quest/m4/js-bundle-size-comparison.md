@@ -71,7 +71,7 @@ Implementation steps:
 
 ## Required
 
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the pre-launch site freeze until first public publication (`2027-01-05`)
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the pre-launch site freeze until first public publication
 
 ## Related
 
