@@ -42,18 +42,30 @@ publisher, static reports, synthetic data and the site all read it through
 
 The runner executes `adapters/voice-<dir>/run` twice per seed (`--role agent`
 and `--role caller`) inside two isolated namespaces joined by `veth-c` (caller)
-and `veth-a` (agent). Flags are assembled in [`network.py`](network.py):
+and `veth-a` (agent). Flags are assembled in [`network.py`](network.py). Each
+role receives only its own read-only WAV in a private input directory and its
+own output directory. A separate temporary control directory carries only
+coordination messages between the roles.
 
 - `--adapter <row>`, `--role agent|caller`, `--call-mode normal|cold-connect|aec`
 - `--min-latency-ms`, `--max-latency-ms`, `--tts-speed`
-- `--input-dir`, `--output-dir`, `--control-dir`
-- `--uplink-asset`, `--downlink-asset` (pinned IDs echoed back in role metadata)
+- `--input-audio <absolute-wav-path>`, `--peer-audio-ms <duration-in-ms>`
+- `--output-dir`, `--control-dir`
 - `--bind-ip`, `--impairment-endpoint`
 - `--manifest-out`, `--events-out`
-- `--aec-params` (`aec` only: JSON with `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms`, `enr_db`; the caller must echo all four values in `caller.metadata.json`)
+- Only the AEC caller gets `--aec-rir-wav` and `--aec-params` (JSON with
+  `acoustic_delay_ms`, `far_lead_ms`, `enr_db`, and runner-computed `echo_gain`).
 
-Neither role receives a scenario name or reads `profile.toml`; the runner stamps
-`scenario` and `scenario_kind` into merged metadata.
+Neither role receives a scenario name, `profile.toml`, `corpus.json`, runner
+evidence, or the other role's input or output. The runner stamps `scenario`,
+`scenario_kind`, asset IDs, AEC policy fields, and observed rebind timing into
+merged metadata. Roles may report runtime observations such as `burst_origin_ms`
+and `render_tap`. Supplying a runner-owned key invalidates the call.
+
+The runner gives each role its own scratch space, an allowlisted environment
+and a PATH that rejects build tools during capture. Only the MoQ JS agent may
+use Bun to run its prebuilt bundle. This isolates the files and arguments
+passed to each role. The roles still share the host filesystem.
 
 1. **Coordination and sockets.** Use `--control-dir` for harness coordination
    (port discovery, turn events). WebRTC offers, answers, and reconnects cross

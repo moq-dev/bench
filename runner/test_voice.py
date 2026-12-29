@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -65,15 +66,19 @@ def fixture_inputs(stamp):
 
 
 def stamp_reply(cache, source):
-    """Stand in for the corpus with only the reply, whose length sets the synthesis schedule."""
+    """Give each role a distinct clip and the AEC caller a unit impulse."""
     stamp_reply.cache = cache
     source.mkdir()
-    write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", np.zeros(RATE, "i2"))
+    write_wav(source / f"{matrix.POLICY['uplink_asset_id']}.wav", np.full(2 * RATE, 2000, "i2"))
+    write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", np.full(RATE, 1000, "i2"))
+    rir = np.zeros(480, "i2")
+    rir[0] = 32767
+    write_wav(source / f"{matrix.AEC['rir_asset_id']}.wav", rir)
 
 
 def fixture_grade(source, work, destination):
     # Exercise the production transport and bundler without ASR or a corpus download.
-    caller, agent = [(work / role).read_text() for role in ("caller", "agent")]
+    caller, agent = [(work / role / role).read_text() for role in ("caller", "agent")]
     if len({caller, agent, os.readlink("/proc/self/ns/net")}) != 3:
         raise AssertionError("endpoints share a network namespace")
     destination.mkdir(parents=True)
@@ -136,6 +141,15 @@ def judged(test):
 
 
 class Isolated(Folder):
+    def fixture(self, **options):
+        """Configure just this test executable without passing through the ambient environment."""
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        script = Path(folder) / "run"
+        command = shlex.join([str(FIXTURE), "--fixture", json.dumps(options)])
+        script.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+        script.chmod(0o755)
+        return script
+
     def assert_processes(self, folder):
         """Join the inner role IDs (including the live relay or SFU) to one outer snapshot."""
         pids = json.loads((folder / "backend.json").read_text())["pids"]
@@ -599,11 +613,13 @@ class VoiceRunner(Isolated):
         raw = {}
         row = matrix.VOICE_ROWS[name]
         for capture, stamps, times in (("audio.wav", "timestamps.json", up), ("downlink.wav", "downlink_timestamps.json", down)):
-            write_wav(work / capture, np.zeros(960 * len(times), "i2"))
+            role = work / ("agent" if capture == "audio.wav" else "caller")
+            role.mkdir()
+            write_wav(role / capture, np.zeros(960 * len(times), "i2"))
             raw[stamps] = dict(origin_ms=origin, audio=[dict(sample=960 * i, capture_ms=origin + at) for i, at in enumerate(times)])
             if stamps == "timestamps.json" and (not row.browser_agent if received is None else received):
                 raw[stamps]["received"] = [dict(sample=960 * i, received_ms=origin + at - lead) for i, at in enumerate(times)]
-            (work / stamps).write_text(json.dumps(raw[stamps]))
+            (role / stamps).write_text(json.dumps(raw[stamps]))
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
         (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
         manifest = dict(agent=dict(tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
@@ -701,8 +717,10 @@ class VoiceRunner(Isolated):
                     self.assertAlmostEqual(heard[-1], delay, 5)
                     evidence = json.loads((output / VoiceCell(name, "clean").path / "1/presentation.json").read_text())
                     self.assertEqual(evidence["downlink"]["source"], "runner" if delay == 37 else "browser")
+
             for name, observed in (("ws-opus", SPEAKER), ("moq-js-direct", {"audio_output_ms": 10}), ("moq-js-direct", ROOM)):
-                with (self.subTest(name=name, observed=observed), patch.dict(os.environ, FIXTURE_CALLER=json.dumps(dict(presentation=observed))),
+                with (self.subTest(name=name, observed=observed),
+                      patch.object(matrix.VoiceRow, "executable", self.fixture(presentation=observed)),
                       self.assertRaisesRegex(ValueError, "hand-off|30 ms of audio output")):
                     run.run_voice(self.root / "void", adapter=name, profile="clean")
 
@@ -726,9 +744,10 @@ class VoiceRunner(Isolated):
 
     def test_synthesis_follows_the_shared_schedule(self):
         def verify(handoffs, transport="quic", first=1000.0, reply_ms=8090):
-            (self.root / "agent.json").write_text(json.dumps({"tts_handoff_ms": handoffs}))
-            (self.root / "agent.events.jsonl").write_text(json.dumps({"event": "first_audio", "monotonic_ms": first}) + "\n")
-            verify_synthesis(self.root, transport=transport, reply_ms=reply_ms, speed=matrix.TTS_SPEED)
+            (self.root / "agent").mkdir(exist_ok=True)
+            (self.root / "agent/agent.json").write_text(json.dumps({"tts_handoff_ms": handoffs}))
+            (self.root / "agent/agent.events.jsonl").write_text(json.dumps({"event": "first_audio", "monotonic_ms": first}) + "\n")
+            verify_synthesis(self.root / "agent", transport=transport, reply_ms=reply_ms, speed=matrix.TTS_SPEED)
 
         def paced(speed, late=0.0):
             return [1000 + i * 20 / speed + (late if i else 0) for i in range(405)]
@@ -792,8 +811,10 @@ class VoiceRunner(Isolated):
         self.assertIsNone(poll())
         stamp = time.monotonic() * 1000
         event = json.dumps(dict(event="first_audio", monotonic_ms=stamp)) + "\n"
-        (self.root / "caller.events.jsonl").write_text(event)
-        path = self.root / "agent.events.jsonl"
+        (self.root / "caller").mkdir()
+        (self.root / "agent").mkdir()
+        (self.root / "caller/caller.events.jsonl").write_text(event)
+        path = self.root / "agent/agent.events.jsonl"
         path.write_text('{"event":"listening"}\n' + event[:-2])
         self.assertIsNone(poll())
         with path.open("a") as stream:
@@ -803,7 +824,8 @@ class VoiceRunner(Isolated):
 
     def test_anchor_must_share_the_capture_clock(self):
         started = time.monotonic() * 1000
-        path = self.root / "caller.events.jsonl"
+        (self.root / "caller").mkdir()
+        path = self.root / "caller/caller.events.jsonl"
 
         def anchor(stamp):
             path.write_text(json.dumps({"event": "utterance_started", "monotonic_ms": stamp}) + "\n")
@@ -955,8 +977,10 @@ class VoiceRunner(Isolated):
             **caller, "mode": "agent", "local": "10.231.0.2:1234",
             "encoded_bytes": {"down": 100}, **agent,
         }
-        (self.root / "caller.json").write_text(json.dumps(caller))
-        (self.root / "agent.json").write_text(json.dumps(agent))
+        for role, data in (("caller", caller), ("agent", agent)):
+            (self.root / role).mkdir(exist_ok=True)
+            (self.root / role / f"{role}.json").write_text(json.dumps(data))
+            (self.root / role / f"{role}.metadata.json").write_text("{}")
 
     def test_missing_role_observations_have_context(self):
         for role, key, field in (("agent", "local", "local"), ("caller", "max_latency_ms", "max_latency_ms"),
@@ -966,7 +990,7 @@ class VoiceRunner(Isolated):
                                  ("agent", "encoded_bytes", "encoded_bytes.down")):
             with self.subTest(role=role, key=key):
                 self.write_roles()
-                path = self.root / f"{role}.json"
+                path = self.root / role / f"{role}.json"
                 data = json.loads(path.read_text())
                 del data[key]
                 path.write_text(json.dumps(data))
@@ -977,37 +1001,29 @@ class VoiceRunner(Isolated):
         for role in ("caller", "agent"):
             for key, bad in (("topology", "relay"), ("codec", "pcm16"), ("synthetic", False)):
                 self.write_roles()
-                path = self.root / f"{role}.json"
+                path = self.root / role / f"{role}.json"
                 path.write_text(json.dumps(json.loads(path.read_text()) | {key: bad}))
                 with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, key):
                     merge_roles(self.root, "10.231.0.2:1234")
 
     def test_agent_renegotiation_is_rejected(self):
         self.write_roles(renegotiated=True)
-        for role in ("caller", "agent"):
-            (self.root / f"{role}.metadata.json").write_text("{}")
         with self.assertRaisesRegex(ValueError, "renegotiation"):
             merge_roles(self.root, "10.231.0.2:1234")
 
-    def test_both_role_assets_are_required(self):
+    def test_only_runner_stamps_policy(self):
         self.write_roles()
         for role in ("caller", "agent"):
-            (self.root / f"{role}.metadata.json").write_text(json.dumps({
-                "uplink_asset_id": "caller-turn-01", "downlink_asset_id": "downlink-reply-01",
-            }))
-        merge_roles(self.root, "10.231.0.2:1234")
-        for role in ("caller", "agent"):
-            metadata = json.loads((self.root / f"{role}.metadata.json").read_text())
-            metadata.pop("uplink_asset_id")
-            (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
-            with self.assertRaises(ValueError):
-                run._validate_role_assets(self.root)
-            metadata["uplink_asset_id"] = "caller-turn-02"
-            (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
-            with self.assertRaises(ValueError):
-                run._validate_role_assets(self.root)
-            metadata["uplink_asset_id"] = "caller-turn-01"
-            (self.root / f"{role}.metadata.json").write_text(json.dumps(metadata))
+            path = self.root / role / f"{role}.metadata.json"
+            for key in ("scenario", "scenario_kind", "rebind_ms", "ip_rebind_ms", "rebind_window_ms",
+                        "uplink_asset_id", "downlink_asset_id", "echo_gain", *matrix.AEC_KEYS):
+                path.write_text(json.dumps({key: 0}))
+                with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, f"field={role}.metadata.*{key}"):
+                    merge_roles(self.root, "10.231.0.2:1234")
+            path.write_text("{}")
+        (self.root / "agent/agent.metadata.json").write_text('{"burst_origin_ms": 123}')
+        (self.root / "caller/caller.metadata.json").write_text('{"render_tap": true}')
+        self.assertEqual(merge_roles(self.root, "10.231.0.2:1234"), dict(burst_origin_ms=123, render_tap=True))
 
     def test_a_starved_call_names_the_host(self):
         for number, wait_ms in enumerate((host.MAX_WAIT_MS, host.MAX_WAIT_MS + 1)):
@@ -1043,13 +1059,12 @@ class VoiceRunner(Isolated):
                   patch.object(supervisor.subprocess, "Popen") as spawn,
                   patch.object(run, "sample", side_effect=samples),
                   patch.object(supervisor.os, "killpg") as cleanup):
-                Path(work, "evidence").mkdir()
-                Path(work, "evidence/profile.toml").touch()
                 source = Path(work, "source")
-                source.mkdir()
+                stamp_reply(None, source)
                 spawn.return_value.__enter__.return_value = process
                 with self.assertRaisesRegex(host.ContendedHost, reason):
-                    run.capture(matrix.VOICE_ROWS["ws-opus"], 750, source, Path(work))
+                    run.capture(matrix.VOICE_ROWS["ws-opus"], 750, source, Path(work),
+                                policy=scenario_policy("clean"), profile=VoiceCell("ws-opus", "clean").profile_text(1))
                 cleanup.assert_called_once()
 
     @on_linux

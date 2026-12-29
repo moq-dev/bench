@@ -4,9 +4,10 @@ import unittest
 
 import numpy as np
 
-from adapters.chromium.room import STEP, Room, echo_gain, impulse
+from adapters.chromium.room import STEP, Room, impulse
 from grader.stamp import pilot
 from grader.voice.rir import convolve_rir, synthesize_echo
+from runner.voice.inputs import echo_gain
 
 
 class Echo(unittest.TestCase):

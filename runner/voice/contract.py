@@ -13,7 +13,7 @@ from pathlib import Path
 from ..matrix import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from ..transport import PIN, verify_backend
-from .matrix import VoiceRow
+from .matrix import AEC_KEYS, VoiceRow
 
 
 @dataclass(frozen=True)
@@ -277,10 +277,10 @@ def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: floa
                        "synthesis fell behind the shared schedule")
 
 
-def merge_roles(work: Path, target: str) -> None:
+def merge_roles(work: Path, target: str) -> dict:
     """Combine observations at the senders, rejecting conflicting session data."""
-    caller = json.loads((work / "caller.json").read_text())
-    agent = json.loads((work / "agent.json").read_text())
+    caller = json.loads((work / "caller/caller.json").read_text())
+    agent = json.loads((work / "agent/agent.json").read_text())
     if caller.get("mode") != "sender" or agent.get("mode") not in ("agent", "receiver"):
         raise mismatch("mode", "sender and agent/receiver", (caller.get("mode"), agent.get("mode")), "invalid roles")
     shared = ("adapter", "transport", "topology", "codec", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms")
@@ -320,10 +320,19 @@ def merge_roles(work: Path, target: str) -> None:
     caller["agent"] = agent
     (work / "adapter.json").write_text(json.dumps(caller))
     metadata = {}
+    owned = {"scenario", "scenario_kind", "rebind_ms", "ip_rebind_ms", "rebind_window_ms",
+             "uplink_asset_id", "downlink_asset_id", "echo_gain", *AEC_KEYS}
     for role in ("caller", "agent"):
-        values = json.loads((work / f"{role}.metadata.json").read_text())
+        path = work / role / f"{role}.metadata.json"
+        values = json.loads(path.read_text())
+        if not isinstance(values, dict):
+            raise ValueError(f"{role} metadata must be an object")
+        forbidden = owned & values.keys()
+        if forbidden:
+            raise mismatch(f"{role}.metadata", "runtime-only keys", sorted(forbidden),
+                           "adapter attempted to overwrite runner metadata")
         for key, value in values.items():
             if key in metadata and metadata[key] != value:
                 raise mismatch(key, metadata[key], value, "conflicting endpoint metadata")
             metadata[key] = value
-    (work / "metadata.json").write_text(json.dumps(metadata))
+    return metadata
