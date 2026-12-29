@@ -72,9 +72,11 @@ destination to compare different builds.
 
 With `--keep-failed`, inspect `<output>.failed/work/` for raw captures,
 timestamps, and manifests, and `work/evidence/` for the profile, host log, and
-supervisor/adapter stderr. If validation fails after grading, completed grades
-remain under `graded/`. Each failure gets its own suffix; these directories may
-hold large raw media files.
+supervisor/adapter stderr. A/V keeps each role's manifest and scratch outputs
+in `work/impaired/` or `work/peer/`. On a successful capture the runner moves
+the receiver's media and timestamps to `work/` for grading. If validation
+fails after grading, completed grades remain under `graded/`. Each failure
+gets its own suffix. These directories may hold large raw media files.
 
 ### Fast MoQ inner loop
 
@@ -182,8 +184,17 @@ crosses the impaired link. All file paths are absolute.
    clocks first).
 4. Drain the capture and exit zero within 20 seconds of the other role.
 
-Neither role learns the warmup, scenario, or profile. Disable fallback paths and
-reject renegotiations that leave this contract.
+Only the supervisor receives the profile and scoring window, over stdin.
+The runner keeps evidence outside the adapter workspace during capture.
+Each role gets a separate manifest directory, home and temporary space.
+Only `--control-dir` is shared for signaling. This separates the adapter
+contract on a shared filesystem. Host isolation for untrusted code remains
+the responsibility of the secretless measurement job.
+
+The A/V runner passes only runtime paths from the host, sets UTC and the
+C.UTF-8 locale, and traps build tools on `PATH` and via `ESBUILD_BINARY_PATH`.
+Even a build attempt whose exit status the adapter ignores voids the capture.
+Disable fallback paths and reject renegotiations that leave this contract.
 
 If an adapter of either suite compiles or bundles anything, put that in an
 executable `build` beside `run`. The runner runs it once before the first

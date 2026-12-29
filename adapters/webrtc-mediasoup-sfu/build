@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")"
-peer=$PWD/peer.js
-out=$PWD/../../.tmp
-mkdir -p "$out"
-# Resolve imports from the pinned tree even if an old local node_modules still exists.
-cd "${BENCH_MEDIASOUP_SFU:?run in the flake dev shell}"
-flock "$out/webrtc-mediasoup-sfu.lock" node_modules/.bin/esbuild --sourcefile=peer.js --bundle --format=esm \
-  --external:./media.mjs --external:./webrtc-stats.mjs --log-level=warning --outfile="$out/webrtc-mediasoup-sfu.js" < "$peer"
+cd "$(dirname "$0")/../.."
+exec python3 -m adapters.compile webrtc-mediasoup-sfu

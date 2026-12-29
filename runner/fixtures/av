@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 import wave
 from pathlib import Path
@@ -62,7 +63,7 @@ def main():
     parser.add_argument("--max-latency-ms", type=int)
     args = parser.parse_args()
     # Each test bends one honest observation.
-    bend = json.loads(os.environ.get("AV_FIXTURE", "{}"))
+    bend = json.loads(Path(__file__).with_name("fixture.json").read_text())
     control = args.control_dir
     sending = (args.role == "impaired") == (args.mode == "sender")
     if sending != bool(args.input_video and args.input_audio) or sending == bool(args.output_video and args.output_audio):
@@ -132,6 +133,18 @@ def main():
             "applied_max_ms": None,
         }
     args.manifest_out.write_text(json.dumps(manifest))
+    if bend.get("inspect"):
+        # Inspect both surfaces only once both manifests and the media exist.
+        publish(control / f"{args.role}.done", True)
+        wait(control / f"{({'impaired', 'peer'} - {args.role}).pop()}.done")
+        roots = {control, *(path.parent for path in vars(args).values() if isinstance(path, Path) and path != control)}
+        publish(args.manifest_out.with_name("seen.json"), dict(
+            argv=sys.argv, pid1=Path("/proc/1/cmdline").read_bytes().decode().rstrip("\0").split("\0"),
+            stdin=sys.stdin.read(), env=dict(os.environ), no_user_site=sys.flags.no_user_site,
+            files=[str(file) for root in roots for file in root.rglob("*")]))
+    if bend.get("compile") == args.role:
+        for tool in ("go", "cc", "esbuild", os.environ["ESBUILD_BINARY_PATH"]):
+            subprocess.run([tool, "--version"], check=False)
 
 
 if __name__ == "__main__":

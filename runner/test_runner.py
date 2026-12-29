@@ -669,6 +669,41 @@ class Runner(Folder):
         with patch.dict(os.environ, {"BENCH_CACHE_DIR": "~/bench-cache"}, clear=False):
             self.assertEqual(default_cache(), Path.home() / "bench-cache")
 
+    def test_prefetch_uses_a_cache_lock_during_capture(self):
+        import fcntl
+        from . import prefetch
+
+        cache = self.root / "cache"
+
+        def check_lock(*_):
+            with (cache / ".prefetch.lock").open() as lock, self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        with (patch.object(host, "LOCK", self.root / "host.lock"), host.exclusive(),
+              patch.object(prefetch, "prefetch", side_effect=check_lock) as called):
+            prefetch.main(["--suite", "av", "--cache", str(cache)])
+        called.assert_called_once_with("av", cache)
+        with (cache / ".prefetch.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_prefetch_and_voice_share_one_model_extraction(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from grader.voice import model
+
+        def extract(archive, folder):
+            staged = folder / model.MODEL_DIR
+            staged.mkdir()
+            for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
+                (staged / name).write_text("model")
+            return staged
+
+        with (patch.object(model, "fetch"), patch.object(model, "_safe_extract", side_effect=extract) as unpack,
+              ThreadPoolExecutor(2) as pool):
+            first, second = pool.map(model.model_dir, [self.root, self.root])
+        unpack.assert_called_once()
+        self.assertEqual(first, second)
+        self.assertEqual((first / "tokens.txt").read_text(), "model")
+
     def test_doctor_reports_supported_host(self):
         from . import doctor
 
@@ -1592,21 +1627,33 @@ class Stamped(Folder):
 class Launch(Folder):
     """Every capture of either suite runs through one launch, which refuses a changed input."""
 
+    def test_compiler_trap_is_independent_of_host_tmpdir(self):
+        # Simulate the mount over the host runtime directory during namespace setup.
+        host_tmp = self.root / "host-tmp"
+        host_tmp.mkdir()
+        with (patch.object(tempfile, "tempdir", str(host_tmp)),
+              self.assertRaisesRegex(RuntimeError, "go ran during a capture"),
+              supervisor.clean_env(self.root / "role") as env):
+            host_tmp.rename(self.root / "hidden")
+            subprocess.run(["go", "version"], env=env, check=False)
+
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"
         source.mkdir()
         evidence.mkdir()
+        relay = self.root / "peer/relay.log"
+        relay.parent.mkdir()
         (evidence / "profile.toml").touch()
         command = [sys.executable, "-c", """
 import os, signal, sys
 from pathlib import Path
 Path(sys.argv[1]).write_bytes(b"relay after bind\\n")
 os.kill(os.getpid(), signal.SIGKILL)
-""", self.root / "relay.log"]
+""", relay]
         stderr = io.BytesIO()
         with (patch.object(sys, "stderr", Mock(buffer=stderr)),
               self.assertRaises(subprocess.CalledProcessError) as failure):
-            supervisor.launch(command, source, evidence, 0)
+            supervisor.launch(command, source, evidence, 0, relay=relay)
         self.assertEqual(failure.exception.returncode, -signal.SIGKILL)
         self.assertEqual(stderr.getvalue(), b"relay after bind\n")
         self.assertFalse((evidence / "stderr.log").exists())
@@ -1675,8 +1722,9 @@ class Netns(unittest.TestCase):
         executable = root / "adapters" / cell.adapter / "run"
         executable.parent.mkdir(parents=True)
         executable.symlink_to(FIXTURES / "av")
+        executable.with_name("fixture.json").write_text(json.dumps(bend))
         self.log = work / "evidence/stderr.log"
-        with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
+        with (patch.object(transport, "ROOT", root),
               # Fixture runs publish no scores, so they do not need an idle host.
               patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
               # The fixture also disables the host monitor, so synthetic supervisor
@@ -1745,6 +1793,45 @@ class Netns(unittest.TestCase):
                 self.assertEqual(actual["verdict"]["scored_ms"], last["time_ms"] - first["time_ms"])
                 self.assertLess(actual["verdict"]["scored_bytes"], actual[cell.direction]["bytes"])
                 self.assertGreaterEqual(actual["verdict"]["offered_bytes"], actual["verdict"]["scored_bytes"])
+
+    def test_adapter_boundary(self):
+        ambient = dict.fromkeys(("MOQ_TEST", "HTTP_PROXY", "NODE_OPTIONS", "RUST_LOG", "GOMAXPROCS",
+                                 "TOKIO_WORKER_THREADS", "SSLKEYLOGFILE", "AV_FIXTURE", "UNDECLARED"), "ambient")
+        for cell in (SENDER, RECEIVER):
+            with self.subTest(cell=cell), patch.dict(os.environ, ambient):
+                self.capture(cell, inspect=True)
+                work = self.log.parent.parent
+                scratch = set()
+                for role in ("peer", "impaired"):
+                    own = work / role
+                    seen = json.loads((own / "seen.json").read_text())
+                    self.assertEqual(seen["pid1"][1:], ["-m", "runner.transport"])
+                    self.assertEqual(seen["stdin"], "")
+                    env = seen["env"]
+                    self.assertFalse(ambient.keys() & env.keys())
+                    self.assertEqual([env[key] for key in ("TZ", "LC_ALL", "NO_COLOR")], ["UTC", "C.UTF-8", "1"])
+                    # Nix's Python wrapper spells PYTHONNOUSERSITE=1 as "true".
+                    self.assertEqual(seen["no_user_site"], 1)
+                    self.assertEqual(env["HOME"], env["TMPDIR"])
+                    self.assertEqual(env["HOME"], env["XDG_RUNTIME_DIR"])
+                    scratch.add(env["HOME"])
+                    for value in ("profile.toml", "host.jsonl", "wire_series.jsonl", "impairment.json",
+                                  "stderr.log", "warmup_s", "scored_s", cell.scenario):
+                        self.assertNotIn(value, json.dumps(seen))
+                    self.assertNotIn("0.1", seen["argv"])
+                    files = list(map(Path, seen["files"]))
+                    self.assertEqual([file for file in files if file.name == "manifest.json"], [own / "manifest.json"])
+                    for flag in ("--manifest-out", "--output-video", "--output-audio", "--timestamps-out"):
+                        if flag in seen["argv"]:
+                            self.assertEqual(Path(seen["argv"][seen["argv"].index(flag) + 1]).parent, own)
+                self.assertEqual(len(scratch), 2)
+
+    def test_ignored_compilers_void_either_role(self):
+        for role in ("peer", "impaired"):
+            with self.subTest(role=role), self.assertRaises(RuntimeError) as failure:
+                self.capture(compile=role)
+            self.assertEqual(str(failure.exception).splitlines(),
+                             [f"{tool} ran during a capture" for tool in ("go", "cc", "esbuild", "esbuild")])
 
     def test_wireless_reverse_netem_seed_is_distinct(self):
         for scenario in ("3g", "lossy-wifi"):
@@ -1854,8 +1941,7 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
             (work / "evidence").mkdir()
             step = ('rate = { bits_per_second = 1000000, burst = 1500, queue = "100ms" }\n'
                     'steps = [{ at = "1s", bits_per_second = 500000 }]')
-            (work / "evidence/profile.toml").write_text(
-                f'name = "pair"\nshared = true\nseed = 1\n[up]\n{step}\n[down]\n{step}\n')
+            profile = f'name = "pair"\nshared = true\nseed = 1\n[up]\n{step}\n[down]\n{step}\n'
             def sample(count):
                 return dict(link=dict(stats64=dict(tx=dict(bytes=count))), qdiscs=[dict(bytes=count)])
 
@@ -1876,8 +1962,9 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
                   patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
-                transport.supervise("fixture", "sender", 0, 1, work, work, work)
-            report = json.loads((work / "impairment.json").read_text())
+                transport.supervise("fixture", "sender", 0, 1, work, work, work, work / "evidence",
+                                    profile, {"impaired": {}, "peer": {}})
+            report = json.loads((work / "evidence/impairment.json").read_text())
             self.assertEqual(report["pids"], {"peer": 2, "impaired": 3})
             self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])
             self.assertEqual([row["time_ms"] for row in report["scored"]], [0, 1000])

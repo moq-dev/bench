@@ -344,7 +344,7 @@ class Live(unittest.TestCase):
         """Kill one real exporter after its rung has sent frames, before the clip ends."""
         work = self.root / "killed"
         work.mkdir()
-        report = work / "moq-impaired/report.out"
+        report = work / "impaired/moq-impaired/report.out"
         killed = False
 
         def sample(waits):
@@ -367,7 +367,7 @@ class Live(unittest.TestCase):
         self.assertTrue(killed)
         stderr = (work / "evidence/stderr.log").read_text()
         self.assertIn("video/mid exporter exited before clip end", stderr)
-        relay = (work / "relay.log").read_text()
+        relay = (work / "peer/relay.log").read_text()
         self.assertIn("listening", relay)
         self.assertIn(relay, stderr)
 
