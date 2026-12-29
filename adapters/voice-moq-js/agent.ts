@@ -226,8 +226,11 @@ async function listen(subscribed: () => void) {
 		}
 		if (timedOut) break;
 		let finished = false;
+		let root: Json.Snapshot.Consumer<Catalog.Root> | undefined;
+		let track: Moq.Track.Subscriber | undefined;
+		let consumer: Container.Consumer | undefined;
 		try {
-			const root = new Json.Snapshot.Consumer<Catalog.Root>({
+			root = new Json.Snapshot.Consumer<Catalog.Root>({
 				track: broadcast.track(Catalog.TRACK),
 				schema: Catalog.RootSchema,
 				priority: Catalog.PRIORITY.catalog,
@@ -247,7 +250,7 @@ async function listen(subscribed: () => void) {
 			const [id, rendition] = entry;
 			if (rendition.codec !== "opus" || rendition.container.kind !== "legacy") throw new Error("expected Opus");
 			config_ = rendition;
-			const track = broadcast.track(Catalog.track(rendition, id)).subscribe(
+			track = broadcast.track(Catalog.track(rendition, id)).subscribe(
 				Container.subscription(delay, {
 					// Speech is transcribed in order, so a backlog is worth reading from its start.
 					ranges: [{ priority: Catalog.PRIORITY.audio, order: "ascending" }],
@@ -256,7 +259,10 @@ async function listen(subscribed: () => void) {
 			subscriptions++;
 			subscribed();
 			signal("budget", { max_latency_ms: delay.max?.asMillis() });
-			const consumer = new Container.Consumer(track, { format: new Container.Legacy.Format(rendition), delay });
+			consumer = new Container.Consumer(track, { format: new Container.Legacy.Format(rendition), delay });
+			// Container.Consumer owns the subscriber after construction. Keep the local reference only
+			// so a constructor failure can close the subscription that was created immediately before it.
+			track = undefined;
 			for (;;) {
 				const next = await Promise.race([consumer.next(), timeout]);
 				if (next === expired) {
@@ -285,11 +291,16 @@ async function listen(subscribed: () => void) {
 			}
 			// A track that broke off instead of finishing throws from next().
 			finished = true;
-			root.close();
 		} catch (error) {
 			if (failure) throw failure;
 			if (decoder.state === "closed") throw error;
 			console.error("uplink interrupted", error);
+		} finally {
+			// Close the reader and any subscription whose ownership was not transferred after an
+			// interrupted track or a constructor failure.
+			consumer?.close();
+			track?.close();
+			root?.close();
 		}
 		if (finished) break;
 		if (following.active.peek() === broadcast) {

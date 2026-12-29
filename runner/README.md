@@ -72,9 +72,11 @@ destination to compare different builds.
 
 With `--keep-failed`, inspect `<output>.failed/work/` for raw captures,
 timestamps, and manifests, and `work/evidence/` for the profile, host log, and
-supervisor/adapter stderr. If validation fails after grading, completed grades
-remain under `graded/`. Each failure gets its own suffix; these directories may
-hold large raw media files.
+supervisor/adapter stderr. A/V keeps each role's manifest and scratch outputs
+in `work/impaired/` or `work/peer/`. On a successful capture the runner moves
+the receiver's media and timestamps to `work/` for grading. If validation
+fails after grading, completed grades remain under `graded/`. Each failure
+gets its own suffix. These directories may hold large raw media files.
 
 ### Fast MoQ inner loop
 
@@ -182,8 +184,17 @@ crosses the impaired link. All file paths are absolute.
    clocks first).
 4. Drain the capture and exit zero within 20 seconds of the other role.
 
-Neither role learns the warmup, scenario, or profile. Disable fallback paths and
-reject renegotiations that leave this contract.
+Only the supervisor receives the profile and scoring window, over stdin.
+The runner keeps evidence outside the adapter workspace during capture.
+Each role gets a separate manifest directory, home and temporary space.
+Only `--control-dir` is shared for signaling. This separates the adapter
+contract on a shared filesystem. Host isolation for untrusted code remains
+the responsibility of the secretless measurement job.
+
+The A/V runner passes only runtime paths from the host, sets UTC and the
+C.UTF-8 locale, and traps build tools on `PATH` and via `ESBUILD_BINARY_PATH`.
+Even a build attempt whose exit status the adapter ignores voids the capture.
+Disable fallback paths and reject renegotiations that leave this contract.
 
 If an adapter of either suite compiles or bundles anything, put that in an
 executable `build` beside `run`. The runner runs it once before the first
@@ -196,11 +207,14 @@ modes; `moq-js-direct` (`direct-browser-server`) runs both modes everywhere.
 
 ### Runtime manifest (`adapter.json`)
 
-Each role reports live session metrics or selected ICE stats. When `peer` hosts
-a relay or SFU, it reports the live server/worker PID in the capture namespace
-as `server_pid`. The runner merges both manifests into `adapter.json` (rejecting
-any disagreement) and retains the peer's report under `peer`. Example for a
-browser P2P run:
+Both roles report `adapter`, `mode`, `topology`, `transport`, and the versions of
+the components they run. Shared observations must agree. The sender reports
+encoder settings, quality limits, publisher reports and transmitted layers.
+The receiver reports the decoder, native sizes, presentation timing, playout
+bounds and relay catalog. Only `peer` reports the live relay or SFU process
+as `server_pid` and the SFU's `simulcast.sfu_rids`. The runner checks ownership
+before merging the observations into `adapter.json` and retaining the peer's
+report under `peer`. A browser P2P example follows with that copy omitted.
 
 ```json
 {
@@ -215,6 +229,7 @@ browser P2P run:
   "ice_pair": {"local": "10.231.0.1:43127", "remote": "10.231.0.2:48430"},
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224},
+  "decoded_sizes": {"1280x720": 1200},
   "receiver": {"presentation": {
     "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "display_feedback_ms": -0.2, "scanout_ms": 16.6, "audio_output_ms": 30,
     "decoded_frames": 1200, "presented_frames": 1180, "estimated_frames": 20
@@ -242,10 +257,12 @@ browser P2P run:
   The runner voids Clean on any CPU limitation (`> 0`) and impaired captures
   above 2%. Every browser A/V row drains for 10 s plus its requested playout
   floor, including on Clean.
-- **Native resolution histogram:** Chromium WebRTC adapters (and any other
-  adapter reporting it) must include `decoded_sizes` from
-  [the track writer](../adapters/chromium/), matching every frame in
-  `timestamps.json` (warmup included).
+- **Native resolution histogram:** Every receiver reports `decoded_sizes`
+  before scaling, matching every frame in `timestamps.json` including warmup.
+- **Playout bounds:** For any requested bound, report all four requested and
+  applied fields in `latency_budget`. Each supported bound must match exactly.
+  Chromium WebRTC reports a null ceiling. Fixed-delay MoQ players report both
+  applied bounds as null unless both requested bounds are equal.
 
 ### Presentation
 
@@ -316,7 +333,9 @@ requires 720p.
 
 Report `encoded_bytes` under `up` (sender mode) or `down` (receiver mode),
 counting encoded H.264 and Opus payload bytes offered to that leg before network
-loss across all transmitted layers.
+loss across all transmitted layers. The impaired sender reports `up`. In
+receiver mode `peer` reports `down`, except on LiveKit where the impaired
+receiver reads egress from RTCP sender reports.
 
 ### Link samples
 
