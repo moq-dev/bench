@@ -125,6 +125,8 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         agent=dict(**endpoint, peer_history=peers, tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
     if topology in ("relay", "sfu"):
         value["agent"]["server_pid"] = 4
+    if row.presentation == "browser":
+        value["presentation"] = {"device": "room"} if policy["kind"] == "aec" else {"audio_output_ms": SPEAKER["audio_output_ms"]}
     if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
