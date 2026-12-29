@@ -138,6 +138,3 @@ Implementation steps:
 ## Hosts
 
 - linux - A/V and Voice runner, grader, and publish test suites run on Linux
-
-## Related
-
