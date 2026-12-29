@@ -72,7 +72,6 @@ Implementation steps:
 
 ## Required
 
-- [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md) - settles `publish/fixtures/` replacement cleanly first
 - [Make Voice grading fail-closed, stamp A/V atomically, and lock published epochs](/quest/m3/fail-closed-grader-and-epoch-locks.md) - settles `grader/voice/score.py` and `profiles/LOCK.json` cleanly first
 
 ## Hosts
