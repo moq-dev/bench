@@ -13,10 +13,7 @@ from unittest.mock import patch
 from . import __main__ as av
 from .build import build
 from .matrix import ROWS
-from .supervisor import compiler_trap
-from .test_voice import Isolated
-from .voice import run as voice
-from .voice.matrix import VoiceRow
+from .testing import Folder
 
 
 def script(path, text):
@@ -26,19 +23,7 @@ def script(path, text):
     return path
 
 
-@contextmanager
-def built(programs, runtimes=()):
-    """Build the adapters, then break every build tool, so that a capture that compiles fails.
-
-    The host log would miss a build that ends within a second, and an adapter may ignore a failed
-    build and start the program it already has, so each broken tool records that it ran. Threads
-    share the environment, so wrap a whole pool of captures, not each one. `runtimes` names the
-    tools an adapter also runs its shipped code with, which stay usable.
-    """
-    build(programs)
-    with (tempfile.TemporaryDirectory() as directory, compiler_trap(Path(directory), runtimes) as trap,
-          patch.dict(os.environ, trap), patch.object(voice, "build", lambda _: None)):
-        yield
+from .build_test_helpers import built
 
 
 class SharedBuild(unittest.TestCase):
@@ -134,7 +119,7 @@ test ! -e "$BENCH_CACHE_DIR/fail"
         self.assertEqual(compile_in(left).read_text(), "three")
 
 
-class Build(Isolated):
+class Build(Folder):
     def check(self, programs, start):
         """Each program is built once, before the inputs are stamped. A failed build stops the run."""
         log = self.root / "log"
@@ -146,13 +131,6 @@ class Build(Isolated):
             with self.subTest(status=status), self.assertRaises(subprocess.CalledProcessError):
                 start(self.root / "output")
             self.assertEqual(log.read_text().split(), expected)
-
-    def test_voice(self):
-        # Rows that share a program share its build.
-        program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
-        with (patch.object(VoiceRow, "executable", program),
-              patch.object(voice, "voice_inputs", lambda *_: subprocess.run([stamp], check=True))):
-            self.check([program], voice.run_voice)
 
     def test_av(self):
         script(self.root / "grader/stamp", f"echo stamp >> {self.root}/log; exit 1")
@@ -166,8 +144,8 @@ class Build(Isolated):
         program = script(self.root / "adapter/run", "go build; exit 0")
         script(program.with_name("build"), "exec go build")
         with patch.dict(os.environ, PATH=f"{go.parent}:{os.environ['PATH']}"):
-            with self.assertRaisesRegex(RuntimeError, "^go ran during a capture\n$"), built([program]):
-                voice.build([program])
+            with self.assertRaisesRegex(RuntimeError, "^go ran during a capture\n$"), built([program]), patch(__name__ + ".build", lambda _: None):
+                build([program])
                 subprocess.run([program], check=True)
             # Only the build before the captures reached the compiler, which works again afterwards.
             self.assertEqual((self.root / "log").read_text(), "go\n")

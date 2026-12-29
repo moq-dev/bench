@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, validate
-from .. import bundle as evidence
+from .. import common as evidence
 from .matrix import POLICY, VOICE_SEEDS, VoiceCell, voice_matrix
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
