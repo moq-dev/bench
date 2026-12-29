@@ -4,7 +4,7 @@ A static Astro site built from [published runs](../publish/README.md), plus a Cl
 
 ## Local development
 
-Build once with synthetic data using `nix develop .#publish --command just site` (or the full shell), or run the build, local Worker preview, and test suite step by step:
+Build once with synthetic data using `nix develop --command just site` (when `just` is installed on the host), or use the lighter `.#publish` shell to run the build, local Worker preview, and test suite step by step:
 
 ```bash
 nix develop .#publish --command bun install --cwd site --frozen-lockfile

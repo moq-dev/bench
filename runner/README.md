@@ -25,8 +25,10 @@ nix develop --command just smoke
 ```
 
 Download and verify all pinned media, Voice corpus, perceptual model, and ASR
-inputs ahead of offline runs with `nix develop --command just prefetch`
-(accepts `--suite av|voice|all` and `--cache PATH`).
+inputs ahead of offline media and grading work with
+`nix develop --command just prefetch` (accepts `--suite av|voice|all` and
+`--cache PATH`). Adapter build steps may still need their normal toolchain
+inputs.
 
 The `just` recipes default to `runs/1/new-run` (`just av`),
 `runs/voice-epoch-3/new-run` (`just voice`), and `.tmp/smoke` (`just smoke`).
@@ -56,8 +58,9 @@ quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter web
 quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1 --resume
 ```
 
-Any filter, latency override, `--keep-failed`, or `--resume` makes the run
-diagnostic. Diagnostics never write `index.json`, grade one seed at a time, and
+Any filter, A/V latency override, `--keep-failed`, or `--resume` makes the run
+diagnostic (a Voice latency override also requires a filter or another
+diagnostic flag). Diagnostics never write `index.json`, grade one seed at a time, and
 save each accepted directory immediately. Add `--resume` to reuse accepted seeds
 after a failure: the runner compares evidence hashes in `.verified.json` and
 rechecks the active MoQ source identity, profile, transport, impairment, and

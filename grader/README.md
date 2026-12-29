@@ -149,9 +149,9 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   `time_to_720p_ms` (from recovery until the first full 1 s window with at least
   15 fresh frames, all at 1280×720) and `time_to_latency_ms` (first full 1 s
   window with at least 15 fresh frames, all within 50 ms above the pre-drop p95
-  latency). Both report `0` if unbroken across the step, or `null` if recovery
-  is not observed within the remaining scored window (or if no pre-drop baseline
-  exists).
+  latency, or `null` if no pre-drop baseline exists). Both report `0` if
+  unbroken across the step, or `null` if recovery is not observed within the
+  remaining scored window.
 - **Audio** shares [Voice alignment](voice/align.py). Search for 40 ms
   anchors at 12 kHz after filtering to 300–5,000 Hz. Refine at 48 kHz,
   requiring each 10 ms step to have normalized correlation at least 0.5,

@@ -54,14 +54,14 @@ Audio-only turn-taking calls (Opus 48 kHz mono at 32 kbps, plus explicit raw 24 
 
 ### Check the host and run a smoke capture
 
-On Linux, check prerequisites and run a single diagnostic capture inside the Nix dev shell (no `quest` installation required):
+On Linux, check prerequisites and run a small diagnostic capture (`webrtc-chrome-p2p` on `clean` and `low-bw` across all three seeds) inside the Nix dev shell (no `quest` installation required):
 
 ```bash
 nix develop --command just doctor
 nix develop --command just smoke
 ```
 
-Download and verify all pinned media, Voice corpus, perceptual weights, and ASR model inputs ahead of offline runs:
+Download and verify all pinned media, Voice corpus, perceptual weights, and ASR model inputs ahead of offline media and grading work (adapter build steps may still need their normal toolchain inputs):
 
 ```bash
 nix develop --command just prefetch
