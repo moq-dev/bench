@@ -347,22 +347,25 @@ class VoiceRunner(Isolated):
         captured = []
 
         def capture(row, latency, source, work, *, real=run.capture, **options):
-            real(row, latency, source, work, **options)
-            seed = json.loads((work / "backend.json").read_text())["seed"]
-            captured.append(seed)
-            for role in ("caller", "agent"):
-                path = work / f"{role}.json"
-                data = json.loads(path.read_text())
-                data["versions"]["fixture"] = f"1.0.{seed}"
-                path.write_text(json.dumps(data))
+            return real(row, latency, source, work, **options)
 
-        with patch.object(run, "capture", capture):
+        real_record = run.record
+        calls = []
+
+        def record(*args, **kwargs):
+            pins = real_record(*args, **kwargs)
+            calls.append(args[1])
+            if len(calls) > 1:
+                pins = {**pins, "agent.moq": f"drift-{args[1]}"}
+            return pins
+
+        with patch.object(run, "capture", capture), patch.object(run, "record", record):
             for resume in (False, True):
                 with self.subTest(resume=resume), self.assertRaisesRegex(ValueError, "changed versions"):
                     run.run_voice(output, adapter=cell.adapter, profile=cell.profile, max_latency_ms=800, resume=resume)
                 self.assertEqual(list((output / cell.path).iterdir()), [output / cell.path / "1"])
         # Reusing the first seed also requires rechecking its non-default latency.
-        self.assertEqual(captured, [1, 2, 2])
+        self.assertEqual(calls, [1, 2, 2])
 
     @on_linux
     @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
