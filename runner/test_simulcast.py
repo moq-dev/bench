@@ -103,6 +103,16 @@ class Simulcast(unittest.TestCase):
         for rids in (None, ["q", "h", "x"], ["q", "h", "h"]):
             self.reject(SENDER, "simulcast", good, "sfu_rids", "sfu_rids", value=rids)
 
+    def test_software_encoder_on_every_transmitting_layer(self):
+        for name in ("h264_NVENC", "VA-API", "unknown", " N/A "):
+            # Matching names cannot make a hardware or missing backend valid.
+            observed = sfu()
+            for layer in observed["layers"]:
+                layer["encoder"] = name
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "encoder backend"):
+                simulcast.verify(CLEAN, {"simulcast": observed})
+        self.reject(CLEAN, "simulcast", sfu(), "hardware encoder", "layers", 2, "encoder", value="VideoToolbox")
+
     def test_bad_layers(self):
         good = sfu()
         for reason, *path, value in (

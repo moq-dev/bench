@@ -35,7 +35,7 @@ def browser(args, work):
         raise ValueError(f"Chromium dialed {observed['hop']}, but the server saw {seen}")
     manifest = sent(args, observed) if args.sending else received(args, observed, decoded, work)
     return manifest | {
-        "transport": observed["transport"], "hop": observed["hop"],
+        "topology": "direct-browser-server", "transport": observed["transport"], "hop": observed["hop"],
         "connection": {args.role: {key: observed[key] for key in ("dials", "sessions")}},
         "versions": {"moq": (PAGE / "revision").read_text(), "chromium": observed["chromium"]},
         "ends": {args.role: f"browser: Chromium {observed['chromium']}"}}
@@ -63,9 +63,7 @@ def server(args, work, stack):
                else native.play(args, stack, work, connection))
     process.find(rf"listening addr=\S+:{PORT}\b")
     native.publish(args.control_dir / "server.json", {"port": PORT, "pin": pin(process, args.local_ip)})
-    native.accept(args, process, PORT)
-    # WebTransport runs over HTTP/3, while another `moq` would dial raw QUIC.
-    process.find(r"accepted host=.* alpn=h3$")
+    _, transport = native.accept(args, process, PORT)
     if args.sending:
         native.start(args, process)
         reader = native.report(stack, work, process)
@@ -86,7 +84,8 @@ def server(args, work, stack):
         process.child.send_signal(native.signal.SIGINT)
         manifest = native.received(args, process, work, clocks, restamped=True)
     version = subprocess.check_output([native.TOOLS / "bin/moq", "--version"], text=True).strip()
-    return manifest | {"topology": "direct-browser-server", "ends": {args.role: f"server: {version}"},
+    return manifest | {"topology": "direct-browser-server", "transport": transport,
+                       "ends": {args.role: f"server: {version}"},
                        "versions": {"moq": (native.TOOLS / "revision").read_text()}}
 
 

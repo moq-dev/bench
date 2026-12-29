@@ -96,8 +96,7 @@ Implementation steps:
     - A/V (`runner/bundle.py`): verify `timeline.jsonl` rows have monotonic
       `capture_index`/`capture_ms`, valid `phase`, `width`/`height`,
       `resolution_histogram` of steady rows matches `report.json`,
-      `unreadable_frames` matches `report.json`, and `decoded_sizes` (when
-      present, or unconditionally once `harden-av-manifest-contract` lands)
+      `unreadable_frames` matches `report.json`, and `decoded_sizes`
       matches all timeline frame sizes.
     - Voice (`runner/voice/bundle.py`): verify `voice-timeline.jsonl` and
       `reply-timeline.jsonl` rows match `(EPOCH, SCHEMA_VERSION, SUITE)`,
@@ -142,4 +141,3 @@ Implementation steps:
 
 ## Related
 
-- [Enforce per-role ownership, decoded_sizes, and latency bounds in A/V adapter.json](/quest/m3/harden-av-manifest-contract.md) - strengthens the A/V manifest checks invoked by `verify_seed()`

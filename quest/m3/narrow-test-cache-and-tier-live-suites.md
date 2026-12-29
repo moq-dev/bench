@@ -65,6 +65,16 @@ Settled decisions (2026-12-28, agent audit & review round 1):
   shell because `adapters/test_install_scripts.py:16-17` reads
   `BENCH_LIVEKIT_CLIENT` and `BENCH_MEDIASOUP_SFU`).
 
+Decided 2026-12-29 (maintainer, `/quest-back`):
+
+- ✅ Move the 5 heavy multi-scenario live netem suites (`voice-moq-js`,
+  `voice-moq-native-netem`, `voice-websocket-tcp-netem`, `voice-webrtc-chrome`,
+  `moq-native` live) to `gate` tier, keep fast unit tests in `pr` tier, and
+  drop `--all` from `just check` so `just check` becomes a `<30 s` diff-scoped
+  inner loop while `just ci` and `.githooks/pre-push` still enforce the full
+  gate suite (rejected: keep `--all` on `just check`; keep one live smoke cell
+  per adapter in `pr`; keep all 5 heavy live matrices in `pr`).
+
 Implementation steps:
 
 - **Sever unnecessary cross-suite Python import edges**:
@@ -112,14 +122,13 @@ Implementation steps:
     shell for `BENCH_LIVEKIT_CLIENT` / `BENCH_MEDIASOUP_SFU`).
   - Add `after = ["voice-moq-native"]` to `[tests.voice-moq-native-netem]` in
     `quest.toml` (keeping `--release` on both).
-- **Apply the maintainer's chosen PR-vs-gate tiering (`## Waiting`)**:
-  - Implement whichever option the maintainer selects below for the 5 heavy
-    live netem suites (`voice-moq-js`, `voice-moq-native-netem`,
-    `voice-websocket-tcp-netem`, `voice-webrtc-chrome`, `moq-native` live) and
-    `justfile`'s `just check` `--all` flag, splitting fast unit classes
-    (`test_evidence.py`, `Manifest`, non-`Live` `moq-native` tests) into `pr`
-    tier if live matrices move to `gate`, and updating `test_cache.py`
-    accordingly.
+- **Apply the maintainer's chosen PR-vs-gate tiering**:
+  - Move the 5 heavy multi-scenario live netem suites (`voice-moq-js`,
+    `voice-moq-native-netem`, `voice-websocket-tcp-netem`,
+    `voice-webrtc-chrome`, `moq-native` live) to `gate` tier, split fast unit
+    classes (`test_evidence.py`, `Manifest`, non-`Live` `moq-native` tests)
+    into `pr` tier, drop `--all` from `justfile`'s `just check`, and update
+    `test_cache.py` accordingly.
 - **Validation**:
   - Verify `python3 -m unittest -v test_cache` and `quest check` pass.
   - Probe `test_cache.covers` on `grader/voice/score.py`,
@@ -128,19 +137,11 @@ Implementation steps:
     drops as expected.
   - Run `just check` and `just ci` on Linux.
 
-## Waiting
-
-- Maintainer: How should PR-tier `just check` handle the 5 heavy multi-scenario live netem suites (`voice-moq-js`, `voice-moq-native-netem`, `voice-websocket-tcp-netem`, `voice-webrtc-chrome`, `moq-native` live)? Today `pr` holds 33 of 37 tasks and `just check` passes `--all`, making `just check` take 151.5 s p50 / 547.1 s p95 with a 36.5% fail rate, while `just ci` (gate tier, `--all`) still runs before every push via `.githooks/pre-push`.
-  - Move full live netem suites to `gate` tier, keep unit tests in `pr`, and drop `--all` from `just check` (Recommended) - makes `just check` a <30 s diff-scoped inner loop matching `voice-webrtc-livekit-live`, `voice-webrtc-pion-live`, and `build-live` in `gate`, while `just ci` / pre-push still runs the full gate suite
-  - Move full live netem suites to `gate` tier, keep unit tests in `pr`, and keep `--all` on `just check` - preserves full-repo `just check` caching checks while still taking the 5 heavy live matrices out of PR tier
-  - Keep one live smoke cell per adapter in `pr` tier and move the full multi-scenario matrices to `gate` (keeping `--all` on `just check`) - keeps real netns smoke coverage in `just check` at modest extra wall-clock and slot cost
-  - Keep all 5 live netem suites in `pr` tier and keep `--all` on `just check` - land only the zero-tradeoff cache-scope narrowing, `dev_shell = "publish"`, and Cargo serialization
-
 ## Hosts
 
 - linux - cache-scope checks and full gate-tier live suite verification run on Linux
 
 ## Related
 
-- [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - fixes `voice-moq-js` memory and reliability
+- [Diagnose and verify voice-moq-js memory and reliability fixes](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - tracks the remaining uncontended live-suite verification
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually removes the remaining Cargo crate altogether

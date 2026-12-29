@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Install pinned dependencies locally in CI and share them across fresh worktrees."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
+from runner.build_cache import cached, key
+
+os.chdir(root)
+modules = Path("site/node_modules")
+inputs = [Path("site/package.json"), Path("site/bun.lock")]
+
+
+def install(output):
+    for path in inputs:
+        shutil.copyfile(path, output.parent / path.name)
+    subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=output.parent, check=True)
+
+
+if os.environ.get("CI") in ("true", "1") or (modules.is_dir() and not modules.is_symlink()):
+    if modules.is_symlink():
+        modules.unlink()
+    subprocess.run(["bun", "install", "--cwd", "site", "--frozen-lockfile"], check=True)
+else:
+    version = subprocess.check_output(["bun", "--version"], text=True).strip()
+    cached("site-modules", lambda: key(inputs, version), modules, install)
