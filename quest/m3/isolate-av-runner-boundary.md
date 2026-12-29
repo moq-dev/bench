@@ -2,12 +2,15 @@
 
 ## Goal
 
-Make it structurally impossible for A/V adapters to read `profile.toml`, learn
-`warmup_s`/`scored_s`, read or tamper with the other role's outputs or
+Ensure A/V adapters are never given `profile.toml`, `warmup_s`/`scored_s`,
 runner-owned evidence (`wire_series.jsonl`, `host.jsonl`, `impairment.json`),
-inherit stray ambient environment variables, or invoke compilers/bundlers during
-live captures (`AGENTS.md` Rules 2, 4, and 5) without changing published
-Epoch 1 A/V evidence schemas.
+or the other role's outputs through their CLI arguments, `argv`, environment,
+or passed directories, and prevent stray ambient environment variables or
+compilers/bundlers from running during live captures (`AGENTS.md` Rules 2, 4,
+and 5) without changing published Epoch 1 A/V evidence schemas. (This closes
+all contract-boundary and ambient-env leaks without adding per-role kernel
+mount namespaces; host-level untrusted-code isolation stays at the
+`bench.yml` secretless `measure` boundary.)
 
 ## Plan
 
@@ -48,7 +51,7 @@ Implementation steps:
 - **Separate runner-private state from disjoint per-role adapter dirs**
   (`runner/transport.py`, `runner/supervisor.py`, `runner/__main__.py`):
   - Create a runner-private directory (e.g. a sibling temp dir or `runner/` dir
-    with `0o700` never passed to adapters) holding `profile.toml`, `host.jsonl`,
+    never passed to adapters) holding `profile.toml`, `host.jsonl`,
     `wire_series.jsonl`, `impairment.json`, and `stderr.log`, completely outside
     the adapter directories `work/impaired/` and `work/peer/`.
   - Pass `--manifest-out work/<role>/manifest.json` and, for the receiving role,
@@ -97,11 +100,12 @@ Implementation steps:
   - Update existing tests that read `work / "evidence/..."` or
     `work / "relay.log"` directly (`runner/test_runner.py`,
     `adapters/moq-native/test_adapter.py`).
-  - Add adversarial tests in `runner/test_runner.py` proving an A/V adapter
-    cannot find `profile.toml`, `wire_series.jsonl`, `host.jsonl`, `warmup_s`,
-    or the other role's manifest under its passed paths or `/proc/1/cmdline`,
-    does not inherit ambient `MOQ_*`/`HTTP_PROXY`/`NODE_OPTIONS`, and fails loud
-    if it invokes `go`/`cc`/`esbuild` during capture.
+  - Add adversarial tests in `runner/test_runner.py` proving `profile.toml`,
+    `wire_series.jsonl`, `host.jsonl`, `warmup_s`/`scored_s`, and the other
+    role's manifest are absent from every directory passed to an A/V adapter
+    and from `/proc/1/cmdline`, that ambient `MOQ_*`/`HTTP_PROXY`/`NODE_OPTIONS`
+    do not reach the adapter, and that invoking `go`/`cc`/`esbuild` during
+    capture fails loud.
   - Run `just check` and `just ci`.
 
 ## Hosts

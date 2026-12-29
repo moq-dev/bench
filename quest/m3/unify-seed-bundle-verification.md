@@ -48,12 +48,16 @@ Grounded in audit of `runner/__main__.py`, `runner/bundle.py`,
 
 Decided 2026-12-29 (afk, /quest-afk):
 
-- ✅ Introduce ONE shared pure-function `verify_seed(path, cell, seed, *,
-  diagnostic=False)` in `runner/bundle.py` (A/V) and `runner/voice/bundle.py`
-  (Voice) called by `accept()`, `recheck()`, and `publish/{run,voice}.py:capture()`
-  so capture acceptance, diagnostic resume, and public upload cannot drift
-  (rejected: patch each of the three call sites independently, which guarantees
-  future drift).
+- ✅ Introduce ONE shared pure-function `verify_seed(...)` in `runner/bundle.py`
+  (A/V: `verify_seed(path, cell, seed, *, diagnostic=False, preview=False)`)
+  and `runner/voice/bundle.py` (Voice: `verify_seed(path, cell, seed, *,
+  min_latency_ms=None, max_latency_ms=None, diagnostic=False, preview=False)`,
+  carrying Voice's diagnostic latency overrides since `VoiceCell` has no latency
+  fields) called by `accept()`, `recheck()`, and `publish/{run,voice}.py:capture()`,
+  updating `runner/batch.py:100` to pass `seed` into `accept(cell, seed, work,
+  destination)` so capture acceptance, diagnostic resume, and public upload
+  cannot drift (rejected: patch each of the three call sites independently,
+  which guarantees future drift).
 - ✅ Bring `publish/synthetic.py` and `publish/synthetic_voice.py` into full
   structural compliance with `verify_seed()` (real `wire_bytes_series.jsonl`,
   full `presentation.json`, consistent `timeline.jsonl` / `decoded_sizes`, and
@@ -105,12 +109,19 @@ Implementation steps:
 - **Collapse `accept()`, `recheck()`, and `publish/*/capture()` onto
   `verify_seed()`**:
   - `runner/bundle.py:verify_seed(path, cell, seed, *, diagnostic=False,
-    preview=False)` and `runner/voice/bundle.py:verify_seed(...)`: hash
-    required evidence, reject unexpected files (allowing `.verified.json` only
-    when `diagnostic` or `preview`), verify `profile.toml`, adapter manifest,
-    impairment report + wire series, `presentation.json`, `report.json`,
-    timelines, `transcript.json` (Voice), Clean gate, and `host.verify_log()`
-    when present.
+    preview=False)` and `runner/voice/bundle.py:verify_seed(path, cell, seed, *,
+    min_latency_ms=None, max_latency_ms=None, diagnostic=False, preview=False)`:
+    hash required evidence, reject unexpected files (allowing `.verified.json`
+    only when `diagnostic` or `preview`), verify `profile.toml`, adapter
+    manifest (using the supplied `min_latency_ms`/`max_latency_ms` overrides for
+    Voice diagnostics, or the scenario policy defaults when `None`), impairment
+    report + wire series, `presentation.json`, `report.json`, timelines,
+    `transcript.json` (Voice), Clean gate, and `host.verify_log()` when present.
+  - Update `runner/batch.py:100` (and its callers/tests in `runner/__main__.py`,
+    `runner/voice/run.py`, and `runner/test_batch.py`) so `accept(cell, seed,
+    work, destination)` receives `seed` directly, and pass the effective
+    diagnostic `min_latency_ms`/`max_latency_ms` into Voice `accept()` and
+    `recheck()`.
   - Replace duplicated checks in `runner/__main__.py:{accept,recheck}`,
     `runner/voice/run.py:{accept,recheck}`, `publish/run.py:capture`, and
     `publish/voice.py:capture` with direct calls to `verify_seed()` (removing
@@ -138,4 +149,3 @@ Implementation steps:
 - [Reject untrusted tarball links in upload and re-verify host.jsonl contention at publish](/quest/m3/harden-upload-tarball-and-host-recheck.md) - adds `host.verify_log()` and tarball/symlink safety alongside `verify_seed()`
 - [Enforce per-role ownership, decoded_sizes, and latency bounds in A/V adapter.json](/quest/m3/harden-av-manifest-contract.md) - strengthens the A/V manifest checks invoked by `verify_seed()`
 - [Require per-role component pins and bilateral runtime checks in Voice adapter.json](/quest/m3/harden-voice-manifest-contract.md) - strengthens the Voice manifest checks invoked by `verify_seed()`
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - touches `publish/voice.py` and `publish/synthetic_voice.py`

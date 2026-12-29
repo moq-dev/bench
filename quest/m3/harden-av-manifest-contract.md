@@ -95,11 +95,17 @@ Implementation steps:
   - In `runner/transport.py:verify()`:
     - Reject `applied_min_ms != applied_max_ms` when both are non-null on a
       `can_decoupled=False` row.
-    - When `min_req` or `max_req` is requested and enforceable by the row
-      (`row.can_floor_min` / `row.can_cap_max`, and either `row.can_decoupled`
-      or `min_req == max_req` or the other bound is `None`), require the
-      corresponding `applied_*_ms` to equal the requested value (rejecting
-      silent `null` or mismatched values).
+    - When `min_req` or `max_req` is requested and enforceable by the row—that
+      is, `row.can_floor_min` / `row.can_cap_max` holds AND either
+      `row.can_decoupled` is true or `min_req is not None and min_req ==
+      max_req` (matching stock `moq play` and `@moq/watch`, which support only
+      `auto` or a fixed equal delay until `moq#13803`, and honoring `AGENTS.md`
+      Rule 3's requirement to report `null` when only one bound is set on a
+      `can_decoupled=False` row)—require the corresponding `applied_*_ms` to
+      equal the requested value (rejecting silent `null` or mismatched values).
+      When `not row.can_decoupled` and `min_req != max_req` (including one-sided
+      bounds like `(None, 500)` or `(200, None)`), require both `applied_min_ms`
+      and `applied_max_ms` to be `null`.
     - Share the software-only backend check with `runner/simulcast.py` so every
       active `simulcast.layers[*].encoder` also fails loud on hardware encoder
       names or `"unknown"`/`"n/a"`.
@@ -110,9 +116,10 @@ Implementation steps:
     `runner/test_simulcast.py` covering missing shared fields on one role,
     non-owning role spoofing `encoded_bytes`/`server_pid`/`decoded_sizes`,
     `"synthetic"` injection in live `merge()`, missing `decoded_sizes` on MoQ
-    rows, silent `null` or wrong `applied_*_ms` in `latency_budget`, decoupled
-    bounds on a `can_decoupled=False` row, and hardware encoder on a simulcast
-    layer.
+    rows, silent `null` or wrong `applied_*_ms` in `latency_budget` (while
+    still accepting `(None, None)` applied bounds on one-sided `(None, 500)`
+    diagnostics for `can_decoupled=False` MoQ rows), decoupled bounds on a
+    `can_decoupled=False` row, and hardware encoder on a simulcast layer.
   - Run `just check` and `just ci`.
 
 ## Hosts

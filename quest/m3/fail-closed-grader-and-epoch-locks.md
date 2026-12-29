@@ -98,15 +98,17 @@ Implementation steps:
 - **Add `profiles/LOCK.json` and epoch-immutability / cross-repo consistency
   tests**:
   - Create `profiles/LOCK.json` recording exact SHA-256 digests of every
-    published immutable epoch file (`profiles/voice-epoch-1/policy.toml`,
-    `profiles/voice-epoch-2/policy.toml`, `profiles/voice-epoch-3/policy.toml`).
+    published immutable epoch file declared in `profiles/voice/epochs.toml`
+    (`profiles/voice-epoch-1/policy.toml`, `profiles/voice-epoch-2/policy.toml`,
+    `profiles/voice-epoch-3/policy.toml`, plus A/V `profiles/epoch-1/` once
+    launched).
   - Add a PR-tier test (covered by `quest.toml` on `profiles/**`, `grader/**`,
     `site/src/lib/data.ts`) verifying:
     - Every file listed in `profiles/LOCK.json` matches its recorded SHA-256.
-    - Every historical `profiles/voice-epoch-<N>/` with `N < active` (and
-      `N == active` once published) is present in `profiles/LOCK.json`.
-    - Active epoch and `schema_version` agree across `profiles/`, `grader/`,
-      and `site/src/lib/data.ts`'s `KNOWN`.
+    - Every published epoch in `profiles/voice/epochs.toml` (`<= active`) is
+      present in `profiles/LOCK.json`.
+    - Active epoch and `schema_version` agree across `profiles/voice/epochs.toml`,
+      `profiles/epoch-1/`, `grader/`, and `site/src/lib/data.ts`'s `KNOWN`.
 - **Validation**:
   - Update existing tests in `grader/test_voice.py`, `grader/test_golden.py`,
     `runner/test_voice.py`, and `adapters/voice_live.py` to supply explicit
@@ -126,6 +128,5 @@ Implementation steps:
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - relies on explicit pilot metadata from `corpus.json` so Epoch 4 never falls back to Epoch 1's 8-sample pilot
 - [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - coordinates explicit empty `downlink.wav` handling on non-recovered Epoch 4 `nat-rebind`
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - integrates with `profiles/voice/epochs.toml` once landed
 - [Make quick a true ~5-minute diagnostic loop with cached inputs and multi-core grading](/quest/m3/fast-quick-inner-loop.md) - benefits from atomic A/V `grader/stamp.py` when populating `$BENCH_CACHE_DIR/stamped/`
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - locks `profiles/epoch-1/{policy,scenarios}.toml` into `profiles/LOCK.json` once published

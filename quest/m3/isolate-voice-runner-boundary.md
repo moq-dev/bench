@@ -2,13 +2,17 @@
 
 ## Goal
 
-Eliminate Voice profile, evidence, and ground-truth corpus leakage to adapters
-by separating runner-private state from disjoint `caller`/`agent` output
-directories, replacing `--input-dir` + `corpus.json` parsing across all Voice
-adapters with direct read-only (`0o444`) audio file paths, making asset and AEC
-policy metadata runner-stamped instead of adapter-echoed, and enforcing the
-scrubbed adapter environment + compiler-free `PATH` guard (`AGENTS.md` Rules 2,
-4, and 5) without changing published Voice schemas.
+Ensure Voice adapters are never given `profile.toml`, `corpus.json`
+(transcripts, entities, pilot parameters), runner-owned evidence, or the other
+role's WAV or outputs through their CLI arguments, `argv`, environment, or
+passed directories by replacing `--input-dir` + `corpus.json` parsing across
+all Voice adapters with role-isolated read-only (`0o444`) audio inputs and
+`--peer-audio-ms`, making asset and AEC policy metadata runner-stamped instead
+of adapter-echoed, and enforcing the scrubbed adapter environment +
+compiler-free `PATH` guard (`AGENTS.md` Rules 2, 4, and 5) without changing
+published Voice schemas. (Like `/quest/m3/isolate-av-runner-boundary.md`, this
+closes contract-boundary and ambient-env exposure without per-role kernel mount
+namespaces.)
 
 ## Plan
 
@@ -28,7 +32,9 @@ Grounded in audit of `runner/voice/run.py`, `runner/voice/network.py`,
   `speech_windows_ms`, `pilot_seed`, `pilot_amplitude`, `pilot_chip_rate_hz`,
   and all 11 WAVs), never sets `0o444` permissions (unlike A/V
   `runner/__main__.py:140`), and passes `--input-dir source` to every adapter.
-  Adapters only parse `corpus.json` to map asset IDs to WAV filenames, and
+  Adapters parse `corpus.json` only to map asset IDs to WAV filenames,
+  `adapters/voice-webrtc-chrome/session.mjs:83` reads the peer WAV solely to
+  compute its duration (`peer_clip_ms`) for `peer.js:193` call-end timing, and
   `adapters/voice_session.py` + `adapters/voice-moq-js/run` duplicate
   `echo_gain(near, reply, rir, ...)` by giving the caller the agent's reply WAV.
 - `runner/voice/run.py:_validate_role_assets` validates that adapters echoed
@@ -38,12 +44,16 @@ Grounded in audit of `runner/voice/run.py`, `runner/voice/network.py`,
 Decided 2026-12-29 (afk, /quest-afk):
 
 - ✅ Break the Voice adapter CLI contract (`--input-dir`, `--uplink-asset`,
-  `--downlink-asset` → `--input-audio <wav>`, plus `--aec-rir-wav <wav>` and
-  runner-computed `echo_gain` in `--aec-params` for `aec` caller only) so no
-  Voice adapter ever sees `corpus.json`, transcripts, entities, pilot
-  parameters, or the other role's WAV (rejected: keep `--input-dir` with a
-  stripped `corpus.json` copy, which still exposes unnecessary metadata and
-  forces JSON parsing in 6 adapters across Python, Go, Rust, and JS).
+  `--downlink-asset` → `--input-audio <wav>` + `--peer-audio-ms <ms>`, plus
+  `--aec-rir-wav <wav>` and runner-computed `echo_gain` in `--aec-params` for
+  `aec` caller only), placing each role's `0o444` input WAV(s) in a dedicated
+  role-only directory (`inputs/caller/`, `inputs/agent/`) containing no
+  `corpus.json` or peer WAV, so neither role's passed directories contain
+  transcripts, entities, pilot parameters, or the other role's WAV (rejected:
+  keep `--input-dir` with a stripped `corpus.json` copy, which still exposes
+  unnecessary metadata and forces JSON parsing in 6 adapters across Python, Go,
+  Rust, and JS; pass paths inside the shared stamped corpus directory where
+  `corpus.json` and the peer WAV sit right beside `--input-audio`).
 - ✅ Stamp `uplink_asset_id`, `downlink_asset_id`, and `aec` policy keys
   directly from the runner into `metadata.json` while keeping genuine runtime
   observations (`burst_origin_ms`, `render_tap`) in `<role>.metadata.json`
@@ -69,20 +79,29 @@ Implementation steps:
     (a separate temp dir outside `work/`) as the only shared cross-role channel.
   - Mark every stamped Voice input WAV `0o444` (matching A/V) and keep
     `ctimes(source)` verification intact.
-- **Replace `--input-dir` / `corpus.json` with direct read-only WAV flags**
-  (`runner/voice/network.py`, `runner/voice/run.py`, `adapters/voice_session.py`,
-  `adapters/voice-moq-js/run`, `adapters/voice-moq-native/src/{main,agent,caller}.rs`,
+- **Replace `--input-dir` / `corpus.json` with role-isolated read-only WAV
+  flags and `--peer-audio-ms`** (`runner/voice/network.py`, `runner/voice/run.py`,
+  `adapters/voice_session.py`, `adapters/voice-moq-js/run`,
+  `adapters/voice-moq-native/src/{main,agent,caller}.rs`,
   `adapters/voice-websocket-tcp/{main,session,agent,caller}.go`,
-  `adapters/voice-webrtc-pion/main.go`, `adapters/voice-webrtc-chrome/run`,
+  `adapters/voice-webrtc-pion/main.go`, `adapters/voice-webrtc-chrome/{run,session.mjs}`,
   `adapters/voice-webrtc-livekit/run`, `runner/fixtures/voice`):
-  - Pass `--input-audio <abs-wav-path>` to each role: `caller` receives only
-    the stamped uplink WAV; `agent` receives only the stamped downlink WAV.
+  - Hardlink (or copy) each role's `0o444` WAV into a dedicated role-only input
+    directory (`inputs/caller/<uplink>.wav`, plus `<rir>.wav` for `aec`;
+    `inputs/agent/<downlink>.wav`) containing no `corpus.json` and no peer WAV.
+  - Pass `--input-audio <abs-wav-path>` and `--peer-audio-ms <float>` (the
+    duration in ms of the other role's WAV, computed once by the runner) to
+    each role: `caller` receives only its uplink WAV and downlink duration;
+    `agent` receives only its downlink WAV and uplink duration. Update
+    `adapters/voice-webrtc-chrome/session.mjs:83` to read
+    `peer_clip_ms: config.peer_audio_ms` instead of `durationOf(caller ?
+    config.downlink : config.uplink)`.
   - For `aec` `caller` only, precompute `echo_gain(near, reply, rir,
     acoustic_delay_ms, enr_db)` in the runner, pass `--aec-rir-wav <abs-rir-path>`
-    and `--aec-params` containing `{"acoustic_delay_ms", "far_lead_ms", "enr_db",
-    "echo_gain"}` (so `voice_session.py` and `voice-moq-js/run` compute the
-    impulse directly from `--aec-rir-wav` + `echo_gain` without touching
-    `corpus.json` or the downlink reply WAV).
+    (inside `inputs/caller/`) and `--aec-params` containing `{"acoustic_delay_ms",
+    "far_lead_ms", "enr_db", "echo_gain"}` (so `voice_session.py` and
+    `voice-moq-js/run` compute the impulse directly from `--aec-rir-wav` +
+    `echo_gain` without touching `corpus.json` or the downlink reply WAV).
   - Delete `--input-dir`, `--uplink-asset`, `--downlink-asset`, and all
     `corpus.json` reading from `adapters/voice_session.py`,
     `adapters/voice-moq-js/run`, `adapters/voice-moq-native/src/main.rs`,
@@ -107,11 +126,14 @@ Implementation steps:
   - Update `runner/voice/README.md`, `adapters/voice_live.py`,
     `adapters/voice-*/test_live.py`, `adapters/voice-webrtc-chrome/test_adapter.py`,
     `runner/test_voice.py`, and `runner/test_voice_netem.py`.
-  - Add adversarial tests in `runner/test_voice_netem.py` proving neither
-    `caller` nor `agent` can see `profile.toml`, `corpus.json`, transcripts,
-    `wire_bytes_series.jsonl`, `host.jsonl`, the other role's WAV/manifest/events,
-    or ambient `MOQ_*`/`HTTP_PROXY` env vars, and that invoking a compiler during
-    capture fails loud.
+  - Add adversarial tests in `runner/test_voice_netem.py` proving
+    `profile.toml`, `corpus.json`, transcripts, `wire_bytes_series.jsonl`,
+    `host.jsonl`, and the other role's WAV/manifest/events are absent from
+    every directory passed to `caller` or `agent` (`--input-audio`'s parent,
+    `--output-dir`, `--control-dir`) and from `/proc/1/cmdline`, that ambient
+    `MOQ_*`/`HTTP_PROXY` env vars do not reach the adapter, that
+    `webrtc-chrome-default`/`webrtc-chrome-tuned` work end-to-end with
+    `--peer-audio-ms`, and that invoking a compiler during capture fails loud.
   - Run `just check` and `just ci`.
 
 ## Hosts
