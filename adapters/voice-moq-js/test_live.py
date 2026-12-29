@@ -25,6 +25,8 @@ def offset(signal, reference):
 
 
 class MoqJs(Live):
+    # Eight calls peaked at 4.57 GiB cgroup RSS on x64, while four calls peaked at 2.73 GiB.
+    MAX_CAPTURE_CONCURRENCY = 4
     CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
                   if (row, scenario) != ("moq-js-relay", "tts-blackout-500"))
     # At 6x, synthesis reaches halfway 458 ms after loss is due and leads playout by <10 s.

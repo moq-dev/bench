@@ -38,11 +38,9 @@ def accept(cell, work: Path, destination: Path):
     """Move a graded capture's evidence beside its scores, and gate them."""
     report = json.loads((destination / "report.json").read_text())
     values = metrics(report, cell.dynamic)
-    row = ROWS[cell.adapter]
     manifest = json.loads((work / "evidence/adapter.json").read_text())
-    if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
-        timestamps = json.loads((work / "timestamps.json").read_text())
-        native_resolution(timestamps, manifest.get("decoded_sizes"))
+    timestamps = json.loads((work / "timestamps.json").read_text())
+    native_resolution(timestamps, manifest.get("decoded_sizes"))
     if cell.scenario == "clean":
         clean(report, values)
     for name in TRANSPORT:

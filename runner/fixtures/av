@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 import wave
 from pathlib import Path
@@ -62,7 +63,7 @@ def main():
     parser.add_argument("--max-latency-ms", type=int)
     args = parser.parse_args()
     # Each test bends one honest observation.
-    bend = json.loads(os.environ.get("AV_FIXTURE", "{}"))
+    bend = json.loads(Path(__file__).with_name("fixture.json").read_text())
     control = args.control_dir
     sending = (args.role == "impaired") == (args.mode == "sender")
     if sending != bool(args.input_video and args.input_audio) or sending == bool(args.output_video and args.output_audio):
@@ -98,7 +99,8 @@ def main():
         # Outlive the step to this rate, however late the supervisor applies it.
         while bend.get("until_bps") and not reached(bend["until_bps"]):
             time.sleep(0.002)
-        manifest.update(encoder="fixture", encoded_bytes={direction: int(sent * bend.get("inflate", 1))})
+        manifest.update(encoder="fixture", audio_bitrate_bps=32000, opus_mode=None,
+                        encoded_bytes={direction: int(sent * bend.get("inflate", 1))})
         if transport == "webrtc-udp":
             manifest.update(quality_limitation_reason="none", cpu_limited_pct=0,
                             quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
@@ -118,12 +120,12 @@ def main():
             "video": [{"capture_ms": origin + at, "width": 192, "height": 120} for at in shown],
             "audio": [{"sample": 0, "capture_ms": origin + 7}]}))
         manifest.update(decoder="fixture", video_codec="h264", audio_codec="opus",
-                        h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None)
+                        h264_profile="42e01f", decoded_sizes={"192x120": len(shown)} if shown else {})
         if "chromium" in manifest["versions"]:
             manifest["receiver"] = {"presentation": {
                 "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "scanout_ms": 16.6, "display_feedback_ms": -0.2, "audio_output_ms": 30,
                 "decoded_frames": len(shown)}}
-    if args.min_latency_ms is not None or args.max_latency_ms is not None:
+    if not sending and (args.min_latency_ms is not None or args.max_latency_ms is not None):
         manifest["latency_budget"] = {
             "requested_min_ms": args.min_latency_ms,
             "requested_max_ms": args.max_latency_ms,
@@ -131,6 +133,18 @@ def main():
             "applied_max_ms": None,
         }
     args.manifest_out.write_text(json.dumps(manifest))
+    if bend.get("inspect"):
+        # Inspect both surfaces only once both manifests and the media exist.
+        publish(control / f"{args.role}.done", True)
+        wait(control / f"{({'impaired', 'peer'} - {args.role}).pop()}.done")
+        roots = {control, *(path.parent for path in vars(args).values() if isinstance(path, Path) and path != control)}
+        publish(args.manifest_out.with_name("seen.json"), dict(
+            argv=sys.argv, pid1=Path("/proc/1/cmdline").read_bytes().decode().rstrip("\0").split("\0"),
+            stdin=sys.stdin.read(), env=dict(os.environ), no_user_site=sys.flags.no_user_site,
+            files=[str(file) for root in roots for file in root.rglob("*")]))
+    if bend.get("compile") == args.role:
+        for tool in ("go", "cc", "esbuild", os.environ["ESBUILD_BINARY_PATH"]):
+            subprocess.run([tool, "--version"], check=False)
 
 
 if __name__ == "__main__":
