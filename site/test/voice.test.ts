@@ -52,13 +52,21 @@ test("the Voice matrix drops cellular scenarios and blackouts cover both directi
 test("a call says what became of its address, if its epoch asked", () => {
 	const moved = { rebinds: 1, rebind_ms: 5001.63, rebind_detected_ms: 5027.3 };
 	expect(addressChange(moved)).toEqual([
-		["Address changed", "5,002 ms into the turn"],
-		["Stack noticed", "5,027 ms into the turn"],
+		["Address changed", "5.00\u00a0s into the turn"],
+		["Stack noticed", "5.03\u00a0s into the turn"],
 		["Agent saw the new address", "Yes"],
 	]);
 	// Noticing is not following.
-	expect(addressChange({ ...moved, rebinds: 0 }).map(([, says]) => says).slice(1)).toEqual(["5,027 ms into the turn", "Never"]);
-	expect(addressChange({ ...moved, rebinds: 0, rebind_detected_ms: null }).map(([, says]) => says).slice(1)).toEqual(["Not detected", "Never"]);
+	expect(
+		addressChange({ ...moved, rebinds: 0 })
+			.map(([, says]) => says)
+			.slice(1),
+	).toEqual(["5.03\u00a0s into the turn", "Never"]);
+	expect(
+		addressChange({ ...moved, rebinds: 0, rebind_detected_ms: null })
+			.map(([, says]) => says)
+			.slice(1),
+	).toEqual(["Not detected", "Never"]);
 	expect(addressChange({})).toEqual([]);
 	// Epoch 3 never recorded it.
 	const [cell] = measured.filter(({ scenario }) => scenario === "nat-rebind");
