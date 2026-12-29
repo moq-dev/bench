@@ -473,7 +473,10 @@ class Contention:
         elapsed = current["time_ns"] - previous["time_ns"]
         if elapsed <= 0:
             raise ValueError("host monitor clock regressed")
-        for key in ("cpu_s", "idle_s", "steal_s"):
+        tick_s = TICK_NS / 1e9
+        if current["cpu_s"] + current["idle_s"] < previous["cpu_s"] + previous["idle_s"] - tick_s:
+            raise ValueError("host.jsonl cpu_s + idle_s regressed")
+        for key in ("idle_s", "steal_s"):
             if current[key] < previous[key]:
                 raise ValueError(f"host.jsonl {key} regressed")
         if elapsed >= 10**9:
