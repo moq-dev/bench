@@ -99,7 +99,8 @@ def _signaling(data, media, p2p, rebind_at_ms):
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
                    expected_interface: str | None = None, require_rebind: bool = False,
-                   rebind_at_ms: float | None = None, diagnostic: bool = False) -> VoiceManifest:
+                   rebind_at_ms: float | None = None, diagnostic: bool = False,
+                   scenario_kind: str | None = None) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
@@ -179,12 +180,13 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("aec_mode", "observed mode", data.get("aec_mode"), "runtime AEC mode is required")
     # Epoch 4's browser AEC rows must carry the complete getSettings object that produced the
     # reported mode. Keep the Epoch 3 browser-baseline contract readable for old bundles.
-    if (registry.SELECTED.number >= 4 and
-            (data["aec_mode"] == "off" or data["aec_mode"].startswith(("browser-default", "browser-echo", "libwebrtc-aec3")))):
+    if registry.SELECTED.number >= 4 and expected.presentation == "browser" and scenario_kind == "aec":
         settings = data.get("capture_settings")
         if not isinstance(settings, dict) or not settings:
             raise mismatch("capture_settings", "non-empty MediaStreamTrack.getSettings() object", settings,
                            "browser AEC mode has no live capture settings")
+        if expected.name.startswith("moq-js") and data["aec_mode"] != "off":
+            raise mismatch("aec_mode", "off", data["aec_mode"], "MoQ JS Epoch 4 AEC must use the uncancelled room track")
     versions = data.get("versions")
     expected_moq = _expected_moq_revision(diagnostic)
     if not isinstance(versions, dict) or not versions:

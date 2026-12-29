@@ -45,8 +45,12 @@ class LiveKit(Live):
     def test_aec(self):
         # The sound card runs in real time, so nothing else shares this run.
         folder = self.run_cells("webrtc-livekit-sfu", "aec")["aec"]
-        self.assertEqual(self.manifest(folder)["aec_mode"], "browser-default")
-        self.assertEqual(self.manifest(folder)["presentation"], {"device": "room"})
+        manifest = self.manifest(folder)
+        self.assertEqual(manifest["aec_mode"], "browser-default")
+        settings = manifest["capture_settings"]
+        self.assertIsInstance(settings, dict)
+        self.assertTrue({"echoCancellation", "noiseSuppression", "autoGainControl", "sampleRate", "channelCount"} <= settings.keys())
+        self.assertEqual(manifest["presentation"], {"device": "room"})
         self.track(folder, "downlink")
         self.assert_interrupted(folder)
 

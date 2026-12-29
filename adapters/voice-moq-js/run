@@ -23,6 +23,7 @@ sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from adapters.chromium.room import echo_gain, impulse  # noqa: E402
 from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
+from grader.voice import registry  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
 
@@ -165,7 +166,7 @@ def caller(args, work):
     if args.call_mode == "aec":
         call["echo"], metadata = echo(args)
     result, pcm = work / "result.json", work / "downlink.pcm"
-    epoch = int(os.environ.get("BENCH_VOICE_EPOCH", "3"))
+    epoch = registry.SELECTED.number
     room = epoch >= 4 and args.call_mode == "aec"
     # argv cannot hold the audio.
     config = work / "caller.json"

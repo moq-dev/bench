@@ -94,18 +94,13 @@ async function converse(options, watch) {
 	let source;
 	if (options.room) {
 		const stream = await navigator.mediaDevices.getUserMedia({
-			audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+			audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
 		});
 		[roomTrack] = stream.getAudioTracks();
 		if (!roomTrack) throw Error("the Epoch 4 room did not provide a microphone track");
 		captureSettings = roomTrack.getSettings();
-		if (captureSettings.channelCount !== undefined && captureSettings.channelCount !== 1)
-			throw Error(`room microphone is not mono: ${captureSettings.channelCount}`);
-		const samples = new MediaStreamTrackProcessor({ track: roomTrack }).readable;
 		source = {
-			samples,
-			sampleRate: captureSettings.sampleRate || rate,
-			channelCount: captureSettings.channelCount || 1,
+			track: roomTrack,
 			kind: "voice",
 		};
 	} else {
@@ -117,7 +112,9 @@ async function converse(options, watch) {
 			kind: "voice",
 		};
 	}
-	const capture = new Publish.Audio.Capture({ source });
+	// Keep the complete device settings above, while asking the shipped capture path to remix the
+	// PulseAudio source to the mono Voice contract when Chromium reports its source as stereo.
+	const capture = new Publish.Audio.Capture({ source, channelCount: 1 });
 	const broadcast = new Publish.Broadcast({
 		origin: connection.origin,
 		name: Publish.Net.Path.from("caller.hang"),
@@ -285,10 +282,19 @@ async function converse(options, watch) {
 	await until(player.audio.out.stats, (stats) => stats?.frames > 0);
 	const lookahead_ms = sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis();
 	await until(player.audio.out.ended, Boolean);
-	await hangup?.();
 	if (options.room) {
+		// Keep the track live through the far-end lead, the near-end clip, and the complete room
+		// impulse response. stopRoom() writes the room capture before the track is stopped, so the
+		// PulseAudio source never reports a short read while the browser is still unwinding.
+		const far = speaker.clock.heard(await speaking.promise);
+		const impulse = await decode(options.echo.rir, rate);
+		const nearEnd = far + options.echo.lead_ms + near.duration * 1000;
+		await wait(nearEnd + options.echo.delay_ms + impulse.duration * 1000 + 100 - performance.now());
+		await window.stopRoom();
 		roomTrack.stop();
 		broadcast.close();
+	} else {
+		await hangup?.();
 	}
 	await wait(100);
 	const stats = player.audio.out.stats.peek();

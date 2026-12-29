@@ -13,6 +13,11 @@ const { page, close, call, dials, version } = await open({
 });
 try {
 	const { rtt, toHost } = await calibrate(page);
+	let roomCapture;
+	if (room) await page.exposeFunction("stopRoom", async () => {
+		roomCapture = await room.command("stop");
+		return roomCapture;
+	});
 	await page.exposeFunction("report", (event, at) => {
 		// Arming the room after the caller has been heard makes the agent's reply the far end of the
 		// echo test. room.py reports the actual near-end origin after it observes that reply.
@@ -20,13 +25,12 @@ try {
 		publish(join(config.control, event), { event, monotonic_ms: toHost(at) });
 	});
 	const { speaker, ...result } = await call("call", { ...config.call, room: Boolean(room) });
-	let roomCapture;
 	if (room) {
 		const interrupted = await interrupt;
+		if (!roomCapture) throw Error("the Epoch 4 room did not capture its stop boundary");
 		publish(join(config.control, "utterance_started"), {
 			event: "utterance_started", monotonic_ms: interrupted.origin,
 		});
-		roomCapture = await room.command("stop");
 	} else {
 		writeFileSync(config.pcm, Buffer.from(speaker.pcm, "base64"));
 	}

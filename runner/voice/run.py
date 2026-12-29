@@ -105,6 +105,7 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
+        scenario_kind=policy["kind"],
         diagnostic=diagnostic)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],

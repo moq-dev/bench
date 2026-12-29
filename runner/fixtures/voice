@@ -199,6 +199,14 @@ def main():
         manifest.update(json.loads(os.environ.get("FIXTURE_CALLER", "{}")))
         if args.call_mode == "aec":
             metadata.update(args.aec_params)
+            if int(os.environ.get("BENCH_VOICE_EPOCH", "3")) >= 4 and args.adapter.startswith("moq-js"):
+                manifest.update(aec_mode="off", capture_settings={
+                    "echoCancellation": False,
+                    "noiseSuppression": False,
+                    "autoGainControl": False,
+                    "channelCount": 1,
+                    "sampleRate": 48000,
+                })
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
 

@@ -398,7 +398,7 @@ class VoiceGolden(unittest.TestCase):
                 self.assertAlmostEqual(found[name][1], wanted[1], delta=0.1)
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (registry.SELECTED.schema_version, registry.SELECTED.number))
         self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
