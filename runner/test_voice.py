@@ -18,7 +18,7 @@ import numpy as np
 
 from . import batch, host, netns, stamped, supervisor
 from .matrix import MOQ_REV
-from .testing import Folder, on_linux, receipts
+from .testing import Folder, host_log, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import merge_roles, verify_adapter, verify_synthesis
@@ -30,7 +30,8 @@ from grader.audio import RATE, STEP, read_wav, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
-from grader.voice.report import EPOCH, SCHEMA_VERSION
+from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION
+from grader.voice import registry
 
 # How a browser caller reports the device that played the reply.
 SPEAKER = {"audio_output_ms": 30}
@@ -223,6 +224,29 @@ class VoiceRunner(Isolated):
                               [(VoiceCell(name, profile), 1) for name in ("moq-js-direct", "ws-opus")
                                for profile in ("clean", "nat-rebind")] + [(VoiceCell("moq-js-direct", "aec"), 1)])
 
+    @on_linux
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
+    @graded_by(fixture_grade)
+    def test_resume_rechecks_contention_with_matching_receipts(self):
+        output = self.root / "diagnostic"
+        cell = VoiceCell("ws-opus", "clean")
+        args = dict(adapter=cell.adapter, profile=cell.profile, seeds=[1])
+        run.run_voice(output, **args)
+        path = output / cell.path / "1"
+        receipt = path / ".verified.json"
+        saved = json.loads(receipt.read_text())
+        with patch.object(run, "measure") as measure:
+            run.run_voice(output, resume=True, **args)
+            measure.assert_not_called()
+            for log in (host_log(idle=0), host_log(wait=host.MAX_WAIT_MS + 1)):
+                (path / "host.jsonl").write_text(log)
+                receipt.write_text(json.dumps(dict(saved, evidence=bundle.fingerprint(path))))
+                run.run_voice(output, resume=True, **args)
+                measure.assert_called_once()
+                self.assertEqual(list(measure.call_args.args[1]), [(cell, 1)])
+                measure.reset_mock()
+
     def test_voice_cache_checks_wavs_and_corpus_on_each_hit(self):
         def build(cache, source):
             source.mkdir()
@@ -282,8 +306,8 @@ class VoiceRunner(Isolated):
             self.assertEqual(VoiceCell("moq-js-direct", name).profile_text(1), VoiceCell("moq-js-direct", default).profile_text(1).replace(default, name))
 
     def test_profiles_time_their_steps_from_the_policy(self):
-        def steps(name, way="up"):
-            return tomllib.loads(VoiceCell("ws-opus", name).profile_text(2))[way].get("steps", [])
+        def steps(name, way="up", seed=2):
+            return tomllib.loads(VoiceCell("ws-opus", name).profile_text(seed))[way].get("steps", [])
 
         dropout = lambda start, end: [dict(at=start, bits_per_second=1_000_000, loss=1.0), dict(at=end, bits_per_second=1_000_000, loss=0.0)]
         self.assertEqual(steps("blackout-500-end"), dropout("5.5s", "6s"))
@@ -296,6 +320,12 @@ class VoiceRunner(Isolated):
                                                         for step in steps(name, policy["direction"])])
         self.assertEqual(steps("nat-rebind"), [dict(at="5s", rebind=True)])
         self.assertEqual(steps("nat-rebind", "down"), [])
+        staged = registry.policy(registry.EPOCHS[4])
+        with patch.object(matrix, "POLICY", staged), patch.object(matrix, "VOICE_SEEDS", (1, 2, 3)):
+            for seed, offset in zip((1, 2, 3), (0, 150, 350), strict=True):
+                self.assertEqual(steps("blackout-500-mid", seed=seed)[0]["at"], f"{(2500 + offset) / 1000:g}s")
+            for seed, offset in zip((1, 2, 3), (-150, 0, 100), strict=True):
+                self.assertEqual(steps("tts-blackout-500", "down", seed)[0]["at"], f"{(500 + offset) / 1000:g}s")
         self.assertEqual(tomllib.loads(VoiceCell("ws-opus", "clean").profile_text(2)),
                          dict(name="clean", seed=2, shared=True, up=dict(delay="1ms"), down=dict(delay="1ms")))
         both = {**scenario_policy("nat-rebind"), "up": dict(delay="30ms", steps=[dict(at="1s", rebind=True)])}
@@ -548,6 +578,12 @@ class VoiceRunner(Isolated):
         data["agent"]["peer_history"] = ["10.231.0.3:4"]
         with self.assertRaisesRegex(ValueError, "peer_history"):
             self.verify(data, require_rebind=True)
+    def test_epoch4_empty_downlink_requires_zero_rebinds(self):
+        data = self.adapter("ws-opus", rebind_detected_ms=None)
+        data["encoded_bytes"] = {"up": 100, "down": 0}
+        with self.assertRaisesRegex(ValueError, "encoded_bytes"):
+            self.verify(data, require_rebind=True, allow_nonrecovery=True, epoch=4, rebinds=1)
+        self.verify(data, require_rebind=True, allow_nonrecovery=True, epoch=4, rebinds=0)
 
     def test_webrtc_signaling_rebind(self):
         data = self.adapter("webrtc-pion-p2p")
@@ -719,6 +755,32 @@ class VoiceRunner(Isolated):
                 # No row's agent has a speaker.
                 with self.assertRaisesRegex(ValueError, "no output device"):
                     self.present(name, None if name in native else SPEAKER, agent=SPEAKER)
+
+    def test_epoch4_nonrecovery_accepts_an_empty_runner_downlink(self):
+        folder = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(folder.cleanup)
+        work = Path(folder.name)
+        origin = 5000.0
+        (work / "agent").mkdir()
+        (work / "caller").mkdir()
+        write_wav(work / "agent/audio.wav", np.zeros(960, "i2"))
+        (work / "agent/timestamps.json").write_text(json.dumps({
+            "origin_ms": origin,
+            "audio": [{"sample": 0, "capture_ms": origin}],
+            "received": [{"sample": 0, "received_ms": origin}],
+        }))
+        write_wav(work / "caller/downlink.wav", np.empty(0, "i2"))
+        (work / "caller/downlink_timestamps.json").write_text(json.dumps({"origin_ms": origin, "audio": []}))
+        (work / "wire_bytes_series.jsonl").write_text("".join(
+            json.dumps({"timestamp_ms": at}) + "\n" for at in (4000, 4500, 6000)
+        ))
+        (work / "metadata.json").write_text("{}")
+        row = matrix.VOICE_ROWS["ws-opus"]
+        manifest = {"agent": {"tts_handoff_ms": []}}
+        present(row, "nat-rebind", manifest, work, allow_empty_downlink=True)
+        evidence = json.loads((work / "presentation.json").read_text())
+        self.assertEqual(evidence["active_ms"][0], origin)
+        self.assertAlmostEqual(evidence["active_ms"][1], origin + 959 / 48)
 
     def test_browser_on_another_device(self):
         # 32 is how Chromium rounds the same speaker for a page without a microphone.
@@ -972,6 +1034,22 @@ class VoiceRunner(Isolated):
         for bad in (dict(rebinds=0), dict(exit_code=-15)):
             with self.assertRaises(ValueError):
                 self.verify_rebind(**bad)
+
+    def test_epoch4_allows_kernel_verified_nonrecovery(self):
+        report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
+                  "pids": {"caller": 2, "agent": 3}, "veth": {"up_bytes": 250, "down_bytes": 250},
+                  "rebinds": 0, "rebind_verified": True, "rebind_ms": 5000,
+                  "rebind_detected_ms": None, "verify": True, "exit_code": 0,
+                  "anchor_ms": 0, "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=5000,
+                                                            timestamp_ms=5000, requested_ms=5000, rebind=True)],
+                  "raw": {way: {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250,
+                                                               "options": {"seed": 2}}}
+                          for way in ("up", "down")}}
+        path = self.root / "nonrecovery.json"
+        path.write_text(json.dumps(report))
+        verdict = verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind", seed=2,
+                                    require_rebind=True, allow_nonrecovery=True, epoch=4)
+        self.assertEqual((verdict.rebinds, verdict.rebind_ms, verdict.rebind_detected_ms), (0, 5000, None))
         # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):
@@ -1106,7 +1184,7 @@ class VoiceRunner(Isolated):
         self.assertFalse(hasattr(raised.exception, "__notes__"))
 
     def test_contended_capture_is_void(self):
-        idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0))
+        idle = dict(time_ns=0, idle_s=0, cpu_s=0, steal_s=0, used_bytes=0, max_wait=dict(wait_ms=0))
         for reason, samples in (("saturation", [{**idle, "time_ns": i * 10**9, "cpu_s": i} for i in range(3)]),
                                 ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
             process = MagicMock(returncode=None, pid=os.getpid())

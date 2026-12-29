@@ -315,7 +315,7 @@ test("a run reaches the upload sealed and whole", async () => {
 		const root = join(temp, machine);
 		mkdirSync(root);
 		cpSync(sealed, join(root, "run.tar.age"));
-		const { ok } = await step("upload", "Open the run", root, {
+		const { ok } = await step("upload", "Open the run", join(site, ".."), {
 			RUNNER_TEMP: root,
 			BUNDLE_KEY: key,
 			GITHUB_OUTPUT: join(root, "output"),
@@ -335,6 +335,51 @@ test("a run reaches the upload sealed and whole", async () => {
 	// Only this machine can tell that a run measured something other than the commit it names.
 	await Bun.write(join(measured, ".gitignore"), "temp\n");
 	expect(await seal(RUN_ID)).toMatchObject({ ok: false, output: "?? .gitignore\n" });
+});
+
+test("Open the run rejects unsafe members before extracting even the first file", async () => {
+	const key = await Bun.$`age-keygen`.quiet().text();
+	const recipient = (await Bun.$`age-keygen -y < ${new Response(key)}`.text()).trim();
+	const id = "2027-01-05T0312Z-adc5a46";
+	for (const [name, type] of [
+		["host.json", "2"],
+		[`${id}/seed`, "2"],
+		[`${id}/hardlink`, "1"],
+		[`${id}/pipe`, "6"],
+		[`${id}/device`, "3"],
+		[`${id}/./index.json`, "0"],
+		["../escaped", "0"],
+		["absolute", "0"],
+	]) {
+		const root = mkdtempSync(join(temp, "unsafe-"));
+		const escaped = join(root, "escaped");
+		const pack = `
+import sys, tarfile
+run, name, kind = sys.argv[1:]
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+    for path, tag in [(run, "5"), (run + "/index.json", "0"), ("host.json", "0"), (name, kind)]:
+        if path == "host.json" and name == path and tag == "0":
+            continue
+        member = tarfile.TarInfo(path)
+        member.type = tag.encode()
+        if member.islnk() or member.issym():
+            member.linkname = run + "/index.json"
+        archive.addfile(member)
+`;
+		const path = name === "absolute" ? escaped : name;
+		await Bun.$`python3 -c ${pack} ${id} ${path} ${type} | age -r ${recipient} -o ${join(root, "run.tar.age")}`;
+		const output = join(root, "output");
+		const opened = await step("upload", "Open the run", join(site, ".."), {
+			RUNNER_TEMP: root,
+			BUNDLE_KEY: key,
+			GITHUB_OUTPUT: output,
+		});
+		expect([name, opened.ok]).toEqual([name, false]);
+		expect(opened.output).toContain("run archive");
+		expect(existsSync(escaped)).toBeFalse();
+		expect(existsSync(join(root, "run"))).toBeFalse();
+		expect(existsSync(output)).toBeFalse();
+	}
 });
 
 test("a link in the built site stops the deploy", async () => {

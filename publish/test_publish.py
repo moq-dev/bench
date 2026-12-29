@@ -23,7 +23,7 @@ from unittest.mock import patch
 from grader import perceptual
 from grader.voice import registry
 from grader.voice.normalize import word_errors
-from runner import __main__ as av_runner, bundle
+from runner import __main__ as av_runner, bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle, run as voice_runner
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
@@ -424,9 +424,8 @@ class Cases:
             self.bucket = Bucket(f"http://127.0.0.1:{server.server_port}", "test")
 
     def copy(self):
-        """Hard link the good bundle, so a test must replace a file rather than edit it."""
         root = Path(tempfile.mkdtemp(dir=self.root)) / "bundle"
-        shutil.copytree(self.good, root, copy_function=os.link)
+        shutil.copytree(self.good, root)
         return root
 
     def rewrite(self, path, change):
@@ -578,7 +577,7 @@ class Cases:
             return command("check", root, commit=commit)
 
         named = self.root / RUN
-        shutil.copytree(self.good, named, copy_function=os.link)
+        shutil.copytree(self.good, named)
         self.assertEqual(json.loads(check(named)), run.machine())
         with self.assertRaisesRegex(ValueError, "not measured at commit"):
             check(named, NEXT_COMMIT)
@@ -593,6 +592,40 @@ class Cases:
                 command("upload", named, host)
         self.assertEqual(self.server.log, [])
         host.write_text(json.dumps(HOST))
+        for target in (host, named, named / "index.json", named / self.impaired.path / "1", named / self.impaired.adapter):
+            with self.subTest(link=target):
+                saved = target.rename(self.root / "original")
+                target.symlink_to(saved)
+                with self.assertRaisesRegex(ValueError, "link|unsafe|no index"):
+                    command("upload", named, host)
+                if target != host:
+                    with self.assertRaises(ValueError):
+                        check(named)
+                target.unlink()
+                saved.rename(target)
+        for target in (host, named / "index.json", named / self.impaired.path / "1/host.jsonl"):
+            with self.subTest(hardlink=target):
+                other = self.root / "link"
+                other.hardlink_to(target)
+                with self.assertRaises(ValueError):
+                    command("upload", named, host)
+                other.unlink()
+
+        # Alter only shutdown samples, beyond the resource window and without changing the index.
+        log = named / self.impaired.path / "1/host.jsonl"
+        original = log.read_text()
+        last = json.loads(original.splitlines()[-1])
+        after = [dict(last, time_ns=last["time_ns"] + i * 10**9, cpu_s=last["cpu_s"] + i) for i in (1, 2)]
+        for reason, rows in (("saturation", after), ("clock regressed", [after[0], last]),
+                             ("waited", [dict(after[0], max_wait=dict(wait_ms=monitor.MAX_WAIT_MS + 1))])):
+            with self.subTest(reason=reason):
+                log.write_text(original + "".join(json.dumps(row) + "\n" for row in rows))
+                with self.assertRaisesRegex(ValueError, reason):
+                    check(named)
+                with self.assertRaisesRegex(ValueError, reason):
+                    command("upload", named, host)
+        log.write_text(original)
+        self.assertEqual(self.server.log, [])
         command("upload", named, host)
         self.assertEqual(self.held(f"{self.prefix}/run.json")["host"], HOST)
         self.server.log.clear()
@@ -625,6 +658,8 @@ class Cases:
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
             "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update({"agent.bun" if self.suite is voice else "extra": "1.2.3"}))),
             "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
+            "extra symlink": ("unsafe bundle path", lambda root: (root / "other").symlink_to(root / self.impaired.adapter)),
+            "fifo": ("regular file", lambda root: os.mkfifo(root / "pipe")),
             "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
             "diagnostic receipt": ("unexpected files", lambda root: (root / cell / ".verified.json").write_text("{}")),
             "extra file in a cell": ("unexpected files", lambda root: (root / cell / "video.y4m").write_text("hello")),
@@ -723,6 +758,8 @@ class Video(Cases, unittest.TestCase):
         self.reject_seed(native, "presentation.json", lambda p: p["raw_timestamps"]["video"][0].update(width=1), "frame does not match")
         self.reject_seed(browser, "presentation.json", lambda p: p["observed"].update(audio_output_ms=0), "receiver.presentation")
         self.reject_seed(browser, "adapter.json", lambda m: m["receiver"]["presentation"].update(decoded_frames=1), "receiver.presentation")
+        self.reject_seed(native, "adapter.json", lambda m: m.pop("decoded_sizes"), "decoded_sizes")
+        self.reject_seed(native, "adapter.json", lambda m: m.update(decoded_sizes={"1280x720": 2}), "decoded_sizes")
         self.reject_seed(browser, "adapter.json", lambda m: m["decoded_sizes"].clear(), "decoded_sizes")
         self.reject_seed(browser, "report.json", lambda r: r["video"].update(resolution_histogram={"1280x720": 1}), "histogram")
         self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(capture_ms=rows[0]["capture_ms"]), "capture_ms")
@@ -814,7 +851,8 @@ class Video(Cases, unittest.TestCase):
             rows = [*extra, process(4, 5, 4 + at / 2, 8), process(5, 3, 3, 5),
                     process(3, 1, 10 + at, 9 if at == 1 else 1), process(2, 1, 1 + at / 4, 6),
                     process(1, 0, 8 * at + 8, 999)]
-            return json.dumps(dict(time_ns=(start + at) * 10**9, processes=rows))
+            return json.dumps(dict(time_ns=(start + at) * 10**9, processes=rows, cpu_s=at + 1, idle_s=at + 1,
+                                   steal_s=0, used_bytes=10**9, max_wait=dict(wait_ms=0)))
 
         log.unlink()
         log.write_text("\n".join(snapshot(at) for at in (-1, 0, 1, seconds, seconds + 1)) + "\n")
@@ -1015,9 +1053,9 @@ class Voice(Cases, unittest.TestCase):
         # All roles exist during browser launch and shutdown. Neither is active speech.
         outside = [dict(p, rss_bytes=10**10) for p in samples[0]["processes"]]
         # A walk missing the relay cannot contribute a peak for either endpoint.
-        samples.insert(1, dict(time_ns=10**9, processes=[p for p in outside if p["ns_pid"] != 4]))
-        samples.insert(0, dict(time_ns=-10**9, processes=outside))
-        samples.append(dict(time_ns=samples[-1]["time_ns"] + 10**9, processes=outside))
+        samples.insert(1, dict(samples[0], time_ns=10**9, processes=[p for p in outside if p["ns_pid"] != 4]))
+        samples.insert(0, dict(samples[0], time_ns=-10**9, processes=outside))
+        samples.append(dict(samples[-1], time_ns=samples[-1]["time_ns"] + 10**9, processes=outside))
         log.unlink()
         log.write_text("".join(json.dumps(sample) + "\n" for sample in samples))
         self.assertEqual(voice.capture(root, cell, 1)[1]["metrics"], before)

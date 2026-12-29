@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import stat
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -15,8 +16,8 @@ from tempfile import TemporaryDirectory
 from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
 from grader.y4m import FPS
-from . import presentation, transport
-from .matrix import POLICY, ROWS, SEEDS, Cell, matrix
+from . import host, presentation, transport
+from .matrix import POLICY, SEEDS, Cell, matrix
 
 TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl", "wire_series.jsonl")
 EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
@@ -122,9 +123,7 @@ def verify_timeline(path, cell, manifest, video):
         raise ValueError("resolution_histogram does not match timeline.jsonl")
     if unreadable != video["unreadable_frames"]:
         raise ValueError("unreadable_frames does not match timeline.jsonl")
-    row = ROWS[cell.adapter]
-    if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
-        native_resolution(sizes, manifest.get("decoded_sizes"))
+    native_resolution(sizes, manifest.get("decoded_sizes"))
     return frames
 
 
@@ -155,29 +154,47 @@ def summarize(values):
     return dict(median=median(values), iqr=high - low, min=min(values), max=max(values))
 
 
-def fingerprint(path: Path, required=EVIDENCE) -> dict[str, str]:
+def regular(path: Path) -> bool:
+    """Evidence must have its own inode, even when a link points inside the bundle."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def fingerprint(path: Path, required=EVIDENCE, *, root: Path | None = None) -> dict[str, str]:
     """Bind successful verification to the exact raw evidence that will ship."""
+    directory = path if root is None else root
+    relative = path.relative_to(directory)
+    if ".." in relative.parts or directory.is_symlink():
+        raise ValueError(f"unsafe evidence path: {path}")
+    for part in relative.parts:
+        directory /= part
+        if directory.is_symlink():
+            raise ValueError(f"symlink in evidence path: {path}")
     result = {}
     for name in required:
         file = path / name
-        if file.is_symlink() or not file.is_file() or (not file.stat().st_size and name not in MAY_BE_EMPTY):
+        if file.parent != path or not regular(file) or (not file.stat().st_size and name not in MAY_BE_EMPTY):
             raise ValueError(f"missing evidence: {file}")
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return result
 
 
-def verify_files(path, required, profile, *, allow_receipt):
+def verify_files(path, required, profile, *, root, allow_receipt, min_idle_pct):
     """Hash exactly what ships. Only diagnostic directories can contain a local receipt."""
-    hashes = fingerprint(path, required)
+    hashes = fingerprint(path, required, root=root)
     extra = {file.name for file in path.iterdir()} - hashes.keys()
     receipt = path / ".verified.json"
-    if allow_receipt and receipt.is_file() and not receipt.is_symlink():
+    if allow_receipt and regular(receipt):
         extra.discard(receipt.name)
     if extra:
         raise ValueError(f"unexpected files: {sorted(extra)}")
     if (path / "profile.toml").read_text() != profile:
         raise ValueError("profile.toml is not this cell's profile")
+    host.verify_log(path / "host.jsonl", min_idle_pct)
     return hashes
 
 
@@ -191,9 +208,10 @@ class VerifiedSeed:
     values: dict
 
 
-def verify_seed(path: Path, cell: Cell, seed: int, *, diagnostic=False, preview=False) -> VerifiedSeed:
+def verify_seed(path: Path, cell: Cell, seed: int, *, root=None, diagnostic=False, preview=False) -> VerifiedSeed:
     """Judge only the evidence retained after grading, at every bundle boundary."""
-    hashes = verify_files(path, EVIDENCE, cell.profile(seed), allow_receipt=diagnostic or preview)
+    hashes = verify_files(path, EVIDENCE, cell.profile(seed), root=root, allow_receipt=diagnostic or preview,
+                          min_idle_pct=POLICY["min_idle_pct"])
     manifest, impairment, shown, report = (json.loads((path / name).read_text()) for name in
                                            ("adapter.json", "impairment.report.json", "presentation.json", "report.json"))
     # Browser capture clocks were checked live. Native hand-off clocks ship with the bundle.
@@ -224,7 +242,7 @@ def reports(root: Path, completed: dict, cells, seeds, fingerprint):
         found = []
         for seed in seeds:
             path = root / cell.path / str(seed)
-            if fingerprint(path) != completed[cell, seed]:
+            if fingerprint(path, root=root) != completed[cell, seed]:
                 raise ValueError(f"changed evidence: {path}")
             found.append(json.loads((path / "report.json").read_text()))
         yield cell, found
@@ -302,7 +320,7 @@ class Diagnostic:
         if path.resolve() != self.output.resolve() / cell.path / str(seed):
             raise ValueError(f"symlink in diagnostic path: {path}")
         receipt = path / ".verified.json"
-        if path.exists() and (not receipt.is_file() or receipt.is_symlink()):
+        if path.exists() and not regular(receipt):
             raise ValueError(f"unrecognized diagnostic directory: {path}")
         return path
 

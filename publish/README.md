@@ -95,6 +95,10 @@ records while draining the call. Longer quiet tails can lower average CPU.
 The server is the separate
 relay or SFU worker. Its values are null on direct calls.
 
+Before computing those metrics, `check` and `upload` replay the runner's contention
+checks over every sample in `host.jsonl`, including warmup and shutdown. Diagnostic
+`--resume` also rechecks the log before reusing a seed, even when its hashes match.
+
 The publisher joins the capture PIDs to `ns_pid` in `host.jsonl`. Each sampled process
 belongs to its nearest role ancestor, including itself. CPU is the sum of process CPU
 seconds since the first sample divided by elapsed seconds through the last sample,
@@ -144,7 +148,9 @@ shares nothing with the ones that hold a token:
 | `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
 
 - `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
-  that fails the checks in `upload` must never be seen. `upload` opens it and checks every seed again.
+  that fails the checks in `upload` must never be seen. `upload` checks the whole archive before extracting it into
+  a fresh directory. Only directories and regular files at unique relative paths are allowed. The publisher also
+  rejects symbolic links, hardlinks and special files on disk before checking every seed again.
 - Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` takes an immutable sealed artifact ID, so a later rerun cannot replace the selected capture. `deploy` re-runs keep their normal site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 

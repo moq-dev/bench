@@ -60,14 +60,17 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     backend = path / "backend.json"
     report = json.loads(backend.read_text())
     rebind = policy["kind"] == "nat-rebind"
+    allow_nonrecovery = EPOCH >= 4 and rebind
     manifest = verify_adapter(
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
+        rebinds=report.get("rebinds", 0), allow_nonrecovery=allow_nonrecovery, epoch=EPOCH,
         diagnostic=diagnostic)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
+        allow_nonrecovery=allow_nonrecovery, epoch=EPOCH,
         require_live_reply=policy["kind"] == "downlink-blackout")
     return manifest, verified
 
@@ -169,9 +172,10 @@ class VerifiedSeed:
 
 
 def verify_seed(path: Path, cell: VoiceCell, seed: int, *, min_latency_ms=None, max_latency_ms=None,
-                diagnostic=False, preview=False) -> VerifiedSeed:
+                root=None, diagnostic=False, preview=False) -> VerifiedSeed:
     """Check one complete Voice seed from the evidence that will ship."""
-    hashes = evidence.verify_files(path, REQUIRED, cell.profile_text(seed), allow_receipt=diagnostic or preview)
+    hashes = evidence.verify_files(path, REQUIRED, cell.profile_text(seed), root=root, allow_receipt=diagnostic or preview,
+                                   min_idle_pct=POLICY["min_idle_pct"])
     policy = scenario_policy(cell.profile)
     kind = policy["kind"]
     floor = min_latency_budget(policy, VOICE_DEFAULT_MIN_LATENCY_MS if min_latency_ms is None else min_latency_ms)
@@ -192,8 +196,12 @@ def verify_seed(path: Path, cell: VoiceCell, seed: int, *, min_latency_ms=None, 
     rows = verify_timeline(path / "voice-timeline.jsonl", report["uplink"], padded=kind in ("aec", "barge-in"))
     reply = verify_timeline(path / "reply-timeline.jsonl", report["downlink"], untimed=kind == "aec")
     values = scores(report, kind, rows)
-    verify_handoffs(manifest.raw["agent"].get("tts_handoff_ms"), transport=manifest.transport,
-                    reply_ms=10 * len(reply), speed=TTS_SPEED, window=window)
+    handoffs = manifest.raw["agent"].get("tts_handoff_ms")
+    # Only an unrecovered Epoch 4 rebind can pass verify_adapter with zero reply bytes.
+    if manifest.encoded_bytes["down"] == 0 and report["downlink"]["audio_coverage_pct"] != 0:
+        raise ValueError("reply coverage without encoded downlink bytes")
+    if manifest.encoded_bytes["down"] or handoffs not in (None, []):
+        verify_handoffs(handoffs, transport=manifest.transport, reply_ms=10 * len(reply), speed=TTS_SPEED, window=window)
     shown = json.loads((path / "presentation.json").read_text())
     verify_presentation(VOICE_ROWS[cell.adapter], kind, manifest.raw, shown, window)
     transcript = json.loads((path / "transcript.json").read_text())
