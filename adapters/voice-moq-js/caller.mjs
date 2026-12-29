@@ -1,5 +1,5 @@
 // Drive the caller's Chromium and place what it reports on the host's clock.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calibrate, open, openRoom, publish } from "../chromium/driver.mjs";
 

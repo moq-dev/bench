@@ -30,7 +30,6 @@ from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
-from grader.voice import registry
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION
 from grader.voice import registry
 
@@ -622,49 +621,33 @@ class VoiceRunner(Isolated):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
 
     def test_epoch_four_browser_aec_contract(self):
-        data = self.adapter("moq-js-direct", max_latency_ms=750, aec_mode="off", playout={"speaker_withdrawn_ms": 0},
-                            capture_settings={"echoCancellation": False, "noiseSuppression": False,
-                                              "autoGainControl": False, "voiceIsolation": False,
-                                              "channelCount": 2, "sampleRate": 44100})
-        data["agent"] = {**data["agent"], "max_latency_ms": 750}
-        path = self.root / "epoch4-adapter.json"
-        path.write_text(json.dumps(data))
-        with patch.object(registry, "SELECTED", registry.EPOCHS[4]):
-            verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
-                           expected_interface="veth-c", scenario_kind="aec")
-            base = json.loads(path.read_text())
-            for key in ("echoCancellation", "noiseSuppression", "autoGainControl"):
-                wrong = json.loads(json.dumps(base))
-                wrong["capture_settings"][key] = True
-                path.write_text(json.dumps(wrong))
-                with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
-                    verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
-                                   expected_interface="veth-c", scenario_kind="aec")
-            for key in ("echoCancellation", "noiseSuppression", "autoGainControl", "voiceIsolation", "sampleRate", "channelCount"):
-                missing = json.loads(json.dumps(base))
-                del missing["capture_settings"][key]
-                path.write_text(json.dumps(missing))
-                with self.subTest(missing=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
-                    verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
-                                   expected_interface="veth-c", scenario_kind="aec")
-            for name, mode in (("webrtc-chrome-default", "libwebrtc-aec3 echoCancellation"),
-                               ("webrtc-livekit-sfu", "browser-default")):
-                browser = self.adapter(name, max_latency_ms=None, aec_mode=mode, playout={"speaker_withdrawn_ms": 0},
-                                       capture_settings={"echoCancellation": True, "noiseSuppression": True,
-                                                         "autoGainControl": True, "voiceIsolation": False,
-                                                         "sampleRate": 48000, "channelCount": 1})
-                browser_path = self.root / f"{name}.json"
-                browser_path.write_text(json.dumps(browser))
-                verify_adapter(browser_path, matrix.VOICE_ROWS[name], mode="sender", max_latency_ms=750,
-                               expected_interface="veth-c", scenario_kind="aec")
-                for bad in (False,):
-                    wrong = json.loads(json.dumps(browser))
-                    wrong["capture_settings"]["echoCancellation"] = bad
-                    wrong["aec_mode"] = "off"
-                    browser_path.write_text(json.dumps(wrong))
-                    with self.subTest(name=name, bad=bad), self.assertRaisesRegex(ValueError, "echoCancellation"):
-                        verify_adapter(browser_path, matrix.VOICE_ROWS[name], mode="sender", max_latency_ms=750,
-                                       expected_interface="veth-c", scenario_kind="aec")
+        def verify(data):
+            self.verify(data, expected_interface="veth-c", scenario_kind="aec", epoch=4)
+
+        legacy = self.adapter("moq-js-direct", aec_mode="browser-baseline")
+        self.verify(legacy, scenario_kind="aec", epoch=3)
+        with self.assertRaisesRegex(ValueError, "capture_settings"):
+            verify(legacy | {"rebind_detected_ms": None})
+        settings = dict(echoCancellation=False, noiseSuppression=False, autoGainControl=False,
+                        voiceIsolation=False, channelCount=2, sampleRate=44100)
+        data = self.adapter("moq-js-direct", aec_mode="off", capture_settings=settings, rebind_detected_ms=None)
+        verify(data)
+        for key in ("echoCancellation", "noiseSuppression", "autoGainControl"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
+                verify(data | {"capture_settings": settings | {key: True}})
+        for key in settings:
+            missing = settings.copy()
+            del missing[key]
+            with self.subTest(missing=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
+                verify(data | {"capture_settings": missing})
+        for name, mode in (("webrtc-chrome-default", "libwebrtc-aec3 echoCancellation"),
+                           ("webrtc-livekit-sfu", "browser-default")):
+            enabled = dict(echoCancellation=True, noiseSuppression=True, autoGainControl=True,
+                           voiceIsolation=False, sampleRate=48000, channelCount=1)
+            browser = self.adapter(name, aec_mode=mode, capture_settings=enabled, rebind_detected_ms=None)
+            verify(browser)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "echoCancellation"):
+                verify(browser | {"aec_mode": "off", "capture_settings": enabled | {"echoCancellation": False}})
 
     def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None, lead=0):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""

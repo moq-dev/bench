@@ -22,7 +22,6 @@ sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from adapters.chromium.room import impulse  # noqa: E402
 from evidence import FRAME, RATE, Hops, Peers, bound, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
-from grader.voice import registry  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
 
@@ -54,6 +53,20 @@ def await_file(path, process=None, deadline_s=20):
     return json.loads(path.read_text())
 
 
+def await_any(paths, process=None, deadline_s=20):
+    deadline = time.monotonic() + deadline_s
+    paths = tuple(Path(path) for path in paths)
+    while True:
+        for path in paths:
+            if path.exists():
+                return json.loads(path.read_text())
+        if process and process.poll() is not None:
+            raise RuntimeError(f"endpoint exited with {process.returncode}")
+        if time.monotonic() >= deadline:
+            raise TimeoutError(paths)
+        time.sleep(0.005)
+
+
 def record_event(path, name, stamp):
     with path.open("a") as events:
         print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
@@ -79,7 +92,8 @@ def agent(args, work):
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
                   reply=str(args.input_audio), max_latency_ms=args.max_latency_ms,
                   tts_speed=args.tts_speed, events_out=str(args.events_out),
-                  overlap=args.call_mode == "aec")
+                  overlap=args.call_mode == "aec", epoch=args.epoch,
+                  recovery_timeout_ms=args.recovery_timeout_ms, prompt_ms=args.peer_audio_ms)
     relay = None
     with ExitStack() as stack:
         if args.adapter == "moq-js-relay":
@@ -111,9 +125,12 @@ def agent(args, work):
     observed = json.loads(result.read_text())
     spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
-    (args.output_dir / "timestamps.json").write_text(
-        json.dumps({"origin_ms": spoken, "audio": playout(observed["arrivals"]),
-                    "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}))
+    timestamps = {"origin_ms": spoken,
+                  "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}
+    if args.epoch < 4:
+        from evidence import playout
+        timestamps["audio"] = playout(observed["arrivals"])
+    (args.output_dir / "timestamps.json").write_text(json.dumps(timestamps))
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:
@@ -129,15 +146,19 @@ def agent(args, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "moq_versions": sorted({session["version"] for session in observed["sessions"]}),
         # The playout clock hides how promptly a stalled turn's end arrived.
-        "end_receipt_lag_ms": receipt_lag(observed["arrivals"], observed["timestamps"]),
+        "end_receipt_lag_ms": receipt_lag(observed["arrivals"], observed["timestamps"]) if observed["arrivals"] else 0,
         "sessions": len(observed["sessions"]), "subscriptions": observed["subscriptions"], "gaps": observed["gaps"],
         "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
         "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
     }
     if relay:
         manifest["server_pid"] = relay.child.pid
-    return manifest, {"burst_origin_ms": observed["reply"]["origin"],
-                      "first_uplink_ms": observed["arrivals"][0] - spoken}
+    manifest["rebind_detected_ms"] = observed.get("rebindDetected")
+    manifest["recovered"] = not observed.get("timed_out", False)
+    metadata = {"first_uplink_ms": observed["arrivals"][0] - spoken if observed["arrivals"] else None}
+    if not observed.get("timed_out", False):
+        metadata["burst_origin_ms"] = observed["reply"]["origin"]
+    return manifest, metadata
 
 
 def echo(args):
@@ -155,8 +176,7 @@ def caller(args, work):
     if args.call_mode == "aec":
         call["echo"], metadata = echo(args)
     result, pcm = work / "result.json", work / "downlink.pcm"
-    epoch = registry.SELECTED.number
-    room = epoch >= 4 and args.call_mode == "aec"
+    room = args.epoch >= 4 and args.call_mode == "aec"
     # argv cannot hold the audio.
     config = work / "caller.json"
     room_config = None
@@ -174,7 +194,7 @@ def caller(args, work):
         room_config = str(room_path)
     config.write_text(json.dumps(dict(control=str(args.control_dir), result=str(result), pcm=str(pcm),
                                       page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint,
-                                      epoch=epoch, room=room_config, call=call)))
+                                      epoch=args.epoch, room=room_config, call=call)))
     hops = Hops(args.impairment_endpoint)
     hops.start()
     with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
@@ -186,8 +206,6 @@ def caller(args, work):
         finally:
             browser.kill()
     seen = hops.finish()
-    # The render tap dates when the reply became audible, which only the caller knows.
-    record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
     observed = json.loads(result.read_text())
     transport, = observed["transports"]
     # A slow dial is hedged with a second one, and either may win.
@@ -197,26 +215,21 @@ def caller(args, work):
     timed_out = event.get("event") == "abort"
     if not timed_out:
         record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
-    burst = event["monotonic_ms"]
-    if observed.get("room") and not timed_out:
+    if timed_out:
+        write_wav(args.output_dir / "downlink.wav", np.empty(0, dtype=np.int16))
+        audio = []
+    elif room:
         # room.py owns the played sink capture and its clock in the Epoch 4 browser baseline.
-        (args.output_dir / "downlink_timestamps.json").write_text(
-            json.dumps({"origin_ms": burst, "audio": observed["room"].get("audio", [])}))
-    elif observed.get("room"):
-        (args.output_dir / "downlink_timestamps.json").write_text(
-            json.dumps({"origin_ms": burst, "audio": []}))
+        audio = observed["room"]["audio"]
     else:
         speaker = observed["speaker"]
-        if timed_out:
-            write_wav(args.output_dir / "downlink.wav", np.empty(0, dtype=np.int16))
-        else:
-            captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
-                                       "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
-            write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
-        (args.output_dir / "downlink_timestamps.json").write_text(
-            json.dumps({"origin_ms": burst, "audio": [
-                {"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
-                for mark in speaker["marks"]]}))
+        captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
+                                   "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
+        write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
+        audio = [{"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
+                 for mark in speaker["marks"]]
+    (args.output_dir / "downlink_timestamps.json").write_text(
+        json.dumps({"origin_ms": event["monotonic_ms"], "audio": audio}))
     # The agent is the source of truth for the budget it subscribed with.
     publish(args.control_dir / "done", {})
     heard = await_file(args.control_dir / "budget")
@@ -232,7 +245,7 @@ def caller(args, work):
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
         "min_latency_ms": None, "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
-        "encoded_bytes": {"up": observed["up"]["bytes"], "down": observed["playout"]["bytes"]},
+        "encoded_bytes": {"up": observed["up"]["bytes"], "down": 0 if timed_out else observed["playout"]["bytes"]},
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],

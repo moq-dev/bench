@@ -10,7 +10,6 @@ from functools import cache
 from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
-from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.matrix import MOQ_REV
@@ -89,7 +88,7 @@ def aec_mode(cell: VoiceCell) -> str:
     if scenario_policy(cell.profile)["kind"] != "aec":
         return "none"
     if cell.adapter.startswith("moq-js"):
-        return "off" if registry.SELECTED.number >= 4 else "browser-baseline"
+        return "off" if EPOCH >= 4 else "browser-baseline"
     return "browser-default" if cell.adapter == "webrtc-livekit-sfu" else "libwebrtc-aec3 echoCancellation"
 
 
@@ -124,7 +123,7 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
     if EPOCH >= 4:
         value["rebind_detected_ms"] = None
         value["agent"]["rebind_detected_ms"] = None
-    if registry.SELECTED.number >= 4 and row.presentation == "browser" and policy["kind"] == "aec":
+    if EPOCH >= 4 and row.presentation == "browser" and policy["kind"] == "aec":
         value["capture_settings"] = {
             "echoCancellation": not cell.adapter.startswith("moq-js"),
             "noiseSuppression": not cell.adapter.startswith("moq-js"),
@@ -168,15 +167,19 @@ def backend(cell: VoiceCell, seed: int) -> dict:
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
         pids=dict(caller=2, agent=3),
+        anchor_ms=0,
         phase_evidence=[dict(phase=at, counter=at, scheduled_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
                         for at, step in enumerate(steps)],
-        rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
+        rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"),
+        rebind_verified=scenario_policy(cell.profile)["kind"] == "nat-rebind", raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
     for step, phase in zip(steps, value["phase_evidence"]):
         if step.get("loss") is not None:
             phase["loss_by_direction"] = {"up": step["loss"], "down": step["loss"]}
         if step.get("rebind"):
             phase.update(rebind=True, rebound_ms=phase["timestamp_ms"] + 1)
+            value["rebind_ms"] = phase["rebound_ms"] - value["anchor_ms"]
+            value["rebind_detected_ms"] = None
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout":
         value["blackout"] = dict(
             {key: dict(bytes=0, packets=0) for key in ("loss_start_offered", "loss_end_delivered")},
@@ -260,7 +263,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "backend.json", (profile, seed), lambda: backend(cell, seed))
             write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
-                require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
+                require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout",
+                allow_nonrecovery=EPOCH >= 4 and policy["kind"] == "nat-rebind", epoch=EPOCH).as_dict())
             write(path / "presentation.json", source, lambda: dict(
                 uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source),
                 active_ms=[0, 1000 * sum(LASTS.values())]))
