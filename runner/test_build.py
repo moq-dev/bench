@@ -1,6 +1,7 @@
 """Adapters are compiled before a run, never during a capture."""
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
