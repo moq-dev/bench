@@ -63,14 +63,25 @@ Decided 2026-12-27 (maintainer, /quest-run):
   waiting for Chrome 160 to hit stable (rejected: hold A/V publication until
   `2027-01-05`; hold both live publications until `2027-01-05`).
 
+Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit):
+
+- ✅ Freeze all remaining A/V-path `m3` refactors and bug fixes behind this
+  launch quest now that PR `#274` (upload tarball security + `host.verify_log()`)
+  and PR `#287` (narrow test cache scopes + tiered live suites) have landed on
+  `main`: run a fresh `rehearse av` (replacing `52375284643`, which passed on
+  `c5336ed` before subsequent `m3` merges touched A/V code) and immediately
+  dispatch `run av` to publish A/V Epoch 1 and unblock `quest/m4/` (rejected:
+  hold A/V launch further for `#272`/`#276`/other `m3` work; skip PR `#274`).
+
 Steps:
 
 - Confirm that the pinned Chromium 161 exposes `WebTransport.getStats()`
   send-rate estimates with no feature flag.
-- Dispatch `bench.yml` with `rehearse` and `av`, which nothing can publish. A rehearsal of
-  seed 1 on 2026-12-24 found no fault of ours, but nothing has recorded the impaired cells
-  at seeds 2 and 3, graded a whole run in batches, or sealed one. Its scores must not lead
-  to a change in a gate, profile, formula or matrix.
+- Dispatch `bench.yml` with `rehearse` and `av`, which nothing can publish.
+  (Run `52375284643` passed on `c5336ed`, but subsequent `m3` PRs `#261`,
+  `#266`, `#273`, `#274`, `#275`, and `#287` modified A/V code, so run one
+  fresh `rehearse av` on current `main` before launching.) Its scores must not
+  lead to a change in a gate, profile, formula or matrix.
 - Run the full matrix (92 cells × 3 seeds = 276 captures, about 4¾ hours including
   grading on 8 cores) by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.
