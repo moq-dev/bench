@@ -71,6 +71,7 @@ echo install >> "$BENCH_CACHE_DIR/log"
         with ThreadPoolExecutor(2) as pool:
             a, b = pool.map(install, (left, right))
         self.assertTrue(a.is_symlink() and a.samefile(b))
+        self.assertEqual((a.resolve().stat().st_mode & 0o222), 0)
         self.assertEqual((root / "log").read_text(), "install\n")
         (left / "bun.lock").write_text("two")
         self.assertEqual((install(left) / "version").read_text(), "two")
@@ -107,6 +108,7 @@ test ! -e "$BENCH_CACHE_DIR/fail"
         with ThreadPoolExecutor(2) as pool:
             a, b = pool.map(compile_in, (left, right))
         self.assertTrue(a.samefile(b))
+        self.assertEqual((a.resolve().stat().st_mode & 0o222), 0)
         self.assertEqual((root / "log").read_text(), "build\n")
         src.write_text("two")
         (root / "fail").touch()

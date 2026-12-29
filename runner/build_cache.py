@@ -17,6 +17,16 @@ def key(files, *settings):
     return hashlib.sha256(json.dumps([os.uname().sysname, os.uname().machine, settings, inputs]).encode()).hexdigest()
 
 
+def _permissions(path, writable, files_writable=False):
+    """Set permissions on a cache entry without following its eventual link."""
+    for child in path.rglob("*"):
+        if child.is_dir():
+            os.chmod(child, child.stat().st_mode | 0o700 if writable else child.stat().st_mode & ~0o222)
+        elif not writable and not files_writable:
+            os.chmod(child, child.stat().st_mode & ~0o222)
+    os.chmod(path, path.stat().st_mode | 0o700 if writable else path.stat().st_mode & ~0o222)
+
+
 def cached(directory, identify, link, build):
     name = identify()
     cache = default_cache().resolve() / directory
@@ -27,6 +37,7 @@ def cached(directory, identify, link, build):
         fcntl.flock(lock, fcntl.LOCK_EX)
         # Drop malformed entries before publishing a replacement.
         if entry.exists() and not artifact.exists():
+            _permissions(entry, writable=True)
             shutil.rmtree(entry)
         if not entry.exists():
             with tempfile.TemporaryDirectory(dir=cache) as temp:
@@ -38,6 +49,7 @@ def cached(directory, identify, link, build):
                 if identify() != name:
                     raise RuntimeError(f"inputs changed while building {name}")
                 staged.rename(entry)
+                _permissions(entry, writable=False, files_writable=directory == "site-modules")
         elif identify() != name:
             raise RuntimeError(f"inputs changed while waiting for {name}")
         artifact.stat()
