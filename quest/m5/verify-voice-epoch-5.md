@@ -43,6 +43,12 @@ Implementation steps:
   - After merge (well clear of the monthly `0 8 2 * *` cron window), dispatch
     `.github/workflows/bench.yml` (`rehearse` on `voice` with default inputs);
     revert the cutover commit immediately before the next cron if it fails.
+    Once `rehearse` is green (if
+    [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
+    has landed), confirm every cron-enabled suite (`av` and `voice`) has a
+    green default `rehearse` on that exact `main` commit per the shared-ref
+    promotion rule before fast-forwarding `release/bench` so the next scheduled
+    Voice cron publishes Epoch 5 without releasing unrehearsed A/V code.
   - Run `just check` and `just ci`.
 
 ## Required
