@@ -1,6 +1,6 @@
 # LiveKit SFU Voice AI
 
-The `webrtc-livekit-sfu` Voice row uses a Chromium caller, a local `livekit-server`
+The `webrtc-livekit-sfu` [Voice runner](../../runner/voice/README.md) row uses a Chromium caller, a local `livekit-server`
 and a Chromium agent, both on `livekit-client` defaults. The dev shell supplies
 the same [pinned SDK](../webrtc-livekit-sfu/client.nix) as the A/V row through
 `BENCH_LIVEKIT_CLIENT`. Run from the repository root on Linux.
@@ -23,7 +23,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
   scenario's budget and Chromium picks its own delay. The manifest reports `max_latency_ms` as
   `null`, beside the mean wait in the buffer over every 100 ms (`buffer_wait_ms`).
 - **Speaker:** the caller's track is tapped before the output device plays it, so the reply's
-  timestamps add `AudioContext.outputLatency`, reported as `presentation.audio_output_ms`. In
+  timestamps add `AudioContext.outputLatency`, reported as `presentation.audio_output_ms`
+  ([Voice timing](../../runner/voice/README.md#voice-timing)). In
   `aec` the tap is the room's own device and `presentation` is `{"device": "room"}`. The agent
   has no speaker and adds nothing. Outside `aec`, the pages cannot reach the host's sound card.
 - **Turn:** the caller speaks once each side has received the other's silent microphone.

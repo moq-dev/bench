@@ -27,7 +27,7 @@ one as the mirror of the other. Clean runs in both modes for the same reason.
 ## Compared with the relay row
 
 The capture, 720p output file, on-demand encoding, automatic playback delay and
-10 s playout tail are the same. These differ:
+playout tail (10 s plus any requested playout floor) are the same. These differ:
 
 | Difference | Why |
 | --- | --- |
@@ -40,9 +40,9 @@ The capture, 720p output file, on-demand encoding, automatic playback delay and
 
 ## Known gap
 
-Clean `receiver` can fail the ±30 ms lip-sync gate. `@moq/watch` allows for the
-speaker's delay but not the screen's, so the sound leads the picture by about
-30 ms: https://github.com/moq-dev/moq/issues/13684. Fix it there, never here.
+`@moq/watch` accounts for speaker output latency but not display scanout, so
+sound can lead picture by about 30 ms on `receiver`:
+https://github.com/moq-dev/moq/issues/13684. Fix it upstream, never here.
 
 ## Evidence
 
