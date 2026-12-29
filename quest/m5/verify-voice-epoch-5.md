@@ -43,6 +43,10 @@ Implementation steps:
   - After merge (well clear of the monthly `0 8 2 * *` cron window), dispatch
     `.github/workflows/bench.yml` (`rehearse` on `voice` with default inputs);
     revert the cutover commit immediately before the next cron if it fails.
+    Once `rehearse` is green (if
+    [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
+    has landed), fast-forward `release/bench` to that verified `main` commit so
+    the next scheduled Voice cron publishes Epoch 5.
   - Run `just check` and `just ci`.
 
 ## Required

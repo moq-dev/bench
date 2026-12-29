@@ -45,10 +45,13 @@ Implementation steps:
     `TypeError`, `AttributeError`, or `ZeroDivisionError`).
 - **Tarball & extractor fuzzer (`publish/unpack.py`)**:
   - Generate randomized malicious tar streams (relative `../` traversal,
-    leading `/`, embedded `./`, duplicate member paths, symlinks, hardlinks,
-    FIFOs, char/block devices, truncated archives, trailing garbage, unexpected
-    top-level folders) and assert `publish/unpack.py` rejects every stream
-    before creating a single extracted file on disk.
+    leading `/`, duplicate member paths, symlinks, hardlinks, FIFOs,
+    char/block devices, truncated archives, trailing non-zero garbage,
+    unexpected top-level folders, missing `host.json`, or files before parent
+    directories) and assert `publish/unpack.py`'s two-pass inspect-then-extract
+    sequence (`unpack(stream, None)` before `unpack(stream, dest)`, matching
+    `.github/workflows/bench.yml`) rejects every invalid stream with zero files
+    written on disk.
 - **Registry, epoch-lock, and host-log fuzzing**:
   - Mutate `profiles/voice/{epochs,schema}.toml`, `profiles/LOCK.json` digests,
     and `host.jsonl` rows (non-monotonic clocks, negative CPU deltas, low idle,

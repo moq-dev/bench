@@ -4,8 +4,8 @@
 
 Remove the private `globalThis[Symbol.for("@moq/watch/rendered")]` reach-in in
 `adapters/voice-moq-js/page.js` by switching to `@moq/watch`'s public
-post-gain played-audio PCM output tap once `moq-dev/moq#13805` lands, and add
-an anti-regression lint check banning `Symbol.for("@moq/` private-symbol
+post-gain played-audio PCM output tap once `moq-dev/moq#13805` lands, and
+tighten the Rule 8 lint check banning `Symbol.for("@moq/` private-symbol
 reach-ins (`AGENTS.md` Rule 8).
 
 ## Plan
@@ -30,8 +30,11 @@ Implementation steps:
   `adapters/voice-moq-js/page.js` with `@moq/watch`'s public post-gain
   played-audio PCM tap (preserving exact `missing_ms`, `SpeakerClock`,
   `first_playout`, and recorded PCM fidelity).
-- Extend `adapters/` unit tests to fail if any adapter reintroduces
-  `Symbol.for("@moq/` private-symbol reach-ins (`AGENTS.md` Rule 8).
+- Delete the `rule8-private-symbol` entry for `adapters/voice-moq-js/page.js`
+  from `adapters/integrity_allowlist.json` (from
+  [Add PR-tier static linter for AGENTS.md Rules 3 and 8](/quest/m3/static-adapter-integrity-lint.md)),
+  or add the `Symbol.for("@moq/` check to `adapters/` unit tests if the shared
+  linter has not landed yet (`AGENTS.md` Rule 8).
 - Run live Linux tests for `voice-moq-js`, plus `just check` and `just ci`.
 
 ## Required

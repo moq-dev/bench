@@ -27,7 +27,9 @@ Implementation steps:
   - Scan every non-test, non-markdown source file under `adapters/` (`.py`,
     `.js`, `.mjs`, `.ts`, `.go`, `.rs`, and extensionless `run`/`build`
     scripts, excluding `node_modules/`, `target/`, `test_*.py`, `*_test.go`,
-    `*.test.mjs`, and `adapters/test_integrity_lint.py` itself).
+    `*.test.mjs`, and `adapters/test_integrity_lint.py` itself), stripping
+    comments before pattern matching so explanatory comments (such as
+    `adapters/moq-js-relay/driver.mjs:13`) never trigger false positives.
   - Enforce five focused rule classes:
     1. `rule8-prototype`: assignments or mutations on `.prototype`
        (`.prototype.<prop> =`, `.prototype[...]` assignment, or
@@ -36,19 +38,24 @@ Implementation steps:
        read-only `typeof X.prototype.Y` checks).
     2. `rule8-private-symbol`: `Symbol.for("@moq/` private-symbol reach-ins.
     3. `rule8-socket-scraper`: `AF_PACKET`, `/proc/net/`, and `ss` socket table
-       scraping (`["ss",` or `\bss\s+-[a-zA-Z]*[utn]`).
-    4. `rule8-rust-log-scrape`: `RUST_LOG` tracing overrides and internal `moq`
-       log-regex scraping (`Process.find(` or `RUST_LOG` assignment outside
-       explicit `.env_remove("RUST_LOG")`).
-    5. `rule3-hardcoded-manifest`: hardcoded string literals for runtime
-       manifest backend fields (`"encoder_backend": "..."`,
-       `"decoder_backend": "..."`, `"encoder": "..."`, `"decoder": "..."`, and
-       Python `dict(encoder=...)` / `dict(decoder=...)` literal values) across
-       `.py`, `.js`, `.mjs`, `.ts`, `.go`, and `.rs` adapter implementations
+       scraping (`["ss",` or `\bss\s+-[a-zA-Z]*[utn]`) in code (comments
+       excluded).
+    4. `rule8-rust-log-scrape`: `RUST_LOG` env assignments (outside explicit
+       `.env_remove("RUST_LOG")`) and internal `moq` log-regex `.find(` calls
+       on `moq_relay.Process` / `Relay` instances (such as `process.find(`,
+       `publisher.find(`, `listener.find(`, `endpoint.find(`, `self.find(`
+       receiving regex patterns).
+    5. `rule3-hardcoded-manifest`: hardcoded string literals that are the
+       **entire value** of runtime manifest backend fields (`"encoder_backend"`,
+       `"decoder_backend"`, `"encoder"`, `"decoder"`, and Python
+       `dict(encoder="...")` / `dict(decoder="...")` literals) across `.py`,
+       `.js`, `.mjs`, `.ts`, `.go`, and `.rs` adapter implementations
        (directly catching regressions like PR `#278`'s hardcoded
        `"decoder_backend": "moq-watch"` in
-       `adapters/voice-moq-native/src/caller.rs:175` while allowing dynamic
-       expressions, variables, and non-manifest labels).
+       `adapters/voice-moq-native/src/caller.rs:175`, while allowing dynamic
+       expressions and prefix concatenations joined to live runtime values such
+       as `"libwebrtc " + live["codec"]["send"]["mimeType"]` in
+       `adapters/voice-webrtc-chrome/manifest.py:63-64`).
 - **Enforce a strictly shrinking allowlist (`adapters/integrity_allowlist.json`)**:
   - Record only the exact currently existing pre-retirement `(path, rule)`
     pairs on `main` (each annotated with the retiring quest path):
@@ -60,6 +67,7 @@ Implementation steps:
     - `adapters/chromium/driver.mjs` (`rule8-socket-scraper`)
     - `adapters/moq-native/adapter.py` (`rule8-socket-scraper`,
       `rule8-rust-log-scrape`)
+    - `adapters/moq-js-direct/run` (`rule8-rust-log-scrape`)
     - `adapters/moq_relay.py` (`rule8-rust-log-scrape`)
     - Any temporary `caller.rs` entry only if PR `#294` has not yet merged
       (omit once `#294` reverts `caller.rs:175`).

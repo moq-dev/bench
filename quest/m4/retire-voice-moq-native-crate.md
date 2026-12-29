@@ -46,7 +46,8 @@ Implementation steps:
   `--max-latency`, `--audio-kind voice`, mono WAV output, `--tts-speed`
   synthesis pacing and the existing Epoch 4 recovery deadlines on both ends.
   For non-recovery retain the partial prompt and empty reply evidence, record
-  `rebinds = 0` and `rebind_detected_ms = null`, and grade the outage.
+  `rebinds = 0`, preserve any genuinely observed `rebind_detected_ms` (or
+  `null` when undetected), and grade the outage.
 - Because stock `moq` CLI omits peer remote IPs from `--metrics` and
   has no `/sessions` endpoint on direct `--listen` mode, direct-row `nat-rebind`
   source-IP transition verification (`10.231.0.1 -> 10.231.0.3`) relies on

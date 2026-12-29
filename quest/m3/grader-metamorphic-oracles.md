@@ -41,9 +41,12 @@ Implementation steps:
     `effective_fps <= 30.0`, `p50 <= p95 <= p99`, and `unreadable_frames`
     against an independent reference implementation.
   - **Audio & lip-sync oracle**: generate randomized audio/video transit
-    offsets and playout gaps (`< 2 ms` seamless vs. `>= 2 ms` silence breaks)
-    and verify `lip_sync_ms` ordering (`p05 <= p50 <= p95 <= p99`,
-    `within_10ms_pct <= within_45ms_pct`), `silence_pct`, and `underruns`.
+    offsets and playout gaps, checking the 2 ms gap threshold directly against
+    `grader/audio.py:materialize_playout()` and step-matching coverage (while
+    modeling `silence_pct` and `underruns` with `interruptions()`'s 10 ms
+    energy bins, where a bin is quiet only when its total energy falls below
+    `STEP * 32**2`), and verify `lip_sync_ms` ordering (`p05 <= p50 <= p95 <=
+    p99`, `within_10ms_pct <= within_45ms_pct`).
   - **Dynamic recovery oracle**: synthesize randomized drop + step-up schedules
     with known return-to-720p and return-to-latency instants and verify
     `video.recovery.{time_to_720p_ms, time_to_latency_ms}` matches the

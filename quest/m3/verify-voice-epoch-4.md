@@ -106,7 +106,10 @@ Implementation steps:
   - After merge (well clear of the monthly `0 8 2 * *` cron), dispatch
     `.github/workflows/bench.yml` (`rehearse` on `voice`) with default inputs;
     if it fails, immediately revert the whole cutover commit before the next
-    cron.
+    cron. Once the post-merge default `rehearse` is green (if
+    [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
+    has landed), fast-forward `release/bench` to that verified `main` commit so
+    the next scheduled Voice cron publishes Epoch 4.
   - Only after the post-merge default `nixos` rehearsal is green, delete the
     now-obsolete Epoch 3 adapter compatibility branches (old MoQ JS Web Audio
     room, old `nat-rebind` watchers, old agent 1× pacing loops) in a follow-up

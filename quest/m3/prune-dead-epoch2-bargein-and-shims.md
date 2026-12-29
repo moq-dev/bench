@@ -28,11 +28,12 @@ Implementation steps:
     `profiles/voice/epochs.toml`.
   - Delete `profiles/voice-epoch-2/policy.toml`, remove `[epochs.2]` from
     `profiles/voice/epochs.toml`, drop epoch `2` from
-    `publish/test_publish.py:test_retained_voice_epochs` (deleting any leftover
-    `voice-epoch-2` fixture file), and simplify any `published = false`
+    `publish/test_publish.py:test_retained_voice_epochs` and drop `2` /
+    `retained(2)` from `site/test/data.test.ts:92` and `:129` (deleting any
+    leftover `voice-epoch-2` fixture file), and simplify any `published = false`
     workaround added solely for `[epochs.2]` in `test_epochs.py` /
-    `profiles/LOCK.json` (while preserving `site/test/data.test.ts`'s assertion
-    that unknown epoch 2 is rejected).
+    `profiles/LOCK.json` (also confirming `site/test/data.test.ts:10`'s A/V
+    unknown-epoch-2 test stays green and unknown Voice epoch 2 is rejected).
 - **Delete speculative unused barge-in scorer code** (preserving immutable
   published Epochs 1 & 3):
   - Zero barge-in scenarios exist in Voice Epochs 1–5 (`quest/m2/README.md`).

@@ -82,7 +82,10 @@ Implementation steps:
     cron window), immediately dispatch `.github/workflows/bench.yml`
     (`rehearse` on `av`) to verify a complete Epoch 2 bundle on the benchmark
     host, reverting the `active = 2` flip before the next cron if `rehearse`
-    fails.
+    fails. Once `rehearse` is green (if
+    [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
+    has landed), fast-forward `release/bench` to that verified `main` commit so
+    the next scheduled A/V cron publishes Epoch 2.
 - Update top-level docs (`README.md`, `runner/README.md`, `publish/README.md`)
   for the Epoch 2 playback arms, latency-budget sweeps, `tcp-bloat`, Epoch 2
   cutover, and bundle-size report where needed.

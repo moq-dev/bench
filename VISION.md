@@ -14,7 +14,7 @@ Transport debates drown in closed-source scorecards, clean-Wi-Fi demos, and WebR
 
 ## Scale Compute, Prove Everything, Ship Fast
 
-- **Horizontally scaled measurement as the long-term ceiling.** Start by shipping A/V Epoch 1 and Voice Epoch 4 cleanly on our dedicated benchmark VM; longer term, scale A/V and Voice independently onto homogeneous cloud VMs (identical pinned hardware SKUs per run) with sharded sweeps so multi-seed runs finish in minutes instead of hours and never amputate matrix rigor or seed counts to fit one machine.
+- **Fast, uncontended sweeps without amputating rigor.** Publish A/V Epoch 1 and Voice Epoch 4 cleanly on our dedicated benchmark host first; keep sweeps uncontended and fast—and decouple or shard suites across identical dedicated hardware if matrix growth outgrows one host—rather than cutting statistical power or dropping real failure modes.
 - **Continuous upstream feedback, not a monthly museum.** Pair the immutable public scoreboard (`bench.moq.dev`, `summary.json`, `results.md`) with a fast inner loop (`just quick`) and automated per-PR/nightly upstream tracking and regression bisection for `moq`, `web-transport`, and `kodecs`.
 - **Proof-carrying measurement & low-blast-radius publishing.** Back every integrity invariant with mechanical checks (property/metamorphic/ground-truth grader oracles, epoch SHA-256 locks, static adapter lints, one shared fail-closed verifier). Publish scheduled runs from a promoted release ref rather than raw `main` so immutable R2 is protected and agents can iterate boldly on `main` without compat shims.
 - **Ruthless pruning & bold rewrites.** Ship measured runs fast instead of stacking pre-launch freezes or multi-epoch compat branches. Collapse duplicated A/V and Voice plumbing onto one shared runner, registry, and verifier; delete dead epochs, unused speculative scorers, compat branches, and bespoke adapter crates as soon as cleaner primitives land.
@@ -22,6 +22,6 @@ Transport debates drown in closed-source scorecards, clean-Wi-Fi demos, and WebR
 ## Anti-Goals
 
 - **No subjective verdicts.** Raw stats and paired frontiers only—no composite scores or winners without human studies.
-- **No pre-launch freezes or held launches.** Ship measured runs immediately; never stall sweeps, weaken gates, or cherry-pick profiles to hide MoQ bugs or wait for speculative perfection.
+- **No pre-launch perfectionism or held launches.** Ship measured runs promptly; never stall sweeps, weaken gates, or cherry-pick profiles to hide MoQ bugs or wait for speculative perfection.
 - **No bespoke media engines.** Keep adapters paper-thin over shipped CLIs/SDKs; no DIY video/audio stacks, and retire `voice-moq-native` onto the stock `moq` CLI.
-- **No flaky external dependencies.** Keep every run 100% deterministic and self-contained locally on controlled Linux netns/netem—no cloud inference APIs, Pipecat pipelines, SIP gateways, or physical radio labs.
+- **No unprincipled matrix bloat or flaky external dependencies.** Every scenario isolates one failure mode, and every run stays 100% deterministic and self-contained locally on controlled Linux netns/netem—no cloud inference APIs, Pipecat pipelines, SIP gateways, or physical radio labs.
