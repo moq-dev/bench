@@ -12,11 +12,11 @@ from pathlib import Path
 from . import netns, presentation, simulcast
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
 from .netns import mismatch, now, verify_backend
+from .common import PIN
 from .supervisor import clean_env, launch
 
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
-PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 WIRE_MS = 100
 # A single missed sample is invalid. Keep this tied to the sampling cadence,
 # rather than the much wider impairment-step lateness allowance.
