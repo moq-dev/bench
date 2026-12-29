@@ -41,9 +41,11 @@ passes. Start a failed full run again in a new directory.
 
 ## Diagnostics
 
-Both `python3 -m runner` and `python3 -m runner.voice` accept `--adapter`,
+Both `python3 -m runner` and `python3 -m runner.voice` accept repeatable `--adapter`,
 repeatable `--seed 1|2|3`, `--keep-failed`, `--resume`, and `--cache PATH`.
-Select a Voice scenario with `--profile`. For A/V, combine
+Repeat `--profile` for Voice or `--scenario` for A/V to select multiple tests.
+The runner takes the matching cells in matrix order, once each, and includes
+Clean for every selected adapter. For A/V, combine
 `--suite bufferbloat|livetok-parity`, `--scenario`, `--mode sender|receiver`,
 and optional latency overrides (`--preset interactive|game-stream|screen-share|live-2s`,
 `--min-latency-ms`, `--max-latency-ms`). An empty intersection is an error.
@@ -106,14 +108,32 @@ for diagnostic runs and recorded in each runtime manifest, except for Voice
 require the pinned `flake.lock` revision). Full matrix runs and publication
 checks always require the exact `flake.lock` MoQ revision.
 
+Each suite builds its selected adapters and prepares its references once. A
+successful run writes `quick.json` in the output directory. Look up a metric
+by suite, adapter, scenario (including `/sender` or `/receiver` for A/V), and
+table heading. For example, `av` → `moq-native-direct` → `clean/sender` →
+`vmaf` contains `{"old": 89, "new": 90, "delta": 1}` when comparing two runs.
+Delta is new minus old. Missing values and unpaired deltas are null. Without
+`--compare`, old and delta are null.
+
+## Stamped references
+
+The runners reuse read-only files under `$BENCH_CACHE_DIR/stamped/` (by
+default `~/.cache/moq-bench/stamped/`). The key covers pinned media, stamping
+code and durations. A hit checks every SHA-256 digest against the entry
+manifest. An invalid entry or a change during capture aborts the run and
+evicts the entry. The next run stamps fresh inputs. Each distinct A/V duration
+set uses disk space for all its clips. You can remove unused entries between runs.
+
 ## Batches
 
 Both suites [capture a batch](batch.py) before starting any graders. Each
 batch uses at most one worker per physical core and budgets 2 GB of available
 memory per worker. No grader competes with a live capture.
 
-- **A/V.** Each worker grades one capture with one thread each for VMAF and
-  x264. Matched frames go straight to FFmpeg through pipes. Allow 4 GB per
+- **A/V.** Each worker grades one capture. VMAF and x264 each get the number
+  of available physical cores divided by the worker count, rounded down to at
+  least one. A single diagnostic worker gets the full core budget. Matched frames go straight to FFmpeg through pipes. Allow 4 GB per
   capture for raw media (2.9 GB at 70 s), temporary audio, and evidence. Eight
   workers need 32 GB free beyond the stamped inputs and past results.
 - **Voice.** Each batch holds up to 64 captures, allowing 10 MB each for audio,
