@@ -1460,6 +1460,8 @@ class Stamped(Folder):
         return stamped.av_inputs(self.root, "stamp", durations)
 
     def stamp(self, command, check):
+        if command[0] == "sync":
+            return
         self.assertEqual(command[2], "--durations")
         for seconds in command[3:command.index("--cache")]:
             source = command[1] / seconds
@@ -1478,7 +1480,7 @@ class Stamped(Folder):
                     self.assertEqual((entry / name).stat().st_mode & 0o777, 0o444)
             with self.inputs((60, 40, 60)) as hit:
                 self.assertEqual(hit, entry)
-            self.assertEqual(build.call_count, 1)
+            self.assertEqual(build.call_count, 2)
             with self.inputs((40,)) as shorter:
                 self.assertNotEqual(shorter, entry)
             with patch.object(stamped.stamp, "VIDEO", ("new", "pin")), self.inputs() as other:
@@ -1492,7 +1494,8 @@ class Stamped(Folder):
             self.assertFalse(entry.exists())
             with self.inputs() as repaired:
                 self.assertEqual((repaired / "60/video.y4m").read_text(), "60video.y4m")
-            self.assertEqual(build.call_count, 4)
+            self.assertEqual(sum(call.args[0][0] != "sync" for call in build.call_args_list), 4)
+            self.assertEqual(sum(call.args[0][0] == "sync" for call in build.call_args_list), 4)
 
     def test_capture_tampering_evicts_all_durations(self):
         evidence = self.root / "evidence"

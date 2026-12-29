@@ -75,6 +75,7 @@ def _cached(cache, key, names, build):
             path = fresh / "manifest.json"
             path.write_text(json.dumps(manifest, sort_keys=True) + "\n")
             path.chmod(0o444)
+            subprocess.run(["sync", "-f", str(fresh)], check=True)
             fresh.rename(entry)
     try:
         yield entry
