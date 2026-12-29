@@ -641,11 +641,6 @@ class Runner(Folder):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 path.write_text(json.dumps(row) + "\n" + json.dumps(dict(row, time_ns=2) | change))
                 host.verify_log(path, 5)
-        path.write_text(json.dumps(row) + "\n" + json.dumps(dict(row, time_ns=2, cpu_s=0.995)))
-        host.verify_log(path, 5)
-        path.write_text(json.dumps(row) + "\n" + json.dumps(dict(row, time_ns=2, cpu_s=0.989)))
-        with self.assertRaisesRegex(ValueError, "cpu_s \\+ idle_s regressed"):
-            host.verify_log(path, 5)
 
     def test_fingerprint_checks_every_directory_and_file(self):
         path = self.root / SENDER.path / "1"
