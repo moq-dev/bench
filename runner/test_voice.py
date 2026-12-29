@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from . import batch, host, netns, stamped, supervisor
-from .matrix import MOQ_REV
+from .common import MOQ_REV
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
@@ -185,6 +185,17 @@ class Isolated(Folder):
 
 
 class VoiceRunner(Isolated):
+    def test_build_voice(self):
+        from .build_test_helpers import script
+        from .voice import run as voice
+        from .voice.matrix import VoiceRow
+        program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
+        with (patch.object(VoiceRow, "executable", program),
+              patch.object(voice, "voice_inputs", lambda *_: subprocess.run([stamp], check=True))):
+            voice.build([program])
+            with self.assertRaises(subprocess.CalledProcessError):
+                voice.run_voice(self.root / "output")
+
     def test_repeatable_voice_selectors(self):
         argv = ["voice", str(self.root / "out"), "--adapter", "moq-js-direct", "--adapter", "ws-opus",
                 "--profile", "nat-rebind", "--profile", "aec", "--profile", "nat-rebind", "--seed", "1"]

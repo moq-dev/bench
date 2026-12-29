@@ -7,9 +7,9 @@ from pathlib import Path
 from grader.audio import read_wav
 from grader.grade import clocks
 from grader.y4m import Video
-from .matrix import POLICY, ROWS, SEEDS, Cell
+from .common import DEVICE, SEEDS
+from .matrix import ROWS, Cell
 
-DEVICE = POLICY["presentation"]
 REFRESH_MS = 1000 / DEVICE["refresh_hz"]
 
 

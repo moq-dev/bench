@@ -145,3 +145,26 @@ Implementation steps:
 
 - [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - fixes `voice-moq-js` memory and reliability
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually removes the remaining Cargo crate altogether
+
+## Validation
+
+- `python3 -m unittest -v test_cache` passed with dependency, scan, and shell scope checks.
+- `quest check` passed with all 28 quest documents valid.
+- `just check` passed all 15 PR-tier tasks, including focused Voice, grader, runner, publish, and site suites.
+- The cache closure was verified after severing A/V and Voice imports. Voice tasks retain `profiles/epoch-1/policy.toml` and no longer load `profiles/epoch-1/scenarios.toml`.
+- Cargo release unit and live builds remain release-mode and the live suite is serialized after the unit suite.
+
+## Decisions
+
+- Keep shared Voice clock and alignment helpers in `grader/voice/clock.py` and suite-independent runner helpers in `runner/common.py`.
+- Keep the build isolation helper in `runner/build_test_helpers.py` so Voice live tests do not import the A/V matrix through `runner/test_build.py`.
+- Keep package initialization empty and exclude empty package initializers from cache dependency closure.
+
+## API and schema impact
+
+- No public API, wire protocol, persisted report schema, or benchmark formula changes.
+- Internal Python imports and quest cache paths are narrowed while runtime behavior remains covered by existing tests.
+
+## Models
+
+Size: S

@@ -9,7 +9,7 @@ from adapters.voice_live import ROOM, Live
 from grader.audio import read_wav
 from grader.stamp import VOICE_ROLES
 from grader.voice.rir import convolve_rir
-from grader.voice.score import _clock
+from grader.voice.clock import _clock
 from runner.test_voice import blame_host
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 

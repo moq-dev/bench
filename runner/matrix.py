@@ -9,10 +9,7 @@ from typing import Literal, NamedTuple
 
 import tomli_w
 
-ROOT = Path(__file__).resolve().parents[1]
-POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
-MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
-SEEDS = (1, 2, 3)
+from .common import MOQ_REV, POLICY, ROOT, SEEDS
 PRESETS = POLICY["presets"]
 SCENARIO_PRESET = POLICY.get("scenario_preset", {})
 SCENARIOS = tomllib.loads((ROOT / "profiles/epoch-1/scenarios.toml").read_text())["scenarios"]
@@ -33,8 +30,7 @@ def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
     return preset.get("min_latency_ms"), preset.get("max_latency_ms")
 
 
-# Who adds the display and speaker delay to timestamps.json. A native player logs when it hands
-# media off, so the runner adds the reference device's. A browser times its own output.
+# Who adds the display and speaker delay to timestamps.json.
 Presentation = Literal["runner", "browser"]
 Mode = Literal["sender", "receiver"]
 
