@@ -18,7 +18,7 @@ from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
 from runner import netns
 from runner.test_build import built
-from runner.test_voice import blame_host, good_report, graded_by, idle_sample
+from runner.test_voice import blame_host, fixture_inputs, good_report, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import POLICY, VoiceCell
 
@@ -77,7 +77,7 @@ class Live(unittest.TestCase):
 
         # Unscored runs may share the host with each other and with real benchmarks.
         for patcher in (graded_by(grade), patch.multiple(
-                run, stamp_voice_from_cache=stamp, sample=idle_sample, exclusive=nullcontext, VOICE_SEEDS=(1,),
+                run, voice_inputs=fixture_inputs(stamp), sample=idle_sample, exclusive=nullcontext, VOICE_SEEDS=(1,),
                 voice_matrix=lambda: [thread.cell])):
             patcher.start()
             cls.addClassCleanup(patcher.stop)

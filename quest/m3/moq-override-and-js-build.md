@@ -81,5 +81,4 @@ Implementation steps:
 ## Related
 
 - [Retire MoQ adapter log-regex scrapers and JS monkey-patches](/quest/m3/retire-moq-adapter-hacks.md) - removes the remaining upstream-gated `Process.find()` and `.prototype` hacks once `moq#13805` and `moq#14879` land
-- [Make quick a true ~5-minute diagnostic loop with cached inputs and multi-core grading](/quest/m3/fast-quick-inner-loop.md) - benefits directly from cached `moq-js-build`
 - [Add static consumer JS bundle-size comparison](/quest/m4/js-bundle-size-comparison.md) - shares pinned `@moq/*` build inputs

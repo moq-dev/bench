@@ -8,16 +8,17 @@ from itertools import product
 from pathlib import Path
 
 from grader.audio import RATE, read_wav
-from grader.stamp import VOICE_ROLES, default_cache, stamp_voice_from_cache
+from grader.stamp import VOICE_ROLES, default_cache
 from grader import perceptual
 from grader.voice.model import model_dir
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from ..batch import measure
 from ..build import build
-from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, staged
+from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
 from ..host import exclusive, sample, wait_for_quiet
 from ..matrix import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
+from ..stamped import voice_inputs
 from ..supervisor import launch
 from .bundle import clean, fingerprint, index
 from .contract import merge_roles, rebound_ms, verify_adapter, verify_synthesis
@@ -134,12 +135,13 @@ def accept(cell, work: Path, destination: Path):
     return fingerprint(destination)
 
 
-def run_voice(output: Path, *, adapter: str | None = None, profile: str | None = None,
+def run_voice(output: Path, *, adapter=None, profile=None,
               max_latency_ms: int = VOICE_DEFAULT_LATENCY_MS,
               min_latency_ms: int = VOICE_DEFAULT_MIN_LATENCY_MS,
               seeds=None, keep_failed=False, resume=False, cache: Path | None = None) -> None:
     """Run Clean first and atomically publish only a complete matrix."""
     output = output.absolute()
+    adapters, profiles = selectors(adapter), selectors(profile)
     if cache is not None:
         os.environ["BENCH_CACHE_DIR"] = str(cache)
     cache = cache or default_cache()
@@ -152,12 +154,13 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
         diagnostic = Diagnostic(output, keep_failed, min_latency_ms, max_latency_ms, diagnostic_source_identity())
     elif max_latency_ms != VOICE_DEFAULT_LATENCY_MS or min_latency_ms != VOICE_DEFAULT_MIN_LATENCY_MS:
         raise ValueError("full Voice publication uses the epoch default latency bounds")
-    if profile is not None:
-        scenario_policy(profile)
-    cells = [cell for cell in voice_matrix() if adapter is None or cell.adapter == adapter]
-    if profile is not None:
-        rows = {cell.adapter for cell in cells if cell.profile == profile}
-        cells = [cell for cell in cells if cell.adapter in rows and cell.profile in ("clean", profile)]
+    if profiles is not None:
+        for name in profiles:
+            scenario_policy(name)
+    cells = [cell for cell in voice_matrix() if adapters is None or cell.adapter in adapters]
+    if profiles is not None:
+        rows = {cell.adapter for cell in cells if cell.profile in profiles}
+        cells = [cell for cell in cells if cell.adapter in rows and (cell.profile == "clean" or cell.profile in profiles)]
     if not cells:
         raise ValueError(f"no Voice cell for adapter={adapter} profile={profile}")
 
@@ -181,20 +184,20 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
                 return
             cells = {cell for cell, _ in jobs}
         build(VOICE_ROWS[cell.adapter].executable for cell in cells)
-        source, bundle = stage / "voice-input", stage / "bundle"
-        stamp_voice_from_cache(cache, source)
-        reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
+        bundle = stage / "bundle"
+        with voice_inputs(cache) as source:
+            reply_ms = len(read_wav(source / VOICE_ROLES[POLICY["downlink_asset_id"]][1])) * 1000 / RATE
 
-        def captured(cell, seed, work):
-            record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms,
-                   keep_failed=keep_failed, diagnostic=diagnostic is not None)
-            return source
+            def captured(cell, seed, work):
+                record(cell, seed, source, work, max_latency_ms, reply_ms, min_latency_ms,
+                       keep_failed=keep_failed, diagnostic=diagnostic is not None)
+                return source
 
-        contention_reruns = []
-        completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
-                            ROOT / "grader/voice/grade", (), accept, voice=True,
-                            diagnostic=diagnostic, contention_reruns=contention_reruns,
-                            settle=lambda: wait_for_quiet(POLICY["min_idle_pct"]))
+            contention_reruns = []
+            completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
+                                ROOT / "grader/voice/grade", (), accept, voice=True,
+                                diagnostic=diagnostic, contention_reruns=contention_reruns,
+                                settle=lambda: wait_for_quiet(POLICY["min_idle_pct"]))
         if not diagnostic:
             (bundle / "index.json").write_text(json.dumps(index(bundle, completed, contention_reruns), indent=2) + "\n")
 
@@ -202,8 +205,10 @@ def run_voice(output: Path, *, adapter: str | None = None, profile: str | None =
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--adapter", choices=tuple(VOICE_ROWS))
-    parser.add_argument("--profile", choices=voice_profiles())
+    parser.add_argument("--adapter", action="append", choices=tuple(VOICE_ROWS),
+                        help="diagnostic only, repeatable")
+    parser.add_argument("--profile", action="append", choices=voice_profiles(),
+                        help="repeatable Voice profile selector")
     parser.add_argument("--min-latency-ms", type=int, default=VOICE_DEFAULT_MIN_LATENCY_MS)
     parser.add_argument("--max-latency-ms", type=int, default=VOICE_DEFAULT_LATENCY_MS)
     parser.add_argument("--cache", type=Path)
@@ -214,5 +219,5 @@ def main():
         args.cache = args.cache.expanduser()
     with exclusive():
         model_dir(args.cache)  # Unpack once, before parallel graders share it.
-        perceptual.prefetch(args.cache, aec=args.profile in (None, "aec"))
+        perceptual.prefetch(args.cache, aec=args.profile is None or "aec" in args.profile)
     run_voice(**vars(args))

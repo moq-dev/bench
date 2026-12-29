@@ -50,6 +50,8 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
     """Return what `accept` made of each (cell, seed). All Clean ones pass before any other starts."""
     contention_reruns = [] if contention_reruns is None else contention_reruns
     contention_count = 0
+    physical_cores = available_cores()
+
     def impaired(job):
         return not clean(job[0])
 
@@ -95,7 +97,8 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
                     if voice:
                         grade(grader, captures, *options, voice_workers=workers)
                     else:
-                        grade(grader, captures, *options, "--threads", "1")
+                        threads = max(1, physical_cores // workers)
+                        grade(grader, captures, *options, "--threads", str(threads))
                     for (cell, seed), (_, work, destination, *_) in zip(measured, captures):
                         hashes = completed[cell, seed] = accept(cell, work, destination)
                         if diagnostic:
@@ -106,11 +109,16 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
     return completed
 
 
+def available_cores():
+    """Bound the physical-core budget by the CPUs this process may use."""
+    return min(psutil.cpu_count(logical=False) or 1, len(os.sched_getaffinity(0)))
+
+
 def size(stage: Path, voice: bool):
     """Disk bounds queued captures. Only simultaneous workers need cores and memory."""
     disk, memory = shutil.disk_usage(stage).free, psutil.virtual_memory().available
     per_capture = VOICE_DISK_BYTES if voice else DISK_BYTES
-    workers = min(memory // MEMORY_BYTES, psutil.cpu_count(logical=False))
+    workers = min(memory // MEMORY_BYTES, available_cores())
     count = min(disk // per_capture, VOICE_BATCH if voice else workers)
     if not count or not workers:
         raise ValueError(f"no room to grade a capture: {disk} bytes of disk and {memory} of memory are free, "

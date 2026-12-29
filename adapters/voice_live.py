@@ -25,7 +25,7 @@ from grader.voice.report import EVIDENCE
 from grader.voice.score import _alignment, _clock
 from runner import netns
 from runner.test_build import built
-from runner.test_voice import Isolated, blame_host, good_report, graded_by, idle_sample
+from runner.test_voice import Isolated, blame_host, fixture_inputs, good_report, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
@@ -118,7 +118,7 @@ class Live(Isolated):
 
         with (built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
-                             stamp_voice_from_cache=stamp),
+                             voice_inputs=fixture_inputs(stamp)),
               ThreadPoolExecutor(COUNT) as pool):
             return dict(zip(cells, pool.map(run_cell, cells)))
 
