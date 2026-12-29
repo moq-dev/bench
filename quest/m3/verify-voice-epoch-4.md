@@ -41,8 +41,7 @@ Implementation steps:
   - Add an optional `epoch` `workflow_dispatch` input honored **only** when
     `action == 'rehearse'`, forwarding `--epoch <N>` to **both**
     `python3 -m runner.voice` and `python3 -m publish check --suite voice`
-    (consuming the `publish/__main__.py` `--epoch` flag wired in
-    [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md)),
+    (consuming the `publish/__main__.py` `--epoch` flag),
     so staged Voice Epoch 4 can be measured and validated end-to-end on the
     `nixos` benchmark host **before** flipping `active = 4` on `main`.
 - **Rehearse the full staged Voice Epoch 4 matrix (`--epoch 4`)** on Linux /
@@ -106,7 +105,13 @@ Implementation steps:
   - After merge (well clear of the monthly `0 8 2 * *` cron), dispatch
     `.github/workflows/bench.yml` (`rehearse` on `voice`) with default inputs;
     if it fails, immediately revert the whole cutover commit before the next
-    cron.
+    cron. Once the post-merge default `rehearse` is green (if
+    [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
+    has landed), confirm every cron-enabled suite (`av` if enabled, plus
+    `voice`) has a green default `rehearse` on that exact `main` commit per the
+    shared-ref promotion rule before fast-forwarding `release/bench` so the
+    next scheduled Voice cron publishes Epoch 4 without releasing unrehearsed
+    A/V code.
   - Only after the post-merge default `nixos` rehearsal is green, delete the
     now-obsolete Epoch 3 adapter compatibility branches (old MoQ JS Web Audio
     room, old `nat-rebind` watchers, old agent 1× pacing loops) in a follow-up
@@ -121,7 +126,6 @@ Implementation steps:
 - [Voice Epoch 4: shared harness agent clocks, speech_arrived_ms fix, and Clean sweep gate](/quest/m3/voice-epoch-4-agent-clocks.md) - shared clocks, `speech_arrived_ms` fix, and Clean sweep gating must land before rehearsal
 - [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) must land before rehearsal
 - [Voice Epoch 4: add reply added-delay metric and start-of-reply dropouts](/quest/m3/voice-epoch-4-reply-dropout-metrics.md) - start + mid reply dropouts and `downlink.added_delay_ms` (`#269`) must land before Epoch 4 rehearsal
-- [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md) - provides `publish/__main__.py` `--epoch` wiring used by pre-cutover `bench.yml` rehearsals
 
 ## Hosts
 

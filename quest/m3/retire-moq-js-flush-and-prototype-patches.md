@@ -8,8 +8,8 @@ Eliminate the already-unblocked JS adapter workarounds in
 manual `hush()` silence-padding and `EncodedAudioChunk.prototype.copyTo`
 sniffing with `@moq/publish`'s already-pinned `Audio.Encoder.flush()`, delete
 all `VideoEncoder`/`VideoDecoder`/`AudioEncoder`/`AudioDecoder` `.prototype`
-monkey-patches in favor of runtime stats and constructor checks, and add an
-anti-regression lint test for prototype method assignments under `adapters/`.
+monkey-patches in favor of runtime stats and constructor checks, and tighten
+the Rule 8 prototype-assignment lint check under `adapters/`.
 
 ## Plan
 
@@ -64,13 +64,11 @@ Implementation steps:
     never ran. Skip decoder output checks only when nothing arrived.
     On both ends, identify unused backends from the runtime implementation
     selected for the call without claiming any frames were processed.
-- **Add an anti-regression lint check**:
-  - Extend adapter unit tests to fail on assignments to prototype methods,
-    including aliases such as `globalThis[name].prototype` followed by
-    `prototype[method] =`. Scan adapter implementation files while excluding
-    read-only prototype checks and test files. Cover `.prototype[` and
-    `.prototype.` forms (`AGENTS.md` Rule 8).
-  - Register any new test file/task in `quest.toml` (`test_cache.py`).
+- **Update the shared integrity lint**:
+  - Delete the `rule8-prototype` entries for `adapters/moq-js-relay/page.js`,
+    `adapters/voice-moq-js/page.js`, and `adapters/voice-moq-js/agent.ts` from
+    `adapters/integrity_allowlist.json`, which
+    `adapters/test_integrity_lint.py` enforces.
 - **Validation**:
   - Run `python3 -m unittest discover -v -s adapters/moq-js-relay`,
     `python3 -m unittest discover -v -s adapters/voice-moq-js`, `just check`,

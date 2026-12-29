@@ -7,7 +7,7 @@ Bring `adapters/moq_relay.py`, `adapters/moq-native/adapter.py`, and
 consuming structured `moq --metrics` lifecycle/encoder records and `moq-relay`
 `--ready-file` / `/listeners` / `/sessions` JSON from `moq-dev/moq#14879`,
 deleting every `Process.find()` `RUST_LOG` regex scraper and the legacy
-pre-`#14762` microsecond metrics fallback, and adding an anti-regression lint
+pre-`#14762` microsecond metrics fallback, and tightening the Rule 8 lint
 check banning `RUST_LOG` scraping of internal `moq` tracing lines.
 
 ## Plan
@@ -46,9 +46,11 @@ Implementation steps:
     completely with zero exceptions.
   - Drop the legacy pre-`#14762` unversioned microsecond `metric()` fallback in
     `adapters/moq-native/adapter.py` once `flake.lock` pins `#14879`.
-- **Add an anti-regression lint check**:
-  - Extend `adapters/` unit tests to fail if any adapter reintroduces
-    `RUST_LOG` scraping of internal `moq` tracing lines (`AGENTS.md` Rule 8).
+- **Update the shared integrity lint**:
+  - Delete the `rule8-rust-log-scrape` entries for `adapters/moq_relay.py`,
+    `adapters/moq-native/adapter.py`, and `adapters/moq-js-direct/run` from
+    `adapters/integrity_allowlist.json`, which
+    `adapters/test_integrity_lint.py` enforces.
 - **Validation**:
   - Run live Linux tests for `moq-native`, `moq-js-direct`, `moq-js-relay`,
     and `voice-moq-js` (including its relay row).

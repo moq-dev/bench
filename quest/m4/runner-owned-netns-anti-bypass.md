@@ -62,11 +62,14 @@ Implementation steps:
     `runner/voice/network.py` from the same impaired-leg flow history.
   - Verify the kernel address rotation separately from live flow migration.
     Epoch 3 requires a positive transition count. For Epoch 4, test a shipped
-    stack that stays on the old address as well as one that migrates. Preserve
-    `rebinds = 0` and `rebind_detected_ms = null` for non-recovery and grade
-    the outage under the existing Voice contract.
+    stack that stays on the old address as well as one that migrates. Record
+    `rebinds = 0` and preserve any genuinely observed `rebind_detected_ms` (or
+    `null` when undetected) for non-recovery, and grade the outage under the
+    existing Voice contract.
   - Delete `localHop()` (`/proc/net/udp` parsing) from
-    `adapters/chromium/driver.mjs`.
+    `adapters/chromium/driver.mjs`, and remove the retired `rule8-socket-scraper`
+    entries from `adapters/integrity_allowlist.json`, which
+    `adapters/test_integrity_lint.py` enforces.
 - **Validation**:
   - Add unit and live Linux two-netns tests proving the runner-owned observers
     detect unconnected UDP/QUIC peer tuples, connected TCP tuples, `nat-rebind`
