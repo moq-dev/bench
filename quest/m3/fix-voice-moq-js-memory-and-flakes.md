@@ -6,7 +6,9 @@ Run three consecutive `voice-moq-js` live suites on an uncontended `azure-x64` a
 
 ## Plan
 
-The memory driver and missing consumer teardown are fixed in the implementation PR. The remaining live-suite failures have been rejected by the runner as shared-host contention, with 497–1,186 ms core waits and 20–37 ms speaker withdrawals. Re-run only when `quest gate status` reports no CPU pressure, then retain exact traces for any failure that is not marked host contention.
+PR #280 closes interrupted consumers and caps concurrent browser calls at four. Chromium was the largest process group on `azure-x64`. Reducing concurrency from eight to four lowered summed RSS from 12.80 to 6.87 GiB, PSS from 4.55 to 2.60 GiB and cgroup peak from 4.57 to 2.73 GiB. Four calls on `azure-arm` measured 7.40 GiB summed RSS and 3.60 GiB PSS and cgroup peak. These samples show lower aggregate demand on x64. They establish neither a per-call reduction nor the original 3.5 GiB p95 target.
+
+The original audit recorded 224 failures in 528 runs. Some later failures coincided with 497–1,186 ms core waits and 20–37 ms speaker withdrawals. Contention alone cannot rule out an adapter fault. Start each series when `quest gate status` reports no CPU pressure, use the default concurrency cap, record peak memory and pass counts on each host, and retain exact failure traces.
 
 ## Hosts
 
