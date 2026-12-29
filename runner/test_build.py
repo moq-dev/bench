@@ -54,6 +54,42 @@ def built(programs, runtimes=()):
 
 
 class SharedBuild(unittest.TestCase):
+    def test_site_reuses_installs_until_the_lock_changes(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        repo = Path(__file__).resolve().parents[1]
+        bun = script(root / "bin/bun", """
+set -eu
+if [ "$1" = --version ]; then echo 1; exit; fi
+test "$1" = install
+if [ "$2" = --cwd ]; then cd "$3"; shift 2; fi
+test "$2" = --frozen-lockfile
+mkdir -p node_modules
+cp bun.lock node_modules/version
+echo install >> "$BENCH_CACHE_DIR/log"
+""")
+        env = os.environ | dict(BENCH_CACHE_DIR=str(root), PATH=f"{bun.parent}:{os.environ['PATH']}",
+                                PYTHONPATH=str(repo), CI="false")
+        left, right = root / "left/site", root / "right/site"
+        (left / "scripts").mkdir(parents=True)
+        shutil.copy2(repo / "site/scripts/install", left / "scripts")
+        (left / "package.json").write_text("{}")
+        (left / "bun.lock").write_text("one")
+        shutil.copytree(left, right)
+
+        def install(site, **settings):
+            subprocess.run([site / "scripts/install"], env=env | settings, check=True)
+            return site / "node_modules"
+
+        with ThreadPoolExecutor(2) as pool:
+            a, b = pool.map(install, (left, right))
+        self.assertTrue(a.is_symlink() and a.samefile(b))
+        self.assertEqual((root / "log").read_text(), "install\n")
+        (left / "bun.lock").write_text("two")
+        self.assertEqual((install(left) / "version").read_text(), "two")
+        self.assertEqual((b / "version").read_text(), "one")
+        self.assertFalse(install(left, CI="true").is_symlink())
+        self.assertFalse(install(left).is_symlink())
+
     def test_checkouts_share_only_matching_builds(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         repo = Path(__file__).resolve().parents[1]

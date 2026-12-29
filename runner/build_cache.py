@@ -24,7 +24,8 @@ def cached(directory, name, link, build):
     artifact = entry / link.name
     with (cache / f".{name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if entry.exists() and not artifact.is_file():
+        # The Bun install is a directory. Never replace it while another checkout is using it.
+        if entry.exists() and not artifact.exists():
             shutil.rmtree(entry)
         if not entry.exists():
             with tempfile.TemporaryDirectory(dir=cache) as temp:
