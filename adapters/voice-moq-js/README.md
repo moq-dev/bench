@@ -48,9 +48,12 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Agent hand-off.** Uplink audio is dated when the agent can hand it to its recognizer: on
   arrival, or once everything before it has played at 48 kHz. `received` keeps the arrivals. `agent.end_receipt_lag_ms`
   shows how much longer the last packet took than the promptest one.
-- **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
-  feeds the pinned room response and the 80 ms delay back into the microphone.
-  Nothing cancels it, so these rows score as the uncancelled baseline, which `aec_mode: "browser-baseline"` records.
+- **Echo.** Voice Epoch 3 keeps the synthetic Web Audio room for its active rows. Staged Epoch 4
+  uses the shared PulseAudio room from `adapters/chromium/room.py`, with the browser track requesting
+  `echoCancellation: false`, `noiseSuppression: false`, and `autoGainControl: false`. The complete
+  `getSettings()` object is carried in `adapter.json`, and `aec_mode: "off"` records the live
+  uncancelled baseline. The room injects the pinned response and 80 ms acoustic delay after the
+  policy's `far_lead_ms`.
 
 ## Known limits
 

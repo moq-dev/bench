@@ -66,7 +66,7 @@ async function converse(options, watch) {
 	const packets = observe(EncodedAudioChunk, "copyTo");
 	const decoding = observe(AudioDecoder, "decode");
 	// A real echo comes back through the sound card, which may not run at 48 kHz.
-	const rate = options.echo ? new AudioContext().sampleRate : RATE;
+	const rate = options.room || options.echo ? new AudioContext().sampleRate : RATE;
 	const near = await decode(options.near, rate);
 	const frame = rate / 50;
 	const dialed = performance.now();
@@ -85,17 +85,39 @@ async function converse(options, watch) {
 	const transports = new Set();
 	connection.transport.subscribe((transport) => transport && transports.add(transport));
 
-	// Microphone.
+	// Microphone. Epoch 4 uses the same PulseAudio room as the other browser rows. The track is
+	// intentionally uncancelled so this remains a measured baseline until an upstream Wasm AEC is
+	// available. Epoch 3 keeps its synthetic Web Audio room below unchanged.
 	let microphone;
-	const capture = new Publish.Audio.Capture({
-		source: {
+	let roomTrack;
+	let captureSettings;
+	let source;
+	if (options.room) {
+		const stream = await navigator.mediaDevices.getUserMedia({
+			audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+		});
+		[roomTrack] = stream.getAudioTracks();
+		if (!roomTrack) throw Error("the Epoch 4 room did not provide a microphone track");
+		captureSettings = roomTrack.getSettings();
+		if (captureSettings.channelCount !== undefined && captureSettings.channelCount !== 1)
+			throw Error(`room microphone is not mono: ${captureSettings.channelCount}`);
+		const samples = new MediaStreamTrackProcessor({ track: roomTrack }).readable;
+		source = {
+			samples,
+			sampleRate: captureSettings.sampleRate || rate,
+			channelCount: captureSettings.channelCount || 1,
+			kind: "voice",
+		};
+	} else {
+		source = {
 			samples: new ReadableStream({ start: (controller) => (microphone = controller) }),
 			sampleRate: rate,
 			channelCount: 1,
 			// What `Publish.Source.Microphone` says about a real one.
 			kind: "voice",
-		},
-	});
+		};
+	}
+	const capture = new Publish.Audio.Capture({ source });
 	const broadcast = new Publish.Broadcast({
 		origin: connection.origin,
 		name: Publish.Net.Path.from("caller.hang"),
@@ -195,7 +217,11 @@ async function converse(options, watch) {
 	}
 	let origin;
 	let hangup;
-	if (options.echo) {
+	if (options.room) {
+		// room.py injects the pinned near-end clip after it observes the reply. The browser only
+		// forwards that real device track, then closes it after the remote reply has drained.
+		origin = options.cold ? dialed : performance.now();
+	} else if (options.echo) {
 		// The live render tap feeds the room, and the room feeds the microphone.
 		const { root, heard } = await tapped;
 		const { context } = root;
@@ -260,6 +286,10 @@ async function converse(options, watch) {
 	const lookahead_ms = sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis();
 	await until(player.audio.out.ended, Boolean);
 	await hangup?.();
+	if (options.room) {
+		roomTrack.stop();
+		broadcast.close();
+	}
 	await wait(100);
 	const stats = player.audio.out.stats.peek();
 	const rendition = player.audio.source.out.config.peek();
@@ -292,5 +322,9 @@ async function converse(options, watch) {
 		speaker: { marks: speaker.clock.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
 		encoder_backend: encoding.name,
 		decoder_backend: decoding.name,
+		capture_settings: captureSettings,
+		aec_mode: options.room
+			? (captureSettings?.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
+			: "browser-baseline",
 	};
 }

@@ -1,19 +1,38 @@
 // Drive the caller's Chromium and place what it reports on the host's clock.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { calibrate, open, publish } from "../chromium/driver.mjs";
+import { calibrate, open, openRoom, publish } from "../chromium/driver.mjs";
 
 const config = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const { page, close, call, dials, version } = await open({ role: "caller", page: config.page, endpoint: config.endpoint });
+// Epoch 4 routes the browser AEC row through the shared PulseAudio room. The old Web Audio
+// convolution remains selected for active Epoch 3 runs until the staged epoch is cut over.
+const room = config.epoch >= 4 && config.call.echo ? await openRoom(config.room) : null;
+let interrupt;
+const { page, close, call, dials, version } = await open({
+	role: "caller", page: config.page, endpoint: config.endpoint, room,
+});
 try {
 	const { rtt, toHost } = await calibrate(page);
-	await page.exposeFunction("report", (event, at) =>
-		publish(join(config.control, event), { event, monotonic_ms: toHost(at) }),
-	);
-	const { speaker, ...result } = await call("call", config.call);
-	writeFileSync(config.pcm, Buffer.from(speaker.pcm, "base64"));
+	await page.exposeFunction("report", (event, at) => {
+		// Arming the room after the caller has been heard makes the agent's reply the far end of the
+		// echo test. room.py reports the actual near-end origin after it observes that reply.
+		if (event === "recording" && room && !interrupt) interrupt = room.command("interrupt");
+		publish(join(config.control, event), { event, monotonic_ms: toHost(at) });
+	});
+	const { speaker, ...result } = await call("call", { ...config.call, room: Boolean(room) });
+	let roomCapture;
+	if (room) {
+		const interrupted = await interrupt;
+		publish(join(config.control, "utterance_started"), {
+			event: "utterance_started", monotonic_ms: interrupted.origin,
+		});
+		roomCapture = await room.command("stop");
+	} else {
+		writeFileSync(config.pcm, Buffer.from(speaker.pcm, "base64"));
+	}
 	publish(config.result, {
 		...result,
+		...(roomCapture && { room: roomCapture }),
 		origin: toHost(result.origin),
 		dialed: toHost(result.dialed),
 		sessions: result.sessions.map(toHost),
@@ -24,5 +43,9 @@ try {
 		chromium: version,
 	});
 } finally {
-	await close();
+	try {
+		await close();
+	} finally {
+		await room?.close();
+	}
 }

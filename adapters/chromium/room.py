@@ -150,7 +150,8 @@ def run(config, near, room, speaker, microphone, daemon):
             write_wav(Path(config["output_dir"]) / "downlink.wav", np.concatenate(rendered))
             # The room keeps feeding the microphone until the caller hangs up, which may starve the speaker.
             armed, spoken = False, None
-            reply(audio=[{"sample": 0, "capture_ms": start / 1e6}])
+            reply(audio=[{"sample": index * STEP, "capture_ms": (start + index * PERIOD_NS) / 1e6}
+                         for index in range(len(rendered))])
         elif not command:
             return
         else:

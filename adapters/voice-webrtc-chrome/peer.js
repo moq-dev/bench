@@ -23,6 +23,8 @@ globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip
 	const input = aec ? undefined : await voiceSource();
 	const [track] = input ? [input.track] : microphone.getAudioTracks();
 	if (input) for (const item of microphone.getTracks()) item.stop();
+	// The room track is the measured microphone in AEC. Keep Epoch 3's ordinary synthetic rows
+	// unchanged, where no microphone settings participate in the media path.
 	const settings = aec ? track.getSettings() : undefined;
 
 	const pc = new RTCPeerConnection();

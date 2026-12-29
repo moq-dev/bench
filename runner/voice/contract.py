@@ -10,6 +10,7 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
+from grader.voice import registry
 from ..matrix import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from .matrix import VoiceRow
@@ -176,6 +177,14 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
             raise mismatch("speaker_withdrawn_ms", 0, withdrawn, f"the caller's audio thread fell {withdrawn:.0f} ms behind its speaker")
     if "aec_mode" not in data or not isinstance(data["aec_mode"], str) or not data["aec_mode"]:
         raise mismatch("aec_mode", "observed mode", data.get("aec_mode"), "runtime AEC mode is required")
+    # Epoch 4's browser AEC rows must carry the complete getSettings object that produced the
+    # reported mode. Keep the Epoch 3 browser-baseline contract readable for old bundles.
+    if (registry.SELECTED.number >= 4 and
+            (data["aec_mode"] == "off" or data["aec_mode"].startswith(("browser-default", "browser-echo", "libwebrtc-aec3")))):
+        settings = data.get("capture_settings")
+        if not isinstance(settings, dict) or not settings:
+            raise mismatch("capture_settings", "non-empty MediaStreamTrack.getSettings() object", settings,
+                           "browser AEC mode has no live capture settings")
     versions = data.get("versions")
     expected_moq = _expected_moq_revision(diagnostic)
     if not isinstance(versions, dict) or not versions:

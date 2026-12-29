@@ -20,7 +20,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-from adapters.chromium.room import echo_gain  # noqa: E402
+from adapters.chromium.room import echo_gain, impulse  # noqa: E402
 from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
@@ -165,10 +165,27 @@ def caller(args, work):
     if args.call_mode == "aec":
         call["echo"], metadata = echo(args)
     result, pcm = work / "result.json", work / "downlink.pcm"
+    epoch = int(os.environ.get("BENCH_VOICE_EPOCH", "3"))
+    room = epoch >= 4 and args.call_mode == "aec"
     # argv cannot hold the audio.
     config = work / "caller.json"
+    room_config = None
+    if room:
+        # The shared room owns both the PulseAudio sink and source. Its metadata is the same
+        # epoch-locked input that the runner later verifies, while page.js only sees the live track.
+        impulse_path = args.control_dir / "impulse.f32"
+        profile = args.aec_params
+        impulse(read_wav(asset(args, profile["rir_asset_id"])), profile["acoustic_delay_ms"], call["echo"]["gain"]).tofile(impulse_path)
+        room_config = {
+            "uplink": str(asset(args, args.uplink_asset)), "impulse": str(impulse_path),
+            "output_dir": str(args.output_dir), "metadata": metadata,
+        }
+        room_path = work / "room.json"
+        room_path.write_text(json.dumps(room_config))
+        room_config = str(room_path)
     config.write_text(json.dumps(dict(control=str(args.control_dir), result=str(result), pcm=str(pcm),
-                                      page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint, call=call)))
+                                      page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint,
+                                      epoch=epoch, room=room_config, call=call)))
     hops = Hops(args.impairment_endpoint)
     hops.start()
     with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
@@ -188,14 +205,21 @@ def caller(args, work):
     if not any(observed["dials"]):
         raise ValueError("Chromium never established WebTransport")
     burst = await_file(args.control_dir / "reply")["monotonic_ms"]
-    speaker = observed["speaker"]
-    captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
-                               "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
-    write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
-    (args.output_dir / "downlink_timestamps.json").write_text(
-        json.dumps({"origin_ms": burst, "audio": [
-            {"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
-            for mark in speaker["marks"]]}))
+    if observed.get("room"):
+        # room.py already wrote the played sink capture and returned its capture clock. Keep its
+        # origin aligned with the agent hand-off, as the shared presentation grader requires.
+        room_audio = observed["room"].get("audio", [])
+        (args.output_dir / "downlink_timestamps.json").write_text(
+            json.dumps({"origin_ms": burst, "audio": room_audio}))
+    else:
+        speaker = observed["speaker"]
+        captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
+                                   "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
+        write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
+        (args.output_dir / "downlink_timestamps.json").write_text(
+            json.dumps({"origin_ms": burst, "audio": [
+                {"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
+                for mark in speaker["marks"]]}))
     # The agent is the source of truth for the budget it subscribed with.
     publish(args.control_dir / "done", {})
     heard = await_file(args.control_dir / "budget")
@@ -205,7 +229,9 @@ def caller(args, work):
         raise ValueError(f"media left through {interfaces}")
     manifest = {
         "mode": "sender", "transport": transport, "hop": {"local": seen[0]["local"], "remote": observed["remote"]},
-        "hop_history": seen, "media_interface": interfaces.pop(), "aec_mode": "browser-baseline",
+        "hop_history": seen, "media_interface": interfaces.pop(),
+        "aec_mode": observed.get("aec_mode", "browser-baseline"),
+        "capture_settings": observed.get("capture_settings"),
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
         "min_latency_ms": None, "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
@@ -213,7 +239,8 @@ def caller(args, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
-        "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
+        "clock_error_ms": observed["clock_error_ms"],
+        "presentation": {"device": "room"} if observed.get("room") else observed["presentation"],
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
     return manifest, metadata
