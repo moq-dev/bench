@@ -86,19 +86,6 @@ test("refuses a Voice cell without what its own test scores", () => {
 	expect(() => acceptVoice(echo)).toThrow(`${name} has no aec.double_talk_wer`);
 });
 
-test("the build stops on an unknown schema version", async () => {
-	const next = raw().schema_version + 1;
-	const { code, text } = await build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: next } }) });
-	expect(code).not.toBe(0);
-	expect(text).toContain(`unknown epoch 1, schema version ${next}`);
-}, 30_000);
-
-test("a public build stops on data that was not published", async () => {
-	const { code, text } = await build({ BENCH_DATA: data, BENCH_PUBLIC: "1" });
-	expect(code).not.toBe(0);
-	expect(text).toContain("a public build cannot show synthetic data");
-}, 30_000);
-
 test("a Voice run without its own tables gets those of its schema", () => {
 	const { tables: carried, ...bare } = rawVoice();
 	expect(acceptVoice(bare).tables).toEqual(carried);
@@ -166,7 +153,7 @@ async function buildCases() {
 		}
 	}
 	const next = raw().schema_version + 1;
-	const [unknown, synthetic, retained, videoOnly, voiceOnly, empty] = await Promise.all([
+	const [unknown, synthetic, retainedAV, videoOnly, voiceOnly, empty] = await Promise.all([
 		build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: next } }) }),
 		build({ BENCH_DATA: data, BENCH_PUBLIC: "1" }),
 		build({ BENCH_DATA: folder({ av }), BENCH_PUBLIC: "1" }),
@@ -174,7 +161,7 @@ async function buildCases() {
 		build({ BENCH_DATA: folder({ voice: whole(rawVoice()) }), BENCH_PUBLIC: "1" }),
 		build({ BENCH_DATA: folder(), BENCH_PUBLIC: "1" }),
 	]);
-	return { next, unknown, synthetic, retained, videoOnly, voiceOnly, empty };
+	return { next, unknown, synthetic, retainedAV, videoOnly, voiceOnly, empty };
 }
 
 let cases: Awaited<ReturnType<typeof buildCases>>;
@@ -193,7 +180,7 @@ test("a public build stops on data that was not published", () => {
 });
 
 test("builds retained A/V runs from before per-role resources were recorded", () => {
-	const { code, text, broken } = cases.retained;
+	const { code, text, broken } = cases.retainedAV;
 	expect([code, text, broken]).toEqual([0, "", []]);
 });
 
