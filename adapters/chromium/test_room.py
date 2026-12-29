@@ -4,9 +4,10 @@ import unittest
 
 import numpy as np
 
-from adapters.chromium.room import STEP, Room, echo_gain, impulse
+from adapters.chromium.room import STEP, Room, impulse
 from grader.audio import VOICE_PILOT, pilot
 from grader.voice.rir import convolve_rir, synthesize_echo
+from runner.voice.inputs import echo_gain
 
 
 class Echo(unittest.TestCase):
@@ -18,8 +19,7 @@ class Echo(unittest.TestCase):
 
     def gain(self, near, enr):
         """Return the gain from the clips as they are pinned, with their stamp."""
-        stamped = [clip + pilot(len(clip), VOICE_PILOT) for clip in (near, self.reply)]
-        return echo_gain(*stamped, self.rir, 80, enr, VOICE_PILOT)
+        return echo_gain(near + pilot(len(near), VOICE_PILOT), self.reply + pilot(len(self.reply), VOICE_PILOT), self.rir, 80, enr)
 
     def test_streamed_echo_matches_grader(self):
         for enr in (0, -6):

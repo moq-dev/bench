@@ -80,7 +80,7 @@ run = "node --test adapters/chromium/driver.test.mjs"
 
 [tests.chromium-room]
 tier = "pr"
-paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "grader/voice/**", "profiles/voice/**", "profiles/voice-epoch-*/**"]
+paths = ["adapters/chromium/test_room.py", "adapters/chromium/room.py", "runner/__init__.py", "runner/host.py", "runner/matrix.py", "runner/netns.py", "runner/presentation.py", "runner/simulcast.py", "runner/supervisor.py", "runner/transport.py", "runner/voice/**", "profiles/epoch-1/**", "flake.lock", "grader/__init__.py", "grader/audio.py", "grader/evidence.py", "grader/grade.py", "grader/perceptual.py", "grader/report.py", "grader/stamp.py", "grader/video.py", "grader/y4m.py", "grader/voice/**", "profiles/voice/**", "profiles/voice-epoch-*/**"]
 run = "python3 -m unittest -v adapters.chromium.test_room"
 
 [tests.live-slots]

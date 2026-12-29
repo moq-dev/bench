@@ -13,9 +13,9 @@ from unittest.mock import patch
 import numpy as np
 
 from adapters.live_slots import live_slot, pool_size
-from grader.audio import RATE, STEP, VOICE_PILOT, pilot, read_wav, write_wav
+from grader.audio import RATE, STEP, VOICE_PILOT, locate, pilot, read_wav, write_wav
 from grader.voice.report import EVIDENCE
-from grader.voice.score import _alignment, _clock
+from grader.voice.score import _clock
 from runner import netns
 from runner.test_build import built
 from runner.test_voice import blame_host, fixture_inputs, good_report, graded_by, idle_sample
@@ -32,17 +32,14 @@ def stamp(_, source):
     # The utterance outlasts the 5 s rotation. At 6x, half the reply remains 833 ms after loss is due.
     for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 16))):
         noise = np.random.default_rng(seed).normal(0, 3000, seconds * RATE)
-        speech = np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000)
-        write_wav(source / f"{POLICY[key]}.wav", speech + pilot(len(speech), VOICE_PILOT))
-    (source / "corpus.json").write_text(json.dumps({**VOICE_PILOT, "assets": [
-        {"id": POLICY[key], "path": f"{POLICY[key]}.wav"} for key in ("uplink_asset_id", "downlink_asset_id")]}))
+        write_wav(source / f"{POLICY[key]}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000) + pilot(seconds * RATE, VOICE_PILOT))
 
 
 def coverage(source, work, key, capture, timestamps):
     """Return the share of 10 ms intervals of the asset found in the capture."""
     reference, played = read_wav(source / f"{POLICY[key]}.wav"), read_wav(work / capture)
     clock, _ = _clock(work / timestamps, len(played))
-    matches, _ = _alignment(reference, played, clock, json.loads((source / "corpus.json").read_text()))
+    matches = locate(reference, played, clock)
     intervals = range(0, len(reference), STEP)
     return 100 * sum(i in matches for i in intervals) / len(intervals)
 
