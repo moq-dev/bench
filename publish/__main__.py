@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from grader.voice import registry
+from runner.bundle import regular
 
 from . import diff, report, run, synthetic, synthetic_voice, voice
 from .store import Bucket, encode
@@ -187,6 +188,10 @@ def main():
     args = parser.parse_args()
     suite = SUITES.get(getattr(args, "suite", None))
     if args.command in ("check", "upload"):
+        if args.bundle.is_symlink():
+            raise ValueError("refusing a symlinked bundle")
+        if args.command == "upload" and not regular(args.host):
+            raise ValueError("expected host.json to be a regular file without links")
         run_id = args.bundle.resolve().name
         if args.command == "check":
             host = run.machine()

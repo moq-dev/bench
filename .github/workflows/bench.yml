@@ -224,12 +224,20 @@ jobs:
           BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
         run: |
           source "$RUNNER_TEMP/bench-env"
-          mkdir "$RUNNER_TEMP/run"
-          age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
-            tar -x -C "$RUNNER_TEMP/run"
+          # Validate the entire immutable artifact before writing any member. Stream it
+          # again to avoid keeping a second, unencrypted copy of the run.
+          open_run() {
+            age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
+              python3 -I publish/unpack.py "$@"
+          }
+          open_run
+          open_run --extract "$RUNNER_TEMP/run"
+          unexpected=$(find "$RUNNER_TEMP/run" ! -type f ! -type d -print -quit)
+          [ -z "$unexpected" ]
           run_dirs=("$RUNNER_TEMP"/run/*/)
-          [ "${#run_dirs[@]}" -eq 1 ] || { printf 'expected one run directory, found %s\n' "${#run_dirs[@]}" >&2; exit 1; }
-          echo "run_id=$(basename "${run_dirs[0]}")" >> "$GITHUB_OUTPUT"
+          run_id=$(basename "${run_dirs[0]}")
+          [[ "$run_id" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z-[0-9a-f]{7}$ ]]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
       - name: Validate it again, upload it, then point its suite's latest at it
         if: inputs.action != 'deploy'
         env:
