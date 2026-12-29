@@ -1,7 +1,7 @@
 //! The caller speaks in real time and plays the agent's reply.
 
-use std::net::{IpAddr, SocketAddr};
 use std::future::pending;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -137,14 +137,63 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 settings
             }
         };
-        anyhow::Ok((settings, played.await??))
+        let played = match tokio::time::timeout(
+            Duration::from_millis(args.recovery_timeout_ms),
+            played,
+        )
+        .await
+        {
+            Ok(played) => played??,
+            Err(_) => {
+                let connection = connection
+                    .wait_for(Option::is_some)
+                    .await?
+                    .clone()
+                    .context("never connected")?;
+                let local = connection
+                    .observed_address()
+                    .context("the peer never reported our address")?;
+                Capture::default().write(
+                    &args.output_dir.join("downlink.wav"),
+                    &args.output_dir.join("downlink_timestamps.json"),
+                    json!({"origin_ms": 0.0}),
+                    false,
+                )?;
+                let topology = match args.adapter {
+                    Adapter::MoqNativeDirect => "direct",
+                    Adapter::MoqNativeRelay => "relay",
+                };
+                let manifest = json!({
+                    "adapter": args.adapter.name(), "mode": "sender",
+                    "transport": connection.transport().context("no transport")?.as_str(),
+                    "codec": "opus", "negotiated_codec": "opus", "topology": topology,
+                    "sample_rate_hz": 48_000, "channels": 1, "bitrate_bps": 32_000,
+                    "opus_mode": null, "min_latency_ms": Value::Null,
+                    "max_latency_ms": settings["max_latency_ms"],
+                    "lookahead_ms": LOOKAHEAD.as_millis() as u64,
+                    "encoder_backend": media::encoder_backend()?, "decoder_backend": "moq-watch",
+                    "hop": {"local": local.to_string(), "remote": args.impairment_endpoint.to_string()},
+                    "media_interface": interface, "connects": connection.connects(),
+                    "rebind_detected_ms": Value::Null,
+                    "encoded_bytes": {"up": traffic.sent(), "down": 0},
+                    "versions": {"moq": crate::moq_revision()?},
+                });
+                args.report(&manifest, &json!({"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}))?;
+                args.signal("done", &json!({}))?;
+                return anyhow::Ok(None);
+            }
+        };
+        anyhow::Ok(Some((settings, played)))
     };
-    let (settings, played) = tokio::select! {
+    let call = tokio::select! {
         call = call => call?,
         failed = &mut dialing => return Err(match failed? {
             Err(err) => err.context("lost the agent"),
             Ok(()) => anyhow::anyhow!("stopped dialing"),
         }),
+    };
+    let Some((settings, played)) = call else {
+        return Ok(());
     };
     let reply = args.signaled("reply").await?["origin_ms"]
         .as_f64()
@@ -189,10 +238,14 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "decoder_backend": played.decoder,
         "aec_mode": "none",
         "hop": {"local": local.to_string(), "remote": args.impairment_endpoint.to_string()},
-        "media_interface": self::interface(local.ip())?,
+        "media_interface": interface,
         "protocol": connection.version().map(|version| version.to_string()),
         "connects": connection.connects(),
-        "rebind_detected_ms": if args.epoch >= 4 { Value::Null } else { Value::Null },
+        "rebind_detected_ms": if connection.connects() > 1 {
+            json!(media::monotonic_ms())
+        } else {
+            Value::Null
+        },
         "encoded_bytes": {"up": traffic.sent()},
         "versions": {"moq": crate::moq_revision()?},
     });

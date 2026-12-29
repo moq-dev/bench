@@ -10,6 +10,7 @@ interface Config {
 	seconds: number | null;
 	/** What the test does to the line that carries the turn, and when. */
 	bands: Band[];
+	seedBands?: Record<string, Band[]>;
 	/** Whether the turn is the agent's reply, which most agents send faster than it plays. */
 	reply: boolean;
 }
@@ -73,7 +74,8 @@ async function read(file: Response, { seconds, bands: clock, reply }: Config): P
 		reply ? get(new URL("adapter.json", file.url)).then((response) => response.json()) : null,
 	]);
 	const ticks = parse(log, seconds);
-	const bands = adapter ? made(clock, adapter.agent.tts_handoff_ms, ticks) : clock;
+	const seed = document.querySelector<HTMLInputElement>("input[name=seed]:checked")?.value;
+	const bands = adapter ? made(clock, adapter.agent.tts_handoff_ms, ticks) : config.seedBands?.[seed ?? ""] ?? clock;
 	return {
 		at: ticks.map(({ at }) => at),
 		draw: (width) => draw(width, ticks, bands),

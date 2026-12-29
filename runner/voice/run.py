@@ -37,7 +37,7 @@ def capture(row, latency, source, work, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS
         raise FileNotFoundError(program)
     # A /proc of its own keeps Chromium's crash handler from hanging 5 s on PIDs it cannot find.
     command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network",
-               program, row.name, str(latency), source, work, str(min_latency)]
+               program, row.name, str(latency), source, work, str(min_latency), str(POLICY["epoch"])]
     launch(command, source, work / "evidence", POLICY["min_idle_pct"], sample, keep_failed=keep_failed)
 
 
@@ -115,6 +115,7 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
         allow_nonrecovery=POLICY["epoch"] >= 4 and rebind,
+        epoch=POLICY["epoch"],
         require_live_reply=policy["kind"] == "downlink-blackout")
     return manifest, verified
 

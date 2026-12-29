@@ -55,6 +55,8 @@ export interface VoiceScenario {
 	/** The only metrics this test is scored on. */
 	metrics: string[];
 	links: { up: VoiceLink; down: VoiceLink };
+	/** The locked impairment schedule for each deterministic seed. */
+	seed_links?: Record<string, { up: VoiceLink; down: VoiceLink }>;
 }
 
 export interface VoiceAdapter extends Adapter {

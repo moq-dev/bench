@@ -81,6 +81,8 @@ struct Args {
     events_out: PathBuf,
     #[arg(long, default_value_t = 3)]
     epoch: u32,
+    #[arg(long, default_value_t = 5000)]
+    recovery_timeout_ms: u64,
 }
 
 impl Args {

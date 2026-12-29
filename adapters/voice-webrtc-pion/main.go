@@ -25,20 +25,21 @@ import (
 )
 
 type config struct {
-	Adapter      string         `json:"adapter"`
-	Role         string         `json:"role"`
-	BindIP       string         `json:"bind_ip"`
-	Endpoint     string         `json:"impairment_endpoint"`
-	MinLatencyMS int            `json:"min_latency_ms"`
-	OutputDir    string         `json:"output_dir"`
-	ManifestOut  string         `json:"manifest_out"`
-	EventsOut    string         `json:"events_out"`
-	Epoch        int            `json:"epoch"`
-	ControlDir   string         `json:"control_dir"`
-	Uplink       string         `json:"uplink"`
-	Downlink     string         `json:"downlink"`
-	CallMode     string         `json:"call_mode"`
-	Metadata     map[string]any `json:"metadata"`
+	Adapter           string         `json:"adapter"`
+	Role              string         `json:"role"`
+	BindIP            string         `json:"bind_ip"`
+	Endpoint          string         `json:"impairment_endpoint"`
+	MinLatencyMS      int            `json:"min_latency_ms"`
+	OutputDir         string         `json:"output_dir"`
+	ManifestOut       string         `json:"manifest_out"`
+	EventsOut         string         `json:"events_out"`
+	Epoch             int            `json:"epoch"`
+	ControlDir        string         `json:"control_dir"`
+	Uplink            string         `json:"uplink"`
+	Downlink          string         `json:"downlink"`
+	CallMode          string         `json:"call_mode"`
+	RecoveryTimeoutMS int            `json:"recovery_timeout_ms"`
+	Metadata          map[string]any `json:"metadata"`
 }
 
 // The deepest queue in voice-epoch-1 (cellular-deep) holds 2 s.
@@ -147,18 +148,11 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	p.Lock()
 	defer p.Unlock()
 	kind, name, _ := strings.Cut(p.mime, "/")
-	if kind != "audio" || p.received == 0 || len(p.routes) == 0 {
+	if kind != "audio" || (p.received == 0 && !(c.Epoch >= 4 && name == "downlink")) || len(p.routes) == 0 {
 		return errors.New("no media observed")
 	}
 	last := p.routes[len(p.routes)-1]
-	host, _, err := net.SplitHostPort(last.Local)
-	if err != nil {
-		return err
-	}
-	media, err := interfaceOf(host)
-	if err != nil {
-		return err
-	}
+	media := p.mediaInterface
 	manifest := map[string]any{
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
 		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
@@ -172,6 +166,9 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	}
 	for k, v := range extra {
 		manifest[k] = v
+	}
+	if p.rebindDetected > 0 {
+		manifest["rebind_detected_ms"] = p.rebindDetected
 	}
 	if err := writeJSON(c.ManifestOut, manifest); err != nil {
 		return err
@@ -337,6 +334,18 @@ func (c *config) agent(ctx context.Context) error {
 			return err
 		}
 		return server.Shutdown(ctx)
+	case <-time.After(time.Duration(c.RecoveryTimeoutMS+15_000) * time.Millisecond):
+		silence()
+		if err := <-listening; err != nil {
+			return err
+		}
+		if err := c.report(p, "audio", 0, map[string]any{
+			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": []string{},
+			"encoded_bytes": map[string]int{"down": 0}, "tts_handoff_ms": []float64{},
+		}); err != nil {
+			return err
+		}
+		return nil
 	}
 }
 
@@ -507,12 +516,12 @@ func (c *config) caller(ctx context.Context) error {
 	// Restart ICE immediately on OS address change (parity with browser NetworkChangeNotifier),
 	// keeping the stock ICE disconnect handler as a fallback.
 	p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
-		if c.Epoch >= 4 {
-			return
-		}
 		if s != webrtc.ICEConnectionStateDisconnected {
 			return
 		}
+		p.Lock()
+		p.rebindDetected = monotonicMS(time.Now())
+		p.Unlock()
 		go func() {
 			host, _, _ := net.SplitHostPort(p.selected().Local)
 			if host != "" {
@@ -596,12 +605,22 @@ func (c *config) caller(ctx context.Context) error {
 	go func() {
 		time.Sleep(time.Until(origin.Add(time.Duration(len(turn)) * time.Second / rate)))
 		// The agent answers once the turn ends, over whatever address the call recovered on.
+		deadline := time.NewTimer(time.Duration(c.RecoveryTimeoutMS) * time.Millisecond)
+		defer deadline.Stop()
 		for {
 			host, _, _ := net.SplitHostPort(p.selected().Local)
 			if _, err := interfaceOf(host); err == nil {
 				break
 			}
-			time.Sleep(50 * time.Millisecond)
+			select {
+			case <-deadline.C:
+				failures <- c.report(p, "downlink", 0, map[string]any{
+					"mode": "sender", "aec_mode": "none", "connect_ms": connect,
+					"encoded_bytes": map[string]int{"up": p.sent, "down": p.received},
+				})
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
 		if err := c.postControl("/reply", nil, nil); err != nil {
 			failures <- err

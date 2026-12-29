@@ -133,6 +133,7 @@ type options struct {
 	manifest, events       string
 	uplink, downlink       string
 	minLatency, latency    int
+	recoveryTimeout        int
 	speed                  float64
 	epoch                  int
 }

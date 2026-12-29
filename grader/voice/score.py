@@ -36,7 +36,7 @@ def word_error_rate(reference, hypothesis):
     return len(word_errors(ref, normalize(hypothesis))) / max(len(ref), 1)
 
 
-def _clock(path, samples):
+def _clock(path, samples, min_latency_ms=0):
     """Parse a monotonic capture clock relative to its declared origin."""
     if path is None:
         return np.arange(samples, dtype=np.float64) / 48, 0.0
@@ -46,6 +46,7 @@ def _clock(path, samples):
     if type(origin) not in (int, float) or not math.isfinite(origin):
         raise ValueError("invalid voice timestamps")
     if blocks is None and "received" in data:
+        data = {**data, "min_latency_ms": min_latency_ms}
         paced, _, _ = _receipt_clocks(data, samples)
         return paced, float(origin)
     if not isinstance(blocks, list):
@@ -105,8 +106,13 @@ def _receipt_clocks(data_or_path, samples):
     arrival = np.repeat(arrival_starts, widths)
     paced_starts = np.empty(len(starts), dtype=float)
     end = float("-inf")
+    floor = data.get("min_latency_ms", 0)
+    if type(floor) not in (int, float) or not math.isfinite(floor) or floor < 0:
+        raise ValueError("invalid voice playout floor")
     for index, (start, received) in enumerate(zip(starts, arrival_starts, strict=True)):
         paced_starts[index] = max(received, end)
+        if index == 0:
+            paced_starts[index] += float(floor)
         end = paced_starts[index] + widths[index] / 48
     paced = np.repeat(paced_starts, widths) + np.concatenate(
         [np.arange(width, dtype=float) / 48 for width in widths]
@@ -428,7 +434,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         raise ValueError("uplink reference is shorter than one 100 ms block")
     reference = stamped[: len(stamped) // audio.STEP * audio.STEP]
     capture = np.asarray(capture, dtype=np.int16)
-    clock, origin_ms = _clock(timestamps, len(capture))
+    clock, origin_ms = _clock(timestamps, len(capture), (metadata or {}).get("min_latency_ms", 0))
     matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
     steps = _active_steps(active)
@@ -653,6 +659,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         raise ValueError("caller corpus asset is missing transcript metadata")
     capture_path = capture_dir / "audio.wav"
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
+    adapter_manifest = json.loads((capture_dir / "adapter.json").read_text()) if (capture_dir / "adapter.json").exists() else {}
+    min_latency_ms = adapter_manifest.get("min_latency_ms", 0)
     wire = capture_dir / "wire_bytes_series.jsonl"
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
@@ -664,7 +672,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             capture,
             uplink_corpus,
             timestamps=capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None,
-            metadata=metadata,
+            metadata={**metadata, "min_latency_ms": min_latency_ms},
             cache=cache,
         )
         scenario = metadata.get("scenario", "clean")
@@ -691,10 +699,13 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
                 barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
             )
         elif nonrecovered_rebind:
-            down = lambda: (empty_downlink_scores(), [])
-            down_ref = np.empty(0, dtype=np.int16)
-            speaker = np.empty(0, dtype=np.int16)
-            down_clock = np.empty(0, dtype=np.float64)
+            asset = _select_asset(corpus, metadata, "downlink_reply", "downlink_asset_id")
+            down_ref = audio.read_wav(reference_dir / asset.get("path", asset.get("stamped_path", "")))
+            # Keep the pinned reply timeline and a silent reference-length right channel so
+            # bundle fingerprints and publication retain comparable reply duration.
+            down = lambda: (empty_downlink_scores(), [None] * ((len(down_ref) + audio.STEP - 1) // audio.STEP))
+            speaker = np.zeros_like(down_ref)
+            down_clock = np.arange(len(down_ref), dtype=np.float64) / 48
             down_origin = float(metadata.get("rebind_ms", 0))
         if down and parallel:
             with ThreadPoolExecutor(1) as pool:

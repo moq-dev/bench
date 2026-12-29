@@ -21,6 +21,7 @@ VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_SWEPT_LATENCY_MS = tuple(POLICY["swept_max_latency_ms"])
 TTS_SPEED = POLICY["tts_speed"]
+RECOVERY_TIMEOUT_MS = POLICY.get("recovery_timeout_ms", 5000)
 
 
 @dataclass(frozen=True)

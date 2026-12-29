@@ -37,6 +37,8 @@ def build(adapter, role, endpoint, interface, result):
     if adapter == "webrtc-chrome-tuned" and not (features["red"] and features["inband_fec"]):
         raise ValueError("Chromium did not send RED with in-band FEC")
     target = 1000 * received["jitterBufferTargetDelay"] / received["jitterBufferEmittedCount"]
+    detected = next((state["monotonic_ms"] for state in result.get("states", ())
+                     if state.get("state") in ("disconnected", "failed")), None)
     data = {
         "adapter": adapter,
         "mode": "sender" if caller else "agent",
@@ -77,7 +79,7 @@ def build(adapter, role, endpoint, interface, result):
         "clock_rtt_ms": result["clock_rtt_ms"],
         "settle_ms": result["settle_ms"],
         "presentation": result.get("presentation"),
-        "rebind_detected_ms": None,
+        "rebind_detected_ms": detected,
     }
     if "room" in result:
         data["room"] = result["room"]

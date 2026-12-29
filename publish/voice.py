@@ -15,7 +15,7 @@ from runner.voice.bundle import clean, fingerprint, index
 from runner.voice.contract import rebound_ms, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
+    POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import resources, run
@@ -103,6 +103,7 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
                                     allow_nonrecovery=EPOCH >= 4 and rebind,
+                                    epoch=EPOCH,
                                     require_live_reply=kind == "downlink-blackout")
         if verdict.as_dict() != impairment:
             raise ValueError("impairment.report.json does not support its verdict")
@@ -167,13 +168,17 @@ def scenario(name: str) -> dict:
     policy = scenario_policy(name)
     kind, budget = policy["kind"], latency_budget(policy)
     profile = tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(SEEDS[0]))
+    seed_profiles = {
+        str(seed): tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(seed))
+        for seed in SEEDS
+    }
     if kind == "uplink-blackout":
         gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy["placement"]]
         text = dict(label=f"{gone} dropout {place}",
                     about=f"Both directions lose every packet for {gone}, {place} of the sentence.")
     elif kind == "downlink-blackout":
         gone = seconds(policy["blackout_ms"])
-        text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting half a second in.")
+        text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting at the locked seed offset.")
     elif kind == "cold-connect":
         text = dict(label=f"{policy['rtt_ms']} ms round trip", about=f"The caller starts talking and dialing at once, {policy['rtt_ms']} ms away.")
     else:
@@ -182,12 +187,17 @@ def scenario(name: str) -> dict:
         text["label"] += f", {seconds(budget)} max latency"
     facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "after_ttfa_ms", "placement", "rtt_ms") if key in policy}
     if kind == "uplink-blackout":
-        facts["seed_start_offsets_ms"] = run.POLICY.get("uplink_blackout_start_offsets_ms", [])
+        facts["seed_start_offsets_ms"] = VOICE_POLICY.get("uplink_blackout_start_offsets_ms", [])
     elif kind == "downlink-blackout":
-        facts["seed_after_ttfa_offsets_ms"] = run.POLICY.get("tts_blackout_after_ttfa_offsets_ms", [])
+        facts["seed_after_ttfa_offsets_ms"] = VOICE_POLICY.get("tts_blackout_after_ttfa_offsets_ms", [])
+    seed_links = {
+        seed: {way: link(seed_profile.get(way, {})) for way in ("up", "down")}
+        for seed, seed_profile in seed_profiles.items()
+    }
     return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
                 budget_ms=budget, **facts,
-                metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")})
+                metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")},
+                seed_links=seed_links)
 
 
 def groups(scenarios: dict) -> dict:

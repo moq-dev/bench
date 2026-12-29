@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import mismatch
-from .matrix import scenario_policy
+from .matrix import _steps, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,7 @@ class ImpairmentReport:
     unsent_share: float | None = None
     rebind_ms: float | None = None
     rebind_detected_ms: float | None = None
+    epoch: int = 3
 
     def as_dict(self) -> dict:
         result = {
@@ -35,9 +36,9 @@ class ImpairmentReport:
             "media_bytes": self.media_bytes, "impaired_bytes": self.impaired_bytes,
             "byte_floor": self.byte_floor, "rebinds": self.rebinds,
         }
-        if self.rebind_ms is not None:
+        if self.epoch >= 4 and self.rebind_ms is not None:
             result["rebind_ms"] = self.rebind_ms
-        if self.rebind_detected_ms is not None or (self.raw and "rebind_detected_ms" in self.raw):
+        if self.epoch >= 4:
             result["rebind_detected_ms"] = self.rebind_detected_ms
         if self.unsent_share is not None:
             result["unsent_share"] = self.unsent_share
@@ -80,7 +81,7 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
 
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,
                       seed: int, require_rebind: bool = False, require_live_reply: bool = False,
-                      allow_nonrecovery: bool = False) -> ImpairmentReport:
+                      allow_nonrecovery: bool = False, epoch: int = 3) -> ImpairmentReport:
     """Verify netem counters and enforce the directional byte floor."""
     report = json.loads(Path(path).read_text())
     backend = report.get("backend")
@@ -108,6 +109,21 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
         netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
         previous = phase["phase"]
+    expected_steps = _steps(scenario_policy(profile), seed)
+    if len(expected_steps) != len(phases):
+        raise mismatch("phase_evidence", len(expected_steps), len(phases), "wrong number of seed-specific impairment steps")
+    anchor_ms = report.get("anchor_ms")
+    if not expected_steps:
+        anchor_ms = 0
+    elif type(anchor_ms) not in (int, float):
+        # Legacy diagnostic fixtures predate the explicit anchor. Their first
+        # scheduled step still lets us validate the relative seed schedule.
+        anchor_ms = phases[0]["scheduled_ms"] - netns.duration(expected_steps[0]["at"]) * 1000
+    for expected, observed in zip(expected_steps, phases, strict=True):
+        expected_ms = netns.duration(expected["at"]) * 1000
+        if abs((observed["scheduled_ms"] - anchor_ms) - expected_ms) > 1:
+            raise mismatch("scheduled_ms", expected_ms, observed["scheduled_ms"] - anchor_ms,
+                           "seed-specific impairment schedule was not applied")
     if "blackout_ms" in scenario_policy(profile):
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
             raise ValueError("missing bidirectional blackout or restoration")
@@ -152,7 +168,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         raise mismatch("rebind_detected_ms", "null or non-negative timestamp", detected, "invalid adapter rebind detection timing")
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
     return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share,
-                            rebind_ms, detected)
+                            rebind_ms if epoch >= 4 else None, detected if epoch >= 4 else None, epoch)
 
 
 def write_impairment_report(path: Path, report: ImpairmentReport) -> None:

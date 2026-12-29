@@ -243,7 +243,7 @@ def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: floa
                      allow_empty: bool = False) -> None:
     """Require the agent's observed chunk hand-offs to follow the shared synthesis schedule."""
     handoffs = json.loads((work / "agent.json").read_text()).get("tts_handoff_ms")
-    if allow_empty and handoffs == []:
+    if allow_empty and handoffs in (None, []):
         return
     if not isinstance(handoffs, list) or any(type(at) not in (int, float) or not math.isfinite(at) for at in handoffs):
         raise mismatch("tts_handoff_ms", "finite timestamps", handoffs, "agent did not observe its synthesis hand-offs")

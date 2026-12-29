@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -100,9 +99,6 @@ func (s *speaker) play(pcm []int16, at float64) {
 
 // write saves the capture and its clock, which holds whatever else this role logs.
 func (s *speaker) write(wav, timestamps string, clock map[string]any, rawFlag ...bool) error {
-	if len(s.pcm) == 0 {
-		return errors.New("no audio received")
-	}
 	b, err := binary.Append(wavHeader(2*len(s.pcm)), binary.LittleEndian, s.pcm)
 	if err != nil {
 		return err

@@ -21,7 +21,8 @@ def _log(work: Path, capture: str, stamps: str, window: tuple[float, float], *, 
         raise ValueError(f"{capture} is empty")
     clock, origin = _clock(work / stamps, samples)
     log = json.loads((work / stamps).read_text())
-    times = [origin, *(block["capture_ms"] for block in log.get("audio", ())), *(chunk["received_ms"] for chunk in log.get("received", ()))]
+    times = ([] if not samples and allow_empty else [origin])
+    times += [*(block["capture_ms"] for block in log.get("audio", ())), *(chunk["received_ms"] for chunk in log.get("received", ()))]
     if any(not window[0] <= time <= window[1] for time in times):
         raise ValueError(f"{stamps} is not on the capture's monotonic clock")
     return log, origin + clock[-1] if len(clock) else origin
@@ -39,7 +40,7 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, allow_empty
     if not handoffs and not allow_empty_downlink:
         raise ValueError("the agent must report its first synthesized chunk")
     handoff = handoffs[0] if handoffs else reply["origin_ms"]
-    if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
+    if not allow_empty_downlink and any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
         raise ValueError("the reply must be timed from the agent's first hand-off")
     # The agent feeds a recognizer. It has no speaker to wait for.
     if manifest["agent"].get("presentation") is not None:

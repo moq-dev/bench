@@ -38,13 +38,15 @@ type peer struct {
 	failed    chan error
 
 	sync.Mutex
-	routes    []route
-	signaling []signal
-	restarts  int
-	sent      int
-	received  int
-	mime      string
-	readRTCP  int
+	routes         []route
+	signaling      []signal
+	restarts       int
+	sent           int
+	received       int
+	mime           string
+	readRTCP       int
+	mediaInterface string
+	rebindDetected float64
 }
 
 // newPeer binds the agent's mux when given one. The caller gathers ordinary
@@ -54,8 +56,6 @@ func newPeer(ctx context.Context, bind string, mux ice.UDPMux, floor time.Durati
 	if err != nil {
 		return nil, err
 	}
-	p := &peer{codec: codec, speaker: speaker{floor: floor}, incoming: make(chan arrival, 1024),
-		connected: make(chan struct{}, 1), failed: make(chan error, 1)}
 	m := &webrtc.MediaEngine{}
 	if err := m.RegisterCodec(opusCodec, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
@@ -68,6 +68,8 @@ func newPeer(ctx context.Context, bind string, mux ice.UDPMux, floor time.Durati
 	if err != nil {
 		return nil, err
 	}
+	p := &peer{codec: codec, speaker: speaker{floor: floor}, mediaInterface: interfaceName, incoming: make(chan arrival, 1024),
+		connected: make(chan struct{}, 1), failed: make(chan error, 1)}
 	if p.net, err = stdnet.NewNet(); err != nil {
 		return nil, err
 	}

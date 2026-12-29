@@ -363,10 +363,14 @@ def check_exit(child):
 def watch(*children, allow_failures=()):
     """Yield the children still running every 10 ms, and raise once one has failed."""
     while True:
+        running = []
         for child in children:
-            if child not in allow_failures:
-                check_exit(child)
-        yield [child for child in children if child.returncode is None]
+            status = child.poll()
+            if child not in allow_failures and status not in (0, None):
+                raise subprocess.CalledProcessError(status, child.args)
+            if status is None:
+                running.append(child)
+        yield running
         time.sleep(0.01)
 
 
@@ -417,7 +421,7 @@ class PhaseSupervisor:
             for running in watched:
                 if caller_budget_ms is not None and now() >= started + caller_budget_ms:
                     raise TimeoutError("Voice capture exceeded its profile deadline")
-                if caller and local not in running and (phase < phases or not running or allow_caller_failure and phase >= phases):
+                if caller and local not in running and (phase < phases or not running):
                     break
                 if anchor is None:
                     anchor = read_anchor(started)

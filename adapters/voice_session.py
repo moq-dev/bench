@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from adapters.chromium.room import echo_gain, impulse
@@ -41,6 +42,7 @@ def configure():
     for key in ("uplink", "downlink"):
         config[key] = str(args.input_dir / assets[config[f"{key}_asset"]]["path"])
     config["metadata"] = {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
+    config["recovery_timeout_ms"] = int(os.environ.get("BENCH_VOICE_RECOVERY_TIMEOUT_MS", "5000"))
     if args.role == "caller" and args.call_mode == "aec":
         aec = args.aec_params
         config["metadata"].update(aec)

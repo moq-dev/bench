@@ -28,6 +28,7 @@ func execute() error {
 	flag.StringVar(&o.manifest, "manifest-out", "", "session observations")
 	flag.StringVar(&o.events, "events-out", "", "monotonic media events")
 	flag.IntVar(&o.epoch, "epoch", 3, "Voice profile epoch")
+	flag.IntVar(&o.recoveryTimeout, "recovery-timeout-ms", 5000, "bounded post-utterance recovery window")
 	flag.StringVar(&o.uplink, "uplink-asset", "", "caller utterance")
 	flag.StringVar(&o.downlink, "downlink-asset", "", "agent reply")
 	flag.IntVar(&o.minLatency, "min-latency-ms", 0, "playout latency floor")

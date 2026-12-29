@@ -187,7 +187,8 @@ def _anchor_time(work, anchor_name, started, offsets):
     return None
 
 
-def run(executable, adapter, latency, source, work, min_latency="0", epoch=str(POLICY["epoch"])):
+def run(executable, adapter, latency, source, work, min_latency="0", epoch=str(POLICY["epoch"]),
+        recovery_timeout_ms="5000"):
     supervisor, agent_mac = setup()
     profile = tomllib.loads((work / "evidence/profile.toml").read_text())
     scenario = profile["name"]
@@ -313,13 +314,16 @@ def run(executable, adapter, latency, source, work, min_latency="0", epoch=str(P
         rebind_mode = "veth-address-rotation"
         agent_data = json.loads((work / "agent.json").read_text())
         peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
-        if peers and peers[0] != netns.IMPAIRED_IP:
+        if not peers or peers[0] != netns.IMPAIRED_IP:
             raise ValueError("agent observed an unexpected initial caller source address")
-        rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
+        transitions = [(left, right) for left, right in zip(peers, peers[1:]) if left != right]
+        if any(right != netns.REBOUND_IP for _, right in transitions):
+            raise ValueError("agent observed an unverified caller source address after rebind")
+        rebinds = len(transitions)
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
               "pids": {"caller": caller_pid, "agent": agent.pid},
               "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": target,
-              "anchor": anchor_name, "phase_evidence": phase_evidence,
+              "anchor": anchor_name, "anchor_ms": anchor, "phase_evidence": phase_evidence,
               "rebinds": rebinds, "rebind_mode": rebind_mode, "rebind_verified": kernel_rebind, "raw": raw,
               "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}
     if policy["kind"] == "downlink-blackout":
@@ -341,4 +345,4 @@ def run(executable, adapter, latency, source, work, min_latency="0", epoch=str(P
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:5], Path(sys.argv[5]), *(sys.argv[6:8]))
+    run(*sys.argv[1:5], Path(sys.argv[5]), *(sys.argv[6:9]))

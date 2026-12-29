@@ -118,9 +118,18 @@ func (a *agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	deadline := make(chan struct{})
+	var timer *time.Timer
 	for {
 		data, m, err := hear(ctx, ws)
 		if err != nil {
+			select {
+			case <-deadline:
+				return nil
+			default:
+			}
 			if a.tcp != nil && websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 				return nil
 			}
@@ -136,6 +145,16 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 			a.received += len(data)
 		case m.Type == "start" && a.origin == 0:
 			a.origin = m.At
+			if timer == nil && a.epoch >= 4 {
+				prompt, readErr := readWAV(filepath.Join(a.input, a.uplink+".wav"))
+				if readErr != nil {
+					return readErr
+				}
+				timer = time.AfterFunc(time.Duration(float64(len(prompt)*1000/rate)+float64(a.recoveryTimeout))*time.Millisecond, func() {
+					close(deadline)
+					cancel()
+				})
+			}
 		case m.Type == "end" && a.origin != 0 && a.burst == 0:
 			a.receiptLag = now() - m.At
 			if err := a.speak(ctx, ws); err != nil {
@@ -202,7 +221,7 @@ func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 
 // runAgent answers one caller, announcing its bound address on ready.
 func runAgent(ctx context.Context, o options, ready io.Writer) error {
-	a := &agent{options: o, done: make(chan error, 1)}
+	a := &agent{options: o, done: make(chan error, 1), handoffs: []float64{}}
 	var err error
 	if a.reply, err = readWAV(filepath.Join(o.input, o.downlink+".wav")); err != nil {
 		return err
@@ -248,7 +267,7 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 	if err := a.speaker.write(filepath.Join(o.output, "audio.wav"), filepath.Join(o.output, "timestamps.json"), clock, o.epoch >= 4); err != nil {
 		return err
 	}
-	if a.sent == 0 {
+	if a.sent == 0 && o.epoch < 4 {
 		return errors.New("no reply sent")
 	}
 	return o.report(a.protocol, a.latency, a.codec.describe(), map[string]any{

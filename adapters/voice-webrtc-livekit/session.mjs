@@ -21,6 +21,7 @@ async function report(page, extra) {
 	const { sent_bytes, received_bytes, ...seen } = await page.call('observe');
 	const backend = `chromium ${page.version} libwebrtc ${seen.negotiated_codec}`;
 	const mode = config.role === 'agent' ? 'agent' : 'sender';
+	const detected = seen.states?.find(({ state }) => ['disconnected', 'failed'].includes(state))?.monotonic_ms ?? null;
 	writeFileSync(
 		config.manifest_out,
 		JSON.stringify({
@@ -35,7 +36,7 @@ async function report(page, extra) {
 			...seen,
 			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: received_bytes },
 			...extra,
-			rebind_detected_ms: null,
+			rebind_detected_ms: detected,
 		}),
 	);
 	writeFileSync(`${config.output_dir}/${config.role}.metadata.json`, JSON.stringify(config.metadata));

@@ -84,7 +84,13 @@ impl Capture {
     }
 
     /// Save the samples and their clock, which holds whatever else this role logs.
-    pub fn write(&self, wav: &Path, timestamps: &Path, mut clock: Value, raw: bool) -> anyhow::Result<()> {
+    pub fn write(
+        &self,
+        wav: &Path,
+        timestamps: &Path,
+        mut clock: Value,
+        raw: bool,
+    ) -> anyhow::Result<()> {
         let spec = hound::WavSpec {
             channels: 1,
             sample_rate: RATE,

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/coder/websocket"
 	"golang.org/x/sys/unix"
@@ -31,11 +32,12 @@ type connection struct {
 // caller owns the live connection and replaces it when the interface's address moves.
 type caller struct {
 	options
-	iface   *net.Interface
-	moved   chan struct{} // An IPv4 address changed. Capacity one coalesces events.
-	roots   *x509.CertPool
-	current *connection
-	history []*connection
+	iface          *net.Interface
+	moved          chan struct{} // An IPv4 address changed. Capacity one coalesces events.
+	roots          *x509.CertPool
+	current        *connection
+	history        []*connection
+	rebindDetected *float64
 }
 
 // watch signals every IPv4 address change, as browsers do before failing their
@@ -141,7 +143,7 @@ func (c *caller) connect(ctx context.Context) error {
 // follow reconnects if the live connection's address left the interface.
 func (c *caller) follow(ctx context.Context) (bool, error) {
 	ip, err := c.address()
-	if err != nil || ip.Equal(c.current.tls.LocalAddr().(*net.TCPAddr).IP) {
+	if err != nil || ip == nil || ip.Equal(c.current.tls.LocalAddr().(*net.TCPAddr).IP) {
 		return false, err
 	}
 	c.current.ws.CloseNow()
@@ -155,7 +157,14 @@ func (c *caller) send(ctx context.Context, data []byte) error {
 	if err == nil {
 		return nil
 	}
+	if c.epoch >= 4 {
+		stamp := now()
+		c.rebindDetected = &stamp
+		return err
+	}
 	if moved, e := c.follow(ctx); e != nil || !moved {
+		stamp := now()
+		c.rebindDetected = &stamp
 		return errors.Join(err, e)
 	}
 	return c.current.ws.Write(ctx, websocket.MessageBinary, data)
@@ -250,10 +259,30 @@ func runCaller(ctx context.Context, o options) error {
 	var player speaker
 	var burst float64
 	var received int
+	recoveryTimeout := o.recoveryTimeout
+	if recoveryTimeout <= 0 {
+		recoveryTimeout = 5000
+	}
+	hearCtx, cancel := context.WithTimeout(ctx, time.Duration(recoveryTimeout)*time.Millisecond)
+	defer cancel()
 	for done := false; !done; {
-		data, m, err := hear(ctx, c.current.ws)
+		data, m, err := hear(hearCtx, c.current.ws)
 		if err != nil {
-			return err
+			if hearCtx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+				return err
+			}
+			if err := c.report(c.current.protocol, c.current.latency, codec.describe(), map[string]any{
+				"mode": "sender", "aec_mode": "none", "media_interface": c.iface.Name,
+				"encoded_bytes":       map[string]int{"up": sent, "down": received},
+				"payload_bitrate_bps": observed(sent, frames), "connections": c.history,
+				"rebind_detected_ms": valueOrNil(c.rebindDetected),
+			}, map[string]any{}); err != nil {
+				return err
+			}
+			if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": now()}, false); err != nil {
+				return err
+			}
+			return nil
 		}
 		switch {
 		case data != nil && burst != 0:
@@ -291,6 +320,13 @@ func runCaller(ctx context.Context, o options) error {
 		"media_interface": c.iface.Name, "aec_mode": "none",
 		"encoded_bytes": map[string]int{"up": sent, "down": received}, "payload_bitrate_bps": observed(sent, frames),
 		"connections": c.history, "tcp": stats,
-		"rebind_detected_ms": nil,
+		"rebind_detected_ms": valueOrNil(c.rebindDetected),
 	}, map[string]any{})
+}
+
+func valueOrNil(value *float64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }
