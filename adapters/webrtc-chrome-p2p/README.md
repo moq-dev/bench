@@ -20,8 +20,8 @@ dimensions, pacing and SDP are Chromium's own.
 The [shared Chromium I/O module](../chromium/) injects the stamped clip and
 captures decoded tracks. The sender waits for both peers to connect and for
 the receiver to attach its capture. It publishes `origin.json` as frame zero
-starts. Capture continues for ten seconds after the last frame, beyond
-epoch 1's longest queue.
+starts. Capture continues for ten seconds plus any requested playout floor
+after the last frame, beyond epoch 1's longest queue.
 
 Chromium redacts codec implementation names without an active device, so the
 page opens a fake microphone for the final stats read, after recording. Its

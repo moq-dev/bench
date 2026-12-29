@@ -1,44 +1,30 @@
 # bench.moq.dev
 
-A static Astro site built from [published runs](../publish/README.md), and a small Worker that serves their evidence from R2.
+A static Astro site built from [published runs](../publish/README.md), plus a Cloudflare Worker (`worker/index.ts`) that serves run JSON, static reports, and media evidence from R2 with byte-range support.
+
+## Local development
+
+Build once with synthetic data using `nix develop .#publish --command just site` (or the full shell), or run the build, local Worker preview, and test suite step by step:
 
 ```bash
-nix develop --command bun install --cwd site --frozen-lockfile
-nix develop --command python3 -m publish synthetic .tmp/data
+nix develop .#publish --command bun install --cwd site --frozen-lockfile
+nix develop .#publish --command python3 -m publish synthetic .tmp/data
 cd site && export BENCH_DATA=$PWD/../.tmp/data
-nix develop .. --command bun run build
-nix develop .. --command bun scripts/serve.ts    # http://127.0.0.1:8787, with the evidence
-nix develop .. --command test/run                # what the gate runs
+nix develop ..#publish --command bun run build
+nix develop ..#publish --command bun scripts/serve.ts   # http://127.0.0.1:8787, with evidence
+nix develop ..#publish --command test/run               # build, lint, type-check, and tests (PR + gate tier)
 ```
 
-Use `python3 -m publish preview` instead of `synthetic` to look at your own captures. Never host that output.
+Use `python3 -m publish preview` instead of `synthetic` to inspect local diagnostic captures. Public builds (`BENCH_PUBLIC=1`) refuse unpublished data.
 
-Rules the code holds you to:
+## Design invariants
 
-- A suite is on the site once it has a run. Video calls are at `/` and Voice at `/voice/`. The first suite
-  with a run is also the home page, and before any run the home page says that there are no results. A page's
-  `getStaticPaths` leaves it out while its suite has no run.
-- A suite's Trends link shows from its second run. The page is there from the first.
-- `src/scripts/scrubber.ts` keeps each cell chart and player in step. The side-by-side comparator is a separate two-track companion because it owns two media clocks and one shared timeline.
-- `src/lib/data.ts` alone reads `run.json`. A new epoch or schema version stops the build until `KNOWN` lists it, so
-  check what changed first.
-- `src/lib/readout.ts` alone turns a metric into text, and returns the metrics it must be shown with. VMAF and ViSQOL
-  never appear without coverage and freezes or silence, VMAF never without the bitrate it cost, and words wrong never
-  without how late the turn ended.
-- `src/lib/trend.ts` breaks lines where the epoch or schema version changes.
-- Stacks are grouped by protocol, then by whether a server sits between, and listed alphabetically within each.
-  `rows()` in `src/lib/views.ts` sets that order, and `data-protocol` gives each protocol one color that says nothing
-  about how well it did. Heat shading marks only missing frames or sound. Latency, freezes, VMAF, ViSQOL, lip sync and
-  startup are neutral numbers beside the metrics they trade against, with no declared winner.
-- A Voice stack with a max latency shows every limit it ran, as thin bars in one lane. `tests()` in
-  `src/lib/voice/run.ts` joins the scenarios that differ only in that limit.
-- Every measured Voice row has a play button for what its listener received: the agent, or the caller where the test
-  drops the reply. A row that sums up several seeds plays the middle one, which `middle()` picks by words lost and then
-  by delay, so nobody picks a clip by ear.
-- Missing, void and failed cells say so.
-- What is not equal between rows is printed beside the numbers it touches, from `publish/catalog.json` (A/V) and
-  `publish/voice.json` (Voice). The Voice results page folds the list under each test, so a test whose rows do not face
-  the same conditions has to say that in its intro.
-
-The data decides what shows. A new group of networks in `run.json` gets its own tab, and a Voice question gets its section
-once the epoch has a test for it.
+- **Suite visibility:** a suite appears once it has a run (`/` for Video calls, `/voice/` for Voice AI). The first suite with a run is also the home page; before any run, the home page states there are no results. A page's `getStaticPaths` omits it while its suite has no run.
+- **Trends:** a suite's Trends link appears from its second run; the route exists from the first. `src/lib/trend.ts` breaks lines whenever the epoch or schema version changes.
+- **Data boundary:** `src/lib/data.ts` alone reads `run.json`. Any unknown epoch or schema version stops the build until `KNOWN` explicitly adds it.
+- **Paired readouts:** `src/lib/readout.ts` alone formats metrics and always returns their required catalog companions (e.g., VMAF with coverage, freezes, and bitrate; ViSQOL with coverage and silence; WER with speech coverage, turn delay, and trailing loss).
+- **Neutral ordering and shading:** `rows()` in `src/lib/views.ts` groups stacks by protocol, then direct vs. server, then alphabetically. `data-protocol` assigns protocol colors without ranking. Heat shading marks only objective delivery completeness (missing frames or sound); trade-off metrics remain neutral with no declared winner.
+- **Voice latency sweeps & audio playback:** `tests()` in `src/lib/voice/run.ts` groups scenarios that differ only in `max_latency_ms` so budgeted stacks show every limit in one lane. Every measured Voice row includes a play button for what the listener received; multi-seed rows play the middle seed chosen by `middle()` (sorted by loss/error then delay, or double-talk WER then speech coverage for `aec`).
+- **Evidence scrubber:** `src/scripts/scrubber.ts` synchronizes each cell chart and player. The side-by-side comparator is a separate two-track companion owning two media clocks on one shared timeline.
+- **Honest gaps and caveats:** missing, void, and failed cells say so explicitly. Comparability notes from `publish/catalog.json` (A/V) and `publish/voice.json` (Voice) render beside the numbers they affect; Voice tests with unequal conditions also state that in their intro.
+- **Data-driven layout:** new network groups in `run.json` automatically get their own tab, and Voice test groups appear once the epoch defines scenarios for them.

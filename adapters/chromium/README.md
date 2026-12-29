@@ -34,7 +34,7 @@ Chromium's canceller processes capture devices, never synthetic tracks. `openRoo
 starts a private PulseAudio server whose speaker and microphone are pipes paced by `room.py`:
 
 ```text
-Chromium speaker -> tap (downlink.wav) -> room response + 80 ms -> + caller speech -> Chromium microphone
+Chromium speaker -> tap (downlink.wav) -> room response + acoustic delay (80 ms in voice epoch 2) -> + caller speech -> Chromium microphone
 ```
 
 One clock drives both ends, so the acoustic delay is exact to the sample. The echo level follows

@@ -1,7 +1,7 @@
 # Chromium P2P voice
 
 Two headless Chromium peers hold one Opus call across the
-[Voice AI harness](../../runner/README.md#voice-ai-harness). Each role
+[Voice AI runner](../../runner/voice/README.md). Each role
 runs in its own network namespace, so the media veth is the only route. The
 [shared driver](../chromium/) launches the browser.
 
@@ -64,10 +64,13 @@ decoded track.
   `useinbandfec=1`.
 - **`dred`**: true when both descriptions carry a DRED parameter. The pinned
   Chromium has no DRED support, so it reads false.
-- **`max_latency_ms`**: shipping Chromium has no playout cap, so late audio plays
-  late and is scored that way. Tuned reports the target its jitter buffer aimed
-  for over the call, from `getStats()`, and any other target voids the run.
-  Default takes no budget, so it reports `null`.
+- **`min_latency_ms` / `max_latency_ms`**: shipping Chromium has no playout cap,
+  so both rows report `max_latency_ms: null` and late audio plays late.
+  `min_latency_ms` reports the live `RTCRtpReceiver.jitterBufferTarget` readback
+  (`jitter_buffer_target_ms` holds the raw readback and
+  `jitter_buffer_target_delay_ms` holds the cumulative adaptive average from
+  `getStats()`). Tuned sets `jitterBufferTarget` only when a positive
+  `min_latency_ms` is requested (0 ms by default in voice epoch 2).
 - **`buffer_wait_ms`**: the mean jitter buffer wait over every 100 ms. Tuned can
   exceed its target here: after a long blackout, retransmitted speech queues
   behind it and drains at about 40 ms/s.
@@ -83,6 +86,6 @@ decoded track.
 - **`presentation`**: `audio_output_ms` is `AudioContext.outputLatency`, added to
   the caller's timestamps because the track is tapped before the output device plays
   it. The echo room taps the device itself, so `aec` reports `device: "room"` and adds
-  nothing. The agent has no speaker and logs [hand-off times](../../runner/README.md#voice-timing).
+  nothing. The agent has no speaker and logs [hand-off times](../../runner/voice/README.md#voice-timing).
 - **Clocks**: each page maps itself to `CLOCK_MONOTONIC` over loopback and
   reports the round trip as `clock_rtt_ms`.

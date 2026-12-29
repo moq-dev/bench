@@ -1,4 +1,6 @@
-# Black-box grader, epoch 1
+# Black-box grader
+
+Shared media stamper and offline graders for A/V (epoch 1, schema 14) and Voice AI (epoch 2, schema 19).
 
 Run from the repository root. The sender starts playing both stamped tracks
 at the same monotonic clock reading, at 30 frames and 48,000 samples per
@@ -67,8 +69,9 @@ Timestamps must increase and buffers must never overlap. Keep the recording runn
 
 ## Fixture
 
-The cache defaults to `~/.cache/moq-bench` (override with `--cache`). Both
-downloaded and cached bytes must match the SHA-256 pins in [stamp.py](stamp.py).
+The cache defaults to `$BENCH_CACHE_DIR`, then `$XDG_CACHE_HOME/moq-bench`,
+then `~/.cache/moq-bench` (override with `--cache`). Both downloaded and cached
+bytes must match the SHA-256 pins in [stamp.py](stamp.py).
 
 - [Sintel](https://corpus.moq.dev/sintel-face.mkv), © Blender Foundation,
   [durian.blender.org](https://durian.blender.org/), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
@@ -90,10 +93,12 @@ one continuous pilot for the requested number of whole seconds.
 `grader/stamp .tmp/sources --durations 40 60 65 70` decodes once and writes
 the same fixtures under `.tmp/sources/40`, `.tmp/sources/60` and so on.
 
-`grader/grade --threads 1` limits VMAF, FFmpeg filters and x264 to one thread
-each for parallel grading. Omit the flag for four VMAF threads and automatic
-encoder threading. Thread count can change the encoded bytes of
-`comparison.mp4` while preserving its frame count, report and timeline.
+`grader/grade` also accepts `--drop-ms <ms>` and `--recovery-ms <ms>` (both
+relative to source start, inside the scored clip) to compute sustained recovery
+metrics on dynamic scenarios, and `--threads 1` to limit VMAF, FFmpeg filters,
+and x264 to one thread each for parallel grading (omitting it uses four VMAF
+threads and automatic encoder threading; thread count can change encoded bytes
+of `comparison.mp4` while preserving its frame count, report, and timeline).
 
 ## Output and formulas
 
@@ -140,6 +145,13 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   matched pairs in presentation order after
   removing 48 top rows from both images for the barcode and filter bleed.
   Report mean and p05 alongside frame coverage, freeze percentage and maximum.
+  When `--drop-ms` and `--recovery-ms` are supplied, `video.recovery` reports
+  `time_to_720p_ms` (from recovery until the first full 1 s window with at least
+  15 fresh frames, all at 1280×720) and `time_to_latency_ms` (first full 1 s
+  window with at least 15 fresh frames, all within 50 ms above the pre-drop p95
+  latency). Both report `0` if unbroken across the step, or `null` if recovery
+  is not observed within the remaining scored window (or if no pre-drop baseline
+  exists).
 - **Audio** shares [Voice alignment](voice/align.py). Search for 40 ms
   anchors at 12 kHz after filtering to 300–5,000 Hz. Refine at 48 kHz,
   requiring each 10 ms step to have normalized correlation at least 0.5,
@@ -163,8 +175,8 @@ audio and A/V sync cover only the frame IDs and source samples after it.
 - **A/V sync** subtracts each advancing ID's video latency from audio latency at
   the same source time. Interpolate linearly between matched 10 ms steps.
   Use a lone match only within 5 ms, otherwise omit the pair. Positive means
-  late audio and negative means late video. Report signed p05/p50/p95,
-  p95 of the absolute offset and the fractions of paired observations within ±10 and
+  late audio and negative means late video. Report signed p05/p50/p95/p99,
+  p95 of the absolute offset (`abs_p95`), and the fractions of paired observations within ±10 and
   ±45 ms, expressed as percentages.
 - **Evidence** includes `timeline.jsonl` with one record per captured
   presentation, including its native size and `warmup` or `steady` phase. An
@@ -254,7 +266,7 @@ objects never change: a new prompt or manifest gets a new URL, pin and `schema_v
 
 `conversation.wav` places what the agent received on the caller's clock, so late speech sounds
 late for every stack. `reply.wav` and `reply-timeline.jsonl` do the same for the reply, counted
-from the agent's first hand-off. The [runner](../runner/README.md#voice-timing) describes both planes.
+from the agent's first hand-off. The [Voice runner](../runner/voice/README.md#voice-timing) describes both planes.
 
 - `word_timestamps_ms` holds one onset per normalized word, from the pinned recognizer's
   token times on the original recordings.

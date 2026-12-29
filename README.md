@@ -1,80 +1,116 @@
 # Media Transports Benchmark (`moq-dev/bench`)
 
-Open-source, reproducible end-to-end A/V media transport benchmark suite and public interactive index (`bench.moq.dev`) comparing Media over QUIC (JS browser and Rust native, direct and via `moq-relay`) against multiple WebRTC stacks (P2P and SFU) under controlled network impairments.
+Open-source, reproducible end-to-end A/V and Voice AI media transport benchmark suite and public index ([`bench.moq.dev`](https://bench.moq.dev)), comparing Media over QUIC (JS browser and Rust native, direct and via `moq-relay`) against WebRTC (P2P and SFU) and WebSocket/TCP under controlled Linux network impairments.
 
-## v1 Matrix (H.264 + Opus everywhere, built-in adaptation only)
+## Benchmark Suites
 
-| Transport | Topology | Adaptation |
+### Video calls (A/V, epoch 1)
+
+H.264 + Opus everywhere, built-in congestion control and adaptation only.
+
+| Adapter | Topology | Adaptation |
 | --- | --- | --- |
-| MoQ Native Direct | Rust `moq` ↔ Rust `moq` (QUIC) | Single adaptive encoder (`kodecs-h264`) |
-| MoQ Native Relay | Rust `moq` → `moq-relay` → Rust `moq` | Idiomatic ABR ladder |
-| MoQ JS Direct | Chromium `@moq/publish` ↔ Rust `moq` server (asymmetric direct, zero relay hop) | Single adaptive encoder (outbound + inbound `--listen` allocator) |
-| MoQ JS Relay | Chromium `@moq/publish` → `moq-relay` → Chromium `@moq/watch` | Idiomatic ABR ladder |
-| Chrome WebRTC P2P | Chromium ↔ Chromium (`libwebrtc`) | Built-in GCC |
-| LiveKit SFU | Chromium ↔ LiveKit SFU ↔ Chromium | Idiomatic simulcast ladder |
-| mediasoup SFU | Chromium ↔ mediasoup SFU ↔ Chromium | Idiomatic simulcast ladder |
+| `moq-native-direct` | Rust `moq` ↔ Rust `moq` (QUIC) | Single adaptive encoder (`kodecs-h264`) |
+| `moq-native-relay` | Rust `moq` → `moq-relay` → Rust `moq` | Idiomatic ABR ladder (180p/360p/720p) |
+| `moq-js-direct` | Chromium `@moq/publish` ↔ Rust `moq` server (asymmetric direct, zero relay hop) | Single adaptive encoder |
+| `moq-js-relay` | Chromium `@moq/publish` → `moq-relay` → Chromium `@moq/watch` | Idiomatic ABR ladder (180p/360p/720p) |
+| `webrtc-chrome-p2p` | Chromium ↔ Chromium (`libwebrtc`) | Built-in GCC |
+| `webrtc-livekit-sfu` | Chromium ↔ LiveKit SFU ↔ Chromium | Idiomatic simulcast ladder |
+| `webrtc-mediasoup-sfu` | Chromium ↔ mediasoup SFU ↔ Chromium | Idiomatic simulcast ladder |
 
-## Scenario Suites (1:1, reported separately)
+**Scenario suites** (1:1, reported separately):
 
-1. **Bufferbloat & dynamic-rate** (queuing until tail-drop via Linux `tc netem`): `clean`, `cellular-step`, `cellular-deep`, `av-bloat`.
-2. **LiveTok-parity lossy & capped** (apples-to-apples comparison): `3g` (1.5 Mbps, 75 ms, 0.5% loss), `lossy-wifi` (8 Mbps, 60 ms, 5% loss), `low-bw` (700 kbps, 40 ms), `bw-drop` (4 Mbps → 700 kbps for 20 s → 4 Mbps).
+1. **Bufferbloat & dynamic rate** (`bufferbloat`): `clean`, `cellular-step`, `cellular-deep`, `av-bloat`.
+2. **LiveTok parity** (`livetok-parity`): `3g` (1.5 Mbps, 75 ms, 0.5% loss), `lossy-wifi` (8 Mbps, 60 ms, 5% loss), `low-bw` (700 kbps, 40 ms), `bw-drop` (4 Mbps → 700 kbps for 20 s → 4 Mbps).
 
-Relay and SFU rows run every limited scenario twice, with the sender and then the receiver behind the limited link. So does MoQ JS Direct, whose two ends differ. The other direct rows run the same program at both ends, and the limited direction always carries the media, so they run once.
+Relay and SFU rows run every impaired scenario twice (sender impaired, then receiver impaired). `moq-js-direct` runs both modes everywhere because its two ends run different stacks. Symmetric direct rows run once because the bottleneck always follows the media.
 
-## Black-Box Measurement & Anti-Tamper Guarantees
+### Voice AI (`voice-epoch-2`)
 
-- **Uniform black-box media boundary**: the harness stamps a 720p30 talking-head clip (`corpus.moq.dev`) with optical frame-ID barcodes and 48 kHz speech audio with sync markers, and grades captured output Y4M + WAV. Adapters never score themselves or inject custom rate controllers.
-- **Perceptual & raw metrics (paired with coverage)**: frame-matched VMAF + `frames_received_pct`, freeze % / max freeze, effective FPS, ViSQOL v3 full-band audio MOS + `audio_coverage_pct` + `silence_pct`, glass-to-glass audio/video latency (p50/p95/p99), sustained recovery after capacity returns, lip-sync offset (ms + ITU-R BT.1359 pass %), TTFF, and playable side-by-side MP4s.
-- **Anti-tamper verification**: isolated network namespaces joined by one `tc netem`-impaired `veth`, raw kernel counters + media byte-floor anti-bypass check (`impairment.report.json`), runtime-observed `adapter.json` (actual transport/codecs/versions), Clean baseline sanity gate, 3 deterministic seeds per cell with exclusive host lock, epoch-locked profiles/formulas, and all-or-nothing publication.
+Audio-only turn-taking calls (Opus 48 kHz mono at 32 kbps, plus explicit raw 24 kHz mono PCM16 for `ws-pcm16`).
 
-## Development
+| Adapter | Transport | Topology | Max-latency cap |
+| --- | --- | --- | --- |
+| `moq-native-direct` | QUIC | Rust `moq` ↔ Rust `moq` | Yes (150 / 750 / 3000 ms) |
+| `moq-native-relay` | QUIC | Rust `moq` → `moq-relay` → Rust `moq` | Yes (150 / 750 / 3000 ms) |
+| `moq-js-direct` | WebTransport | Chromium ↔ Bun agent | Yes (150 / 750 / 3000 ms) |
+| `moq-js-relay` | WebTransport | Chromium ↔ `moq-relay` ↔ Bun agent | Yes (150 / 750 / 3000 ms) |
+| `webrtc-chrome-default` | WebRTC UDP | Chromium ↔ Chromium (stock) | None |
+| `webrtc-chrome-tuned` | WebRTC UDP | Chromium ↔ Chromium (RED + in-band FEC + audio NACK) | None |
+| `webrtc-livekit-sfu` | WebRTC UDP | Chromium ↔ LiveKit SFU ↔ Chromium | None |
+| `webrtc-pion-p2p` | WebRTC UDP | Go Pion ↔ Go Pion | None |
+| `ws-opus` | WebSocket TCP | Go `wss://` (Opus 32 kbps) | None |
+| `ws-pcm16` | WebSocket TCP | Go `wss://` (uncompressed 24 kHz PCM16) | None |
 
-[Stamp inputs and grade a capture](grader/README.md) with the shared timestamp contract and formulas.
+**Scenarios**: `clean`, uplink blackouts (`blackout-{500,1500}-{mid,end}`), downlink TTS blackouts (`tts-blackout-{500,2000}`), mid-turn IP change (`nat-rebind`), speaking while dialing (`cold-connect-{20,80,200}`), and double-talk acoustic echo cancellation (`aec`, browser rows only). Rows that enforce a skip ceiling run every caller test (except `aec`) at 150 ms, 750 ms, and 3000 ms.
 
-[Run the A/V matrix](runner/README.md) or check a single adapter against the epoch-1 profiles.
+## Measurement & Anti-Tamper Guarantees
 
-## Reproduce in one command
+- **Uniform black-box media boundary**: the shared harness stamps inputs (720p30 talking-head Y4M with optical frame-ID barcodes + 48 kHz pilot-stamped WAV for A/V; pinned speech corpus + room impulse responses for Voice) and grades captured outputs. Adapters never score themselves or add bespoke rate controllers.
+- **Paired metrics, no subjective verdicts**: conditional scores (VMAF, ViSQOL, DNSMOS, AECMOS, WER, entity accuracy) are always published beside coverage, freeze/silence, latency, recovery, lip-sync, startup, and wire bitrate counters, with playable side-by-side MP4 or WAV evidence.
+- **Kernel-enforced impairment & runtime evidence**: isolated Linux network namespaces joined by one `tc netem`-impaired `veth` (kernel >= 6.13, iproute2 >= 6.7), raw kernel counter anti-bypass checks (`impairment.report.json`), runtime-observed `adapter.json`, objective Clean integrity gates, 3 deterministic seeds per cell under an exclusive host lock, epoch-locked profiles/formulas, and all-or-nothing publication.
 
-Inside the Nix development shell, check the host and run a small diagnostic capture
-without installing `quest`.
+## Quick Start
+
+### Check the host and run a smoke capture
+
+On Linux, check prerequisites and run a single diagnostic capture inside the Nix dev shell (no `quest` installation required):
 
 ```bash
 nix develop --command just doctor
 nix develop --command just smoke
 ```
 
-Use `nix develop --command just prefetch` to download and verify all pinned media,
-Voice assets, perceptual weights, and the Parakeet model before offline media and
-grading work. Adapter build steps may still need their normal toolchain inputs.
+Download and verify all pinned media, Voice corpus, perceptual weights, and ASR model inputs ahead of offline runs:
 
-After each suite’s first publication, these links follow its newest complete run.
-The JSON includes component versions, Clean measurements and immutable chart URLs.
+```bash
+nix develop --command just prefetch
+```
+
+### Fast MoQ inner loop
+
+Override the pinned `moq` flake input locally to test upstream MoQ changes:
+
+```bash
+nix develop --override-input moq path:../moq --command just quick
+```
+
+`just quick` runs seed 1 across two adapters and seven diagnostic cells: `moq-native-direct` on A/V (`clean`, `cellular-step`, `av-bloat`) and `moq-js-direct` on Voice (`clean`, `blackout-1500-mid`, `tts-blackout-2000`, `nat-rebind`). It keeps all normal netem, runtime manifest, and Clean gates, never writes `index.json`, and prints paired metrics. Pass `--suite av|voice`, `--baseline`, `--adapter NAME`, `--resume`, or `--compare PATH` to narrow or diff a run. Output defaults to `.tmp/quick` (override with `BENCH_OUTPUT`).
+
+### Full runs, site, and checks
+
+```bash
+nix develop --command just av            # Full A/V matrix (default output: runs/1/new-run)
+nix develop --command just voice         # Full Voice matrix (default output: runs/voice-epoch-2/new-run)
+nix develop --command just site          # Build the static site locally with synthetic data
+nix develop --command just fix           # Format Nix files and .envrc
+```
+
+Install [`quest`](https://github.com/kixel-ai/quest/blob/main/SETUP.md) on the host before running the test suites (the Nix dev shell does not bundle it):
+
+```bash
+nix develop --command just check         # PR-tier checks
+nix develop --command just ci            # Gate-tier checks
+nix develop --command just voice-verify  # Full pinned Voice corpus verifier
+```
+
+## Published Results
+
+After each suite's first publication, these URLs track its newest complete run:
 
 | Suite | Summary | Tables and recordings | Example chart |
 | --- | --- | --- | --- |
 | Video calls | [JSON](https://bench.moq.dev/latest/summary.json) | [Markdown](https://bench.moq.dev/latest/results.md) | [Cellular step timeline](https://bench.moq.dev/latest/charts/cellular-step-sender-timeline.svg) |
 | Voice AI | [JSON](https://bench.moq.dev/voice-latest/summary.json) | [Markdown](https://bench.moq.dev/voice-latest/results.md) | [Reply coverage and TTFA](https://bench.moq.dev/voice-latest/charts/tts-blackout-2000.svg) |
 
-[Publish a run](publish/README.md) to `bench.moq.dev`, or [work on the site](site/README.md) with synthetic data.
+## Documentation Map
 
-Install [`quest`](https://github.com/kixel-ai/quest/blob/main/SETUP.md) on the host before running checks (the Nix dev shell does not bundle it):
-
-```bash
-nix develop --command just check   # PR checks
-nix develop --command just ci      # Full gate checks
-```
-
-Override the pinned `moq` checkout locally while testing MoQ fixes:
-
-```bash
-nix develop --override-input moq path:../moq
-nix develop --override-input moq path:../moq --command just quick
-```
-
-`just quick` runs one deterministic seed through the five-scenario diagnostic
-inner loop (`clean`, `cellular-step`, `av-bloat`, `blackout-1500-mid`,
-`tts-blackout-2000`, and `nat-rebind`). It keeps the normal netem, runtime
-manifest, and Clean gates, never writes `index.json`, and prints paired
-quality, coverage, interruption, and recovery metrics. Use `--suite av|voice`,
-`--baseline`, `--adapter`, `--resume`, or `--compare PATH` to narrow or compare
-the run. The output defaults to `.tmp/quick`.
+| Area | Guide |
+| --- | --- |
+| A/V runner, netem impairment, host monitor, calibration | [runner/README.md](runner/README.md) |
+| Voice AI runner, synthesis schedule, latency sweeps, timing | [runner/voice/README.md](runner/voice/README.md) |
+| Media stamper, A/V & Voice graders, perceptual meters, corpus | [grader/README.md](grader/README.md) |
+| Adapter index & shared Chromium/MoQ harnesses | [adapters/README.md](adapters/README.md) |
+| Verification, R2 upload, static reports, diffs, GitHub workflow | [publish/README.md](publish/README.md) |
+| Astro index site & Cloudflare Worker (`bench.moq.dev`) | [site/README.md](site/README.md) |
+| Project direction and non-goals | [VISION.md](VISION.md) |

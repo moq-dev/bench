@@ -1,0 +1,188 @@
+# Voice AI runner
+
+Run from the repository root on a dedicated Linux benchmark host (same
+prerequisites as the [shared runner](../README.md): unprivileged user
+namespaces, iproute2 >= 6.7, Linux kernel >= 6.13).
+
+The full matrix is defined in [`matrix.py`](matrix.py) and
+[`profiles/voice-epoch-2/policy.toml`](../../profiles/voice-epoch-2/policy.toml)
+(epoch 2, schema 19):
+
+```sh
+quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-2/new-run
+quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1
+```
+
+Diagnostic flags (`--adapter`, `--profile`, `--min-latency-ms`,
+`--max-latency-ms`, repeatable `--seed 1|2|3`, `--keep-failed`, `--resume`,
+`--cache`) follow the same rules as [runner/README.md](../README.md#diagnostics):
+any filter or latency override omits `index.json`, grades one seed at a time,
+and runs Clean first. Full publications always use the epoch policy's default
+bounds (`0 ms` min, `750 ms` max) and publish atomically only after every seed
+passes.
+
+## Adapter contract
+
+The runner executes `adapters/voice-<dir>/run` twice per seed (`--role agent`
+and `--role caller`) inside two isolated namespaces joined by `veth-c` (caller)
+and `veth-a` (agent). Flags are assembled in [`network.py`](network.py):
+
+- `--adapter <row>`, `--role agent|caller`, `--call-mode normal|cold-connect|aec`
+- `--min-latency-ms`, `--max-latency-ms`, `--tts-speed`
+- `--input-dir`, `--output-dir`, `--control-dir`
+- `--uplink-asset`, `--downlink-asset` (pinned IDs echoed back in role metadata)
+- `--bind-ip`, `--impairment-endpoint`
+- `--manifest-out`, `--events-out`
+- `--aec-params` (`aec` only: JSON with `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms`, `enr_db`)
+
+Neither role receives a scenario name or reads `profile.toml`; the runner stamps
+`scenario` and `scenario_kind` into merged metadata.
+
+1. **Coordination and sockets.** Use `--control-dir` for harness coordination
+   (port discovery, turn events). WebRTC offers, answers, and reconnects cross
+   the impaired veth. The agent binds `--impairment-endpoint` at port 0, flushes
+   one JSON line (`{"ready":"10.231.0.2:<port>"}`), and serves media. The caller
+   connects to that endpoint; every media packet crosses the veth. Both roles
+   exit zero after drain.
+2. **Codecs.** Every Opus row negotiates 48 kHz mono Opus at 32 kbps. Only
+   `ws-pcm16` negotiates raw 24 kHz mono PCM16 binary frames.
+3. **Call modes.** `--call-mode normal` covers clean calls, blackouts, and NAT
+   rebind. `cold-connect` speaks while dialing. `aec` plays the reply first and
+   the caller interrupts `far_lead_ms` after the reply starts playing.
+4. **Observations.** Each role writes `--manifest-out`, `--events-out`, and
+   `<role>.metadata.json` alongside uplink (`audio.wav`, `timestamps.json`) and
+   downlink (`downlink.wav`, `downlink_timestamps.json`) captures. Shared fields
+   must agree; [`contract.py`](contract.py) merges and validates both roles:
+   - Both report adapter, transport, negotiated codec, sample rate, channels,
+     bitrate, encoder/decoder backends, `opus_mode`, latency bounds, and
+     component version pins (matching `flake.lock` for MoQ in full runs).
+   - Agent reports `local` socket, `encoded_bytes.down`, `tts_handoff_ms`,
+     ordered `peer_history` on NAT rebind, and `server_pid` when hosting a relay
+     or SFU.
+   - Caller reports `encoded_bytes.up`, `hop` (or `ice_pair`), `media_interface`
+     (`veth-c`), `aec_mode`, and playout settings.
+   - WebRTC-UDP roles report a non-empty `signaling` list of
+     `{local, remote, monotonic_ms}` live-socket observations (both roles for
+     P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
+   - Anchor events (`utterance_started`/`speech_started` for uplink profiles,
+     `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
+     (convert browser `performance.now()` first) and must fall within the run.
+5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
+   mid-turn. Transports with connection migration rebind their live session;
+   others reconnect from the new address. The caller finishes its turn (after
+   recovering) before the agent replies.
+
+## Synthesis and blackouts
+
+Every agent synthesizes its reply on the policy's shared schedule
+(`tts_speed = 6`, matching Kyutai's streaming
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md)
+on a laptop CPU): 20 ms chunk `i` exists `i * 20 / tts_speed` ms after chunk 0
+(so the 8.09 s reply is synthesized in 1.35 s). The agent stamps every chunk
+before transport backpressure (`tts_handoff_ms`) and emits `first_audio` on
+chunk 0. The runner voids a capture if any chunk is handed off early, missing,
+`> 100 ms` behind at the median, or stalled `> 500 ms`.
+
+All Voice blackouts drop 100% of packets in both directions (verified by kernel
+readback at each transition), while keeping the rate cap on the direction under
+test. On `tts-blackout-*`, loss begins 500 ms after `first_audio` (when 37% of
+the reply exists):
+
+- **MoQ and WebSocket Opus** send chunks as synthesized, so the player already
+  holds ~2.5 s of speech when loss begins; later speech queues until the link
+  returns.
+- **`ws-pcm16`** synthesizes 2.3 Mbps into a 1 Mbps downlink, so the player
+  holds under 0.8 s.
+- **WebRTC** feeds a live media track at real-time pace, so hand-offs follow
+  real time and the player loses what plays during the blackout.
+
+A `clsact` counter in front of the agent's `netem` queue proves the blackout hit
+live traffic: packets must be dropped and at least 50% of the reply's encoded
+bytes must still be sent after loss begins (`unsent_share` and `raw.blackout` in
+`impairment.report.json`).
+
+`aec` runs only on browser rows (`VoiceRow.aec`, where `presentation == "browser"`).
+Chrome and LiveKit use libwebrtc's AEC3; MoQ JS runs uncancelled as the
+`aec_mode: "browser-baseline"` reference. Non-browser rows reject `aec`.
+
+Each profile step records due and applied times and is voided if `>= 1 s` late.
+
+## Latency budgets and schemas
+
+Every caller test (except `aec`) runs at three `max_latency_ms` limits: 750 ms
+under its base name, plus 150 ms (`<test>-max-150`) and 3000 ms
+(`<-max-3000`), generated by [`matrix.py`](matrix.py) from
+`swept_max_latency_ms`. Rows with `VoiceRow.budgeted` false skip the sweep
+because they have no skip ceiling to set. The runner refuses duplicate
+`(link, steps, direction, aec, max_latency_ms)` scenarios.
+
+- `max_latency_ms` reports the live skip ceiling enforced by the receiver.
+  Chromium's `jitterBufferTarget` is a floor only, Pion has no queue cap, and
+  TCP delivers every byte in order, so all WebRTC and WebSocket rows report
+  `max_latency_ms: null` (browser WebRTC rows also report `buffer_wait_ms`).
+- `min_latency_ms` reports the live playout floor (`0` by default).
+- Voice schema 16 and later (current epoch 2: schema 19) pairs
+  `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms` (unreceived active
+  10 ms steps after the last received speech, excluding pauses).
+  `end_of_turn_ms` is `null` if no speech arrived or `trailing_lost_ms >= 200 ms`.
+
+## Impairment and netem
+
+Voice uses the same unprivileged Linux `veth` + `tc netem` backend as A/V,
+putting each direction's profile in one `netem` stage behind a line-rate `tbf`
+parent (`gso_max_segs 1` stops TCP GSO batches; `tbf` splits `UDP_SEGMENT`
+batches so every queue entry is at most one 1514-byte Ethernet frame).
+[`impairment.py`](impairment.py) enforces the 50% directional byte floor against
+encoded media, and `network.py` logs media veth counters to
+`wire_bytes_series.jsonl` every 10 ms.
+
+## Opus mode
+
+Every Opus row uses its stack's own speech setting (`voip`), except the MoQ JS
+agent reply:
+
+| Row | Caller to agent | Agent to caller |
+| --- | --- | --- |
+| `webrtc-chrome-*`, `webrtc-livekit-sfu` | `voip` (libwebrtc's fixed mono choice) | Same |
+| `webrtc-pion-p2p`, `ws-opus` | `voip` (verified via `OPUS_GET_APPLICATION`) | Same |
+| `moq-native-*` | `voip` (`Kind::Voice`) | Same |
+| `moq-js-*` | `voip` (`kind: "voice"`) | `audio` (`@moq/browser` libav.js [ignores `opus.application`](https://github.com/moq-dev/moq/issues/13582)) |
+
+`voip` high-passes below ~100 Hz while `audio` keeps it. On this corpus at
+32 kbps, the mode alone is worth ~0.04 ViSQOL MOS on Clean and ~0.05 across
+`tts-blackout-*` in favor of `audio` (and moves neither WER nor entity
+accuracy). The grader's pilot fills corpus pauses, so MoQ DTX still sends every
+packet.
+
+## Voice timing
+
+Replies are timed when the caller hears them on the shared 30 ms reference
+speaker ([A/V presentation](../README.md#presentation)). Uplink turns are timed
+at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
+[`presentation.py`](presentation.py) applies this before grading using
+`VoiceRow.presentation`:
+
+| Value | `downlink_timestamps.json` from the caller | The runner |
+| --- | --- | --- |
+| `runner` | When the player hands each buffer to output | Adds 30 ms |
+| `browser` | When Chromium plays the buffer, with `presentation: {"audio_output_ms": 30}` in the manifest | Changes nothing; refuses any other device |
+
+- Agent `timestamps.json` always holds hand-off times (including Chromium
+  agents); an agent manifest with `presentation` voids the run. A clock wait
+  `>= 2 ms` inside a 10 ms step breaks playback per the
+  [grader rules](../../grader/README.md#output-and-formulas).
+- Read `audio_output_ms` from a running `AudioContext.outputLatency`. Chromium
+  rounds it to 1 ms with microphone permission and 8 ms without, so grant
+  permission.
+- Both captures are required and every block must fall inside the run on
+  `CLOCK_MONOTONIC` (a capture may start before `origin_ms`).
+- In `aec`, a browser caller may play into the simulated room device and report
+  `presentation: {"device": "room"}`; the runner moves nothing so echo timing
+  stays intact, and `ttfa_ms` / downlink `latency_ms` are `null`.
+- `first_audio`, `tts_handoff_ms`, `burst_origin_ms`, and
+  `downlink_timestamps.json`'s `origin_ms` all mark the synthesizer's first
+  hand-off with no device delay.
+
+`presentation.json` records both planes, the applied/observed delays, and
+`active_ms` (bounding the resource window from the first turn's origin through
+the last audio sample in either direction).

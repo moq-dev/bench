@@ -1,6 +1,6 @@
 # Voice AI over MoQ JS
 
-One pair of endpoints serves both rows of the [Voice runner](../../runner/README.md#voice-ai-harness).
+One pair of endpoints serves both rows of the [Voice runner](../../runner/voice/README.md).
 
 | Row | Path |
 | --- | --- |
