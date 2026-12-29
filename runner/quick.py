@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from grader.voice import registry
+
 from . import __main__ as av_runner
 from .matrix import MOQ_REV, ROWS
 from .voice import run as voice_runner
@@ -30,16 +32,7 @@ AV_METRICS = (
     ("p95 delay (ms)", "video.latency_ms.p95"),
     ("recovery (ms)", "video.recovery.time_to_latency_ms"),
 )
-VOICE_METRICS = (
-    ("WER", "uplink.wer"),
-    ("speech coverage", "uplink.speech_coverage_pct"),
-    ("arrived (ms)", "uplink.speech_arrived_ms"),
-    ("EoT (ms)", "uplink.end_of_turn_ms"),
-    ("trailing loss (ms)", "uplink.trailing_lost_ms"),
-    ("reply coverage", "downlink.speech_coverage_pct"),
-    ("TTFA (ms)", "downlink.ttfa_ms"),
-    ("rebind words lost", "uplink.rebind_words_lost"),
-)
+VOICE_METRICS = registry.quick(registry.SELECTED.schema_version)
 
 
 @dataclass(frozen=True)

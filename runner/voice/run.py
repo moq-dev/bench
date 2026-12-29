@@ -10,6 +10,7 @@ from pathlib import Path
 from grader.audio import RATE, read_wav
 from grader.stamp import VOICE_ROLES, default_cache
 from grader import perceptual
+from grader.voice import registry
 from grader.voice.model import model_dir
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from ..batch import measure
@@ -204,7 +205,9 @@ def run_voice(output: Path, *, adapter=None, profile=None,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
+    registry.choose(parser)
+    parser.add_argument("output", type=Path, nargs="?", default=Path(f"runs/voice-epoch-{EPOCH}/new-run"),
+                        help="where the finished bundle goes (default: %(default)s)")
     parser.add_argument("--adapter", action="append", choices=tuple(VOICE_ROWS),
                         help="diagnostic only, repeatable")
     parser.add_argument("--profile", action="append", choices=voice_profiles(),
@@ -220,4 +223,6 @@ def main():
     with exclusive():
         model_dir(args.cache)  # Unpack once, before parallel graders share it.
         perceptual.prefetch(args.cache, aec=args.profile is None or "aec" in args.profile)
-    run_voice(**vars(args))
+    options = vars(args)
+    del options["epoch"]
+    run_voice(**options)

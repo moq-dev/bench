@@ -29,10 +29,10 @@ quick *args:
 av *args:
 	python3 -m runner "${BENCH_OUTPUT:-runs/1/new-run}" "$@"
 
-# Run the complete Voice matrix. Set BENCH_OUTPUT to choose the output directory.
+# Run the complete Voice matrix. Set BENCH_OUTPUT to choose the output directory, or pass --epoch to rehearse a staged epoch.
 [positional-arguments]
 voice *args:
-	python3 -m runner.voice "${BENCH_OUTPUT:-runs/voice-epoch-3/new-run}" "$@"
+	python3 -m runner.voice ${BENCH_OUTPUT:+"$BENCH_OUTPUT"} "$@"
 
 # Build synthetic site data locally.
 site:

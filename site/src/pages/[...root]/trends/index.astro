@@ -3,7 +3,7 @@ import Trends from "@/components/Trends.astro";
 import Page from "@/layouts/Page.astro";
 import { latest, roots, runs } from "@/lib/data";
 import { MODES, tablesFor } from "@/lib/views";
-import { groupOf, TABLES as VOICE_TABLES } from "@/lib/voice/run";
+import { groupOf } from "@/lib/voice/run";
 
 export const getStaticPaths = roots;
 
@@ -29,7 +29,7 @@ function voice() {
 	return {
 		title: "Trends · Voice AI",
 		description: "How each voice stack changed from run to run.",
-		tables: tablesFor(run, VOICE_TABLES),
+		tables: run.tables,
 		networks: Object.entries(run.groups).map(([id, { label, scenarios }]) => ({
 			label,
 			options: scenarios.filter((name) => groupOf(run, name) === id).map((name) => ({ value: name, label: run.scenarios[name].label })),

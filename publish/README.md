@@ -22,8 +22,8 @@ matrix with gaps. Its output, like `synthetic`'s, can never be uploaded, and the
 
 ## Static reports
 
-Run `report` on data from `pull`, `synthetic` or `preview`. It refuses a run from another epoch or schema version,
-so render that one from the commit it names. Each nonempty suite writes
+Run `report` on data from `pull`, `synthetic` or `preview`. It reads retained Voice epochs with the columns of their own
+schema, and refuses an epoch or schema version that it doesn't know. Each nonempty suite writes
 `latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
 The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
 which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,
@@ -73,10 +73,11 @@ runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence
 runs/voice-epoch-<epoch>/<run-id>/...        the same for Voice
 ```
 
-The site's Method & data pages document the fields. `catalog.json` and `voice.json` hold the labels, units and pairing
-rules that `run.json` carries. `run.json` also carries `contention_reruns`, a
+The site's Method & data pages document the fields. `catalog.json` for video calls and `profiles/voice/schema.toml`
+for Voice hold the labels, units and pairing rules that `run.json` carries. A Voice `run.json` also carries its `tables`
+and report `columns`, which the ones published before it did take from `schema.toml`. `run.json` also carries `contention_reruns`, a
 bounded log of host-contention captures that were voided before their reruns.
-`voice.json` also lists what is not equal between the Voice rows, which the site prints
+`voice.json` describes the Voice tests and rows, and lists what is not equal between the Voice rows, which the site prints
 beside the numbers it touches. Reread it whenever an adapter changes.
 
 - Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.
