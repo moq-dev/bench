@@ -1516,6 +1516,16 @@ class Stamped(Folder):
 class Launch(Folder):
     """Every capture of either suite runs through one launch, which refuses a changed input."""
 
+    def test_compiler_trap_is_independent_of_host_tmpdir(self):
+        # Simulate the mount over the host runtime directory during namespace setup.
+        host_tmp = self.root / "host-tmp"
+        host_tmp.mkdir()
+        with (patch.object(tempfile, "tempdir", str(host_tmp)),
+              self.assertRaisesRegex(RuntimeError, "go ran during a capture"),
+              supervisor.clean_env(self.root / "role") as env):
+            host_tmp.rename(self.root / "hidden")
+            subprocess.run(["go", "version"], env=env, check=False)
+
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"
         source.mkdir()

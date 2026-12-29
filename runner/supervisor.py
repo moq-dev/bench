@@ -39,6 +39,8 @@ def compiler_trap(directory: Path, runtimes=()):
         script.write_text(f"#!/bin/sh\n{allow}echo {tool} ran during a capture >> {shlex.quote(str(ran))}\n"
                           f"echo {tool} ran during a capture >&2\nexit 1\n")
         script.chmod(0o755)
+        if not os.access(script, os.X_OK):
+            raise PermissionError(f"compiler trap is not executable: {script}")
     yield dict(PATH=f"{broken}:{os.environ['PATH']}", ESBUILD_BINARY_PATH=str(broken / "esbuild"))
     # Failed captures already report the trap on stderr. Preserve ChangedInputs
     # in particular so the stamper evicts the entire cache entry.
@@ -50,7 +52,8 @@ def compiler_trap(directory: Path, runtimes=()):
 def clean_env(role_tmp: Path, *, runtimes=()):
     """Give each role its own scratch space and a separately monitored PATH."""
     role_tmp.mkdir(mode=0o700)
-    with tempfile.TemporaryDirectory() as directory, compiler_trap(Path(directory), runtimes) as trap:
+    # netns.setup can mount over /run, hiding a trap in the caller's TMPDIR.
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory, compiler_trap(Path(directory), runtimes) as trap:
         yield runtime_env() | trap | dict.fromkeys(("HOME", "TMPDIR", "XDG_RUNTIME_DIR"), str(role_tmp))
 
 
