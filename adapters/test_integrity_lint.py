@@ -42,15 +42,17 @@ PATTERNS = {
     "rule8-private-symbol": r"""\bSymbol\s*\.\s*for\s*\(\s*["'`]@moq/""",
     "rule8-socket-scraper": r"""\bAF_PACKET\b|/proc/(?:[^/\s"'`]+/)?net\b|(["'`])(?:/[\w./-]*/)?ss\1|\bss\s+-[a-zA-Z]*[utn]""",
     # Dropping the caller's setting is the only reason to name it.
-    "rule8-rust-log-scrape": r"""(?<!\.env_remove\(")\bRUST_LOG\b""",
+    "rule8-rust-log-scrape": r"""(?<!\.env_remove\(")(?<!\.pop\(["'])(?<!\bunset )\bRUST_LOG\b""",
 }
 PATTERNS = {rule: re.compile(pattern) for rule, pattern in PATTERNS.items()}
-# These names hold a `moq_relay.Process` or `Relay`, whose find() searches its log.
+# These names hold a `moq_relay.Process` or `Relay`, whose find() searches the log at its path.
 PROCESSES = {"process", "publisher", "listener", "endpoint", "relay", "self"}
+LOG_PATH = re.compile(rf"\b(?:{'|'.join(sorted(PROCESSES))})\.path\b")
+SEARCHES = {"search", "match", "fullmatch", "findall", "finditer"}
 
 FIELDS = {"encoder_backend", "decoder_backend", "encoder", "decoder"}
 FIELD = re.compile(r"""(?P<quote>["'`]?)\b(?P<name>[Ee]ncoder|[Dd]ecoder)(?:_backend|Backend)?(?P=quote)\s*"""
-                   r"(?:\]\s*)?(?P<sep>[:=])(?!=)\s*(?:String::from\(\s*)?")
+                   r"(?:\]\s*)?(?P<sep>[:=])(?!=)\s*(?:String::from\(\s*|json!\(\s*)?")
 OWNED = re.compile(r"(?:\s*\.\s*(?:to_string|to_owned|into)\(\))?")
 JOIN = re.compile(r"\s*\+\s*")
 
@@ -150,6 +152,9 @@ def python_calls(source, tree):
                 pattern = ast.get_source_segment(source, node.args[0]) if node.args else ""
                 if receiver in PROCESSES or re.match(r"""(?i)(?:r|rf|fr)["']""", pattern):
                     yield "rule8-rust-log-scrape", node.lineno
+            elif isinstance(node.func, ast.Attribute) and node.func.attr in SEARCHES and any(
+                    LOG_PATH.search(ast.get_source_segment(source, argument)) for argument in node.args):
+                yield "rule8-rust-log-scrape", node.lineno
         elif isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
@@ -161,7 +166,7 @@ def python_calls(source, tree):
                 yield "rule3-hardcoded-manifest", value.lineno
 
 
-def manifest_constants(code, strings):
+def manifest_constants(code, strings, kind):
     """Yield the offset of each manifest field outside Python whose whole value is a string literal."""
     inside = {offset for start, (end, _) in strings.items() for offset in range(start + 1, end)}
     for match in FIELD.finditer(code):
@@ -172,8 +177,9 @@ def manifest_constants(code, strings):
         end, fixed = strings.get(match.end(), (match.end(), False))
         while fixed and (join := JOIN.match(code, end)):
             end, fixed = strings.get(join.end(), (end, False))
-        # An operator or a method call makes the value depend on something else.
-        if fixed and not re.match(r"\s*[+.%?&|=!<>\[(]", code[OWNED.match(code, end).end():]):
+        # An operator or a method call makes the value depend on something else. A newline ends a Go statement.
+        space = r"[ \t]*" if kind == "go" else r"\s*"
+        if fixed and not re.match(space + r"[+.%?&|=!<>\[(]", code[OWNED.match(code, end).end():]):
             yield match.start()
 
 
@@ -202,7 +208,7 @@ def scan(name, source):
         code, strings = lex(source, kind)
         if kind != "shell":
             found.update(("rule3-hardcoded-manifest", code.count("\n", 0, offset) + 1)
-                         for offset in manifest_constants(code, strings))
+                         for offset in manifest_constants(code, strings, kind))
     patterns = [*PATTERNS.items()]
     for alias in {match[1] for match in ALIAS.finditer(code)}:
         alias = rf"(?<![\w$.]){re.escape(alias)}"
@@ -340,10 +346,13 @@ class Rules(unittest.TestCase):
             'process.find(\n    rf"listening addr={address}")',
             "self.publisher.find(PATTERN)",
             'server.find(r"accepted ip=(\\S+)")',
-        ], ["text.find('needle')", "rows.find(name)", "# RUST_LOG=debug", '# process.find(r"x")'])
+            "re.findall(r'decoder=(\\S+)', process.path.read_text())",
+        ], ["env.pop('RUST_LOG', None)", 'env.pop("RUST_LOG", None)', "re.findall(pattern, config.path.read_text())",
+            "text.find('needle')", "rows.find(name)", "# RUST_LOG=debug", '# process.find(r"x")'])
         self.check("rule8-rust-log-scrape", "a.rs", ['Command::new(moq).env("RUST_LOG", "debug")'],
                    ['Command::new(moq).env_remove("RUST_LOG")'])
-        self.check("rule8-rust-log-scrape", "run", ["#!/bin/sh\nRUST_LOG=debug exec moq\n"])
+        self.check("rule8-rust-log-scrape", "run", ["#!/bin/sh\nRUST_LOG=debug exec moq\n"],
+                   ["#!/bin/sh\nunset RUST_LOG\nexec moq\n"])
         self.check("rule8-rust-log-scrape", "a.mjs", ["spawn(moq, { env: { RUST_LOG: 'debug' } });"],
                    ["publisher.find(({ kind }) => kind === 'audio');"])
 
@@ -368,12 +377,14 @@ class Rules(unittest.TestCase):
             'Played { decoder: "opus".to_string() }',
             'Played { decoder: String::from("opus") }',
             'played.decoder = "opus".into();',
+            'manifest["decoder_backend"] = json!("moq-watch");',
         ], [
             'json!({"encoder_backend": media::encoder_backend()?, "decoder_backend": played.decoder})',
             'json!({"decoder_backend": "opus".replace("o", live)})',
             'info!("decoder: \\"opus\\"");',
         ])
-        self.check(rule, "a.go", ['map[string]any{"encoder_backend": "libopus"}', 'Facts{Encoder:   "libopus"}'], [
+        self.check(rule, "a.go", ['map[string]any{"encoder_backend": "libopus"}', 'Facts{Encoder:   "libopus"}',
+                                  'facts.Decoder = "libopus"\n<-done'], [
             'map[string]any{"encoder_backend": opusVersion()}', 'map[string]any{"encoder": "opus " + version}',
             'fmt.Errorf("opus encoder: %d", code)'])
         self.check(rule, "a.mjs", [

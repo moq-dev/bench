@@ -49,10 +49,8 @@ Implementation steps:
 - **Update the shared integrity lint**:
   - Delete the `rule8-rust-log-scrape` entries for `adapters/moq_relay.py`,
     `adapters/moq-native/adapter.py`, and `adapters/moq-js-direct/run` from
-    `adapters/integrity_allowlist.json` (from
-    `adapters/test_integrity_lint.py`),
-    or add the `RUST_LOG` log-scraping check to `adapters/` unit tests if the
-    shared linter has not landed yet (`AGENTS.md` Rule 8).
+    `adapters/integrity_allowlist.json`, which
+    `adapters/test_integrity_lint.py` enforces.
 - **Validation**:
   - Run live Linux tests for `moq-native`, `moq-js-direct`, `moq-js-relay`,
     and `voice-moq-js` (including its relay row).
