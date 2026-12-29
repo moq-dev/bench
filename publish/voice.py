@@ -98,7 +98,8 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c",
                                   require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None,
-                                  scenario_kind=kind)
+                                  rebinds=backend.get("rebinds", 0), allow_nonrecovery=EPOCH >= 4 and rebind,
+                                  epoch=EPOCH, scenario_kind=kind)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
                                     require_live_reply=kind == "downlink-blackout")

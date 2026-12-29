@@ -31,6 +31,8 @@ func execute() error {
 	flag.IntVar(&o.minLatency, "min-latency-ms", 0, "playout latency floor")
 	flag.IntVar(&o.latency, "max-latency-ms", 0, "latency budget")
 	flag.Float64Var(&o.speed, "tts-speed", 0, "how many times faster than it plays the reply is synthesized")
+	flag.IntVar(&o.epoch, "epoch", 3, "Voice profile epoch")
+	flag.IntVar(&o.recoveryTimeout, "recovery-timeout-ms", 5000, "bounded post-utterance recovery window")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected arguments")

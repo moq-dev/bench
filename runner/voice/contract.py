@@ -111,8 +111,9 @@ def _signaling(data, media, p2p, rebind_at_ms):
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
                    expected_interface: str | None = None, require_rebind: bool = False,
-                   rebind_at_ms: float | None = None, diagnostic: bool = False,
-                   scenario_kind: str | None = None) -> VoiceManifest:
+                   rebind_at_ms: float | None = None, rebinds: int = 0,
+                   allow_nonrecovery: bool = False, epoch: int = 3,
+                   diagnostic: bool = False, scenario_kind: str | None = None) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):

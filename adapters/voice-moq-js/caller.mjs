@@ -31,7 +31,16 @@ try {
 		}
 		publish(join(config.control, event), { event, monotonic_ms: toHost(at) });
 	});
-	const { speaker, ...result } = await call("call", { ...config.call, epoch: config.epoch, room: Boolean(room) });
+	const abort = setInterval(() => {
+		if (existsSync(join(config.control, "abort"))) page.evaluate(() => globalThis.abort?.());
+	}, 20);
+	let value;
+	try {
+		value = await call("call", { ...config.call, epoch: config.epoch, room: Boolean(room) });
+	} finally {
+		clearInterval(abort);
+	}
+	const { speaker, ...result } = value;
 	if (room) {
 		await interrupt;
 		if (!roomCapture) throw Error("the Epoch 4 room did not capture its stop boundary");
@@ -44,6 +53,7 @@ try {
 		origin: toHost(result.origin),
 		dialed: toHost(result.dialed),
 		sessions: result.sessions.map(toHost),
+		rebindDetected: result.rebindDetected === undefined ? undefined : toHost(result.rebindDetected),
 		speaker: { marks: speaker.marks.map(({ sample, at }) => ({ sample, at: toHost(at) })), rate: speaker.rate },
 		clock_error_ms: rtt / 2,
 		remote: dials.remote,

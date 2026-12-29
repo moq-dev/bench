@@ -121,6 +121,9 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         encoded_bytes=dict(up=ENCODED, down=ENCODED), versions=versions, aec_mode=aec_mode(cell), media_interface="veth-c",
         hop=dict(local=peers[0], remote=f"{PEER_IP}:50000"),
         agent=dict(**endpoint, peer_history=peers, tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+    if EPOCH >= 4:
+        value["rebind_detected_ms"] = None
+        value["agent"]["rebind_detected_ms"] = None
     if registry.SELECTED.number >= 4 and row.presentation == "browser" and policy["kind"] == "aec":
         value["capture_settings"] = {
             "echoCancellation": not cell.adapter.startswith("moq-js"),

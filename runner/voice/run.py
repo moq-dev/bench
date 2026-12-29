@@ -116,6 +116,9 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
         scenario_kind=policy["kind"],
+        rebinds=report.get("rebinds", 0),
+        allow_nonrecovery=(allow_nonrecovery and POLICY["epoch"] >= 4 and rebind and report.get("rebinds") == 0),
+        epoch=POLICY["epoch"],
         diagnostic=diagnostic)
     # The publisher also reads marked preview bundles. Live calls and resumes cannot be previews.
     if "synthetic" in manifest.raw:

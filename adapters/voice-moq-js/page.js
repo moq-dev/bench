@@ -338,5 +338,6 @@ async function converse(options, watch) {
 		aec_mode: options.room
 			? (captureSettings?.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
 			: (options.epoch >= 4 ? "none" : "browser-baseline"),
+		recovered: true,
 	};
 }

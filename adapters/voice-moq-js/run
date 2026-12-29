@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
 from adapters.chromium.room import impulse  # noqa: E402
-from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
+from evidence import FRAME, RATE, Hops, Peers, bound, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from grader.voice import registry  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
@@ -193,16 +193,26 @@ def caller(args, work):
     # A slow dial is hedged with a second one, and either may win.
     if not any(observed["dials"]):
         raise ValueError("Chromium never established WebTransport")
-    burst = await_file(args.control_dir / "reply")["monotonic_ms"]
-    if observed.get("room"):
+    event = await_any((args.control_dir / "reply", args.control_dir / "abort"), browser)
+    timed_out = event.get("event") == "abort"
+    if not timed_out:
+        record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
+    burst = event["monotonic_ms"]
+    if observed.get("room") and not timed_out:
         # room.py owns the played sink capture and its clock in the Epoch 4 browser baseline.
         (args.output_dir / "downlink_timestamps.json").write_text(
             json.dumps({"origin_ms": burst, "audio": observed["room"].get("audio", [])}))
+    elif observed.get("room"):
+        (args.output_dir / "downlink_timestamps.json").write_text(
+            json.dumps({"origin_ms": burst, "audio": []}))
     else:
         speaker = observed["speaker"]
-        captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
-                                   "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
-        write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
+        if timed_out:
+            write_wav(args.output_dir / "downlink.wav", np.empty(0, dtype=np.int16))
+        else:
+            captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
+                                       "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
+            write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
         (args.output_dir / "downlink_timestamps.json").write_text(
             json.dumps({"origin_ms": burst, "audio": [
                 {"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
@@ -228,6 +238,7 @@ def caller(args, work):
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
         "clock_error_ms": observed["clock_error_ms"],
         "presentation": {"device": "room"} if observed.get("room") else observed["presentation"],
+        "rebind_detected_ms": observed.get("rebindDetected"), "recovered": not timed_out,
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
     return manifest, metadata
