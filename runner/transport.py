@@ -6,12 +6,13 @@ import re
 import sys
 import tempfile
 import tomllib
+from contextlib import ExitStack
 from pathlib import Path
 
 from . import netns, presentation, simulcast
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
 from .netns import mismatch, now
-from .supervisor import launch
+from .supervisor import clean_env, launch
 
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
@@ -245,24 +246,40 @@ def scored(cell: Cell, report: dict):
 
 def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None, keep_failed=False, diagnostic=False):
     """Measure a fresh pair of adapter roles and return their validated version pins."""
+    runner_dir = Path(tempfile.mkdtemp(dir=work.parent))
     evidence = work / "evidence"
-    evidence.mkdir()
-    (evidence / "profile.toml").write_text(cell.profile(seed))
-    # A Unix socket path holds about 100 bytes, so stay out of the output tree.
     min_ms, max_ms = cell.latency_budget
-    with tempfile.TemporaryDirectory(prefix="moq-bench-") as control:
-        command = [*netns.UNSHARE, sys.executable, "-m", "runner.transport",
-                   ROOT / "adapters" / cell.adapter / "run", cell.mode, str(POLICY["warmup_s"]),
-                   str(POLICY["duration_s"][cell.scenario]), source, work, control,
-                   "" if min_ms is None else str(min_ms), "" if max_ms is None else str(max_ms)]
-        # Protect sibling durations as well as the one played in this capture.
-        launch(command, references or source, evidence, POLICY["min_idle_pct"], keep_failed=keep_failed)
     try:
-        manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
+        (runner_dir / "profile.toml").write_text(cell.profile(seed))
+        # Chromium appends org.chromium.Chromium.XXXXXX/SingletonSocket.
+        # Even the dev shell's TMPDIR can exceed the Unix socket path limit.
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="moq-bench-") as tmp, ExitStack() as stack:
+            control = Path(tmp) / "control"
+            control.mkdir()
+            environments = {}
+            for role in ROLES:
+                (work / role).mkdir()
+                environments[role] = stack.enter_context(clean_env(Path(tmp) / role))
+            config = dict(executable=str(ROOT / "adapters" / cell.adapter / "run"), mode=cell.mode,
+                          warmup_s=POLICY["warmup_s"], scored_s=POLICY["duration_s"][cell.scenario],
+                          source=str(source), work=str(work), control=str(control), environments=environments,
+                          min_latency_ms=min_ms, max_latency_ms=max_ms)
+            command = [*netns.UNSHARE, "--mount-proc", sys.executable, "-m", "runner.transport"]
+            # Protect sibling durations as well as the one played in this capture.
+            launch(command, references or source, runner_dir, POLICY["min_idle_pct"], keep_failed=keep_failed,
+                   config=config, relay=work / "peer/relay.log")
+    finally:
+        # Only after namespace teardown, restore the grading and --keep-failed layout.
+        runner_dir.rename(evidence)
+    receiver = work / ("peer" if cell.mode == "sender" else "impaired")
+    for name in ("video.y4m", "audio.wav", "timestamps.json"):
+        (receiver / name).rename(work / name)
+    try:
+        manifest = merge(cell, *(json.loads((work / role / "manifest.json").read_text()) for role in ROLES))
     except ValueError as error:
         raise ValueError(f"cell={cell.path} seed={seed} {error}") from error
     (evidence / "adapter.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    report = json.loads((work / "impairment.json").read_text())
+    report = json.loads((evidence / "impairment.json").read_text())
     report["verdict"] = verify(cell, seed, manifest, report, json.loads((work / "timestamps.json").read_text()),
                                evidence / "wire_series.jsonl", diagnostic=diagnostic)
     shown = presentation.present(cell, seed, manifest, work)
@@ -308,10 +325,11 @@ def reading(start: bool):
 
 
 def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, source: Path, work: Path, control: Path,
+              runner_dir: Path, profile_toml: str, environments: dict,
               min_latency_ms: int | None = None, max_latency_ms: int | None = None):
     """Impair the veth and run both roles across it, inside the new namespaces."""
     supervisor = netns.PhaseSupervisor(LINKS)
-    profile = tomllib.loads((work / "evidence/profile.toml").read_text())
+    profile = tomllib.loads(profile_toml)
     if profile.keys() - {"name", "seed", "shared", *LINKS} or profile["shared"] is not True:
         raise ValueError("unsupported impairment profile")
     for direction, link in LINKS.items():
@@ -329,8 +347,9 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
 
     def command(role):
         local, remote = ROLES[role]
+        output = work / role
         args = [executable, "--role", role, "--mode", mode, "--local-ip", local, "--peer-ip", remote,
-                "--control-dir", control, "--manifest-out", work / f"{role}.json"]
+                "--control-dir", control, "--manifest-out", output / "manifest.json"]
         if min_latency_ms is not None:
             args += ["--min-latency-ms", str(min_latency_ms)]
         if max_latency_ms is not None:
@@ -338,8 +357,8 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
         if (role == "impaired") == (mode == "sender"):
             args += ["--input-video", source / "video.y4m", "--input-audio", source / "audio.wav"]
         else:
-            args += ["--output-video", work / "video.y4m", "--output-audio", work / "audio.wav",
-                     "--timestamps-out", work / "timestamps.json"]
+            args += ["--output-video", output / "video.y4m", "--output-audio", output / "audio.wav",
+                     "--timestamps-out", output / "timestamps.json"]
         return args
 
     # Read counters every 100 ms from frame zero through the scored end. No adapter is told of either.
@@ -378,9 +397,10 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
                 readings.append(sample)
             sample_ms = (int(row["time_ms"] // WIRE_MS) + 1) * WIRE_MS
 
-    with supervisor.peer(command("peer")) as peer, (work / "evidence/wire_series.jsonl").open("w") as wire:
+    with (supervisor.peer(command("peer"), env=environments["peer"]) as peer,
+          (runner_dir / "wire_series.jsonl").open("w") as wire):
         origin, completed, impaired_pid = supervisor.run(
-            peer, command("impaired"), read_anchor=lambda started: read_origin(control, started),
+            peer, command("impaired"), env=environments["impaired"], read_anchor=lambda started: read_origin(control, started),
             phases=len(events), scheduled=lambda i, start: start + begin + events[i][0],
             apply=apply, sample=sample_wire)
     if origin is None:
@@ -396,9 +416,11 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
     report = dict(backend="linux-netem", profile=profile["name"], seed=profile["seed"], warmup_s=warmup_s,
                   pids=dict(impaired=impaired_pid, peer=peer.pid),
                   origin_ms=origin, **totals, steps=steps, snapshots=snapshots, scored=readings)
-    (work / "impairment.json").write_text(json.dumps(report))
+    (runner_dir / "impairment.json").write_text(json.dumps(report))
 
 if __name__ == "__main__":
-    opt = lambda s: int(s) if s else None
-    extras = [opt(arg) for arg in sys.argv[8:10]]
-    supervise(*sys.argv[1:3], *map(float, sys.argv[3:5]), *map(Path, sys.argv[5:8]), *extras)
+    with sys.stdin:
+        config = json.load(sys.stdin)
+    for key in ("source", "work", "control", "runner_dir"):
+        config[key] = Path(config[key])
+    supervise(**config)
