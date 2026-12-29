@@ -17,8 +17,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from . import batch, host, netns, stamped, supervisor
-from .matrix import MOQ_REV
-from .testing import Folder, on_linux, receipts
+from .common import MOQ_REV
+from .testing import Folder, host_log, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
 from .voice.contract import merge_roles, verify_adapter, verify_synthesis
@@ -185,6 +185,20 @@ class Isolated(Folder):
 
 
 class VoiceRunner(Isolated):
+    def test_build_voice(self):
+        from .build_test_helpers import script
+        from .voice import run as voice
+        from .voice.matrix import VoiceRow
+        program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
+        with patch.object(VoiceRow, "executable", program), patch.object(voice, "voice_inputs", lambda *_: subprocess.run([stamp], check=True)):
+            for status, expected in ((0, ["build", "stamp"]), (1, ["build"])):
+                log = self.root / "log"
+                log.write_text("")
+                script(program.with_name("build"), f"echo build >> {log}; exit {status}")
+                with self.subTest(status=status):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        voice.run_voice(self.root / "output")
+                    self.assertEqual(log.read_text().split(), expected)
     def test_repeatable_voice_selectors(self):
         argv = ["voice", str(self.root / "out"), "--adapter", "moq-js-direct", "--adapter", "ws-opus",
                 "--profile", "nat-rebind", "--profile", "aec", "--profile", "nat-rebind", "--seed", "1"]
@@ -199,6 +213,29 @@ class VoiceRunner(Isolated):
         self.assertCountEqual(list(measure.call_args.args[1]),
                               [(VoiceCell(name, profile), 1) for name in ("moq-js-direct", "ws-opus")
                                for profile in ("clean", "nat-rebind")] + [(VoiceCell("moq-js-direct", "aec"), 1)])
+
+    @on_linux
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
+    @graded_by(fixture_grade)
+    def test_resume_rechecks_contention_with_matching_receipts(self):
+        output = self.root / "diagnostic"
+        cell = VoiceCell("ws-opus", "clean")
+        args = dict(adapter=cell.adapter, profile=cell.profile, seeds=[1])
+        run.run_voice(output, **args)
+        path = output / cell.path / "1"
+        receipt = path / ".verified.json"
+        saved = json.loads(receipt.read_text())
+        with patch.object(run, "measure") as measure:
+            run.run_voice(output, resume=True, **args)
+            measure.assert_not_called()
+            for log in (host_log(idle=0), host_log(wait=host.MAX_WAIT_MS + 1)):
+                (path / "host.jsonl").write_text(log)
+                receipt.write_text(json.dumps(dict(saved, evidence=bundle.fingerprint(path))))
+                run.run_voice(output, resume=True, **args)
+                measure.assert_called_once()
+                self.assertEqual(list(measure.call_args.args[1]), [(cell, 1)])
+                measure.reset_mock()
 
     def test_voice_cache_checks_wavs_and_corpus_on_each_hit(self):
         def build(cache, source):
@@ -1137,7 +1174,7 @@ class VoiceRunner(Isolated):
         self.assertFalse(hasattr(raised.exception, "__notes__"))
 
     def test_contended_capture_is_void(self):
-        idle = dict(time_ns=0, idle_s=0, cpu_s=0, max_wait=dict(wait_ms=0))
+        idle = dict(time_ns=0, idle_s=0, cpu_s=0, steal_s=0, used_bytes=0, max_wait=dict(wait_ms=0))
         for reason, samples in (("saturation", [{**idle, "time_ns": i * 10**9, "cpu_s": i} for i in range(3)]),
                                 ("waited", [{**idle, "max_wait": dict(wait_ms=host.MAX_WAIT_MS + 1)}])):
             process = MagicMock(returncode=None, pid=os.getpid())

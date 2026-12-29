@@ -209,13 +209,15 @@ def host_log(cell, seed, topology, start, seconds):
     for at in (0, seconds):
         processes = [dict(pid=100 + pid, ns_pid=pid, ppid=103 if pid == 4 else 101,
                           cpu_s=cores[pid] * at, rss_bytes=rng.randrange(10_000_000, 500_000_000)) for pid in roles]
-        rows.append(json.dumps(dict(note=NOTE, time_ns=(start + at) * 10**9, processes=processes)))
+        rows.append(json.dumps(dict(note=NOTE, time_ns=round((start + at) * 10**9), processes=processes,
+                                    cpu_s=sum(cores.values()) * at, idle_s=(len(roles) + 1 - sum(cores.values())) * at,
+                                    steal_s=0, used_bytes=sum(p["rss_bytes"] for p in processes), max_wait=dict(wait_ms=0))))
     return "\n".join(rows) + "\n"
 
 
 def bundle(root: Path, salt: str = "", marked: bool = True):
     """Write a full matrix that passes every check, except that marked data can never be published."""
-    completed, shared = {}, {}
+    completed = {}
     for cell in matrix():
         observed = manifest(cell, marked)
         for seed in SEEDS:
@@ -228,13 +230,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             (path / "profile.toml").write_text(cell.profile(seed))
             warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
             (path / "host.jsonl").write_text(host_log(cell, seed, observed["topology"], 5 + warmup, seconds))
-            for name, make in (("timeline.jsonl", lambda: timeline(seconds, warmup)), ("comparison.mp4", lambda: clip(warmup + seconds))):
-                # Every cell tells the same story, so keep one copy.
-                if first := shared.get((name, seconds)):
-                    (path / name).hardlink_to(first)
-                else:
-                    (path / name).write_bytes(make())
-                    shared[name, seconds] = path / name
+            (path / "timeline.jsonl").write_bytes(timeline(seconds, warmup))
+            (path / "comparison.mp4").write_bytes(clip(warmup + seconds))
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 

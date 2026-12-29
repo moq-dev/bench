@@ -12,6 +12,7 @@ from pathlib import Path
 from grader import perceptual
 from grader.stamp import default_cache
 from grader.y4m import FPS, Video
+from . import host
 from .batch import measure
 from .build import build
 from .bundle import (TRANSPORT, clean, diagnostic_flags, diagnostic_source_identity, fingerprint, index,
@@ -50,6 +51,7 @@ def accept(cell, work: Path, destination: Path):
 
 def recheck(path, cell, seed):
     hashes = fingerprint(path)
+    host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
     if (path / "profile.toml").read_text() != cell.profile(seed):
         raise ValueError("wrong diagnostic profile")
     manifest = json.loads((path / "adapter.json").read_text())

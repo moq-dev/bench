@@ -1,20 +1,15 @@
 """Summaries are computed only over complete, validated three-seed cells."""
 
-import hashlib
 import json
 import math
-import os
 import re
 from collections import Counter
-from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
-from statistics import median, quantiles
-from tempfile import TemporaryDirectory
 
 from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
-from .matrix import POLICY, SEEDS, Cell, matrix
+from .common import Diagnostic, POLICY, SEEDS, diagnostic_flags, diagnostic_source_identity, fingerprint, regular, reports, selected_seeds, selectors, staged, summarize
+from .matrix import Cell, matrix
 
 TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl", "wire_series.jsonl")
 EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
@@ -89,143 +84,9 @@ def clean(report, values):
         raise ValueError("Clean requires av_sync.lip_sync_ms")
 
 
-def summarize(values):
-    """Never discard a missing seed to improve a conditional score."""
-    if None in values:
-        return None
-    low, _, high = quantiles(values, n=4, method="inclusive")
-    return dict(median=median(values), iqr=high - low, min=min(values), max=max(values))
 
 
-def fingerprint(path: Path, required=EVIDENCE) -> dict[str, str]:
-    """Bind successful verification to the exact raw evidence that will ship."""
-    result = {}
-    for name in required:
-        file = path / name
-        if file.is_symlink() or not file.is_file() or (not file.stat().st_size and name not in MAY_BE_EMPTY):
-            raise ValueError(f"missing evidence: {file}")
-        with file.open("rb") as stream:
-            result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
-    return result
 
-
-def reports(root: Path, completed: dict, cells, seeds, fingerprint):
-    """Yield each cell's reports, for a suite's exact matrix with unchanged evidence."""
-    cells = list(cells)
-    if completed.keys() != {(cell, seed) for cell in cells for seed in seeds}:
-        raise ValueError("incomplete or unexpected matrix")
-    for cell in cells:
-        found = []
-        for seed in seeds:
-            path = root / cell.path / str(seed)
-            if fingerprint(path) != completed[cell, seed]:
-                raise ValueError(f"changed evidence: {path}")
-            found.append(json.loads((path / "report.json").read_text()))
-        yield cell, found
-
-
-@contextmanager
-def staged(output: Path, *, diagnostic=False, resume=False):
-    """Only a complete unfiltered run renames its entire bundle into place."""
-    if os.path.lexists(output):
-        if not resume:
-            raise FileExistsError(output)
-        if output.is_symlink() or not output.is_dir() or os.path.lexists(output / "index.json"):
-            raise ValueError(f"cannot resume a published or invalid destination: {output}")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent) as folder:
-        yield Path(folder)
-        if not diagnostic and not resume:
-            Path(folder, "bundle").rename(output)
-
-
-def selectors(value):
-    """Accept existing scalar calls and repeated CLI selectors alike."""
-    if value is None:
-        return None
-    return {value} if isinstance(value, str) else set(value)
-
-
-def selected_seeds(requested, allowed):
-    if requested is None:
-        return allowed
-    if not requested or not set(requested) <= set(allowed):
-        raise ValueError(f"select deterministic seeds from {allowed}")
-    return tuple(dict.fromkeys(requested))
-
-
-def diagnostic_flags(parser, seeds):
-    parser.add_argument("--seed", dest="seeds", action="append", type=int, choices=seeds,
-                        help="measure only this seed (repeatable, diagnostic)")
-    parser.add_argument("--keep-failed", action="store_true", help="retain failed work beside output (diagnostic)")
-    parser.add_argument("--resume", action="store_true", help="reuse verified diagnostic seeds, never publish")
-
-
-def diagnostic_source_identity() -> str | None:
-    """Identify the active MoQ source so resume cannot reuse another checkout."""
-    source = os.environ.get("BENCH_MOQ_SRC")
-    revision = os.environ.get("BENCH_MOQ_REVISION")
-    native = os.environ.get("BENCH_MOQ_NATIVE")
-    if native:
-        try:
-            native_revision = Path(native, "revision").read_text().strip()
-        except OSError:
-            native_revision = None
-        if native_revision:
-            revision = native_revision
-    if source or revision:
-        return json.dumps({"source": source, "revision": revision}, sort_keys=True, separators=(",", ":"))
-    return None
-
-
-@dataclass(frozen=True)
-class Diagnostic:
-    output: Path
-    keep_failed: bool
-    min_latency_ms: int | None
-    max_latency_ms: int | None
-    source_identity: str | None = None
-
-    def receipt(self, hashes):
-        # An unsupported bound may leave no trace in the runtime manifest.
-        return dict(evidence=hashes, min_latency_ms=self.min_latency_ms, max_latency_ms=self.max_latency_ms,
-                    source_identity=self.source_identity)
-
-    def seed_path(self, cell, seed):
-        path = self.output / cell.path / str(seed)
-        if path.resolve() != self.output.resolve() / cell.path / str(seed):
-            raise ValueError(f"symlink in diagnostic path: {path}")
-        receipt = path / ".verified.json"
-        if path.exists() and (not receipt.is_file() or receipt.is_symlink()):
-            raise ValueError(f"unrecognized diagnostic directory: {path}")
-        return path
-
-    def pending(self, jobs, verify):
-        """Reuse only previously accepted, unchanged evidence that passes today's checks."""
-        for cell, seed in jobs:
-            path = self.seed_path(cell, seed)
-            if path.exists():
-                try:
-                    saved = json.loads((path / ".verified.json").read_text())
-                    if saved == self.receipt(verify(path, cell, seed)):
-                        print(f"Reusing {path}", flush=True)
-                        continue
-                except (ValueError, KeyError, TypeError, IndexError, AttributeError, FileNotFoundError) as error:
-                    print(f"Rechecking {path} failed: {error}", flush=True)
-            yield cell, seed
-
-    def save(self, destination, cell, seed, hashes):
-        (destination / ".verified.json").write_text(json.dumps(self.receipt(hashes)))
-        final = self.seed_path(cell, seed)
-        final.parent.mkdir(parents=True, exist_ok=True)
-        if final.exists():
-            # Only discard files this suite produces, never a user's notes or nested captures.
-            allowed = {*hashes, ".verified.json"}
-            for entry in final.iterdir():
-                if entry.name not in allowed or entry.is_symlink() or not entry.is_file():
-                    raise ValueError(f"refusing to replace unexpected diagnostic entry: {entry}")
-            final.rename(destination.parent / "invalid")
-        destination.rename(final)
 
 
 def index(root: Path, completed: dict[tuple[Cell, int], dict], contention_reruns=()):

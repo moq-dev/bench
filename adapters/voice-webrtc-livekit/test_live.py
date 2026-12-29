@@ -8,7 +8,7 @@ import numpy as np
 from adapters.voice_live import ROOM, Live
 from grader.audio import read_wav
 from grader.voice.rir import VAD_RMS, window_power
-from grader.voice.score import _clock
+from grader.voice.clock import _clock
 from runner.test_voice import judged
 from runner.voice.matrix import AEC, AEC_KEYS
 
