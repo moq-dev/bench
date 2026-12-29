@@ -1,5 +1,6 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
+import itertools
 import json
 import math
 import os
@@ -22,6 +23,7 @@ from .voice import align, calibrate, model, registry, score
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
+from .voice import normalize as normalizer
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
@@ -204,15 +206,15 @@ class VoiceGolden(unittest.TestCase):
         abbreviations = (("Jan", "January"), ("Feb.", "February"), ("Mar", "March"), ("Apr.", "April"),
                          ("May", "May"), ("Jun", "June"), ("Jul.", "July"), ("Aug", "August"),
                          ("Sep.", "September"), ("Oct", "October"), ("Nov.", "November"), ("Dec", "December"))
-        for abbreviation, full in abbreviations:
-            with self.subTest(abbreviation=abbreviation):
-                if TEXT_NORMALIZER_VERSION >= 2 or abbreviation.casefold() == "may":
+        for version, (abbreviation, full) in itertools.product((1, 2), abbreviations):
+            with self.subTest(version=version, abbreviation=abbreviation), patch.object(normalizer, "TEXT_NORMALIZER_VERSION", version):
+                if version >= 2 or abbreviation.casefold() == "may":
                     expected = normalize(f"{full} 14")
                 else:
                     expected = [abbreviation.casefold().rstrip("."), "fourteen"]
                 self.assertEqual(normalize(f"{abbreviation} 14"), expected)
-        self.assertEqual(normalize("may be a modal verb"), ["may", "be", "a", "modal", "verb"])
-        self.assertEqual(normalize("Mar is a name"), ["mar", "is", "a", "name"])
+                self.assertEqual(normalize("may be a modal verb"), ["may", "be", "a", "modal", "verb"])
+                self.assertEqual(normalize("Mar is a name"), ["mar", "is", "a", "name"])
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
         for raw, spoken in (
@@ -488,7 +490,7 @@ class VoiceGolden(unittest.TestCase):
         validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 0, "speech_coverage_pct": 0}})
         with self.assertRaisesRegex(ValueError, "received speech"):
             validate({**current, "uplink": {**current["uplink"], "speech_coverage_pct": 0}})
-        for version in (0, -1, True, 99):
+        for version in (0, -1, True, 2, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
                 validate(dict(report, schema_version=4, text_normalizer_version=version, asr_model_sha256=ASR_MODEL_SHA256))
 

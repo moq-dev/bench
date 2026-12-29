@@ -424,7 +424,7 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
         **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
         # Keep the pilot on both sides. A codec reshapes it, so cancelling leaves a residue that
-        # costs more than the codec did, and 16 kbps Opus then outscores clean 32 kbps.
+        # costs more than the codec did, and 16 kbps Opus then outscores time-stretched 32 kbps.
         "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
         "audio_coverage_pct": 100 * len(matched) / len(latency),

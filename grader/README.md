@@ -250,7 +250,8 @@ Voice shares the tracking and late-packet rules above.
 - **Downlink ViSQOL** uses Google's 16 kHz speech mode for every row. The 48 kHz audio mode
   scored lossless 24 kHz PCM16 below 32 kbps Opus: about 4.65 without the pilot and 2.5 with
   it, although the replies hold under 0.001% of their energy above 12 kHz. Both sides keep the
-  pilot. Cancelling it left a residue that scored 16 kbps Opus (3.67) above clean 32 kbps VOIP (3.44).
+  pilot. Cancelling it left a codec residue: on the first reply, 16 kbps Opus then scored 3.56 and clean
+  32 kbps VOIP, played 10% faster, only 3.44.
 - **AEC** builds the echo from everything the speaker played, including before the caller
   speaks. The reply must lead the caller by the policy's `far_lead_ms`, within 100 ms, and
   the microphone recording must span every scored step.

@@ -86,7 +86,7 @@ Implementation steps:
     of fabricating uniformly spaced word times, and canonicalize on `rebind_ms`
     (dropping `ip_rebind_ms` from `runner/voice/run.py` and
     `grader/voice/score.py`).
-  - Require explicit `pilot_seed`, `pilot_amplitude`, and `pilot_chip_rate_hz`
+  - Require explicit `pilot_seed`, `pilot_amplitude`, and `pilot_chip_samples`
     in `corpus.json` for `grader/voice/score.py:grade()` (raising `ValueError`
     when `corpus.json` omits pilot config rather than silently falling back to
     Epoch 1 defaults; update `adapters/voice_live.py` and

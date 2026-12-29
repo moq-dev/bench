@@ -53,7 +53,7 @@ def synthetic_corpus(cache, source, profile, reply_s):
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
         path = VOICE_ROLES[asset_id][1]
-        write_wav(source / path, np.clip(speech + pilot(count), -32768, 32767))
+        write_wav(source / path, np.clip(speech + pilot(count, POLICY), -32768, 32767))
     # It ends on its last reflection, like the pinned rooms. A voice codec would not send silence after it.
     rir = np.zeros(2401)
     rir[[24, 900, 2400]] = 16000, 5000, 2000
@@ -148,7 +148,7 @@ class Live(Isolated):
             "downlink": ("downlink.wav", POLICY["downlink_asset_id"], "downlink_timestamps.json"),
         }[capture]
         reference, captured = read_wav(folder / "source" / VOICE_ROLES[asset][1]), read_wav(folder / name)
-        _, latency = _alignment(reference, captured, _clock(folder / clock, len(captured))[0], {})
+        _, latency = _alignment(reference, captured, _clock(folder / clock, len(captured))[0], POLICY)
         matched = [value for value in latency if value is not None]
         self.assertTrue(matched)
         # Shared clocks put every match after its source.
