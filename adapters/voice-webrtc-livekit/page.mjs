@@ -17,7 +17,7 @@ async function watch(peer) {
 		const stats = await peer.getStats();
 		const rows = [...stats.values()];
 		if (epoch >= 4 && rows.some((s) => s.type === 'transport' && s.dtlsState === 'connected' && ['connected', 'completed'].includes(s.iceState))
-			&& ['inbound-rtp', 'outbound-rtp'].every((type) => rows.some((s) => s.type === type))) alive = stats;
+			&& ['inbound-rtp', 'outbound-rtp'].every((type) => rows.some((s) => s.type === type))) alive = { peer, stats };
 		const next = rows.find((s) => s.type === 'inbound-rtp');
 		const wait = bufferWait(last, next);
 		if (wait) waits.push(wait.delay);
@@ -28,7 +28,7 @@ async function watch(peer) {
 const heard = Promise.withResolvers();
 let room;
 let epoch;
-// The last stats from a live path. A dead one no longer names its route.
+// The last live path's peer and stats. A dead one no longer names its route, and a rejoin replaces the peer.
 let alive;
 // When the SDK noticed that its session broke, and whether it gave up on it.
 let interrupted = null;
@@ -96,8 +96,8 @@ Object.assign(globalThis, {
 		if (disconnected !== undefined && !outage) throw Error('room disconnected: ' + disconnected);
 		const reports = await Promise.all(peers.map((peer) => peer.getStats()));
 		const rows = (type) => reports.flatMap((stats) => [...stats.values()].filter((row) => row.type === type));
-		const { sent, received, codec, hop } = conversation(outage ? alive : reports.at(-1));
-		const { currentLocalDescription: local, currentRemoteDescription: remote } = peers.at(-1);
+		const { sent, received, codec, hop } = conversation(outage ? alive.stats : reports.at(-1));
+		const { currentLocalDescription: local, currentRemoteDescription: remote } = outage ? alive.peer : peers.at(-1);
 		const { opus_fmtp, ...sdp_features } = features(local.sdp, remote.sdp, sent.mid);
 		if (!waits.length) throw Error('jitter buffer wait was not observed');
 		const settings = microphone.getSettings();

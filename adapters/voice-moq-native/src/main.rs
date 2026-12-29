@@ -102,7 +102,7 @@ struct Args {
     #[arg(long, default_value_t = 3)]
     epoch: u32,
     /// How long after its turn a caller waits for the call to recover.
-    #[arg(long, required_if_eq("epoch", "4"))]
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     recovery_timeout_ms: Option<u64>,
 }
 
@@ -188,6 +188,10 @@ fn moq_revision() -> anyhow::Result<&'static str> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    anyhow::ensure!(
+        (args.epoch >= OUTAGE_EPOCH) == args.recovery_timeout_ms.is_some(),
+        "--recovery-timeout-ms is for epoch {OUTAGE_EPOCH} and later, which need it"
+    );
     match args.role {
         Role::Agent => agent::run(args).await,
         Role::Caller => caller::run(args).await,
