@@ -39,7 +39,9 @@ Grounded in audit of `grader/voice/score.py`, `grader/audio.py`,
   truncated fixtures on disk.
 - Nothing in the test suite enforces `AGENTS.md` Rule 6 immutability for
   already-published historical epochs (`profiles/voice-epoch-1/policy.toml`,
-  `profiles/voice-epoch-2/policy.toml`, `profiles/voice-epoch-3/policy.toml`):
+  `profiles/voice-epoch-3/policy.toml`, and `profiles/epoch-1/` once launched;
+  note `voice-epoch-2` was cancelled twice before publication and never
+  published to R2):
   a retroactive edit passes every test because `runner/fixtures/tc.json` checks
   only the currently active epoch.
 
@@ -58,12 +60,14 @@ Decided 2026-12-29 (afk, /quest-afk):
   opts in through the shipped `metadata.rebind_outage` contract) and
   require `uplink` + `downlink` in `grader/voice/report.py:validate()` for
   current schema versions (rejected: allow missing `downlink` silently).
-- ✅ Lock published historical epoch files via a checked-in `profiles/LOCK.json`
-  verified in PR-tier tests (`voice-epoch-1`, `voice-epoch-2`, `voice-epoch-3`,
-  ready for `epoch-1` to be added when `m1/site-and-schedule.md` publishes) and
+- ✅ Lock only **actually published** historical epoch files via a checked-in
+  `profiles/LOCK.json` verified in PR-tier tests (`voice-epoch-1`,
+  `voice-epoch-3`, and `epoch-1` once `m1/site-and-schedule.md` launches —
+  explicitly **excluding** unpublished `voice-epoch-2`, whose workflow runs
+  `52381624459` and `52406811075` were cancelled before publication) and
   cross-check active epoch/schema constants against `profiles/`, `grader/`, and
-  `site/src/lib/data.ts` (rejected: rely on code review alone to catch
-  retroactive edits to prior epochs).
+  `site/src/lib/data.ts` (rejected: lock unpublished `voice-epoch-2` as if
+  published; rely on code review alone).
 
 Implementation steps:
 
@@ -98,15 +102,18 @@ Implementation steps:
 - **Add `profiles/LOCK.json` and epoch-immutability / cross-repo consistency
   tests**:
   - Create `profiles/LOCK.json` recording exact SHA-256 digests of every
-    published immutable epoch file declared in `profiles/voice/epochs.toml`
-    (`profiles/voice-epoch-1/policy.toml`, `profiles/voice-epoch-2/policy.toml`,
-    `profiles/voice-epoch-3/policy.toml`, plus A/V `profiles/epoch-1/` once
-    launched).
+    actually published immutable epoch file
+    (`profiles/voice-epoch-1/policy.toml`, `profiles/voice-epoch-3/policy.toml`,
+    and `profiles/epoch-1/{policy,scenarios}.toml` once A/V Epoch 1 publishes —
+    omitting unpublished `profiles/voice-epoch-2/policy.toml`, optionally
+    marking `published = false` on Epoch 2 in `profiles/voice/epochs.toml` so
+    the lock check distinguishes published vs retired-unpublished epochs).
   - Add a PR-tier test (covered by `quest.toml` on `profiles/**`, `grader/**`,
     `site/src/lib/data.ts`) verifying:
     - Every file listed in `profiles/LOCK.json` matches its recorded SHA-256.
-    - Every published epoch in `profiles/voice/epochs.toml` (`<= active`) is
-      present in `profiles/LOCK.json`.
+    - Every published epoch in `profiles/voice/epochs.toml` (`<= active`,
+      excluding `published = false`) and `profiles/epoch-1/` is present in
+      `profiles/LOCK.json`.
     - Active epoch and `schema_version` agree across `profiles/voice/epochs.toml`,
       `profiles/epoch-1/`, `grader/`, and `site/src/lib/data.ts`'s `KNOWN`.
 - **Validation**:
@@ -120,6 +127,10 @@ Implementation steps:
     verifying mutating a locked historical epoch file fails the lock test.
   - Run `just check` and `just ci`.
 
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V stamper/policy edits until launch and lets `profiles/LOCK.json` lock `profiles/epoch-1/` in the same PR
+
 ## Hosts
 
 - linux - Voice/A/V grader, stamper, and profile-lock tests run on Linux
@@ -127,4 +138,3 @@ Implementation steps:
 ## Related
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - relies on explicit pilot metadata from `corpus.json` so Epoch 4 never falls back to Epoch 1's 8-sample pilot
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - locks `profiles/epoch-1/{policy,scenarios}.toml` into `profiles/LOCK.json` once published

@@ -49,9 +49,15 @@ Implementation steps:
     matching `"August 14"` without false-positive expansions on non-date words
     (e.g., `"may"` as a modal verb, `"mar"`).
 - **Validation**:
-  - Run `grader/voice-calibrate --epoch 4` on the staged Voice Epoch 4 pilot
-    and normalizer to verify alignment, ViSQOL clean floor, entity accuracy,
-    and zero false buzz.
+  - Run `grader/voice-calibrate --epoch 4 --verify` on the staged Voice Epoch 4
+    pilot and normalizer to verify alignment, ViSQOL clean floor, entity
+    accuracy, and zero false buzz.
+  - **Clean ViSQOL floor gate (`AGENTS.md` Rule 4)**: if scoring unstamped
+    reference vs pilot-cancelled capture changes the Clean ViSQOL scale and
+    motivates adjusting `min_visqol_mos` in `profiles/voice-epoch-4/policy.toml`
+    (e.g., from `4.4` to `3.4`), empirically measure and add calibration tests
+    proving that degraded **16 kbps Opus** and **telephone-band (300–3400 Hz)**
+    speech still fall cleanly below the proposed floor before lowering it.
   - Run `just check` and `just ci`.
 
 ## Hosts

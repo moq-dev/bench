@@ -123,17 +123,42 @@ Implementation steps:
     the `"wire series" in str(error)` string-matching hack in `publish/run.py`).
   - Add eager per-adapter version consistency checking during capture in
     `runner/voice/run.py` (matching A/V `runner/__main__.py:146`).
+- **Close remaining manifest parity gaps inside `verify_seed()`** (2026-12-29
+  24-hour PR audit of `#273` and `#284`):
+  - **Guard `#273`'s unconditional `decoded_sizes` check**: `verify_timeline()`
+    must call `native_resolution()` unconditionally on every A/V seed (never
+    gating it behind `"decoded_sizes" in manifest` or transport/component
+    heuristics), and validate `decoded_sizes` format inside `verify_seed()`.
+  - **A/V `runner/transport.py:verify()` parity**: validate `manifest["peer"]`
+    (shared fields, `peer.versions`, `peer.synthetic`, P2P ICE mirroring),
+    enforce exact `versions.keys()` matching declared role pins (rejecting
+    unexpected extra keys, updating `publish/test_publish.py:626` if needed),
+    and reject `"synthetic"` in `adapter.json` during diagnostic `--resume`
+    `recheck()` (matching Voice).
+  - **Voice `runner/voice/contract.py:verify_adapter()` bilateral parity**:
+    validate `max_latency_ms`, `bitrate_bps`, `negotiated_codec`,
+    `sample_rate_hz`, `channels`, `fallback`, and `renegotiated` on
+    `data["agent"]` as well as caller `data`, so tampering agent fields fails
+    at `--resume` and `publish`.
+  - **Integrate `host.verify_log()`** (now on `main` via PR `#274`) directly
+    inside `verify_seed()` for both suites.
 - **Update synthetic generators and tests**:
-  - Update `publish/synthetic.py` and `publish/synthetic_voice.py` to produce
-    complete, internally consistent `presentation.json`, `receiver.presentation`,
-    `timeline.jsonl` matching `report.json`, `wire_bytes_series.jsonl` matching
-    `backend.json["veth"]`, and matching `tts_handoff_ms` timestamps.
+  - Update `publish/synthetic.py` (preserving `#273`'s `merge()` construction)
+    and `publish/synthetic_voice.py` to produce complete, internally consistent
+    `presentation.json`, `receiver.presentation`, `timeline.jsonl` matching
+    `report.json`, `wire_bytes_series.jsonl` matching `backend.json["veth"]`,
+    and matching `tts_handoff_ms` timestamps.
   - Add negative tests in `runner/test_runner.py`, `runner/test_voice.py`, and
     `publish/test_publish.py` proving bad `presentation.json` delays, early/stalled
     `tts_handoff_ms`, malformed or mismatched `wire_bytes_series.jsonl`,
-    mismatched `timeline.jsonl` / `report.json`, and mid-run Voice version drift
-    all fail across capture, `--resume`, and `publish`.
+    mismatched `timeline.jsonl` / `report.json`, tampered A/V `peer` or extra
+    `versions` keys, tampered Voice `agent.*` fields, and mid-run Voice version
+    drift all fail across capture, `--resume`, and `publish`.
   - Run `just check` and `just ci`.
+
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V verification and runner changes until Epoch 1 launches
 
 ## Hosts
 
