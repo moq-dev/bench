@@ -76,7 +76,7 @@ def text(x, y, value, style="", anchor="start"):
 def svg(data, title, subtitle, height, content):
     stamp = f'{data["kind"].upper()}   /   {data["run_id"]}'
     return "\n".join([
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 {height}" role="img">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 {height}" role="img">',
         f'<title>{escape(title)} · {escape(stamp)}</title>',
         """<style>
 svg{color:#162942;color-scheme:light dark}.paper{fill:#fafbfd}
@@ -87,7 +87,7 @@ path{fill:none;stroke:currentColor;stroke-width:1.6}.grid{opacity:.16;stroke-wid
 .range{opacity:.5;stroke-width:2.5}.seed{opacity:.55}.dot{fill:currentColor}
 @media(prefers-color-scheme:dark){svg{color:#e4ebf7}.paper{fill:#101b2a}.marker{stroke:#101b2a}}
 </style><rect width="100%" height="100%" class="paper"/>""",
-        text(24, 36, title, "heading"), text(1096, 34, stamp, "label", "end"), text(24, 64, subtitle),
+        text(24, 36, title, "heading"), text(1256, 34, stamp, "label", "end"), text(24, 64, subtitle),
         *content, "</svg>\n"
     ]).encode()
 
@@ -129,9 +129,10 @@ def scatter(data, title, groups, columns):
     lane = "Dropped ending" if xkey == TURN else "Outage"
     content.extend([text(86, 98, columns[ykey], "label"), text(498, 433, columns[xkey], "label", "middle"),
                     text(1010, 98, lane, "label", "middle"), '<path class="grid" d="M1010 120V380"/>'])
-    step = 838 / len(columns)
+    table_left, table_width = 272, 968
+    step = table_width / len(columns)
     for j, label in enumerate(["Stack / seed range", *columns.values()]):
-        content.append(text(24 if not j else 272 + (j - 1) * step, 469, label, "label"))
+        content.append(text(24 if not j else table_left + (j - 1) * step + step / 2, 469, label, "label", "middle"))
     previous = {}
     labels = defaultdict(list)
     for i, (adapter, path, cell, points) in enumerate(rows, 1):
@@ -145,7 +146,7 @@ def scatter(data, title, groups, columns):
         content.append(text(24, 472 + 25 * i, f"{i}   {name}", "small"))
         for j, key in enumerate(columns):
             value = cell["status"] if j == 0 and not points else spread(cell, key, units[key])
-            content.append(text(272 + step * j, 472 + 25 * i, value, "small"))
+            content.append(text(table_left + step * (j + .5), 472 + 25 * i, value, "small", "middle"))
         content.append(f'<g><title>{escape(path)}</title>')
         for seed, (vx, vy) in points.items():
             if vx is None or vy is None:
@@ -313,9 +314,11 @@ def charts(data, root):
             title = f"WER and end of turn · {length} ms dropout at {start} ms"
             yield f"budget-{length}-{start}", scatter(data, title, groups, labels(data, "caller"))
         # How long it lasts depends on the epoch.
-        gone, longest = max((data["scenarios"][name]["blackout_ms"], name) for name in data["groups"]["reply"]["scenarios"])
-        if groups := by_test.get(f"{longest}/sender"):
-            yield longest, scatter(data, f"Reply speech and TTFA · {gone / 1000:g} s dropout", groups, labels(data, "answer"))
+        reply = data["groups"].get("reply")
+        if reply:
+            gone, longest = max((data["scenarios"][name]["blackout_ms"], name) for name in reply["scenarios"])
+            if groups := by_test.get(f"{longest}/sender"):
+                yield longest, scatter(data, f"Reply speech and TTFA · {gone / 1000:g} s dropout", groups, labels(data, "answer"))
 
 
 def markdown(data, base, pins):

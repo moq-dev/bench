@@ -118,6 +118,16 @@ class FullMatrix(unittest.TestCase):
 
 
 class Reports(unittest.TestCase):
+    def test_voice_report_handles_partial_reply_and_spaces_caller_columns(self):
+        data = json.loads(gzip.decompress((Path(__file__).parent / "fixtures/voice-epoch-3.json.gz").read_bytes()))
+        data["groups"].pop("reply", None)
+        files = dict(report.charts(data, Path(".")))
+        self.assertTrue(files)
+        chart = ET.fromstring(files["budget-1500-1500"])
+        heads = [node for node in chart.iter("{http://www.w3.org/2000/svg}text") if node.get("y") == "469"]
+        self.assertEqual(len(heads), 8)
+        self.assertEqual(len({node.get("x") for node in heads[1:]}), 7)
+
     def test_real_pairs_and_ties(self):
         # The independent medians (5, 5) do not describe any seed.
         self.assertEqual(report.medoid({"1": (0, 5), "2": (5, 4), "3": (10, 14)}), "2")

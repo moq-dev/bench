@@ -121,6 +121,7 @@ def choose(parser: argparse.ArgumentParser) -> None:
     number = first.parse_known_args()[0].epoch
     if number != SELECTED.number:
         sys.stdout.flush()
+        sys.stderr.flush()
         os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], {**os.environ, VARIABLE: str(number)})
     add(parser)
 
@@ -136,7 +137,13 @@ def policy(epoch: Epoch = SELECTED) -> dict:
 @functools.cache
 def _kinds(number: int) -> dict[str, str]:
     """Name the kind of each scenario in an epoch."""
-    return {name: scenario["kind"] for name, scenario in policy(EPOCHS[number])["scenarios"].items()}
+    found = policy(EPOCHS[number])
+    scenarios = found["scenarios"]
+    kinds = {name: scenario["kind"] for name, scenario in scenarios.items()}
+    for name, kind in tuple(kinds.items()):
+        for budget in found.get("swept_max_latency_ms", ()):
+            kinds[f"{name}-max-{budget}"] = kind
+    return kinds
 
 
 def _since(entries: dict, schema: int) -> dict:
@@ -193,13 +200,17 @@ def validate(report: dict, schema: int) -> None:
     for key, entry in _since({**METRICS, **SCHEMA["fields"]}, schema).items():
         section, *path = key.split(".")
         value = report.get(section)
-        if entry.get("derived") or not isinstance(value, dict):
+        if entry.get("derived"):
             continue
+        if value is not None and not isinstance(value, dict):
+            raise ValueError(f"invalid voice metric {key}")
         for name in path:
             # A distribution is null as a whole when nothing arrived.
             if value is None:
                 break
-            value = value.get(name, KeyError) if isinstance(value, dict) else KeyError
+            if not isinstance(value, dict):
+                raise ValueError(f"invalid voice metric {key}")
+            value = value.get(name, KeyError)
             if value is KeyError:
                 break
         if value is KeyError:
