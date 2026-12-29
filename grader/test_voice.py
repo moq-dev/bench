@@ -1068,9 +1068,11 @@ class VoiceCorpus(CorpusFixture):
 
     def test_rebind_requires_observed_time_and_word_onsets(self):
         self.conversation()
-        self.meta.update(scenario="nat-rebind", ip_rebind_ms=250)
-        with self.assertRaisesRegex(ValueError, "rebind_ms"):
-            self.run_grade(self.mic)
+        self.meta.update(ip_rebind_ms=250)
+        for scenario in ("nat-rebind", "nat-rebind-max-150", "nat-rebind-max-3000"):
+            self.meta["scenario"] = scenario
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, "rebind_ms"):
+                self.run_grade(self.mic)
         self.meta["rebind_ms"] = self.meta.pop("ip_rebind_ms")
         with self.assertRaisesRegex(ValueError, "word_timestamps_ms"):
             self.run_grade(self.mic)

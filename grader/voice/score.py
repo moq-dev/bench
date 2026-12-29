@@ -586,7 +586,8 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             raise ValueError("AEC captures must declare a live render tap (render_tap)")
         required.extend(("far_lead_ms", "acoustic_delay_ms", "enr_db"))
         room = _select_asset(corpus, metadata, "rir", "rir_asset_id")
-    if scenario == "nat-rebind":
+    # Standalone captures may name the runner's -max-<ms> profile without a kind.
+    if scenario.partition("-max-")[0] == "nat-rebind" or metadata.get("scenario_kind") == "nat-rebind":
         required.append("rebind_ms")
     for key in required:
         if type(metadata.get(key)) not in (int, float) or not math.isfinite(metadata[key]):
