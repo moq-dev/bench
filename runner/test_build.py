@@ -1,8 +1,6 @@
 """Adapters are compiled before a run, never during a capture."""
 
 import os
-import shlex
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +11,7 @@ from unittest.mock import patch
 from . import __main__ as av
 from .build import build
 from .matrix import ROWS
+from .supervisor import compiler_trap
 from .test_voice import Isolated
 from .voice import run as voice
 from .voice.matrix import VoiceRow
@@ -35,21 +34,9 @@ def built(programs, runtimes=()):
     tools an adapter also runs its shipped code with, which stay usable.
     """
     build(programs)
-    with tempfile.TemporaryDirectory() as directory:
-        broken, ran = Path(directory) / "bin", Path(directory) / "ran"
-        ran.touch()
-        for tool in {"bun", "cargo", "cc", "esbuild", "go", "npm", "npx", "rustc"}:
-            allow = ""
-            if tool in runtimes:
-                # Bun is both the Voice runtime and the bundler. Only the built agent may run.
-                allow = f'case "$1" in */.tmp/voice-moq-js/agent.js) exec {shlex.quote(shutil.which(tool))} "$@" ;; esac\n'
-            script(broken / tool, allow + f"echo {tool} ran during a capture | tee -a {ran} >&2; exit 1")
-        # esbuild's launcher reads the path of its program from the environment.
-        with (patch.dict(os.environ, PATH=f"{broken}:{os.environ['PATH']}", ESBUILD_BINARY_PATH=str(broken / "esbuild")),
-              patch.object(voice, "build", lambda _: None)):
-            yield
-        if ran.read_text():
-            raise AssertionError(ran.read_text())
+    with (tempfile.TemporaryDirectory() as directory, compiler_trap(Path(directory), runtimes) as trap,
+          patch.dict(os.environ, trap), patch.object(voice, "build", lambda _: None)):
+        yield
 
 
 class Build(Isolated):
@@ -84,7 +71,7 @@ class Build(Isolated):
         program = script(self.root / "adapter/run", "go build; exit 0")
         script(program.with_name("build"), "exec go build")
         with patch.dict(os.environ, PATH=f"{go.parent}:{os.environ['PATH']}"):
-            with self.assertRaisesRegex(AssertionError, "^go ran during a capture\n$"), built([program]):
+            with self.assertRaisesRegex(RuntimeError, "^go ran during a capture\n$"), built([program]):
                 voice.build([program])
                 subprocess.run([program], check=True)
             # Only the build before the captures reached the compiler, which works again afterwards.

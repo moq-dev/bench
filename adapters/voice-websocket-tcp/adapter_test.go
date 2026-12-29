@@ -143,12 +143,12 @@ func loopback(t *testing.T, adapter, kind string) options {
 			t.Fatal(err)
 		}
 	}
-	return options{adapter: adapter, kind: kind, latency: 750, speed: 6, input: dir, output: dir, control: dir,
-		bind: "127.0.0.1", uplink: "up", downlink: "down"}
+	return options{adapter: adapter, kind: kind, latency: 750, speed: 6, output: dir, control: dir, bind: "127.0.0.1"}
 }
 
 func (o options) as(role, endpoint string) options {
 	o.role, o.endpoint = role, endpoint
+	o.inputAudio = filepath.Join(o.output, map[string]string{"caller": "up.wav", "agent": "down.wav"}[role])
 	o.manifest, o.events = filepath.Join(o.output, role+".json"), filepath.Join(o.output, role+".events.jsonl")
 	return o
 }
@@ -215,7 +215,10 @@ func TestConversation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					source, _ := readWAV(filepath.Join(o.input, map[string]string{"agent": "up", "caller": "down"}[role]+".wav"))
+					source, err := readWAV(filepath.Join(o.output, map[string]string{"agent": "up.wav", "caller": "down.wav"}[role]))
+					if err != nil {
+						t.Fatal(err)
+					}
 					if len(got) < len(source) || rms(got) < 6000 {
 						t.Errorf("%s heard %d of %d samples at %f RMS", role, len(got), len(source), rms(got))
 					}
