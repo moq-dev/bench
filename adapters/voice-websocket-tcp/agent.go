@@ -202,7 +202,7 @@ func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 
 // runAgent answers one caller, announcing its bound address on ready.
 func runAgent(ctx context.Context, o options, ready io.Writer) error {
-	a := &agent{options: o, done: make(chan error, 1)}
+	a := &agent{options: o, done: make(chan error, 1), speaker: speaker{receiptsOnly: o.epoch >= 4}}
 	var err error
 	if a.reply, err = readWAV(o.inputAudio); err != nil {
 		return err

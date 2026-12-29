@@ -51,9 +51,18 @@ pub struct Capture {
     blocks: Vec<(usize, f64)>,
     receipts: Vec<(usize, f64)>,
     end_ms: f64,
+    receipts_only: bool,
 }
 
 impl Capture {
+    /// Log only when samples arrived. From Epoch 4 the harness plays the agent's speech from that.
+    pub fn receipts_only() -> Self {
+        Self {
+            receipts_only: true,
+            ..Self::default()
+        }
+    }
+
     /// Append samples available at `at_ms`. They play then, or once everything before them has,
     /// so only a real gap in delivery starts a new block.
     pub fn push(&mut self, at_ms: f64, samples: &[i16]) {
@@ -61,6 +70,10 @@ impl Capture {
             return;
         }
         self.receipts.push((self.samples.len(), at_ms));
+        if self.receipts_only {
+            self.samples.extend_from_slice(samples);
+            return;
+        }
         // Closer than half a sample is rounding.
         if self.blocks.is_empty() || (at_ms - self.end_ms) * f64::from(RATE) / 1e3 > 0.5 {
             self.blocks.push((self.samples.len(), at_ms));
@@ -96,11 +109,13 @@ impl Capture {
             writer.write_sample(*sample)?;
         }
         writer.finalize()?;
-        clock["audio"] = self
-            .blocks
-            .iter()
-            .map(|(sample, at)| json!({"sample": sample, "capture_ms": at}))
-            .collect();
+        if !self.receipts_only {
+            clock["audio"] = self
+                .blocks
+                .iter()
+                .map(|(sample, at)| json!({"sample": sample, "capture_ms": at}))
+                .collect();
+        }
         Ok(std::fs::write(timestamps, serde_json::to_vec(&clock)?)?)
     }
 }
@@ -268,5 +283,15 @@ mod tests {
         assert_eq!(capture.blocks, [(0, 100.0), (1920, 150.0)]);
         // Waiting its turn doesn't change when a block got here.
         assert_eq!(capture.receipts, [(0, 100.0), (960, 105.0), (1920, 150.0)]);
+    }
+
+    #[test]
+    fn receipts_only_leaves_playout_to_the_harness() {
+        let mut capture = Capture::receipts_only();
+        capture.push(100.0, &[1; 960]);
+        capture.push(105.0, &[2; 960]);
+        assert_eq!(capture.samples().len(), 1920);
+        assert_eq!(capture.receipts, [(0, 100.0), (960, 105.0)]);
+        assert!(capture.blocks.is_empty());
     }
 }
