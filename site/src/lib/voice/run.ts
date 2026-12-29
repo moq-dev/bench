@@ -50,7 +50,8 @@ export interface VoiceScenario {
 	budget_ms: number;
 	blackout_ms?: number;
 	start_ms?: number;
-	placement?: "early" | "mid" | "end";
+	/** Where in the turn the dropout falls. Epoch 1 called the start of a sentence `early`. */
+	placement?: "early" | "start" | "mid" | "end";
 	rtt_ms?: number;
 	/** The only metrics this test is scored on. */
 	metrics: string[];
@@ -58,7 +59,7 @@ export interface VoiceScenario {
 	links: { up: VoiceLink; down: VoiceLink };
 	/** The link each way for every seed, in a run whose seeds start their dropouts at different moments. */
 	seed_links?: Record<string, { up: VoiceLink; down: VoiceLink }>;
-	/** How far each seed moves the start of a dropout, from `start_ms` or from half a second into the reply. */
+	/** How far each seed moves the start of a dropout, from `start_ms`, or in a reply from its first speech (`start`) or half a second in. `seed_links` has the times. */
 	seed_start_offsets_ms?: number[];
 	seed_after_ttfa_offsets_ms?: number[];
 }
@@ -115,9 +116,9 @@ export function addressChange({ rebinds, rebind_ms, rebind_detected_ms }: Partia
 	];
 }
 
-/** Say how long a test's dropout is and where in the sentence it falls, short enough for a phone. */
+/** Say how long a test's dropout is and where in the turn it falls, short enough for a phone. */
 export const dropout = ({ blackout_ms = 0, placement = "mid" }: VoiceScenario) =>
-	`${time(blackout_ms)}, ${{ early: "start", mid: "middle", end: "end" }[placement]}`;
+	`${time(blackout_ms)}, ${{ early: "start", start: "start", mid: "middle", end: "end" }[placement]}`;
 
 /** Name a test among the others of its kind. */
 export function choice(scenario: VoiceScenario): string {
@@ -180,24 +181,38 @@ export function conditions(scenario: VoiceScenario): string[] {
 	return found;
 }
 
-/** What the results page draws for a test, by the direction it impairs: a delay, what was lost, and what is said beside them. */
-export const PRICES = {
-	up: {
-		late: "uplink.end_of_turn_ms",
-		/** The part of the delay before the speech arrived. Runs before epoch 3 did not measure it. */
-		arrived: "uplink.speech_arrived_ms",
-		lost: "uplink.wer",
-		also: ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
-	},
-	down: {
-		late: "downlink.latency_ms.p95",
-		/** A person hears the reply, and no faster than it plays. */
-		arrived: undefined,
-		/** Shown as what it falls short of 100% by. */
-		lost: "downlink.speech_coverage_pct",
-		also: ["downlink.audio_coverage_pct", "downlink.underruns"],
-	},
-};
+/** What the results page draws for a test: a delay, what was lost, and what is said beside them. */
+export interface Price {
+	late: string;
+	/** What heads the delay. */
+	title: string;
+	/** A second time, printed beside the delay. */
+	second?: string;
+	lost: string;
+	also: string[];
+}
+
+/** Choose what a test shows from the direction it impairs, and where in a reply it does. */
+export function price(run: VoiceRun, { direction, placement }: VoiceScenario): Price {
+	const has = (key: string) => (run.metrics[key] ? key : undefined);
+	if (direction === "up")
+		return {
+			late: "uplink.end_of_turn_ms",
+			title: "Turn ends late",
+			/** The part of the delay before the speech arrived. Runs before epoch 3 did not measure it. */
+			second: has("uplink.speech_arrived_ms"),
+			lost: "uplink.wer",
+			also: ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
+		};
+	/** Runs before epoch 4 did not measure it. */
+	const added = has("downlink.added_delay_ms");
+	/** The loss is shown as what it falls short of 100% by. */
+	const rest = { lost: "downlink.speech_coverage_pct", also: ["downlink.audio_coverage_pct", "downlink.underruns"] };
+	// The first chunks can beat a dropout at the start, and then only the added delay tells of the wait after them.
+	if (placement === "start") return { late: "downlink.ttfa_ms", title: "Reply starts", second: added, ...rest };
+	if (added) return { late: added, title: "Reply delay added", ...rest };
+	return { late: "downlink.latency_ms.p95", title: "Reply behind, p95", ...rest };
+}
 
 /** What it shows for the echo test. */
 export const ECHO = ["aec.erle_db", "aec.double_talk_wer", "aec.speech_coverage_pct"];
@@ -205,8 +220,11 @@ export const ECHO = ["aec.erle_db", "aec.double_talk_wer", "aec.speech_coverage_
 /** Every metric that the results page shows for a group. */
 export function shown(run: VoiceRun, group: string): string[] {
 	if (group === "echo") return ECHO;
-	const { late, arrived, lost, also } = PRICES[run.scenarios[run.groups[group].scenarios[0]].direction];
-	return [late, ...(arrived && run.metrics[arrived] ? [arrived] : []), lost, ...also];
+	const keys = run.groups[group].scenarios.flatMap((name) => {
+		const { late, second, lost, also } = price(run, run.scenarios[name]);
+		return [late, ...(second ? [second] : []), lost, ...also];
+	});
+	return [...new Set(keys)];
 }
 
 /** The notes that matter where a group's metrics are shown, or for one row of it. The rest are on the data page. */

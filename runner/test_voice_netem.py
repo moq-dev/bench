@@ -15,10 +15,12 @@ from unittest.mock import patch
 import tomli_w
 
 from grader.stamp import VOICE_ROLES
+from grader.voice import registry
 from grader.voice.recovery import graded_outages
 from .testing import in_netns, on_linux
 from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, fixture_inputs, graded_by, stamp_reply
-from .voice import run
+from .voice import matrix, run
+from .voice.impairment import verify_impairment
 from .voice.matrix import POLICY, VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
 
 
@@ -221,6 +223,21 @@ class VoiceNetem(Isolated):
                 for way in ("up_bytes", "down_bytes"):
                     self.assertEqual(sent(start + 530, stop, way), 0)
                 self.assertGreater(sent(stop, rows[-1]["timestamp_ms"]), 0)
+
+    @on_linux
+    @blame_host()
+    def test_a_reply_can_drop_as_it_starts(self):
+        with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
+            cell = VoiceCell("ws-opus", "tts-blackout-500-start")
+            work = self.capture_fixture(cell, seconds=2)
+            backend = json.loads((work / "backend.json").read_text())
+            encoded = json.loads((work / "caller/caller.json").read_text())["encoded_bytes"]["down"]
+            verdict = verify_impairment(work / "backend.json", direction="down", encoded_bytes=encoded, profile=cell.profile, seed=1, require_live_reply=True)
+        lost, restored = backend["phase_evidence"]
+        self.assertEqual((lost["at_s"], lost["scheduled_ms"]), (0, backend["anchor_ms"]))
+        self.assertGreaterEqual(restored["timestamp_ms"] - lost["timestamp_ms"], 500)
+        self.assertGreater(backend["blackout"]["drops"], 0)
+        self.assertGreaterEqual(verdict.unsent_share, 0.5)
 
     @on_linux
     @blame_host()

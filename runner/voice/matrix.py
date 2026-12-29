@@ -22,7 +22,8 @@ VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_SWEPT_LATENCY_MS = tuple(POLICY["swept_max_latency_ms"])
 TTS_SPEED = POLICY["tts_speed"]
-# The policy's list of per-seed blackout offsets for each impaired direction. Epochs before 4 have none.
+# The list of per-seed blackout offsets for each impaired direction, from the policy or a scenario's own.
+# Epochs before 4 have none.
 BLACKOUT_OFFSETS = {"up": "uplink_blackout_start_offsets_ms", "down": "tts_blackout_after_ttfa_offsets_ms"}
 
 
@@ -134,8 +135,9 @@ def _scenarios() -> dict[str, dict]:
     """Repeat every caller test at each swept limit. A limit covers only what the caller says, and aec scores the canceller."""
     found = {}
     for name, policy in POLICY["scenarios"].items():
-        if "blackout_ms" in policy and (offsets := POLICY.get(BLACKOUT_OFFSETS[policy["direction"]])) is not None:
-            policy = {**policy, "start_offsets_ms": offsets}
+        if "blackout_ms" in policy and (key := BLACKOUT_OFFSETS[policy["direction"]]) in {**POLICY, **policy}:
+            policy = {**policy, "start_offsets_ms": policy.get(key, POLICY.get(key))}
+            policy.pop(key, None)
         found[name] = policy
         if policy["direction"] == "up" and policy["kind"] != "aec":
             found.update({f"{name}-max-{limit}": {**policy, "max_latency_ms": limit} for limit in VOICE_SWEPT_LATENCY_MS})
@@ -187,13 +189,20 @@ def validate_profiles() -> None:
     if type(POLICY.get("tts_speed")) not in (int, float) or not POLICY["tts_speed"] > 1:
         raise ValueError("Voice tts_speed must outrun real time")
     for key in BLACKOUT_OFFSETS.values():
-        offsets = POLICY.get(key)
-        if offsets is not None and (not isinstance(offsets, list) or any(type(offset) is not int for offset in offsets)
-                                    or not len(set(offsets)) == len(offsets) == len(VOICE_SEEDS)):
-            raise ValueError(f"Voice policy {key} must give every seed its own whole offset")
+        for name, holder in (("policy", POLICY), *POLICY["scenarios"].items()):
+            offsets = holder.get(key)
+            if offsets is None:
+                continue
+            if not isinstance(offsets, list) or any(type(offset) is not int for offset in offsets) or len(offsets) != len(VOICE_SEEDS):
+                raise ValueError(f"Voice {name} {key} must give every seed a whole offset")
+            # A scenario may hold its seeds together, such as at the very start of a reply.
+            if holder is POLICY and len(set(offsets)) != len(offsets):
+                raise ValueError(f"Voice policy {key} must give every seed its own offset")
     tests = []
     for name in voice_profiles():
         policy = scenario_policy(name)
+        if policy.get("blackout_ms", 1) <= 0:
+            raise ValueError(f"Voice scenario blackout_ms must be positive: {name}")
         steps = [impairment_steps(policy, seed) for seed in VOICE_SEEDS]
         if any(duration(step["at"]) < 0 for each in steps for step in each):
             raise ValueError(f"Voice scenario starts before its anchor: {name}")

@@ -413,6 +413,9 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     }
     received = [tick for tick, value in enumerate(latency) if value is not None and active[tick * audio.STEP : (tick + 1) * audio.STEP].any()]
     result["ttfa_ms"] = float(latency[received[0]] + received[0] * 10 + clock_origin_ms - burst_origin_ms) if received else None
+    if SCHEMA_VERSION >= 21:
+        # The first speech is in the peak, so an unbroken reply adds 0 and the clock's origin cancels out.
+        result["added_delay_ms"] = float(max(latency[tick] for tick in received) - latency[received[0]]) if received else None
     if scenario == "barge-in":
         metrics, leaks = _barge_in_metrics(capture, clock, barge_in_onset_ms, wire_series, clock_origin_ms)
         result.update(metrics)
@@ -429,6 +432,8 @@ def empty_downlink(reference):
     nothing = dict.fromkeys(("true_peak_dbtp", "loudness_lufs", *perceptual.DNSMOS, "visqol_mos", "ttfa_ms",
                              "post_interrupt_wire_bytes", "barge_in_stop_ms", "barge_in_post_stop_leak_ms",
                              "post_interrupt_tail_wire_bytes"))
+    if SCHEMA_VERSION >= 21:
+        nothing["added_delay_ms"] = None
     return {**nothing, "clicks": 0, "buzz_ms": 0, "clipped_samples": 0, "latency_ms": percentiles([]),
             "speech_coverage_pct": 0.0, "audio_coverage_pct": 0.0, "silence_pct": 100.0, "underruns": 0}, [None] * ticks
 
@@ -599,7 +604,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             if scenario == "aec":
                 # The reply plays on whichever device feeds the room, not the shared speaker, so
                 # its timing compares with no other row.
-                downlink.update(latency_ms=None, ttfa_ms=None)
+                downlink.update(dict.fromkeys(("latency_ms", "ttfa_ms", "added_delay_ms") if SCHEMA_VERSION >= 21 else ("latency_ms", "ttfa_ms")))
             report["downlink"] = downlink
             _write_clip(down_ref, speaker, down_clock, result_dir / "reply.wav")
             with (result_dir / "reply-timeline.jsonl").open("w") as file:

@@ -391,6 +391,12 @@ test("the middle call breaks ties by the next metric, and a null sorts last", ()
 	expect(middle(seeds([0, 7]), [WRONG, LATE])).toBe(1);
 });
 
+test("llms.txt links the chart of the longest reply dropout", async () => {
+	const llms = await Bun.file(join(dist, "llms.txt")).text();
+	expect(llms).toContain(`charts/${run.groups.reply.scenarios.at(-1)}.svg`);
+	expect(llms).toContain("downlink.added_delay_ms");
+});
+
 test("what is not equal is said beside the numbers it touches", () => {
 	const all = at("/voice/data/");
 	const plain = (text: string) => text.replace(/[^\w ]/g, "");
