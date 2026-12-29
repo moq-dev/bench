@@ -44,7 +44,11 @@ Implementation steps:
   - Complete the remaining LiveKit `#250` diagnosis before cutover. Compare the
     old and staged runtime settings, room acoustic onset, SFU hand-off, and
     voice timelines, then record a causal finding or a clearly bounded external
-    blocker. Calibration improvement alone cannot close this requirement.
+    blocker. Calibration improvement alone cannot close this requirement. The
+    current evidence records the two single-factor LiveKit controls and valid
+    MoQ JS seeds 1 through 3. WER failure is repeatable, but keep the entity
+    ranking portion open until the three-seed browser sweep is incorporated in
+    the cutover rehearsal.
   - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`).
   - Rows that can skip late speech run every caller test at 100 ms, 1 s (the
     default) and 5 s, and caller and reply dropouts both last 0.5 and 1.5 s

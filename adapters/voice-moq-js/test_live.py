@@ -125,7 +125,7 @@ class MoqJs(Live):
                 folder / "audio.wav", folder / "source" / VOICE_ROLES[POLICY["uplink_asset_id"]][1], folder / "downlink.wav"))
             rir = read_wav(folder / "source" / ROOM)
             events = {event["event"]: event["monotonic_ms"]
-                      for event in map(json.loads, (folder / "caller.events.jsonl").read_text().splitlines())}
+                      for event in map(json.loads, (folder / "caller/caller.events.jsonl").read_text().splitlines())}
             spoke_at = events["utterance_started"]
             played, reply_ms = _clock(folder / "downlink_timestamps.json", len(speaker))
             onset = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[0] * 480

@@ -20,15 +20,14 @@ func execute() error {
 	flag.StringVar(&o.role, "role", "", "agent or caller")
 	flag.StringVar(&o.adapter, "adapter", "", "ws-opus or ws-pcm16")
 	flag.StringVar(&o.kind, "call-mode", "", "normal or cold-connect")
-	flag.StringVar(&o.input, "input-dir", "", "stamped corpus")
+	flag.StringVar(&o.inputAudio, "input-audio", "", "this role's input WAV")
+	flag.Float64Var(&o.peerAudioMS, "peer-audio-ms", 0, "peer audio duration in milliseconds")
 	flag.StringVar(&o.output, "output-dir", "", "captures and metadata")
 	flag.StringVar(&o.control, "control-dir", "", "out-of-band certificate")
 	flag.StringVar(&o.bind, "bind-ip", "", "local media address")
 	flag.StringVar(&o.endpoint, "impairment-endpoint", "", "agent address")
 	flag.StringVar(&o.manifest, "manifest-out", "", "session observations")
 	flag.StringVar(&o.events, "events-out", "", "monotonic media events")
-	flag.StringVar(&o.uplink, "uplink-asset", "", "caller utterance")
-	flag.StringVar(&o.downlink, "downlink-asset", "", "agent reply")
 	flag.IntVar(&o.minLatency, "min-latency-ms", 0, "playout latency floor")
 	flag.IntVar(&o.latency, "max-latency-ms", 0, "latency budget")
 	flag.Float64Var(&o.speed, "tts-speed", 0, "how many times faster than it plays the reply is synthesized")
@@ -38,6 +37,9 @@ func execute() error {
 	}
 	if protocols[o.adapter] == "" {
 		return fmt.Errorf("unknown adapter %q", o.adapter)
+	}
+	if !(o.peerAudioMS > 0) {
+		return errors.New("--peer-audio-ms must be positive")
 	}
 	if !(o.speed > 0) {
 		return errors.New("--tts-speed must be positive")

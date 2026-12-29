@@ -1,9 +1,10 @@
 # Epoch 4 AEC calibration evidence
 
-These are single-seed (`seed = 1`) staged diagnostic captures from the same `aec`
-profile, with `far_lead_ms = 1500` and `enr_db = -6`. They are calibration
-evidence, not published cell scores. Each completed capture passed the runner's
-veth, kernel-netem, adapter, and evidence checks. The complete settings below are
+The retained four-row table below is a single-seed (`seed = 1`) staged
+diagnostic capture from the same `aec` profile, with `far_lead_ms = 1500` and
+`enr_db = -6`. It is calibration evidence, not a published cell score. Each
+completed capture passed the runner's veth, kernel-netem, adapter, and evidence
+checks. The complete settings below are
 the runtime `MediaStreamTrack.getSettings()` values from each browser row. The
 AEC columns are the published double-talk measurements from the same capture.
 
@@ -34,9 +35,40 @@ substantially more echo rejection than the uncancelled baseline. It does not
 rank the browser implementations because these are one-seed diagnostics. A
 four-row, three-seed publication is still required before Epoch 4 is cut over.
 
-Compared with that old point, the staged calibration lowered LiveKit's WER from
-107% to 17.6% and raised entity accuracy from 0% to 100% while retaining a live
-browser-default AEC3 path. Chrome default and LiveKit report all three browser
+The retained table must not be read as proof that WER or entity accuracy
+separates the uncancelled row. Fresh staged-point diagnostics found the
+following for MoQ JS direct. All three deterministic seeds fail the staged 20%
+WER ceiling, while entity accuracy alone is not a stable discriminator.
+
+| MoQ JS direct seed | WER | entity accuracy | double-talk WER | ERLE (dB) | result |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 94.1% | 55.6% | 60.0% | 1.27 | valid, fails WER and entity gates |
+| 2 | 47.1% | 100% | 20.0% | 1.33 | valid, fails WER gate |
+| 3 | 88.2% | 55.6% | 53.3% | 1.30 | valid, fails WER and entity gates |
+
+The two single-factor LiveKit controls identify the primary cause of the old
+107% WER result. They use the same staged profile and one deterministic seed,
+changing only the named parameter.
+
+| LiveKit control | `far_lead_ms` | `enr_db` | WER | entity accuracy | double-talk WER | ERLE (dB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| staged point | 1500 | -6 | 11.8% | 88.9% | 13.3% | 32.7 |
+| ENR-only control | 1500 | 0 | 94.1% | 0% | 93.3% | 24.1 |
+| lead-only control | 1000 | -6 | 35.3% | 88.9% | 33.3% | 35.9 |
+
+Holding the lead at 1,500 ms and raising ENR from -6 dB to 0 dB reproduces a
+near-total LiveKit failure. Holding ENR at -6 dB and shortening the lead to
+1,000 ms degrades the call without reproducing the 0% entity result. The
+evidence therefore attributes the #250 failure primarily to the louder echo,
+with the shorter convergence lead as a secondary aggravator. The staged point
+keeps the lower ENR and the longer lead. WER failure is repeatable across all
+three MoQ JS seeds, while the entity column still needs a three-seed browser
+publication sweep before it can be used to rank the rows.
+
+Compared with that old point, the staged calibration's retained capture lowered
+LiveKit's WER from 107% to 17.6% and raised entity accuracy from 0% to 100%
+while retaining a live browser-default AEC3 path. The fresh control table above
+is the causal evidence for the parameter change. Chrome default and LiveKit report all three browser
 processing flags enabled. Chrome tuned reports only `echoCancellation: true`,
 as requested by that row. Chrome and LiveKit report 48 kHz mono. MoQ JS retains
 Chromium's 44.1 kHz stereo device settings in its manifest before the shared
@@ -44,8 +76,6 @@ capture boundary normalizes the room audio.
 Their room timelines date the interruption from the first audible sample, while
 the LiveKit hand-off is recorded separately. The hand-off and room onset stay
 ordered, and the locked 1,500 ms lead is observed. These measurements rule out a
-hidden capture setting or a room-clock offset, but they do not identify whether
-the improvement came from the lead, the quieter echo, or their interaction,
-because both profile parameters changed together. The LiveKit-specific cause is
-therefore undetermined pending the two single-factor control points and the
-three-seed sweep. Epoch 3 remains unchanged.
+hidden capture setting or a room-clock offset. The two single-factor controls
+establish the louder echo as the primary LiveKit failure mode and the shorter
+lead as a secondary aggravator. Epoch 3 remains unchanged.
