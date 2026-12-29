@@ -288,10 +288,6 @@ Implementation steps:
     Epochs 1–3.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Voice Epoch 4: deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - restores Epoch 4 per-seed blackout offset handling in `runner/voice/matrix.py` and `publish/voice.py` after `#278` is reverted
-
 ## Hosts
 
 - linux - live Voice netem start-of-reply blackout tests and grader calibration run on Linux

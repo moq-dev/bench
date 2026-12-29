@@ -25,8 +25,8 @@ export interface Timeline {
 }
 
 export interface Chart<Config> {
-	/** Read a seed's timeline file. */
-	read: (file: Response, config: Config) => Promise<Timeline>;
+	/** Read a seed's timeline file. Another seed may be checked by the time it loads, so never ask the page which one. */
+	read: (file: Response, config: Config, seed: string) => Promise<Timeline>;
 	/** Find the row that a moment belongs to. It may lie outside the timeline. */
 	nearest: (at: number[], moment: number) => number;
 	/** How far the page keys move, in seconds. */
@@ -48,7 +48,7 @@ export function scrubber<Config>(root: HTMLElement, { read, nearest, page, lead 
 	const timeline = keep(async (seed) => {
 		const link = document.querySelector<HTMLAnchorElement>(`a[data-timeline="${seed}"]`);
 		if (!link) throw new Error(`no timeline for seed ${seed}`);
-		return read(await get(link.href), config);
+		return read(await get(link.href), config, seed);
 	});
 	let shown: Timeline | undefined;
 	let view: Drawing | undefined;
