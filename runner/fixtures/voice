@@ -208,6 +208,7 @@ def main():
                     "echoCancellation": False,
                     "noiseSuppression": False,
                     "autoGainControl": False,
+                    "voiceIsolation": False,
                     "channelCount": 1,
                     "sampleRate": 48000,
                 })

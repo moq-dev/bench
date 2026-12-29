@@ -185,6 +185,20 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         if not isinstance(settings, dict) or not settings:
             raise mismatch("capture_settings", "non-empty MediaStreamTrack.getSettings() object", settings,
                            "browser AEC mode has no live capture settings")
+        setting_types = {
+            "echoCancellation": bool,
+            "noiseSuppression": bool,
+            "autoGainControl": bool,
+            "voiceIsolation": bool,
+            "sampleRate": int,
+            "channelCount": int,
+        }
+        for key, expected_type in setting_types.items():
+            value = settings.get(key)
+            if type(value) is not expected_type or (expected_type is int and value <= 0):
+                shown = "positive integer" if expected_type is int else "boolean"
+                raise mismatch(f"capture_settings.{key}", shown, value,
+                               "complete live MediaStreamTrack.getSettings() is required")
         if expected.name.startswith("moq-js"):
             if data["aec_mode"] != "off":
                 raise mismatch("aec_mode", "off", data["aec_mode"], "MoQ JS Epoch 4 AEC must use the uncancelled room track")

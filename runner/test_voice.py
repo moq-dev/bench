@@ -522,7 +522,8 @@ class VoiceRunner(Isolated):
     def test_epoch_four_browser_aec_contract(self):
         data = self.adapter("moq-js-direct", max_latency_ms=750, aec_mode="off", playout={"speaker_withdrawn_ms": 0},
                             capture_settings={"echoCancellation": False, "noiseSuppression": False,
-                                              "autoGainControl": False, "channelCount": 2, "sampleRate": 44100})
+                                              "autoGainControl": False, "voiceIsolation": False,
+                                              "channelCount": 2, "sampleRate": 44100})
         data["agent"] = {**data["agent"], "max_latency_ms": 750}
         path = self.root / "epoch4-adapter.json"
         path.write_text(json.dumps(data))
@@ -535,6 +536,13 @@ class VoiceRunner(Isolated):
                 wrong["capture_settings"][key] = True
                 path.write_text(json.dumps(wrong))
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
+                    verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
+                                   expected_interface="veth-c", scenario_kind="aec")
+            for key in ("echoCancellation", "noiseSuppression", "autoGainControl", "voiceIsolation", "sampleRate", "channelCount"):
+                missing = json.loads(json.dumps(base))
+                del missing["capture_settings"][key]
+                path.write_text(json.dumps(missing))
+                with self.subTest(missing=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
                     verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
                                    expected_interface="veth-c", scenario_kind="aec")
 

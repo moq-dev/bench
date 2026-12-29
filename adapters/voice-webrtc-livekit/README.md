@@ -49,7 +49,9 @@ uses the first audible sample in the room's downlink timeline. The SFU hand-off 
 separately and is not used as the acoustic onset. The Epoch 4 diagnostic capture measured the caller
 with `aec_mode: browser-default`, `echoCancellation: true`, `noiseSuppression: true`,
 `autoGainControl: true`, 48 kHz mono, 34.8 dB ERLE, 41.2% WER, and 88.9% entity accuracy.
-Issue [#250](https://github.com/moq-dev/bench/issues/250) remains open. The historical Epoch 1
+Issue [#250](https://github.com/moq-dev/bench/issues/250) remains open and is a required
+pre-cutover diagnosis in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md).
+The historical Epoch 1
 comparison does not identify a LiveKit-specific root cause. Chrome and LiveKit shared the 0 dB
 echo-to-near ratio, 1000 ms lead, and browser AEC3 family, yet LiveKit produced 107% WER and 0%
 key-entity accuracy while Chrome was materially better. Replaying the staged row with a -6 dB ratio,

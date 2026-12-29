@@ -41,6 +41,10 @@ Implementation steps:
   - `aec` runs all browser rows through `adapters/chromium/room.py` with full
     `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
     clearly separates working AEC3 rows from the uncancelled baseline (`#250`).
+  - Complete the remaining LiveKit `#250` diagnosis before cutover. Compare the
+    old and staged runtime settings, room acoustic onset, SFU hand-off, and
+    voice timelines, then record a causal finding or a clearly bounded external
+    blocker. Calibration improvement alone cannot close this requirement.
   - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`).
   - Rows that can skip late speech run every caller test at 100 ms, 1 s (the
     default) and 5 s, and caller and reply dropouts both last 0.5 and 1.5 s
@@ -77,6 +81,7 @@ Implementation steps:
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
 - [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - `nat-rebind`, per-seed blackout offsets, and centralized clocks must land before rehearsal
+- [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - complete and record the LiveKit 107% WER diagnosis before Epoch 4 cutover
 
 ## Hosts
 

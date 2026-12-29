@@ -28,4 +28,6 @@ tuned row and a four-row, three-seed publication are still required before Epoch
 Compared with that old point, the staged calibration lowered LiveKit's WER from
 107% to 41.2% and raised entity accuracy from 0% to 88.9% while retaining a live
 browser-default AEC3 path. This is a measured calibration change, not a diagnosis
-of why LiveKit and Chrome differed at the old point. Epoch 3 remains unchanged.
+of why LiveKit and Chrome differed at the old point. Completing that causal
+diagnosis remains a required pre-cutover step in `quest/m3/verify-voice-epoch-4.md`.
+Epoch 3 remains unchanged.
