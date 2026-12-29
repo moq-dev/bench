@@ -678,7 +678,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         scenario = metadata.get("scenario", "clean")
         down = None
         downlink_path = capture_dir / "downlink.wav"
-        nonrecovered_rebind = scenario == "nat-rebind" and metadata.get("rebinds") == 0
+        nonrecovered_rebind = metadata.get("scenario_kind", scenario) == "nat-rebind" and metadata.get("rebinds") == 0
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
             raise ValueError(f"{scenario} capture requires downlink.wav")
         if downlink_path.exists() and not (nonrecovered_rebind and downlink_path.stat().st_size <= 44):
