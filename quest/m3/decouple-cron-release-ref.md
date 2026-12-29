@@ -32,14 +32,19 @@ Implementation steps:
     - `action == 'rehearse'`: check out `main` (so rehearsals always validate
       `main` before advancing `release/bench`).
     - `action == 'publish'` and `action == 'deploy'`: keep checking out `main`
-      so site deploys and publisher bug fixes on `main` work as today. Preserve
-      `publish/README.md`'s rule that any kept sealed run must be published (or
-      explicitly closed out) **before** changing `main`'s active epoch,
-      `SCHEMA_VERSION`, matrix, or `moq` pin (staged `--epoch N` work keeps
-      `active` unchanged until cutover, so `main` stays compatible with
-      `release/bench` throughout staging; if a sealed `release/bench` run ever
-      only needs a retry after an interrupted upload, `run_attempt > 1` on the
-      original workflow run retries `upload` directly on `release/bench`).
+      so site deploys and publisher bug fixes on `main` work as today. Staged
+      `--epoch N` work that leaves `active` epoch, active `SCHEMA_VERSION`,
+      active matrix, and `flake.lock`'s `moq` pin unchanged keeps `main`
+      compatible with `release/bench` for `action == 'publish'` recovery (and
+      interrupted `upload` retries re-use `release/bench` directly via
+      `run_attempt > 1`). Because `publish/README.md` refuses any run measured
+      under another active epoch, `SCHEMA_VERSION`, matrix, or `moq` pin
+      (`runner/common.py:17`), **any change on `main` that bumps `flake.lock`'s
+      `moq` pin, active epoch, active `SCHEMA_VERSION`, or active matrix must
+      be treated as a cutover**: first publish or close out any kept sealed
+      run, then rehearse every cron-enabled suite on `main` and fast-forward
+      `release/bench` **before the next scheduled cron** so no cron ever seals
+      a run on an older pin or epoch after `main` has moved on.
 - **Keep `build` and `deploy` on `main` across every action**:
   - Pin ONLY `measure` and `upload` (for `schedule` and `action == 'run'`,
     including `run_attempt > 1` upload retries) to `release/bench`.
@@ -66,16 +71,26 @@ Implementation steps:
     `run_attempt > 1` when `measure` is skipped) with `fetch-depth: 0` so
     upload validation runs the exact measured release revision while `build`
     and `deploy` stay on `main`.
-- **Add promotion tooling and documentation (`publish/README.md`, `AGENTS.md`)**:
+- **Add promotion rules, tooling, and documentation (`publish/README.md`, `AGENTS.md`)**:
+  - **Shared-ref promotion rule**: because `release/bench` is one ref shared by
+    both suites' crons, fast-forwarding `release/bench` to a commit `<sha>` on
+    `main` requires a green `just ci` plus a green default `rehearse` on that
+    exact `<sha>` for **every suite whose cron is enabled** (and for the suite
+    being launched/cut over — so both `rehearse av` and `rehearse voice` once
+    both suites publish). Never promote `release/bench` on one suite's
+    rehearsal alone while the other cron-enabled suite has unrehearsed changes
+    on `main`.
   - Add a clean `publish/README.md` section (under `One-time setup` and `The
     workflow`) documenting one-time creation of `release/bench` on GitHub
-    (protected against force-push / non-fast-forward updates) and the exact
-    promotion command (`git push origin <verified-main-sha>:refs/heads/release/bench`)
-    after a green `just ci` + `rehearse` run, plus updating `AGENTS.md` to name
-    `release/bench` once it is live.
-  - Note clearly that once `release/bench` gates scheduled publication, new
-    epochs on `main` no longer require keeping legacy-epoch compatibility
-    branches in adapters solely to keep the monthly cron green.
+    (protected against force-push / non-fast-forward updates), the
+    both-suites-rehearsed promotion rule above, the pin/epoch/schema/matrix
+    cutover rule (including `flake.lock` `moq` pin bumps), the exact promotion
+    command (`git push origin <verified-main-sha>:refs/heads/release/bench`),
+    and updating `AGENTS.md` to name `release/bench` once it is live.
+  - Note clearly that once `release/bench` gates scheduled publication, staged
+    new-epoch work on `main` that leaves active epoch/pin unchanged no longer
+    requires keeping temporary dual-epoch compatibility branches solely for
+    cron safety once promoted cleanly.
 - **Update workflow tests (`site/test/workflow.test.ts`)**:
   - Verify `measure` and `upload` check out `release/bench` (or the measured
     release commit) on `schedule` and `action == 'run'`, `rehearse` checks out
@@ -94,6 +109,7 @@ Implementation steps:
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - promotes `release/bench` after green rehearsal and enables the A/V monthly cron
 - [Revert PR #278 to restore clean Voice Epoch 3 and unblock Epoch 4](/quest/m3/revert-voice-epoch-4-rebind-and-clocks.md) - restores clean Voice Epoch 3 before promoting `release/bench`
-- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - promotes `release/bench` once Voice Epoch 4 rehearsal is green
-- [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - promotes `release/bench` once A/V Epoch 2 rehearsal is green
-- [Verify and cut over to Voice Epoch 5](/quest/m5/verify-voice-epoch-5.md) - promotes `release/bench` once Voice Epoch 5 rehearsal is green
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - promotes `release/bench` after both cron-enabled suites pass `rehearse`
+- [Bump moq flake pin for Epoch 2 bounded auto delay](/quest/m4/bump-moq-pin-for-epoch-2.md) - treats the `flake.lock` `moq` pin bump as a cutover promoted to `release/bench` before the next cron
+- [Verify Epoch 2 HLS, QMux WebSocket, latency budgets, and TCP bufferbloat](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - promotes `release/bench` after both cron-enabled suites pass `rehearse`
+- [Verify and cut over to Voice Epoch 5](/quest/m5/verify-voice-epoch-5.md) - promotes `release/bench` after both cron-enabled suites pass `rehearse`
