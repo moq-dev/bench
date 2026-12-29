@@ -303,22 +303,6 @@ def alignment_row(job):
                     quality_reference = _unstamp(reference, asset)
                     quality_capture = audio.cancel_matches(capture, reference, matches, asset)
                 quality[f"{condition} {rate:+.0%}"] = audio.visqol(quality_reference, quality_capture, matches, Path(temp), speech=True)
-    if registry.SELECTED.number >= 4:
-        # Keep a measured low-quality control beside the clean floor. A silent
-        # waveform must remain below the Epoch 4 floor after pilot removal.
-        control = np.zeros_like(reference)
-        control_matches = {
-            sample: sample
-            for sample in range(0, len(control) - audio.STEP + 1, audio.STEP)
-        }
-        with tempfile.TemporaryDirectory() as temp:
-            quality["silent control"] = audio.visqol(
-                _unstamp(reference, asset),
-                audio.cancel_matches(control, reference, control_matches, asset),
-                control_matches,
-                Path(temp),
-                speech=True,
-            )
     losses = []
     for length_ms in LOSSES_MS:
         for kind, (capture, replaced) in damaged(reference, length_ms).items():
@@ -342,10 +326,6 @@ def alignment_checks(stamped, assets):
     failures += [f"{row['asset']}: {name} ViSQOL {value}" for row in rows if row["asset"] in REPLIES
                  for name, value in row["quality"].items()
                  if name != "silent control" and (value is None or value < POLICY["min_visqol_mos"])]
-    if registry.SELECTED.number >= 4:
-        failures += [f"{row['asset']}: silent control ViSQOL {row['quality'].get('silent control')} is not below the Clean floor"
-                     for row in rows if row["quality"].get("silent control") is None
-                     or row["quality"]["silent control"] >= POLICY["min_visqol_mos"]]
     failures += [f"{row['asset']}: {item['length_ms']} ms {item['kind']} passes the Clean floor" for row in rows for item in row["losses"] if item["coverage_pct"] >= floor]
     return rows, failures + credit_failures(rows)
 

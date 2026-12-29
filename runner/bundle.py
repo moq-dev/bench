@@ -139,6 +139,13 @@ def staged(output: Path, *, diagnostic=False, resume=False):
             Path(folder, "bundle").rename(output)
 
 
+def selectors(value):
+    """Accept existing scalar calls and repeated CLI selectors alike."""
+    if value is None:
+        return None
+    return {value} if isinstance(value, str) else set(value)
+
+
 def selected_seeds(requested, allowed):
     if requested is None:
         return allowed
