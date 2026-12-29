@@ -8,6 +8,8 @@ from runner.test_voice import judged
 
 
 class Pion(Live):
+    SLOT_POOL = "native"
+
     @judged
     def test_clean_cold_and_rebind(self):
         cells = self.run_cells("webrtc-pion-p2p", "clean", "nat-rebind", "cold-connect-200", "tts-blackout-2000")

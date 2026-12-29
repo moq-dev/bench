@@ -21,7 +21,7 @@ import psutil
 import tomli_w
 
 import adapter
-from adapters.live_slots import COUNT, live_slot
+from adapters.live_slots import live_slot, pool_size
 from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
@@ -292,7 +292,7 @@ class Live(unittest.TestCase):
         def record(cell):
             work = cls.root / f"{cell.adapter}-{cell.scenario}-{cell.mode}"
             work.mkdir()
-            with live_slot():
+            with live_slot("native"):
                 try:
                     capture(cell, 1, cls.root / clips[cell.scenario], work)
                 except Exception as error:
@@ -304,7 +304,7 @@ class Live(unittest.TestCase):
                                         ("low-bw", ("moq-native-direct",)),
                                         ("clean", ("moq-native-direct", "moq-native-relay")))
                  for row in rows for mode in ("sender", "receiver")]
-        with ThreadPoolExecutor(COUNT) as pool:
+        with ThreadPoolExecutor(min(len(cells), pool_size("native"), 8)) as pool:
             captures = {cell: pool.submit(record, cell) for cell in cells}
         for future in captures.values():
             future.result()
@@ -358,7 +358,7 @@ class Live(unittest.TestCase):
             return snapshot
 
         cell = Cell("moq-native-relay", "bufferbloat", "clean", "sender")
-        with (live_slot(), patch.object(transport, "launch", partial(transport.launch, sample=sample)),
+        with (live_slot("native"), patch.object(transport, "launch", partial(transport.launch, sample=sample)),
               patch.dict(POLICY, duration_s={"clean": 6}),
               self.assertRaises(subprocess.CalledProcessError)):
             capture(cell, 1, self.root / "long", work, keep_failed=True)

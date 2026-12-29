@@ -689,6 +689,18 @@ class VoiceRunner(Isolated):
             with self.assertRaisesRegex(ValueError, "monotonic clock"):
                 anchor(bad)
 
+    def test_the_command_starts_in_the_epoch_it_names(self):
+        def ask(*options):
+            return subprocess.run([sys.executable, "-m", "runner.voice", *options, "--help"], cwd=matrix.ROOT, text=True, capture_output=True,
+                                  # Wide enough that argparse wraps no path.
+                                  env=os.environ | dict(COLUMNS="1000"))
+
+        for options in ((), ("--epoch", str(EPOCH))):
+            shown = ask(*options)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn(f"(default: runs/voice-epoch-{EPOCH}/new-run)", " ".join(shown.stdout.split()))
+        self.assertIn("invalid choice", ask("--epoch", str(EPOCH - 1)).stderr)
+
     def test_publication_requires_unchanged_complete_evidence(self):
         cells = [VoiceCell("ws-opus", "clean"), VoiceCell("ws-pcm16", "clean")]
         completed = receipts(self.root, cells, VOICE_SEEDS, bundle.REQUIRED, json.dumps(good_report()), bundle.fingerprint)
@@ -727,9 +739,10 @@ class VoiceRunner(Isolated):
                 self.verify_rebind(scheduled_ms=0, timestamp_ms=1000)
 
         with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
-              patch("adapters.voice_live.live_slot", nullcontext),
+              patch("adapters.voice_live.live_slot", return_value=nullcontext()) as slot,
               patch.object(run, "run_voice", side_effect=check) as capture):
             Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
+            slot.assert_called_once_with(pool=Live.SLOT_POOL)
             capture.assert_called_once()
             with self.assertRaisesRegex(ValueError, "delta_ms=100 limit_ms=100"):
                 self.verify_rebind(scheduled_ms=0, timestamp_ms=100)

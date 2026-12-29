@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from adapters.live_slots import COUNT, live_slot
+from adapters.live_slots import live_slot, pool_size
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
 from grader.voice.report import EVIDENCE
@@ -79,6 +79,7 @@ def keep_capture(source, work, destination):
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(Isolated):
+    SLOT_POOL = "browser"
     # Cells to capture once for the whole class. Tests may also run their own with `run_cells`.
     CELLS = ()
     # At real-time WebRTC playout, 5.5 s remain after the 500 ms lead and 2 s blackout.
@@ -105,7 +106,7 @@ class Live(Isolated):
         def run_cell(cell):
             thread.cell = cell
             output = root / cell.adapter / cell.profile
-            with live_slot(), blame_host():
+            with live_slot(pool=cls.SLOT_POOL), blame_host():
                 try:
                     run.run_voice(output, adapter=cell.adapter)
                 except Exception as error:
@@ -119,7 +120,7 @@ class Live(Isolated):
         with (built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
                              stamp_voice_from_cache=stamp),
-              ThreadPoolExecutor(COUNT) as pool):
+              ThreadPoolExecutor(min(len(cells), pool_size(cls.SLOT_POOL), 8)) as pool):
             return dict(zip(cells, pool.map(run_cell, cells)))
 
     def run_cells(self, adapter, *profiles):

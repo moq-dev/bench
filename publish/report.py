@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import median
 
 from grader.video import freeze, playout_end, playout_start
+from grader.voice import registry
 from grader.y4m import FPS
 
 from . import run
@@ -16,36 +17,34 @@ from .store import encode
 SITE = "https://bench.moq.dev"
 DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
 RATE, VMAF = run.BITRATE, "video.vmaf.mean"
-TURN, ARRIVED, WER, TRAILING, HEARD = (
-    "uplink.end_of_turn_ms",
-    "uplink.speech_arrived_ms",
-    "uplink.wer",
-    "uplink.trailing_lost_ms",
-    "uplink.speech_coverage_pct",
-)
-TTFA, REPLY = "downlink.ttfa_ms", "downlink.speech_coverage_pct"
+TURN, REPLY = "uplink.end_of_turn_ms", "downlink.speech_coverage_pct"
 DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received %"}
 QUALITY = {RATE: "Delivered kb/s", VMAF: "VMAF", run.OFFERED: "Offered kb/s", **DELIVERY}
 CODEC = "codec.bits_per_second"
-SCALE = {RATE: .001, run.OFFERED: .001, CODEC: .001, WER: 100}
-# The first two columns are the axes of each chart.
-CALLER = {
-    TURN: "End of turn ms",
-    WER: "WER %",
-    ARRIVED: "Speech arrived ms",
-    TRAILING: "Lost at end ms",
-    HEARD: "Speech heard %",
-    "uplink.silence_pct": "Caller silent %",
-    CODEC: "Codec kb/s",
+AV_SCALE = {RATE: .001, run.OFFERED: .001}
+AV = QUALITY | {
+    "audio.latency_ms.p95": "Audio p95 ms", "audio.audio_coverage_pct": "Audio received %",
+    "audio.silence_pct": "Silence %", "audio.visqol_mos": "ViSQOL",
+    "startup.time_to_first_frame_ms": "First frame ms", "startup.time_to_720p_ms": "First 720p ms",
+    "startup.time_to_first_audio_ms": "First audio ms",
 }
-ANSWER = {TTFA: "TTFA ms", REPLY: "Reply heard %", "downlink.silence_pct": "Silence %"}
-COLUMNS = {
-    "av": QUALITY | {"audio.latency_ms.p95": "Audio p95 ms", "audio.audio_coverage_pct": "Audio received %",
-                   "audio.silence_pct": "Silence %", "audio.visqol_mos": "ViSQOL",
-                   "startup.time_to_first_frame_ms": "First frame ms", "startup.time_to_720p_ms": "First 720p ms",
-                   "startup.time_to_first_audio_ms": "First audio ms"},
-    "voice": CALLER | ANSWER | {"downlink.audio_coverage_pct": "Reply audio %", "downlink.visqol_mos": "Reply ViSQOL"},
-}
+
+
+def layout(data):
+    """List a run's columns. A Voice run carries its own, except one published before they did."""
+    if data["suite"] == "av":
+        return [dict(key=key, label=label, scale=AV_SCALE.get(key, 1)) for key, label in AV.items()]
+    return data["columns"] if "columns" in data else registry.columns(data["schema_version"])
+
+
+def labels(data, chart=None):
+    """Name each column, or only those under one chart, whose first two are its axes."""
+    return {column["key"]: column["label"] for column in layout(data) if chart is None or column.get("chart") == chart}
+
+
+def factors(data):
+    """Say what to multiply each column by."""
+    return {column["key"]: column.get("scale", 1) for column in layout(data)}
 
 
 def number(value):
@@ -62,11 +61,10 @@ def metric(cell, key):
     return cell["summary"].get(key)
 
 
-def spread(cell, key):
+def spread(cell, key, scale):
     summary = metric(cell, key)
     if not summary:
         return "—"
-    scale = SCALE.get(key, 1)
     mid, low, high = (number(summary[name] * scale) for name in ("median", "min", "max"))
     return f"{mid} [{low}–{high}]"
 
@@ -103,6 +101,7 @@ def medoid(points):
 def scatter(data, title, groups, columns):
     """Label actual observations by row number. Keep missing seeds out of the numeric axes."""
     xkey, ykey = list(columns)[:2]
+    units = factors(data)
     rows = []
     for adapter, paths in groups.items():
         for path in paths:
@@ -117,7 +116,7 @@ def scatter(data, title, groups, columns):
         high = max([100 if key in (VMAF, REPLY) else 0, *values]) or 1
         scales.append((low, high))
         for i in range(5):
-            value = (low + (high - low) * i / 4) * SCALE.get(key, 1)
+            value = (low + (high - low) * i / 4) * units[key]
             if axis:
                 y = 380 - i * 65
                 content.extend([f'<path class="grid" d="M86 {y}H910"/>', text(75, y + 5, number(value), anchor="end")])
@@ -145,7 +144,7 @@ def scatter(data, title, groups, columns):
             name += " ×"
         content.append(text(24, 472 + 25 * i, f"{i}   {name}", "small"))
         for j, key in enumerate(columns):
-            value = cell["status"] if j == 0 and not points else spread(cell, key)
+            value = cell["status"] if j == 0 and not points else spread(cell, key, units[key])
             content.append(text(272 + step * j, 472 + 25 * i, value, "small"))
         content.append(f'<g><title>{escape(path)}</title>')
         for seed, (vx, vy) in points.items():
@@ -304,21 +303,22 @@ def charts(data, root):
                 yield f"{slug}-timeline", plot
     else:
         sweeps = defaultdict(lambda: defaultdict(list))
-        for name in data["groups"]["dropout"]["scenarios"]:
+        # Epoch 1 kept its sweep of max latencies in a group of its own.
+        for name in data["groups"].get("budget", data["groups"]["dropout"])["scenarios"]:
             scenario = data["scenarios"][name]
             drop = scenario["blackout_ms"], scenario["start_ms"]
             for adapter, paths in by_test.get(f"{name}/sender", {}).items():
                 sweeps[drop][adapter].extend(paths)
         for (length, start), groups in sweeps.items():
             title = f"WER and end of turn · {length} ms dropout at {start} ms"
-            yield f"budget-{length}-{start}", scatter(data, title, groups, CALLER)
+            yield f"budget-{length}-{start}", scatter(data, title, groups, labels(data, "caller"))
         if groups := by_test.get("tts-blackout-2000/sender"):
-            yield "tts-blackout-2000", scatter(data, "Reply speech and TTFA · 2 s dropout", groups, ANSWER)
+            yield "tts-blackout-2000", scatter(data, "Reply speech and TTFA · 2 s dropout", groups, labels(data, "answer"))
 
 
 def markdown(data, base, pins):
     suite = data["suite"]
-    columns = COLUMNS[suite]
+    columns, units = labels(data), factors(data)
     media = "comparison.mp4" if suite == "av" else "conversation.wav"
     host = data["host"]
     lines = [f"# {suite.upper()} · {data['kind'].upper()} · {data['run_id']}", "",
@@ -336,7 +336,7 @@ def markdown(data, base, pins):
               "|---|---|" + "---:|" * len(columns) + "---|"]
     for path, cell in data["cells"].items():
         adapter, test = path.split("/", 1)
-        values = " | ".join(spread(cell, key) for key in columns)
+        values = " | ".join(spread(cell, key, units[key]) for key in columns)
         links = " ".join(f"[{seed}]({base}/{path}/{seed}/{media})" for seed in cell.get("seeds", {}))
         lines.append(f"| {adapter} | {test} | {values} | {links or cell['status']} |")
     return ("\n".join(lines) + "\n").encode()
@@ -356,7 +356,7 @@ def build_report(data, root, prefix):
         values = metric(cell, key)
         return {name: values[name] for name in ("median", "min", "max")} if values else None
 
-    headline = {path: {key: stats(cell, key) for key in COLUMNS[data["suite"]]}
+    headline = {path: {key: stats(cell, key) for key in labels(data)}
                 if cell["status"] == "ok" else cell for path, cell in data["cells"].items() if "/clean/" in path}
     summary = {key: data[key] for key in ("suite", "kind", "run_id", "epoch", "schema_version", "commit", "host", "seeds")}
     summary.update(components=pins, notes=data["notes"], clean=headline, results=f"{base}/results.md", charts=[f"{base}/{key}" for key in files])
@@ -375,13 +375,16 @@ def generate(data_dir: Path, out_dir: Path, suites):
             continue
         entry = pointer["runs"][0]
         run.started_at(entry["run_id"])
-        prefix = f"{suite.FOLDER}/{entry['run_id']}"
+        epoch, schema = entry["epoch"], entry["schema_version"]
+        if suite.EPOCHS.get(epoch) != schema:
+            raise ValueError(f"unknown epoch {epoch}, schema version {schema}")
+        prefix = f"{suite.folder(epoch)}/{entry['run_id']}"
         if entry["run"] != f"{prefix}/run.json":
             raise ValueError("unexpected run location")
         root = data_dir / prefix
         data = json.loads((root / "run.json").read_text())
         if (data["suite"] != suite.SUITE or data["run_id"] != entry["run_id"] or data["kind"] != pointer["kind"]
-                or data["epoch"] != suite.EPOCH or data["schema_version"] != suite.SCHEMA_VERSION):
+                or (data["epoch"], data["schema_version"]) != (epoch, schema)):
             raise ValueError("run does not match latest pointer")
         for name, body in build_report(data, root, prefix).items():
             path = out_dir / Path(suite.LATEST).stem / name
