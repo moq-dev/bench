@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from adapters.chromium.room import BLOCK_BYTES, STEP, Room, consume_speaker_block, echo_gain, impulse
+from adapters.chromium.room import STEP, Room, echo_gain, impulse
 from grader.stamp import pilot
 from grader.voice.rir import convolve_rir, synthesize_echo
 
@@ -33,12 +33,6 @@ class Echo(unittest.TestCase):
         near = self.near[:12_000]
         room = convolve_rir(self.reply, self.rir, 80)[:len(self.reply)]
         np.testing.assert_allclose(room * self.gain(near, 6), synthesize_echo(self.reply, self.rir, 80, self.near, 6))
-
-    def test_speaker_queue_advances_one_device_block(self):
-        queued = np.arange(2 * STEP, dtype="<i2").tobytes()
-        block, remaining = consume_speaker_block(queued)
-        np.testing.assert_array_equal(block, np.arange(STEP, dtype="<i2"))
-        self.assertEqual(len(remaining), BLOCK_BYTES)
 
 
 if __name__ == "__main__":

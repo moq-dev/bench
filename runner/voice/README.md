@@ -120,7 +120,10 @@ bytes must still be sent after loss begins (`unsent_share` and `raw.blackout` in
 
 `aec` runs only on browser rows (`VoiceRow.aec`, where `presentation == "browser"`).
 Chrome and LiveKit use libwebrtc's AEC3; MoQ JS runs uncancelled as the
-`aec_mode: "browser-baseline"` reference. Non-browser rows reject `aec`.
+`aec_mode: "off"` reference in staged Epoch 4, with its complete
+`MediaStreamTrack.getSettings()` object recorded in `capture_settings`.
+Active Epoch 3 bundles retain `aec_mode: "browser-baseline"`. Non-browser rows
+reject `aec`.
 
 Each profile step records due and applied times and is voided if `>= 1 s` late.
 

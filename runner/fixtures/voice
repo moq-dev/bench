@@ -11,6 +11,8 @@ import time
 import wave
 from pathlib import Path
 
+from grader.voice import registry
+
 PAYLOAD = bytes(range(256)) * 4
 ROTATED = "10.231.0.3"
 
@@ -199,7 +201,7 @@ def main():
         manifest.update(json.loads(os.environ.get("FIXTURE_CALLER", "{}")))
         if args.call_mode == "aec":
             metadata.update(args.aec_params)
-            if int(os.environ.get("BENCH_VOICE_EPOCH", "3")) >= 4 and args.adapter.startswith("moq-js"):
+            if registry.SELECTED.number >= 4 and args.adapter.startswith("moq-js"):
                 manifest.update(aec_mode="off", capture_settings={
                     "echoCancellation": False,
                     "noiseSuppression": False,

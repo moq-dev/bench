@@ -52,8 +52,8 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   uses the shared PulseAudio room from `adapters/chromium/room.py`, with the browser track requesting
   `echoCancellation: false`, `noiseSuppression: false`, and `autoGainControl: false`. The complete
   `getSettings()` object is carried in `adapter.json`, and `aec_mode: "off"` records the live
-  uncancelled baseline. The room injects the pinned response and 80 ms acoustic delay after the
-  policy's `far_lead_ms`.
+  uncancelled baseline. The room echoes the reply throughout the call with the pinned response
+  and 80 ms acoustic delay. The caller's clip starts `far_lead_ms` after the reply becomes audible.
 
 ## Known limits
 

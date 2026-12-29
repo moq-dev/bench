@@ -443,6 +443,7 @@ class VoiceRunner(Isolated):
 
     def test_far_lead_is_locked(self):
         lead = matrix.AEC["far_lead_ms"]
+        self.assertEqual(lead, {3: 1000, 4: 1500}[registry.SELECTED.number])
         self.assertIsInstance(lead, int)
         for bad in (-1, float(lead), None):
             with self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), self.assertRaisesRegex(ValueError, "AEC parameters"):
@@ -465,6 +466,25 @@ class VoiceRunner(Isolated):
             self.assertEqual(graded[-1]["far_lead_ms"], run.AEC["far_lead_ms"])
             with patch.object(run, "AEC", {**run.AEC, "far_lead_ms": run.AEC["far_lead_ms"] - 100}), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
+
+    def test_epoch_four_browser_aec_contract(self):
+        data = self.adapter("moq-js-direct", max_latency_ms=750, aec_mode="off", playout={"speaker_withdrawn_ms": 0},
+                            capture_settings={"echoCancellation": False, "noiseSuppression": False,
+                                              "autoGainControl": False, "channelCount": 2, "sampleRate": 44100})
+        data["agent"] = {**data["agent"], "max_latency_ms": 750}
+        path = self.root / "epoch4-adapter.json"
+        path.write_text(json.dumps(data))
+        with patch.object(registry, "SELECTED", registry.EPOCHS[4]):
+            verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
+                           expected_interface="veth-c", scenario_kind="aec")
+            base = json.loads(path.read_text())
+            for key in ("echoCancellation", "noiseSuppression", "autoGainControl"):
+                wrong = json.loads(json.dumps(base))
+                wrong["capture_settings"][key] = True
+                path.write_text(json.dumps(wrong))
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
+                    verify_adapter(path, matrix.VOICE_ROWS["moq-js-direct"], mode="sender", max_latency_ms=750,
+                                   expected_interface="veth-c", scenario_kind="aec")
 
     def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None, lead=0):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""

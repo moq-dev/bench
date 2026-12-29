@@ -106,6 +106,13 @@ class Registry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "is not epoch 3"):
             registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[2].policy))
 
+    def test_epoch_locked_voice_parameters(self):
+        for number, lead, schema in ((3, 1000, 20), (4, 1500, 21)):
+            with self.subTest(epoch=number):
+                epoch = registry.EPOCHS[number]
+                policy = registry.policy(epoch)
+                self.assertEqual((policy["scenarios"]["aec"]["far_lead_ms"], epoch.schema_version), (lead, schema))
+
     def test_refuses_a_registry_that_consumers_would_misread(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
         epoch = dict(first_schema=1, schema_version=1, policy="policy.toml")

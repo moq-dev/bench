@@ -117,6 +117,7 @@ class MoqJs(Live):
             spoke_at = events["utterance_started"]
             played, reply_ms = _clock(folder / "downlink_timestamps.json", len(speaker))
             onset = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[0] * 480
+            last_audible = np.flatnonzero(window_power(speaker) >= VAD_RMS**2)[-1] * 480
             self.assertAlmostEqual(spoke_at - reply_ms - played[onset], AEC["far_lead_ms"], delta=10)
             # The room hears the reply when the caller does, and nothing cancels it.
             # Use what the speaker played, because the player may stretch the reply onto a new delay.
@@ -126,7 +127,7 @@ class MoqJs(Live):
             # Every recorded reflection has to reach the microphone before it closes.
             heard, _ = _clock(folder / "timestamps.json", len(microphone))
             room_ms = AEC["acoustic_delay_ms"] + len(rir) / 48
-            self.assertGreaterEqual(spoke_at + heard[-1], origin + played[-1] + room_ms)
+            self.assertGreaterEqual(spoke_at + heard[-1], origin + played[last_audible] + room_ms)
 
         self.each("aec", check)
 
