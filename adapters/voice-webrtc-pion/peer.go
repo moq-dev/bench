@@ -68,7 +68,7 @@ func newPeer(ctx context.Context, bind string, mux ice.UDPMux, floor time.Durati
 	if err != nil {
 		return nil, err
 	}
-	p := &peer{codec: codec, speaker: speaker{floor: floor}, mediaInterface: interfaceName, incoming: make(chan arrival, 1024),
+	p := &peer{codec: codec, speaker: speaker{floor: floor, blocks: make([]block, 0)}, mediaInterface: interfaceName, incoming: make(chan arrival, 1024),
 		connected: make(chan struct{}, 1), failed: make(chan error, 1)}
 	if p.net, err = stdnet.NewNet(); err != nil {
 		return nil, err

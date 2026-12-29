@@ -81,8 +81,10 @@ async function converse(options, watch, stopped) {
 	});
 	watch(connection.error);
 	const sessions = [];
+	let rebindDetected;
 	connection.status.subscribe((status) => {
 		if (status === "connected") sessions.push(performance.now());
+		if (status === "disconnected" && rebindDetected === undefined) rebindDetected = performance.now();
 	});
 	const transports = new Set();
 	connection.transport.subscribe((transport) => transport && transports.add(transport));
@@ -267,7 +269,7 @@ async function converse(options, watch, stopped) {
 			?? Object.values(encoder.out.catalog.peek()?.audio?.renditions ?? {})[0];
 		if (!rendition) throw Error("no negotiated audio rendition");
 		return {
-			origin, dialed, sessions, transports: [...transports], up: encoder.out.stats.peek(),
+			origin, dialed, sessions, rebindDetected, transports: [...transports], up: encoder.out.stats.peek(),
 			catalog: encoder.out.catalog.peek(), rendition: { codec: rendition.codec, sampleRate: rendition.sampleRate, numberOfChannels: rendition.numberOfChannels },
 			lookahead_ms: sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis(),
 			presentation: { audio_output_ms: speaker.output ? speaker.output * 1000 : 0 },
@@ -290,6 +292,7 @@ async function converse(options, watch, stopped) {
 		origin,
 		dialed,
 		sessions,
+		rebindDetected,
 		transports: [...transports],
 		up: encoder.out.stats.peek(),
 		catalog: encoder.out.catalog.peek(),

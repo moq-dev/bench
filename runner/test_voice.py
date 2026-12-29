@@ -582,6 +582,30 @@ class VoiceRunner(Isolated):
                 with self.assertRaisesRegex(ValueError, "no output device"):
                     self.present(name, None if name in native else SPEAKER, agent=SPEAKER)
 
+    def test_epoch4_nonrecovery_accepts_an_empty_runner_downlink(self):
+        folder = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(folder.cleanup)
+        work = Path(folder.name)
+        origin = 5000.0
+        write_wav(work / "audio.wav", np.zeros(960, "i2"))
+        (work / "timestamps.json").write_text(json.dumps({
+            "origin_ms": origin,
+            "audio": [{"sample": 0, "capture_ms": origin}],
+            "received": [{"sample": 0, "received_ms": origin}],
+        }))
+        write_wav(work / "downlink.wav", np.empty(0, "i2"))
+        (work / "downlink_timestamps.json").write_text(json.dumps({"origin_ms": origin, "audio": []}))
+        (work / "wire_bytes_series.jsonl").write_text("".join(
+            json.dumps({"timestamp_ms": at}) + "\n" for at in (4000, 4500, 6000)
+        ))
+        (work / "metadata.json").write_text("{}")
+        row = matrix.VOICE_ROWS["ws-opus"]
+        manifest = {"agent": {"tts_handoff_ms": []}}
+        present(row, "nat-rebind", manifest, work, allow_empty_downlink=True)
+        evidence = json.loads((work / "presentation.json").read_text())
+        self.assertEqual(evidence["active_ms"][0], origin)
+        self.assertAlmostEqual(evidence["active_ms"][1], origin + 959 / 48)
+
     def test_browser_on_another_device(self):
         # 32 is how Chromium rounds the same speaker for a page without a microphone.
         for bad in (0, 10, 28.9, 32, 60, None, "30"):

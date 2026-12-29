@@ -245,11 +245,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "media_interface": interface,
         "protocol": connection.version().map(|version| version.to_string()),
         "connects": connection.connects(),
-        "rebind_detected_ms": if connection.connects() > 1 {
-            json!(media::monotonic_ms())
-        } else {
-            Value::Null
-        },
+        "rebind_detected_ms": Value::Null,
         "encoded_bytes": {"up": traffic.sent()},
         "versions": {"moq": crate::moq_revision()?},
     });
@@ -314,9 +310,6 @@ async fn play(
     let mut playing = None;
     let mut retired = None;
     while let Some(block) = pcm.read().await {
-        if let Some(sender) = first.take() {
-            let _ = sender.send(());
-        }
         let samples: Vec<i16> = block
             .data
             .iter()
@@ -326,6 +319,9 @@ async fn play(
         capture.push(at_ms, &samples);
         match player.stats().audio {
             Some(audio) if playing.is_none() => {
+                if let Some(sender) = first.take() {
+                    let _ = sender.send(());
+                }
                 let catalog = player.catalog().context("playing without a catalog")?;
                 playing = Some((audio.decoder, Negotiated::read(&catalog)?));
             }

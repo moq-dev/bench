@@ -256,7 +256,7 @@ func runCaller(ctx context.Context, o options) error {
 		return err
 	}
 
-	var player speaker
+	player := speaker{blocks: make([]block, 0)}
 	var burst float64
 	var received int
 	hearCtx := ctx
@@ -283,7 +283,7 @@ func runCaller(ctx context.Context, o options) error {
 			}, map[string]any{}); err != nil {
 				return err
 			}
-			if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": now()}, false); err != nil {
+			if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": origin}, false); err != nil {
 				return err
 			}
 			return nil

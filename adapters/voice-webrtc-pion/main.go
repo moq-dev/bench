@@ -548,16 +548,18 @@ func (c *config) caller(ctx context.Context) error {
 			p.fail(fmt.Errorf("ICE restart: %w", err))
 		}
 	}
-	// Epoch 3 retained its adapter-side ICE restart. Epoch 4 observes only the
-	// shipped Pion state and lets the shared harness score a non-recovered path.
-	if c.Epoch < 4 {
-		p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
-			if s != webrtc.ICEConnectionStateDisconnected {
-				return
-			}
-			p.Lock()
+	// Epoch 4 observes the shipped Pion state without restarting ICE. Epoch 3
+	// retains its adapter-side ICE restart after recording the same event.
+	p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
+		if s != webrtc.ICEConnectionStateDisconnected {
+			return
+		}
+		p.Lock()
+		if p.rebindDetected == 0 {
 			p.rebindDetected = monotonicMS(time.Now())
-			p.Unlock()
+		}
+		p.Unlock()
+		if c.Epoch < 4 {
 			go func() {
 				host, _, _ := net.SplitHostPort(p.selected().Local)
 				if host != "" {
@@ -567,8 +569,8 @@ func (c *config) caller(ctx context.Context) error {
 				}
 				restartICE()
 			}()
-		})
-	}
+		}
+	})
 	failures := make(chan error, 3)
 	var workers sync.WaitGroup
 	live, hangup := context.WithCancel(ctx)

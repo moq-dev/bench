@@ -208,11 +208,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "tts_handoff_ms": tts_handoff_ms,
         "received_bytes": heard.stats().bytes,
         "versions": {"moq": crate::moq_revision()?},
-        "rebind_detected_ms": if peers.history().len() > 1 {
-            json!(media::monotonic_ms())
-        } else {
-            Value::Null
-        },
+        "rebind_detected_ms": Value::Null,
     });
     if let Hop::Relay(relay, _, _) = &hop {
         manifest["versions"]["moq-relay"] = relay.version.clone().into();
