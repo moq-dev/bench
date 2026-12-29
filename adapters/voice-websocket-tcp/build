@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")"
-mkdir -p ../../.tmp
-flock ../../.tmp/voice-websocket-tcp.lock go build -o ../../.tmp/voice-websocket-tcp .
+cd "$(dirname "$0")/../.."
+exec python3 -m adapters.compile voice-websocket-tcp

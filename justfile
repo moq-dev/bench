@@ -34,11 +34,21 @@ av *args:
 voice *args:
 	python3 -m runner.voice "${BENCH_OUTPUT:-runs/voice-epoch-3/new-run}" "$@"
 
-# Build synthetic site data locally.
+# Build the site using BENCH_DATA or temporary synthetic data.
 site:
-	rm -rf .tmp/site-data site/dist
-	python3 -m publish synthetic .tmp/site-data
-	cd site && bun install --frozen-lockfile && BENCH_DATA=$PWD/../.tmp/site-data bun run build
+	#!/usr/bin/env bash
+	set -euo pipefail
+	site/scripts/install
+	if [[ -z ${BENCH_DATA:-} ]]; then
+	    work=$(mktemp -d)
+	    trap 'rm -rf "$work"' EXIT
+	    export BENCH_DATA=$work/data
+	    python3 -m publish synthetic "$BENCH_DATA"
+	else
+	    BENCH_DATA=$(realpath "$BENCH_DATA")
+	fi
+	rm -rf site/dist
+	bun run --cwd site build
 
 # Run PR-tier checks via quest test.
 check *args:

@@ -116,7 +116,8 @@ export async function build(environment: Record<string, string | undefined>) {
 	const out = mkdtempSync(join(site, ".astro/test-"));
 	const child = Bun.spawn(["bun", "astro", "build", "--outDir", out], {
 		cwd: site,
-		env: { ...process.env, BENCH_DATA: undefined, BENCH_PUBLIC: undefined, ...environment },
+		// The data tests parallelize whole builds. A full Rayon pool in each can exhaust the host's threads.
+		env: { ...process.env, RAYON_NUM_THREADS: "1", BENCH_DATA: undefined, BENCH_PUBLIC: undefined, ...environment },
 		stdout: "pipe",
 		stderr: "pipe",
 	});

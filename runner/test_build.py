@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -50,6 +51,49 @@ def built(programs, runtimes=()):
             yield
         if ran.read_text():
             raise AssertionError(ran.read_text())
+
+
+class SharedBuild(unittest.TestCase):
+    def test_checkouts_share_only_matching_builds(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        repo = Path(__file__).resolve().parents[1]
+        name = "voice-websocket-tcp"
+        left, right = root / "left", root / "right"
+        for path in ("runner/__init__.py", "runner/build_cache.py", "adapters/compile.py",
+                     f"adapters/{name}/build", f"adapters/{name}/go.mod", f"adapters/{name}/go.sum"):
+            (left / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / path, left / path)
+        src = left / "adapters" / name / "main.go"
+        src.write_text("one")
+        shutil.copytree(left, right)
+        go = script(root / "bin/go", """
+set -eu
+while [ "$1" != -o ]; do shift; done
+cat main.go > "$2"
+echo build >> "$BENCH_CACHE_DIR/log"
+test ! -e "$BENCH_CACHE_DIR/fail"
+""")
+        env = os.environ | dict(BENCH_CACHE_DIR=str(root), PATH=f"{go.parent}:{os.environ['PATH']}", PYTHONPATH=str(repo))
+
+        def compile_in(tree):
+            subprocess.run([tree / "adapters" / name / "build"], env=env, check=True, capture_output=True)
+            return tree / ".tmp" / name
+
+        with ThreadPoolExecutor(2) as pool:
+            a, b = pool.map(compile_in, (left, right))
+        self.assertTrue(a.samefile(b))
+        self.assertEqual((root / "log").read_text(), "build\n")
+        src.write_text("two")
+        (root / "fail").touch()
+        with self.assertRaises(subprocess.CalledProcessError):
+            compile_in(left)
+        self.assertTrue(a.samefile(b))
+        (root / "fail").unlink()
+        self.assertEqual(compile_in(left).read_text(), "two")
+        self.assertEqual(b.read_text(), "one")
+        src.write_text("one")
+        self.assertTrue(compile_in(left).samefile(b))
+        self.assertEqual((root / "log").read_text().splitlines(), ["build"] * 3)
 
 
 class Build(Isolated):
