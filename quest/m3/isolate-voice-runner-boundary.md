@@ -10,9 +10,8 @@ all Voice adapters with role-isolated read-only (`0o444`) audio inputs and
 `--peer-audio-ms`, making asset and AEC policy metadata runner-stamped instead
 of adapter-echoed, and enforcing the scrubbed adapter environment +
 compiler-free `PATH` guard (`AGENTS.md` Rules 2, 4, and 5) without changing
-published Voice schemas. (Like `/quest/m3/isolate-av-runner-boundary.md`, this
-closes contract-boundary and ambient-env exposure without per-role kernel mount
-namespaces.)
+published Voice schemas. Like the A/V runner, this closes contract-boundary
+and ambient-env exposure without per-role kernel mount namespaces.
 
 ## Plan
 
@@ -141,7 +140,6 @@ Implementation steps:
 
 ## Related
 
-- [Isolate A/V runner evidence, profile, and adapter environment](/quest/m3/isolate-av-runner-boundary.md) - sibling A/V isolation sharing `runner/supervisor.py`'s env/compiler-trap helpers
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - consumer of the simplified `--aec-rir-wav` + `echo_gain` AEC contract
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually retires `adapters/voice-moq-native` altogether
 - [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md) - downstream Epoch 2 supervision unification
