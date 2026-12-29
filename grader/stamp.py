@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .audio import RATE, VOICE_PILOT_AMPLITUDE, pilot, read_wav, write_wav
+from .audio import AV_PILOT, RATE, VOICE_PILOT, pilot, read_wav, write_wav
 from .y4m import FPS, Stream, Video, barcode
 
 VIDEO = (
@@ -104,15 +104,13 @@ def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
             source = files[asset["id"]]
             samples = read_wav(source)
             if asset["role"] in {"caller_prompt", "downlink_reply", "barge_in"}:
-                samples = np.clip(samples.astype(np.int32) + pilot(len(samples)), -32768, 32767).astype("<i2")
+                samples = np.clip(samples.astype(np.int32) + pilot(len(samples), VOICE_PILOT), -32768, 32767).astype("<i2")
             name = asset["path"]
             write_wav(staged / name, samples)
             written.append(dict(asset))
         corpus = dict(manifest)
         corpus["manifest_sha256"] = VOICE_MANIFEST[1]
-        corpus["pilot_chip_rate_hz"] = 6000
-        corpus["pilot_amplitude"] = VOICE_PILOT_AMPLITUDE
-        corpus["pilot_seed"] = 1
+        corpus.update(VOICE_PILOT)
         corpus["assets"] = written
         (staged / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
         result = staged / "result"
@@ -154,14 +152,32 @@ def fetch(cache: Path, asset: tuple[str, str]) -> Path:
     return path
 
 
-def stamp(video: Video | Stream, speech: np.ndarray, output: Path, durations=()):
+def stamp(video: Video | Stream, speech: np.ndarray, output: Path, durations=(), *, duration=None, decoder=None):
+    """Publish all requested lengths together, only after the decoder succeeds."""
+    if duration is not None and durations:
+        raise ValueError("choose either a single duration or multiple durations")
+    for seconds in durations if duration is None else (duration,):
+        if type(seconds) is not int or not 0 < seconds * FPS <= 2**16:
+            raise ValueError("duration must fit positive playback and 16-bit frame IDs")
+    if output.exists() and (not output.is_dir() or any(output.iterdir())):
+        raise FileExistsError(f"fixture already exists: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=f".{output.name}.") as temp:
+        staged = Path(temp) / "result"
+        _stamp(video, speech, staged, durations, duration)
+        if decoder is not None and decoder.wait():
+            raise subprocess.CalledProcessError(decoder.returncode, decoder.args)
+        staged.rename(output)
+
+
+def _stamp(video, speech, output, durations, duration):
     """Assign IDs after frame-rate conversion and mix a unique pilot into speech."""
     if (video.width, video.height, video.rate) != (1280, 720, "30:1"):
         raise ValueError("expected a nonempty 720p30 fixture")
     if not len(speech):
         raise ValueError("missing speech")
     # Each shorter fixture is a prefix of the longest, including the pilot.
-    targets = {seconds * FPS: output / str(seconds) for seconds in durations} or {None: output}
+    targets = {seconds * FPS: output / str(seconds) for seconds in durations} or {duration * FPS if duration else None: output}
     frames = 0
     with ExitStack() as stack:
         writers = {}
@@ -178,12 +194,16 @@ def stamp(video: Video | Stream, speech: np.ndarray, output: Path, durations=())
                     out.write(strip)
                     out.write(memoryview(frame)[len(strip):])
             frames += 1
-    if not frames or (durations and frames != max(targets)):
+    if not frames or (None not in targets and frames != max(targets)):
         raise ValueError("incomplete 720p30 fixture")
     count = frames * RATE // FPS
-    samples = np.resize(speech, count) * 0.98 + pilot(count)
+    samples = np.resize(speech, count) * 0.98 + pilot(count, AV_PILOT)
     for limit, directory in targets.items():
-        write_wav(directory / "audio.wav", samples[:(limit or frames) * RATE // FPS])
+        expected = limit or frames
+        length = expected * RATE // FPS
+        write_wav(directory / "audio.wav", samples[:length])
+        if len(Video(directory / "video.y4m")) != expected or len(read_wav(directory / "audio.wav")) != length:
+            raise ValueError(f"incomplete fixture at {directory}")
 
 
 def main():
@@ -225,9 +245,7 @@ def main():
     speech = read_wav(fetch(args.cache, SPEECH))
     # Raw 720p is 41 MB/s, so stamp it as it is decoded instead of storing it twice.
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as decoder:
-        stamp(Stream(decoder.stdout), speech, args.output, args.durations or ())
-    if decoder.returncode:
-        raise subprocess.CalledProcessError(decoder.returncode, command)
+        stamp(Stream(decoder.stdout), speech, args.output, args.durations or (), duration=args.duration, decoder=decoder)
 
 
 if __name__ == "__main__":

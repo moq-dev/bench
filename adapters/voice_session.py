@@ -36,7 +36,8 @@ def configure():
     parser.add_argument("--tts-speed", type=float, required=True)
     args = parse_call(parser)
     config = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
-    assets = {asset["id"]: asset for asset in json.loads((args.input_dir / "corpus.json").read_text())["assets"]}
+    corpus = json.loads((args.input_dir / "corpus.json").read_text())
+    assets = {asset["id"]: asset for asset in corpus["assets"]}
     for key in ("uplink", "downlink"):
         config[key] = str(args.input_dir / assets[config[f"{key}_asset"]]["path"])
     config["metadata"] = {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
@@ -46,7 +47,7 @@ def configure():
         near, reply, rir = (read_wav(args.input_dir / assets[key]["path"])
                             for key in (args.uplink_asset, args.downlink_asset, aec["rir_asset_id"]))
         delay_ms = aec["acoustic_delay_ms"]
-        config["gain"] = echo_gain(near, reply, rir, delay_ms, aec["enr_db"])
+        config["gain"] = echo_gain(near, reply, rir, delay_ms, aec["enr_db"], corpus)
         config["impulse"] = str(args.control_dir / "impulse.f32")
         impulse(rir, delay_ms, config["gain"]).tofile(config["impulse"])
     path = args.control_dir / f"{args.role}.config.json"

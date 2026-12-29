@@ -18,7 +18,8 @@ STEP = RATE // 100
 # strict end of the shortest silence that listeners notice in noise, 2 to 3 ms (Moore 1993,
 # https://doi.org/10.1111/j.1749-6632.1993.tb22964.x).
 MAX_WAIT_MS = 2
-VOICE_PILOT_AMPLITUDE = 400
+AV_PILOT = dict(pilot_seed=1, pilot_amplitude=400, pilot_chip_rate_hz=6000)
+VOICE_PILOT = AV_PILOT.copy()
 
 
 def read_wav(path: Path) -> np.ndarray:
@@ -53,15 +54,21 @@ def similarity(reference, chunk):
     return np.dot(reference, chunk) / (max(np.linalg.norm(reference), 1) * norm)
 
 
-def pilot(samples, corpus=None):
-    """Return the deterministic 6 kchip/s pilot sequence used by both stampers."""
-    config = corpus if isinstance(corpus, dict) else {}
-    seed = int(config.get("pilot_seed", 1))
-    amplitude = int(config.get("pilot_amplitude", VOICE_PILOT_AMPLITUDE))
-    return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + 7) // 8).repeat(8)[:samples]
+def pilot(samples, corpus):
+    """Generate only the pilot specified by the stamped fixture."""
+    if not isinstance(corpus, dict):
+        raise ValueError("missing pilot configuration")
+    for key in AV_PILOT:
+        if type(corpus.get(key)) is not int:
+            raise ValueError(f"missing or invalid {key}")
+    seed, amplitude, rate = corpus["pilot_seed"], corpus["pilot_amplitude"], corpus["pilot_chip_rate_hz"]
+    if seed < 0 or not 0 < amplitude <= 32767 or rate != 6000:
+        raise ValueError("unsupported pilot configuration")
+    chip = RATE // rate
+    return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + chip - 1) // chip).repeat(chip)[:samples]
 
 
-def cancel_matches(capture, reference, matches, corpus=None, *, fit_gain=False):
+def cancel_matches(capture, reference, matches, corpus, *, fit_gain=False):
     clean = np.array(capture, dtype=np.float64)
     chips = pilot(len(reference), corpus)
     whole = len(reference) // STEP * STEP
@@ -110,7 +117,7 @@ def locate(reference, captured, clock):
     from .voice.align import locate as track
     from .voice.score import _unstamp
 
-    return track(reference, _unstamp(reference, {}), captured, clock) if len(captured) else {}
+    return track(reference, _unstamp(reference, AV_PILOT), captured, clock) if len(captured) else {}
 
 
 def window(latency, clock, first=0):
@@ -224,7 +231,7 @@ def score(reference, captured, clock, matches, latency, temp: Path, warmup_s=0):
     # Keep those samples out of the meters even when the stall counts as silence.
     warmup_end = max((pos + STEP for sample, pos in matches.items() if sample // STEP < first), default=0)
     region = playout_region(latency, clock, first, warmup_end=warmup_end)
-    clean = cancel_matches(captured, reference, scored)
+    clean = cancel_matches(captured, reference, scored, AV_PILOT)
     playout = materialize_playout(clean[region], clock[region])
     return {
         **perceptual.score(captured[region], playout),

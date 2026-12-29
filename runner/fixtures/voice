@@ -173,6 +173,7 @@ def main():
             handoffs = []
             peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs),
                                fixture.get("burst", 0))
+        metadata["burst_origin_ms"] = handoffs[0]
         record(args.output_dir, "audio.wav", "timestamps.json", handoffs[0],
                received=[{"sample": 0, "received_ms": handoffs[0] + 7}])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
@@ -199,6 +200,7 @@ def main():
         manifest.update(json.loads(os.environ.get("FIXTURE_CALLER", "{}")))
         if args.call_mode == "aec":
             metadata.update(args.aec_params)
+            metadata["render_tap"] = True
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
 

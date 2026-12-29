@@ -530,7 +530,7 @@ class VoiceRunner(Isolated):
                 raw[stamps]["received"] = [dict(sample=960 * i, received_ms=origin + at - lead) for i, at in enumerate(times)]
             (work / stamps).write_text(json.dumps(raw[stamps]))
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
-        (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
+        (work / "metadata.json").write_text(json.dumps(dict(burst_origin_ms=origin if burst is None else burst)))
         manifest = dict(agent=dict(tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))

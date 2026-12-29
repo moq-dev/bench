@@ -85,9 +85,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
             raise mismatch("rebind_ms", "non-negative timestamp", observed, "missing observed NAT rebind timing")
         # Adapter metadata is untrusted. The supervisor's measured
         # transition is the sole timestamp used by the grader.
-        metadata.pop("rebind_ms", None)
-        metadata.pop("ip_rebind_ms", None)
-        metadata.update(rebind_ms=observed, ip_rebind_ms=observed)
+        metadata["rebind_ms"] = observed
         metadata["rebind_window_ms"] = 500
     metadata.update(scenario=cell.profile, scenario_kind=policy["kind"])
     metadata_path.write_text(json.dumps(metadata))

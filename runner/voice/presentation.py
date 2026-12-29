@@ -32,7 +32,8 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
     reply, played = _log(work, "downlink.wav", "downlink_timestamps.json", window)
     metadata = json.loads((work / "metadata.json").read_text())
     handoff = manifest["agent"]["tts_handoff_ms"][0]
-    if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
+    burst = metadata.get("burst_origin_ms")
+    if type(burst) not in (int, float) or not all(abs(origin - handoff) <= 1 for origin in (reply["origin_ms"], burst)):
         raise ValueError("the reply must be timed from the agent's first hand-off")
     # The agent feeds a recognizer. It has no speaker to wait for.
     if manifest["agent"].get("presentation") is not None:

@@ -20,6 +20,8 @@ def validate(report):
     if version not in SUPPORTED_SCHEMA_VERSIONS or report.get("suite") != SUITE or epoch is None or version < epoch.first_schema:
         raise ValueError("unsupported voice report schema")
     sections = [value for value in (report.get("uplink"), report.get("downlink")) if isinstance(value, dict)]
+    if version >= 19 and len(sections) != 2:
+        raise ValueError("voice report requires both uplink and downlink")
     if not sections:
         raise ValueError("voice report has no media section")
     aec = report.get("aec")

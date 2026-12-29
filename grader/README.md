@@ -92,6 +92,8 @@ stamper loops the raw clip before assigning unique frame IDs and generates
 one continuous pilot for the requested number of whole seconds.
 `grader/stamp .tmp/sources --durations 40 60 65 70` decodes once and writes
 the same fixtures under `.tmp/sources/40`, `.tmp/sources/60` and so on.
+Use a new or empty output directory. The stamper publishes all requested
+lengths together after FFmpeg succeeds and the frame and sample counts match.
 
 `grader/grade` also accepts `--drop-ms <ms>` and `--recovery-ms <ms>` (both
 relative to source start, inside the scored clip) to compute sustained recovery
@@ -266,6 +268,13 @@ the whole batch before publishing.
 `grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`.
 `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects a fixture stamped from another manifest.
+The stamped `corpus.json` must specify the pilot seed, amplitude and chip rate for the epoch.
+
+Each capture needs `audio.wav`, `timestamps.json`, `downlink.wav`, `downlink_timestamps.json`
+and `metadata.json`. Metadata names the `scenario`, `uplink_asset_id`, `downlink_asset_id`
+and `burst_origin_ms`. For `aec`, include `rir_asset_id`, `far_lead_ms`, `acoustic_delay_ms`,
+`enr_db` and `render_tap: true`. For `nat-rebind`, supply the measured `rebind_ms` and use
+a caller asset with `word_timestamps_ms`.
 
 `conversation.wav` places what the agent received on the caller's clock, so late speech sounds
 late for every stack. `reply.wav` and `reply-timeline.jsonl` do the same for the reply, counted
