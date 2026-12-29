@@ -111,9 +111,7 @@ def _signaling(data, media, p2p, rebind_at_ms):
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
                    expected_interface: str | None = None, require_rebind: bool = False,
-                   rebind_at_ms: float | None = None, rebinds: int = 0,
-                   allow_nonrecovery: bool = False, epoch: int = 3,
-                   diagnostic: bool = False) -> VoiceManifest:
+                   rebind_at_ms: float | None = None, diagnostic: bool = False) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
@@ -176,9 +174,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     elif type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
         raise mismatch("max_latency_ms", max_latency_ms, observed_latency, "max_latency_ms was not observed")
     encoded = data.get("encoded_bytes")
-    down_ok = allow_nonrecovery and epoch >= 4 and require_rebind and rebinds == 0
-    if not isinstance(encoded, dict) or type(encoded.get("up")) is not int or encoded["up"] <= 0 or (
-            type(encoded.get("down")) is not int or encoded["down"] < (0 if down_ok else 1)):
+    if not isinstance(encoded, dict) or any(type(encoded.get(direction)) is not int or encoded[direction] <= 0 for direction in ("up", "down")):
         raise mismatch("encoded_bytes", "positive up and down", encoded, "runtime encoded byte counters are required")
     bitrate = data.get("bitrate_bps")
     if type(bitrate) is not int or bitrate <= 0:
@@ -218,14 +214,6 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
             raise mismatch(f"versions.{name}", "pinned version or commit", pin, "invalid runtime component pin")
         if component in ("moq", "moq-relay") and pin != expected_moq:
             raise mismatch(f"versions.{name}", expected_moq, pin, f"wrong {component} revision")
-    if epoch >= 4:
-        if "rebind_detected_ms" not in data:
-            raise mismatch("rebind_detected_ms", "null or finite non-negative timestamp", "missing",
-                           "caller must report whether it detected the address rotation")
-        detected = data.get("rebind_detected_ms")
-        if detected is not None and (type(detected) not in (int, float) or not math.isfinite(detected) or detected < 0):
-            raise mismatch("rebind_detected_ms", "null or finite non-negative timestamp", detected,
-                           "invalid runtime rebind detection")
     hop = data.get("hop", data.get("ice_pair"))
     if not isinstance(hop, dict) or _endpoint(hop.get("remote")) is None:
         raise mismatch("hop", "address pair", hop, "missing runtime media hop")
@@ -241,8 +229,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     if expected.transport == "webrtc-udp":
         if require_rebind and (type(rebind_at_ms) not in (int, float) or not 0 <= rebind_at_ms < math.inf):
             raise mismatch("phase_evidence.rebound_ms", "finite non-negative timestamp", rebind_at_ms, "invalid rebind time")
-        _signaling(data, hop["remote"], expected.topology == "p2p",
-                   rebind_at_ms if require_rebind and not (allow_nonrecovery and rebinds == 0) else None)
+        _signaling(data, hop["remote"], expected.topology == "p2p", rebind_at_ms if require_rebind else None)
     if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
         raise mismatch("fallback/renegotiated", (False, False), (data.get("fallback"), data.get("renegotiated")),
                        "Voice adapter fallback or renegotiation invalidates the run")
@@ -263,12 +250,10 @@ TTS_TOLERANCE_MS = 100
 # No chunk may stall for as long as the shortest downlink blackout.
 TTS_STALL_MS = 500
 
-def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float,
-                     allow_empty: bool = False) -> None:
+
+def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float) -> None:
     """Require the agent's observed chunk hand-offs to follow the shared synthesis schedule."""
     handoffs = json.loads((work / "agent.json").read_text()).get("tts_handoff_ms")
-    if allow_empty and handoffs in (None, []):
-        return
     if not isinstance(handoffs, list) or any(type(at) not in (int, float) or not math.isfinite(at) for at in handoffs):
         raise mismatch("tts_handoff_ms", "finite timestamps", handoffs, "agent did not observe its synthesis hand-offs")
     if len(handoffs) != math.ceil(reply_ms / TTS_CHUNK_MS):
@@ -293,8 +278,7 @@ def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: floa
                        "synthesis fell behind the shared schedule")
 
 
-def merge_roles(work: Path, target: str, *, allow_nonrecovery: bool = False, epoch: int = 3,
-                rebinds: int = 0) -> dict:
+def merge_roles(work: Path, target: str) -> dict:
     """Combine observations at the senders, rejecting conflicting session data."""
     caller = json.loads((work / "caller/caller.json").read_text())
     agent = json.loads((work / "agent/agent.json").read_text())
@@ -312,9 +296,7 @@ def merge_roles(work: Path, target: str, *, allow_nonrecovery: bool = False, epo
                 raise mismatch(f"{role}.{key}", caller[key], data[key], "endpoint disagreement")
         counters = data.get("encoded_bytes")
         count = counters.get(direction) if isinstance(counters, dict) else None
-        empty_down = (role == "agent" and direction == "down" and allow_nonrecovery and epoch >= 4
-                      and rebinds == 0)
-        if type(count) is not int or count < (0 if empty_down else 1):
+        if type(count) is not int or count <= 0:
             raise mismatch(f"{role}.encoded_bytes.{direction}", "> 0", count, "missing encoded byte count")
         encoded[direction] = count
         if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
@@ -339,8 +321,7 @@ def merge_roles(work: Path, target: str, *, allow_nonrecovery: bool = False, epo
     caller["agent"] = agent
     (work / "adapter.json").write_text(json.dumps(caller))
     metadata = {}
-    owned = {"scenario", "scenario_kind", "rebind_ms", "ip_rebind_ms", "rebind_window_ms", "rebinds",
-             "rebind_detected_ms", "rebind_outage",
+    owned = {"scenario", "scenario_kind", "rebind_ms", "ip_rebind_ms", "rebind_window_ms",
              "uplink_asset_id", "downlink_asset_id", "echo_gain", *AEC_KEYS}
     for role in ("caller", "agent"):
         path = work / role / f"{role}.metadata.json"

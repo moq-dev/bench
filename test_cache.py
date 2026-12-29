@@ -190,10 +190,12 @@ class CacheScopes(unittest.TestCase):
                 self.assertEqual(sorted(str(p) for p in seen if not covers(task, p)), [])
 
     def test_scans(self):
-        for name in ("shipping-chromium", "build", "build-live", "install-scripts", "voice-runner"):
+        for name in ("shipping-chromium", "integrity-lint", "build", "build-live", "install-scripts", "voice-runner"):
             task = CONFIG["tests"][name]
             if name == "install-scripts":
                 patterns = [f"**/{file}" for file in INSTALL]
+            elif name == "integrity-lint":
+                patterns = ["adapters/**", "quest/**"]
             elif name == "voice-runner":
                 # The registry checks execute permission without importing the launchers.
                 patterns = ["adapters/voice-*/run"]

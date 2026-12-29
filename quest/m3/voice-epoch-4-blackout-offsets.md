@@ -56,9 +56,6 @@ Implementation steps:
       binds bands to the requested seed independent of DOM selection changes.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Revert PR #278 to restore clean Voice Epoch 3 and unblock Epoch 4](/quest/m3/revert-voice-epoch-4-rebind-and-clocks.md) - reverts `#278`'s conflicting offset edits first
 
 ## Hosts
 
