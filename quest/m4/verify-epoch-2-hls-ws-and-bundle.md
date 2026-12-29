@@ -6,8 +6,9 @@ Rehearse and verify the integrated Epoch 2 playback arms (`moq-js-ws`,
 `hls-ll`, `hls-classic`) alongside existing Epoch 1 A/V rows on
 `profiles/epoch-2/` (`clean`, `av-bloat`, `cellular-step`) and the static
 consumer JS bundle-size comparison end-to-end on Linux, cut the active A/V
-default over from Epoch 1 to Epoch 2 (`EPOCH = 2`) only once all arms pass
-`AGENTS.md` anti-tamper invariants and Epoch 1/2 site compatibility, and close
+default over from Epoch 1 to Epoch 2 (`active = 2` in `profiles/av/epochs.toml`)
+only once all arms pass `AGENTS.md` anti-tamper invariants and Epoch 1/2 site
+compatibility, and close
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228).
 
 ## Plan

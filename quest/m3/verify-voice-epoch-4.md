@@ -5,9 +5,9 @@
 Rehearse the complete staged Voice Epoch 4 matrix (`#248`–`#252`, harness-owned
 agent clocks, unified browser AEC room, incommensurate pilot, and per-seed
 blackout offsets) end-to-end on Linux and `nixos`, verify backward
-compatibility with retained Voice Epochs 1–3 on `bench.moq.dev`, remove the
-temporary Epoch 3 adapter compatibility branches, and cut the active Voice
-default over to Epoch 4.
+compatibility with retained Voice Epochs 1–3 on `bench.moq.dev`, and cut the
+active Voice default over to Epoch 4 safely (deleting temporary Epoch 3 adapter
+compatibility branches only after the post-merge rehearsal is green).
 
 ## Plan
 
@@ -21,10 +21,13 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 Implementation steps:
 
 - **Add pre-cutover `nixos` rehearsal support to `.github/workflows/bench.yml`**:
-  - Add an optional `epoch` workflow_dispatch input honored **only** when
-    `action == 'rehearse'` (forwarding `--epoch <N>` to `python3 -m
-    runner.voice`), so staged Voice Epoch 4 can be rehearsed end-to-end on the
-    `nixos` benchmark host **before** flipping `active = 4` on `main`.
+  - Add an optional `epoch` `workflow_dispatch` input honored **only** when
+    `action == 'rehearse'`, forwarding `--epoch <N>` to **both**
+    `python3 -m runner.voice` and `python3 -m publish check --suite voice` (adding
+    `--epoch` support to `publish/voice.py` / `publish/__main__.py` for
+    rehearsals), so staged Voice Epoch 4 can be measured and validated
+    end-to-end on the `nixos` benchmark host **before** flipping `active = 4`
+    on `main`.
 - **Rehearse the full staged Voice Epoch 4 matrix (`--epoch 4`)** on Linux /
   `nixos` and verify:
   - Every Clean seed passes objective capture integrity gates (`AGENTS.md` Rule
@@ -44,17 +47,22 @@ Implementation steps:
     Voice Epoch 4 bundle and verify every page, chart, audio player, and
     `publish report` output renders cleanly (including older Epochs 1–3
     `run.json` files without embedded table metadata).
-- **Cut over active default and remove temporary Epoch 3 adapter branches**:
-  - Once the `nixos` rehearsal is green, flip `active = 4` in
-    `profiles/voice/epochs.toml` (leaving `profiles/voice-epoch-{1,2,3}/`
-    immutable per `AGENTS.md` Rule 6).
-  - Delete the temporary `--epoch 3` adapter compatibility branches (old MoQ JS
-    Web Audio room, old `nat-rebind` watchers, old agent 1× pacing loops) from
-    the Voice adapters, and update `runner/README.md`, `grader/README.md`, and
-    `publish/README.md`.
+- **Cut over active default safely with atomic rollback**:
+  - Once the pre-cutover `--epoch 4` `nixos` rehearsal is green, flip
+    `active = 4` in `profiles/voice/epochs.toml` (leaving
+    `profiles/voice-epoch-{1,2,3}/` immutable per `AGENTS.md` Rule 6) and
+    update `runner/README.md`, `grader/README.md`, and `publish/README.md`—
+    keeping the `--epoch 3` adapter compatibility branches intact through this
+    cutover commit so reverting the cutover commit restores Voice Epoch 3
+    cleanly without breaking the monthly cron.
   - After merge (well clear of the monthly `0 8 2 * *` cron), dispatch
     `.github/workflows/bench.yml` (`rehearse` on `voice`) with default inputs;
-    if it fails, immediately revert the `active = 4` flip before the next cron.
+    if it fails, immediately revert the whole cutover commit before the next
+    cron.
+  - Only after the post-merge default `nixos` rehearsal is green, delete the
+    now-obsolete Epoch 3 adapter compatibility branches (old MoQ JS Web Audio
+    room, old `nat-rebind` watchers, old agent 1× pacing loops) in a follow-up
+    cleanup PR.
 - Run `just check` and `just ci`.
 
 ## Required
