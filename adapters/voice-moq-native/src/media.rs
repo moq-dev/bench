@@ -84,13 +84,7 @@ impl Capture {
     }
 
     /// Save the samples and their clock, which holds whatever else this role logs.
-    pub fn write(
-        &self,
-        wav: &Path,
-        timestamps: &Path,
-        mut clock: Value,
-        raw: bool,
-    ) -> anyhow::Result<()> {
+    pub fn write(&self, wav: &Path, timestamps: &Path, mut clock: Value) -> anyhow::Result<()> {
         let spec = hound::WavSpec {
             channels: 1,
             sample_rate: RATE,
@@ -102,16 +96,11 @@ impl Capture {
             writer.write_sample(*sample)?;
         }
         writer.finalize()?;
-        if !raw {
-            clock["audio"] = self
-                .blocks
-                .iter()
-                .map(|(sample, at)| json!({"sample": sample, "capture_ms": at}))
-                .collect();
-        }
-        if raw {
-            clock["received"] = Value::Array(self.received());
-        }
+        clock["audio"] = self
+            .blocks
+            .iter()
+            .map(|(sample, at)| json!({"sample": sample, "capture_ms": at}))
+            .collect();
         Ok(std::fs::write(timestamps, serde_json::to_vec(&clock)?)?)
     }
 }

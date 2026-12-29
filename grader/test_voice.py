@@ -25,7 +25,7 @@ from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
-from .voice.clock import _receipt_clocks, manifests
+from .voice.clock import manifests
 
 
 def setUpModule():
@@ -158,6 +158,19 @@ class Registry(unittest.TestCase):
         # Schema 1 came before the barge-in scorer.
         validate(dict(report, schema_version=1, downlink={**section, "barge_in_stop_ms": -1}))
 
+    def test_max_latency_scenarios_keep_their_base_kind(self):
+        kinds = registry._kinds(registry.ACTIVE)
+        self.assertEqual(kinds["blackout-500-mid-max-150"], "uplink-blackout")
+        self.assertEqual(kinds["clean-max-3000"], "clean")
+
+    def test_non_mapping_sections_are_rejected(self):
+        section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+        report = dict(suite="voice", epoch=1, schema_version=3, uplink=section)
+        with self.assertRaisesRegex(ValueError, "invalid voice metric downlink"):
+            validate({**report, "downlink": 7})
+        with self.assertRaisesRegex(ValueError, "invalid voice metric downlink.latency_ms"):
+            validate({**report, "downlink": {"latency_ms": 7}})
+
 
 class VoiceGolden(unittest.TestCase):
     def test_caller_and_reply_meters_ignore_recording_slack(self):
@@ -286,24 +299,6 @@ class VoiceGolden(unittest.TestCase):
         caller = to_caller_ms(clock + 70, {0: 0, 960: 480})
         self.assertEqual(_transcript_words(result, caller), ([("hello", 0), ("world", 20)], {0, 2}))
         np.testing.assert_array_equal(to_caller_ms(clock, {}), clock)
-
-    def test_shared_receipt_projection_honors_min_latency_floor(self):
-        data = {
-            "origin_ms": 1000,
-            "min_latency_ms": 100,
-            "received": [
-                {"sample": 0, "received_ms": 1020},
-                {"sample": 960, "received_ms": 1010},
-                {"sample": 1920, "received_ms": 1050},
-            ],
-        }
-        paced, arrival, origin = _receipt_clocks(data, 2880)
-        self.assertEqual(origin, 1000)
-        np.testing.assert_allclose(arrival[[0, 960, 1920]], [20, 20, 50])
-        self.assertAlmostEqual(paced[0], 120)
-        self.assertAlmostEqual(paced[960], 140)
-        self.assertAlmostEqual(paced[1920], 160)
-        self.assertTrue(np.all(np.diff(paced) > 0))
 
     def test_barge_in_clock_gap_is_silence(self):
         samples = np.zeros(48_000, dtype=np.int16)

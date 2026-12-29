@@ -22,7 +22,7 @@ Implementation steps:
 
 - **Stage `recovery_timeout_ms = 5000` in `profiles/voice-epoch-4/policy.toml`**
   and forward `--recovery-timeout-ms` alongside the canonical `--epoch` flag
-  (preserved by `revert-voice-epoch-4-rebind-and-clocks.md`) to Voice adapters
+  (forwarded by `runner/voice/network.py`) to Voice adapters
   and `runner/fixtures/voice` when `epoch >= 4`.
 - **Update `AGENTS.md` Rule 2 and `runner/voice/README.md` for Voice Epoch 4**:
   - Update `AGENTS.md` Rule 2 and `runner/voice/README.md` to state that Voice
@@ -114,9 +114,6 @@ Implementation steps:
     empty-downlink grading and contract validation.
   - Run `just check` and full `just ci` cleanly on Linux.
 
-## Required
-
-- [Revert PR #278 to restore clean Voice Epoch 3 and unblock Epoch 4](/quest/m3/revert-voice-epoch-4-rebind-and-clocks.md) - reverts `#278`'s broken rebind changes first
 
 ## Hosts
 
