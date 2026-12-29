@@ -59,9 +59,9 @@ Decided 2026-12-29 (afk, /quest-afk):
   (rejected: keep requiring adapters to echo their CLI arguments back).
 - ✅ Keep `--aec-rir-wav` + precomputed `echo_gain` compatible with both
   Voice Epoch 3 (`voice-moq-js`'s Web Audio `ConvolverNode` + `room.py`) and
-  staged Voice Epoch 4 (`quest/m3/voice-epoch-4-aec-room.md`'s unified
-  `room.py`) so this quest runs cleanly in parallel with Epoch 4 work
-  (rejected: wait on `voice-epoch-4-aec-room.md`).
+  staged Voice Epoch 4's unified `room.py` so this quest runs cleanly in
+  parallel with Epoch 4 work (rejected: block this isolation work on the
+  separate room-routing change).
 
 Implementation steps:
 
@@ -142,6 +142,5 @@ Implementation steps:
 ## Related
 
 - [Isolate A/V runner evidence, profile, and adapter environment](/quest/m3/isolate-av-runner-boundary.md) - sibling A/V isolation sharing `runner/supervisor.py`'s env/compiler-trap helpers
-- [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - consumer of the simplified `--aec-rir-wav` + `echo_gain` AEC contract
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually retires `adapters/voice-moq-native` altogether
 - [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md) - downstream Epoch 2 supervision unification
