@@ -8,9 +8,8 @@ import { drawing, ms, nice, node, size } from "./svg";
 interface Config {
 	/** How long the turn lasts, if anything measured it. */
 	seconds: number | null;
-	/** What the test does to the line that carries the turn, and when. */
-	bands: Band[];
-	seedBands?: Record<string, Band[]>;
+	/** What the test does to the line that carries the turn, and when, by seed. */
+	bands: Record<string, Band[]>;
 	/** Whether the turn is the agent's reply, which most agents send faster than it plays. */
 	reply: boolean;
 }
@@ -68,15 +67,15 @@ function draw(width: number, ticks: Tick[], bands: Band[]): Drawing {
 }
 
 /** Read one seed's timeline, and which part of the turn each band hit. */
-async function read(file: Response, { seconds, bands: clock, seedBands, reply }: Config): Promise<Timeline> {
+export async function read(file: Response, { seconds, bands: seeds, reply }: Config, seed: string): Promise<Timeline> {
+	const clock = seeds[seed];
+	if (!clock) throw new Error(`nothing says when seed ${seed} was hit`);
 	const [log, adapter] = await Promise.all([
 		file.text(),
 		reply ? get(new URL("adapter.json", file.url)).then((response) => response.json()) : null,
 	]);
 	const ticks = parse(log, seconds);
-	const seed = document.querySelector<HTMLInputElement>("input[name=seed]:checked")?.value;
-	const schedule = seedBands?.[seed ?? ""] ?? clock;
-	const bands = adapter ? made(schedule, adapter.agent.tts_handoff_ms, ticks) : schedule;
+	const bands = adapter ? made(clock, adapter.agent.tts_handoff_ms, ticks) : clock;
 	return {
 		at: ticks.map(({ at }) => at),
 		draw: (width) => draw(width, ticks, bands),

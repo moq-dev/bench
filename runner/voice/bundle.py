@@ -15,7 +15,7 @@ from .. import common as evidence
 from .contract import VoiceManifest, rebound_ms, verify_adapter, verify_handoffs
 from .impairment import ImpairmentReport, verify_impairment, verify_wire_series
 from .matrix import (POLICY, TTS_SPEED, VOICE_DEFAULT_LATENCY_MS, VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_ROWS,
-                     VOICE_SEEDS, VoiceCell, latency_budget, min_latency_budget, scenario_policy, voice_matrix)
+                     VOICE_SEEDS, VoiceCell, gated, latency_budget, min_latency_budget, scenario_policy, voice_matrix)
 from .presentation import verify_presentation
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
@@ -32,7 +32,7 @@ def clean(report: dict) -> None:
     uplink, downlink = report.get("uplink"), report.get("downlink")
     if not isinstance(uplink, dict) or not isinstance(downlink, dict):
         raise ValueError("Voice Clean requires uplink and downlink sections")
-    if report.get("scenario") != "clean":
+    if not gated(report.get("scenario")):
         raise ValueError("Clean requires a clean capture")
     for section in (uplink, downlink):
         if section["speech_coverage_pct"] < POLICY["min_speech_coverage_pct"]:
@@ -51,6 +51,16 @@ def clean(report: dict) -> None:
         raise ValueError("Voice Clean AEC entity accuracy floor failed")
 
 
+def verify_report(report: dict, cell: VoiceCell) -> None:
+    """Require this epoch's scores for this cell, and gate every Clean one."""
+    validate(report)
+    if (type(report["epoch"]) is not int or type(report["schema_version"]) is not int
+            or (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile)):
+        raise ValueError("mismatched Voice epoch, schema or scenario")
+    if gated(cell.profile):
+        clean(report)
+
+
 fingerprint = partial(evidence.fingerprint, required=REQUIRED)
 
 
@@ -60,17 +70,14 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     backend = path / "backend.json"
     report = json.loads(backend.read_text())
     rebind = policy["kind"] == "nat-rebind"
-    allow_nonrecovery = EPOCH >= 4 and rebind
     manifest = verify_adapter(
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
-        rebinds=report.get("rebinds", 0), allow_nonrecovery=allow_nonrecovery, epoch=EPOCH,
         diagnostic=diagnostic)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
-        allow_nonrecovery=allow_nonrecovery, epoch=EPOCH,
         require_live_reply=policy["kind"] == "downlink-blackout")
     return manifest, verified
 
@@ -187,21 +194,12 @@ def verify_seed(path: Path, cell: VoiceCell, seed: int, *, min_latency_ms=None, 
         raise ValueError("impairment.report.json does not support its verdict")
     window = verify_wire_series(path / "wire_bytes_series.jsonl", verdict.raw)
     report = json.loads((path / "report.json").read_text())
-    validate(report)
-    if (type(report["epoch"]) is not int or type(report["schema_version"]) is not int
-            or (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile)):
-        raise ValueError("mismatched Voice epoch, schema or scenario")
-    if cell.profile == "clean":
-        clean(report)
+    verify_report(report, cell)
     rows = verify_timeline(path / "voice-timeline.jsonl", report["uplink"], padded=kind in ("aec", "barge-in"))
     reply = verify_timeline(path / "reply-timeline.jsonl", report["downlink"], untimed=kind == "aec")
     values = scores(report, kind, rows)
-    handoffs = manifest.raw["agent"].get("tts_handoff_ms")
-    # Only an unrecovered Epoch 4 rebind can pass verify_adapter with zero reply bytes.
-    if manifest.encoded_bytes["down"] == 0 and report["downlink"]["audio_coverage_pct"] != 0:
-        raise ValueError("reply coverage without encoded downlink bytes")
-    if manifest.encoded_bytes["down"] or handoffs not in (None, []):
-        verify_handoffs(handoffs, transport=manifest.transport, reply_ms=10 * len(reply), speed=TTS_SPEED, window=window)
+    verify_handoffs(manifest.raw["agent"].get("tts_handoff_ms"), transport=manifest.transport, reply_ms=10 * len(reply),
+                    speed=TTS_SPEED, window=window)
     shown = json.loads((path / "presentation.json").read_text())
     verify_presentation(VOICE_ROWS[cell.adapter], kind, manifest.raw, shown, window)
     transcript = json.loads((path / "transcript.json").read_text())
@@ -216,11 +214,7 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]], co
     cells = {}
     for cell, reports in evidence.reports(root, completed, voice_matrix(), VOICE_SEEDS, fingerprint):
         for report in reports:
-            validate(report)
-            if (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile):
-                raise ValueError("mismatched Voice epoch, schema or scenario")
-            if cell.profile == "clean":
-                clean(report)
+            verify_report(report, cell)
         metrics = {}
         for section in ("uplink", "downlink", "aec"):
             values = [report.get(section, {}) for report in reports]

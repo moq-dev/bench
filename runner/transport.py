@@ -34,6 +34,8 @@ SENDER_FIELDS = {"sender", "encoder", "audio_bitrate_bps", "opus_mode", "publish
                  "quality_limitation_reason", "quality_limitation_durations", "cpu_limited_pct"}
 RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "latency_budget", "player", "received_bytes"}
 SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
+# Each role can report its own share of these.
+SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"}
 
 
 def merge(cell: Cell, impaired: dict, peer: dict):
@@ -49,9 +51,8 @@ def merge(cell: Cell, impaired: dict, peer: dict):
             if observed.get(key) != expected:
                 raise mismatch(f"{role}.{key}", expected, observed.get(key), "roles must match cell")
         pins = simulcast.section(observed, "versions")
-        for component in components:
-            if not pins.get(component):
-                raise ValueError(f"missing {role} pin for {component}")
+        if pins.keys() != set(components) or not all(pins.values()):
+            raise mismatch(f"{role}.versions", sorted(components), pins, "wrong set of component pins")
         sending = (role == "impaired") == (cell.mode == "sender")
         forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
         if role != "peer" or row.topology not in ("relay", "sfu"):
@@ -87,7 +88,7 @@ def merge(cell: Cell, impaired: dict, peer: dict):
     # codec observations, when present, must agree as complete values.
     for key in (peer.keys() & impaired.keys()) - {path}:
         near, far = impaired[key], peer[key]
-        if key in ("versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"):
+        if key in SPLIT:
             if not isinstance(near, dict) or not isinstance(far, dict) or any(
                     near[name] != far[name] for name in near.keys() & far.keys()):
                 raise mismatch(key, far, near, "roles disagree")
@@ -95,11 +96,41 @@ def merge(cell: Cell, impaired: dict, peer: dict):
         elif near != far:
             raise mismatch(key, far, near, "roles disagree")
     if row.topology == "p2p":
-        near, far = impaired.get("ice_pair"), peer.get("ice_pair")
-        expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
-        if not near or not far or near != expected:
-            raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
+        verify_mirror(impaired.get("ice_pair"), peer.get("ice_pair"))
     return {**merged, "peer": peer}
+
+
+def verify_mirror(near, far):
+    """Both ends of a P2P call must have selected the same ICE pair."""
+    expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
+    if not near or not far or near != expected:
+        raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
+
+
+def verify_peer(row, manifest: dict):
+    """Require the peer's retained observations to be the ones merged into the shared manifest."""
+    peer = manifest.get("peer")
+    if not isinstance(peer, dict):
+        raise mismatch("peer", "object", peer, "missing peer observations")
+    if wrong := {"synthetic", "peer"} & peer.keys():
+        raise mismatch("peer", "runtime observations", sorted(wrong), "peer cannot report these fields")
+    for key in ("adapter", "mode", "topology", "transport"):
+        if peer.get(key) != manifest[key]:
+            raise mismatch(f"peer.{key}", manifest[key], peer.get(key), "roles must match cell")
+    pins = peer.get("versions")
+    if not isinstance(pins, dict) or pins.keys() != set(row.peer_components):
+        raise mismatch("peer.versions", sorted(row.peer_components), pins, "wrong set of component pins")
+    path = "ice_pair" if row.transport == "webrtc-udp" else "hop"
+    for key in peer.keys() - {path}:
+        far, merged = peer[key], manifest.get(key)
+        # merge() joins these by field, so the peer holds only its own share.
+        if key in SPLIT and isinstance(far, dict) and isinstance(merged, dict):
+            merged = {name: merged.get(name) for name in far}
+        if far != merged:
+            raise mismatch(f"peer.{key}", merged, far, "roles disagree")
+    if row.topology == "p2p":
+        verify_mirror(manifest.get(path), peer.get(path))
+    netns.verify_server(row.topology, peer)
 
 
 def wire_sample(reading, origin):
@@ -180,8 +211,9 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         raise mismatch("opus_mode", "null, voip or audio", manifest.get("opus_mode", "missing"), "invalid Opus mode")
     versions = manifest.get("versions")
     expected_moq = _expected_moq_revision(diagnostic)
-    for component in row.components:
-        pin = versions.get(component) if isinstance(versions, dict) else None
+    if not isinstance(versions, dict) or versions.keys() != set(row.components):
+        raise mismatch("versions", sorted(row.components), versions, "wrong set of component pins")
+    for component, pin in versions.items():
         valid_pin = isinstance(pin, str) and (
             PIN.fullmatch(pin)
             or (diagnostic and pin == "unpinned" and component in ("moq", "moq-relay"))
@@ -197,7 +229,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch("cpu_limited_pct", cpu, reported, "CPU limitation does not match observed durations")
         if cpu > 2:
             raise mismatch("cpu_limited_pct", "<= 2", cpu, "CPU limitation exceeds 2%")
-    netns.verify_server(row.topology, manifest.get("peer", {}))
+    verify_peer(row, manifest)
 
     hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
     if not isinstance(hop, dict):

@@ -14,7 +14,7 @@ from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from ..common import PIN
 from ..netns import verify_backend
-from .matrix import AEC_KEYS, VoiceRow
+from .matrix import AEC_KEYS, VOICE_EPOCH, VoiceRow
 
 
 @dataclass(frozen=True)
@@ -111,9 +111,7 @@ def _signaling(data, media, p2p, rebind_at_ms):
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
                    expected_interface: str | None = None, require_rebind: bool = False,
-                   rebind_at_ms: float | None = None, rebinds: int = 0,
-                   allow_nonrecovery: bool = False, epoch: int = 3,
-                   diagnostic: bool = False) -> VoiceManifest:
+                   rebind_at_ms: float | None = None, diagnostic: bool = False) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
@@ -125,15 +123,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     for key, value in required.items():
         if data.get(key) != value:
             raise mismatch(key, value, data.get(key), f"expected runtime {key}={value}")
-    if data.get("negotiated_codec") != expected.codec:
-        raise mismatch("negotiated_codec", expected.codec, data.get("negotiated_codec"), "codec was not negotiated at runtime")
-    sample_rate = data.get("sample_rate_hz")
-    channels = data.get("channels")
     rate = 24_000 if expected.codec == "pcm16" else 48_000
-    if type(sample_rate) is not int or sample_rate != rate:
-        raise mismatch("sample_rate_hz", rate, sample_rate, "unexpected negotiated sample rate")
-    if type(channels) is not int or channels != 1:
-        raise mismatch("channels", 1, channels, "Voice AI requires mono audio")
     if not isinstance(data.get("agent"), dict):
         raise mismatch("agent", "object", data.get("agent", "missing"), "missing agent observations")
     if "synthetic" in data["agent"]:
@@ -163,26 +153,32 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
                 raise mismatch(f"{name}.min_latency_ms", "null or 0", role_min, "cannot enforce a non-zero min_latency_ms floor")
         if min_latency_ms > 0 and expected.can_floor_min and role_min != min_latency_ms:
             raise mismatch(f"{name}.min_latency_ms", min_latency_ms, role_min, "min_latency_ms floor was not observed")
-    observed_min = data.get("min_latency_ms")
-    observed_latency = data.get("max_latency_ms")
-    if not expected.can_cap_max:
-        if "max_latency_ms" not in data or observed_latency is not None:
-            raise mismatch("max_latency_ms", None, data.get("max_latency_ms", "missing"), "uncapped row requires null")
-        if expected.transport == "webrtc-udp" and expected.presentation == "browser":
-            for _, role in endpoints:
+    for name, role in endpoints:
+        if role.get("negotiated_codec") != expected.codec:
+            raise mismatch(f"{name}.negotiated_codec", expected.codec, role.get("negotiated_codec"), "codec was not negotiated at runtime")
+        for key, value, reason in (("sample_rate_hz", rate, "unexpected negotiated sample rate"),
+                                   ("channels", 1, "Voice AI requires mono audio")):
+            if type(role.get(key)) is not int or role[key] != value:
+                raise mismatch(f"{name}.{key}", value, role.get(key), reason)
+        cap = role.get("max_latency_ms", "missing")
+        if not expected.can_cap_max:
+            if cap is not None:
+                raise mismatch(f"{name}.max_latency_ms", None, cap, "uncapped row requires null")
+            if expected.transport == "webrtc-udp" and expected.presentation == "browser":
                 waits = role.get("buffer_wait_ms")
                 if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
-                    raise mismatch("buffer_wait_ms", "non-negative waits", waits, "uncapped WebRTC needs both endpoints")
-    elif type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
-        raise mismatch("max_latency_ms", max_latency_ms, observed_latency, "max_latency_ms was not observed")
+                    raise mismatch(f"{name}.buffer_wait_ms", "non-negative waits", waits, "uncapped WebRTC needs both endpoints")
+        elif type(cap) is not int or cap != max_latency_ms or cap < 0:
+            raise mismatch(f"{name}.max_latency_ms", max_latency_ms, cap, "max_latency_ms was not observed")
+        bitrate = role.get("bitrate_bps")
+        if type(bitrate) is not int or bitrate <= 0:
+            raise mismatch(f"{name}.bitrate_bps", "> 0", bitrate, "runtime negotiated bitrate is required")
+        if role.get("fallback", False) is not False or role.get("renegotiated", False) is not False:
+            raise mismatch(f"{name}.fallback/renegotiated", (False, False), (role.get("fallback"), role.get("renegotiated")),
+                           "Voice adapter fallback or renegotiation invalidates the run")
     encoded = data.get("encoded_bytes")
-    down_ok = allow_nonrecovery and epoch >= 4 and require_rebind and rebinds == 0
-    if not isinstance(encoded, dict) or type(encoded.get("up")) is not int or encoded["up"] <= 0 or (
-            type(encoded.get("down")) is not int or encoded["down"] < (0 if down_ok else 1)):
+    if not isinstance(encoded, dict) or any(type(encoded.get(direction)) is not int or encoded[direction] <= 0 for direction in ("up", "down")):
         raise mismatch("encoded_bytes", "positive up and down", encoded, "runtime encoded byte counters are required")
-    bitrate = data.get("bitrate_bps")
-    if type(bitrate) is not int or bitrate <= 0:
-        raise mismatch("bitrate_bps", "> 0", bitrate, "runtime negotiated bitrate is required")
     if expected.transport == "webrtc-udp":
         for name, role in endpoints:
             sdp = role.get("sdp_features")
@@ -218,14 +214,6 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
             raise mismatch(f"versions.{name}", "pinned version or commit", pin, "invalid runtime component pin")
         if component in ("moq", "moq-relay") and pin != expected_moq:
             raise mismatch(f"versions.{name}", expected_moq, pin, f"wrong {component} revision")
-    if epoch >= 4:
-        if "rebind_detected_ms" not in data:
-            raise mismatch("rebind_detected_ms", "null or finite non-negative timestamp", "missing",
-                           "caller must report whether it detected the address rotation")
-        detected = data.get("rebind_detected_ms")
-        if detected is not None and (type(detected) not in (int, float) or not math.isfinite(detected) or detected < 0):
-            raise mismatch("rebind_detected_ms", "null or finite non-negative timestamp", detected,
-                           "invalid runtime rebind detection")
     hop = data.get("hop", data.get("ice_pair"))
     if not isinstance(hop, dict) or _endpoint(hop.get("remote")) is None:
         raise mismatch("hop", "address pair", hop, "missing runtime media hop")
@@ -241,18 +229,24 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     if expected.transport == "webrtc-udp":
         if require_rebind and (type(rebind_at_ms) not in (int, float) or not 0 <= rebind_at_ms < math.inf):
             raise mismatch("phase_evidence.rebound_ms", "finite non-negative timestamp", rebind_at_ms, "invalid rebind time")
-        _signaling(data, hop["remote"], expected.topology == "p2p",
-                   rebind_at_ms if require_rebind and not (allow_nonrecovery and rebinds == 0) else None)
-    if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
-        raise mismatch("fallback/renegotiated", (False, False), (data.get("fallback"), data.get("renegotiated")),
-                       "Voice adapter fallback or renegotiation invalidates the run")
+        _signaling(data, hop["remote"], expected.topology == "p2p", rebind_at_ms if require_rebind else None)
     interface = data.get("media_interface")
     if not isinstance(interface, str) or not interface.startswith("veth-"):
         raise mismatch("media_interface", "veth-*", interface, "Voice media must bind the dedicated veth interface")
     if expected_interface is not None and interface != expected_interface:
         raise mismatch("media_interface", expected_interface, interface, "wrong dedicated media leg")
-    return VoiceManifest(expected.name, mode, expected.transport, expected.codec, sample_rate, channels,
-                         observed_min, observed_latency, {k: int(v) for k, v in encoded.items()}, versions, hop, data)
+    return VoiceManifest(expected.name, mode, expected.transport, expected.codec, rate, 1,
+                         data["min_latency_ms"], data["max_latency_ms"], {k: int(v) for k, v in encoded.items()}, versions, hop, data)
+
+
+def verify_uplink_log(row: VoiceRow, log: dict) -> None:
+    """Require the agent's clocks for the caller's speech to be the ones that its kind of stack can observe."""
+    # A browser hands speech over only as it plays. Every other agent says when it got it, and could use it then.
+    if row.browser_agent == ("received" in log):
+        raise ValueError(f"timestamps.json must {'not ' if row.browser_agent else ''}log when this agent received speech")
+    # From Epoch 4 the harness plays that speech to the agent, the same way for every row.
+    if VOICE_EPOCH >= 4 and row.browser_agent != ("audio" in log):
+        raise ValueError(f"timestamps.json must {'' if row.browser_agent else 'not '}log when this agent played speech")
 
 
 # The synthesizer hands speech over in the 20 ms frames every row sends.
@@ -263,12 +257,10 @@ TTS_TOLERANCE_MS = 100
 # No chunk may stall for as long as the shortest downlink blackout.
 TTS_STALL_MS = 500
 
-def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float,
-                     allow_empty: bool = False) -> None:
+
+def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float) -> None:
     """Require the agent's observed chunk hand-offs to follow the shared synthesis schedule."""
     handoffs = json.loads((work / "agent.json").read_text()).get("tts_handoff_ms")
-    if allow_empty and handoffs in (None, []):
-        return
     verify_handoffs(handoffs, transport=transport, reply_ms=reply_ms, speed=speed)
     events = [json.loads(line) for line in (work / "agent.events.jsonl").read_text().splitlines()]
     first = [event["monotonic_ms"] for event in events if event.get("event") == "first_audio"]
@@ -302,8 +294,7 @@ def verify_handoffs(handoffs, *, transport: str, reply_ms: float, speed: float, 
                        "synthesis fell behind the shared schedule")
 
 
-def merge_roles(work: Path, target: str, *, allow_nonrecovery: bool = False, epoch: int = 3,
-                rebinds: int = 0) -> dict:
+def merge_roles(work: Path, target: str) -> dict:
     """Combine observations at the senders, rejecting conflicting session data."""
     caller = json.loads((work / "caller/caller.json").read_text())
     agent = json.loads((work / "agent/agent.json").read_text())
@@ -321,9 +312,7 @@ def merge_roles(work: Path, target: str, *, allow_nonrecovery: bool = False, epo
                 raise mismatch(f"{role}.{key}", caller[key], data[key], "endpoint disagreement")
         counters = data.get("encoded_bytes")
         count = counters.get(direction) if isinstance(counters, dict) else None
-        empty_down = (role == "agent" and direction == "down" and allow_nonrecovery and epoch >= 4
-                      and rebinds == 0)
-        if type(count) is not int or count < (0 if empty_down else 1):
+        if type(count) is not int or count <= 0:
             raise mismatch(f"{role}.encoded_bytes.{direction}", "> 0", count, "missing encoded byte count")
         encoded[direction] = count
         if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
@@ -348,8 +337,7 @@ def merge_roles(work: Path, target: str, *, allow_nonrecovery: bool = False, epo
     caller["agent"] = agent
     (work / "adapter.json").write_text(json.dumps(caller))
     metadata = {}
-    owned = {"scenario", "scenario_kind", "rebind_ms", "ip_rebind_ms", "rebind_window_ms", "rebinds",
-             "rebind_detected_ms", "rebind_outage",
+    owned = {"scenario", "scenario_kind", "rebind_ms", "ip_rebind_ms", "rebind_window_ms",
              "uplink_asset_id", "downlink_asset_id", "echo_gain", *AEC_KEYS}
     for role in ("caller", "agent"):
         path = work / role / f"{role}.metadata.json"

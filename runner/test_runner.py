@@ -43,6 +43,18 @@ PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
 NATIVE = dict(adapter="moq-native-direct", transport="quic", topology="direct", versions=dict(moq=transport.MOQ_REV))
 
 
+def peer(manifest):
+    """What the unimpaired role of a merged fixture reported itself."""
+    row = transport.ROWS[manifest["adapter"]]
+    value = {key: manifest[key] for key in ("adapter", "mode", "topology", "transport", "video_codec", "audio_codec")}
+    value["versions"] = {name: manifest["versions"].get(name) for name in row.peer_components}
+    if row.topology == "p2p":
+        value["ice_pair"] = dict(local=manifest["ice_pair"]["remote"], remote=manifest["ice_pair"].get("local"))
+    if row.topology in ("relay", "sfu"):
+        value["server_pid"] = 4
+    return value
+
+
 def report():
     return dict(
         epoch=EPOCH, schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1],
@@ -96,7 +108,8 @@ class Runner(Folder):
         return path
 
     def verify(self, cell=SENDER, origin=5000):
-        return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
+        manifest = self.manifest if "peer" in self.manifest else dict(self.manifest, peer=peer(self.manifest))
+        return transport.verify(cell, 1, manifest, self.impaired, dict(origin_ms=origin))
 
     def test_wire_series(self):
         queues = dict(qdiscs=[dict(bytes=30, backlog=4, drops=2), dict(bytes=28, backlog=3, drops=5)])
@@ -182,11 +195,30 @@ class Runner(Folder):
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
 
+    def test_peer_evidence_matches_the_merged_manifest(self):
+        peer_seen = peer(self.manifest)
+        self.manifest["peer"] = peer_seen
+        self.verify()
+        for bad, field in ((None, "peer"), ({}, "peer.adapter"), (dict(peer_seen, transport="quic"), "peer.transport"),
+                           (dict(peer_seen, mode="receiver"), "peer.mode"), (dict(peer_seen, topology="sfu"), "peer.topology"),
+                           (dict(peer_seen, synthetic=False), "peer"), (dict(peer_seen, peer={}), "peer"),
+                           (dict(peer_seen, versions=None), "peer.versions"), (dict(peer_seen, versions={}), "peer.versions"),
+                           (dict(peer_seen, versions=peer_seen["versions"] | {"extra": "1.2.3"}), "peer.versions"),
+                           (dict(peer_seen, versions={"chromium": "9.9.9"}), "peer.versions"),
+                           (dict(peer_seen, video_codec="vp8"), "peer.video_codec"), (dict(peer_seen, unmerged=1), "peer.unmerged"),
+                           (dict(peer_seen, ice_pair=PAIR), "ice_pair"), (dict(peer_seen, ice_pair=None), "ice_pair")):
+            with self.subTest(bad=bad), patch.dict(self.manifest, peer=bad), self.assertRaisesRegex(ValueError, f"field={field} "):
+                self.verify()
+        for pins in (None, {}, self.manifest["versions"] | {"extra": "1.2.3"}):
+            with self.subTest(pins=pins), patch.dict(self.manifest, versions=pins), self.assertRaisesRegex(ValueError, "field=versions "):
+                self.verify()
+
     def test_diagnostic_accepts_active_local_moq_revision_only(self):
         cell = Cell("moq-native-direct", "livetok-parity", "low-bw", "sender")
         self.manifest.update(adapter=cell.adapter, transport="quic", topology="direct", versions={"moq": "unpinned"},
                              hop={"local": "10.231.0.1:1", "remote": "10.231.0.2:2"})
         with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}):
+            self.manifest["peer"] = peer(self.manifest)
             with self.assertRaisesRegex(ValueError, "moq|pin"):
                 transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000})
             transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
@@ -446,7 +478,7 @@ class Runner(Folder):
                 with self.subTest(key=key), patch.dict(role), self.assertRaisesRegex(ValueError, key):
                     del role[key]
                     transport.merge(SENDER, near, far)
-            for bad in (dict(synthetic=False), dict(versions={}), dict(peer={})):
+            for bad in (dict(synthetic=False), dict(versions={}), dict(versions=dict(chromium="1.2.3", extra="1.2.3")), dict(peer={})):
                 with self.subTest(bad=bad), patch.dict(role, bad), self.assertRaises(ValueError):
                     transport.merge(SENDER, near, far)
         for role, field in ((near, "encoder"), (near, "opus_mode"), (far, "decoded_sizes"), (far, "decoder")):
@@ -534,8 +566,36 @@ class Runner(Folder):
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
             ("av_sync", "lip_sync_ms", None),
         ):
-            with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError):
+            with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError) as raised:
                 bundle.clean(good, bundle.metrics(good))
+            if key == "audio_coverage_pct":
+                self.assertIn("got 97.99", str(raised.exception))
+
+    def test_rejected_seeds_say_what_they_scored(self):
+        from . import __main__ as runner
+        cell = Cell("moq-js-direct", "bufferbloat", "clean", "sender")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work, destination = root / "work", root / "graded"
+            (work / "evidence").mkdir(parents=True)
+            destination.mkdir()
+            bad = report()
+            bad["audio"]["audio_coverage_pct"] = 96.5
+            (destination / "report.json").write_text(json.dumps(bad))
+            for name in bundle.TRANSPORT:
+                (work / "evidence" / name).write_text("{}")
+            (work / "evidence/adapter.json").write_text(json.dumps({"player": {"audio": {"underruns": 2, "skips": 1}}}))
+            with (patch.object(runner, "verify_seed", side_effect=ValueError("void")),
+                  self.assertRaisesRegex(ValueError, "void") as raised):
+                runner.accept(cell, 2, work, destination)
+            note, = raised.exception.__notes__
+            self.assertIn("cell=moq-js-direct/bufferbloat/clean/sender seed=2", note)
+            self.assertIn("'audio.audio_coverage_pct': 96.5", note)
+            self.assertIn("'skips': 1", note)
+            # Broken evidence must not replace the reason for the rejection.
+            (destination / "report.json").write_text("{}")
+            (destination / "adapter.json").write_text("[]")
+            self.assertIn("summary={} player=None", runner.rejection(cell, 2, destination))
 
     def test_latency_budget_contract(self):
         game = Cell("webrtc-chrome-p2p", "bufferbloat", "av-bloat", "sender", 200, 1000)

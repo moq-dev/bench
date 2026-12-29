@@ -27,7 +27,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 
 - **Uplink.** Opus at 32 kbps leaves as the microphone hears it. The source declares
   `kind: "voice"`, as `Publish.Source.Microphone` does, so silence is not sent. The agent
-  subscribes with `max_latency_ms` as both its minimum and maximum delay, so it
+  subscribes with `max_latency_ms` as its maximum delay, so it
   waits that long for a missing group and then skips it. Every skip is in `agent.gaps`.
 - **Downlink.** The agent encodes each chunk as it is synthesized, and dates it in the future. `synthesizer.ts` keeps that schedule in its
   own worker, as a TTS service would, so a busy agent can't slow synthesis down. The player's 10 s `lookahead` holds
@@ -46,7 +46,8 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
 - **Caller playout.** The reply is dated by `getOutputTimestamp()`, when the speaker plays it.
   `presentation.audio_output_ms` is the delay that includes, from the player's own context.
 - **Agent hand-off.** Uplink audio is dated when the agent can hand it to its recognizer: on
-  arrival, or once everything before it has played at 48 kHz. `received` keeps the arrivals. `agent.end_receipt_lag_ms`
+  arrival, or once everything before it has played at 48 kHz. `received` keeps the arrivals. From Epoch 4 the agent logs only those, and the
+  [harness](../../runner/voice/README.md#voice-timing) works out its playout. `agent.end_receipt_lag_ms`
   shows how much longer the last packet took than the promptest one.
 - **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
   feeds the pinned room response and the 80 ms delay back into the microphone.

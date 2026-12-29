@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EPOCHS, tables } from "@/lib/voice/registry";
+import { EPOCHS, readableEpoch, tables } from "@/lib/voice/registry";
 import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
@@ -198,6 +198,11 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		}
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
+	if (suite === "voice" && !readableEpoch(run.epoch, run.kind)) {
+		throw new Error(
+			`${path}: Voice epoch ${run.epoch} is staged, so select it with BENCH_VOICE_EPOCH and never as a published run`,
+		);
+	}
 	if (run.suite === "av") {
 		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
 			for (const rate of ["link.bitrate_bps", "link.offered_bitrate_bps"]) {
@@ -212,11 +217,14 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 			throw new Error(`${path}: the tables do not hold every metric once`);
 		for (const [name, scenario] of Object.entries(run.scenarios)) {
 			if (!scenario.blackout_ms) continue;
-			for (const way of ["up", "down"] as const) {
-				const link = scenario.links[way];
-				const [loss, restored] = link.steps;
-				if (link.steps.length !== 2 || loss.loss_pct !== 100 || restored.loss_pct !== 0)
-					throw new Error(`${path}: ${name} needs a blackout and restoration in both directions`);
+			const { links, seed_links: seeds } = scenario;
+			if (seeds && run.seeds.some((seed) => !seeds[seed])) throw new Error(`${path}: ${name} needs every seed's links`);
+			for (const { up, down } of [links, ...Object.values(seeds ?? {})]) {
+				for (const { steps } of [up, down]) {
+					const [loss, restored] = steps;
+					if (steps.length !== 2 || loss.loss_pct !== 100 || restored.loss_pct !== 0)
+						throw new Error(`${path}: ${name} needs a blackout and restoration in both directions`);
+				}
 			}
 		}
 	}

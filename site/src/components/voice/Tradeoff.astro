@@ -88,7 +88,7 @@ const panels = tests(run, scenarios).map((test) => ({
 		.filter((group) => group.stacks.length),
 }));
 const start = Math.floor(panels.length / 2);
-const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.some(({ bars }) => bars.some(({ ms }) => ms && ms < ends.late))));
+const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.some(({ bars }) => bars.some(({ ms }) => ms && ms <= ends.late))));
 ---
 
 <div class="tradeoff" id={id}>

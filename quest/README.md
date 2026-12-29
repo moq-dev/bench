@@ -18,6 +18,12 @@ be built and verified in parallel without weakening benchmark integrity.
   `bench.moq.dev/voice` shootout view.
 - [m3](/quest/m3/README.md): simplify adapters, runner, publisher, and site
   without breaking published epoch-1 schemas or weakening anti-tamper rules.
-- [m4](/quest/m4/README.md): Epoch 2 playback arms (MoQ JS QMux WebSocket,
-  LL-HLS, classic HLS) and static consumer JS bundle-size comparison, gated
-  behind the first public Epoch 1 launch.
+- [m4](/quest/m4/README.md): A/V Epoch 2 — playback arms (MoQ JS QMux
+  WebSocket, LL-HLS, classic HLS), static consumer JS bundle-size comparison,
+  MoQ bounded auto-delay and `av-bloat` latency-budget sweeps, and shared
+  competing-TCP bufferbloat (`tcp-bloat`), gated behind the first public Epoch 1
+  launch.
+- [m5](/quest/m5/README.md): Voice Epoch 5 — competing-TCP bufferbloat
+  scenarios (`caller-bloat`, `tts-bloat`) contrasting sustained 1.5 s FIFO
+  queue bloat against hard blackouts, gated behind Voice Epoch 4 cutover and
+  the shared `runner/netns.py` cross-traffic core.

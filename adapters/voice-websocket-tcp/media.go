@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -80,6 +81,9 @@ type receipt struct {
 // speaker logs when each frame is handed to a 48 kHz output. Frames go in arrival order and
 // a burst waits for the samples already queued. The runner adds the output device's delay.
 type speaker struct {
+	// From Epoch 4 the harness plays the agent's speech from its receipts.
+	receiptsOnly bool
+
 	pcm      []int16
 	blocks   []block
 	receipts []receipt
@@ -88,6 +92,10 @@ type speaker struct {
 
 func (s *speaker) play(pcm []int16, at float64) {
 	s.receipts = append(s.receipts, receipt{len(s.pcm), at})
+	if s.receiptsOnly {
+		s.pcm = append(s.pcm, pcm...)
+		return
+	}
 	// Closer than half a sample is rounding.
 	if len(s.blocks) == 0 || at-s.end > 500.0/rate {
 		s.end = at
@@ -98,7 +106,10 @@ func (s *speaker) play(pcm []int16, at float64) {
 }
 
 // write saves the capture and its clock, which holds whatever else this role logs.
-func (s *speaker) write(wav, timestamps string, clock map[string]any, rawFlag ...bool) error {
+func (s *speaker) write(wav, timestamps string, clock map[string]any) error {
+	if len(s.pcm) == 0 {
+		return errors.New("no audio received")
+	}
 	b, err := binary.Append(wavHeader(2*len(s.pcm)), binary.LittleEndian, s.pcm)
 	if err != nil {
 		return err
@@ -106,8 +117,7 @@ func (s *speaker) write(wav, timestamps string, clock map[string]any, rawFlag ..
 	if err := os.WriteFile(wav, b, 0o644); err != nil {
 		return err
 	}
-	raw := len(rawFlag) > 0 && rawFlag[0]
-	if !raw {
+	if !s.receiptsOnly {
 		clock["audio"] = s.blocks
 	}
 	return writeJSON(timestamps, clock)

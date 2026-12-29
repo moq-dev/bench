@@ -15,7 +15,7 @@ import tempfile
 import threading
 import unittest
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -25,7 +25,7 @@ from grader.voice import registry
 from grader.voice.normalize import word_errors
 from runner import __main__ as av_runner, bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
-from runner.voice import bundle as voice_bundle, run as voice_runner
+from runner.voice import bundle as voice_bundle, matrix, run as voice_runner
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
 from . import diff, report, run, synthetic, synthetic_voice, voice
@@ -117,7 +117,35 @@ class FullMatrix(unittest.TestCase):
                     (root / "aside").rename(path)
 
 
+def retained_voice(epoch: int) -> dict:
+    """Read a retained run.json. Only the published one is large enough to compress."""
+    path = Path(__file__).parent / f"fixtures/voice-epoch-{epoch}.json"
+    return json.loads(path.read_bytes() if path.exists() else gzip.decompress(path.with_suffix(".json.gz").read_bytes()))
+
+
 class Reports(unittest.TestCase):
+    def test_voice_report_handles_partial_reply_and_spaces_caller_columns(self):
+        data = retained_voice(3)
+        del data["groups"]["reply"]
+        files = dict(report.charts(data, Path(".")))
+        self.assertNotIn("tts-blackout-2000", files)
+        chart = ET.fromstring(files["budget-1500-1500"])
+        width = float(chart.get("viewBox").split()[2])
+        rows = defaultdict(list)
+        for node in chart.iter("{http://www.w3.org/2000/svg}text"):
+            if float(node.get("y")) >= 469:
+                # Generous average advances: semibold labels at 14px and regular values at 13px.
+                size = len(node.text) * (8 if node.get("class") == "label" else 6.5)
+                left = float(node.get("x")) - {None: 0, "start": 0, "middle": size / 2, "end": size}[node.get("text-anchor")]
+                rows[node.get("y")].append((left, left + size, node.text))
+        self.assertEqual(len(rows["469"]), 8)
+        for spans in rows.values():
+            spans.sort()
+            self.assertGreaterEqual(spans[0][0], 0)
+            self.assertLessEqual(spans[-1][1], width)
+            for before, after in zip(spans, spans[1:]):
+                self.assertLess(before[1], after[0], (before, after))
+
     def test_real_pairs_and_ties(self):
         # The independent medians (5, 5) do not describe any seed.
         self.assertEqual(report.medoid({"1": (0, 5), "2": (5, 4), "3": (10, 14)}), "2")
@@ -235,13 +263,13 @@ class Reports(unittest.TestCase):
             self.assertNotIn("stroke-dasharray", ET.tostring(chart).decode())
 
     def test_retained_voice_epochs(self):
-        """Runs from before run.json carried its own columns: epoch 1 as published, and 2 and 3 as made up by their own commits."""
+        """Runs from before run.json carried its own columns: epoch 1 as published, and trimmed, made-up ones for 2 and 3."""
         now = ["End of turn ms", "WER %", "Speech arrived ms", "Lost at end ms", "Speech heard %", "Caller silent %", "Codec kb/s",
                "TTFA ms", "Reply heard %", "Silence %", "Reply audio %", "Reply ViSQOL"]
         before = [label for label in now if label != "Speech arrived ms"]
         for epoch, columns in ((1, before), (2, before), (3, now)):
             with self.subTest(epoch=epoch), tempfile.TemporaryDirectory() as temp:
-                data = json.loads(gzip.decompress((Path(__file__).parent / f"fixtures/voice-epoch-{epoch}.json.gz").read_bytes()))
+                data = retained_voice(epoch)
                 self.assertNotIn("columns", data)
                 root, prefix = Path(temp), f"runs/voice-epoch-{epoch}/{data['run_id']}"
                 entry = {key: data[key] for key in ("run_id", "epoch", "schema_version")} | dict(run=f"{prefix}/run.json")
@@ -263,6 +291,29 @@ class Reports(unittest.TestCase):
                     main.write(root / voice.LATEST, dict(kind=data["kind"], runs=[entry | bad]))
                     with self.assertRaisesRegex(ValueError, "unknown epoch"):
                         report.generate(root, root / "out", [voice])
+
+    def test_only_a_selected_rehearsal_reports_a_staged_epoch(self):
+        staged = registry.STAGED or registry.ACTIVE
+        data = retained_voice(3) | dict(epoch=staged, schema_version=registry.EPOCHS[staged].schema_version)
+        with tempfile.TemporaryDirectory() as temp, patch.object(registry, "STAGED", staged):
+            root = Path(temp)
+            name = f"{voice.folder(staged)}/{data['run_id']}/run.json"
+            for kind, selected, shown in (("preview", registry.EPOCHS[1], False), ("preview", registry.EPOCHS[staged], True),
+                                          ("published", registry.EPOCHS[staged], False)):
+                with self.subTest(kind=kind, selected=selected.number), patch.object(registry, "SELECTED", selected):
+                    main.write(root / name, data | dict(kind=kind))
+                    entry = {key: data[key] for key in ("run_id", "epoch", "schema_version")} | dict(run=name)
+                    main.write(root / voice.LATEST, dict(kind=kind, runs=[entry]))
+                    with contextlib.nullcontext() if shown else self.assertRaisesRegex(ValueError, "is staged"):
+                        report.generate(root, root / "out", [voice])
+
+    def test_publish_takes_the_epoch_on_either_side_of_its_command(self):
+        number = str(registry.STAGED or registry.ACTIVE)
+        for place in (["--epoch", number, "check"], ["check", "--epoch", number]):
+            with self.subTest(place=place):
+                found = subprocess.run([sys.executable, "-m", "publish", *place, "--help"], cwd=registry.ROOT, capture_output=True, text=True)
+                self.assertEqual(found.returncode, 0, found.stderr)
+                self.assertIn(f"(default: {number})", found.stdout)
 
     def test_a_metric_added_to_the_registry_reaches_every_consumer(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -324,6 +375,40 @@ quick = { label = "made up" }
         self.assertEqual(data["columns"][-1], dict(key=key, label="Made up ms"))
         self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
         self.assertEqual(found["quick"][-1], ["made up", key])
+
+    def test_the_staged_epoch_gates_every_clean_limit(self):
+        if registry.STAGED is None:
+            self.skipTest("no epoch is staged")
+        script = """if True:
+            import json, sys
+            from pathlib import Path
+            from unittest.mock import patch
+            from publish import synthetic_voice, voice
+            from runner.voice import bundle
+            cells = [cell for cell in voice.matrix() if cell.adapter == "moq-js-direct" and cell.profile in ("clean", "clean-max-100", "clean-max-5000")]
+            root = Path(sys.argv[1])
+            with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
+                synthetic_voice.bundle(root, marked=False)
+            refused = {}
+            for cell in cells:
+                voice.capture(root, cell, 1)
+                path = root / cell.path / "1/report.json"
+                report = json.loads(path.read_text())
+                report["uplink"]["speech_coverage_pct"] = 97
+                path.write_text(json.dumps(report))
+                try:
+                    voice.capture(root, cell, 1)
+                except ValueError as error:
+                    refused[cell.profile] = str(error)
+            print(json.dumps(refused))"""
+        with tempfile.TemporaryDirectory() as temp:
+            done = subprocess.run([sys.executable, "-c", script, str(Path(temp) / "bundle")], cwd=registry.ROOT, text=True, capture_output=True,
+                                  env=os.environ | {registry.VARIABLE: str(registry.STAGED)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        refused = json.loads(done.stdout)
+        self.assertEqual(refused.keys(), {"clean", "clean-max-100", "clean-max-5000"})
+        for error in refused.values():
+            self.assertIn("insufficient Voice speech coverage", error)
 
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -650,13 +735,20 @@ class Cases:
     def test_an_incomplete_run_never_updates_latest(self):
         """Bend one cell per case. Each must stop the publisher before it sends a byte."""
         cell = self.impaired.path / "2"
+        browser = next(each for each in self.cells if each.adapter in ("webrtc-chrome-p2p", "moq-js-direct")).path / "2"
+
+        def newer(manifest):
+            """Move Chromium on in one seed, wherever a role reports it."""
+            for pins in (manifest["versions"], manifest.get("peer", {}).get("versions", {})):
+                pins.update({name: "1.2.3" for name in pins if name.endswith("chromium")})
+
         cases = {
             "missing seed": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / cell)),
             "missing cell": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.path)),
             "missing file": ("missing (Voice )?evidence", lambda root: (root / cell / "adapter.json").unlink()),
             "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
-            "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update({"agent.bun" if self.suite is voice else "extra": "1.2.3"}))),
+            "voided: changed version": ("changed versions", self.edit(browser / "adapter.json", newer)),
             "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
             "extra symlink": ("unsafe bundle path", lambda root: (root / "other").symlink_to(root / self.impaired.adapter)),
             "fifo": ("regular file", lambda root: os.mkfifo(root / "pipe")),
@@ -705,12 +797,13 @@ class Cases:
                     (path / entry).rename(work / entry)
             for entry in names:
                 (path / entry).rename(work / "evidence" / entry)
-            with self.assertRaisesRegex(ValueError, reason):
+            with self.assertRaisesRegex(ValueError, reason) as rejected:
                 runner.accept(cell, 2, work, path)
             diagnostic = bundle.Diagnostic(root, False, None, None)
             (path / ".verified.json").write_text(json.dumps(diagnostic.receipt(self.suite.fingerprint(path))))
             jobs = [(cell, 2)]
             self.assertEqual(list(diagnostic.pending(jobs, lambda *args: self.suite.verify_seed(*args, diagnostic=True))), jobs)
+            return rejected.exception
 
     def test_preview_one_diagnostic_seed(self):
         diagnostic = bundle.Diagnostic(self.root / "diagnostic", False, None, None)
@@ -767,6 +860,35 @@ class Video(Cases, unittest.TestCase):
         for key, invalid in (("fresh", 1), ("latency_ms", float("inf")), ("lip_sync_ms", "missing")):
             self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].pop(key), key)
             self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update({key: invalid}), key)
+
+    def test_peer_and_version_evidence(self):
+        p2p = next(cell for cell in self.cells if cell.adapter == "webrtc-chrome-p2p" and cell.scenario == "clean")
+        relay = self.impaired
+        for change, reason in ((lambda m: m.pop("peer"), "peer"),
+                               (lambda m: m["peer"].update(transport="quic"), "peer.transport"),
+                               (lambda m: m["peer"].update(synthetic=synthetic.NOTE), "synthetic"),
+                               (lambda m: m["peer"].update(decoder="other"), "peer.decoder"),
+                               (lambda m: m["peer"]["versions"].update(extra="1.2.3"), "peer.versions"),
+                               (lambda m: m["peer"]["versions"].update(chromium="9.9.9"), "peer.versions"),
+                               (lambda m: m["peer"].update(ice_pair=m["ice_pair"]), "different ICE pairs"),
+                               (lambda m: m["versions"].update(extra="1.2.3"), "field=versions")):
+            self.reject_seed(p2p, "adapter.json", change, reason)
+        self.reject_seed(relay, "adapter.json", lambda m: m["peer"]["versions"].pop("moq-relay"), "peer.versions")
+        self.reject_seed(relay, "adapter.json", lambda m: m["peer"].update(server_pid=9), "peer.server_pid")
+
+    def test_a_rejected_clean_seed_says_what_it_scored(self):
+        clean = next(cell for cell in self.cells if cell.scenario == "clean")
+        error = self.reject_seed(clean, "report.json", lambda r: r["audio"].update(audio_coverage_pct=96.5), r"got 96\.5")
+        self.assertIn(f"cell={clean.path} seed=2", error.__notes__[0])
+        self.assertIn("'audio.audio_coverage_pct': 96.5", error.__notes__[0])
+
+    def test_resume_refuses_synthetic_evidence(self):
+        root = self.copy()
+        path = root / self.impaired.path / "2"
+        av_runner.recheck(path, self.impaired, 2)
+        self.rewrite(path / "adapter.json", lambda manifest: manifest.update(synthetic=synthetic.NOTE))
+        with self.assertRaisesRegex(ValueError, "field=synthetic"):
+            av_runner.recheck(path, self.impaired, 2)
 
     def test_catalog_covers_the_matrix(self):
         self.assertEqual(list(run.CATALOG["metrics"]), sorted(run.KEYS, key=list(run.CATALOG["metrics"]).index))
@@ -860,10 +982,13 @@ class Video(Cases, unittest.TestCase):
         for role, cores, mb in (("sender", 1, 14), ("receiver", 0.25, 6), ("server", 0.5 + 2 / seconds, 19)):
             self.assertEqual(metrics[f"resources.{role}.cpu_per_s"], cores)
             self.assertEqual(metrics[f"resources.{role}.peak_rss_mb"], mb)
-        self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=99))
+        def server(pid):
+            self.rewrite(path / "adapter.json", lambda data: (data.update(server_pid=pid), data["peer"].update(server_pid=pid)))
+
+        server(99)
         with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
             run.capture(root, cell, 1)
-        self.rewrite(path / "adapter.json", lambda data: data["peer"].update(server_pid=1))
+        server(1)
         with self.assertRaisesRegex(ValueError, "not a child"):
             run.capture(root, cell, 1)
 
@@ -871,7 +996,12 @@ class Video(Cases, unittest.TestCase):
         root = self.copy()
         path = root / self.impaired.path / "2/adapter.json"
         settings = dict(h264_profile="4d401f", audio_bitrate_bps=47000, opus_mode="audio")
-        self.rewrite(path, lambda manifest: manifest.update(settings))
+
+        def change(manifest):
+            manifest.update(settings)
+            manifest["peer"].update({key: value for key, value in settings.items() if key in manifest["peer"]})
+
+        self.rewrite(path, change)
         _, measured = run.capture(root, self.impaired, 2)
         self.assertEqual({key: measured[key] for key in settings}, settings)
 
@@ -990,6 +1120,12 @@ class Voice(Cases, unittest.TestCase):
         self.reject_seed(echo, "voice-timeline.jsonl", lambda rows: rows[-1].update(matched=True, latency_ms=1), "after the caller")
         self.reject_seed(echo, "reply-timeline.jsonl", lambda rows: rows[0].update(latency_ms=1), "latency_ms")
 
+    def test_agent_evidence(self):
+        for key, bad in (("negotiated_codec", "aac"), ("sample_rate_hz", 1), ("channels", 2), ("bitrate_bps", 0),
+                         ("max_latency_ms", 1500), ("fallback", True), ("renegotiated", True)):
+            field = "agent.fallback/renegotiated" if key in ("fallback", "renegotiated") else f"agent.{key}"
+            self.reject_seed(self.impaired, "adapter.json", lambda m: m["agent"].update({key: bad}), field)
+
     def test_a_staged_epoch_is_never_published(self):
         with patch.object(registry, "ACTIVE", registry.SELECTED.number - 1):
             with self.assertRaisesRegex(ValueError, "rehearsal"):
@@ -1063,6 +1199,23 @@ class Voice(Cases, unittest.TestCase):
         self.rewrite(path / "impairment.report.json", lambda data: data["raw"]["pids"].update(agent=88))
         with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
             voice.capture(root, cell, 1)
+
+    def test_only_epoch_4_says_when_each_seed_dropped(self):
+        for name in voice_profiles():
+            scenario = voice.scenario(name)
+            self.assertFalse({"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"} & scenario.keys(), name)
+            if scenario["kind"] == "downlink-blackout":
+                self.assertTrue(scenario["about"].endswith("starting half a second in."))
+        with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
+            up, down, clean = (voice.scenario(name) for name in ("blackout-500-mid", "tts-blackout-500", "clean"))
+        self.assertNotIn("seed_links", clean)
+        self.assertEqual((up["seed_start_offsets_ms"], down["seed_after_ttfa_offsets_ms"]), ([0, 150, 350], [-150, 0, 100]))
+        self.assertIn("starts 2.5 to 2.85 s in", up["about"])
+        self.assertIn("starting 0.35 to 0.6 s in", down["about"])
+        for scenario, starts in ((up, [2.5, 2.65, 2.85]), (down, [0.35, 0.5, 0.6])):
+            self.assertEqual(scenario["links"], scenario["seed_links"]["1"])
+            for way in ("up", "down"):
+                self.assertEqual([scenario["seed_links"][seed][way]["steps"][0]["at_s"] for seed in "123"], starts)
 
     def test_catalog_covers_the_matrix(self):
         catalog = voice.CATALOG

@@ -16,10 +16,10 @@ from grader.y4m import FPS, Video
 from .batch import measure
 from .build import build
 from .bundle import (TRANSPORT, Diagnostic, diagnostic_flags, diagnostic_source_identity, index,
-                     selected_seeds, selectors, staged, verify_seed)
+                     metrics, selected_seeds, selectors, staged, verify_seed)
 from .host import exclusive, wait_for_quiet
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
-from .netns import check_support
+from .netns import check_support, mismatch
 from .stamped import av_inputs
 from .transport import capture
 
@@ -35,15 +35,40 @@ def step_options(cell, work):
     return "--drop-ms", str(steps[0]), "--recovery-ms", str(steps[1])
 
 
+def rejection(cell, seed, path: Path) -> str:
+    """Summarize a rejected capture, even when its scores are what is broken."""
+    def read(name, extract):
+        try:
+            return extract(json.loads((path / name).read_text()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    values = read("report.json", lambda report: metrics(report, cell.dynamic)) or {}
+    summary = {key: values[key] for key in (
+        "video.frames_received_pct", "video.vmaf.mean",
+        "audio.audio_coverage_pct", "audio.silence_pct", "audio.underruns", "audio.visqol_mos",
+    ) if key in values}
+    player = read("adapter.json", lambda manifest: manifest.get("player"))
+    return f"cell={cell.path} seed={seed} summary={summary} player={player}"
+
+
 def accept(cell, seed, work: Path, destination: Path, *, diagnostic=False):
     """Assemble the final seed before checking it, exactly as resume and publish will."""
     for name in TRANSPORT:
         (work / "evidence" / name).rename(destination / name)
-    return verify_seed(destination, cell, seed, diagnostic=diagnostic).hashes
+    try:
+        return verify_seed(destination, cell, seed, diagnostic=diagnostic).hashes
+    except ValueError as error:
+        error.add_note(rejection(cell, seed, destination))
+        raise
 
 
 def recheck(path, cell, seed):
-    return verify_seed(path, cell, seed, diagnostic=True)
+    verified = verify_seed(path, cell, seed, diagnostic=True)
+    # The publisher also reads marked preview bundles. A resumed measurement cannot be one.
+    if "synthetic" in verified.manifest:
+        raise mismatch("synthetic", "absent", verified.manifest["synthetic"], "synthetic live observation")
+    return verified
 
 
 def select(adapter, suite, scenario, mode):

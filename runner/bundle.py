@@ -126,17 +126,17 @@ def clean(report, values):
     """Gate each baseline seed on objective capture integrity before impaired runs."""
     histogram = report["video"]["resolution_histogram"]
     if set(histogram) != {"1280x720"} or histogram["1280x720"] <= 0:
-        raise ValueError("Clean requires native 720p in every scored frame")
+        raise ValueError(f"Clean requires native 720p in every scored frame (got {histogram!r})")
     for key in STARTUP:
         if values[f"startup.{key}"] is None:
             raise ValueError(f"Clean requires {key}")
     if values["startup.time_to_720p_ms"] > POLICY["warmup_s"] * 1000:
-        raise ValueError("Clean requires 720p within the warmup")
+        raise ValueError(f"Clean requires 720p within the warmup (got {values['startup.time_to_720p_ms']!r} ms)")
     for key, floor in POLICY["clean"].items():
         if values[key] is None or values[key] < floor:
-            raise ValueError(f"Clean requires {key} >= {floor}")
+            raise ValueError(f"Clean requires {key} >= {floor} (got {values[key]!r})")
     if values["audio.silence_pct"] > POLICY["max_silence_pct"]:
-        raise ValueError("excessive Clean silence")
+        raise ValueError(f"excessive Clean silence (got {values['audio.silence_pct']!r} > {POLICY['max_silence_pct']})")
     if values["av_sync.lip_sync_ms.p50"] is None:
         raise ValueError("Clean requires av_sync.lip_sync_ms")
 
