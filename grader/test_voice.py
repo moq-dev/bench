@@ -24,7 +24,8 @@ from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERS
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _receipt_clocks, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.clock import _receipt_clocks, manifests
 
 
 def setUpModule():
@@ -1021,7 +1022,7 @@ class VoiceCorpus(CorpusFixture):
         self.run_grade(self.mic)
         outputs = [self.root / name for name in ("first", "second")]
         jobs = [(self.stamped, self.capture, output) for output in outputs]
-        manifest, = score.manifests(self.root, jobs, 1)
+        manifest, = manifests(self.root, jobs, 1)
         with patch("sys.argv", ["grade", "--batch", str(manifest)]), patch.object(score, "transcribe", return_value=self.asr):
             score.main()
         for output in outputs:
@@ -1029,7 +1030,7 @@ class VoiceCorpus(CorpusFixture):
         # The existing output fails the second job. No later capture should run.
         before, after = self.root / "before", self.root / "after"
         jobs = [(self.stamped, self.capture, output) for output in (before, outputs[0], after)]
-        manifest, = score.manifests(self.root, jobs, 1)
+        manifest, = manifests(self.root, jobs, 1)
         with patch("sys.argv", ["grade", "--batch", str(manifest)]), patch.object(score, "transcribe", return_value=self.asr):
             with self.assertRaisesRegex(ValueError, "output already exists"):
                 score.main()
