@@ -2,8 +2,8 @@
 
 ## Goal
 
-Apply the single declarative metric & epoch registry pattern from
-`/quest/m3/voice-metric-registry.md` to A/V (`profiles/av/schema.toml` +
+Apply the single declarative metric & epoch registry pattern of
+`profiles/voice/` and `grader/voice/registry.py` to A/V (`profiles/av/schema.toml` +
 `profiles/av/epochs.toml` with active Epoch 1, staged Epoch 2, and `--epoch`
 selection), driving `grader/report.py`, `runner/{bundle,matrix,quick}.py`,
 `publish/{catalog.json,run.py,report.py,synthetic.py}`,
@@ -53,7 +53,6 @@ Implementation steps:
 ## Required
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the A/V Epoch 1 pre-launch freeze
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - establishes the registry schema and loader format first so A/V reuses one format instead of inventing a second
 
 ## Hosts
 

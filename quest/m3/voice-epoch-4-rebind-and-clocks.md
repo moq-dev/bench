@@ -138,10 +138,6 @@ Implementation steps:
     behavior.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - provides the staged Voice Epoch 4 registry and `--epoch` selector
-
 ## Hosts
 
 - linux - two-netns netem Voice tests and `nat-rebind` address rotation run on Linux

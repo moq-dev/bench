@@ -1,0 +1,719 @@
+# Every Voice metric, declared once. `grader/voice/registry.py` checks this file and hands it to the grader, the
+# publisher, the static reports, `just quick`, the synthetic data and the site, so a new metric needs no other list.
+#
+# [metrics."<section>.<name>"], in the order that pages show them:
+#   label, about, short      what readers see. `short` names it beside another metric.
+#   table                    the table it belongs to, from `tables` below
+#   unit, better             `better` is lower, higher or none. `none` is a cost to weigh, not a score.
+#   objective                true only for delivery completeness, which may be shaded (AGENTS.md rule 7)
+#   scale                    fixed ends for a score that has them
+#   with                     metrics that must be shown wherever this one is (AGENTS.md rule 6)
+#   kinds, not               only these kinds of scenario score it, or every kind but these
+#   since_schema             the first report schema that has it (default 1)
+#   derived                  true when the publisher works it out, so report.json does not hold it
+#   type, min, max           what report.json may hold: a finite `number` or an `integer`, within inclusive bounds
+#   nullable, required       whether it may be null, and whether a section may leave it out
+#   column                   a column of the static report: `label`, `order`, `scale` to multiply by, and the `chart`
+#                            that also shows it. The first two columns of a chart are its axes.
+#   quick                    a column of `just quick`: `label` and `order`
+#
+# Rules that tie several metrics together, such as a turn that ends only if speech arrived, are in
+# `grader/voice/report.py`.
+
+tables = [
+  { id = "caller", label = "Caller to agent" },
+  { id = "agent", label = "Agent to caller" },
+  { id = "echo", label = "Echo, while both talk" },
+  { id = "resources", label = "Resources" },
+]
+
+# A report column that is no metric: what each seed observed at this path in run.json.
+[observed."codec.bits_per_second"]
+column = { label = "Codec kb/s", order = 7, scale = 0.001, chart = "caller" }
+
+# What else report.json holds. Publishing refuses a value here, because no label explains it, unless it is `unshown`:
+# a repeat of the transcript, or an input to another score.
+[fields]
+"uplink.hypothesis" = { type = "string", unshown = true }
+"aec.far_end_only_windows" = { type = "integer", min = 0, unshown = true }
+"aec.double_talk_rms" = { type = "number", min = 0, unshown = true }
+# The barge-in scorer runs ahead of its epoch. Give these a label under [metrics] when a scenario needs them.
+"uplink.barge_in_stop_ms" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+"uplink.barge_in_post_stop_leak_ms" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+"uplink.post_interrupt_wire_bytes" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+"uplink.post_interrupt_tail_wire_bytes" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+"downlink.barge_in_stop_ms" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+"downlink.barge_in_post_stop_leak_ms" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+"downlink.post_interrupt_wire_bytes" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+"downlink.post_interrupt_tail_wire_bytes" = { type = "number", min = 0, nullable = true, since_schema = 2 }
+
+# Lateness comes before words, so no page leads with the score that waiting wins.
+
+[metrics."uplink.end_of_turn_ms"]
+label = "Turn ends late"
+about = "Delay of the last speech the agent received, if it listens no faster than the caller spoke: late speech that arrives in a burst still counts as late. Unavailable when no speech arrived or at least 200 ms of speech was lost at the end."
+short = "late"
+table = "caller"
+unit = "ms"
+better = "lower"
+with = [
+  "uplink.speech_arrived_ms",
+  "uplink.trailing_lost_ms",
+  "uplink.wer",
+  "uplink.speech_coverage_pct",
+]
+type = "number"
+nullable = true
+required = true
+since_schema = 16
+column = { label = "End of turn ms", order = 1, chart = "caller" }
+quick = { label = "EoT (ms)", order = 4 }
+
+[metrics."uplink.speech_arrived_ms"]
+label = "Last speech arrives late"
+about = "Delay of the same speech when the stack handed it to the agent, before the agent listens to anything still queued. A recognizer that reads faster than people talk can use it then."
+short = "to arrive"
+table = "caller"
+unit = "ms"
+better = "lower"
+with = [
+  "uplink.end_of_turn_ms",
+  "uplink.trailing_lost_ms",
+  "uplink.wer",
+  "uplink.speech_coverage_pct",
+]
+type = "number"
+nullable = true
+required = true
+since_schema = 20
+column = { label = "Speech arrived ms", order = 3, chart = "caller" }
+quick = { label = "arrived (ms)", order = 3 }
+
+[metrics."uplink.trailing_lost_ms"]
+label = "Speech lost at the end"
+about = "Caller speech missing after the last speech the agent received, excluding pauses. Counts the whole spoken turn when none arrived."
+short = "lost at end"
+table = "caller"
+unit = "ms"
+better = "lower"
+with = ["uplink.end_of_turn_ms", "uplink.speech_arrived_ms"]
+type = "number"
+min = 0
+required = true
+since_schema = 16
+column = { label = "Lost at end ms", order = 4, chart = "caller" }
+quick = { label = "trailing loss (ms)", order = 5 }
+
+[metrics."uplink.wer"]
+label = "Words wrong"
+about = "Words the agent's transcript missed, changed or added, per word the caller said (word error rate)."
+short = "wrong"
+table = "caller"
+unit = "ratio"
+better = "lower"
+with = [
+  "uplink.speech_coverage_pct",
+  "uplink.end_of_turn_ms",
+  "uplink.speech_arrived_ms",
+  "uplink.trailing_lost_ms",
+]
+type = "number"
+min = 0
+column = { label = "WER %", order = 2, scale = 100, chart = "caller" }
+quick = { label = "WER", order = 1 }
+
+[metrics."uplink.speech_coverage_pct"]
+label = "Speech heard"
+about = "Caller's speech that reached the agent, in 10 ms steps."
+short = "heard"
+table = "caller"
+unit = "%"
+better = "higher"
+objective = true
+scale = [0, 100]
+type = "number"
+min = 0
+max = 100
+required = true
+column = { label = "Speech heard %", order = 5, chart = "caller" }
+quick = { label = "speech coverage", order = 2 }
+
+[metrics."uplink.entity_accuracy_pct"]
+label = "Key words right"
+about = "Dates, numbers and names that made it into the agent's transcript."
+short = "key words"
+table = "caller"
+unit = "%"
+better = "higher"
+scale = [0, 100]
+with = [
+  "uplink.speech_coverage_pct",
+  "uplink.end_of_turn_ms",
+  "uplink.speech_arrived_ms",
+]
+type = "number"
+min = 0
+max = 100
+
+[metrics."uplink.intelligible_turn_pct"]
+label = "Turn understood"
+about = "Convention cutoff: 100% if at most 10% word error rate and every key word is right, otherwise 0%. Read raw WER and entity accuracy beside latency rather than treating this cutoff as a subjective verdict."
+short = "understood"
+table = "caller"
+unit = "%"
+better = "higher"
+scale = [0, 100]
+with = [
+  "uplink.speech_coverage_pct",
+  "uplink.end_of_turn_ms",
+  "uplink.speech_arrived_ms",
+]
+type = "number"
+min = 0
+max = 100
+
+[metrics."uplink.first_heard_ms"]
+label = "Agent first hears the caller"
+about = "From the caller dialing, already talking, to the agent having any of their sound. Worked out from voice-timeline.jsonl."
+short = "to get through"
+table = "caller"
+unit = "ms"
+better = "lower"
+kinds = ["cold-connect"]
+with = ["uplink.speech_coverage_pct"]
+derived = true
+
+[metrics."uplink.rebind_words_lost"]
+label = "Words lost at the switch"
+about = "Words within 250 ms of the address change that never arrived."
+short = "lost at the switch"
+table = "caller"
+unit = ""
+better = "lower"
+kinds = ["nat-rebind"]
+with = ["uplink.end_of_turn_ms", "uplink.speech_arrived_ms"]
+type = "integer"
+min = 0
+quick = { label = "rebind words lost", order = 8 }
+
+[metrics."uplink.rebind_wer"]
+label = "Words wrong at the switch"
+about = "Word error rate within 250 ms of the address change."
+table = "caller"
+unit = "ratio"
+better = "lower"
+kinds = ["nat-rebind"]
+with = [
+  "uplink.speech_coverage_pct",
+  "uplink.end_of_turn_ms",
+  "uplink.speech_arrived_ms",
+]
+type = "number"
+min = 0
+
+[metrics."uplink.silence_pct"]
+label = "Quiet mid-speech"
+about = "Share of the caller's speech during which the agent heard nothing. Waiting counts too."
+short = "quiet"
+table = "caller"
+unit = "%"
+better = "lower"
+objective = true
+type = "number"
+min = 0
+max = 100
+required = true
+column = { label = "Caller silent %", order = 6, chart = "caller" }
+
+[metrics."uplink.underruns"]
+label = "Gaps in the speech"
+about = "Separate quiet stretches while the caller spoke."
+short = "gaps"
+table = "caller"
+unit = ""
+better = "lower"
+type = "integer"
+min = 0
+required = true
+
+[metrics."uplink.audio_coverage_pct"]
+label = "Turn received"
+about = "The same for the whole turn, pauses included."
+short = "received"
+table = "caller"
+unit = "%"
+better = "higher"
+objective = true
+scale = [0, 100]
+type = "number"
+min = 0
+max = 100
+required = true
+
+[metrics."uplink.clicks"]
+label = "Caller clicks"
+about = "Isolated jumps in the waveform. Spikes within one millisecond count as one click."
+short = "clicks"
+table = "caller"
+unit = ""
+better = "lower"
+type = "integer"
+min = 0
+required = true
+since_schema = 15
+
+[metrics."uplink.buzz_ms"]
+label = "Caller buzz"
+about = "Time with a repeating dip in noise energy every 128 samples, one Web Audio render quantum."
+short = "buzz"
+table = "caller"
+unit = "ms"
+better = "lower"
+type = "number"
+min = 0
+required = true
+since_schema = 15
+
+[metrics."uplink.true_peak_dbtp"]
+label = "Caller true peak"
+about = "Highest level after 4× oversampling the raw recording. Peaks between samples can exceed digital full scale (0 dBTP)."
+short = "peak"
+table = "caller"
+unit = "dBTP"
+better = "none"
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."uplink.clipped_samples"]
+label = "Caller clipped samples"
+about = "Raw 16-bit samples at either digital limit, including −32767."
+short = "clipped"
+table = "caller"
+unit = ""
+better = "lower"
+type = "integer"
+min = 0
+required = true
+since_schema = 15
+
+[metrics."uplink.loudness_lufs"]
+label = "Caller integrated loudness"
+about = "Loudness over the recording after quiet passages are gated out (ITU-R BS.1770-4)."
+short = "loudness"
+table = "caller"
+unit = "LUFS"
+better = "none"
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."uplink.dnsmos_sig"]
+label = "Caller speech quality (DNSMOS SIG)"
+about = "Speech clarity and distortion, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "speech quality"
+table = "caller"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+with = ["uplink.audio_coverage_pct", "uplink.silence_pct"]
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."uplink.dnsmos_bak"]
+label = "Caller background quality (DNSMOS BAK)"
+about = "How unobtrusive the background noise sounds, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "background quality"
+table = "caller"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+with = ["uplink.audio_coverage_pct", "uplink.silence_pct"]
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."uplink.dnsmos_ovr"]
+label = "Caller overall quality (DNSMOS OVR)"
+about = "Overall listening quality, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "overall quality"
+table = "caller"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+with = ["uplink.audio_coverage_pct", "uplink.silence_pct"]
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."downlink.ttfa_ms"]
+label = "Reply starts"
+about = "From the agent's first synthesized speech to the caller hearing it."
+short = "to start"
+table = "agent"
+unit = "ms"
+better = "lower"
+not = ["aec"]
+with = ["downlink.speech_coverage_pct"]
+type = "number"
+nullable = true
+column = { label = "TTFA ms", order = 8, chart = "answer" }
+quick = { label = "TTFA (ms)", order = 7 }
+
+[metrics."downlink.latency_ms.p50"]
+label = "Reply behind, median"
+about = "How far behind an unbroken reply the caller heard it, over the speech that arrived."
+short = "median"
+table = "agent"
+unit = "ms"
+better = "lower"
+not = ["aec"]
+with = ["downlink.audio_coverage_pct"]
+type = "number"
+nullable = true
+
+[metrics."downlink.latency_ms.p95"]
+label = "Reply behind, 95th percentile"
+about = "How far behind an unbroken reply the caller heard it, over the speech that arrived."
+short = "behind"
+table = "agent"
+unit = "ms"
+better = "lower"
+not = ["aec"]
+with = ["downlink.audio_coverage_pct"]
+type = "number"
+nullable = true
+
+[metrics."downlink.latency_ms.p99"]
+label = "Reply behind, 99th percentile"
+about = "How far behind an unbroken reply the caller heard it, over the speech that arrived."
+short = "p99"
+table = "agent"
+unit = "ms"
+better = "lower"
+not = ["aec"]
+with = ["downlink.audio_coverage_pct"]
+type = "number"
+nullable = true
+
+[metrics."downlink.speech_coverage_pct"]
+label = "Reply heard"
+about = "Agent's speech that reached the caller, in 10 ms steps."
+short = "heard"
+table = "agent"
+unit = "%"
+better = "higher"
+objective = true
+scale = [0, 100]
+type = "number"
+min = 0
+max = 100
+required = true
+column = { label = "Reply heard %", order = 9, chart = "answer" }
+quick = { label = "reply coverage", order = 6 }
+
+[metrics."downlink.audio_coverage_pct"]
+label = "Reply received"
+about = "The same for the whole reply, pauses included."
+short = "received"
+table = "agent"
+unit = "%"
+better = "higher"
+objective = true
+scale = [0, 100]
+type = "number"
+min = 0
+max = 100
+required = true
+column = { label = "Reply audio %", order = 11 }
+
+[metrics."downlink.silence_pct"]
+label = "Quiet mid-reply"
+about = "Share of the agent's speech during which the caller heard nothing."
+short = "quiet"
+table = "agent"
+unit = "%"
+better = "lower"
+objective = true
+type = "number"
+min = 0
+max = 100
+required = true
+column = { label = "Silence %", order = 10, chart = "answer" }
+
+[metrics."downlink.underruns"]
+label = "Gaps in the reply"
+about = "Separate quiet stretches while the agent spoke."
+short = "gaps"
+table = "agent"
+unit = ""
+better = "lower"
+type = "integer"
+min = 0
+required = true
+
+[metrics."downlink.visqol_mos"]
+label = "Reply quality (ViSQOL)"
+about = "Google ViSQOL, in speech mode, of the reply that arrived. It says nothing about what is missing."
+short = "quality"
+table = "agent"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+with = ["downlink.audio_coverage_pct", "downlink.silence_pct"]
+type = "number"
+nullable = true
+column = { label = "Reply ViSQOL", order = 12 }
+
+[metrics."downlink.clicks"]
+label = "Reply clicks"
+about = "Isolated jumps in the waveform. Spikes within one millisecond count as one click."
+short = "clicks"
+table = "agent"
+unit = ""
+better = "lower"
+type = "integer"
+min = 0
+required = true
+since_schema = 15
+
+[metrics."downlink.buzz_ms"]
+label = "Reply buzz"
+about = "Time with a repeating dip in noise energy every 128 samples, one Web Audio render quantum."
+short = "buzz"
+table = "agent"
+unit = "ms"
+better = "lower"
+type = "number"
+min = 0
+required = true
+since_schema = 15
+
+[metrics."downlink.true_peak_dbtp"]
+label = "Reply true peak"
+about = "Highest level after 4× oversampling the raw recording. Peaks between samples can exceed digital full scale (0 dBTP)."
+short = "peak"
+table = "agent"
+unit = "dBTP"
+better = "none"
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."downlink.clipped_samples"]
+label = "Reply clipped samples"
+about = "Raw 16-bit samples at either digital limit, including −32767."
+short = "clipped"
+table = "agent"
+unit = ""
+better = "lower"
+type = "integer"
+min = 0
+required = true
+since_schema = 15
+
+[metrics."downlink.loudness_lufs"]
+label = "Reply integrated loudness"
+about = "Loudness over the recording after quiet passages are gated out (ITU-R BS.1770-4)."
+short = "loudness"
+table = "agent"
+unit = "LUFS"
+better = "none"
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."downlink.dnsmos_sig"]
+label = "Reply speech quality (DNSMOS SIG)"
+about = "Speech clarity and distortion, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "speech quality"
+table = "agent"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+with = ["downlink.audio_coverage_pct", "downlink.silence_pct"]
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."downlink.dnsmos_bak"]
+label = "Reply background quality (DNSMOS BAK)"
+about = "How unobtrusive the background noise sounds, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "background quality"
+table = "agent"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+with = ["downlink.audio_coverage_pct", "downlink.silence_pct"]
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."downlink.dnsmos_ovr"]
+label = "Reply overall quality (DNSMOS OVR)"
+about = "Overall listening quality, estimated from received audio by Microsoft DNSMOS P.835 (CC BY 4.0). Requires half a second of active audio."
+short = "overall quality"
+table = "agent"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+with = ["downlink.audio_coverage_pct", "downlink.silence_pct"]
+type = "number"
+nullable = true
+required = true
+since_schema = 15
+
+[metrics."aec.erle_db"]
+label = "Echo removed (ERLE)"
+about = "How much quieter the agent's voice was in what the caller's end sent back. Muting everything would score well, so read it with the rest."
+short = "removed"
+table = "echo"
+unit = "dB"
+better = "higher"
+kinds = ["aec"]
+with = ["aec.speech_coverage_pct", "aec.double_talk_wer"]
+type = "number"
+required = true
+
+[metrics."aec.aecmos_echo"]
+label = "Residual echo (AECMOS)"
+about = "How intrusive the remaining echo sounds. Microsoft AECMOS-48k (MIT) compares the speaker, the simulated microphone and the returned audio."
+short = "residual echo"
+table = "echo"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+kinds = ["aec"]
+with = ["aec.speech_coverage_pct", "uplink.silence_pct"]
+type = "number"
+required = true
+since_schema = 15
+
+[metrics."aec.aecmos_deg"]
+label = "Speech preservation (AECMOS)"
+about = "How much of the caller’s voice survives echo cancellation. A higher estimate means less distortion. Microsoft AECMOS-48k (MIT) compares the speaker, the simulated microphone and the returned audio."
+short = "speech preservation"
+table = "echo"
+unit = "MOS"
+better = "higher"
+scale = [1, 5]
+kinds = ["aec"]
+with = ["aec.speech_coverage_pct", "uplink.silence_pct"]
+type = "number"
+required = true
+since_schema = 15
+
+[metrics."aec.false_barge_in_rate_pct"]
+label = "Echo taken for speech"
+about = "Share of the time only the agent spoke that sounded like the caller cutting in."
+short = "false"
+table = "echo"
+unit = "%"
+better = "lower"
+kinds = ["aec"]
+with = ["aec.speech_coverage_pct"]
+type = "number"
+min = 0
+max = 100
+required = true
+
+[metrics."aec.double_talk_wer"]
+label = "Words wrong while both talk"
+about = "Word error rate where the caller and the agent speak at once."
+short = "wrong"
+table = "echo"
+unit = "ratio"
+better = "lower"
+kinds = ["aec"]
+with = ["aec.speech_coverage_pct"]
+type = "number"
+min = 0
+required = true
+
+[metrics."aec.entity_accuracy_pct"]
+label = "Key words right while both talk"
+about = "Dates, numbers and names heard right while both speak."
+short = "key words"
+table = "echo"
+unit = "%"
+better = "higher"
+scale = [0, 100]
+kinds = ["aec"]
+with = ["aec.speech_coverage_pct"]
+type = "number"
+min = 0
+max = 100
+required = true
+
+[metrics."aec.speech_coverage_pct"]
+label = "Caller heard while both talk"
+about = "Share of the time both speak in which the caller's end sent any sound back. Leftover echo counts too."
+short = "heard"
+table = "echo"
+unit = "%"
+better = "higher"
+objective = true
+scale = [0, 100]
+kinds = ["aec"]
+type = "number"
+min = 0
+max = 100
+required = true
+
+[metrics."resources.caller.cpu_per_s"]
+label = "Caller CPU"
+about = "Average CPU cores used by the caller and its children, excluding any relay or SFU, over the active call."
+table = "resources"
+unit = "cores"
+better = "none"
+derived = true
+
+[metrics."resources.caller.peak_rss_mb"]
+label = "Caller peak RSS"
+about = "Largest sampled sum of resident memory for the caller and its children, excluding any relay or SFU, over the active call. Shared pages count in each process."
+table = "resources"
+unit = "MB"
+better = "none"
+derived = true
+
+[metrics."resources.agent.cpu_per_s"]
+label = "Agent CPU"
+about = "Average CPU cores used by the agent and its children, excluding any relay or SFU, over the active call."
+table = "resources"
+unit = "cores"
+better = "none"
+derived = true
+
+[metrics."resources.agent.peak_rss_mb"]
+label = "Agent peak RSS"
+about = "Largest sampled sum of resident memory for the agent and its children, excluding any relay or SFU, over the active call. Shared pages count in each process."
+table = "resources"
+unit = "MB"
+better = "none"
+derived = true
+
+[metrics."resources.server.cpu_per_s"]
+label = "Server CPU"
+about = "Average CPU cores used by the relay or SFU and its children, over the active call."
+table = "resources"
+unit = "cores"
+better = "none"
+derived = true
+
+[metrics."resources.server.peak_rss_mb"]
+label = "Server peak RSS"
+about = "Largest sampled sum of resident memory for the relay or SFU and its children, over the active call. Shared pages count in each process."
+table = "resources"
+unit = "MB"
+better = "none"
+derived = true

@@ -21,7 +21,9 @@ from runner.transport import verify
 from . import resources
 
 FORMAT = 1
-SUITE, LATEST, FOLDER = "av", "latest.json", f"runs/{EPOCH}"
+SUITE, LATEST = "av", "latest.json"
+# The schema that each epoch's runs have.
+EPOCHS = {EPOCH: SCHEMA_VERSION}
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
 BITRATE = "link.bitrate_bps"
 OFFERED = "link.offered_bitrate_bps"
@@ -34,6 +36,14 @@ HOST = dict(cpu=str, arch=str, cores=int, kernel=str)
 RUN_ID = re.compile(r"(\d{4}-\d\d-\d\dT\d{4}Z)-([0-9a-f]{7})")
 MAX_CONTENTION_RETRIES = 2
 CONTENTION_RERUN_KEYS = {"cell", "seed", "attempt", "reason", "timestamp_utc"}
+
+
+def folder(epoch: int) -> str:
+    """Name the folder that holds an epoch's runs."""
+    return f"runs/{epoch}"
+
+
+FOLDER = folder(EPOCH)
 
 
 def validate_contention_reruns(value) -> list[dict]:

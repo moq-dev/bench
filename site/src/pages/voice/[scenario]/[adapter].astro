@@ -106,7 +106,7 @@ const raw = [
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
-				<Seeds run={run} cell={found} tables={tables(scenario.metrics)} />
+				<Seeds run={run} cell={found} tables={tables(run, scenario)} />
 				<Notes run={run} notes={notes(run, group, scenario.metrics, id)} bare />
 			</section>
 
