@@ -52,8 +52,19 @@ def applies(metric: dict, kind: str) -> bool:
     return kind in metric.get("kinds", [kind]) and kind not in metric.get("not", [])
 
 
+def _charts(column: dict) -> list[str]:
+    """List the charts that also show a column."""
+    chart = column.get("chart", [])
+    return [chart] if isinstance(chart, str) else chart
+
+
+def _shown_since(metric: dict, place: str) -> int:
+    """The first schema that shows a metric in a place, which may be later than the metric itself."""
+    return max(metric.get("since_schema", 1), metric[place].get("since_schema", 1))
+
+
 def _check_pairs(metrics: dict) -> None:
-    """Never let a score be shown without the ones it has to be read with."""
+    """Never let a score be shown without the ones it has to be read with, at any schema that has both."""
     # Every kind that an entry names, and one that none does.
     kinds = {"", *(kind for metric in metrics.values() for name in ("kinds", "not") for kind in metric.get(name, ()))}
     for key, metric in metrics.items():
@@ -62,11 +73,15 @@ def _check_pairs(metrics: dict) -> None:
             if any(applies(metric, kind) and not applies(pair, kind) for kind in kinds):
                 raise ValueError(f"Voice metric {key} is scored in scenarios without its pair {other}")
             for place in ("column", "quick"):
-                if place in metric and place not in pair:
+                if place not in metric:
+                    continue
+                if place not in pair:
                     raise ValueError(f"Voice metric {key} has a {place} setting and its pair {other} has none")
-            chart = metric.get("column", {}).get("chart")
-            if chart is not None and pair["column"].get("chart") != chart:
-                raise ValueError(f"Voice metric {key} is in the {chart} chart without its pair {other}")
+                if _shown_since(pair, place) > max(_shown_since(metric, place), pair.get("since_schema", 1)):
+                    raise ValueError(f"Voice metric {key} has a {place} setting before its pair {other}")
+            for chart in _charts(metric.get("column", {})):
+                if chart not in _charts(pair["column"]):
+                    raise ValueError(f"Voice metric {key} is in the {chart} chart without its pair {other}")
 
 
 def _schema(data: dict) -> dict:
@@ -84,6 +99,9 @@ def _schema(data: dict) -> dict:
         if metric.get("derived", False) == ("type" in metric):
             raise ValueError(f"Voice metric {key} needs a type, or to be derived")
     _check_pairs(metrics)
+    used = {chart for metric in metrics.values() for chart in _charts(metric.get("column", {}))}
+    if unknown := data.get("charts", {}).keys() - used:
+        raise ValueError(f"no Voice metric is in the charts {sorted(unknown)}")
     for key, field in data["fields"].items():
         if key in metrics or "type" not in field or field.keys() - CHECKED - {"unshown"}:
             raise ValueError(f"invalid Voice report field {key}")
@@ -188,14 +206,23 @@ def _ordered(entries: dict, name: str) -> list[tuple[str, dict]]:
 
 
 def columns(schema: int) -> list[dict]:
-    """List the static report's columns for a report schema."""
-    return [dict(key=key, **{name: value for name, value in column.items() if name != "order"})
-            for key, column in _ordered({**_since(METRICS, schema), **SCHEMA["observed"]}, "column")]
+    """List the static report's columns for a report schema, each with the charts that schema has."""
+    found = []
+    for key, column in _ordered({**_since(METRICS, schema), **SCHEMA["observed"]}, "column"):
+        if column.get("since_schema", 1) > schema:
+            continue
+        column = {name: value for name, value in column.items() if name not in ("order", "since_schema")}
+        charts = [chart for chart in _charts(column) if SCHEMA["charts"].get(chart, 1) <= schema]
+        column.pop("chart", None)
+        # One chart stays a bare name, as in the runs of earlier epochs.
+        found.append(dict(key=key, **column, **(dict(chart=charts[0] if len(charts) == 1 else charts) if charts else {})))
+    return found
 
 
 def quick(schema: int) -> tuple[tuple[str, str], ...]:
     """List the label and report key of each column of `just quick`."""
-    return tuple((column["label"], key) for key, column in _ordered(_since(METRICS, schema), "quick"))
+    return tuple((column["label"], key) for key, column in _ordered(_since(METRICS, schema), "quick")
+                 if column.get("since_schema", 1) <= schema)
 
 
 def validate(report: dict, schema: int) -> None:
