@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Both A/V rows use the relay page. Voice also ships a Bun agent and its worker.
 set -euo pipefail
+shopt -s inherit_errexit
 case ${1:-} in
   moq-js-relay|voice-moq-js) ;;
   *) echo "expected moq-js-relay or voice-moq-js" >&2; exit 2 ;;
@@ -12,16 +13,52 @@ out=$root/.tmp/$1
 mkdir -p .tmp
 exec 9>"$out.lock"
 flock 9
+
+# Everything the bundle is made of, relative to the MoQ checkout.
+sources=(js patches package.json bun.lock bench/browser test/interop/clients/js-native)
+modules() (
+  cd "$BENCH_MOQ_MODULES"
+  for dir in {.,js/*,bench/browser,test/interop/clients/js-native}/node_modules; do
+    if [[ -d $dir ]]; then printf '%s\0' "$dir"; fi
+  done
+)
+# The shell points this at an overridden checkout whose lockfile differs from the pinned one.
+if [[ ! -d $BENCH_MOQ_MODULES/node_modules || -L $BENCH_MOQ_MODULES/node_modules ]]; then
+  echo "$BENCH_MOQ_MODULES has no node_modules of its own. Run \`bun install\` in the overridden moq checkout and set BENCH_MOQ_MODULES to its path." >&2
+  exit 1
+elif [[ -e $BENCH_MOQ_MODULES/bun.lock ]] && ! cmp "$BENCH_MOQ_MODULES/bun.lock" "$BENCH_MOQ_SRC/bun.lock" >&2; then
+  echo "BENCH_MOQ_MODULES is installed from another lockfile than BENCH_MOQ_SRC" >&2
+  exit 1
+fi
+
+# Store paths never change. Hash what the build reads from anywhere else.
+content() { tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=a=rX "$@" -cf - | sha256sum; }
+identity() {
+  local path=$1
+  shift
+  if [[ $path == /nix/store/* ]]; then echo "$path"; else content -C "$path" "$@"; fi
+}
+key() {
+  echo "$1 $BENCH_MOQ_REVISION $(bun --revision)"
+  identity "$BENCH_MOQ_SRC" "${sources[@]}"
+  identity "$BENCH_MOQ_MODULES" --null -T <(modules)
+  identity "$BENCH_MOQ_LIBAV" .
+  content -C "$root/adapters" --exclude=__pycache__ "$1" chromium/speaker.mjs moq-js-build
+}
+hash=$(key "$1")
+hash=$(sha256sum <<<"$hash")
+if [[ -e $out/.build-hash && $(<"$out/.build-hash") == "$hash" ]]; then
+  exit
+fi
 tmp=$(mktemp -d "$out.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 # Mirror the workspace layout so Bun resolves the pinned modules' relative symlinks.
-mkdir -p "$tmp/bench" "$tmp/test/interop/clients" "$tmp/out"
+mkdir "$tmp/out"
+(cd "$BENCH_MOQ_SRC" && cp -r --no-preserve=mode --parents -t "$tmp" "${sources[@]}")
+(cd "$BENCH_MOQ_MODULES" && modules | xargs -0 cp -r --no-preserve=mode --parents -t "$tmp")
 cd "$tmp"
-cp -r --no-preserve=mode "$BENCH_MOQ_SRC"/{js,patches,package.json,bun.lock} .
-cp -r --no-preserve=mode "$BENCH_MOQ_SRC/bench/browser" bench/
-cp -r --no-preserve=mode "$BENCH_MOQ_SRC/test/interop/clients/js-native" test/interop/clients/
-cp -r --no-preserve=mode "$BENCH_MOQ_MODULES"/. .
+rm -rf js/libav/dist  # A `path:` override carries its checkout's own build.
 ln -s "$BENCH_MOQ_LIBAV" js/libav/dist
 cp "$src/page.js" bench/browser/page/media.ts
 if [[ $1 == voice-moq-js ]]; then
@@ -36,6 +73,7 @@ fi
 bun bench/browser/build.ts dist "$1=$PWD"
 mv "dist/$1/media.js" out/page.js
 printf %s "$BENCH_MOQ_REVISION" > out/revision
+echo "$hash" > out/.build-hash
 
 # Publish the complete directory in a single rename, even when replacing a previous build.
 if [[ -d $out ]]; then

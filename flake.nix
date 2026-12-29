@@ -68,20 +68,32 @@
             withWebkit = false;
             withChromiumHeadlessShell = false;
           }}";
-          # moq's custom build phase embeds the Cargo features at evaluation time.
-          # Enable its pure-Rust H.264 encoder on GPU-less hosts.
+          # Enable moq's pure-Rust H.264 encoder on GPU-less hosts.
           moq-cli = moq.packages.${system}.moq.overrideAttrs (
             old:
             let
+              feature = "kodecs-h264-encode";
+              buildFeatures = old.buildFeatures ++ [ feature ];
               flags = features: "--features ${pkgs.lib.concatStringsSep "," features}";
-              buildFeatures = old.buildFeatures ++ [ "kodecs-h264-encode" ];
             in
-            assert pkgs.lib.hasInfix (flags old.buildFeatures) old.buildPhase;
             {
               inherit buildFeatures;
-              buildPhase = pkgs.lib.replaceString (flags old.buildFeatures) (flags buildFeatures) old.buildPhase;
+              # Before moq#14524 the build phase embeds the original features. Delete this once the
+              # pin is newer. Only this attribute may read old.buildPhase, which newer revisions
+              # derive from the final buildFeatures.
+              buildPhase =
+                if pkgs.lib.hasInfix feature old.buildPhase then
+                  old.buildPhase
+                else
+                  assert pkgs.lib.hasInfix (flags old.buildFeatures) old.buildPhase;
+                  pkgs.lib.replaceString (flags old.buildFeatures) (flags buildFeatures) old.buildPhase;
             }
           );
+          # The modules are fixed-output, so they only fit the lockfile they were hashed from. An
+          # overridden moq with another lockfile supplies its own installed node_modules, which
+          # adapters/moq-js-build requires.
+          moq-modules = pkgs.callPackage ./adapters/voice-moq-js/package.nix { inherit moq; };
+          moq-pinned = moq.narHash == (pkgs.lib.importJSON ./flake.lock).nodes.moq.locked.narHash;
           moq-native = pkgs.runCommand "moq-native" { } ''
             mkdir -p $out/bin
             ln -s ${moq-cli}/bin/moq ${moq.packages.${system}.moq-relay}/bin/moq-relay $out/bin/
@@ -99,7 +111,13 @@
             BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
             # JS bundles are built offline by adapters/*/build into the checkout.
             BENCH_MOQ_SRC = moq.outPath;
-            BENCH_MOQ_MODULES = pkgs.callPackage ./adapters/voice-moq-js/package.nix { inherit moq; };
+            BENCH_MOQ_MODULES =
+              if moq-modules.lockMatches then
+                moq-modules
+              else if moq-pinned then
+                throw "adapters/voice-moq-js/package.nix: update lockHash and outputHash for the pinned moq"
+              else
+                moq.outPath;
             BENCH_MOQ_LIBAV = moq.packages.${system}.moq-libav;
             BENCH_MOQ_REVISION = moq.rev or "unpinned";
             GRADER_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
