@@ -1,104 +1,135 @@
-# [S] Narrow quest.toml cache scopes, align live test tiers, and drop duplicate Cargo release builds
+# [S] Narrow quest.toml cache scopes, serialize Cargo builds, and tier live suites
 
 ## Goal
 
-Stop single-file edits from invalidating 14–20 unrelated test tasks, eliminate
-duplicate parallel Cargo `--release` compilations in PR tier, and make
-`just check` a fast (<30 s) diff-scoped PR inner loop while keeping `just ci`
-and `.githooks/pre-push` enforcing the complete gate-tier suite before push.
+Eliminate unnecessary cross-suite `quest.toml` cache invalidations, stop
+parallel `voice-moq-native` Cargo `--release` runs from colliding on CPU and
+RAM without adding a second debug dependency build, route lightweight checks to
+`devShells.publish`, and apply the maintainer's chosen PR-vs-gate tiering for
+live netem suites while keeping `just ci` and `.githooks/pre-push` enforcing the
+complete gate suite.
 
 ## Plan
 
-Grounded in static `test_cache.py` blast-radius analysis and 7-day ClickHouse
+Grounded in static `test_cache.py` dependency analysis and 7-day ClickHouse
 telemetry (`v_host_gate_runs`, 2026-12-28 audit):
-- **Cross-suite invalidation**: editing A/V-only `profiles/epoch-1/policy.toml`
-  invalidates **17 tasks including all 8 Voice suites** because Voice tasks list
-  `"profiles/**"`; editing `grader/voice/score.py` or `grader/audio.py`
-  invalidates **20 tasks including all 8 live adapter suites** even though
-  `adapters/voice_live.py` mocks the grader (`@graded_by(keep_capture)`);
-  editing `adapters/voice-moq-js/page.js` invalidates A/V-only `build-live`
-  because it declares `"adapters/**"`.
+- **Cross-suite invalidation**:
+  - `runner/voice/matrix.py:13`, `runner/bundle.py:16`, and
+    `runner/presentation.py:10` all import `runner/matrix.py` (which reads
+    `profiles/epoch-1/{policy,scenarios}.toml` at import), forcing Voice tasks
+    to cover `profiles/**` (including `profiles/epoch-1/scenarios.toml`).
+    Meanwhile A/V-only tasks (`build-live`, `moq-native`) cover `profiles/**`
+    and `adapters/**`, so editing `adapters/voice-moq-js/page.js` invalidates
+    A/V-only `build-live` and editing Voice policies invalidates A/V tasks.
+  - `grader/voice/__init__.py:3` re-exports `.score`, `grader/audio.py:111`
+    imports `_unstamp` from `.voice.score`, `runner/batch.py:137` imports
+    `manifests` from `grader.voice.score`, and `runner/voice/presentation.py:7`
+    plus all 6 mocked-grader Voice live suites import `_clock`/`_alignment`
+    from `grader.voice.score`. As a result, editing `grader/voice/score.py`
+    (WER/AEC/report logic) invalidates **20 tasks including all 8 live adapter
+    suites**, even though `adapters/voice_live.py` mocks the grader
+    (`@graded_by(keep_capture)`).
 - **Overloaded PR tier**: `quest.toml` places **33 of 37 tasks** in `pr` (only 3
   in `gate`) and `just check` passes `--all`, giving `just check` **151.5 s p50
   / 547.1 s p95 wall time** and a **36.5% failure rate**.
-- **Duplicate Cargo `--release` builds**: `[tests.voice-moq-native]` (`cargo
+- **Parallel Cargo `--release` contention**: `[tests.voice-moq-native]` (`cargo
   test --locked --release`, 10.3k CPU-s/wk, 3.4–4.6 GiB p95 RAM) and
   `[tests.voice-moq-native-netem]` (`adapters/voice-moq-native/build` → `cargo
-  build --locked --release`, 26.6k CPU-s/wk, 5.3–7.1 GiB p95 RAM) both run in
-  parallel in PR tier, triggering simultaneous 8–12 GiB Cargo RAM spikes and
-  shared `mbx` target-dir lock contention.
+  build --locked --release`, 26.6k CPU-s/wk, 5.3–7.1 GiB p95 RAM) currently run
+  side by side, contending on the shared `mbx` target dir and spiking 8–12 GiB
+  RAM simultaneously. Switching unit tests to debug would compile the MoQ/Tokio
+  dependency tree twice on a cold cache, so keeping `--release` for both and
+  serializing them via `after` avoids both double compilation and simultaneous
+  memory spikes.
 
-Settled decisions (2026-12-28, agent audit):
+Settled decisions (2026-12-28, agent audit & review round 1):
 
-- ✅ Move the full multi-scenario live netem suites (`voice-moq-js` live,
-  `voice-moq-native-netem`, `voice-websocket-tcp-netem`, `voice-webrtc-chrome`
-  live, `moq-native` live) to `tier = "gate"`—matching existing
-  `voice-webrtc-livekit-live`, `voice-webrtc-pion-live`, and `build-live`—while
-  keeping every unit test (`test_evidence.py`, `Manifest`, `RelayDiagnostics`/
-  `Clock`/`Hop`/`Ladder`/`Estimates`/`PlaybackStart`/`Decoded`, Go `go test`,
-  Rust `cargo test`) in `tier = "pr"` (rejected: keep 55+ real-time live netem
-  cells in PR tier).
-- ✅ Make `just check` diff-scoped (`quest test --tier pr {{args}}`) instead of
-  forcing `--all`, while keeping `just ci` (`quest test --tier gate --all
-  {{args}}`) and `.githooks/pre-push` unchanged so zero pre-push/CI coverage is
-  lost (rejected: keep `--all` on `just check`).
-- ✅ Run `[tests.voice-moq-native]` unit tests in Cargo's debug profile
-  (`cargo test --locked`) and keep release-binary coverage in
-  `voice-moq-native-netem` (`adapters/voice-moq-native/build`) until
-  `/quest/m3/retire-voice-moq-native-crate.md` deletes the crate (rejected: keep
-  two parallel `--release` builds).
+- ✅ Keep `--release` for both `[tests.voice-moq-native]` and
+  `[tests.voice-moq-native-netem]` so Cargo reuses one compiled MoQ/Tokio
+  dependency tree in the shared `mbx` target dir, and serialize
+  `voice-moq-native-netem` with `after = ["voice-moq-native"]` in `quest.toml`
+  so they never contend simultaneously (rejected: run `voice-moq-native` in
+  debug profile, which forces a second cold dependency build in `just ci`).
+- ✅ Sever the transitive import edges cleanly in code before narrowing
+  `quest.toml` `paths`, keeping `test_cache.py:test_dependencies` strictly
+  enforced with zero weakened scope checks (rejected: weaken `test_cache.py`).
+  Note: `runner/voice/presentation.py` genuinely reads the reference speaker's
+  `audio_output_ms` / `audio_tolerance_ms` from `profiles/epoch-1/policy.toml`
+  (via `runner/presentation.py`), so Voice tasks retain
+  `"profiles/epoch-1/policy.toml"` while dropping
+  `"profiles/epoch-1/scenarios.toml"` and A/V-only `runner/matrix.py` until
+  Voice Epoch 4 or a shared policy file decouples it.
+- ✅ Route lightweight non-runner tasks (`quest-check`, `cache-scopes`,
+  `install-scripts`) to `dev_shell = "publish"` so doc/quest/metadata edits
+  skip evaluating `devShells.default`.
 
 Implementation steps:
 
-- **Narrow `quest.toml` `paths` and dev shells**:
-  - Replace `"profiles/**"` with `"profiles/voice-*/**"` in all Voice tasks and
-    `"profiles/epoch-*/**"` in all A/V tasks (also future-proofing for
-    `profiles/voice/` and `profiles/av/` once the metric registries land).
+- **Sever unnecessary cross-suite Python import edges**:
+  - Extract suite-independent primitives (`ROOT`, `Presentation`, `Diagnostic`,
+    `diagnostic_flags`, `diagnostic_source_identity`, `selected_seeds`,
+    `staged`, `fingerprint`, and `DEVICE`/`check_speaker`/`speaker`) out of
+    `runner/matrix.py` and `runner/bundle.py` into small shared modules
+    (e.g., `runner/common.py` reading only `profiles/epoch-1/policy.toml` for
+    `DEVICE`, without loading `profiles/epoch-1/scenarios.toml` or A/V `ROWS`),
+    and repoint `runner/voice/{matrix,run,presentation}.py` to them so Voice no
+    longer imports `runner/matrix.py` or `profiles/epoch-1/scenarios.toml`.
+  - Extract `_clock`, `_unstamp`, `_alignment`, and `manifests` (zero
+    dependency on ASR/WER/AEC scoring) out of `grader/voice/score.py` into
+    `grader/voice/clock.py` (or `manifests` directly into `runner/batch.py`),
+    empty `grader/voice/__init__.py` (nothing in the repo imports from
+    `grader.voice` directly—every caller imports submodules), move
+    `from grader.voice.model import model_dir` in `runner/voice/run.py` inside
+    `main()`, and repoint `grader/audio.py:111`,
+    `runner/voice/presentation.py:7`, `runner/batch.py:137`,
+    `adapters/voice_live.py:25`, `adapters/voice-moq-js/test_live.py:12`,
+    `adapters/voice-moq-native/test_live.py:18`,
+    `adapters/voice-webrtc-chrome/test_adapter.py:14`, and
+    `adapters/voice-webrtc-livekit/test_live.py:11`.
+- **Narrow `quest.toml` `paths`, `dev_shell`, and serialize Cargo release**:
+  - Narrow A/V-only tasks (`build-live`, `moq-native`) from `"profiles/**"` to
+    `"profiles/epoch-*/**"`, and narrow Voice tasks from `"profiles/**"` to
+    `["profiles/voice-*/**", "profiles/epoch-1/policy.toml"]`.
   - Scope `[tests.build-live]` to A/V adapter paths (`adapters/moq-js-*`,
     `adapters/moq-native*`, `adapters/moq_relay.py`, `adapters/webrtc-*`,
     `adapters/chromium/**`, `adapters/live_slots.py`, `adapters/test_build.py`,
     `runner/**`, `grader/**`, `profiles/epoch-*/**`, `flake.lock`) instead of
-    `"adapters/**"`, updating `test_cache.py:test_scans` accordingly so edits to
+    `"adapters/**"`, updating `test_cache.py:test_scans` so edits under
     `adapters/voice-*` stop invalidating A/V `build-live`.
-  - Extract `_clock` (and the tiny alignment helper used by
-    `adapters/voice_live.py` and `adapters/voice-moq-native/test_live.py`) into
-    a minimal `grader/voice/clock.py` module, and move `grader/voice/model.py`
-    import in `runner/voice/run.py` inside `main()` (where `model_dir()` is
-    actually called), so edits to WER/AEC/scoring logic in
-    `grader/voice/score.py` stop invalidating mocked-grader live transport
-    suites. Update `quest.toml` `paths` for those suites to match their actual
-    import graph verified by `test_cache.py`.
-  - Set `dev_shell = "publish"` on lightweight tasks that need no runner/media
-    toolchain (`quest-check`, `cache-scopes`, `install-scripts`) and extend
-    `test_cache.py:test_shell` so doc/quest/package-metadata edits avoid
-    evaluating `devShells.default`.
-- **Drop duplicate Cargo `--release` build in PR tier**:
-  - Change `[tests.voice-moq-native]` in `quest.toml` from
-    `cargo test --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml`
-    to `cargo test --locked --manifest-path adapters/voice-moq-native/Cargo.toml`.
-- **Align PR vs. gate tiers and `just check`**:
-  - Split fast unit tests from real-time netem `Live` classes in `quest.toml`:
-    - `pr` tier: `moq-native-unit` (all non-`Live` classes in
-      `adapters/moq-native/test_adapter.py`), `voice-moq-js-unit`
-      (`adapters/voice-moq-js/test_evidence.py`), `voice-webrtc-chrome-unit`
-      (`adapters.voice-webrtc-chrome.test_adapter.Manifest`).
-    - `gate` tier: `moq-native` (`Live`), `voice-moq-js` (`test_live.py`),
-      `voice-moq-native-netem`, `voice-websocket-tcp-netem`,
-      `voice-webrtc-chrome` (`Chrome`), alongside existing
-      `voice-webrtc-livekit-live`, `voice-webrtc-pion-live`, and `build-live`.
-  - Update `justfile` `check` recipe from `quest test --tier pr --all {{args}}`
-    to `quest test --tier pr {{args}}` (keep `ci` at
-    `quest test --tier gate --all {{args}}` and `.githooks/pre-push` unchanged).
-  - Update `test_cache.py` (`entries`, `runtime_inputs`, `test_scans`,
-    `test_shell`) so every renamed/split task's full dependency closure is
-    strictly checked with zero false negatives.
+  - Replace `"grader/voice/**"` in mocked-grader live suites (`voice-moq-js`,
+    `voice-moq-native-netem`, `voice-websocket-tcp-netem`,
+    `voice-webrtc-chrome`, `voice-webrtc-livekit-live`,
+    `voice-webrtc-pion-live`, `voice-netem`, `voice-runner`, `moq-native`,
+    `batch`, `chromium-room`) with only the `grader/voice/*.py` modules their
+    import closures actually load (`align.py`, `clock.py`, `report.py`,
+    `rir.py` as needed), verified automatically by `test_cache.py`.
+  - Set `dev_shell = "publish"` on `quest-check`, `cache-scopes`, and
+    `install-scripts` (updating `test_cache.py:test_shell`).
+  - Add `after = ["voice-moq-native"]` to `[tests.voice-moq-native-netem]` in
+    `quest.toml` (keeping `--release` on both).
+- **Apply the maintainer's chosen PR-vs-gate tiering (`## Waiting`)**:
+  - Implement whichever option the maintainer selects below for the 5 heavy
+    live netem suites (`voice-moq-js`, `voice-moq-native-netem`,
+    `voice-websocket-tcp-netem`, `voice-webrtc-chrome`, `moq-native` live) and
+    `justfile`'s `just check` `--all` flag, splitting fast unit classes
+    (`test_evidence.py`, `Manifest`, non-`Live` `moq-native` tests) into `pr`
+    tier if live matrices move to `gate`, and updating `test_cache.py`
+    accordingly.
 - **Validation**:
   - Verify `python3 -m unittest -v test_cache` and `quest check` pass.
-  - Measure invalidation blast radius with a quick probe on
-    `profiles/epoch-1/policy.toml`, `grader/voice/score.py`, and
-    `adapters/voice-moq-js/page.js` and confirm cross-suite invalidation drops
-    from 17–20 tasks to only genuinely affected suites.
+  - Probe `test_cache.covers` on `grader/voice/score.py`,
+    `profiles/epoch-1/scenarios.toml`, `profiles/voice-epoch-3/policy.toml`,
+    and `adapters/voice-moq-js/page.js` to confirm cross-suite invalidation
+    drops as expected.
   - Run `just check` and `just ci` on Linux.
+
+## Waiting
+
+- Maintainer: How should PR-tier `just check` handle the 5 heavy multi-scenario live netem suites (`voice-moq-js`, `voice-moq-native-netem`, `voice-websocket-tcp-netem`, `voice-webrtc-chrome`, `moq-native` live)? Today `pr` holds 33 of 37 tasks and `just check` passes `--all`, making `just check` take 151.5 s p50 / 547.1 s p95 with a 36.5% fail rate, while `just ci` (gate tier, `--all`) still runs before every push via `.githooks/pre-push`.
+  - Move full live netem suites to `gate` tier, keep unit tests in `pr`, and drop `--all` from `just check` (Recommended) - makes `just check` a <30 s diff-scoped inner loop matching `voice-webrtc-livekit-live`, `voice-webrtc-pion-live`, and `build-live` in `gate`, while `just ci` / pre-push still runs the full gate suite
+  - Move full live netem suites to `gate` tier, keep unit tests in `pr`, and keep `--all` on `just check` - preserves full-repo `just check` caching checks while still taking the 5 heavy live matrices out of PR tier
+  - Keep one live smoke cell per adapter in `pr` tier and move the full multi-scenario matrices to `gate` (keeping `--all` on `just check`) - keeps real netns smoke coverage in `just check` at modest extra wall-clock and slot cost
+  - Keep all 5 live netem suites in `pr` tier and keep `--all` on `just check` - land only the zero-tradeoff cache-scope narrowing, `dev_shell = "publish"`, and Cargo serialization
 
 ## Hosts
 
@@ -106,7 +137,7 @@ Implementation steps:
 
 ## Related
 
-- [Scale live capture slots to host capacity and split browser vs. native pools](/quest/m3/scale-live-slots-and-split-pools.md) - removes slot serialization when gate-tier live suites run together
-- [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - fixes `voice-moq-js` memory and reliability in gate tier
+- [Scale live capture slots to host capacity and split browser vs. native pools](/quest/m3/scale-live-slots-and-split-pools.md) - removes slot serialization when live suites run together
+- [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - fixes `voice-moq-js` memory and reliability
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually removes the remaining Cargo crate altogether
 - [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - adds `profiles/voice/` paths cleanly alongside narrowed globs

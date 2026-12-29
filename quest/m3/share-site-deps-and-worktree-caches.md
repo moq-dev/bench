@@ -5,8 +5,8 @@
 Eliminate ~630 MiB–1.2 GiB of duplicated per-worktree disk bloat (`site/node_modules`
 504 MiB, `.tmp/` adapter builds ~125 MiB, `.tmp/site-data` 137 MiB), cut
 redundant sequential `astro build` invocations in `site/test/run` from 10 down
-to ~5 parallelized builds, and decouple `just prefetch` from the host-wide
-capture lock `/tmp/moq-bench.lock`.
+to 8 and parallelize the independent `data.test.ts` builds, and decouple
+`just prefetch` from the host-wide capture lock `/tmp/moq-bench.lock`.
 
 ## Plan
 
@@ -25,7 +25,7 @@ Grounded in workspace disk measurements and 7-day ClickHouse telemetry
   causing concurrent `just prefetch` and capture runs across worktrees to fail
   immediately with `BlockingIOError`.
 
-Settled decisions (2026-12-28, agent audit):
+Settled decisions (2026-12-28, agent audit & review round 1):
 
 - ✅ Cache `site/node_modules` by `site/bun.lock` + platform hash under
   `$BENCH_CACHE_DIR/site-modules/<hash>/node_modules` (populated once atomically
@@ -41,12 +41,13 @@ Settled decisions (2026-12-28, agent audit):
   artifacts instead of rebuilding ~125 MiB per worktree (coordinating cleanly
   with `/quest/m3/moq-override-and-js-build.md` for `moq-js-relay` and
   `voice-moq-js`).
-- ✅ Replace 3 of the 4 redundant failure-only `astro build` subprocesses in
-  `site/test/data.test.ts` with direct `load()`/`parse()` assertions (keeping 1
-  end-to-end `astro build` non-zero-exit check for unknown schema and 1 for
-  `BENCH_PUBLIC=1` synthetic rejection) and run the remaining independent
-  `build()` tests concurrently via `Promise.all` (rejected: keep 10 sequential
-  `astro build` invocations; drop end-to-end build failure coverage).
+- ✅ Remove the 2 redundant second failure-only `astro build` subprocesses in
+  `site/test/data.test.ts` (keeping 1 end-to-end `astro build` non-zero-exit
+  check for unknown schema and 1 for `BENCH_PUBLIC=1` synthetic rejection,
+  bringing total builds from 10 to **8**: 1 in `site/test/run`, 6 in
+  `data.test.ts`, 1 in `pages.test.ts`) and run the 6 independent `data.test.ts`
+  builds concurrently via `Promise.all` (rejected: keep 10 sequential `astro
+  build` invocations; drop end-to-end build coverage).
 - ✅ Give `runner/prefetch.py` its own cache lock (`<cache>/.prefetch.lock`)
   instead of holding `/tmp/moq-bench.lock` (`host.exclusive()`), so downloading
   pinned inputs never collides with captures (rejected: keep `host.exclusive()`
@@ -79,12 +80,12 @@ Implementation steps:
     - Keep one end-to-end `astro build` check for unknown schema failure and one
       for `BENCH_PUBLIC=1` synthetic rejection (removing the redundant second
       subprocess in each of those two tests, which is already covered by unit
-      tests on `load()`/`parse()`).
-    - Run the remaining independent full-build scenarios (`retained A/V`,
-      `only video`, `only Voice`, `before first run`) concurrently via
-      `Promise.all` (or `test.concurrent` if supported by the pinned Bun
-      version), since `fixture.ts:build()` already isolates each build in its
-      own `mkdtempSync(join(site, ".astro/test-"))` directory.
+      tests on `load()`/`parse()`), leaving 6 `build()` calls in `data.test.ts`
+      (8 total across `site/test/run`).
+    - Run the 6 independent `data.test.ts` `build()` calls concurrently via
+      `Promise.all` (capped if needed to avoid CPU spikes), since
+      `fixture.ts:build()` already isolates each build in its own
+      `mkdtempSync(join(site, ".astro/test-"))` directory.
 - **Share content-hashed adapter build artifacts across worktrees**:
   - Update `adapters/voice-webrtc-pion/build`,
     `adapters/voice-websocket-tcp/build`, `adapters/voice-moq-native/build`, and

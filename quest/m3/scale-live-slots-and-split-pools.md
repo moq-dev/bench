@@ -5,8 +5,9 @@
 Eliminate multi-minute `live_slot()` queueing stalls across concurrent worktrees
 and agents by replacing the hardcoded 4-slot `/tmp/moq-bench-live-slots` pool in
 `adapters/live_slots.py` with host-scaled, separate `"browser"` and `"native"`
-pools and a convoy-free slot acquisition loop, without weakening real-time test
-isolation or touching published benchmark locking (`runner/host.py:exclusive`).
+pools sized within one shared CPU/RAM budget and a convoy-free slot acquisition
+loop, without weakening real-time test isolation on small hosts or touching
+published benchmark locking (`runner/host.py:exclusive`).
 
 ## Plan
 
@@ -20,7 +21,7 @@ while holding `quest gate` slots and blocking `quest test`'s `phase = "fast"`
 barrier. On `azure-x64`, `quest gate` accumulated **75,036 s queue wait** and
 **47,999 s load wait** in 7 days.
 
-Settled decisions (2026-12-28, agent audit):
+Settled decisions (2026-12-28, agent audit & review round 1):
 
 - ✅ Split `live_slot(pool=...)` into independent `"browser"` and `"native"`
   pools under distinct directories (`/tmp/moq-bench-live-slots-browser` and
@@ -28,9 +29,13 @@ Settled decisions (2026-12-28, agent audit):
   contend with Chromium calls and new pools never collide with
   `/tmp/moq-bench-live-slots/{0..3}` owned by older checkouts (rejected: keep
   one shared pool; reuse `/tmp/moq-bench-live-slots` with nested subdirs).
-- ✅ Scale each pool's slot count from host CPU and RAM with explicit env
-  overrides (`BENCH_LIVE_SLOTS_BROWSER`, `BENCH_LIVE_SLOTS_NATIVE`) instead of
-  hardcoding `COUNT = 4` (rejected: raise `COUNT` to a higher static constant).
+- ✅ Split one host-wide CPU and RAM budget across the two pools with safe
+  small-host floors (`>= 1` each, total `<= cores // 2` on hosts with `>= 4`
+  cores) and explicit env overrides (`BENCH_LIVE_SLOTS_BROWSER`,
+  `BENCH_LIVE_SLOTS_NATIVE`) so an 8-core / 16 GiB host never exceeds today's
+  4 simultaneous live captures while 128-core / 502 GiB `azure-arm` unlocks
+  parallelism across concurrent agents (rejected: high static per-pool floors
+  that oversubscribe 8-core hosts).
 - ✅ Replace the single-slot unconditional blocking fallback (`offset == COUNT`
   blocking on `first % COUNT`) with a jittered non-blocking sweep across all
   slots in the pool so waiters take the first slot that frees up instead of
@@ -44,12 +49,18 @@ Implementation steps:
     own `/tmp/moq-bench-live-slots-<pool>` directory with the existing
     `O_NOFOLLOW`, `0o755` dir / `0o644` file, and atomic-rename multi-user
     safety guarantees intact.
-  - Compute default slot counts from host resources via `os.cpu_count()` and
-    `psutil.virtual_memory().total`:
-    - `browser`: `max(4, min(16, cores // 4, ram_gib // 4))` (overridable via
+  - Derive default pool sizes from one joint host CPU/RAM budget via
+    `os.cpu_count()` and `psutil.virtual_memory().total`:
+    - `browser`: `max(1, min(16, cores // 4, ram_gib // 6))` (overridable via
       `BENCH_LIVE_SLOTS_BROWSER`).
-    - `native`: `max(8, min(32, cores // 2, ram_gib // 2))` (overridable via
+    - `native`: `max(1, min(32, cores // 4, ram_gib // 2))` (overridable via
       `BENCH_LIVE_SLOTS_NATIVE`).
+    - Check concrete sizing: 4-core / 8 GiB → 1 browser + 1 native (2 total);
+      8-core / 16 GiB → 2 browser + 2 native (4 total, matching today's safe
+      4-capture ceiling without oversubscribing); 16-core / 32 GiB → 4 + 4 (8
+      total); 128-core / 502 GiB `azure-arm` → 16 browser + 32 native (48
+      total, leaving >= 50% of cores free for real-time threads and OS
+      headroom).
     - Fail loud on invalid (non-positive / non-integer) env override values.
   - Expose `pool_size(pool="browser")` and `live_slot(pool="browser")`.
   - Ensure `_directory(pool, count)` creates any missing slot files up to
@@ -63,9 +74,8 @@ Implementation steps:
 - **Route live test suites to their matching pool**:
   - `adapters/voice_live.py`: add class attribute `SLOT_POOL = "browser"` on
     `Live`, pass `pool=cls.SLOT_POOL` to `live_slot()` and cap the local
-    `ThreadPoolExecutor` to `min(len(cells), pool_size(cls.SLOT_POOL))` (capped
-    per suite, e.g., `<= 8`, so one suite cannot monopolize every slot on small
-    hosts).
+    `ThreadPoolExecutor` to `min(len(cells), pool_size(cls.SLOT_POOL), 8)` so
+    one suite cannot monopolize all slots on larger hosts.
   - Set `SLOT_POOL = "native"` on non-browser Voice suites
     (`adapters/voice-websocket-tcp/test_live.py`,
     `adapters/voice-webrtc-pion/test_live.py`).
@@ -80,10 +90,11 @@ Implementation steps:
     (`AGENTS.md` Rule 5).
 - **Validation**:
   - Extend `adapters/test_live_slots.py` to test separate `"browser"` and
-    `"native"` pools, host-scaled defaults and env overrides (including invalid
-    override rejection), symlink refusal on both pool directories and slot
-    files, and convoy-free acquisition (when slot 0 stays locked and slot 1
-    releases, a waiter targeting slot 0 first acquires slot 1 immediately).
+    `"native"` pools, joint host-budget sizing across small (4/8-core) and
+    large (128-core) mock host specs, env overrides (including invalid override
+    rejection), symlink refusal on both pool directories and slot files, and
+    convoy-free acquisition (when slot 0 stays locked and slot 1 releases, a
+    waiter targeting slot 0 first acquires slot 1 immediately).
   - Run `python3 -m unittest -v adapters.test_live_slots`, `just check`, and
     `just ci` on Linux.
 
@@ -94,4 +105,4 @@ Implementation steps:
 ## Related
 
 - [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - pairs with higher browser concurrency so `voice-moq-js` stays within host RAM budgets
-- [Narrow quest.toml cache scopes, align live test tiers, and drop duplicate Cargo release builds](/quest/m3/narrow-test-cache-and-tier-live-suites.md) - complements slot scaling by reducing redundant live runs in PR tier
+- [Narrow quest.toml cache scopes, serialize Cargo builds, and tier live suites](/quest/m3/narrow-test-cache-and-tier-live-suites.md) - complements slot scaling by reducing redundant live runs

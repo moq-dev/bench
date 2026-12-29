@@ -20,58 +20,53 @@ CPU-h)**, **63,527 wall-s (17.6 wall-h)**, and **p95 RAM 8.25–8.72 GiB (max
 `voice-moq-js` launches only one. Memory spikes also trigger `quest gate` memory
 waits (**9,702 s** on `fedora` and **5,698 s** on `desktop` in 7 days).
 
-Settled decisions (2026-12-28, agent audit):
+Settled decisions (2026-12-28, agent audit & review round 1):
 
-- ✅ Fix the root causes of memory retention and test failures directly in
-  `adapters/voice-moq-js/` (streaming binary PCM instead of base64 JSON RPC,
-  explicit resource cleanup, and root-cause fixing of the `azure-x64` failure
-  mode) rather than papering over flakes with retries, timeouts, or lowered
-  assertions (rejected: add test retries or widen assertion deltas).
+- ✅ Profile per-process RSS and capture exact `azure-x64`/`fedora` failure
+  traces first, then fix the actual measured memory driver and failure root
+  cause(s) rather than guessing at harness-level buffer tweaks (e.g., 20 s of
+  mono 48 kHz PCM16 is ~2 MB, negligible against an 8.7 GiB peak) or adding
+  retries, sleeps, or looser assertions (rejected: pre-commit to PCM streaming
+  before profiling; add test retries or widen assertion deltas).
 - ✅ Keep `adapters/voice-moq-js/` strictly within `AGENTS.md` Rules 1–8 (no
   custom rate control, no weakened transport/audio/impairment evidence, and no
-  new upstream-belonging media machinery). If profiling exposes a real leak or
-  teardown crash in upstream `@moq/net` / `@moq/watch` / `@moq/web-transport`,
-  reproduce it minimally and file an upstream `moq-dev/moq` issue with the exact
-  repro alongside any valid harness-side fix.
+  new upstream-belonging media machinery). If profiling exposes a real leak,
+  excessive WASM/allocator footprint, or teardown crash in upstream `@moq/net`,
+  `@moq/watch`, `@moq/web-transport`, or `libav.js` / `bun build`, reproduce it
+  minimally and file an upstream `moq-dev/moq` issue alongside any valid
+  harness-side fix.
 
 Implementation steps:
 
 - **Profile RSS and capture failure diagnostics on Linux (`azure-arm` &
   `azure-x64`)**:
-  - Run `adapters/voice-moq-js/test_live.py` with per-process RSS sampling
-    (`bun agent.js`, `synthesizer.js` worker, `libav.js` WASM, Chromium
-    renderer/browser, Node `caller.mjs`, `moq-relay`) to quantify exactly which
-    process drives the 8.7 GiB peak RSS across 4 concurrent calls.
-  - Capture the exact stderr/stack traces from failing `voice-moq-js` runs on
-    `azure-x64` (and `fedora` if distinct) to isolate every failure mode (e.g.,
-    WebTransport teardown races, `synthesizer.ts` / `agent.ts` `process.exit(0)`
-    races, `libav.js` OOM/WASM limits, `caller.mjs` / `page.js` `hush()` or
-    `first_playout` timing races, or `moq-js-build` contention).
-- **Eliminate avoidable PCM/buffer memory amplification in the harness**:
-  - In `adapters/voice-moq-js/page.js` and `adapters/voice-moq-js/caller.mjs`,
-    stream captured speaker PCM to Node via the local HTTP upload endpoint in
-    `adapters/chromium/driver.mjs` (`uploads: { pcm: ... }`, matching the A/V
-    browser driver) instead of retaining every `Int16Array` chunk in
-    `speaker.blocks`, copying into a `Blob`, converting to `Uint8Array`,
-    base64-encoding the entire clip, and serializing it back through Playwright
-    `page.evaluate()` JSON RPC.
-  - In `adapters/voice-moq-js/agent.ts`, stream decoded `Int16Array` uplink
-    blocks incrementally to `config.pcm` instead of retaining all `blocks` in
-    memory until `Buffer.concat(...)` at call end, and explicitly close
-    `AudioEncoder`, `AudioDecoder`, `synthesizer` worker, and `Moq` producers on
-    teardown.
-- **Fix the root cause(s) of the 42% / 69% `azure-x64` failure rate**:
-  - Address every harness/synchronization bug uncovered by profiling (without
-    weakening any assertion in `adapters/voice-moq-js/test_live.py` or
-    `runner/voice/contract.py`).
-  - If an upstream `@moq/*` / `libav.js` / `@moq/web-transport` bug contributes
-    to RSS or crashes, document the exact measured footprint and file a linked
-    upstream issue in `moq-dev/moq`.
+  - Run `adapters/voice-moq-js/test_live.py` (including its `built()` build
+    phase) with per-process RSS sampling (`bun build` / `bench/browser/build.ts`,
+    `bun agent.js`, `synthesizer.js` worker, `libav.js` WASM, Chromium
+    renderer/browser, Node `caller.mjs`, `moq-relay`) to identify which exact
+    process(es) and phase account for the 8.7 GiB peak RSS.
+  - Capture the exact stderr, exit codes, and `evidence/` diagnostics from
+    failing `voice-moq-js` runs on `azure-x64` (and `fedora` if distinct) to
+    isolate every failure mode (e.g., WebTransport session/teardown races,
+    `synthesizer.ts` / `agent.ts` `process.exit(0)` races, `libav.js` WASM
+    memory/OOM limits, `caller.mjs` / `page.js` `hush()` or `first_playout`
+    timing races, or `moq-js-build` contention).
+- **Implement the profile-driven memory and reliability fixes**:
+  - Apply the minimal fix targeting the measured RSS driver(s) in
+    `adapters/voice-moq-js/` (or `adapters/moq-js-build` if build-phase memory
+    dominates) and every harness/synchronization bug uncovered by the failure
+    traces, without weakening any assertion in
+    `adapters/voice-moq-js/test_live.py` or `runner/voice/contract.py`.
+  - If an upstream `@moq/*` / `libav.js` / `@moq/web-transport` bug drives the
+    RSS spike or crashes, record the minimal repro and per-process measurements
+    in a new `moq-dev/moq` issue and link it in the PR `## Follow-ups` (or
+    rewrite any remaining upstream-gated portion into a waiting quest if a full
+    fix requires an upstream release).
 - **Validation**:
   - Measure peak RSS and pass rate across repeated runs of `voice-moq-js` on
     both `azure-arm` and `azure-x64`, confirming peak RSS drops materially
-    (target: <= 3.5 GiB p95 for a full test run) and zero failures across
-    consecutive runs.
+    (target: <= 3.5 GiB p95 for a full test run unless blocked by a documented
+    upstream issue) and zero failures across consecutive runs.
   - Run `python3 -m unittest discover -v -s adapters/voice-moq-js`, `just check`,
     and `just ci`.
 
@@ -85,5 +80,5 @@ Implementation steps:
 
 - [Fix local MoQ flake override, versioned CLI metrics, and cached JS builds](/quest/m3/moq-override-and-js-build.md) - eliminates repeated uncached 210 MiB `moq-js-build` copies per `voice-moq-js` run
 - [Scale live capture slots to host capacity and split browser vs. native pools](/quest/m3/scale-live-slots-and-split-pools.md) - unlocks higher concurrent browser test throughput once per-run memory is bounded
-- [Narrow quest.toml cache scopes, align live test tiers, and drop duplicate Cargo release builds](/quest/m3/narrow-test-cache-and-tier-live-suites.md) - moves full 15-cell live matrix to gate tier while keeping unit tests in PR tier
+- [Narrow quest.toml cache scopes, serialize Cargo builds, and tier live suites](/quest/m3/narrow-test-cache-and-tier-live-suites.md) - coordinates `voice-moq-js` test tiering and cache scopes
 - [Retire MoQ adapter log-regex scrapers and JS monkey-patches](/quest/m3/retire-moq-adapter-hacks.md) - upstream-gated cleanup of `voice-moq-js` monkey-patches
