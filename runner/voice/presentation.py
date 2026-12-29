@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 
 from grader.audio import read_wav
-from grader.voice.score import _clock
-from ..presentation import DEVICE, check_speaker, speaker
+from grader.voice.clock import _clock
+from ..common import DEVICE, check_speaker, speaker
 from .matrix import VoiceRow
 
 SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}

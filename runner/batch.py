@@ -142,7 +142,7 @@ def hold_interrupts():
 def grade(grader, captures, *options, voice_workers=None):
     """Run isolated graders. The first failure stops them all."""
     if voice_workers is not None:
-        from grader.voice.score import manifests
+        from grader.voice.clock import manifests
 
         directory = captures[0][1].parent
         captures = [("--batch", path) for path in manifests(directory, captures, voice_workers)]

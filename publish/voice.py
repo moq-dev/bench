@@ -9,7 +9,7 @@ from grader.voice.normalize import normalize
 from grader.voice.report import EPOCH, SCHEMA_VERSION
 from runner.voice.bundle import METRICS, fingerprint, index, metric_keys, verify_seed
 from runner.voice.matrix import (
-    TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
+    POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import resources, run

@@ -10,9 +10,10 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..matrix import MOQ_REV
+from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
-from ..transport import PIN, verify_backend
+from ..common import PIN
+from ..netns import verify_backend
 from .matrix import AEC_KEYS, VoiceRow
 
 

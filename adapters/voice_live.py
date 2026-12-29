@@ -21,9 +21,9 @@ import numpy as np
 from adapters.live_slots import live_slot, pool_size
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
-from grader.voice.score import _alignment, _clock
+from grader.voice.clock import _alignment, _clock
 from runner import netns
-from runner.test_build import built
+from runner.build_test_helpers import built
 from runner.test_voice import Isolated, blame_host, fixture_inputs, grade_evidence, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy

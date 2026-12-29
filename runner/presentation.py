@@ -7,28 +7,10 @@ from pathlib import Path
 from grader.audio import read_wav
 from grader.grade import clocks
 from grader.y4m import Video
-from .matrix import POLICY, ROWS, SEEDS, Cell
+from .common import DEVICE, SEEDS, check_speaker, near, speaker
+from .matrix import ROWS, Cell
 
-DEVICE = POLICY["presentation"]
 REFRESH_MS = 1000 / DEVICE["refresh_hz"]
-
-
-def near(value, expected, tolerance):
-    """Compare an observed delay with the reference device."""
-    return type(value) in (int, float) and abs(value - expected) <= tolerance
-
-
-def check_speaker(observed):
-    """Require a browser to have heard its audio on the reference speaker."""
-    if not isinstance(observed, dict):
-        raise ValueError("missing the browser's presentation delays")
-    if not near(observed.get("audio_output_ms"), DEVICE["audio_output_ms"], DEVICE["audio_tolerance_ms"]):
-        raise ValueError(f"expected {DEVICE['audio_output_ms']} ms of audio output, got {observed.get('audio_output_ms')}")
-
-
-def speaker(blocks):
-    """Play handed-off audio on the reference speaker."""
-    return [{**block, "capture_ms": block["capture_ms"] + DEVICE["audio_output_ms"]} for block in blocks]
 
 
 def check(observed, frames, *, canvas):

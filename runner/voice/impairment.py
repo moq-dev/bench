@@ -134,6 +134,8 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
         previous = phase["phase"]
     profile_path = Path(path).parent / "evidence/profile.toml"
+    if not profile_path.is_file():
+        profile_path = Path(path).parent / "profile.toml"
     if profile_path.is_file():
         configured = tomllib.loads(profile_path.read_text())
         expected_steps = configured[scenario_policy(profile)["direction"]].get("steps", [])

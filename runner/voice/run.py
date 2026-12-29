@@ -13,13 +13,11 @@ from pathlib import Path
 from grader.stamp import default_cache
 from grader import perceptual
 from grader.voice import registry
-from grader.voice.model import model_dir
 from grader.voice.report import EPOCH
 from ..batch import measure
 from ..build import build
-from ..bundle import Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
+from ..common import ROOT, Diagnostic, diagnostic_flags, diagnostic_source_identity, selected_seeds, selectors, staged
 from ..host import exclusive, sample, wait_for_quiet
-from ..matrix import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
@@ -33,6 +31,11 @@ from .matrix import (
     VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_SEEDS, latency_budget, min_latency_budget,
     scenario_policy, voice_matrix, voice_profiles,
 )
+
+
+def model_dir(*args, **kwargs):
+    from grader.voice.model import model_dir as load_model_dir
+    return load_model_dir(*args, **kwargs)
 
 
 def capture(row, latency, source, work, *, policy, profile, min_latency=VOICE_DEFAULT_MIN_LATENCY_MS, keep_failed=False):

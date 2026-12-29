@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import now
-from ..presentation import DEVICE
+from ..common import DEVICE
 from .matrix import VOICE_ROWS
 
 CALLER = "veth-c"
