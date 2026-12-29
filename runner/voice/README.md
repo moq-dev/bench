@@ -141,6 +141,12 @@ Chrome and LiveKit use libwebrtc's AEC3; MoQ JS runs uncancelled as the
 
 Each profile step records due and applied times and is voided if `>= 1 s` late.
 
+From Epoch 4, each seed starts its blackouts at its own locked offset
+(`uplink_blackout_start_offsets_ms` and `tts_blackout_after_ttfa_offsets_ms`),
+so seeds do not all meet TCP's 200 ms retransmission timer at the same point.
+Those captures also record `anchor_ms`, and the verdict recomputes both steps
+from the policy and seed, never from `profile.toml`.
+
 ## Latency budgets and schemas
 
 Every caller test (except `aec`) runs at three `max_latency_ms` limits: 750 ms

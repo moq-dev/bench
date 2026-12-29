@@ -25,7 +25,7 @@ from grader.voice import registry
 from grader.voice.normalize import word_errors
 from runner import bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
-from runner.voice import bundle as voice_bundle
+from runner.voice import bundle as voice_bundle, matrix
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
 from . import diff, report, run, synthetic, synthetic_voice, voice
@@ -1062,6 +1062,23 @@ class Voice(Cases, unittest.TestCase):
         self.rewrite(path / "impairment.report.json", lambda data: data["raw"]["pids"].update(agent=88))
         with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
             voice.capture(root, cell, 1)
+
+    def test_only_epoch_4_says_when_each_seed_dropped(self):
+        for name in voice_profiles():
+            scenario = voice.scenario(name)
+            self.assertFalse({"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"} & scenario.keys(), name)
+            if scenario["kind"] == "downlink-blackout":
+                self.assertTrue(scenario["about"].endswith("starting half a second in."))
+        with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
+            up, down, clean = (voice.scenario(name) for name in ("blackout-500-mid", "tts-blackout-500", "clean"))
+        self.assertNotIn("seed_links", clean)
+        self.assertEqual((up["seed_start_offsets_ms"], down["seed_after_ttfa_offsets_ms"]), ([0, 150, 350], [-150, 0, 100]))
+        self.assertIn("starts 2.5 to 2.85 s in", up["about"])
+        self.assertIn("starting 0.35 to 0.6 s in", down["about"])
+        for scenario, starts in ((up, [2.5, 2.65, 2.85]), (down, [0.35, 0.5, 0.6])):
+            self.assertEqual(scenario["links"], scenario["seed_links"]["1"])
+            for way in ("up", "down"):
+                self.assertEqual([scenario["seed_links"][seed][way]["steps"][0]["at_s"] for seed in "123"], starts)
 
     def test_catalog_covers_the_matrix(self):
         catalog = voice.CATALOG

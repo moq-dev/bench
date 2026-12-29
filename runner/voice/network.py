@@ -311,6 +311,9 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
               "anchor": anchor_name, "phase_evidence": phase_evidence,
               "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,
               "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}
+    if "start_offsets_ms" in policy:
+        # Lets the verdict check the seed's offset against the policy.
+        report["anchor_ms"] = anchor
     if policy["kind"] == "downlink-blackout":
         lost, restored = phase_evidence
         rows = [json.loads(line) for line in (runner_dir / "wire_bytes_series.jsonl").read_text().splitlines()]
