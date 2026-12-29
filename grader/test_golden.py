@@ -47,14 +47,11 @@ def upscaled(frame, width, height):
 
 
 def setUpModule():
-    global POOL, LONGEST
+    global POOL
     from .test_voice import workers
 
     POOL = workers()
-    # Do not wait for LONGEST when its test was not selected.
     unittest.addModuleCleanup(POOL.terminate_workers)
-    # This one scan takes as long as every other test together, so it runs beside them.
-    LONGEST = POOL.submit(audio.locate, *dropouts(70), full_scan_blocks=10**9)
 
 
 def dropouts(seconds):
@@ -69,6 +66,11 @@ def dropouts(seconds):
     for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
         capture[start : start + 2_400] = 0
     return stamped, capture, np.arange(len(capture)) / 48
+
+
+def alignment_case(case):
+    seconds, full_scan_blocks = case
+    return audio.locate(*dropouts(seconds), full_scan_blocks=full_scan_blocks)
 
 
 def sound(speech, pcm, warmup_s=0):
@@ -881,11 +883,9 @@ class Golden(unittest.TestCase):
 
 
 class LongAlignment(unittest.TestCase):
-    """Runs after Golden, by when LONGEST is well under way."""
-
     def test_long_alignment_matches_full_scan_reference(self):
-        local, short = (POOL.submit(audio.locate, *dropouts(seconds), full_scan_blocks=64) for seconds in (70, 40))
-        full = POOL.submit(audio.locate, *dropouts(40), full_scan_blocks=10**9)
-        for seconds, found, expected in ((40, short, full), (70, local, LONGEST)):
+        cases = ((70, 64), (40, 64), (40, 10**9), (70, 10**9))
+        local, short, full_short, full = POOL.map(alignment_case, cases)
+        for seconds, found, expected in ((40, short, full_short), (70, local, full)):
             with self.subTest(seconds=seconds):
-                self.assertEqual(found.result(), expected.result())
+                self.assertEqual(found, expected)
