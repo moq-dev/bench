@@ -2,6 +2,7 @@
 # List files read or launched by path as well as imports. test_cache.py checks the scopes.
 
 [repo]
+decisions = "orchestrator"
 # Hosts read each other's test passes, and those with a write token upload theirs. Keys cover OS and arch but not the
 # kernel, so a netem pass can come from another kernel. Published measurements never run through `quest test`.
 task_cache = "public"

@@ -18,6 +18,7 @@ fixed deterministic seeds with exclusive host lock, epoch-locked profiles and
 formulas, and coverage-paired raw metrics with playable audio/video evidence).
 `voice-epoch-1` launched `bench.moq.dev/voice` on pinned Chromium 161 with the
 `0.22.x` contenders, without waiting on Chrome 160 stable, `0.23` barge-in, or
-`0.24` Wasm AEC. `voice-epoch-2` replaces it, with every caller test at three
-max latencies. `voice-epoch-3` adds when the last speech arrived, before the agent
-plays what is queued.
+`0.24` Wasm AEC. `voice-epoch-2` introduced three max latencies per caller test
+(cancelled before publication), and `voice-epoch-3` replaced `voice-epoch-1` in
+production, adding when the last speech arrived before the agent plays what is
+queued.
