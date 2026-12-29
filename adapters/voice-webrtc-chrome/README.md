@@ -70,7 +70,7 @@ decoded track.
   (`jitter_buffer_target_ms` holds the raw readback and
   `jitter_buffer_target_delay_ms` holds the cumulative adaptive average from
   `getStats()`). Tuned sets `jitterBufferTarget` only when a positive
-  `min_latency_ms` is requested (0 ms by default in voice epoch 2).
+  `min_latency_ms` is requested (0 ms by default in voice epoch 3).
 - **`buffer_wait_ms`**: the mean jitter buffer wait over every 100 ms. Tuned can
   exceed its target here: after a long blackout, retransmitted speech queues
   behind it and drains at about 40 ms/s.

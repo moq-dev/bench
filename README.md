@@ -25,7 +25,7 @@ H.264 + Opus everywhere, built-in congestion control and adaptation only.
 
 Relay and SFU rows run every impaired scenario twice (sender impaired, then receiver impaired). `moq-js-direct` runs both modes everywhere because its two ends run different stacks. Symmetric direct rows run once because the bottleneck always follows the media.
 
-### Voice AI (`voice-epoch-2`)
+### Voice AI (`voice-epoch-3`)
 
 Audio-only turn-taking calls (Opus 48 kHz mono at 32 kbps, plus explicit raw 24 kHz mono PCM16 for `ws-pcm16`).
 
@@ -81,7 +81,7 @@ nix develop --override-input moq path:../moq --command just quick
 
 ```bash
 nix develop --command just av            # Full A/V matrix (default output: runs/1/new-run)
-nix develop --command just voice         # Full Voice matrix (default output: runs/voice-epoch-2/new-run)
+nix develop --command just voice         # Full Voice matrix (default output: runs/voice-epoch-3/new-run)
 nix develop --command just site          # Build the static site locally with synthetic data
 nix develop --command just fix           # Format Nix files and .envrc
 ```

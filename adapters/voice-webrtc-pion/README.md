@@ -25,7 +25,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
   connects, so those words are lost.
 - **Playout:** both ends hand packets to a 48 kHz output in order, holding until any
   requested `min_latency_ms` floor has elapsed (`0 ms` by default) and logging hand-off times.
-  The runner adds the caller's [speaker delay](../../runner/voice/README.md#voice-timing).
+  The agent's `received` keeps the arrivals. The runner adds the caller's
+  [speaker delay](../../runner/voice/README.md#voice-timing).
   The queue has no skip ceiling; both endpoints report `max_latency_ms: null`.
 - **Rebind:** The caller restarts ICE on an OS address change and gathers its new address. Speech in between is lost.
 - **AEC:** Pion has no echo canceller, so the adapter rejects `aec`.

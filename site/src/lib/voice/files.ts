@@ -6,12 +6,14 @@ export const VOICE_DOCS: Docs = {
 	example: `run=$(curl -s https://bench.moq.dev/voice-latest.json | jq -r '.runs[0].run')
 curl -s "https://bench.moq.dev/$run" | jq '.cells
   | map_values(.summary // {} | {late: ."uplink.end_of_turn_ms".median,
+      arrived: ."uplink.speech_arrived_ms".median,
       trailing_lost_ms: ."uplink.trailing_lost_ms".median,
       wrong: ."uplink.wer".median, heard: ."uplink.speech_coverage_pct".median})'`,
 	evidence: {
 		"report.json": "The grader's metrics for this seed",
 		"transcript.json": "What the caller said and what the agent's speech recognizer heard",
-		"voice-timeline.jsonl": "One line per 10 ms of the caller's sentence: how late it arrived, or that it never did",
+		"voice-timeline.jsonl":
+			"One line per 10 ms of the caller's sentence: how late an agent that listens at normal speed heard it, or that it never arrived",
 		"conversation.wav":
 			"The caller on the left channel and what the agent received on the right, on one clock. Late speech plays late",
 		"reply-timeline.jsonl":
@@ -65,6 +67,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 	},
 	rules: [
 		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Report `uplink.trailing_lost_ms` alongside both. A null delay means no speech arrived or the ending lost at least 200 ms of speech.",
+		"Quote `uplink.speech_arrived_ms` with `uplink.end_of_turn_ms`. The first is when the last speech reached the agent, and the second adds the wait of an agent that listens no faster than people talk. Runs before epoch 3 have only the second.",
 		"Never quote ViSQOL, word error rate or a delay without the metrics in its `with` list. They cover only what arrived.",
 		"Never compare runs whose `epoch` or `schema_version` differ.",
 		"Report the spread across seeds, not just the median.",

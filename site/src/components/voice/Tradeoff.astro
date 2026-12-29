@@ -1,6 +1,7 @@
 ---
 // What each stack pays when speech goes missing: time on the left, words on the right. Neither shows alone, and
-// a stack with a max latency gets one thin bar per limit. Color says the protocol, never which price is better.
+// a stack with a max latency gets one thin bar per limit. The solid part of the time ends when the last speech arrived,
+// and the light part is what an agent that listens at normal speed still has to hear. Color says the protocol, never which price is better.
 import type { Spread } from "@/lib/data";
 import { beside, between, format, GAPS, readout } from "@/lib/readout";
 import { PROTOCOLS, rows, short } from "@/lib/views";
@@ -35,6 +36,8 @@ const SIDES = {
 const { run, id, scenarios, more = true } = Astro.props;
 const { direction } = run.scenarios[scenarios[0]];
 const { late, lost, also, titles, never } = SIDES[direction];
+/** Runs before epoch 3 did not measure it, and a reply has a person at the end of it. */
+const arrived = run.metrics[SIDES[direction].arrived ?? ""] ? SIDES[direction].arrived : undefined;
 const up = direction === "up";
 const loss = { ...run.metrics[lost], better: "lower" as const };
 const flip = (value: number) => (up ? value : 100 - value);
@@ -65,7 +68,7 @@ const top = (key: string, of: (value: number) => number, least: number) =>
 		),
 	);
 const ends = { late: top(late, (value) => value, 100), lost: top(lost, flip, up ? 0.1 : 10) };
-const share = (value: number, end: number) => `${Math.min(100, (100 * value) / end).toFixed(2)}%`;
+const share = (value: number, end: number) => `${Math.max(0, Math.min(100, (100 * value) / end)).toFixed(2)}%`;
 /** Say the lowest to the highest seed, which a flipped score has the other way round. */
 function range(spread: Spread, same: string) {
 	const [min, max] = [flip(spread.min), flip(spread.max)].sort((a, b) => a - b);
@@ -89,17 +92,20 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 ---
 
 <div class="tradeoff" id={id}>
-	{(panels.length > 1 || capped) && (
-		<div class="bar controls">
-			<Picker id={id} options={panels.map((panel) => panel.choice)} start={start} />
-			{capped && <p class="key"><i aria-hidden="true" />The max latency we set. Normal network delay comes on top.</p>}
-		</div>
+	{panels.length > 1 && <Picker id={id} options={panels.map((panel) => panel.choice)} start={start} />}
+	{(arrived || capped) && (
+		<ul class="key">
+			{arrived && <li><i class="swatch" aria-hidden="true" />The last speech arrives</li>}
+			{arrived && <li><i class="swatch wait" aria-hidden="true" />The turn ends, if the agent listens at normal speed</li>}
+			{capped && <li><i class="mark" aria-hidden="true" />The max latency we set. Normal network delay comes on top.</li>}
+		</ul>
 	)}
 	{panels.map(({ name, groups }, panel) => (
 		<div class={`panel ${id}-${panel}`}>
-			<div class="lanes card" role="group" aria-label={run.scenarios[name].label}>
+			<div class:list={["lanes", "card", { both: arrived }]} role="group" aria-label={run.scenarios[name].label}>
 				<div class="lane heads" aria-hidden="true">
 					{up && <span class="limit">Max latency</span>}
+					{arrived && <span class="value"><span class="arrived">Arrives</span> <span>Ends</span></span>}
 					<span class="late"><small>{tick(ends.late, run.metrics[late])}</small><b>{titles[0]}</b></span>
 					<span class="lost"><b>{titles[1]}</b><small>{tick(ends.lost, loss)}</small></span>
 				</div>
@@ -124,6 +130,9 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 										);
 										const [delay, words] = [readout(run, found, late), readout(run, found, lost)];
 										if (!words.spread) throw new Error(`${adapter.id} on ${scenario} has no ${lost}, which is measured even when nothing arrives`);
+										const early = arrived ? readout(run, found, arrived) : undefined;
+										/** How much of the delay the agent spends on hearing speech that is already there. */
+										const wait = early?.spread && delay.spread ? delay.spread.median - Math.max(0, early.spread.median) : 0;
 										const amount = flip(words.spread.median);
 										const said = format(amount, loss);
 										const others = also.map((key) => readout(run, found, key));
@@ -131,6 +140,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 											`${titles[0]}: ${delay.text}`,
 											delay.range && `${delay.range}, IQR ${delay.iqr}`,
 											!delay.spread && delay.seeds.join(", "),
+											early?.spread && `${early.label}: ${early.text}`,
 											`${titles[1]}: ${said}`,
 											`${range(words.spread, words.range)}, IQR ${words.iqr}`,
 											...others.map((each) => `${each.label}: ${each.text}`),
@@ -142,9 +152,13 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 											<a class="run" href={href} data-tip={title} data-lines={lines.join("|")}>
 												<span class="hide">{title}: </span>
 												<span class="limit">{limit}</span>
-												<span class="late value"><span class="hide">{titles[0]}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
+												<span class:list={["late", "value", { some: !delay.spread }]}>
+													{early?.spread && <span class="arrived"><span class="hide">{early.label}: </span>{early.text}</span>}
+													<span><span class="hide">{titles[0]}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
+												</span>
 												<span class="late track" aria-hidden="true">
-													<i class:list={{ never: !delay.spread }} style={`width:${delay.spread ? share(delay.spread.median, ends.late) : "100%"}`} />
+													{wait > 0 && <i class="wait" style={`width:${share(wait, ends.late)}`} />}
+													<i class:list={{ never: !delay.spread }} style={`width:${delay.spread ? share(delay.spread.median - wait, ends.late) : "100%"}`} />
 													{ms && ms <= ends.late && <u style={`right:${share(ms, ends.late)}`} />}
 												</span>
 												<span class="lost track" aria-hidden="true"><i style={`width:${share(amount, ends.lost)}`} /></span>
@@ -174,19 +188,44 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 	}
 
 	.tradeoff .key {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		margin-left: auto;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 1.5rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 		color: var(--soft);
 		font-size: 0.9rem;
 	}
 
+	.tradeoff .key li {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
 	.tradeoff .key i {
+		flex: none;
+	}
+
+	.tradeoff .swatch {
+		width: 1.1rem;
+		height: 0.7rem;
+		border-radius: 2px;
+		background: var(--pen);
+	}
+
+	.tradeoff .mark {
 		width: 2px;
 		height: 1rem;
 		border-radius: 1px;
 		background: var(--ink);
+	}
+
+	/* Speech that is here, but still has to be heard. */
+	.tradeoff .wait,
+	.lane .track .wait {
+		background: color-mix(in oklab, var(--pen) 38%, var(--surface));
 	}
 
 	.lanes {
@@ -197,7 +236,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 
 	.lane {
 		display: grid;
-		grid-template-columns: 3.6rem 7.6rem 2rem 4rem 5.4rem minmax(0, 1.05fr) minmax(0, 1fr) 3.8rem;
+		grid-template-columns: 3.6rem 7.6rem 2rem 4rem var(--values, 5.4rem) minmax(0, 1.05fr) minmax(0, 1fr) 3.8rem;
 		align-items: center;
 		margin-left: 1rem;
 	}
@@ -281,6 +320,25 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 		text-align: right;
 	}
 
+	.lanes.both {
+		--values: 9.8rem;
+	}
+
+	.both .late.value,
+	.both .heads .value {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 4.6rem;
+	}
+
+	.both .late.value > :last-child {
+		grid-column: 2;
+	}
+
+	.lane .arrived {
+		color: var(--soft);
+		font-weight: 450;
+	}
+
 	.lane .lost.value {
 		padding-left: 0.6rem;
 	}
@@ -302,7 +360,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 		background: var(--pen);
 	}
 
-	.lane .late.track i {
+	.lane .late.track i:first-child {
 		border-radius: 4px 0 0 4px;
 	}
 
@@ -359,7 +417,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 		height: 0.5rem;
 	}
 
-	.lane.many .late.track i {
+	.lane.many .late.track i:first-child {
 		border-radius: 3px 0 0 3px;
 	}
 
@@ -394,6 +452,15 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 
 	.heads .limit {
 		grid-column: 4;
+	}
+
+	.heads .value {
+		grid-column: 5;
+		padding-right: 0.6rem;
+		color: var(--soft);
+		font-size: 0.88rem;
+		font-weight: 400;
+		text-align: right;
 	}
 
 	.heads b {
@@ -468,8 +535,9 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 			padding-inline: 0.8rem;
 		}
 
-		.tradeoff .key {
-			margin-left: 0;
+		/* Stacked, so every label starts at the same place. */
+		.tradeoff li + li .mark {
+			margin-inline: calc(0.55rem - 1px);
 		}
 	}
 
@@ -484,9 +552,20 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 		}
 
 		.lane .where,
+		.lane .arrived,
 		.heads small,
-		.heads .limit {
+		.heads .limit,
+		.both .heads .value {
 			display: none;
+		}
+
+		/* The bar still shows when the speech arrived. */
+		.lanes.both {
+			--values: 3.85rem;
+		}
+
+		.both .late.value {
+			display: block;
 		}
 
 		/* Wider than its column, over the end of the name's, for fingers. */
@@ -506,6 +585,11 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 
 		.lane:not(.many) .limit {
 			display: none;
+		}
+
+		.lane.many .some {
+			font-size: 0.68rem;
+			letter-spacing: -0.01em;
 		}
 
 		.lane .who {

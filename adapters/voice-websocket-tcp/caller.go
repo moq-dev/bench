@@ -281,7 +281,7 @@ func runCaller(ctx context.Context, o options) error {
 	if err := c.current.ws.Close(websocket.StatusNormalClosure, ""); err != nil {
 		return err
 	}
-	if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), burst); err != nil {
+	if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": burst}); err != nil {
 		return err
 	}
 	return o.report(c.current.protocol, c.current.latency, codec.describe(), map[string]any{

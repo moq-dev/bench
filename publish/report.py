@@ -16,8 +16,9 @@ from .store import encode
 SITE = "https://bench.moq.dev"
 DELAY, FREEZE, FRAMES = "video.latency_ms.p95", "video.freeze_pct", "video.frames_received_pct"
 RATE, VMAF = run.BITRATE, "video.vmaf.mean"
-TURN, WER, TRAILING, HEARD = (
+TURN, ARRIVED, WER, TRAILING, HEARD = (
     "uplink.end_of_turn_ms",
+    "uplink.speech_arrived_ms",
     "uplink.wer",
     "uplink.trailing_lost_ms",
     "uplink.speech_coverage_pct",
@@ -27,9 +28,11 @@ DELIVERY = {DELAY: "Video p95 ms", FREEZE: "Frozen %", FRAMES: "Frames received 
 QUALITY = {RATE: "Delivered kb/s", VMAF: "VMAF", run.OFFERED: "Offered kb/s", **DELIVERY}
 CODEC = "codec.bits_per_second"
 SCALE = {RATE: .001, run.OFFERED: .001, CODEC: .001, WER: 100}
+# The first two columns are the axes of each chart.
 CALLER = {
     TURN: "End of turn ms",
     WER: "WER %",
+    ARRIVED: "Speech arrived ms",
     TRAILING: "Lost at end ms",
     HEARD: "Speech heard %",
     "uplink.silence_pct": "Caller silent %",

@@ -32,6 +32,7 @@ AV_METRICS = (
 VOICE_METRICS = (
     ("WER", "uplink.wer"),
     ("speech coverage", "uplink.speech_coverage_pct"),
+    ("arrived (ms)", "uplink.speech_arrived_ms"),
     ("EoT (ms)", "uplink.end_of_turn_ms"),
     ("trailing loss (ms)", "uplink.trailing_lost_ms"),
     ("reply coverage", "downlink.speech_coverage_pct"),

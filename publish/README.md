@@ -22,7 +22,8 @@ matrix with gaps. Its output, like `synthetic`'s, can never be uploaded, and the
 
 ## Static reports
 
-Run `report` on data from `pull`, `synthetic` or `preview`. Each nonempty suite writes
+Run `report` on data from `pull`, `synthetic` or `preview`. It refuses a run from another epoch or schema version,
+so render that one from the commit it names. Each nonempty suite writes
 `latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
 The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
 which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,

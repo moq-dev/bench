@@ -29,7 +29,7 @@ inputs ahead of offline runs with `nix develop --command just prefetch`
 (accepts `--suite av|voice|all` and `--cache PATH`).
 
 The `just` recipes default to `runs/1/new-run` (`just av`),
-`runs/voice-epoch-2/new-run` (`just voice`), and `.tmp/smoke` (`just smoke`).
+`runs/voice-epoch-3/new-run` (`just voice`), and `.tmp/smoke` (`just smoke`).
 Set `BENCH_OUTPUT=/path/to/run` to override the destination. Repeated `just smoke`
 runs resume verified seeds; delete the directory for a fresh capture.
 
@@ -427,7 +427,7 @@ ceiling, and non-null lip sync.
 
 ## Voice AI runner
 
-Voice AI calls (`python3 -m runner.voice`, `voice-epoch-2`) share the batch,
+Voice AI calls (`python3 -m runner.voice`, `voice-epoch-3`) share the batch,
 host monitor, and Linux netem foundation above, with an audio-only adapter
 contract, faster-than-real-time TTS synthesis verification, latency sweeps, and
 echo-room testing. See [runner/voice/README.md](voice/README.md).

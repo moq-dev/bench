@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
 from adapters.chromium.room import echo_gain  # noqa: E402
-from evidence import RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
+from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
@@ -118,7 +118,8 @@ def agent(args, work):
     spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
     (args.output_dir / "timestamps.json").write_text(
-        json.dumps({"origin_ms": spoken, "audio": playout(observed["arrivals"])}))
+        json.dumps({"origin_ms": spoken, "audio": playout(observed["arrivals"]),
+                    "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}))
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:

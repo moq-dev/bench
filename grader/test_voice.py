@@ -1,6 +1,7 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
 import json
+import math
 import tempfile
 import unittest
 import wave
@@ -237,9 +238,53 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(scores["trailing_lost_ms"], 100)
         self.assertIsNone(scores["end_of_turn_ms"])
 
+    def test_speech_arrived_leaves_out_only_the_wait_to_play(self):
+        """The same capture, handed over on time, in one late burst, out of order, and with its ending late or lost."""
+        reference = fixture()[: 96 * 960]
+        corpus = {"transcript": "hello", "speech_windows_ms": [[0, 1900]]}
+        chunks = len(reference) // 960
+        sent = [20 * (i + 1) for i in range(chunks)]
+        cases = {
+            "on time": [at + 30 for at in sent],
+            # Nothing gets through for a second, then all of it does at once.
+            "burst": [at + 30 if at < 500 else max(at + 30, 1530) for at in sent],
+            # The third to last chunk is late, so the two after it wait for it.
+            "swapped": [at + 30 + (40 if i == chunks - 3 else 0) for i, at in enumerate(sent)],
+            "late ending": [at + 30 if at < 1000 else max(at + 30, 3000) for at in sent],
+        }
+        found = {}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "timestamps.json"
+            for name, arrivals in cases.items():
+                blocks, end = [], -math.inf
+                for i, at in enumerate(arrivals):
+                    if at > end:
+                        end = at
+                        blocks.append(dict(sample=960 * i, capture_ms=1000 + at))
+                    end += 20
+                log = dict(origin_ms=1000, audio=blocks, received=[dict(sample=960 * i, received_ms=1000 + at) for i, at in enumerate(arrivals)])
+                path.write_text(json.dumps(log))
+                scores, details = score_uplink(reference, reference, corpus, hypothesis="hello", timestamps=path)
+                found[name] = scores["speech_arrived_ms"], scores["end_of_turn_ms"]
+                # An agent that logs nothing more was handed speech only as it played.
+                path.write_text(json.dumps({key: log[key] for key in ("origin_ms", "audio")}))
+                live, _ = score_uplink(reference, reference, corpus, hypothesis="hello", timestamps=path)
+                self.assertEqual(live["speech_arrived_ms"], live["end_of_turn_ms"])
+                self.assertEqual({**live, "speech_arrived_ms": None}, {**scores, "speech_arrived_ms": None})
+            for bad in ([], [dict(sample=1, received_ms=1050)], [dict(sample=0, received_ms=1051)], [dict(sample=0, received_ms=None)],
+                        [dict(sample=0, received_ms=1000), dict(sample=0, received_ms=1000)], [dict(sample=0, received_ms=1000), dict(sample=len(reference), received_ms=1000)]):
+                path.write_text(json.dumps(dict(origin_ms=1000, audio=[dict(sample=0, capture_ms=1050)], received=bad)))
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "receipts|before it was received"):
+                    score_uplink(reference, reference, corpus, hypothesis="hello", timestamps=path)
+        # The last speech starts at 1890 ms, halfway into a chunk that arrives whole.
+        for name, wanted in {"on time": (40, 50), "burst": (40, 1050), "swapped": (60, 90), "late ending": (1110, 2020)}.items():
+            with self.subTest(name=name):
+                self.assertAlmostEqual(found[name][0], wanted[0], delta=0.1)
+                self.assertAlmostEqual(found[name][1], wanted[1], delta=0.1)
+
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (19, 2))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 20)))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 21)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -270,9 +315,18 @@ class VoiceGolden(unittest.TestCase):
             validate(dict(current, schema_version=version))
         # Epoch 2 began at schema 19.
         validate(dict(current, epoch=2))
-        for epoch, version in ((2, 18), (0, 19), (3, 19), (None, 19)):
+        for epoch, version in ((2, 18), (0, 19), (3, 19), (4, 20), (None, 19)):
             with self.subTest(epoch=epoch, version=version), self.assertRaisesRegex(ValueError, "unsupported voice report schema"):
                 validate(dict(current, epoch=epoch, schema_version=version))
+        # Epoch 3 began at schema 20, which says when the last speech arrived.
+        arrived = lambda value, **turn: dict(current, epoch=3, schema_version=20, uplink={**current["uplink"], **turn, "speech_arrived_ms": value})
+        validate(arrived(20))
+        validate(arrived(-1))
+        validate(arrived(None, end_of_turn_ms=None, trailing_lost_ms=200))
+        for bad in (dict(current, epoch=3, schema_version=20), arrived(21), arrived(None), arrived(math.nan), arrived(True),
+                    arrived(5, end_of_turn_ms=None, trailing_lost_ms=200)):
+            with self.subTest(bad=bad["uplink"]), self.assertRaisesRegex(ValueError, "speech_arrived_ms"):
+                validate(bad)
         with self.assertRaisesRegex(ValueError, "end_of_turn_ms"):
             validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 100}})
         validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 200}})

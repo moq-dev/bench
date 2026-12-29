@@ -72,15 +72,23 @@ type block struct {
 	At     float64 `json:"capture_ms"`
 }
 
+// receipt dates a frame when the connection delivered it, before it waits for its turn to play.
+type receipt struct {
+	Sample int     `json:"sample"`
+	At     float64 `json:"received_ms"`
+}
+
 // speaker logs when each frame is handed to a 48 kHz output. Frames go in arrival order and
 // a burst waits for the samples already queued. The runner adds the output device's delay.
 type speaker struct {
-	pcm    []int16
-	blocks []block
-	end    float64
+	pcm      []int16
+	blocks   []block
+	receipts []receipt
+	end      float64
 }
 
 func (s *speaker) play(pcm []int16, at float64) {
+	s.receipts = append(s.receipts, receipt{len(s.pcm), at})
 	// Closer than half a sample is rounding.
 	if len(s.blocks) == 0 || at-s.end > 500.0/rate {
 		s.end = at
@@ -90,7 +98,8 @@ func (s *speaker) play(pcm []int16, at float64) {
 	s.end += float64(len(pcm)) * 1000 / rate
 }
 
-func (s *speaker) write(wav, timestamps string, origin float64) error {
+// write saves the capture and its clock, which holds whatever else this role logs.
+func (s *speaker) write(wav, timestamps string, clock map[string]any) error {
 	if len(s.pcm) == 0 {
 		return errors.New("no audio received")
 	}
@@ -101,7 +110,8 @@ func (s *speaker) write(wav, timestamps string, origin float64) error {
 	if err := os.WriteFile(wav, b, 0o644); err != nil {
 		return err
 	}
-	return writeJSON(timestamps, map[string]any{"origin_ms": origin, "audio": s.blocks})
+	clock["audio"] = s.blocks
+	return writeJSON(timestamps, clock)
 }
 
 func writeJSON(path string, v any) error {

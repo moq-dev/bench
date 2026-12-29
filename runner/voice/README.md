@@ -5,11 +5,11 @@ prerequisites as the [shared runner](../README.md): unprivileged user
 namespaces, iproute2 >= 6.7, Linux kernel >= 6.13).
 
 The full matrix is defined in [`matrix.py`](matrix.py) and
-[`profiles/voice-epoch-2/policy.toml`](../../profiles/voice-epoch-2/policy.toml)
-(epoch 2, schema 19):
+[`profiles/voice-epoch-3/policy.toml`](../../profiles/voice-epoch-3/policy.toml)
+(epoch 3, schema 20):
 
 ```sh
-quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-2/new-run
+quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-3/new-run
 quest gate nix develop --command python3 -m runner.voice .tmp/call --adapter webrtc-chrome-tuned --profile nat-rebind --seed 1
 ```
 
@@ -121,10 +121,16 @@ because they have no skip ceiling to set. The runner refuses duplicate
   TCP delivers every byte in order, so all WebRTC and WebSocket rows report
   `max_latency_ms: null` (browser WebRTC rows also report `buffer_wait_ms`).
 - `min_latency_ms` reports the live playout floor (`0` by default).
-- Voice schema 16 and later (current epoch 2: schema 19) pairs
-  `uplink.end_of_turn_ms` with `uplink.trailing_lost_ms` (unreceived active
-  10 ms steps after the last received speech, excluding pauses).
-  `end_of_turn_ms` is `null` if no speech arrived or `trailing_lost_ms >= 200 ms`.
+- Voice schema 16 and later pairs `uplink.end_of_turn_ms` with
+  `uplink.trailing_lost_ms` (unreceived active 10 ms steps after the last
+  received speech, excluding pauses). `end_of_turn_ms` is `null` if no speech
+  arrived or `trailing_lost_ms >= 200 ms`.
+- Voice schema 20 and later (current epoch 3) adds `uplink.speech_arrived_ms`
+  for the same 10 ms of speech: when the stack delivered that chunk to the
+  agent, before real-time playout of queued audio ahead of it. Speech arriving
+  in a late burst scores lower on `speech_arrived_ms` than on `end_of_turn_ms`,
+  so neither is quoted alone. Both are `null` together when `>= 200 ms` of the
+  ending is missing.
 
 ## Impairment and netem
 
@@ -171,6 +177,14 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
   agents); an agent manifest with `presentation` voids the run. A clock wait
   `>= 2 ms` inside a 10 ms step breaks playback per the
   [grader rules](../../grader/README.md#output-and-formulas).
+- An agent that queues speech behind what it is still playing also logs
+  `received`: when its stack delivered each chunk, as
+  `{"sample": <first 48 kHz sample>, "received_ms": <monotonic ms>}`. The
+  grader reads `uplink.speech_arrived_ms` from it (chunks are consumed in
+  order, so an overtaking chunk counts from the later timestamp). Chromium
+  hands audio over only as it plays, so `VoiceRow.browser_agent` rows log no
+  `received` array and both numbers are equal; the runner rejects a capture
+  that logs `received` on a browser-agent row or omits it on another.
 - Read `audio_output_ms` from a running `AudioContext.outputLatency`. Chromium
   rounds it to 1 ms with microphone permission and 8 ms without, so grant
   permission.

@@ -8,7 +8,7 @@ use bytes::Bytes;
 use moq_audio::{Format, Frame, Layout, encode};
 use moq_mux::catalog::Stream as _;
 use moq_net::{Timestamp, origin, stats};
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub const RATE: u32 = 48_000;
 /// One Opus packet, and the pace a microphone delivers samples at.
@@ -49,6 +49,7 @@ pub fn read_wav(path: &Path) -> anyhow::Result<Vec<i16>> {
 pub struct Capture {
     samples: Vec<i16>,
     blocks: Vec<(usize, f64)>,
+    receipts: Vec<(usize, f64)>,
     end_ms: f64,
 }
 
@@ -59,6 +60,7 @@ impl Capture {
         if samples.is_empty() {
             return;
         }
+        self.receipts.push((self.samples.len(), at_ms));
         // Closer than half a sample is rounding.
         if self.blocks.is_empty() || (at_ms - self.end_ms) * f64::from(RATE) / 1e3 > 0.5 {
             self.blocks.push((self.samples.len(), at_ms));
@@ -73,7 +75,16 @@ impl Capture {
         &self.samples
     }
 
-    pub fn write(&self, wav: &Path, timestamps: &Path, origin_ms: f64) -> anyhow::Result<()> {
+    /// When each block of samples became available, before it waited for its turn to play.
+    pub fn received(&self) -> Vec<Value> {
+        self.receipts
+            .iter()
+            .map(|(sample, at)| json!({"sample": sample, "received_ms": at}))
+            .collect()
+    }
+
+    /// Save the samples and their clock, which holds whatever else this role logs.
+    pub fn write(&self, wav: &Path, timestamps: &Path, mut clock: Value) -> anyhow::Result<()> {
         let spec = hound::WavSpec {
             channels: 1,
             sample_rate: RATE,
@@ -85,12 +96,11 @@ impl Capture {
             writer.write_sample(*sample)?;
         }
         writer.finalize()?;
-        let audio: Vec<_> = self
+        clock["audio"] = self
             .blocks
             .iter()
             .map(|(sample, at)| json!({"sample": sample, "capture_ms": at}))
             .collect();
-        let clock = json!({"origin_ms": origin_ms, "audio": audio});
         Ok(std::fs::write(timestamps, serde_json::to_vec(&clock)?)?)
     }
 }
@@ -256,5 +266,7 @@ mod tests {
         // 40 ms were captured, so this one leaves 10 ms silent.
         capture.push(150.0, &[3; 960]);
         assert_eq!(capture.blocks, [(0, 100.0), (1920, 150.0)]);
+        // Waiting its turn doesn't change when a block got here.
+        assert_eq!(capture.receipts, [(0, 100.0), (960, 105.0), (1920, 150.0)]);
     }
 }

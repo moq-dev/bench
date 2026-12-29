@@ -1,6 +1,6 @@
 # Black-box grader
 
-Shared media stamper and offline graders for A/V (epoch 1, schema 14) and Voice AI (epoch 2, schema 19).
+Shared media stamper and offline graders for A/V (epoch 1, schema 14) and Voice AI (epoch 3, schema 20).
 
 Run from the repository root. The sender starts playing both stamped tracks
 at the same monotonic clock reading, at 30 frames and 48,000 samples per
@@ -244,6 +244,9 @@ Voice shares the tracking and late-packet rules above.
 - **Silence** counts only where the unstamped reference speaks, so discontinuous
   transmission in a pause is free. A stall counts against the speech it interrupts.
   `audio_coverage_pct` still covers every step, pauses included, but is not a Clean gate.
+- **Lateness** is that of the last 10 ms of speech the agent received. `end_of_turn_ms` dates it from
+  the agent's playout, and `speech_arrived_ms` from when the agent received the whole chunk that
+  holds it. The second is never larger, and both are null when 200 ms or more of the ending is missing.
 - **Downlink ViSQOL** uses Google's 16 kHz speech mode for every row. The 48 kHz audio mode
   scored lossless 24 kHz PCM16 below 32 kbps Opus: about 4.65 without the pilot and 2.5 with
   it, although the replies hold under 0.001% of their energy above 12 kHz.
