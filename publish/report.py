@@ -303,15 +303,17 @@ def charts(data, root):
             if link["steps"] and (plot := timeline(data, root, scenario, mode, groups, link)):
                 yield f"{slug}-timeline", plot
     else:
-        sweeps = defaultdict(lambda: defaultdict(list))
+        sweeps, starts = defaultdict(lambda: defaultdict(list)), {}
         # Epoch 1 kept its sweep of max latencies in a group of its own.
         for name in data["groups"].get("budget", data["groups"]["dropout"])["scenarios"]:
             scenario = data["scenarios"][name]
             drop = scenario["blackout_ms"], scenario["start_ms"]
+            found = {scenario["start_ms"] + offset for offset in scenario.get("seed_start_offsets_ms", [0])}
+            starts[drop] = "–".join(str(at) for at in sorted({min(found), max(found)}))
             for adapter, paths in by_test.get(f"{name}/sender", {}).items():
                 sweeps[drop][adapter].extend(paths)
         for (length, start), groups in sweeps.items():
-            title = f"WER and end of turn · {length} ms dropout at {start} ms"
+            title = f"WER and end of turn · {length} ms dropout at {starts[length, start]} ms"
             yield f"budget-{length}-{start}", scatter(data, title, groups, labels(data, "caller"))
         # How long it lasts depends on the epoch.
         reply = data["groups"].get("reply")

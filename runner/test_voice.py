@@ -28,6 +28,7 @@ from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_polic
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
+from grader.voice import registry
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION
@@ -314,6 +315,64 @@ class VoiceRunner(Isolated):
         both = {**scenario_policy("nat-rebind"), "up": dict(delay="30ms", steps=[dict(at="1s", rebind=True)])}
         with patch.dict(matrix.POLICY["scenarios"], {"nat-rebind": both}), self.assertRaisesRegex(ValueError, "both lists and derives"):
             steps("nat-rebind")
+
+    def test_only_epoch_4_moves_each_seed(self):
+        def starts(name, way):
+            return [[step["at"] for step in tomllib.loads(VoiceCell("ws-opus", name).profile_text(seed))[way]["steps"]] for seed in VOICE_SEEDS]
+
+        for number in (1, 2, 3):
+            policy = registry.policy(registry.EPOCHS[number])
+            self.assertFalse({*matrix.BLACKOUT_OFFSETS.values()} & policy.keys())
+            with patch.object(matrix, "POLICY", policy):
+                for name in policy["scenarios"]:
+                    self.assertEqual(scenario_policy(name), policy["scenarios"][name])
+                    texts = {VoiceCell("ws-opus", name).profile_text(seed).replace(f"seed = {seed}", "") for seed in VOICE_SEEDS}
+                    self.assertEqual(len(texts), 1, name)
+        with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
+            matrix.validate_profiles()
+            for way in ("up", "down"):
+                self.assertEqual(starts("blackout-500-mid", way), [["2.5s", "3s"], ["2.65s", "3.15s"], ["2.85s", "3.35s"]])
+                self.assertEqual(starts("tts-blackout-1500", way), [["0.35s", "1.85s"], ["0.5s", "2s"], ["0.6s", "2.1s"]])
+            for key in matrix.BLACKOUT_OFFSETS.values():
+                for bad in ([], [0, 150], [0, 150, 150], [0, 1.5, 2], 0):
+                    with (self.subTest(key=key, bad=bad), patch.dict(matrix.POLICY, {key: bad}),
+                          self.assertRaisesRegex(ValueError, f"{key} must give every seed")):
+                        matrix.validate_profiles()
+            with patch.dict(matrix.POLICY, tts_blackout_after_ttfa_offsets_ms=[-501, 0, 1]), self.assertRaisesRegex(ValueError, "before its anchor"):
+                matrix.validate_profiles()
+
+    def test_blackout_is_checked_against_the_policy_not_the_profile(self):
+        anchor, path = 1234.56789, self.root / "backend.json"
+        (self.root / "profile.toml").write_text("edited to match the evidence below")
+
+        def verify(name, seed, moved=0, **change):
+            policy = scenario_policy(name)
+            at = policy.get("start_ms", policy.get("after_ttfa_ms")) + policy["start_offsets_ms"][seed - 1] + moved
+            began = anchor + at / 1000 * 1000 + 3
+            phases = [dict(phase=0, at_s=at / 1000, scheduled_ms=anchor + at / 1000 * 1000, timestamp_ms=began),
+                      dict(phase=1, at_s=(at + policy["blackout_ms"]) / 1000, scheduled_ms=began + policy["blackout_ms"],
+                           timestamp_ms=began + policy["blackout_ms"] + 3)]
+            for phase, loss in zip(phases, (1, 0)):
+                phase.update(counter=250, loss_by_direction=dict(up=loss, down=loss))
+            phases[1].update(change.pop("restored", {}))
+            counters = dict(tx_bytes=250, qdisc=dict(kind="netem", bytes=250, options=dict(seed=seed)))
+            path.write_text(json.dumps(dict(
+                backend="linux-netem", profile=name, seed=seed, pids=dict(caller=2, agent=3), verify=True, exit_code=0,
+                veth=dict(up_bytes=250, down_bytes=250), raw=dict(up=counters, down=counters), phase_evidence=phases) | dict(anchor_ms=anchor) | change))
+            return verify_impairment(path, direction=policy["direction"], encoded_bytes=500, profile=name, seed=seed)
+
+        with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
+            for name in ("blackout-500-end", "tts-blackout-1500"):
+                offsets = scenario_policy(name)["start_offsets_ms"]
+                for seed in VOICE_SEEDS:
+                    self.assertTrue(verify(name, seed).byte_floor)
+                    # Every other seed's schedule, and one a millisecond off, is consistent with itself and still wrong.
+                    for moved in (1, *(other - offsets[seed - 1] for other in offsets if other != offsets[seed - 1])):
+                        with self.subTest(name=name, seed=seed, moved=moved), self.assertRaisesRegex(ValueError, "not where the policy puts"):
+                            verify(name, seed, moved)
+                for bad in (dict(restored=dict(scheduled_ms=0)), dict(restored=dict(at_s=9)), dict(anchor_ms=anchor + 1), dict(anchor_ms=None)):
+                    with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
+                        verify(name, 2, **bad)
 
     def test_nothing_is_measured_twice(self):
         # A stack that ignores the budget would repeat its default cell at every other one.

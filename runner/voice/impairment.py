@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import mismatch
-from .matrix import scenario_policy
+from .matrix import impairment_steps, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -72,6 +72,19 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
     return share
 
 
+def verify_offset_schedule(report: dict, phases: list[dict], policy: dict, seed: int) -> None:
+    """Require the seed's own blackout from the locked policy, whatever profile the capture was given."""
+    anchor = report.get("anchor_ms")
+    if type(anchor) not in (int, float):
+        raise mismatch("anchor_ms", "timestamp", anchor, "missing the event that the blackout is timed from")
+    start, end = (netns.duration(step["at"]) for step in impairment_steps(policy, seed))
+    # The end is due a full blackout after the loss really began, so a late start never shortens it.
+    for phase, at, due in zip(phases, (start, end), (anchor + start * 1000, phases[0]["timestamp_ms"] + policy["blackout_ms"]), strict=True):
+        found = phase.get("at_s"), phase["scheduled_ms"]
+        if found != (at, due):
+            raise mismatch("at_s/scheduled_ms", (at, due), found, f"impairment step {phase['phase']} is not where the policy puts seed {seed}")
+
+
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,
                       seed: int, require_rebind: bool = False, require_live_reply: bool = False) -> ImpairmentReport:
     """Verify netem counters and enforce the directional byte floor."""
@@ -101,9 +114,12 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
         netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
         previous = phase["phase"]
-    if "blackout_ms" in scenario_policy(profile):
+    policy = scenario_policy(profile)
+    if "blackout_ms" in policy:
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
             raise ValueError("missing bidirectional blackout or restoration")
+        if "start_offsets_ms" in policy:
+            verify_offset_schedule(report, phases, policy, seed)
     if type(encoded_bytes) is not int or encoded_bytes <= 0:
         raise mismatch("encoded_bytes", "> 0", encoded_bytes, "invalid encoded media byte count")
     counters = report.get("veth", {})
