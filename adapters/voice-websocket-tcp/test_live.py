@@ -9,6 +9,7 @@ SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid", "tts-blackout-200
 
 
 class WebSocket(Live):
+    SLOT_POOL = "native"
     CELLS = tuple(VoiceCell(row, scenario) for row in ("ws-opus", "ws-pcm16") for scenario in SCENARIOS)
     # At 6x, half the reply is still unsent 833 ms after the blackout is due.
     REPLY_S = 16
