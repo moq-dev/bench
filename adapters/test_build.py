@@ -1,6 +1,8 @@
-"""Capture both SFUs and every A/V adapter with a build script, with build tools disabled."""
+"""Check the MoQ JS build cache, then capture both SFUs and every A/V adapter with a build script, with build tools disabled."""
 
 import math
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -18,6 +20,117 @@ from runner.matrix import POLICY, ROOT, Cell
 from runner.test_build import built
 
 SECONDS = 4
+
+
+class Cache(unittest.TestCase):
+    """Run the real script against a small MoQ checkout and a Bun that records each bundle."""
+
+    BUN = """#!/usr/bin/env bash
+set -euo pipefail
+case $1 in
+  --revision) echo "${BUN_REVISION:-1}" ;;
+  build) touch "${@: -1}/agent.js" ;;
+  -e) printf 1.0 ;;
+  *)
+    echo bundled >> "$BUN_LOG"
+    [[ ! -e $BUN_FAIL ]]
+    mkdir -p "$2/${3%%=*}"
+    cat bench/browser/page/media.ts js/source.ts node_modules/dep/index.js js/libav/dist/libav.wasm > "$2/${3%%=*}/media.js" ;;
+esac
+"""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.bench, self.src, self.modules = (self.root / name for name in ("bench", "moq", "modules"))
+        for name in ("moq-js-relay", "voice-moq-js"):
+            shutil.copytree(ROOT / "adapters" / name, self.bench / "adapters" / name,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        self.write(self.bench / "adapters/chromium/speaker.mjs", "speaker")
+        shutil.copy2(ROOT / "adapters/moq-js-build", self.bench / "adapters")
+        for name in ("js/source.ts", "js/libav/index.ts", "patches/a.patch", "package.json", "bun.lock",
+                     "bench/browser/build.ts", "bench/browser/page/media.ts", "test/interop/clients/js-native/a.ts"):
+            self.write(self.src / name, "one")
+        self.write(self.modules / "node_modules/dep/index.js", "one")
+        self.write(self.root / "libav/libav.wasm", "one")
+        bun = self.write(self.root / "bin/bun", self.BUN)
+        bun.chmod(0o755)
+        self.log = self.write(self.root / "log", "")
+        self.env = os.environ | dict(
+            PATH=f"{bun.parent}:{os.environ['PATH']}", BUN_LOG=str(self.log), BUN_FAIL=str(self.root / "fail"),
+            BENCH_MOQ_SRC=str(self.src), BENCH_MOQ_MODULES=str(self.modules),
+            BENCH_MOQ_LIBAV=str(self.root / "libav"), BENCH_MOQ_REVISION="unpinned")
+
+    def write(self, path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def build(self, name="moq-js-relay", **env):
+        """Build once and count the bundles made."""
+        before = len(self.log.read_text().splitlines())
+        subprocess.run([self.bench / "adapters" / name / "build"], check=True, env=self.env | env,
+                       capture_output=True, text=True)
+        return len(self.log.read_text().splitlines()) - before
+
+    def page(self, name="moq-js-relay"):
+        return self.bench / ".tmp" / name / "page.js"
+
+    def test_reuses_an_unchanged_build(self):
+        for name in ("moq-js-relay", "voice-moq-js"):
+            with self.subTest(name):
+                self.assertEqual(self.build(name), 1)
+                built = self.page(name).stat()
+                # Neither timestamps nor Python's caches are inputs.
+                os.utime(self.src / "js/source.ts", (0, 0))
+                self.write(self.bench / "adapters" / name / "__pycache__/a.pyc", "cache")
+                self.assertEqual(self.build(name), 0)
+                self.assertEqual(self.page(name).stat(), built)
+                shutil.rmtree(self.page(name).parent)
+                self.assertEqual(self.build(name), 1)
+        self.assertEqual([path.name for path in (self.bench / ".tmp").iterdir() if path.is_dir()
+                          and path.name not in ("moq-js-relay", "voice-moq-js")], [])
+
+    def test_rebuilds_when_an_input_changes(self):
+        self.build()
+        adapters = self.bench / "adapters"
+        for path in (self.src / "js/source.ts", self.src / "patches/a.patch", self.src / "bench/browser/build.ts",
+                     self.src / "test/interop/clients/js-native/a.ts", self.modules / "node_modules/dep/index.js",
+                     self.root / "libav/libav.wasm", adapters / "chromium/speaker.mjs", adapters / "moq-js-build",
+                     adapters / "moq-js-relay/page.js"):
+            with self.subTest(path=path.relative_to(self.root)):
+                with path.open("a") as file:
+                    file.write("\n# two\n")
+                self.assertEqual((self.build(), self.build()), (1, 0))
+        self.assertIn("one\n# two", self.page().read_text())
+        # Another checkout with the same "unpinned" revision, another revision and another Bun.
+        shutil.copytree(self.src, self.root / "other")
+        self.write(self.root / "other/js/source.ts", "other")
+        for env in (dict(BENCH_MOQ_SRC=str(self.root / "other")), dict(BENCH_MOQ_REVISION="abc"), dict(BUN_REVISION="2")):
+            with self.subTest(env=env):
+                self.assertEqual((self.build(**env), self.build(**env)), (1, 0))
+
+    def test_a_failed_build_keeps_the_last_one(self):
+        self.build()
+        built = self.page().read_text()
+        self.write(self.src / "js/source.ts", "two")
+        fail = self.write(self.root / "fail", "")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.build()
+        self.assertEqual(self.page().read_text(), built)
+        fail.unlink()
+        self.assertEqual(self.build(), 1)
+        self.assertNotEqual(self.page().read_text(), built)
+
+    def test_overridden_checkouts_need_their_own_modules(self):
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.build(BENCH_MOQ_MODULES=str(self.src))
+        self.assertIn("bun install", raised.exception.stderr)
+        self.write(self.modules / "bun.lock", "another")
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.build()
+        self.assertIn("another lockfile", raised.exception.stderr)
+        self.write(self.modules / "bun.lock", "one")
+        self.assertEqual(self.build(), 1)
 
 
 class Live(unittest.TestCase):

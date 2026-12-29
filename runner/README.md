@@ -87,6 +87,15 @@ nix develop --override-input moq path:../moq --command just quick --suite av --b
 python3 -m runner.quick .tmp/quick --resume --compare .tmp/quick-pinned
 ```
 
+The MoQ JS adapters bundle the shell's prebuilt npm packages while the checkout's
+`bun.lock` matches the pin. Otherwise they need the checkout's own: run
+`bun install` there first. A `git+file:` override leaves out untracked files, so
+also set `BENCH_MOQ_MODULES`:
+
+```sh
+nix develop --override-input moq git+file:///path/to/moq --command env BENCH_MOQ_MODULES=/path/to/moq just quick
+```
+
 Flags: `--suite av|voice|all`, `--baseline` (adds `webrtc-chrome-p2p` /
 `webrtc-chrome-tuned`), repeatable `--adapter`, `--resume`, `--keep-failed`, and
 `--compare PATH`. The run is diagnostic only, never writes `index.json`, still

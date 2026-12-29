@@ -35,6 +35,6 @@ Every contender row is implemented as a thin harness over its shipped CLI or SDK
 | [`chromium/`](chromium/README.md) | Shared Playwright driver, WebRTC stats, track I/O, speaker clock, LiveKit helper, and PulseAudio echo room |
 | [`moq-native/`](moq-native/README.md) | Shared `moq` CLI driver used by `moq-native-direct`, `moq-native-relay`, and the server end of `moq-js-direct` |
 | [`moq_relay.py`](moq_relay.py) | Pinned `moq-relay` process wrapper and live `/sessions` inspection |
-| [`moq-js-build`](moq-js-build) | Offline bundler for `moq-js-relay` / `moq-js-direct` and `voice-moq-js` |
+| [`moq-js-build`](moq-js-build) | Offline bundler for `moq-js-relay` / `moq-js-direct` and `voice-moq-js`, skipped while its inputs hash the same |
 | [`voice_session.py`](voice_session.py) | Shared Voice adapter CLI parsing and session helpers |
 | [`voice_live.py`](voice_live.py), [`live_slots.py`](live_slots.py) | Shared live-netem test helpers for adapter test suites |
