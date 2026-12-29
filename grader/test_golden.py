@@ -3,11 +3,14 @@
 import filecmp
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import repeat
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,7 +18,6 @@ import numpy as np
 from PIL import Image
 
 from . import audio, perceptual, video
-from .voice import align
 from .grade import clocks, grade
 from .report import percentiles, serialize
 from .stamp import USER_AGENT, fetch, stamp
@@ -42,6 +44,46 @@ def upscaled(frame, width, height):
         small = plane.resize((width // divisor, height // divisor), Image.Resampling.BILINEAR)
         result.append(small.resize(size, Image.Resampling.BILINEAR).tobytes())
     return b"".join(result)
+
+
+def setUpModule():
+    global POOL, LONGEST
+    from .test_voice import workers
+
+    POOL = workers()
+    # Do not wait for LONGEST when its test was not selected.
+    unittest.addModuleCleanup(POOL.terminate_workers)
+    # This one scan takes as long as every other test together, so it runs beside them.
+    LONGEST = POOL.submit(audio.locate, *dropouts(70), full_scan_blocks=10**9)
+
+
+def dropouts(seconds):
+    """Return looped speech, a capture with a long pause and two lost packets, and its clock."""
+    from .test_voice import spoken
+
+    _, loop = spoken(5)
+    count = seconds * audio.RATE
+    stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count)
+    stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
+    capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
+    for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
+        capture[start : start + 2_400] = 0
+    return stamped, capture, np.arange(len(capture)) / 48
+
+
+def sound(speech, pcm, warmup_s=0):
+    # ViSQOL appends to an existing score file.
+    with tempfile.TemporaryDirectory() as temp:
+        return audio.measure(speech, pcm, 70 + np.arange(len(pcm)) / 48, Path(temp), warmup_s)
+
+
+def waiting(speech, pcm, waits):
+    """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
+    clock = 70 + np.arange(len(pcm)) / 48
+    for sample, ms in waits.items():
+        clock[sample:] += ms
+    _, latency = audio.align(speech, pcm, clock)
+    return {step for step, value in enumerate(latency) if value is None}, latency
 
 
 def ffmpeg(*args):
@@ -180,8 +222,8 @@ class Golden(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.temp = Path(directory.name)
 
-    def capture(self, ids):
-        path = self.temp / "video.y4m"
+    def capture(self, ids, temp=None):
+        path = (temp or self.temp) / "video.y4m"
         with path.open("wb") as file:
             file.write(b"YUV4MPEG2 W1280 H720 F30:1 Ip C420jpeg\n")
             for frame in ids:
@@ -189,15 +231,22 @@ class Golden(unittest.TestCase):
                 file.write(self.frames[frame])
         return Video(path)
 
-    def picture(self, ids, times, latency, warmup_s=0):
-        cap = self.capture(ids)
+    def picture(self, ids, times, latency, warmup_s=0, temp=None):
+        cap = self.capture(ids, temp)
         rows = video.timeline(self.frames, cap, shown(times), latency, warmup_s)
-        return *video.measure(self.frames, cap, rows, self.temp, warmup_s), rows
+        return *video.measure(self.frames, cap, rows, temp or self.temp, warmup_s), rows
+
+    def pictures(self, cases, warmup_s=0):
+        """Measure each (ids, times, latency) in its own folder. VMAF runs outside the GIL, so threads suffice."""
+        def measure(case):
+            with tempfile.TemporaryDirectory(dir=self.temp) as temp:
+                return self.picture(*case, warmup_s, Path(temp))
+
+        with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+            return list(pool.map(measure, cases))
 
     def sound(self, pcm, warmup_s=0):
-        # ViSQOL appends to an existing score file.
-        with tempfile.TemporaryDirectory(dir=self.temp) as temp:
-            return audio.measure(self.speech, pcm, 70 + np.arange(len(pcm)) / 48, Path(temp), warmup_s)
+        return sound(self.speech, pcm, warmup_s)
 
     def layers(self, sizes):
         """Grade a lossless capture whose frame i was decoded at sizes[i], with 1 s of warmup."""
@@ -264,16 +313,18 @@ class Golden(unittest.TestCase):
             self.clean(report)
 
     def test_stall_across_warmup(self):
+        cases = []
         for burst in (False, True):
+            # Stop after frame 19 and resume at frame 50, with or without the backlog.
+            resume = 50 + 50 * FRAME_MS
+            backlog = list(range(20, 50)) if burst else []
+            ids = [*range(20), *backlog, *range(50, 90)]
+            times = [50 + i * FRAME_MS for i in range(20)]
+            times += [resume - 1 + i / 100 for i in range(len(backlog))]
+            times += [50 + i * FRAME_MS for i in range(50, 90)]
+            cases.append((ids, times, [50] * 300))
+        for burst, (v, _, _) in zip((False, True), self.pictures(cases, warmup_s=1), strict=True):
             with self.subTest(burst=burst):
-                # Stop after frame 19 and resume at frame 50, with or without the backlog.
-                resume = 50 + 50 * FRAME_MS
-                backlog = list(range(20, 50)) if burst else []
-                ids = [*range(20), *backlog, *range(50, 90)]
-                times = [50 + i * FRAME_MS for i in range(20)]
-                times += [resume - 1 + i / 100 for i in range(len(backlog))]
-                times += [50 + i * FRAME_MS for i in range(50, 90)]
-                v, _, _ = self.picture(ids, times, [50] * 300, warmup_s=1)
                 # Only the part after the boundary counts.
                 self.assertAlmostEqual(v["max_freeze_ms"], 20 * FRAME_MS, delta=1.1)
                 self.assertAlmostEqual(v["freeze_pct"], 100 / 3, delta=0.1)
@@ -281,17 +332,17 @@ class Golden(unittest.TestCase):
                 self.assertAlmostEqual(v["frames_received_pct"], 100 if burst else 200 / 3)
 
     def test_warmup_stall_and_outages(self):
-        ids = [*range(5), *range(25, 90)]
-        v, _, _ = self.picture(ids, [50 + i * FRAME_MS for i in ids], [50] * 300, warmup_s=1)
+        def case(ids, delay=50):
+            return ids, [delay + i * FRAME_MS for i in ids], [50] * 300
+
+        (v, *_), (late, *_), *lost = self.pictures([
+            case([*range(5), *range(25, 90)]), case(range(60, 90), 0), case(range(20)), case(())], warmup_s=1)
         self.assertEqual((v["max_freeze_ms"], v["freeze_pct"], v["frames_received_pct"]), (0, 0, 100))
         # Nothing before the window: the missing prefix is a freeze from its start.
-        ids = range(60, 90)
-        v, _, _ = self.picture(ids, [i * FRAME_MS for i in ids], [50] * 300, warmup_s=1)
-        self.assertAlmostEqual(v["max_freeze_ms"], 1000)
-        self.assertAlmostEqual(v["freeze_pct"], 50)
+        self.assertAlmostEqual(late["max_freeze_ms"], 1000)
+        self.assertAlmostEqual(late["freeze_pct"], 50)
         # Nothing after it, or nothing at all.
-        for ids in (range(20), ()):
-            v, _, _ = self.picture(ids, [50 + i * FRAME_MS for i in ids], [50] * 300, warmup_s=1)
+        for v, _, _ in lost:
             self.assertAlmostEqual(v["max_freeze_ms"], 2000)
             self.assertAlmostEqual(v["freeze_pct"], 100)
             self.assertEqual((v["effective_fps"], v["resolution_histogram"], v["vmaf"]), (0, {}, None))
@@ -299,26 +350,26 @@ class Golden(unittest.TestCase):
     def test_audio_after_warmup(self):
         pcm = self.speech.copy()
         pcm[:36000] = 0
-        a, latency = self.sound(pcm, warmup_s=1)
+        # Silence across the boundary counts only from the boundary.
+        gaps = pcm.copy()
+        gaps[36000:57600] = 0
+        gaps[96000:105600] = 0
+        # Losing the whole window leaves only warmup matches to place it.
+        gone = np.r_[self.speech[:48000], np.zeros(96000, "<i2")]
+        (a, latency), (gapped, _), (lost, _) = POOL.map(sound, repeat(self.speech), (pcm, gaps, gone), repeat(1))
         self.assertEqual((a["silence_pct"], a["underruns"], a["audio_coverage_pct"]), (0, 0, 100))
         self.assertEqual(latency[:75], [None] * 75)
         self.assertAlmostEqual(latency[75], 70)
-        # Silence across the boundary counts only from the boundary.
-        pcm[36000:57600] = 0
-        pcm[96000:105600] = 0
-        a, _ = self.sound(pcm, warmup_s=1)
-        self.assertAlmostEqual(a["silence_pct"], 20)
-        self.assertAlmostEqual(a["audio_coverage_pct"], 80)
-        self.assertEqual(a["underruns"], 2)
+        self.assertAlmostEqual(gapped["silence_pct"], 20)
+        self.assertAlmostEqual(gapped["audio_coverage_pct"], 80)
+        self.assertEqual(gapped["underruns"], 2)
         # A stall from 0.8 s whose backlog plays a second late counts from the boundary.
         clock = 70 + np.arange(len(self.speech)) / 48
         clock[38400:] += 1000
         a, _ = audio.measure(self.speech, self.speech, clock, self.temp, 1)
         self.assertAlmostEqual(a["silence_pct"], 80 / 3)
         self.assertEqual((a["underruns"], a["audio_coverage_pct"]), (1, 100))
-        # Losing the whole window leaves only warmup matches to place it.
-        a, _ = self.sound(np.r_[self.speech[:48000], np.zeros(96000, "<i2")], warmup_s=1)
-        self.assertEqual((a["silence_pct"], a["audio_coverage_pct"], a["visqol_mos"]), (100, 0, None))
+        self.assertEqual((lost["silence_pct"], lost["audio_coverage_pct"], lost["visqol_mos"]), (100, 0, None))
 
     def test_bad_warmup_and_native_size(self):
         self.capture([0])
@@ -421,8 +472,7 @@ class Golden(unittest.TestCase):
         jump = 2 * 48_000
         capture = np.concatenate((stamped[:start], np.zeros(jump, dtype=stamped.dtype), stamped[start:]))
         clock = np.arange(len(capture)) / 48
-        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
-            matches = audio.locate(stamped, capture, clock)
+        matches = audio.locate(stamped, capture, clock, full_scan_blocks=0)
         before = [position for sample, position in matches.items() if sample < start]
         after = [position for sample, position in matches.items() if sample >= start]
         self.assertGreater(len(before), 100)
@@ -433,29 +483,9 @@ class Golden(unittest.TestCase):
         blackout = 48_000
         capture = stamped.copy()
         capture[blackout_start : blackout_start + blackout] = 0
-        with patch.object(align, "FULL_SCAN_BLOCKS", 0):
-            matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48)
+        matches = audio.locate(stamped, capture, np.arange(len(capture)) / 48, full_scan_blocks=0)
         self.assertTrue(any(sample < blackout_start for sample in matches))
         self.assertTrue(any(sample >= blackout_start + blackout for sample in matches))
-
-    def test_long_alignment_matches_full_scan_reference(self):
-        from .test_voice import spoken
-
-        for seconds in (40, 70):
-            with self.subTest(seconds=seconds):
-                _, loop = spoken(5)
-                count = seconds * audio.RATE
-                stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count)
-                stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
-                capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
-                for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
-                    capture[start : start + 2_400] = 0
-                clock = np.arange(len(capture)) / 48
-                with patch.object(align, "FULL_SCAN_BLOCKS", 64):
-                    local = audio.locate(stamped, capture, clock)
-                with patch.object(align, "FULL_SCAN_BLOCKS", 10**9):
-                    full = audio.locate(stamped, capture, clock)
-                self.assertEqual(local, full)
 
     def test_missing_packet_and_concealment(self):
         pcm = self.speech.copy()
@@ -470,52 +500,52 @@ class Golden(unittest.TestCase):
         self.assertAlmostEqual(a["silence_pct"], 100 / 150)
         self.assertAlmostEqual(a["latency_ms"]["p95"], 80)
 
-    def waiting(self, pcm, waits):
-        """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
-        clock = 70 + np.arange(len(pcm)) / 48
-        for sample, ms in waits.items():
-            clock[sample:] += ms
-        _, latency = audio.align(self.speech, pcm, clock)
-        return {step for step, value in enumerate(latency) if value is None}, latency
+    def waits(self, pcm, waits):
+        """Run waiting() once per case, several at a time."""
+        return POOL.map(waiting, repeat(self.speech), pcm, waits)
 
     def test_late_packet_loses_nothing_it_carried(self):
         steps = range(20, 280, 20)
-        for ms in (0.03, 0.5, 1.9):
+        delays = (0.03, 0.5, 1.9)
+        # Inside a step, as Opus lookahead puts every packet boundary.
+        results = self.waits(repeat(self.speech), [{step * 480 + 200: ms for step in steps} for ms in delays])
+        for ms, (lost, latency) in zip(delays, results, strict=True):
             with self.subTest(ms=ms):
-                # Inside a step, as Opus lookahead puts every packet boundary.
-                lost, latency = self.waiting(self.speech, {step * 480 + 200: ms for step in steps})
                 self.assertEqual(lost, set())
                 # Each wait delays all later sound for good.
                 for count, step in enumerate(steps, 1):
                     self.assertAlmostEqual(latency[step + 1], 70 + count * ms, delta=0.2)
 
     def test_stall_loses_the_step_it_interrupts(self):
-        for ms in (2.1, 10, 500):
-            with self.subTest(ms=ms):
-                self.assertEqual(self.waiting(self.speech, {60 * 480 + 200: ms})[0], {60})
         # Waits add up within a step.
-        self.assertEqual(self.waiting(self.speech, {60 * 480 + 100: 1.2, 60 * 480 + 300: 1.2})[0], {60})
+        cases = [*({60 * 480 + 200: ms} for ms in (2.1, 10, 500)), {60 * 480 + 100: 1.2, 60 * 480 + 300: 1.2}]
+        for waits, (lost, _) in zip(cases, self.waits(repeat(self.speech), cases), strict=True):
+            with self.subTest(waits=waits):
+                self.assertEqual(lost, {60})
 
     def test_short_wait_hides_no_lost_packet(self):
         start = 60 * 480 + 200
-        for ms in (2.5, 10, 20):
-            pcm = np.delete(self.speech, slice(start, start + round(ms * 48)))
-            gapless = self.waiting(pcm, {})[0]
+        losses = (2.5, 10, 20)
+        captures = [np.delete(self.speech, slice(start, start + round(ms * 48))) for ms in losses]
+        # What follows a lost packet may play at once, a little late, or after the whole gap.
+        results = zip(losses, *(self.waits(captures, waits) for waits in (
+            repeat({}), repeat({start: 1.9}), [{start: ms} for ms in losses])), strict=True)
+        for ms, (gapless, _), (late, _), (whole, _) in results:
             with self.subTest(ms=ms):
                 self.assertTrue(gapless)
-                # What follows a lost packet may play at once, a little late, or after the whole gap.
-                self.assertLessEqual(gapless, self.waiting(pcm, {start: 1.9})[0])
-                self.assertLessEqual(gapless | {60}, self.waiting(pcm, {start: ms})[0])
+                self.assertLessEqual(gapless, late)
+                self.assertLessEqual(gapless | {60}, whole)
 
     def test_catch_up_and_postroll(self):
         ids = [0, *range(16, 90), *([89] * 30)]
         times = [600 + i * 1000 / 30 for i in range(len(ids))]
+        heard = POOL.submit(sound, self.speech, np.pad(self.speech, (0, 48000)))
         v, _, _ = self.picture(ids, times, [100] * 300)
         self.assertAlmostEqual(v["frames_received_pct"], 100 * 75 / 90)
         self.assertEqual(v["max_freeze_ms"], 0)
         self.assertEqual(v["freeze_pct"], 0)
         self.assertAlmostEqual(v["effective_fps"], 25)
-        a, _ = self.sound(np.pad(self.speech, (0, 48000)))
+        a, _ = heard.result()
         self.assertEqual(a["audio_coverage_pct"], 100)
         self.assertEqual(a["silence_pct"], 0)
         self.assertEqual(a["underruns"], 0)
@@ -548,13 +578,14 @@ class Golden(unittest.TestCase):
     def test_cadence_and_stall_boundary(self):
         # Two of every three source frames, as on a 20 fps rung.
         ids = [i for i in range(90) if i % 3 != 2]
-        v, _, _ = self.picture(ids, [70 + i * FRAME_MS for i in ids], [70] * 300)
+        stalls = (149.99, 0), (150, 150)
+        (v, *_), *stalled = self.pictures([
+            (ids, [70 + i * FRAME_MS for i in ids], [70] * 300),
+            *((range(90), [70 + i * FRAME_MS + (extra if i >= 45 else 0) for i in range(90)], [70] * 300) for extra, _ in stalls)])
         self.assertEqual((v["freeze_pct"], v["max_freeze_ms"]), (0, 0))
         self.assertAlmostEqual(v["cadence_jitter_ms"], FRAME_MS)
         self.assertAlmostEqual(v["effective_fps"], 20)
-        for extra, expected in ((149.99, 0), (150, 150)):
-            times = [70 + i * FRAME_MS + (extra if i >= 45 else 0) for i in range(90)]
-            v, _, _ = self.picture(range(90), times, [70] * 300)
+        for (extra, expected), (v, *_) in zip(stalls, stalled, strict=True):
             self.assertEqual(v["max_freeze_ms"], expected)
             self.assertAlmostEqual(v["freeze_pct"], 100 * expected / (3000 + extra))
             self.assertAlmostEqual(v["effective_fps"], 90000 / (3000 + extra))
@@ -608,12 +639,13 @@ class Golden(unittest.TestCase):
         self.assertAlmostEqual(sync["within_45ms_pct"], 200 / 3)
 
     def test_lost_start_and_tail(self):
+        heard = POOL.submit(sound, self.speech, self.speech[:-24000])
         v, _, _ = self.picture(range(3, 75), [40 + i * 1000 / 30 for i in range(3, 75)], [40] * 300)
         self.assertAlmostEqual(v["latency_ms"]["p50"], 40)
         self.assertAlmostEqual(v["max_freeze_ms"], 500)
         self.assertAlmostEqual(v["freeze_pct"], 100 / 6)
         self.assertEqual(v["frames_received_pct"], 80)
-        a, latency = self.sound(self.speech[:-24000])
+        a, latency = heard.result()
         self.assertAlmostEqual(a["audio_coverage_pct"], 500 / 6)
         self.assertEqual(a["underruns"], 1)
         self.assertEqual(latency[-50:], [None] * 50)
@@ -627,10 +659,9 @@ class Golden(unittest.TestCase):
             "audio": [{"sample": 0, "capture_ms": 500}],
         }
         (self.temp / "timestamps.json").write_text(json.dumps(log))
-        result = self.temp / "result"
-        grade(self.ref, self.temp, result)
-        serial = self.temp / "serial"
-        grade(self.ref, self.temp, serial, threads=1)
+        result, serial = self.temp / "result", self.temp / "serial"
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(grade, repeat(self.ref), repeat(self.temp), (result, serial), repeat(0), (None, 1)))
         for name in ("report.json", "timeline.jsonl"):
             self.assertEqual((serial / name).read_bytes(), (result / name).read_bytes())
         for folder in (serial, result):
@@ -847,3 +878,14 @@ class Golden(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
+
+
+class LongAlignment(unittest.TestCase):
+    """Runs after Golden, by when LONGEST is well under way."""
+
+    def test_long_alignment_matches_full_scan_reference(self):
+        local, short = (POOL.submit(audio.locate, *dropouts(seconds), full_scan_blocks=64) for seconds in (70, 40))
+        full = POOL.submit(audio.locate, *dropouts(40), full_scan_blocks=10**9)
+        for seconds, found, expected in ((40, short, full), (70, local, LONGEST)):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(found.result(), expected.result())
