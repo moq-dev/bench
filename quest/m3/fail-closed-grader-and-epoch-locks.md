@@ -54,8 +54,8 @@ Decided 2026-12-29 (afk, /quest-afk):
   synthetic-clock helpers strictly inside unit tests (rejected: preserve silent
   defaults in production `grade()` for test convenience).
 - ✅ Require `downlink.wav` to exist in `grade()` (supporting an explicit empty
-  `downlink.wav` only when future Voice Epoch 4 non-recovered `nat-rebind`
-  explicitly opts in per `/quest/m3/voice-epoch-4-rebind-and-clocks.md`) and
+  `downlink.wav` only when Voice Epoch 4 non-recovered `nat-rebind` explicitly
+  opts in through the shipped `metadata.rebind_outage` contract) and
   require `uplink` + `downlink` in `grader/voice/report.py:validate()` for
   current schema versions (rejected: allow missing `downlink` silently).
 - ✅ Lock published historical epoch files via a checked-in `profiles/LOCK.json`
@@ -127,5 +127,4 @@ Implementation steps:
 ## Related
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - relies on explicit pilot metadata from `corpus.json` so Epoch 4 never falls back to Epoch 1's 8-sample pilot
-- [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - coordinates explicit empty `downlink.wav` handling on non-recovered Epoch 4 `nat-rebind`
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - locks `profiles/epoch-1/{policy,scenarios}.toml` into `profiles/LOCK.json` once published

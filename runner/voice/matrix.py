@@ -21,6 +21,7 @@ VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_SWEPT_LATENCY_MS = tuple(POLICY["swept_max_latency_ms"])
 TTS_SPEED = POLICY["tts_speed"]
+RECOVERY_TIMEOUT_MS = POLICY.get("recovery_timeout_ms", 5000)
 
 
 @dataclass(frozen=True)
@@ -99,7 +100,7 @@ class VoiceCell:
         policy = scenario_policy(self.profile)
         direction = policy["direction"]
         links = {way: policy[way] for way in ("up", "down")}
-        if steps := _steps(policy):
+        if steps := _steps(policy, seed):
             links[direction] = {**links[direction], "steps": steps}
             if "blackout_ms" in policy:
                 reverse = "down" if direction == "up" else "up"
@@ -109,12 +110,22 @@ class VoiceCell:
         return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 
 
-def _steps(policy: dict) -> list[dict]:
+def _steps(policy: dict, seed: int | None = None) -> list[dict]:
     """Time the impaired link's changes from the scenario's own keys, unless it lists them."""
     link = policy[policy["direction"]]
     derived = []
     if "blackout_ms" in policy:
-        start = policy["start_ms"] if "start_ms" in policy else policy["after_ttfa_ms"]
+        if policy["direction"] == "up":
+            start = policy["start_ms"]
+            offsets = policy.get("uplink_blackout_start_offsets_ms", POLICY.get("uplink_blackout_start_offsets_ms", ()))
+        else:
+            start = policy["after_ttfa_ms"]
+            offsets = policy.get("tts_blackout_after_ttfa_offsets_ms", POLICY.get("tts_blackout_after_ttfa_offsets_ms", ()))
+        if seed is not None and offsets:
+            try:
+                start += offsets[VOICE_SEEDS.index(seed)]
+            except (ValueError, IndexError, TypeError) as error:
+                raise ValueError("Voice blackout offsets must cover every deterministic seed") from error
         rate = link["rate"]["bits_per_second"]
         derived = [{"at": f"{at / 1000:g}s", "bits_per_second": rate, "loss": loss}
                    for at, loss in ((start, 1.0), (start + policy["blackout_ms"], 0.0))]

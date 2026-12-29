@@ -27,6 +27,10 @@ export interface VoiceSeed {
 	presentation: Seed["presentation"] | "room";
 	encoded_bytes: { up: number; down: number };
 	impaired_bytes: number;
+	/** Kernel address rotation and the stack's own detection observation. */
+	rebinds?: number;
+	rebind_ms?: number | null;
+	rebind_detected_ms?: number | null;
 }
 
 type VoiceLink = Omit<Link, "steps"> & {
@@ -43,11 +47,16 @@ export interface VoiceScenario {
 	budget_ms: number;
 	blackout_ms?: number;
 	start_ms?: number;
+	after_ttfa_ms?: number;
+	seed_start_offsets_ms?: number[];
+	seed_after_ttfa_offsets_ms?: number[];
 	placement?: "early" | "mid" | "end";
 	rtt_ms?: number;
 	/** The only metrics this test is scored on. */
 	metrics: string[];
 	links: { up: VoiceLink; down: VoiceLink };
+	/** The locked impairment schedule for each deterministic seed. */
+	seed_links?: Record<string, { up: VoiceLink; down: VoiceLink }>;
 }
 
 export interface VoiceAdapter extends Adapter {

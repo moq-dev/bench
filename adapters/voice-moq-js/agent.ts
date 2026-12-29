@@ -189,6 +189,12 @@ async function listen(subscribed: () => void) {
 	const arrivals: number[] = [];
 	const timestamps: number[] = [];
 	const gaps: { after: number; ms: number }[] = [];
+	const expired = Symbol('recovery timeout');
+	const timeout = config.epoch >= 4 ? received('utterance_started').then(({ monotonic_ms }) => new Promise((resolve) => {
+		const delay = Math.max(0, monotonic_ms + config.prompt_ms + config.recovery_timeout_ms - monotonic());
+		setTimeout(() => resolve(expired), delay);
+	})) : new Promise(() => {});
+	let timedOut = false;
 	let uplinkBytes = 0;
 	let failure: unknown;
 	const decoder = new AudioDecoder({
@@ -211,9 +217,14 @@ async function listen(subscribed: () => void) {
 	for (;;) {
 		let broadcast = following.active.peek();
 		while (!broadcast) {
-			await following.active.changed();
+			const changed = await Promise.race([following.active.changed(), timeout]);
+			if (changed === expired) {
+				timedOut = true;
+				break;
+			}
 			broadcast = following.active.peek();
 		}
+		if (timedOut) break;
 		let finished = false;
 		try {
 			const root = new Json.Snapshot.Consumer<Catalog.Root>({
@@ -223,7 +234,13 @@ async function listen(subscribed: () => void) {
 			});
 			let entry: [string, Catalog.AudioConfig] | undefined;
 			while (!entry) {
-				const next = await root.latest();
+				const next = await Promise.race([root.latest(), timeout]);
+				if (next === expired) {
+					timedOut = true;
+					finished = true;
+					root.close();
+					break;
+				}
 				if (!next) throw new Error("caller catalog ended");
 				entry = Object.entries(next.value.audio?.renditions ?? {})[0];
 			}
@@ -241,7 +258,12 @@ async function listen(subscribed: () => void) {
 			signal("budget", { max_latency_ms: delay.max?.asMillis() });
 			const consumer = new Container.Consumer(track, { format: new Container.Legacy.Format(rendition), delay });
 			for (;;) {
-				const next = await consumer.next();
+				const next = await Promise.race([consumer.next(), timeout]);
+				if (next === expired) {
+					timedOut = true;
+					finished = true;
+					break;
+				}
 				if (!next) break;
 				if (failure) throw failure;
 				if (next.kind === "gap") gaps.push({ after: timestamps.length, ms: next.duration.asMillis() });
@@ -270,7 +292,13 @@ async function listen(subscribed: () => void) {
 			console.error("uplink interrupted", error);
 		}
 		if (finished) break;
-		if (following.active.peek() === broadcast) await following.active.changed();
+		if (following.active.peek() === broadcast) {
+			const changed = await Promise.race([following.active.changed(), timeout]);
+			if (changed === expired) {
+				timedOut = true;
+				break;
+			}
+		}
 	}
 	following.close();
 	await decoder.flush();
@@ -286,6 +314,7 @@ async function listen(subscribed: () => void) {
 		subscriptions,
 		rendition: config_,
 		max_latency_ms: delay.max?.asMillis(),
+		timed_out: timedOut,
 	};
 }
 
@@ -294,6 +323,21 @@ let speaking: ReturnType<typeof reply> | undefined;
 const heard = await listen(() => {
 	if (config.overlap) speaking ??= received("recording").then(reply);
 });
+
+if (heard.timed_out) {
+	const origin = (await received("utterance_started")).monotonic_ms;
+	signal("abort", { event: "abort", monotonic_ms: origin });
+	await received("done");
+	writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
+	writeFileSync(config.result, JSON.stringify({
+		arrivals: heard.arrivals, timestamps: heard.timestamps, uplink_bytes: heard.uplinkBytes,
+		gaps: heard.gaps, subscriptions: heard.subscriptions, rendition: heard.rendition,
+		max_latency_ms: heard.max_latency_ms, timed_out: true,
+		reply: { origin, delivered_ms: 0, handoffs: [], bytes: 0, frames: 0 }, sessions,
+		encoder_backend: encoding(), decoder_backend: decoding(), bun: Bun.version,
+	}));
+	process.exit(0);
+}
 const spoken = await (speaking ?? reply());
 await received("done");
 writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
