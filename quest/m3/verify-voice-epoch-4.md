@@ -2,9 +2,10 @@
 
 ## Goal
 
-Rehearse the complete staged Voice Epoch 4 matrix (`#248`–`#252`, harness-owned
-agent clocks, unified browser AEC room, incommensurate pilot, and per-seed
-blackout offsets) end-to-end on Linux and `nixos`, verify backward
+Rehearse the complete staged Voice Epoch 4 matrix (`#248`–`#252`, `#269`,
+`#270`, harness-owned agent clocks, unified browser AEC room, incommensurate
+pilot, per-seed blackout offsets, start + mid reply dropouts, and
+`downlink.added_delay_ms`) end-to-end on Linux and `nixos`, verify backward
 compatibility with retained Voice Epochs 1–3 on `bench.moq.dev`, and cut the
 active Voice default over to Epoch 4 safely (deleting temporary Epoch 3 adapter
 compatibility branches only after the post-merge rehearsal is green).
@@ -19,20 +20,20 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
   one full `nixos` Voice rehearsal and publication sweep (rejected: cut over
   per issue across Epochs 4–8).
 
-Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit):
+Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit & `#269` import):
 
 - ✅ Make Voice Epoch 4 the complete, long-lived Voice methodology reset before
-  cutover (avoiding an immediate Voice Epoch 5): include `#269` (reply
-  added-delay metric, `1500 ms` at `start`/`mid`/`end` + `500 ms` at `mid` at
-  the default setting since `max_latency_ms` covers only caller uplink, with
-  kernel-verified `already_buffered` anti-bypass for `placement = "end"`), fix
-  `speech_arrived_ms` chunk-end straddle bias, re-gate all `kind == "clean"`
-  cells (`clean-max-100`, `clean-max-5000`) under objective Clean integrity
-  gates (`AGENTS.md` Rule 4), require 16 kbps Opus & telephone-band ViSQOL
-  rejection proof before accepting any `min_visqol_mos` adjustment in `#279`,
-  and confirm `(1500, -6)` AEC separation of uncancelled MoQ JS in `#277`
-  (rejected: defer `#269` to Epoch 5; sweep reply dropouts on an unused uplink
-  limit; weaken ViSQOL floor without degraded-codec proof).
+  cutover (avoiding an immediate Voice Epoch 5): include `#269`
+  (`downlink.added_delay_ms` and `tts-blackout-{500,1500}-{start,mid}` at the
+  default setting since `max_latency_ms` covers only caller uplink, keeping
+  `drops > 0` and `unsent_share >= 0.5` unmodified), fix `speech_arrived_ms`
+  chunk-end straddle bias, re-gate all `kind == "clean"` cells (`clean-max-100`,
+  `clean-max-5000`) under objective Clean integrity gates (`AGENTS.md` Rule 4),
+  require 16 kbps Opus & telephone-band ViSQOL rejection proof before accepting
+  any `min_visqol_mos` adjustment in `#279`, and confirm `(1500, -6)` AEC
+  separation of uncancelled MoQ JS in `#277` (rejected: defer `#269` to Epoch 5;
+  sweep reply dropouts on an unused uplink limit; weaken ViSQOL floor without
+  degraded-codec proof).
 
 Implementation steps:
 
@@ -55,27 +56,45 @@ Implementation steps:
     or `null` when undetected), and scores non-migrating stacks honestly
     without voiding the run (`#248`).
   - Uplink `blackout-*` (`start_ms` offsets `[0, 150, 350]` ms, swept across
-    `[100, 1000, 5000]`) and downlink `tts-blackout-*` (`1500 ms` at
-    `start`/`mid`/`end`, `500 ms` at `mid`) pass all anti-bypass checks
-    (including `unsent_share >= 0.5` on `start`/`mid` and kernel-verified
-    `already_buffered` on `end`), and report `downlink.added_delay_ms` cleanly
-    (`#249`, `#269`, `#270`).
+    `[100, 1000, 5000]`), mid-reply `tts-blackout-{500,1500}-mid`
+    (`after_ttfa_ms = 500`, offsets `[-150, 0, 100]` ms), and start-of-reply
+    `tts-blackout-{500,1500}-start` (`after_ttfa_ms = 0`, offsets `[0, 0, 0]`
+    ms) pass all anti-bypass checks including kernel `drops > 0` and
+    `unsent_share >= 0.5` on every seed (`#249`, `#269`).
+  - `downlink.added_delay_ms` (paired with `downlink.speech_coverage_pct`,
+    `downlink.audio_coverage_pct`, and `downlink.underruns`) is reported
+    neutrally on all non-`aec` rows, charted vs. `downlink.speech_coverage_pct`
+    on `mid` reply dropouts while `downlink.ttfa_ms` stays charted (with
+    `downlink.added_delay_ms` shown beside it) on `start` reply dropouts across
+    static SVG reports, `just quick`, `llms.txt`, and the interactive site
+    (`#269`).
   - `aec` runs all browser rows through `adapters/chromium/room.py` with full
     `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
     clearly separates working AEC3 rows from the uncancelled baseline (`#250`).
   - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`) and
     `speech_arrived_ms` shows zero intra-chunk discount on zero-backlog speech.
+  - Rows that can skip late speech run every caller test at 100 ms, 1 s (the
+    default) and 5 s, and caller (`mid`/`end`) and reply (`start`/`mid`)
+    dropouts both last 0.5 and 1.5 s (32 profiles / 207 cells total; `#269`,
+    `#270`).
 - **Verify site & report backward compatibility**:
   - Build the site locally with retained published Voice Epochs 1 & 3 alongside
-    the staged Voice Epoch 4 bundle and verify every page, chart, audio player,
+    the staged Voice Epoch 4 bundle and verify every page, chart (including
+    Epoch 4 `tts-blackout-1500-start.svg` / `tts-blackout-1500-mid.svg` and
+    retained Epochs 1–3 `tts-blackout-2000.svg`), audio player, `llms.txt`,
     and `publish report` output renders cleanly (including older Epoch 1 & 3
-    `run.json` files without embedded table metadata).
+    `run.json` files without embedded table metadata or
+    `downlink.added_delay_ms`).
 - **Rename what the active epoch names, in the cutover commit**:
-  `tts-blackout-2000` becomes `tts-blackout-1500-mid` (and `tts-blackout-500`
-  becomes `tts-blackout-500-mid`), and `-max-150` / `-max-3000` become
+  `tts-blackout-500` / `tts-blackout-2000` become `tts-blackout-500-mid` /
+  `tts-blackout-1500-mid` (with `tts-blackout-{500,1500}-start` covered in
+  live, netem, publish, and site tests), `README.md`'s `tts-blackout-2000.svg`
+  link becomes `tts-blackout-1500-mid.svg`, and `-max-150` / `-max-3000` become
   `-max-100` / `-max-5000`, in `runner/quick.py`, the Voice adapters'
   `test_live.py`, `runner/test_voice*.py`, `publish/test_publish.py`,
-  `runner/fixtures/tc.json`, and both READMEs' limits and scenario lists.
+  `site/test/voice.test.ts` (30 → 32 profiles, 187 → 207 cells),
+  `runner/fixtures/tc.json`, `README.md`, `runner/README.md`,
+  `runner/voice/README.md`, `grader/README.md`, and `publish/README.md`.
 - **Cut over active default safely with atomic rollback**:
   - Once the pre-cutover `--epoch 4` `nixos` rehearsal is green, flip
     `active = 4` in `profiles/voice/epochs.toml` (leaving
@@ -101,7 +120,7 @@ Implementation steps:
 - [Voice Epoch 4: deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - per-seed blackout offsets (`#249`) must land before rehearsal
 - [Voice Epoch 4: shared harness agent clocks, speech_arrived_ms fix, and Clean sweep gate](/quest/m3/voice-epoch-4-agent-clocks.md) - shared clocks, `speech_arrived_ms` fix, and Clean sweep gating must land before rehearsal
 - [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) must land before rehearsal
-- [Voice Epoch 4: reply-dropout added-delay metric and start/mid/end placements](/quest/m3/voice-epoch-4-reply-dropouts.md) - reply added-delay metric and start/mid/end placements (`#269`) must land before rehearsal
+- [Voice Epoch 4: add reply added-delay metric and start-of-reply dropouts](/quest/m3/voice-epoch-4-reply-dropout-metrics.md) - start + mid reply dropouts and `downlink.added_delay_ms` (`#269`) must land before Epoch 4 rehearsal
 - [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md) - provides `publish/__main__.py` `--epoch` wiring used by pre-cutover `bench.yml` rehearsals
 
 ## Hosts
@@ -115,4 +134,4 @@ Implementation steps:
 - [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room & calibration
 - [moq-dev/bench#251](https://github.com/moq-dev/bench/issues/251) - pilot vs. `buzz_ms`
 - [moq-dev/bench#252](https://github.com/moq-dev/bench/issues/252) - month abbreviations
-- [moq-dev/bench#269](https://github.com/moq-dev/bench/issues/269) - reply-dropout added delay & start/mid/end placements
+- [moq-dev/bench#269](https://github.com/moq-dev/bench/issues/269) - reply dropout added-delay metric and start/mid placements

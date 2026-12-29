@@ -70,5 +70,5 @@ Implementation steps:
 
 ## Related
 
-- [Voice Epoch 4: reply-dropout added-delay metric and start/mid/end placements](/quest/m3/voice-epoch-4-reply-dropouts.md) - builds on Epoch 4's per-seed downlink offset machinery
+- [Voice Epoch 4: add reply added-delay metric and start-of-reply dropouts](/quest/m3/voice-epoch-4-reply-dropout-metrics.md) - builds on Epoch 4's per-seed downlink offset machinery
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - rehearses and cuts over staged Voice Epoch 4

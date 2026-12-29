@@ -47,8 +47,8 @@ scoped and preserve published Epoch 1 & Voice Epoch 1/3 schemas):
   - Guard `data["groups"].get("reply")` in `publish/report.py:316` and
     `voice.groups.reply?.scenarios.at(-1)` in `site/src/lib/llms.ts:20` (sole
     owner of these missing-`reply` guards, referenced by
-    `voice-epoch-4-reply-dropouts.md`) so partial previews lacking `reply` do
-    not crash with `KeyError` / `TypeError`.
+    `voice-epoch-4-reply-dropout-metrics.md`) so partial previews lacking
+    `reply` do not crash with `KeyError` / `TypeError`.
   - Fix `site/src/components/voice/Tradeoff.astro:91` (`ms <= ends.late`
     matching line 162's rendered mark so a tick drawn at `ms === ends.late`
     always shows its legend).
@@ -84,5 +84,5 @@ scoped and preserve published Epoch 1 & Voice Epoch 1/3 schemas):
 
 ## Related
 
-- [Voice Epoch 4: reply-dropout added-delay metric and start/mid/end placements](/quest/m3/voice-epoch-4-reply-dropouts.md) - extends `publish/report.py` and `llms.ts` for Epoch 4 reply dropouts using the missing-`reply` guards added here
+- [Voice Epoch 4: add reply added-delay metric and start-of-reply dropouts](/quest/m3/voice-epoch-4-reply-dropout-metrics.md) - extends `publish/report.py` and `llms.ts` for Epoch 4 reply dropouts using the missing-`reply` guards added here
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - consumes the `publish/__main__.py` `--epoch` wiring added here
