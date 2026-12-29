@@ -4,9 +4,9 @@ pilot_chip_samples = 9
 seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
-# ViSQOL speech mode on unstamped references and pilot-cancelled captures.
-# The lowest pinned reply score is 3.436 (downlink-reply-01, VOIP 32 kbps, +10% stretch).
-min_visqol_mos = 3.4
+# ViSQOL speech mode, with the pilot on both sides. Clean replies score at least 4.529 (VOIP at 24 kbps).
+# 16 kbps Opus reaches 4.481 and the 300-3400 Hz telephone band 4.402. `grader/voice-calibrate` checks both sides.
+min_visqol_mos = 4.5
 max_wer = 0.2
 min_entity_accuracy_pct = 98
 max_silence_pct = 2

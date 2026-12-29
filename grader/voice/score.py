@@ -420,13 +420,12 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     # The speaker carries the same pilot in AEC and ordinary replies. Fitting
     # gain here would subtract voiced speech that correlates with the pilot.
     clean = audio.cancel_matches(capture, stamped, matches, corpus)
-    visqol_reference, visqol_capture = reference, capture
-    if EPOCH >= 4:
-        visqol_reference, visqol_capture = _unstamp(reference, corpus), clean
     result = {
         **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
-        "visqol_mos": audio.visqol(visqol_reference, visqol_capture, matches, temp, speech=True),
+        # Keep the pilot on both sides. A codec reshapes it, so cancelling leaves a residue that
+        # costs more than the codec did, and 16 kbps Opus then outscores clean 32 kbps.
+        "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
         "audio_coverage_pct": 100 * len(matched) / len(latency),
         "silence_pct": float(silence),

@@ -744,17 +744,13 @@ class VoiceTracking(unittest.TestCase):
         self.assertGreaterEqual(self.coverage(calibrate.pcm24(self.stamped))[0], 98)
 
     def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
-        # Exercise the eight pinned speech roles with the Epoch 4 chip cadence.
+        # Voice calibration repeats this on every pinned speech clip.
         speech, _ = spoken(1)
         corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400}
-        for role in range(8):
-            with self.subTest(role=role):
-                stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
-                capture = calibrate.opus(stamped, 48)
-                matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
-                clean = audio.cancel_matches(capture, stamped, matches, corpus)
-                clicks, buzz_ms = perceptual.artifacts(clean)
-                self.assertEqual((clicks, buzz_ms), (0, 0.0))
+        stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
+        capture = calibrate.opus(stamped, 48)
+        matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
+        self.assertEqual(perceptual.artifacts(audio.cancel_matches(capture, stamped, matches, corpus)), (0, 0.0))
 
     def test_time_stretch_is_heard_once(self):
         for rate in calibrate.STRETCHES:
@@ -1334,6 +1330,19 @@ class VoiceCalibration(CorpusFixture):
         # A scorer that credits audio it never received must be caught.
         with patch.object(calibrate, "score_uplink", lambda reference, _, asset, **options: score_uplink(reference, reference, asset, **options)):
             self.assertEqual(len(calibrate.pilot_checks(raw, stamped, assets)[1]), 2 * len(names))
+
+    def test_rejection_checks_need_every_degraded_reply_below_the_floor(self):
+        scores = {"opus-16": 4.4, "voip-16": 4.5, "telephone": None}
+        degraded = {name: lambda samples, name=name: np.array([name]) for name in scores}
+        def scored(reference, capture, *_, **__):
+            return dict(visqol_mos=scores[str(capture[0])], speech_coverage_pct=99), {}
+        stamped = dict.fromkeys(calibrate.REPLIES)
+        with patch.object(calibrate, "REJECTED", degraded), patch.object(calibrate, "score_downlink", scored), \
+                patch.dict(calibrate.POLICY, min_visqol_mos=4.5):
+            rows, failures = calibrate.rejection_checks(stamped, stamped)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([failure.split(" ViSQOL")[0] for failure in failures],
+                         [f"{name}: {condition}" for name in calibrate.REPLIES for condition in ("voip-16", "telephone")])
 
     def test_verification_detects_failures(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)

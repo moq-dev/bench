@@ -29,10 +29,9 @@ Grounded in audit of `grader/voice/score.py`, `grader/audio.py`,
   - In `nat-rebind`, missing `word_timestamps_ms` silently fabricates uniform
     word timings, and both `rebind_ms` and legacy `ip_rebind_ms` are accepted.
 - `grader/audio.py:55` (`pilot()`) silently defaults `{}` / `None` to
-  `pilot_seed=1`, `pilot_amplitude=400`, and 8-sample (6 kHz) chips. Once Voice
-  Epoch 4 introduces a coprime pilot (`quest/m3/voice-epoch-4-pilot-and-normalizer.md`),
-  any caller passing `{}` (such as `adapters/voice_live.py:153`) would silently
-  use the wrong epoch's pilot.
+  `pilot_seed=1`, `pilot_amplitude=400`, and 8-sample (6 kHz) chips. Voice
+  Epoch 4 uses a 9-sample pilot, so any caller passing `{}` (such as
+  `adapters/voice_live.py:153`) would silently use the wrong epoch's pilot.
 - `grader/stamp.py:173-199` (`stamp()`) writes A/V `video.y4m` and `audio.wav`
   directly into `output` non-atomically (unlike `stamp_voice()`, which stages in
   a temp directory and atomically renames), so an interrupted stamp leaves
