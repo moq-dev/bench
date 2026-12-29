@@ -1,6 +1,6 @@
 # Voice AI over WebSocket and TCP
 
-One Go executable serves both rows of the [Voice runner](../../runner/README.md#voice-ai-harness).
+One Go executable serves both rows of the [Voice runner](../../runner/voice/README.md).
 
 | Row | Subprotocol | Binary message |
 | --- | --- | --- |
@@ -25,7 +25,9 @@ or frame dropping of its own. The agent rejects an upgrade with another codec or
 travels through `--control-dir`. Turns are framed by small JSON text messages.
 
 - **Latency budget.** TCP delivers every byte in order, so nothing can be skipped
-  to meet `max_latency_ms`. Late audio plays late.
+  to meet `max_latency_ms`. Late audio plays late; both `min_latency_ms` and
+  `max_latency_ms` report `null` (with `requested_max_latency_ms` preserving the
+  negotiated request).
 - **Uplink.** Frames leave as the microphone completes them. A call is already
   connected when speech starts, except in `cold-connect-*`, where the caller
   is already talking and frames queue until the upgrade completes.
@@ -39,7 +41,7 @@ travels through `--control-dir`. Turns are framed by small JSON text messages.
 - **Playout.** Both ends log when each frame is handed to a 48 kHz output: on arrival,
   or once everything before it has played. Nothing is buffered first and nothing speeds
   up, so a stall delays the rest of the turn. The agent's `received` keeps the arrivals. The runner adds the caller's
-  [speaker delay](../../runner/README.md#voice-timing). `end_receipt_lag_ms` in the agent's manifest shows how
+  [speaker delay](../../runner/voice/README.md#voice-timing). `end_receipt_lag_ms` in the agent's manifest shows how
   late the end of the turn actually arrived.
 
 `adapter.json` reports the negotiated session, `TCP_INFO` counters, congestion

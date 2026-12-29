@@ -13,12 +13,12 @@ nix develop --command python3 -m publish upload <bundle> host.json    # verify, 
 nix develop --command python3 -m publish pull <out>                   # fetch what the site builds from
 nix develop --command python3 -m publish preview <out> <bundle>... --run-id 2027-01-05T0312Z-adc5a46
 nix develop --command python3 -m publish synthetic <out>              # made-up runs for tests and hosted previews
-nix develop --command python3 -m publish report <out> <reports>       # render newest results locally
+nix develop --command python3 -m publish report <data-dir> <out-dir>  # render newest results locally
 ```
 
 Name a bundle's folder after its run ID: the UTC start and the commit it measured. `preview` combines partial runs for
-a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<reason>` explains one). Its output, like
-`synthetic`'s, can never be uploaded, and the public site build refuses it.
+a local look (accepting repeatable `--seed` and `--gap <cell>=<missing|void|failed>:<reason>`) and fills the rest of the
+matrix with gaps. Its output, like `synthetic`'s, can never be uploaded, and the public site build refuses it.
 
 ## Static reports
 
