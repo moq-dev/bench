@@ -3,12 +3,14 @@
 ## Goal
 
 Build a single deterministic, runner-owned competing bulk TCP Cubic
-cross-traffic generator inside `runner/netns.py` using dedicated veth addresses
-(`10.231.0.4` ↔ `10.231.0.5`) on the existing `10.231.0.0/29` link, byte-bounded
-`tbf` bottleneck queues for both A/V and Voice bloat profiles, and kernel
-`clsact` IP-filtered egress/ingress counters that isolate media wire bytes from
-cross-traffic bytes so `>= 50%` anti-bypass byte floors and media bitrate metrics
-stay airtight while both flows share the exact same FIFO bottleneck queue.
+cross-traffic generator inside `runner/netns.py` using a reserved non-ephemeral
+TCP listener port (`CROSS_TRAFFIC_PORT = 19231`) on the existing veth addresses
+(`10.231.0.1` ↔ `10.231.0.2`), byte-bounded `tbf` bottleneck queues for both
+A/V and Voice bloat profiles, and kernel `clsact` port-filtered egress/ingress
+counters that isolate media wire bytes from cross-traffic bytes so `>= 50%`
+anti-bypass byte floors and media bitrate metrics stay airtight while both
+flows share the exact same FIFO bottleneck queue without adding extra veth IP
+addresses.
 
 ## Plan
 
@@ -25,29 +27,35 @@ Decided 2026-12-29 (maintainer, `/quest-plan`):
 
 Implementation steps:
 
-- **Dedicated cross-traffic veth addresses and anti-bypass isolation**
+- **Reserved-port cross-traffic isolation without extra veth IP addresses**
   (`AGENTS.md` Rule 2):
-  - Add `CROSS_IMPAIRED_IP = "10.231.0.4"` and `CROSS_PEER_IP = "10.231.0.5"`
-    in `runner/netns.py` (using unused host addresses inside the existing
-    `10.231.0.0/29` veth subnet). Configure both addresses in `setup()` along
-    with permanent ARP neighbor entries on both namespaces so ARP never injects
-    packets into the seeded impairment stream.
+  - Add **no** extra IP addresses to the veth interfaces (adding secondary
+    addresses breaks `rotate()` in `runner/voice/network.py` under
+    `promote_secondaries=1`, causes `adapters/voice-webrtc-pion`
+    `SetInterfaceFilter`/`ipv4Of()` to gather candidates on extra addresses,
+    and violates Chromium WebRTC `pinCandidate()`'s single-candidate check).
+  - Instead, define `CROSS_TRAFFIC_PORT = 19231` (strictly below Linux's
+    default `net.ipv4.ip_local_port_range` `32768–60999`, verified outside the
+    host's `ip_local_port_range` in `check_support()`) and bind the runner's
+    TCP sink on `PEER_IP:19231` (uplink) or `IMPAIRED_IP:19231` (downlink)
+    before launching adapters so no adapter can bind that port.
   - Integrate with the runner-owned veth flow observer from
     [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md):
-    account `10.231.0.4 <-> 10.231.0.5` TCP flows strictly as runner-owned
-    cross-traffic and keep adapter media flow verification strictly restricted
-    to `{10.231.0.1, 10.231.0.3} <-> 10.231.0.2` (failing closed if any adapter
-    process binds or transmits on `.4`/`.5`).
-- **Kernel `clsact` IP-filtered media vs. cross-traffic counters**:
-  - Replace/extend `Link.count_egress()` with IP-matched `clsact` filters
-    (`tc filter` `u32` or `flower`, verified in `check_support()`) installed on
-    both veth ends:
-    - **Egress (pre-drop)** on the sending end: separate byte/packet counters
-      for media IPs (`{10.231.0.1, 10.231.0.3} <-> 10.231.0.2`) vs.
-      cross-traffic IPs (`10.231.0.4 <-> 10.231.0.5`).
-    - **Ingress (post-drop delivered across the bottleneck qdisc)** on the
-      receiving end: separate byte/packet counters for media IPs vs.
-      cross-traffic IPs.
+    account only the runner's own cross-traffic TCP 5-tuple(s) on port `19231`
+    as cross-traffic, make the runner's TCP sink accept only connections from
+    the runner's own sender socket(s), and fail closed if any adapter socket
+    binds or transmits to/from TCP port `19231`.
+- **Kernel `clsact` port-filtered media vs. cross-traffic counters**:
+  - Replace/extend `Link.count_egress()` with `clsact` filters (`tc filter`
+    `u32` or `flower`, verified in `check_support()`) installed on both veth
+    ends (both **egress** pre-drop on the sending end and **ingress** post-drop
+    delivered on the receiving end) when a profile configures `cross_traffic`:
+    - `pref 10` / `pref 11`: match `protocol ip` TCP `dport == 19231` and TCP
+      `sport == 19231` with a terminating `gact ok` action (`cross_traffic`
+      counters, preventing fall-through).
+    - `pref 20`: `matchall` with `action pass` (`media` counters covering 100%
+      of non-cross-traffic UDP/TCP media packets, including across Voice
+      `nat-rebind`).
   - Keep both flows sharing the exact same root `tbf` split → `netem`
     delay/jitter/loss → `tbf` byte-bounded FIFO bottleneck queue so competing
     TCP Cubic genuinely bloats the queue experienced by media (`qdisc` `backlog`
@@ -62,38 +70,52 @@ Implementation steps:
     anti-bypass byte floors and media wire-rate metrics strictly from
     media-only counters, never letting megabytes of background TCP mask a
     bypassed or silent adapter.
-- **Pure-Python deterministic bulk TCP Cubic generator**:
+- **Pure-Python deterministic bulk TCP Cubic generator & quantitative bloat
+  verification**:
   - Implement a self-contained cross-traffic helper in `runner/netns.py` with
     zero new external dependencies (`iperf3` not required in `flake.nix`) and
     zero adapter changes:
+    - Support `flows` (default `1`, configurable integer `>= 1`) and optional
+      `pre_fill` (starting cross-traffic before launching the caller/anchor so
+      Linux TCP Cubic's HyStart slow-start exit cannot prevent the bottleneck
+      queue from reaching target bloat before measured media begins).
     - Start a lightweight TCP sink in the receiving namespace bound to
-      `CROSS_PEER_IP` (uplink bloat) or `CROSS_IMPAIRED_IP` (downlink bloat),
+      `PEER_IP:19231` (uplink bloat) or `IMPAIRED_IP:19231` (downlink bloat),
       draining received bytes into a reusable buffer.
-    - On the scheduled `start` edge in `PhaseSupervisor`, connect a TCP sender
-      bound to the opposite `CROSS_*` IP with
+    - On the scheduled `start` edge (or during pre-fill before adapter launch),
+      connect `flows` TCP sender socket(s) from the opposite veth IP to port
+      `19231` with
       `setsockopt(socket.IPPROTO_TCP, socket.TCP_CONGESTION, b"cubic")`
       (failing loud if the kernel rejects `cubic`), pumping fixed 64 KB zero
       buffers until the scheduled `stop` edge, then closing cleanly. Both
       processes live inside the private PID namespace and are reaped on exit.
   - Record structured `cross_traffic` evidence for `impairment.report.json`:
-    `direction`, `protocol: "tcp"`, `cc: "cubic"`, `scheduled_start_ms`,
-    `actual_start_ms`, `scheduled_stop_ms`, `actual_stop_ms`, `offered_bytes`,
-    `delivered_bytes`, `peak_backlog_bytes`, and `start_backlog_bytes` (when
-    pre-filled before a downstream anchor). Verify on-schedule edges within
-    `STEP_LATE_MS`, `delivered_bytes > 0`, and `peak_backlog_bytes > 0`.
-- **Unit and live Linux two-netns tests**:
-  - Add unit tests for profile schema validation, `clsact` counter parsing, and
-    cross-traffic schedule verification.
+    `direction`, `protocol: "tcp"`, `cc: "cubic"`, `port: 19231`, `flows`,
+    `queue_bytes`, `scheduled_start_ms`, `actual_start_ms`,
+    `scheduled_stop_ms`, `actual_stop_ms`, `offered_bytes`, `delivered_bytes`,
+    `peak_backlog_bytes`, and `start_backlog_bytes` (when pre-filled before an
+    anchor). Enforce on-schedule edges within `STEP_LATE_MS`,
+    `delivered_bytes > 0`, and quantitative queue-fill floors
+    (`peak_backlog_bytes >= min_peak_backlog_ratio * queue_bytes`, default
+    `0.8`, plus `start_backlog_bytes >= min_start_backlog_ratio * queue_bytes`
+    when a pre-filled anchor floor is configured — never merely `> 0`).
+- **Unit and live Linux two-netns tests (including HyStart ramp calibration)**:
+  - Add unit tests for profile schema validation, `clsact` port-filter counter
+    parsing, cross-traffic schedule verification, and backlog floor rejection.
   - Add live unprivileged Linux two-netns tests (no media adapters required)
     proving:
-    - Bulk TCP Cubic saturates both a 4 Mbps / 1 s `tbf` queue and a 1 Mbps /
-      1.5 s `tbf` queue to >50% of queue capacity with negligible CPU overhead.
-    - Media-only `clsact` counters accurately isolate a concurrent UDP flow on
-      `10.231.0.1 <-> 10.231.0.2` within one Ethernet frame, and fail the
-      anti-bypass byte floor when media sends 0 bytes even while megabytes of
-      cross-traffic traverse the veth.
-    - Existing non-cross-traffic A/V and Voice profiles keep identical behavior
-      and counter semantics.
+    - Real Linux kernel TCP Cubic (with default HyStart enabled) saturates both
+      a 4 Mbps / 1 s `tbf` queue and a 1 Mbps / 1.5 s `tbf` queue to `>= 80%`
+      of `queue_bytes` with negligible CPU overhead, empirically calibrating
+      the exact `(flows, pre_fill_s)` / ramp time needed for A/V `tcp-bloat`
+      and Voice `caller-bloat` / `tts-bloat` rather than guessing from analytic
+      models.
+    - Media-only `clsact` counters accurately isolate a concurrent UDP or TCP
+      media flow on `10.231.0.1 <-> 10.231.0.2` (on non-`19231` ports) within
+      one Ethernet frame, and fail the anti-bypass byte floor when media sends
+      0 bytes even while megabytes of cross-traffic traverse port `19231`.
+    - Existing non-cross-traffic A/V and Voice profiles (including Voice
+      `nat-rebind`) keep identical addresses, behavior, and counter semantics.
   - Run `just check` and `just ci`.
 
 ## Required
@@ -102,7 +124,7 @@ Implementation steps:
 
 ## Hosts
 
-- linux - two-netns veth, `tc clsact` IP filters, `tbf` queues, and TCP Cubic socket tests run on Linux
+- linux - two-netns veth, `tc clsact` port filters, `tbf` queues, and TCP Cubic socket tests run on Linux
 
 ## Related
 

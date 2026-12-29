@@ -28,8 +28,13 @@ Implementation steps:
     `profiles/epoch-2/policy.toml`:
     - 20 ms propagation delay each way, constant 4 Mbps rate behind a 1 s
       byte-bounded `tbf` FIFO queue (`burst = 1500`, `queue = "1s"`), and
-      `cross_traffic = { protocol = "tcp", cc = "cubic", start = "10s", stop = "25s" }`
-      on the media direction.
+      `cross_traffic = { protocol = "tcp", cc = "cubic", start = "10s", stop = "25s", flows = <calibrated>, min_peak_backlog_ratio = 0.8 }`
+      on the media direction. Calibrate `flows` (and confirm whether `10s..25s`
+      needs `flows > 1` or a longer active window before Epoch 2 locks)
+      directly against live Linux Cubic + HyStart measurements from
+      [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md)
+      so the 1 s FIFO queue reliably reaches `>= 80%` fill well before `stop`
+      rather than spending most of the window in Cubic's post-HyStart ramp.
     - Let `Cell.profile_data()` mirror `cross_traffic` alongside `rate` when
       swapping `sender` vs. `receiver` modes, so `sender` tests uplink media
       against a competing TCP Cubic upload and `receiver` tests downlink media
@@ -46,8 +51,8 @@ Implementation steps:
     rates (`link.bitrate_bps`, `link.offered_bitrate_bps`) strictly from
     media-only `clsact` counters (`AGENTS.md` Rule 2), keep combined FIFO
     `backlog` and `drops` in `wire_series.jsonl`, and verify `cross_traffic`
-    evidence (`delivered_bytes > 0`, `peak_backlog_bytes > 0`, on-schedule
-    start/stop) in `impairment.report.json`.
+    evidence (`delivered_bytes > 0`, `peak_backlog_bytes >= 0.8 * queue_bytes`,
+    on-schedule start/stop) in `impairment.report.json`.
   - Extend `Cell.dynamic` (`runner/matrix.py`) and `grader/` recovery logic
     (`video.recovery.time_to_720p_ms`, `video.recovery.time_to_latency_ms`) so
     scenarios with a `[start, stop]` `cross_traffic` window measure recovery
@@ -67,8 +72,8 @@ Implementation steps:
     cross-traffic recovery grading, and Epoch 2 site rendering.
   - Run live Linux `tc netem` captures (`--epoch 2`, seed 1) of `tcp-bloat` for
     `moq-native-direct`, `moq-js-relay`, and `webrtc-chrome-p2p`, verifying
-    positive cross-traffic delivery, non-zero queue bloat, clean media-only
-    anti-bypass checks, and valid recovery metrics.
+    positive cross-traffic delivery, `peak_backlog_bytes >= 0.8 * queue_bytes`,
+    clean media-only anti-bypass checks, and valid recovery metrics.
   - Run `just check` and `just ci`.
 
 ## Required

@@ -25,10 +25,10 @@ Implementation steps:
     4) with zero regressions on existing blackout, `nat-rebind`, `cold-connect`,
     and `aec` scenarios.
   - Every `caller-bloat` (default, `-max-100`, `-max-5000`) and `tts-bloat`
-    seed records positive competing-TCP `delivered_bytes`, non-zero FIFO
-    `peak_backlog_bytes` (plus positive `start_backlog_bytes` before
-    `first-audio` on `tts-bloat`), and passes media-only `>= 50%` anti-bypass
-    byte floors (`AGENTS.md` Rule 2).
+    seed records positive competing-TCP `delivered_bytes`,
+    `start_backlog_bytes >= 0.8 * queue_bytes` (at `utterance` / `first-audio`)
+    and `peak_backlog_bytes >= 0.8 * queue_bytes`, and passes media-only
+    `>= 50%` anti-bypass byte floors (`AGENTS.md` Rule 2).
 - **Verify site & report backward compatibility**:
   - Build `site/` locally with retained Voice Epochs 1–4 alongside the staged
     Voice Epoch 5 bundle and verify all pages, hard-drop vs. bufferbloat

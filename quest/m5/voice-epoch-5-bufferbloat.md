@@ -39,11 +39,18 @@ Implementation steps:
       `down = { delay = "30ms" }` using `netns.impair()`'s byte-bounded `tbf`
       queue (187.5 KB FIFO, matching `blackout-1500-*`'s 1.5 s duration and
       30 ms propagation delay).
-    - Competing TCP Cubic upload (`10.231.0.4 -> 10.231.0.5`) starts at
-      `start_ms = 500` plus Voice's deterministic per-seed offsets
-      (`[0, 150, 350]` ms) and runs for `duration_ms = 5000` across the
-      utterance so TCP fills and holds the 1.5 s FIFO queue bloated without
-      100% hard drops, then stops so queued speech drains cleanly.
+    - Competing TCP Cubic upload (`10.231.0.1 -> 10.231.0.2:19231`) starts
+      **during call setup (pre-filled before launching the caller)** using the
+      deterministic pre-fill lead-in and `flows` count empirically calibrated
+      on Linux Cubic + HyStart in
+      [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md),
+      holds the 1.5 s FIFO queue bloated through the utterance, and stops after
+      `utterance + 5.5s` (plus Voice's deterministic per-seed offsets
+      `[0, 150, 350]` ms) so queued speech drains cleanly within
+      `recovery_timeout_ms`. Enforce `start_backlog_bytes >= 0.8 * queue_bytes`
+      at the `utterance` anchor and `peak_backlog_bytes >= 0.8 * queue_bytes`
+      in `impairment.report.json` so every published seed proves the full ~1.5 s
+      bloat was present across the utterance.
     - Automatically swept across Voice's 3 max-latency caps (`100 ms`, `1000 ms`,
       `5000 ms`) on MoQ rows (`18 cells`: `caller-bloat`,
       `caller-bloat-max-100`, `caller-bloat-max-5000`), placing 100 ms below
@@ -54,12 +61,16 @@ Implementation steps:
       `down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "1.5s" } }`
       using `netns.impair()`'s byte-bounded `tbf` queue (matching
       `tts-blackout-1500`'s 1.5 s duration and 20 ms delay).
-    - Competing TCP Cubic download (`10.231.0.5 -> 10.231.0.4`) starts **before
-      the agent's reply** — anchored on `utterance` at `start_ms = 3000` plus
-      per-seed offsets (`[-150, 0, 100]` ms) and running for `duration_ms = 8000`
-      through the reply — so the 1.5 s downlink FIFO queue is already saturated
-      before the agent's 6× Opus TTS burst (~24 KB) hits the wire instead of
-      crossing an empty link during TCP slow start.
+    - Competing TCP Cubic download (`10.231.0.2 -> 10.231.0.1:19231`) starts
+      **well before the agent's reply** (at call setup or at `utterance` start
+      with the empirically calibrated pre-fill lead-in / `flows` count from
+      [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md),
+      plus deterministic per-seed stop offsets `[-150, 0, 100]` ms after the
+      reply window) and enforces `start_backlog_bytes >= 0.8 * queue_bytes` at
+      `first-audio` and `peak_backlog_bytes >= 0.8 * queue_bytes` in
+      `impairment.report.json`, proving via live kernel counters that the 1.5 s
+      downlink queue reached target bloat before the agent's 6× Opus TTS burst
+      (~24 KB) crossed the wire.
     - Runs across all 10 Voice rows (`10 cells`; 28 Voice cells total for both
       scenarios).
 - **Wire Voice runner and anti-bypass verification** (`AGENTS.md` Rules 2, 8):
@@ -69,10 +80,12 @@ Implementation steps:
     [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md),
     requiring zero adapter changes.
   - Compute Voice `>= 50%` directional byte floors strictly from media-only
-    `clsact` counters (`{10.231.0.1, 10.231.0.3} <-> 10.231.0.2`), and verify
-    `cross_traffic.delivered_bytes > 0`, `peak_backlog_bytes > 0`, and (for
-    `tts-bloat`) positive `start_backlog_bytes` when `first-audio` begins,
-    recording all raw cross-traffic counters in `impairment.report.json`.
+    `clsact` port-filtered counters (excluding TCP port `19231`), and verify
+    `cross_traffic.delivered_bytes > 0`,
+    `start_backlog_bytes >= 0.8 * queue_bytes` (at `utterance` for
+    `caller-bloat` and `first-audio` for `tts-bloat`), and
+    `peak_backlog_bytes >= 0.8 * queue_bytes`, recording all raw cross-traffic
+    counters in `impairment.report.json`.
 - **Publish & Voice site presentation** (`publish/`, `site/`):
   - Update `publish/voice.py`, `publish/synthetic_voice.py`,
     `site/src/lib/voice/run.ts`, `site/src/components/voice/Home.astro`, and

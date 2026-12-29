@@ -51,7 +51,8 @@ Implementation steps:
     row-specific gate exemptions (`AGENTS.md` Rule 4).
   - Every seed's `impairment.report.json` proves bidirectional veth traffic,
     kernel seed readback, in-place profile steps (or competing-TCP
-    `delivered_bytes > 0` / `peak_backlog_bytes > 0` on `tcp-bloat`), and
+    `delivered_bytes > 0` / `peak_backlog_bytes >= 0.8 * queue_bytes` on
+    `tcp-bloat`), and
     `>= 50%` media-only byte floor against server/sender egress (`AGENTS.md`
     Rule 2).
   - Every seed's `adapter.json` contains runtime-observed `transport`,
