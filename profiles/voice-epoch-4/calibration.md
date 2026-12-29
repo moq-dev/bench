@@ -58,11 +58,14 @@ changing only the named parameter.
 
 Holding the lead at 1,500 ms and raising ENR from -6 dB to 0 dB reproduces a
 near-total LiveKit failure. Holding ENR at -6 dB and shortening the lead to
-1,000 ms degrades the call without reproducing the 0% entity result. The
-evidence therefore attributes the #250 failure primarily to the louder echo,
-with the shorter convergence lead as a secondary aggravator. The staged point
-keeps the lower ENR and the longer lead. WER failure is repeatable across all
-three MoQ JS seeds, while the entity column still needs a three-seed browser
+1,000 ms produces a worse WER than the staged point in this control, without
+reproducing the 0% entity result. The ENR control is the strong causal signal
+for the #250 failure. The single lead control is consistent with a secondary
+effect, but its one-seed WER is within the spread of the retained staged
+captures, so it is not treated as independently established. The staged point
+keeps the lower ENR and the longer lead. MoQ JS WER fails the 20% ceiling in
+all three seeds, while Chrome default also misses that ceiling in the retained
+single-seed table. The entity column still needs a three-seed browser
 publication sweep before it can be used to rank the rows.
 
 Compared with that old point, the staged calibration's retained capture lowered
@@ -77,5 +80,5 @@ Their room timelines date the interruption from the first audible sample, while
 the LiveKit hand-off is recorded separately. The hand-off and room onset stay
 ordered, and the locked 1,500 ms lead is observed. These measurements rule out a
 hidden capture setting or a room-clock offset. The two single-factor controls
-establish the louder echo as the primary LiveKit failure mode and the shorter
-lead as a secondary aggravator. Epoch 3 remains unchanged.
+establish the louder echo as the primary LiveKit failure mode. Epoch 3 remains
+unchanged.

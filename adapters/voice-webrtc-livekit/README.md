@@ -49,7 +49,9 @@ uses the first audible sample in the room's downlink timeline. The SFU hand-off 
 separately and is not used as the acoustic onset. The full staged measurements, including WER, entity
 accuracy, ERLE, double-talk WER, AECMOS, and `getSettings()` values, live in
 [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md).
-Issue [#250](https://github.com/moq-dev/bench/issues/250) remains a required pre-cutover diagnosis
-in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md). During each live
-capture the runner checks the room onset against the SFU hand-off so the diagnosis can distinguish
-browser AEC behavior from signaling or room timing.
+Issue [#250](https://github.com/moq-dev/bench/issues/250) has its single-factor ENR control recorded
+in [`profiles/voice-epoch-4/calibration.md`](../../profiles/voice-epoch-4/calibration.md), which
+identifies the louder echo as the primary failure factor. The remaining pre-cutover gate is the
+three-seed browser sweep in [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md).
+During each live capture the runner checks the room onset against the SFU hand-off so the sweep can
+distinguish browser AEC behavior from signaling or room timing.

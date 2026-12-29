@@ -40,15 +40,14 @@ Implementation steps:
     anti-bypass checks including `unsent_share >= 0.5` on every seed (`#249`).
   - `aec` runs all browser rows through `adapters/chromium/room.py` with full
     `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
-    clearly separates working AEC3 rows from the uncancelled baseline (`#250`).
-  - Complete the remaining LiveKit `#250` diagnosis before cutover. Compare the
-    old and staged runtime settings, room acoustic onset, SFU hand-off, and
-    voice timelines, then record a causal finding or a clearly bounded external
-    blocker. Calibration improvement alone cannot close this requirement. The
-    current evidence records the two single-factor LiveKit controls and valid
-    MoQ JS seeds 1 through 3. WER failure is repeatable, but keep the entity
-    ranking portion open until the three-seed browser sweep is incorporated in
-    the cutover rehearsal.
+    records the WER, entity, ERLE, and AECMOS spread between AEC3 and the
+    uncancelled baseline (`#250`).
+  - Finish the remaining three-seed browser sweep before cutover. Compare the
+    staged runtime settings, room acoustic onset, SFU hand-off, and voice
+    timelines, then publish the paired browser measurements. The current
+    evidence records the LiveKit single-factor controls and valid MoQ JS seeds
+    1 through 3. WER failure is repeatable, but the entity ranking remains open
+    until the browser sweep is incorporated in the cutover rehearsal.
   - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`).
   - Rows that can skip late speech run every caller test at 100 ms, 1 s (the
     default) and 5 s, and caller and reply dropouts both last 0.5 and 1.5 s
