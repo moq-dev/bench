@@ -123,5 +123,4 @@ Implementation steps:
 
 ## Related
 
-- [Unify capture, resume, and publish seed verification across A/V and Voice](/quest/m3/unify-seed-bundle-verification.md) - folds `host.verify_log()` into the unified per-suite `verify_seed()` function
 - [Replace the 400 Hz schedstat profiler in runner/host.py with a 1 Hz monitor](/quest/m3/simplify-host-monitor.md) - updates the single shared contention predicate in `runner/host.py`

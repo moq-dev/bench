@@ -8,6 +8,7 @@ import hashlib
 import json
 import random
 import subprocess
+from collections import Counter
 from functools import cache
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from grader.perceptual import DNSMOS_MODEL
 from grader.report import EPOCH, SCHEMA_VERSION
 from grader.video import freeze
 from runner.bundle import fingerprint, index
-from runner import netns
+from runner import netns, presentation
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
 from runner.netns import IMPAIRED_IP, PEER_IP
 from runner.transport import WIRE_MS, transitions, verify, wire_sample
@@ -65,8 +66,7 @@ def report(cell: Cell, seed: int, salt: str) -> dict:
                    cadence_jitter_ms=None if dead else 35 * bad * jig, unreadable_frames=0 if dead else int(5 * bad * jig),
                    effective_fps=0.3 * received,
                    latency_ms=None if dead else spread(delay, 1.6 * delay),
-                   vmaf=None if dead else dict(mean=95 - 40 * bad * jig, p05=85 - 55 * bad * jig),
-                   resolution_histogram={"1280x720": 300} if not bad else {} if dead else {"1280x720": 90, "640x360": 210}),
+                   vmaf=None if dead else dict(mean=95 - 40 * bad * jig, p05=85 - 55 * bad * jig)),
         audio=dict(sound(bad, dead), audio_coverage_pct=0.0 if dead else 100 - 25 * bad * jig, silence_pct=100.0 if dead else 20 * bad * jig,
                    underruns=int(12 * bad), latency_ms=None if dead else spread(delay - 5, 1.3 * delay),
                    visqol_mos=None if dead else 4.4 - 1.8 * bad * jig),
@@ -153,24 +153,53 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
 
 
 @cache
-def timeline(seconds: int, warmup: int) -> bytes:
-    """Make up one story: a 720p start, a queue that builds, a stall, then a smaller picture."""
+def timeline(seconds, clean, dead, unreadable, native_seed):
+    """Make one consistent set of frames, layer counts and native hand-off times."""
+    warmup = POLICY["warmup_s"]
     wobble, rows, shown, changed = random.Random(NOTE), [], -1, None
     stall = 1000 * (warmup + seconds / 2)
-    for index_ in range(30 * (warmup + seconds)):
-        at = index_ * 1000 / 30
+    raw = dict(origin_ms=5000, video=[], audio=[])
+    for i in range(0 if dead else 30 * (warmup + seconds)):
+        at = i * 1000 / 30
         delay = 60 + 400 * max(0, 1 - abs(at - stall) / 4000) + wobble.uniform(0, 12)
-        fresh = not stall <= at < stall + 700
-        shown = index_ if fresh else shown
-        shift = wobble.uniform(-12, 12) + delay / 20
-        if fresh:
-            changed = at + delay
-        width, height = SIZES[1] if at < 4000 or stall <= at < stall + 5000 else SIZES[2]
+        small = at < 4000 or not clean and stall <= at < stall + 5000
+        width, height = SIZES[1] if small else SIZES[2]
+        raw["video"].append(dict(capture_ms=raw["origin_ms"] + at + delay, width=width, height=height))
+    played = presentation.project(raw, native_seed)[0] if native_seed else raw
+    sizes, steady = Counter(), Counter()
+    for i, frame in enumerate(played["video"]):
+        at = frame["capture_ms"] - raw["origin_ms"]
+        fresh = (clean or not stall <= i * 1000 / 30 < stall + 700)
+        shown = i if fresh else shown
+        lost = 30 * warmup <= i < 30 * warmup + unreadable
+        delay = at - shown * 1000 / 30
+        if fresh and not lost:
+            changed = at
+        size = f"{frame['width']}x{frame['height']}"
+        sizes[size] += 1
+        if shown >= 30 * warmup:
+            steady[size] += 1
         rows.append(json.dumps(dict(
-            capture_index=index_, phase="steady" if shown >= 30 * warmup else "warmup", frame_id=shown, capture_ms=round(at + delay, 3),
-            latency_ms=round(at + delay - shown * 1000 / 30, 3), lip_sync_ms=round(shift, 3), fresh=fresh,
-            freeze_ms=0 if fresh else round(freeze(changed, at + delay, 0), 3), width=width, height=height)))
-    return ("\n".join(rows) + "\n").encode()
+            capture_index=i, phase="steady" if shown >= 30 * warmup else "warmup", frame_id=None if lost else shown,
+            capture_ms=at, latency_ms=None if lost else delay, fresh=fresh and not lost,
+            lip_sync_ms=None if lost else round(wobble.uniform(-12, 12) + delay / 20, 3),
+            freeze_ms=freeze(changed, at, 0), width=frame["width"], height=frame["height"])))
+    return "".join(line + "\n" for line in rows).encode(), raw, sizes, steady
+
+
+def device(cell, seed, observed, raw):
+    evidence = dict(plane="user", source=cell.presentation, device=presentation.DEVICE)
+    if cell.presentation == "runner":
+        return dict(evidence, raw_timestamps=raw, applied=presentation.applied_delays(seed))
+    count = len(raw["video"])
+    refresh = presentation.REFRESH_MS
+    delays = dict(audio_output_ms=presentation.DEVICE["audio_output_ms"], decoded_frames=count,
+                  refresh_ms=refresh, playing_refresh_ms=refresh, scanout_ms=refresh if count else 0,
+                  display_feedback_ms=0 if count else None)
+    if observed["transport"] == "webtransport":
+        delays.update(speaker_withdrawn_ms=0, display_feedback_ms=None)
+    observed["receiver"] = dict(presentation=delays)
+    return dict(evidence, observed=delays)
 
 
 @cache
@@ -199,24 +228,29 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     """Write a full matrix that passes every check, except that marked data can never be published."""
     completed, shared = {}, {}
     for cell in matrix():
-        observed = manifest(cell, marked)
+        warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
         for seed in SEEDS:
             path = root / cell.path / str(seed)
             path.mkdir(parents=True)
-            presentation = dict(plane="user", source=cell.presentation, device=POLICY["presentation"])
+            observed, scores = manifest(cell, marked), report(cell, seed, salt)
+            video = scores["video"]
+            key = (seconds, cell.scenario == "clean", video["vmaf"] is None, video["unreadable_frames"],
+                   seed if cell.presentation == "runner" else None)
+            rows, raw, sizes, steady = timeline(*key)
+            observed["decoded_sizes"] = sizes
+            video["resolution_histogram"] = steady
+            shown = device(cell, seed, observed, raw)
             for name, value in (("adapter.json", observed), ("impairment.report.json", impairment(cell, seed, observed, path / "wire_series.jsonl")),
-                                ("presentation.json", presentation), ("report.json", report(cell, seed, salt))):
+                                ("presentation.json", shown), ("report.json", scores)):
                 (path / name).write_text(json.dumps(value))
             (path / "profile.toml").write_text(cell.profile(seed))
-            warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
             (path / "host.jsonl").write_text(host_log(cell, seed, observed["topology"], 5 + warmup, seconds))
-            for name, make in (("timeline.jsonl", lambda: timeline(seconds, warmup)), ("comparison.mp4", lambda: clip(warmup + seconds))):
-                # Every cell tells the same story, so keep one copy.
-                if first := shared.get((name, seconds)):
+            for name, variant in (("timeline.jsonl", key), ("comparison.mp4", seconds)):
+                if first := shared.get((name, variant)):
                     (path / name).hardlink_to(first)
                 else:
-                    (path / name).write_bytes(make())
-                    shared[name, seconds] = path / name
+                    (path / name).write_bytes(rows if name == "timeline.jsonl" else clip(warmup + seconds))
+                    shared[name, variant] = path / name
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 

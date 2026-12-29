@@ -444,15 +444,14 @@ class Runner(Folder):
         self.assertEqual(transport.merge(relayed, near, {**far, "ice_pair": lan})["ice_pair"], PAIR)
 
     def test_native_resolution(self):
-        shown = [dict(capture_ms=i, width=640, height=360) for i in range(2)]
-        shown += [dict(capture_ms=i, width=1280, height=720) for i in range(2, 300)]
-        bundle.native_resolution(dict(video=shown), {"1280x720": 298, "640x360": 2})
-        bundle.native_resolution(dict(video=[]), {})
+        shown = {"1280x720": 298, "640x360": 2}
+        bundle.native_resolution(shown, dict(shown))
+        bundle.native_resolution({}, {})
         # The third entry has the right total but moves a frame to another layer.
         for sizes in ({}, None, {"640x360": 1, "1280x720": 299}, {"640x360": 2, "1280x720": 297},
                       {"640x360": -1, "1280x720": 301}, {"bad": 300}):
             with self.subTest(sizes=sizes), self.assertRaisesRegex(ValueError, "decoded_sizes"):
-                bundle.native_resolution(dict(video=shown), sizes)
+                bundle.native_resolution(shown, sizes)
 
     def test_bad_baseline(self):
         good = report()
@@ -757,6 +756,19 @@ class Runner(Folder):
         for bad in (dict(video=(-1, 40)), dict(video=(40, 40)), dict(audio=(-1,)), dict(audio=(7, 8))):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.present(cell, **bad)
+
+    def test_seed_replays_browser_observations_and_native_phase(self):
+        native = replace(SENDER, adapter=NATIVE["adapter"])
+        shown, _ = self.present(native, seed=2)
+        presentation.verify_presentation(native, 2, {}, self.impaired, shown, 2)
+        with self.assertRaisesRegex(ValueError, "delays"):
+            presentation.verify_presentation(native, 1, {}, self.impaired, shown, 2)
+        shown, _ = self.present(SENDER, observed=dict(BROWSER))
+        for bad in (dict(audio_output_ms=10), dict(playing_refresh_ms=33), dict(decoded_frames=1)):
+            observed = dict(BROWSER, **bad)
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                presentation.verify_presentation(SENDER, 1, dict(receiver=dict(presentation=observed)),
+                                                 self.impaired, dict(shown, observed=observed), 2)
 
     def test_browser_on_another_device(self):
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": 16.4, "scanout_ms": 0})
@@ -1624,14 +1636,19 @@ class Netns(unittest.TestCase):
             diagnostic = bundle.Diagnostic(root / "out", False, None, None)
             graded = root / "graded"
             graded.mkdir()
-            for name in ("timeline.jsonl", "comparison.mp4"):
-                (graded / name).write_bytes(b"test-only")
-            (graded / "report.json").write_text(json.dumps(report()))
-            hashes = runner.accept(cell, work, graded)
-            diagnostic.save(graded, cell, 2, hashes)
+            (graded / "comparison.mp4").write_bytes(b"test-only")
+            scores = report()
+            scores["video"]["resolution_histogram"] = {}
+            (graded / "report.json").write_text(json.dumps(scores))
+            with (graded / "timeline.jsonl").open("w") as stream:
+                for index, frame in enumerate(self.timestamps["video"]):
+                    print(json.dumps(dict(frame, capture_index=index, phase="warmup", frame_id=index,
+                                          capture_ms=frame["capture_ms"] - self.timestamps["origin_ms"])), file=stream)
             jobs = [(cell, 2)]
             # Recheck the network using the fixture's abbreviated capture clock.
             with patch.object(transport, "POLICY", dict(warmup_s=0.1, duration_s={cell.scenario: 0.1})):
+                hashes = runner.accept(cell, 2, work, graded, diagnostic=True)
+                diagnostic.save(graded, cell, 2, hashes)
                 self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), [])
                 path = diagnostic.output / cell.path / "2"
                 impairment = json.loads((path / "impairment.report.json").read_text())

@@ -224,15 +224,24 @@ TTS_STALL_MS = 500
 def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float) -> None:
     """Require the agent's observed chunk hand-offs to follow the shared synthesis schedule."""
     handoffs = json.loads((work / "agent.json").read_text()).get("tts_handoff_ms")
-    if not isinstance(handoffs, list) or any(type(at) not in (int, float) or not math.isfinite(at) for at in handoffs):
-        raise mismatch("tts_handoff_ms", "finite timestamps", handoffs, "agent did not observe its synthesis hand-offs")
-    if len(handoffs) != math.ceil(reply_ms / TTS_CHUNK_MS):
-        raise mismatch("tts_handoff_ms.length", math.ceil(reply_ms / TTS_CHUNK_MS), len(handoffs),
-                       "agent did not synthesize the whole reply")
+    verify_handoffs(handoffs, transport=transport, reply_ms=reply_ms, speed=speed)
     events = [json.loads(line) for line in (work / "agent.events.jsonl").read_text().splitlines()]
     first = [event["monotonic_ms"] for event in events if event.get("event") == "first_audio"]
-    if len(first) != 1 or abs(first[0] - handoffs[0]) > 1:
+    if len(first) != 1 or type(first[0]) not in (int, float) or not abs(first[0] - handoffs[0]) <= 1:
         raise mismatch("first_audio", handoffs[0], first, "first_audio is not the first synthesized chunk's hand-off")
+
+
+def verify_handoffs(handoffs, *, transport: str, reply_ms: float, speed: float, window=None) -> None:
+    """Check the chunk clock carried in adapter.json, including on hosts without the agent event log."""
+    if not isinstance(handoffs, list) or any(type(at) not in (int, float) or not 0 <= at < math.inf for at in handoffs):
+        raise mismatch("tts_handoff_ms", "finite timestamps", handoffs, "agent did not observe its synthesis hand-offs")
+    if not handoffs or len(handoffs) != math.ceil(reply_ms / TTS_CHUNK_MS):
+        raise mismatch("tts_handoff_ms.length", math.ceil(reply_ms / TTS_CHUNK_MS), len(handoffs),
+                       "agent did not synthesize the whole reply")
+    if any(a > b for a, b in zip(handoffs, handoffs[1:])):
+        raise ValueError("tts_handoff_ms timestamps went backwards")
+    if window is not None and not window[0] <= handoffs[0] <= handoffs[-1] <= window[1]:
+        raise ValueError("tts_handoff_ms outside the capture window")
     # A WebRTC track takes audio only as it plays, so its chunks may wait for real time.
     slowest = 1 if transport == "webrtc-udp" else speed
     elapsed = [at - handoffs[0] for at in handoffs]

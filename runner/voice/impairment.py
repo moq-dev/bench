@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,6 +71,28 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
     if share < 0.5:
         raise mismatch("unsent_share", ">= 0.5", share, "too little reply unsent when the downlink blackout began")
     return share
+
+
+def verify_wire_series(path: Path, report: dict) -> tuple[float, float]:
+    """Recover the capture clock window from cumulative veth samples."""
+    first, last = None, -1
+    totals = dict(up_bytes=0, down_bytes=0)
+    with path.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            at = row.get("timestamp_ms") if isinstance(row, dict) else None
+            if type(at) not in (int, float) or not 0 <= at < math.inf or at <= last:
+                raise ValueError("invalid wire_bytes_series.jsonl timestamp_ms")
+            if first is None:
+                first = at
+            last = at
+            for key, previous in totals.items():
+                if type(row.get(key)) is not int or row[key] < previous:
+                    raise ValueError(f"invalid or decreasing wire_bytes_series.jsonl {key}")
+                totals[key] = row[key]
+    if first is None or totals != report["veth"]:
+        raise ValueError("wire_bytes_series.jsonl does not match backend.json veth totals")
+    return first, last
 
 
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,

@@ -100,7 +100,7 @@ def measure(stage: Path, jobs, clean, record, grader, options, accept, *, voice=
                         threads = max(1, physical_cores // workers)
                         grade(grader, captures, *options, "--threads", str(threads))
                     for (cell, seed), (_, work, destination, *_) in zip(measured, captures):
-                        hashes = completed[cell, seed] = accept(cell, work, destination)
+                        hashes = completed[cell, seed] = accept(cell, seed, work, destination)
                         if diagnostic:
                             diagnostic.save(destination, cell, seed, hashes)
             # Let the rest of this phase run before replaying voided captures. This avoids

@@ -1,19 +1,13 @@
-"""Re-verify a Voice bundle from its own evidence and describe it in one JSON file.
-
-The Voice twin of run.py. It checks every seed again with the Voice runner's own functions, except for two things
-whose inputs are not published: the capture clocks, and the synthesizer's own events.
-"""
+"""Describe a Voice bundle using the same seed checks as capture and resume."""
 
 import json
 import tomllib
 from pathlib import Path
 
 from grader.voice import registry
-from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
-from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
-from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import rebound_ms, verify_adapter
-from runner.voice.impairment import verify_impairment
+from grader.voice.normalize import normalize
+from grader.voice.report import EPOCH, SCHEMA_VERSION
+from runner.voice.bundle import fingerprint, index, verify_seed
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
@@ -88,45 +82,18 @@ def script(transcript: dict) -> dict:
 def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path, policy, row = root / cell.path / str(seed), scenario_policy(cell.profile), VOICE_ROWS[cell.adapter]
-    kind, direction = policy["kind"], policy["direction"]
+    kind = policy["kind"]
     with run.judging(cell, seed):
-        hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
-            path, fingerprint, cell.profile_text(seed),
-            "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
-        rebind = kind == "nat-rebind"
-        manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
-                                  min_latency_ms=min_latency_budget(policy),
-                                  expected_remote=backend["endpoint"], expected_interface="veth-c",
-                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
-        verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-                                    profile=cell.profile, seed=seed, require_rebind=rebind,
-                                    require_live_reply=kind == "downlink-blackout")
-        if verdict.as_dict() != impairment:
-            raise ValueError("impairment.report.json does not support its verdict")
-        # In `aec` a browser may play into the simulated room, whose sound its microphone hears.
-        allowed = [("user", row.presentation), *([("room", "room")] if kind == "aec" else [])]
-        if (presentation["uplink"]["plane"] != "agent"
-                or (presentation["downlink"]["plane"], presentation["downlink"]["source"]) not in allowed):
-            raise ValueError("presentation.json names the wrong plane or source")
-        validate(report)
-        if (report["epoch"], report["schema_version"], report["scenario"]) != (EPOCH, SCHEMA_VERSION, cell.profile):
-            raise ValueError("report.json has another epoch, schema_version or scenario")
-        rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
-        reply = (path / "reply-timeline.jsonl").read_text().splitlines()
-        values = scores(report, kind, rows)
-        pids = backend["pids"]
+        verified = verify_seed(path, cell, seed, preview=preview)
+        manifest, verdict, presentation = verified.manifest, verified.impairment, verified.presentation
+        values = scores(verified.report, kind, verified.rows)
+        pids = verdict.raw["pids"]
         values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
                                         manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
-        if cell.profile == "clean":
-            clean(report)
-        caller, heard = script(transcript), normalize(transcript["hypothesis"])
-        wrong = word_errors(caller["words"], heard)
-        if (transcript["text_normalizer_version"] != TEXT_NORMALIZER_VERSION or transcript["hypothesis"] != report["uplink"]["hypothesis"]
-                or abs(len(wrong) / len(caller["words"]) - values["uplink.wer"]) > 1e-9):
-            raise ValueError("report.json's word error rate does not match transcript.json")
+        caller = script(verified.transcript)
     raw = manifest.raw
-    return hashes, dict(
-        metrics=values, heard=transcript["hypothesis"], errors=wrong, hop=manifest.hop,
+    return verified.hashes, dict(
+        metrics=values, heard=verified.transcript["hypothesis"], errors=verified.errors, hop=manifest.hop,
         codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"],
                    opus_mode=raw["opus_mode"]),
         encoder=raw["encoder_backend"], decoder=raw["decoder_backend"],
@@ -134,8 +101,8 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         budget_ms=manifest.max_latency_ms if row.budgeted else None,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
-        caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
-        reply_seconds=len(reply) / 100, synthetic="synthetic" in raw)
+        caller=caller, seconds=None if kind in ("aec", "barge-in") else len(verified.rows) / 100,
+        reply_seconds=verified.reply_ticks / 100, synthetic="synthetic" in raw)
 
 
 def check(root: Path) -> tuple[dict[VoiceCell, dict[int, dict]], dict[str, str]]:

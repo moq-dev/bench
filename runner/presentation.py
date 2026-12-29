@@ -40,7 +40,7 @@ def check(observed, frames, *, canvas):
     for value in (refresh, playing) if frames else (refresh,):
         if not near(value, REFRESH_MS, DEVICE["refresh_tolerance_ms"]):
             raise ValueError(f"expected a {REFRESH_MS:.2f} ms refresh, got {value}")
-    if observed.get("decoded_frames") != frames:
+    if type(observed.get("decoded_frames")) is not int or observed["decoded_frames"] != frames:
         raise ValueError("receiver.presentation does not cover every frame in timestamps.json")
     if canvas:
         withdrawn = observed.get("speaker_withdrawn_ms")
@@ -59,12 +59,17 @@ def check(observed, frames, *, canvas):
         raise ValueError(f"expected one refresh of scanout, got {feedback} ms reported plus {scanout} ms added")
 
 
-def project(log, seed):
-    """Play hand-off times on the reference device."""
+def applied_delays(seed):
     # 30 fps lands on the same part of every other refresh for a whole run. Spread
     # that part over the seeds, so no row's median depends on where it happens to fall.
     phase = SEEDS.index(seed) * REFRESH_MS / len(SEEDS)
-    first = log["origin_ms"] + phase
+    return dict(refresh_ms=REFRESH_MS, phase_ms=phase, scanout_ms=REFRESH_MS, audio_output_ms=DEVICE["audio_output_ms"])
+
+
+def project(log, seed):
+    """Play hand-off times on the reference device."""
+    applied = applied_delays(seed)
+    first = log["origin_ms"] + applied["phase_ms"]
     video, previous = [], -math.inf
     for frame in log["video"]:
         # Wait for the next refresh, ignoring float error on an exact one, then scan out.
@@ -72,8 +77,35 @@ def project(log, seed):
         # Order frames replaced within one refresh a microsecond apart, as chromium/media.mjs does.
         previous = max(first + refresh * REFRESH_MS, previous + 0.001)
         video.append({**frame, "capture_ms": previous})
-    applied = dict(refresh_ms=REFRESH_MS, phase_ms=phase, scanout_ms=REFRESH_MS, audio_output_ms=DEVICE["audio_output_ms"])
     return {**log, "video": video, "audio": speaker(log["audio"])}, applied
+
+
+def verify_presentation(cell, seed, manifest, impairment, presentation, frame_count):
+    """Require the published device evidence to describe this receiver and seed."""
+    if (presentation.get("plane"), presentation.get("source")) != ("user", cell.presentation):
+        raise ValueError("presentation.json names the wrong plane or source")
+    if presentation.get("device") != DEVICE:
+        raise ValueError("presentation.json names the wrong device")
+    observed = manifest.get("receiver", {}).get("presentation")
+    if cell.presentation == "browser":
+        if presentation.get("observed") != observed or "applied" in presentation or "raw_timestamps" in presentation:
+            raise ValueError("presentation.json disagrees with receiver.presentation")
+        check(observed, frame_count, canvas=ROWS[cell.adapter].transport == "webtransport")
+    else:
+        applied = presentation.get("applied")
+        if (observed is not None or "observed" in presentation or applied != applied_delays(seed)
+                or any(type(delay) not in (int, float) for delay in applied.values())):
+            raise ValueError("wrong native presentation.json delays")
+        raw = presentation.get("raw_timestamps")
+        if (not isinstance(raw, dict) or raw.get("origin_ms") != impairment["origin_ms"]
+                or not isinstance(raw.get("video"), list) or len(raw["video"]) != frame_count):
+            raise ValueError("presentation.json raw_timestamps disagree with capture origin or frame count")
+        previous = -math.inf
+        for frame in raw["video"]:
+            at = frame.get("capture_ms") if isinstance(frame, dict) else None
+            if type(at) not in (int, float) or not raw["origin_ms"] <= at < math.inf or at <= previous:
+                raise ValueError("invalid native presentation.json frame timestamp")
+            previous = at
 
 
 def present(cell: Cell, seed: int, manifest: dict, work: Path):

@@ -21,11 +21,10 @@ import numpy as np
 from adapters.live_slots import live_slot, pool_size
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
-from grader.voice.report import EVIDENCE
 from grader.voice.score import _alignment, _clock
 from runner import netns
 from runner.test_build import built
-from runner.test_voice import Isolated, blame_host, fixture_inputs, good_report, graded_by, idle_sample
+from runner.test_voice import Isolated, blame_host, fixture_inputs, grade_evidence, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
@@ -64,19 +63,6 @@ def synthetic_corpus(cache, source, profile, reply_s):
     (source / "corpus.json").write_text(json.dumps({"assets": assets}))
 
 
-def keep_capture(source, work, destination):
-    """Stand in for the grader, keeping the captures for assertions."""
-    shutil.copytree(work, destination, ignore=shutil.ignore_patterns("evidence"))
-    shutil.copytree(source, destination / "source")
-    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
-    (destination / "report.json").write_text(json.dumps(report))
-    for name in EVIDENCE[1:]:
-        (destination / name).write_bytes(b"test-only")
-    # The runner moves its own evidence in after grading.
-    for name in ("adapter.json", "backend.json", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
-        (destination / name).unlink()
-
-
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(Isolated):
     SLOT_POOL = "browser"
@@ -94,7 +80,6 @@ class Live(Isolated):
             cls.folders = cls.capture(Path(cls.enterClassContext(tempfile.TemporaryDirectory())), cls.CELLS)
 
     @classmethod
-    @graded_by(keep_capture)
     # Unscored runs may share the host with each other and with real benchmarks.
     @patch.object(netns, "STEP_LATE_MS", 1000)
     @patch.multiple(run, VOICE_SEEDS=(1,), exclusive=nullcontext, sample=idle_sample)
@@ -103,21 +88,28 @@ class Live(Isolated):
         # Each cell has its own namespaces, so a one-cell matrix per thread runs them together.
         thread = threading.local()
 
+        def keep_capture(source, work, destination):
+            # Keep test-only raw media outside the seed that the runner verifies.
+            shutil.copytree(work, thread.folder, ignore=shutil.ignore_patterns("evidence"))
+            shutil.copytree(source, thread.folder / "source")
+            grade_evidence(source, work, destination)
+
         def run_cell(cell):
             thread.cell = cell
             output = root / cell.adapter / cell.profile
+            thread.folder = root / "captures" / cell.path
             with live_slot(pool=cls.SLOT_POOL), blame_host():
                 try:
                     run.run_voice(output, adapter=cell.adapter)
                 except Exception as error:
                     error.add_note(str(cell))
                     raise
-            return output / cell.path / "1"
+            return Path(shutil.copytree(output / cell.path / "1", thread.folder, dirs_exist_ok=True))
 
         def stamp(cache, source):
             synthetic_corpus(cache, source, thread.cell.profile, cls.REPLY_S)
 
-        with (built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
+        with (graded_by(keep_capture), built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
                              voice_inputs=fixture_inputs(stamp)),
               ThreadPoolExecutor(min(len(cells), pool_size(cls.SLOT_POOL), 8)) as pool):

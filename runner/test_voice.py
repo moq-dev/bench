@@ -24,11 +24,11 @@ from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
-from grader.audio import RATE, write_wav
+from grader.audio import RATE, STEP, read_wav, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
-from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION
+from grader.voice.report import EPOCH, SCHEMA_VERSION
 
 # How a browser caller reports the device that played the reply.
 SPEAKER = {"audio_output_ms": 30}
@@ -75,10 +75,29 @@ def fixture_grade(source, work, destination):
     caller, agent = [(work / role).read_text() for role in ("caller", "agent")]
     if len({caller, agent, os.readlink("/proc/self/ns/net")}) != 3:
         raise AssertionError("endpoints share a network namespace")
+    grade_evidence(source, work, destination)
+
+
+def grade_evidence(source, work, destination):
+    """Give unscored transport tests a complete grader fixture on the input's 10 ms grid."""
     destination.mkdir(parents=True)
     report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
+    report["uplink"]["hypothesis"] = "hello"
+    report["entities"] = []
     (destination / "report.json").write_text(json.dumps(report))
-    for name in EVIDENCE[1:]:
+    transcript = {key: report[key] for key in ("entities", "text_normalizer_version", "asr_model_sha256", "corpus_manifest_sha256")}
+    (destination / "transcript.json").write_text(json.dumps(dict(transcript, reference="hello", hypothesis="hello")))
+    for name, key in (("voice", "uplink_asset_id"), ("reply", "downlink_asset_id")):
+        audio = source / f"{matrix.POLICY[key]}.wav"
+        ticks = len(read_wav(audio)) // STEP if audio.exists() else bundle.CALLER_TICKS
+        if name == "voice" and report["scenario"] == "aec":
+            ticks = bundle.CALLER_TICKS
+        latency = None if name == "reply" and report["scenario"] == "aec" else 60
+        with (destination / f"{name}-timeline.jsonl").open("w") as stream:
+            for tick in range(ticks):
+                print(json.dumps(dict(suite="voice", epoch=EPOCH, schema_version=SCHEMA_VERSION,
+                                      sample_10ms=tick, matched=True, latency_ms=latency)), file=stream)
+    for name in ("conversation.wav", "reply.wav"):
         (destination / name).write_bytes(b"test-only")
 
 
@@ -297,6 +316,33 @@ class VoiceRunner(Isolated):
             clean(report)
         with self.assertRaisesRegex(ValueError, "incomplete"):
             index(self.root, {})
+
+    @on_linux
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
+    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
+    @graded_by(fixture_grade)
+    def test_first_voice_seed_pins_versions_across_capture_and_resume(self):
+        output = self.root / "diagnostic"
+        cell = VoiceCell("moq-native-direct", "clean")
+        captured = []
+
+        def capture(row, latency, source, work, *, real=run.capture, **options):
+            real(row, latency, source, work, **options)
+            seed = json.loads((work / "backend.json").read_text())["seed"]
+            captured.append(seed)
+            for role in ("caller", "agent"):
+                path = work / f"{role}.json"
+                data = json.loads(path.read_text())
+                data["versions"]["fixture"] = f"1.0.{seed}"
+                path.write_text(json.dumps(data))
+
+        with patch.object(run, "capture", capture):
+            for resume in (False, True):
+                with self.subTest(resume=resume), self.assertRaisesRegex(ValueError, "changed versions"):
+                    run.run_voice(output, adapter=cell.adapter, profile=cell.profile, max_latency_ms=800, resume=resume)
+                self.assertEqual(list((output / cell.path).iterdir()), [output / cell.path / "1"])
+        # Reusing the first seed also requires rechecking its non-default latency.
+        self.assertEqual(captured, [1, 2, 2])
 
     @on_linux
     @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
@@ -661,11 +707,12 @@ class VoiceRunner(Isolated):
         verify(paced(6))
         verify(paced(6, late=99))
         # A busy host's stall that the synthesizer catches up on.
-        verify([at + (110 if 40 <= i < 60 else 0) for i, at in enumerate(paced(6))])
+        verify([max(at, 1250) if i >= 40 else at for i, at in enumerate(paced(6))])
         # A WebRTC track plays the same schedule out in real time.
         verify(paced(6), "webrtc-udp")
         verify(paced(1, late=99), "webrtc-udp")
         for handoffs, transport, reason in (
+                ([at + (110 if 40 <= i < 60 else 0) for i, at in enumerate(paced(6))], "quic", "backwards"),
                 (paced(1000), "quic", "outran"), (paced(1000), "webrtc-udp", "outran"), (paced(7), "quic", "outran"),
                 (paced(5), "quic", "fell behind"), (paced(1), "websocket", "fell behind"), (paced(6, late=101), "quic", "fell behind"),
                 (paced(0.9), "webrtc-udp", "fell behind"), (paced(6)[:-1], "quic", "whole reply"),
@@ -786,6 +833,7 @@ class VoiceRunner(Isolated):
         from adapters.voice_live import Live
 
         def check(output, *, adapter):
+            (output / VoiceCell(adapter, "tts-blackout-2000").path / "1").mkdir(parents=True)
             self.verify_rebind(scheduled_ms=0, timestamp_ms=999)
             with self.assertRaisesRegex(ValueError, "delta_ms=1000 limit_ms=1000"):
                 self.verify_rebind(scheduled_ms=0, timestamp_ms=1000)

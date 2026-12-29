@@ -25,7 +25,7 @@ run = "quest check"
 
 [tests.grader]
 tier = "pr"
-paths = ["grader/*.py", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**"]
+paths = ["grader/*.py", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "runner/host.py", "runner/netns.py", "runner/presentation.py", "runner/simulcast.py", "runner/supervisor.py", "runner/transport.py", "profiles/epoch-1/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**"]
 run = "python3 -m unittest -v grader.test_golden"
 
 [tests.runner]

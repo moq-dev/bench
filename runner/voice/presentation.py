@@ -24,22 +24,11 @@ def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> 
     return log, origin + clock[-1] if len(clock) else origin
 
 
-def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
-    """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
-    first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
-    window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]
-    caller, heard = _log(work, "audio.wav", "timestamps.json", window)
-    reply, played = _log(work, "downlink.wav", "downlink_timestamps.json", window)
-    metadata = json.loads((work / "metadata.json").read_text())
-    handoff = manifest["agent"]["tts_handoff_ms"][0]
-    if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
-        raise ValueError("the reply must be timed from the agent's first hand-off")
+def _downlink(row, kind, manifest):
+    """Derive the device and delay from the caller's runtime observations."""
     # The agent feeds a recognizer. It has no speaker to wait for.
     if manifest["agent"].get("presentation") is not None:
         raise ValueError("an agent must log hand-off times, because it has no output device")
-    # Every other agent queues speech behind what it is still playing, and has to say when it got it.
-    if row.browser_agent == ("received" in caller):
-        raise ValueError(f"timestamps.json must {'not ' if row.browser_agent else ''}log when this agent received speech")
     observed = manifest.get("presentation")
     downlink = dict(plane="user", source=row.presentation, device=SPEAKER)
     if row.presentation == "browser":
@@ -52,7 +41,48 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
     elif observed is not None:
         raise ValueError("a native row must log hand-off times and leave output delay to the runner")
     else:
-        downlink.update(applied=dict(audio_output_ms=DEVICE["audio_output_ms"]), raw_timestamps=reply)
+        downlink.update(applied=dict(audio_output_ms=DEVICE["audio_output_ms"]))
+    return downlink
+
+
+def verify_presentation(row, kind, manifest, presentation, window):
+    """Recheck both playback planes and the resource measurement interval."""
+    expected = _downlink(row, kind, manifest)
+    downlink = presentation.get("downlink")
+    if (presentation.get("uplink") != dict(plane="agent", source="hand-off") or not isinstance(downlink, dict)
+            or any(downlink.get(key) != expected[key] for key in ("plane", "source"))):
+        raise ValueError("presentation.json names the wrong plane or source")
+    if "applied" in expected:
+        raw = downlink.get("raw_timestamps")
+        origin = raw.get("origin_ms") if isinstance(raw, dict) else None
+        if (type(origin) not in (int, float) or not window[0] <= origin <= window[1]
+                or abs(origin - manifest["agent"]["tts_handoff_ms"][0]) > 1):
+            raise ValueError("presentation.json reply origin disagrees with the first hand-off")
+        expected["raw_timestamps"] = raw
+    if downlink != expected:
+        raise ValueError("presentation.json disagrees with the caller's device or delays")
+    active = presentation.get("active_ms")
+    if (not isinstance(active, list) or len(active) != 2 or any(type(at) not in (int, float) for at in active)
+            or not window[0] <= active[0] < active[1] <= window[1]):
+        raise ValueError("presentation.json active_ms outside the capture window")
+
+
+def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
+    """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
+    first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
+    window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]
+    caller, heard = _log(work, "audio.wav", "timestamps.json", window)
+    reply, played = _log(work, "downlink.wav", "downlink_timestamps.json", window)
+    metadata = json.loads((work / "metadata.json").read_text())
+    handoff = manifest["agent"]["tts_handoff_ms"][0]
+    if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
+        raise ValueError("the reply must be timed from the agent's first hand-off")
+    # Every other agent queues speech behind what it is still playing, and has to say when it got it.
+    if row.browser_agent == ("received" in caller):
+        raise ValueError(f"timestamps.json must {'not ' if row.browser_agent else ''}log when this agent received speech")
+    downlink = _downlink(row, kind, manifest)
+    if "applied" in downlink:
+        downlink["raw_timestamps"] = reply
         if reply["audio"]:
             played += DEVICE["audio_output_ms"]
     # The reply can start first in echo tests. Exclude browser launch and shutdown at both ends.

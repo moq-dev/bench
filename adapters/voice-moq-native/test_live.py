@@ -14,11 +14,10 @@ import numpy as np
 
 from adapters.live_slots import live_slot, pool_size
 from grader.audio import RATE, STEP, locate, read_wav, write_wav
-from grader.voice.report import EVIDENCE
 from grader.voice.score import _clock
 from runner import netns
 from runner.test_build import built
-from runner.test_voice import blame_host, fixture_inputs, good_report, graded_by, idle_sample
+from runner.test_voice import blame_host, fixture_inputs, grade_evidence, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import POLICY, VoiceCell
 
@@ -46,18 +45,6 @@ def coverage(source, work, key, capture, timestamps):
     return 100 * sum(i in matches for i in intervals) / len(intervals)
 
 
-def grade(source, work, destination):
-    destination.mkdir(parents=True)
-    report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
-    (destination / "report.json").write_text(json.dumps(report))
-    (destination / "coverage.json").write_text(json.dumps({
-        "up": coverage(source, work, "uplink_asset_id", "audio.wav", "timestamps.json"),
-        "down": coverage(source, work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json"),
-    }))
-    for name in EVIDENCE[1:]:
-        (destination / name).write_bytes(b"test-only")
-
-
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(unittest.TestCase):
     @classmethod
@@ -69,6 +56,14 @@ class Live(unittest.TestCase):
         cells = [VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS]
         # Each cell runs in its own namespaces, so a one-cell matrix per thread runs them together.
         thread = threading.local()
+        cls.coverage = {}
+
+        def grade(source, work, destination):
+            cls.coverage[thread.cell] = {
+                "up": coverage(source, work, "uplink_asset_id", "audio.wav", "timestamps.json"),
+                "down": coverage(source, work, "downlink_asset_id", "downlink.wav", "downlink_timestamps.json"),
+            }
+            grade_evidence(source, work, destination)
 
         def run_cell(cell):
             thread.cell = cell
@@ -92,8 +87,8 @@ class Live(unittest.TestCase):
         for row in ROWS:
             folder = self.folder(row, scenario)
             with self.subTest(row=row), blame_host([folder]):
-                check(*(json.loads((folder / name).read_text())
-                        for name in ("adapter.json", "impairment.report.json", "coverage.json")))
+                check(json.loads((folder / "adapter.json").read_text()),
+                      json.loads((folder / "impairment.report.json").read_text()), self.coverage[VoiceCell(row, scenario)])
 
     def test_clean(self):
         def check(manifest, report, heard):

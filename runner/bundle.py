@@ -14,7 +14,9 @@ from tempfile import TemporaryDirectory
 
 from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
-from .matrix import POLICY, SEEDS, Cell, matrix
+from grader.y4m import FPS
+from . import presentation, transport
+from .matrix import POLICY, ROWS, SEEDS, Cell, matrix
 
 TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl", "wire_series.jsonl")
 EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
@@ -59,15 +61,60 @@ def metrics(report, dynamic=False):
     return result
 
 
-def native_resolution(timestamps, sizes):
+def native_resolution(counts, sizes):
     """Match the adapter's layer counts to every presented frame, including warmup."""
     if not isinstance(sizes, dict) or any(
         not re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", size) or type(count) is not int or count <= 0
         for size, count in sizes.items()
     ):
         raise ValueError("invalid decoded_sizes")
-    if sizes != Counter(f"{frame['width']}x{frame['height']}" for frame in timestamps["video"]):
-        raise ValueError("decoded_sizes does not match timestamps.json")
+    if sizes != counts:
+        raise ValueError("decoded_sizes does not match timeline.jsonl")
+
+
+def verify_timeline(path, cell, manifest, video):
+    """Count the grader's steady frames separately from all decoded frames."""
+    sizes, steady = Counter(), Counter()
+    frames = []
+    unreadable, previous = 0, -1
+    warmup = POLICY["warmup_s"] * FPS
+    end = warmup + POLICY["duration_s"][cell.scenario] * FPS
+    seen_steady = False
+    with path.open() as stream:
+        for index, line in enumerate(stream):
+            row = json.loads(line)
+            at, frame = row["capture_ms"], row["frame_id"]
+            if (type(row["capture_index"]) is not int or row["capture_index"] != index
+                    or type(at) not in (int, float) or not 0 <= at < math.inf or at <= previous):
+                raise ValueError("invalid timeline.jsonl capture_index or capture_ms")
+            previous = at
+            if frame is None:
+                scored = seen_steady or at >= POLICY["warmup_s"] * 1000
+            else:
+                if type(frame) is not int or not 0 <= frame < end:
+                    raise ValueError("invalid timeline.jsonl frame_id")
+                scored = frame >= warmup
+                seen_steady |= scored
+            if row["phase"] != ("steady" if scored else "warmup"):
+                raise ValueError("invalid timeline.jsonl phase")
+            width, height = row["width"], row["height"]
+            if type(width) is not int or type(height) is not int or not (0 < width <= 1280 and 0 < height <= 720):
+                raise ValueError("invalid timeline.jsonl frame size")
+            frames.append((at, width, height))
+            size = f"{width}x{height}"
+            sizes[size] += 1
+            if scored:
+                steady[size] += 1
+                unreadable += frame is None
+    histogram = video["resolution_histogram"]
+    if histogram != dict(steady) or any(type(count) is not int for count in histogram.values()):
+        raise ValueError("resolution_histogram does not match timeline.jsonl")
+    if unreadable != video["unreadable_frames"]:
+        raise ValueError("unreadable_frames does not match timeline.jsonl")
+    row = ROWS[cell.adapter]
+    if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
+        native_resolution(sizes, manifest.get("decoded_sizes"))
+    return frames
 
 
 def clean(report, values):
@@ -107,6 +154,54 @@ def fingerprint(path: Path, required=EVIDENCE) -> dict[str, str]:
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return result
+
+
+def verify_files(path, required, profile, *, allow_receipt):
+    """Hash exactly what ships. Only diagnostic directories can contain a local receipt."""
+    hashes = fingerprint(path, required)
+    extra = {file.name for file in path.iterdir()} - hashes.keys()
+    receipt = path / ".verified.json"
+    if allow_receipt and receipt.is_file() and not receipt.is_symlink():
+        extra.discard(receipt.name)
+    if extra:
+        raise ValueError(f"unexpected files: {sorted(extra)}")
+    if (path / "profile.toml").read_text() != profile:
+        raise ValueError("profile.toml is not this cell's profile")
+    return hashes
+
+
+@dataclass(frozen=True)
+class VerifiedSeed:
+    hashes: dict[str, str]
+    manifest: dict
+    impairment: dict
+    presentation: dict
+    report: dict
+    values: dict
+
+
+def verify_seed(path: Path, cell: Cell, seed: int, *, diagnostic=False, preview=False) -> VerifiedSeed:
+    """Judge only the evidence retained after grading, at every bundle boundary."""
+    hashes = verify_files(path, EVIDENCE, cell.profile(seed), allow_receipt=diagnostic or preview)
+    manifest, impairment, shown, report = (json.loads((path / name).read_text()) for name in
+                                           ("adapter.json", "impairment.report.json", "presentation.json", "report.json"))
+    # Browser capture clocks were checked live. Native hand-off clocks ship with the bundle.
+    clocks = impairment if cell.presentation == "browser" else shown.get("raw_timestamps", {})
+    verdict = transport.verify(cell, seed, manifest, impairment, clocks, diagnostic=diagnostic)
+    if verdict != impairment.get("verdict"):
+        raise ValueError("impairment.report.json does not support its verdict")
+    transport.verify_wire(cell, impairment, path / "wire_series.jsonl")
+    values = metrics(report, cell.dynamic)
+    frames = verify_timeline(path / "timeline.jsonl", cell, manifest, report["video"])
+    presentation.verify_presentation(cell, seed, manifest, impairment, shown, len(frames))
+    if cell.presentation == "runner":
+        played, _ = presentation.project(clocks, seed)
+        for frame, expected in zip(played["video"], frames, strict=True):
+            if (frame["capture_ms"] - clocks["origin_ms"], frame["width"], frame["height"]) != expected:
+                raise ValueError("native presentation.json frame does not match timeline.jsonl")
+    if cell.scenario == "clean":
+        clean(report, values)
+    return VerifiedSeed(hashes, manifest, impairment, shown, report, values)
 
 
 def reports(root: Path, completed: dict, cells, seeds, fingerprint):
@@ -200,18 +295,22 @@ class Diagnostic:
             raise ValueError(f"unrecognized diagnostic directory: {path}")
         return path
 
-    def pending(self, jobs, verify):
+    def pending(self, jobs, verify, *, reused=None):
         """Reuse only previously accepted, unchanged evidence that passes today's checks."""
         for cell, seed in jobs:
             path = self.seed_path(cell, seed)
             if path.exists():
                 try:
                     saved = json.loads((path / ".verified.json").read_text())
-                    if saved == self.receipt(verify(path, cell, seed)):
-                        print(f"Reusing {path}", flush=True)
-                        continue
+                    verified = verify(path, cell, seed)
                 except (ValueError, KeyError, TypeError, IndexError, AttributeError, FileNotFoundError) as error:
                     print(f"Rechecking {path} failed: {error}", flush=True)
+                else:
+                    if saved == self.receipt(verified.hashes):
+                        if reused is not None:
+                            reused(cell, verified)
+                        print(f"Reusing {path}", flush=True)
+                        continue
             yield cell, seed
 
     def save(self, destination, cell, seed, hashes):

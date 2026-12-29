@@ -23,9 +23,9 @@ from unittest.mock import patch
 from grader import perceptual
 from grader.voice import registry
 from grader.voice.normalize import word_errors
-from runner import bundle
+from runner import __main__ as av_runner, bundle
 from runner.matrix import GROUPS, POLICY, ROWS
-from runner.voice import bundle as voice_bundle
+from runner.voice import bundle as voice_bundle, run as voice_runner
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
 from . import diff, report, run, synthetic, synthetic_voice, voice
@@ -645,6 +645,38 @@ class Cases:
         """Change one JSON file, and let the index agree."""
         return lambda root: (self.rewrite(root / path, change), self.reindex(root))
 
+    def reject_seed(self, cell, name, change, reason):
+        """The same edited seed must fail upload, grading acceptance and reuse, even with a new receipt."""
+        with self.subTest(cell=cell, name=name, reason=reason), tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            path = root / cell.path / "2"
+            shutil.copytree(self.good / cell.path / "2", path)
+            file = path / name
+            if name.endswith(".jsonl"):
+                rows = [json.loads(line) for line in file.read_text().splitlines()]
+                change(rows)
+                file.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            else:
+                self.rewrite(file, change)
+            with self.assertRaisesRegex(ValueError, reason):
+                self.suite.capture(root, cell, 2)
+            work = root / "work"
+            (work / "evidence").mkdir(parents=True)
+            if self.suite is run:
+                runner, names = av_runner, bundle.TRANSPORT
+            else:
+                runner, names = voice_runner, ("profile.toml", "host.jsonl")
+                for entry in ("adapter.json", "backend.json", "wire_bytes_series.jsonl", "impairment.report.json", "presentation.json"):
+                    (path / entry).rename(work / entry)
+            for entry in names:
+                (path / entry).rename(work / "evidence" / entry)
+            with self.assertRaisesRegex(ValueError, reason):
+                runner.accept(cell, 2, work, path)
+            diagnostic = bundle.Diagnostic(root, False, None, None)
+            (path / ".verified.json").write_text(json.dumps(diagnostic.receipt(self.suite.fingerprint(path))))
+            jobs = [(cell, 2)]
+            self.assertEqual(list(diagnostic.pending(jobs, lambda *args: self.suite.verify_seed(*args, diagnostic=True))), jobs)
+
     def test_preview_one_diagnostic_seed(self):
         diagnostic = bundle.Diagnostic(self.root / "diagnostic", False, None, None)
         cell = self.impaired
@@ -682,6 +714,20 @@ class Video(Cases, unittest.TestCase):
              and cell.adapter in ("webrtc-chrome-p2p", "webrtc-livekit-sfu", "moq-native-relay")]
     impaired = next(cell for cell in cells if cell.scenario == "low-bw")
 
+    def test_device_and_frame_evidence(self):
+        native = self.impaired
+        browser = next(cell for cell in self.cells if cell.presentation == "browser" and cell.scenario == "clean")
+        self.reject_seed(native, "presentation.json", lambda p: p["applied"].update(phase_ms=0), "delays")
+        self.reject_seed(native, "presentation.json", lambda p: p["raw_timestamps"].update(origin_ms=0), "origin_ms")
+        self.reject_seed(native, "presentation.json", lambda p: p["raw_timestamps"]["video"].pop(), "frame count")
+        self.reject_seed(native, "presentation.json", lambda p: p["raw_timestamps"]["video"][0].update(width=1), "frame does not match")
+        self.reject_seed(browser, "presentation.json", lambda p: p["observed"].update(audio_output_ms=0), "receiver.presentation")
+        self.reject_seed(browser, "adapter.json", lambda m: m["receiver"]["presentation"].update(decoded_frames=1), "receiver.presentation")
+        self.reject_seed(browser, "adapter.json", lambda m: m["decoded_sizes"].clear(), "decoded_sizes")
+        self.reject_seed(browser, "report.json", lambda r: r["video"].update(resolution_histogram={"1280x720": 1}), "histogram")
+        self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(capture_ms=rows[0]["capture_ms"]), "capture_ms")
+        self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(phase="steady"), "phase")
+
     def test_catalog_covers_the_matrix(self):
         self.assertEqual(list(run.CATALOG["metrics"]), sorted(run.KEYS, key=list(run.CATALOG["metrics"]).index))
         self.assertEqual(set(run.CATALOG["metrics"]), set(run.KEYS))
@@ -715,6 +761,14 @@ class Video(Cases, unittest.TestCase):
             report["av_sync"].update(lip_sync_ms=dict(p05=-80, p50=-20, p95=10, p99=12, abs_p95=80))
 
         self.rewrite(path, update)
+        with self.assertRaisesRegex(ValueError, "unreadable_frames"):
+            run.capture(root, self.impaired, 2)
+        timeline = path.with_name("timeline.jsonl")
+        rows = [json.loads(line) for line in timeline.read_text().splitlines()]
+        for row in [row for row in rows if row["phase"] == "steady"][:7]:
+            row.update(frame_id=None, latency_ms=None, lip_sync_ms=None, fresh=False)
+        timeline.unlink()
+        timeline.write_text("".join(json.dumps(row) + "\n" for row in rows))
         _, measured = run.capture(root, self.impaired, 2)
         values = measured["metrics"]
         self.assertEqual(values["video.cadence_jitter_ms"], 33.3)
@@ -867,6 +921,31 @@ class Voice(Cases, unittest.TestCase):
     cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default", "moq-js-relay")
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
+
+    def test_device_pacing_wire_and_timeline_evidence(self):
+        native = next(cell for cell in self.cells if cell.adapter == "ws-opus")
+        self.reject_seed(native, "presentation.json", lambda p: p["downlink"]["applied"].update(audio_output_ms=1), "delays")
+        self.reject_seed(self.impaired, "presentation.json", lambda p: p.update(active_ms=[0, 1e20]), "active_ms")
+        self.reject_seed(self.impaired, "presentation.json", lambda p: p["downlink"]["observed"].update(audio_output_ms=1), "delays")
+        for delta, reason in ((-1, "outran"), (501, "fell behind"), (1e10, "capture window")):
+            def shift(manifest):
+                times = manifest["agent"]["tts_handoff_ms"]
+                times[-1] += delta
+            self.reject_seed(self.impaired, "adapter.json", shift, reason)
+        self.reject_seed(native, "adapter.json", lambda m: m["agent"]["tts_handoff_ms"].pop(), "whole reply")
+        for change, reason in ((lambda rows: rows[1].update(timestamp_ms=0), "timestamp_ms"),
+                               (lambda rows: rows[2].update(up_bytes=0), "up_bytes"),
+                               (lambda rows: rows[1].update(down_bytes=False), "down_bytes"),
+                               (lambda rows: rows.pop(), "veth totals")):
+            self.reject_seed(native, "wire_bytes_series.jsonl", change, reason)
+        for name in ("voice-timeline.jsonl", "reply-timeline.jsonl"):
+            for bad in (dict(epoch=0), dict(schema_version=0), dict(suite="av"), dict(sample_10ms=1), dict(matched=1)):
+                self.reject_seed(native, name, lambda rows: rows[0].update(bad), "tick 0")
+            self.reject_seed(native, name, lambda rows: rows[0].update(matched=False, latency_ms=None), "coverage")
+        self.reject_seed(native, "transcript.json", lambda t: t.update(hypothesis="other"), "word error")
+        echo = next(cell for cell in self.cells if cell.profile == "aec")
+        self.reject_seed(echo, "voice-timeline.jsonl", lambda rows: rows[-1].update(matched=True, latency_ms=1), "after the caller")
+        self.reject_seed(echo, "reply-timeline.jsonl", lambda rows: rows[0].update(latency_ms=1), "latency_ms")
 
     def test_a_staged_epoch_is_never_published(self):
         with patch.object(registry, "ACTIVE", registry.SELECTED.number - 1):

@@ -11,7 +11,8 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import now
-from .matrix import AEC_KEYS, POLICY, TTS_SPEED, scenario_policy
+from ..presentation import DEVICE
+from .matrix import AEC_KEYS, POLICY, TTS_SPEED, VOICE_ROWS, scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -111,11 +112,13 @@ class WireSeries(threading.Thread):
 
     PERIOD_S = 0.01
 
-    def __init__(self, path):
+    def __init__(self, path, drain_ms):
         super().__init__(daemon=True)
         self.row = wire()
         self.error = None
         self._path = path
+        self._drain_ms = drain_ms
+        self._end_ms = None
         self._done = threading.Event()
 
     def run(self):
@@ -123,7 +126,7 @@ class WireSeries(threading.Thread):
             with self._path.open("x") as stream:
                 print(json.dumps(self.row), file=stream)
                 deadline = time.monotonic()
-                while not self._done.is_set():
+                while self._end_ms is None or self.row["timestamp_ms"] < self._end_ms:
                     # Skip missed ticks instead of bunching late samples.
                     deadline = max(deadline + self.PERIOD_S, time.monotonic())
                     self._done.wait(deadline - time.monotonic())
@@ -143,8 +146,12 @@ class WireSeries(threading.Thread):
         self.start()
         return self
 
-    def __exit__(self, *_):
-        self._done.set()
+    def __exit__(self, error, *_):
+        # Native callers may exit as soon as the last buffer leaves the player.
+        # Keep measuring the veth while the reference speaker drains that buffer.
+        self._end_ms = now() + (self._drain_ms if error is None else 0)
+        if error is not None or not self._drain_ms:
+            self._done.set()
         self.join()
 
 
@@ -237,7 +244,8 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         phase_evidence = []
         times = [netns.duration(step["at"]) * 1000 for step in steps]
         key = f"{direction}_bytes"
-        with WireSeries(work / "wire_bytes_series.jsonl") as series:
+        drain_ms = DEVICE["audio_output_ms"] if VOICE_ROWS[adapter].presentation == "runner" else 0
+        with WireSeries(work / "wire_bytes_series.jsonl", drain_ms) as series:
             initial = series.row[key]
 
             def read_anchor(started):
