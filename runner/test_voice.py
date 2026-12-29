@@ -332,7 +332,10 @@ class VoiceRunner(Isolated):
             matrix.validate_profiles()
             for way in ("up", "down"):
                 self.assertEqual(starts("blackout-500-mid", way), [["2.5s", "3s"], ["2.65s", "3.15s"], ["2.85s", "3.35s"]])
-                self.assertEqual(starts("tts-blackout-1500", way), [["0.35s", "1.85s"], ["0.5s", "2s"], ["0.6s", "2.1s"]])
+                self.assertEqual(starts("tts-blackout-1500-mid", way), [["0.35s", "1.85s"], ["0.5s", "2s"], ["0.6s", "2.1s"]])
+                self.assertEqual(starts("tts-blackout-1500-start", way), [["0s", "1.5s"]] * 3)
+            self.assertEqual((len(matrix.voice_profiles()), len(list(voice_matrix()))), (32, 207))
+            self.assertEqual(scenario_policy("tts-blackout-500-start")["start_offsets_ms"], [0, 0, 0])
             for key in matrix.BLACKOUT_OFFSETS.values():
                 for bad in ([], [0, 150], [0, 150, 150], [0, 1.5, 2], 0):
                     with (self.subTest(key=key, bad=bad), patch.dict(matrix.POLICY, {key: bad}),
@@ -340,6 +343,13 @@ class VoiceRunner(Isolated):
                         matrix.validate_profiles()
             with patch.dict(matrix.POLICY, tts_blackout_after_ttfa_offsets_ms=[-501, 0, 1]), self.assertRaisesRegex(ValueError, "before its anchor"):
                 matrix.validate_profiles()
+            key, start = "tts_blackout_after_ttfa_offsets_ms", matrix.POLICY["scenarios"]["tts-blackout-500-start"]
+            inherits = {name: value for name, value in start.items() if name != key}
+            for change, reason in ((inherits, "before its anchor"), (start | {key: [0, 0]}, f"{key} must give every seed"),
+                                   (start | {key: [0, 0, 0.5]}, f"{key} must give every seed"), (start | dict(blackout_ms=0), "must be positive")):
+                with (self.subTest(reason=reason), patch.dict(matrix.POLICY["scenarios"], {"tts-blackout-500-start": change}),
+                      self.assertRaisesRegex(ValueError, reason)):
+                    matrix.validate_profiles()
 
     def test_blackout_is_checked_against_the_policy_not_the_profile(self):
         anchor, path = 1234.56789, self.root / "backend.json"
@@ -362,7 +372,7 @@ class VoiceRunner(Isolated):
             return verify_impairment(path, direction=policy["direction"], encoded_bytes=500, profile=name, seed=seed)
 
         with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
-            for name in ("blackout-500-end", "tts-blackout-1500"):
+            for name in ("blackout-500-end", "tts-blackout-1500-mid", "tts-blackout-1500-start"):
                 offsets = scenario_policy(name)["start_offsets_ms"]
                 for seed in VOICE_SEEDS:
                     self.assertTrue(verify(name, seed).byte_floor)

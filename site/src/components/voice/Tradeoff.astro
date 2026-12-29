@@ -5,7 +5,7 @@
 import type { Spread } from "@/lib/data";
 import { beside, between, format, GAPS, readout } from "@/lib/readout";
 import { PROTOCOLS, rows, short } from "@/lib/views";
-import { cell, choice, middle, PRICES, page, settings, tests, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
+import { cell, choice, middle, page, price, settings, tests, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
 import Picker from "./Picker.astro";
 import Play from "./Play.astro";
 
@@ -19,26 +19,17 @@ interface Props {
 	more?: boolean;
 }
 
-const SIDES = {
-	up: {
-		...PRICES.up,
-		titles: ["Turn ends late", "Words wrong"],
-		/** What the time column says when the last of the speech never came. */
-		never: "end lost",
-	},
-	down: {
-		...PRICES.down,
-		titles: ["Reply behind, p95", "Reply lost"],
-		never: "never",
-	},
-};
-
 const { run, id, scenarios, more = true } = Astro.props;
 const { direction } = run.scenarios[scenarios[0]];
-const { late, lost, also, titles, never } = SIDES[direction];
-/** Runs before epoch 3 did not measure it, and a reply has a person at the end of it. */
-const arrived = run.metrics[SIDES[direction].arrived ?? ""] ? SIDES[direction].arrived : undefined;
 const up = direction === "up";
+const prices = scenarios.map((name) => price(run, run.scenarios[name]));
+/** Every test loses the same thing, but a reply's delay depends on where it drops. */
+const [{ lost }] = prices;
+/** Only the caller's bars split at the last speech to arrive. A reply has a person at the end of it. */
+const arrived = up && prices.some(({ second }) => second);
+/** What the time column says when the last of the speech never came. */
+const never = up ? "end lost" : "never";
+const missing = up ? "Words wrong" : "Reply lost";
 const loss = { ...run.metrics[lost], better: "lower" as const };
 const flip = (value: number) => (up ? value : 100 - value);
 const ABOUT = up
@@ -54,20 +45,31 @@ const ABOUT = up
 		};
 
 /** One scale per side for every choice, so switching between them compares too. */
-const top = (key: string, of: (value: number) => number, least: number) =>
+const top = (keys: string[], of: (value: number) => number, least: number) =>
 	tidy(
 		Math.max(
 			least,
-			...scenarios.flatMap((name) =>
+			...scenarios.flatMap((name, i) =>
 				Object.keys(run.adapters).flatMap((adapter) => {
 					const found = run.cells[cell(adapter, name)];
-					const spread = found?.status === "ok" && found.summary[key];
+					const spread = found?.status === "ok" && found.summary[keys[i]];
 					return spread ? [of(spread.median)] : [];
 				}),
 			),
 		),
 	);
-const ends = { late: top(late, (value) => value, 100), lost: top(lost, flip, up ? 0.1 : 10) };
+const ends = {
+	late: top(
+		prices.map(({ late }) => late),
+		(value) => value,
+		100,
+	),
+	lost: top(
+		prices.map(({ lost }) => lost),
+		flip,
+		up ? 0.1 : 10,
+	),
+};
 const share = (value: number, end: number) => `${Math.max(0, Math.min(100, (100 * value) / end)).toFixed(2)}%`;
 /** Say the lowest to the highest seed, which a flipped score has the other way round. */
 function range(spread: Spread, same: string) {
@@ -77,6 +79,7 @@ function range(spread: Spread, same: string) {
 
 const panels = tests(run, scenarios).map((test) => ({
 	name: test.name,
+	...price(run, run.scenarios[test.name]),
 	choice: choice(run.scenarios[test.name]),
 	groups: rows(run)
 		.map((group) => ({
@@ -100,14 +103,14 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 			{capped && <li><i class="mark" aria-hidden="true" />The max latency we set. Normal network delay comes on top.</li>}
 		</ul>
 	)}
-	{panels.map(({ name, groups }, panel) => (
+	{panels.map(({ name, groups, late, title: heading, second, also }, panel) => (
 		<div class={`panel ${id}-${panel}`}>
-			<div class:list={["lanes", "card", { both: arrived }]} role="group" aria-label={run.scenarios[name].label}>
+			<div class:list={["lanes", "card", { both: second, reply: !up }]} role="group" aria-label={run.scenarios[name].label}>
 				<div class="lane heads" aria-hidden="true">
 					{up && <span class="limit">Max latency</span>}
-					{arrived && <span class="value"><span class="arrived">Arrives</span> <span>Ends</span></span>}
-					<span class="late"><small>{tick(ends.late, run.metrics[late])}</small><b>{titles[0]}</b></span>
-					<span class="lost"><b>{titles[1]}</b><small>{tick(ends.lost, loss)}</small></span>
+					{second && <span class="value"><span class="second">{up ? "Arrives" : "Added"}</span> <span>{up ? "Ends" : "Starts"}</span></span>}
+					<span class="late"><small>{tick(ends.late, run.metrics[late])}</small><b>{heading}</b></span>
+					<span class="lost"><b>{missing}</b><small>{tick(ends.lost, loss)}</small></span>
 				</div>
 				{Object.entries(PROTOCOLS).map(([id, label]) => {
 					const own = groups.filter((group) => group.protocol === id);
@@ -130,18 +133,18 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 										);
 										const [delay, words] = [readout(run, found, late), readout(run, found, lost)];
 										if (!words.spread) throw new Error(`${adapter.id} on ${scenario} has no ${lost}, which is measured even when nothing arrives`);
-										const early = arrived ? readout(run, found, arrived) : undefined;
+										const other = second ? readout(run, found, second) : undefined;
 										/** How much of the delay the agent spends on hearing speech that is already there. */
-										const wait = early?.spread && delay.spread ? delay.spread.median - Math.max(0, early.spread.median) : 0;
+										const wait = up && other?.spread && delay.spread ? delay.spread.median - Math.max(0, other.spread.median) : 0;
 										const amount = flip(words.spread.median);
 										const said = format(amount, loss);
 										const others = also.map((key) => readout(run, found, key));
 										const lines = [
-											`${titles[0]}: ${delay.text}`,
+											`${heading}: ${delay.text}`,
 											delay.range && `${delay.range}, IQR ${delay.iqr}`,
 											!delay.spread && delay.seeds.join(", "),
-											early?.spread && `${early.label}: ${early.text}`,
-											`${titles[1]}: ${said}`,
+											other && (other.spread || !up) && `${other.label}: ${other.text}`,
+											`${missing}: ${said}`,
 											`${range(words.spread, words.range)}, IQR ${words.iqr}`,
 											...others.map((each) => `${each.label}: ${each.text}`),
 										].filter(Boolean);
@@ -153,8 +156,8 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 												<span class="hide">{title}: </span>
 												<span class="limit">{limit}</span>
 												<span class:list={["late", "value", { some: !delay.spread }]}>
-													{early?.spread && <span class="arrived"><span class="hide">{early.label}: </span>{early.text}</span>}
-													<span><span class="hide">{titles[0]}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
+													{other?.spread && <span class="second"><span class="hide">{other.label}: </span>{other.text}</span>}
+													<span><span class="hide">{heading}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
 												</span>
 												<span class="late track" aria-hidden="true">
 													{wait > 0 && <i class="wait" style={`width:${share(wait, ends.late)}`} />}
@@ -162,7 +165,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 													{ms && ms <= ends.late && <u style={`right:${share(ms, ends.late)}`} />}
 												</span>
 												<span class="lost track" aria-hidden="true"><i style={`width:${share(amount, ends.lost)}`} /></span>
-												<span class="lost value"><span class="hide">{titles[1]}: </span>{said}</span>
+												<span class="lost value"><span class="hide">{missing}: </span>{said}</span>
 												<span class="hide">{others.map((each) => `, ${beside(each)}`).join("")}</span>
 											</a>
 											</Fragment>
@@ -334,7 +337,7 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 		grid-column: 2;
 	}
 
-	.lane .arrived {
+	.lane .second {
 		color: var(--soft);
 		font-weight: 450;
 	}
@@ -552,10 +555,10 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 		}
 
 		.lane .where,
-		.lane .arrived,
+		.lanes:not(.reply) .second,
 		.heads small,
 		.heads .limit,
-		.both .heads .value {
+		.both:not(.reply) .heads .value {
 			display: none;
 		}
 
@@ -564,8 +567,25 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 			--values: 3.85rem;
 		}
 
-		.both .late.value {
+		.both:not(.reply) .late.value {
 			display: block;
+		}
+
+		/* No bar shows what a dropout added, so its number stays, under a heading of its own. */
+		.both.reply .late.value,
+		.both.reply .heads .value {
+			grid-column: 4 / 6;
+			grid-template-columns: minmax(0, 1fr) 3.1rem;
+			padding-right: 0.35rem;
+			font-size: 0.78rem;
+		}
+
+		.both.reply .run .late.value {
+			grid-column: 1 / 3;
+		}
+
+		.both.reply .heads .value {
+			grid-row: 2;
 		}
 
 		/* Wider than its column, over the end of the name's, for fingers. */

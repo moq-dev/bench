@@ -12,7 +12,7 @@ import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
 import { beside, GAPS, readout } from "@/lib/readout";
 import { protocol, rows } from "@/lib/views";
-import { cell, conditions, groupOf, notes, page, tables, tests, time } from "@/lib/voice/run";
+import { cell, conditions, groupOf, notes, page, price, tables, tests, time } from "@/lib/voice/run";
 
 export function getStaticPaths() {
 	return Object.keys(latest("voice")?.scenarios ?? {}).map((scenario) => ({ params: { scenario } }));
@@ -30,8 +30,12 @@ const down = scenario.direction === "down";
 /** The same network at every max latency. Stacks without one ran it once. */
 const [test] = tests(run, run.groups[group].scenarios).filter(({ limits }) => limits.some((limit) => limit.name === name));
 const once = rows(run).flatMap((each) => each.adapters).filter(({ id }) => !run.cells[cell(id, name)] && run.cells[cell(id, test.name)]);
+const { late, second = "downlink.ttfa_ms", lost, also } = price(run, scenario);
+/** Runs before epoch 4 did not measure how much delay a dropout added. */
 const PRICE = down
-	? ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
+	? run.metrics["downlink.added_delay_ms"]
+		? [late, second, lost, ...also]
+		: ["downlink.ttfa_ms", "downlink.latency_ms.p95", "downlink.speech_coverage_pct", "downlink.audio_coverage_pct"]
 	: ["uplink.end_of_turn_ms", ...(run.metrics["uplink.speech_arrived_ms"] ? ["uplink.speech_arrived_ms"] : []), "uplink.trailing_lost_ms", "uplink.wer", "uplink.speech_coverage_pct"];
 ---
 

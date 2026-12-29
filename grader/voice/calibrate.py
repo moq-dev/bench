@@ -391,6 +391,9 @@ def captures(stamped, rooms, corpus):
     result["rebind/base"] = Capture(caller, reply, mic, speaker, rebind)
     result["rebind/drop"] = Capture(caller, reply, silence(mic, (3000, 5000)), speaker, rebind)
     result["stall"] = Capture(caller, reply, mic, silence(speaker, (0, 1000), (3000, 4500)), dict(scenario="tts-burst"))
+    if registry.SELECTED.number >= 4:
+        # Everything after 3 s waits 1.5 s more, and nothing is lost.
+        result["delay"] = Capture(caller, reply, mic, np.insert(speaker, 3000 * MS, np.zeros(1500 * MS, np.int16)), dict(scenario="tts-burst"))
     for name, stop in (("base", 1100), ("late", 1900)):
         result[f"barge-in/{name}"] = Capture(caller, reply, mic, silence(speaker, (stop, None)), dict(scenario="barge-in", barge_in_onset_ms=1000))
     # Caller 01 overlaps this reply throughout, so it needs no word timestamps.
@@ -421,6 +424,8 @@ IMPAIRMENTS = {
     "TTS stall": ("clean/caller-turn-03", "stall", {
         "downlink.ttfa_ms": "up", "downlink.speech_coverage_pct": "down", "downlink.audio_coverage_pct": "down",
         "downlink.silence_pct": "up", "downlink.underruns": "up"}),
+    **({"mid-reply delay": ("clean/caller-turn-03", "delay", {
+        "downlink.added_delay_ms": "up", "downlink.silence_pct": "up", "downlink.underruns": "up"})} if registry.SELECTED.number >= 4 else {}),
     "late barge-in stop": ("barge-in/base", "barge-in/late", {"downlink.barge_in_stop_ms": "up"}),
     **{name: (f"{capture}/base", f"{capture}/echo", {
         "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up", "aec.double_talk_wer": "up", "aec.entity_accuracy_pct": "down"})
@@ -479,6 +484,8 @@ def verify(cache, work):
             clean[name] = dict(uplink=report["uplink"], downlink=report["downlink"], failures=missed)
             failures += [f"{name}: {item}" for item in missed]
         if condition == "clean":
+            if (added := report["downlink"].get("added_delay_ms", 0)) != 0:
+                failures.append(f"{name}: an unbroken reply added {added} ms")
             changed = evidence_differences(work / "grades" / name / "result", work / "grades/again" / caller / "result")
             clean[name]["repeat_identical"] = not changed
             failures += [f"{name}: repeat changed {item}" for item in changed]

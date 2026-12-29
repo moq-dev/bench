@@ -55,7 +55,7 @@ const takes = LEADS.filter((id) => run.adapters[id]).flatMap((id) =>
 
 <figure class:list={["heard", "card", { both: run.metrics[ARRIVED] }]}>
 	<figcaption>
-		<b>The network drops for {time(gone)}, {{ early: "as the sentence starts", mid: "mid-sentence", end: "as the sentence ends" }[placement]}. What did the agent hear?</b>
+		<b>The network drops for {time(gone)}, {{ early: "as the sentence starts", start: "as the sentence starts", mid: "mid-sentence", end: "as the sentence ends" }[placement]}. What did the agent hear?</b>
 	</figcaption>
 	{takes.map((take) => (
 		<div class="take" data-protocol={take.protocol}>

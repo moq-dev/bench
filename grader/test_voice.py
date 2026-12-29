@@ -107,6 +107,13 @@ class Registry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "is not epoch 3"):
             registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[2].policy))
 
+    def test_replies_drop_at_the_start_and_the_middle_for_each_length(self):
+        for number in range(4, max(registry.EPOCHS) + 1):
+            replies = {name: (scenario["blackout_ms"], scenario["placement"], scenario["after_ttfa_ms"])
+                       for name, scenario in registry.policy(registry.EPOCHS[number])["scenarios"].items() if scenario["kind"] == "downlink-blackout"}
+            self.assertEqual(replies, {f"tts-blackout-{length}-{place}": (length, place, at)
+                                       for length in (500, 1500) for place, at in (("start", 0), ("mid", 500))}, number)
+
     def test_both_directions_lose_the_same_lengths(self):
         # Epochs 1 to 3 dropped the caller for 0.5 and 1.5 s, and the reply for 0.5 and 2 s.
         for number in range(4, max(registry.EPOCHS) + 1):
@@ -145,6 +152,53 @@ class Registry(unittest.TestCase):
                             ({}, dict(kinds=["aec"])), ({}, {"not": ["aec"]}), (dict(kinds=["aec"]), {"not": ["aec"]})):
             with self.subTest(score=score, pair=pair), self.assertRaisesRegex(ValueError, "uplink.score .* pair uplink.pair"):
                 schema(score, pair)
+
+    def test_pairs_hold_in_every_chart_and_at_every_schema(self):
+        metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
+
+        def schema(score, pair, **change):
+            metrics = {"uplink.score": metric | {"with": ["uplink.pair"]} | score, "uplink.pair": metric | pair}
+            return registry._schema(dict(tables=[dict(id="caller", label="Caller")], fields={}, observed={}, metrics=metrics) | change)
+
+        def column(chart, since=1):
+            return dict(column=dict(label="New", chart=chart, since_schema=since))
+
+        # A pair's own column may come later than its metric, but not later than the score that needs it.
+        for score, pair in ((column("a"), column(["a", "b"])), (column(["a", "b"], 5), column(["b", "a"], 5)), (column("a", 5), column("a")),
+                            (column("a") | dict(since_schema=5), column("a", 5)), (column("a"), column("a") | dict(since_schema=5))):
+            with self.subTest(score=score, pair=pair):
+                schema(score, pair)
+        for score, pair in ((column(["a", "b"]), column("a")), (column("a"), column("a", 5)), (column("a"), column("a", 6) | dict(since_schema=5)),
+                            (dict(quick=dict(label="new")), dict(quick=dict(label="new", since_schema=5)))):
+            with self.subTest(score=score, pair=pair), self.assertRaisesRegex(ValueError, "uplink.score .* pair uplink.pair"):
+                schema(score, pair)
+        with self.assertRaisesRegex(ValueError, "typo"):
+            schema(column("a"), column("a"), charts=dict(typo=5))
+
+    def test_added_delay_leaves_earlier_schemas_alone(self):
+        self.assertEqual([column.get("chart") for column in registry.columns(20) if column["key"].startswith("downlink.")],
+                         ["answer", "answer", "answer", None, None])
+        names = {name for name, _ in registry.quick(21)} - {name for name, _ in registry.quick(20)}
+        self.assertEqual(names, {"added delay (ms)", "reply audio", "reply gaps"})
+        for chart in ("reply-start", "reply-mid"):
+            shown = {column["key"] for column in registry.columns(21) if chart in column.get("chart", [])}
+            self.assertLessEqual({"downlink.added_delay_ms", *registry.METRICS["downlink.added_delay_ms"]["with"]}, shown)
+
+    def test_added_delay_is_null_only_with_ttfa(self):
+        down = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+        report = dict(schema_version=21, epoch=4, scenario="tts-blackout-500-mid")
+        meters = dict.fromkeys(perceptual.DNSMOS)
+        with patch.object(registry, "validate"):
+            for added, first, good in ((0, 90, True), (None, None, True), (None, 90, False), (0, None, False)):
+                with self.subTest(added=added, first=first), self.assertRaisesRegex(ValueError, "normalizer" if good else "added_delay_ms does not match"):
+                    validate(dict(report, suite="voice", downlink=dict(down, **meters, added_delay_ms=added, ttfa_ms=first)))
+        kinds = registry._kinds(4)
+        self.assertFalse(registry.applies(registry.METRICS["downlink.added_delay_ms"], kinds["aec"]))
+        for bad, message in ((dict(ttfa_ms=1), "missing voice metric"), (dict(added_delay_ms=-1), "invalid voice metric")):
+            section = {key: 0 for key, entry in registry.METRICS.items() if key.startswith("downlink.") and entry.get("required")}
+            section = {key.partition(".")[2]: value for key, value in section.items() if key != "downlink.added_delay_ms"} | bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, f"{message} downlink.added_delay_ms"):
+                registry.validate(dict(report, downlink=section), 21)
 
     def test_values_are_checked_against_their_type_and_bounds(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
@@ -492,6 +546,29 @@ class VoiceGolden(unittest.TestCase):
             result, _ = score_downlink(reference, captured, 70 + np.arange(len(captured)) / 48, Path(directory))
         self.assertGreaterEqual(result["underruns"], 1)
         self.assertGreater(result["silence_pct"], 0)
+
+    def test_added_delay_is_the_peak_past_the_first_speech(self):
+        reference = fixture(96_000)
+        clock = np.arange(len(reference)) / 48
+
+        def grade(capture, times, schema=21, **options):
+            with tempfile.TemporaryDirectory() as directory, patch.object(score, "SCHEMA_VERSION", schema), patch.object(audio, "visqol", return_value=None):
+                return score_downlink(reference, capture, times, Path(directory), **options)[0]
+
+        for base in (0, 70, 4000):
+            for origin in (0, 12_345):
+                for wait in (0, 300, 1500):
+                    # Speech from 1 s on plays later, and nothing is lost.
+                    result = grade(reference, base + clock + wait * (clock >= 1000), clock_origin_ms=origin)
+                    with self.subTest(base=base, origin=origin, wait=wait):
+                        self.assertAlmostEqual(result["added_delay_ms"], wait, places=6)
+                        self.assertEqual(result["speech_coverage_pct"], 100)
+        # It is what the reply fell behind by at worst, even if it caught up again.
+        recovers = 70 + clock + 400 * ((clock >= 800) & (clock < 1200))
+        self.assertAlmostEqual(grade(reference, np.maximum.accumulate(recovers))["added_delay_ms"], 400, delta=1)
+        silent = grade(np.zeros_like(reference), 70 + clock)
+        self.assertEqual((silent["added_delay_ms"], silent["ttfa_ms"]), (None, None))
+        self.assertNotIn("added_delay_ms", grade(reference, 70 + clock, schema=20))
 
     def test_rebind_dropout_counts_lost_word(self):
         reference = fixture()
