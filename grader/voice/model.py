@@ -1,5 +1,6 @@
 """Pinned, offline Parakeet TDT model loading."""
 
+import fcntl
 import os
 import shutil
 import tarfile
@@ -40,20 +41,24 @@ def model_dir(cache: Path | None = None) -> Path:
     """Fetch, verify, and unpack the exact model in the local cache."""
     cache = cache or default_cache()
     unpacked = cache / "voice" / "models" / MODEL[1] / MODEL_DIR
-    if all((unpacked / name).is_file() for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")):
+
+    def ready():
+        return all((unpacked / name).is_file() for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"))
+
+    if ready():
         return unpacked
-    archive_cache = cache / "voice" / "archives"
-    archive = fetch(archive_cache, MODEL)
-    with tempfile.TemporaryDirectory(dir=cache / "voice") as temp:
-        model = _safe_extract(archive, Path(temp))
-        unpacked.parent.mkdir(parents=True, exist_ok=True)
-        staged = unpacked.parent / f".{MODEL_DIR}.staged"
-        if staged.exists():
-            shutil.rmtree(staged)
-        shutil.copytree(model, staged)
-        if unpacked.exists():
-            shutil.rmtree(unpacked)
-        staged.rename(unpacked)
+    # A capture and a prefetch can both reach the same cold model cache.
+    unpacked.parent.mkdir(parents=True, exist_ok=True)
+    with (unpacked.parent / ".unpack.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if ready():
+            return unpacked
+        archive = fetch(cache / "voice" / "archives", MODEL)
+        with tempfile.TemporaryDirectory(dir=unpacked.parent) as temp:
+            model = _safe_extract(archive, Path(temp))
+            if unpacked.exists():
+                shutil.rmtree(unpacked)
+            model.rename(unpacked)
     return unpacked
 
 

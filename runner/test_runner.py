@@ -593,6 +593,41 @@ class Runner(Folder):
         with patch.dict(os.environ, {"BENCH_CACHE_DIR": "~/bench-cache"}, clear=False):
             self.assertEqual(default_cache(), Path.home() / "bench-cache")
 
+    def test_prefetch_uses_a_cache_lock_during_capture(self):
+        import fcntl
+        from . import prefetch
+
+        cache = self.root / "cache"
+
+        def check_lock(*_):
+            with (cache / ".prefetch.lock").open() as lock, self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        with (patch.object(host, "LOCK", self.root / "host.lock"), host.exclusive(),
+              patch.object(prefetch, "prefetch", side_effect=check_lock) as called):
+            prefetch.main(["--suite", "av", "--cache", str(cache)])
+        called.assert_called_once_with("av", cache)
+        with (cache / ".prefetch.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_prefetch_and_voice_share_one_model_extraction(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from grader.voice import model
+
+        def extract(archive, folder):
+            staged = folder / model.MODEL_DIR
+            staged.mkdir()
+            for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
+                (staged / name).write_text("model")
+            return staged
+
+        with (patch.object(model, "fetch"), patch.object(model, "_safe_extract", side_effect=extract) as unpack,
+              ThreadPoolExecutor(2) as pool):
+            first, second = pool.map(model.model_dir, [self.root, self.root])
+        unpack.assert_called_once()
+        self.assertEqual(first, second)
+        self.assertEqual((first / "tokens.txt").read_text(), "model")
+
     def test_doctor_reports_supported_host(self):
         from . import doctor
 
