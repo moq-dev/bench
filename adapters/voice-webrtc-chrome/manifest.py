@@ -36,10 +36,7 @@ def build(adapter, role, endpoint, interface, result):
             features["red"] = False
     if adapter == "webrtc-chrome-tuned" and not (features["red"] and features["inband_fec"]):
         raise ValueError("Chromium did not send RED with in-band FEC")
-    target = (1000 * received["jitterBufferTargetDelay"] / received["jitterBufferEmittedCount"]
-              if received["jitterBufferEmittedCount"] else 0)
-    detected = next((state["monotonic_ms"] for state in result.get("states", ())
-                     if state.get("state") in ("disconnected", "failed")), None)
+    target = 1000 * received["jitterBufferTargetDelay"] / received["jitterBufferEmittedCount"]
     data = {
         "adapter": adapter,
         "mode": "sender" if caller else "agent",
@@ -67,9 +64,7 @@ def build(adapter, role, endpoint, interface, result):
         "opus_fmtp": result["features"]["opus_fmtp"],
         "codecs": live["codec"],
         "versions": {"chromium": result["chromium"]},
-		"encoded_bytes": {"up" if caller else "down": (
-			result["encoded_bytes"] if caller or result.get("recovered", True) else 0
-		)},
+        "encoded_bytes": {"up" if caller else "down": result["encoded_bytes"]},
         "received_bytes": result["received_bytes"],
         "media_interface": interface,
         "hop_history": result["pairs"],
@@ -83,7 +78,6 @@ def build(adapter, role, endpoint, interface, result):
         "clock_rtt_ms": result["clock_rtt_ms"],
         "settle_ms": result["settle_ms"],
         "presentation": result.get("presentation"),
-        "rebind_detected_ms": detected,
     }
     if "room" in result:
         data["room"] = result["room"]

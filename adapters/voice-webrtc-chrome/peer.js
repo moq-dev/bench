@@ -8,7 +8,7 @@ const SETTLE_MS = 8000;
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset, recovery_timeout_ms }) => {
+globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset }) => {
 	const caller = role === 'caller';
 	// The host placed performance.now() on its CLOCK_MONOTONIC.
 	const shift = offset - performance.timeOrigin;
@@ -135,7 +135,7 @@ globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, ae
 			if (caller && !aec && spoken !== undefined && now() >= spoken + clip_ms) {
 				const packets = trace.at(-1).received?.packetsReceived;
 				atEnd ??= packets;
-				if (packets > atEnd) canReply.resolve(true);
+				if (packets > atEnd) canReply.resolve();
 			}
 			await sleep(100);
 		}
@@ -175,7 +175,6 @@ globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, ae
 	const settle_ms = now() - opened;
 
 	let origin;
-	let recovered = true;
 	if (caller) {
 		await signaled('listening');
 		if (aec) {
@@ -186,23 +185,13 @@ globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, ae
 			await speak();
 		}
 		recover().catch(reportError);
-		await sleep(spoken + clip_ms - now());
+		await sleep(spoken + clip_ms + TAIL_MS - now());
 		if (!aec) {
-			const arrived = await (epoch >= 4
-				? Promise.race([canReply.promise.then(() => true), sleep(recovery_timeout_ms).then(() => false)])
-				: canReply.promise);
-			if (!arrived) {
-				recovered = false;
-				await signal('finish');
-				origin = spoken + clip_ms;
-			} else {
-				await connected.promise;
-				await signal('turn');
-				origin = (await signaled('reply')).origin_ms - shift;
-			}
-		} else {
-			origin = (await signaled('reply')).origin_ms - shift;
+			await canReply.promise;
+			await connected.promise;
+			await signal('turn');
 		}
+		origin = (await signaled('reply')).origin_ms - shift;
 		const ended = Math.max(origin + peer_clip_ms + min_latency_ms, spoken + clip_ms);
 		// In `aec` the last speech or echo still has to cross the uplink.
 		await sleep(ended + (aec ? min_latency_ms : 0) + TAIL_MS - now());
@@ -210,20 +199,12 @@ globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, ae
 		const following = follow();
 		following.catch(reportError);
 		await signal('listening');
-		const turn = await Promise.race([
-			signaled('turn').then(() => true),
-			signaled('finish').then(() => false),
-		]);
-		if (!turn) {
-			recovered = false;
-			origin = (await signaled('utterance')).origin_ms - shift;
-		} else {
-			const reply = await input.play();
-			// The reply counts from the hand-off of its first complete 20 ms chunk.
-			await signal('reply', { origin_ms: stamp(reply.handoff) });
-			origin = (await signaled('utterance')).origin_ms - shift;
-			await signaled('finish');
-		}
+		await signaled('turn');
+		const reply = await input.play();
+		// The reply counts from the hand-off of its first complete 20 ms chunk.
+		await signal('reply', { origin_ms: stamp(reply.handoff) });
+		origin = (await signaled('utterance')).origin_ms - shift;
+		await signaled('finish');
 		await following;
 	}
 	polling = false;
@@ -244,13 +225,12 @@ globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, ae
 		features: agreed,
 		renegotiated: JSON.stringify(final) !== JSON.stringify(agreed),
 		buffer_wait_ms: bufferWaits(trace),
-		tts_handoff_ms: caller ? undefined : (recovered ? (await input.handoffs).map(stamp) : []),
+		tts_handoff_ms: caller ? undefined : (await input.handoffs).map(stamp),
 		settle_ms, presentation,
 		connect_ms: caller ? {
 			ice: timing.ice - timing.start,
 			connected: timing.connected - timing.start,
 			first_playout: timing.playout - timing.start,
 		} : undefined,
-		recovered,
 	};
 };

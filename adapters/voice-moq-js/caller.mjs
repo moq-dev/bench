@@ -1,5 +1,5 @@
 // Drive the caller's Chromium and place what it reports on the host's clock.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calibrate, open, openRoom, publish } from "../chromium/driver.mjs";
 
@@ -34,16 +34,7 @@ try {
 		}
 		publish(join(config.control, event), { event, monotonic_ms: toHost(at) });
 	});
-	const abort = setInterval(() => {
-		if (existsSync(join(config.control, "abort"))) page.evaluate(() => globalThis.abort?.());
-	}, 20);
-	let value;
-	try {
-		value = await call("call", { ...config.call, epoch: config.epoch, room: Boolean(room) });
-	} finally {
-		clearInterval(abort);
-	}
-	const { speaker, ...result } = value;
+	const { speaker, ...result } = await call("call", { ...config.call, epoch: config.epoch, room: Boolean(room) });
 	if (room) {
 		await interrupt;
 		if (!roomCapture) throw Error("the Epoch 4 room did not capture its stop boundary");
@@ -56,7 +47,6 @@ try {
 		origin: toHost(result.origin),
 		dialed: toHost(result.dialed),
 		sessions: result.sessions.map(toHost),
-		rebindDetected: result.rebindDetected === undefined ? undefined : toHost(result.rebindDetected),
 		speaker: { marks: speaker.marks.map(({ sample, at }) => ({ sample, at: toHost(at) })), rate: speaker.rate },
 		clock_error_ms: rtt / 2,
 		remote: dials.remote,

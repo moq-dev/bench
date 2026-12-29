@@ -2,6 +2,7 @@
 # List files read or launched by path as well as imports. test_cache.py checks the scopes.
 
 [repo]
+decisions = "orchestrator"
 # Hosts read each other's test passes, and those with a write token upload theirs. Keys cover OS and arch but not the
 # kernel, so a netem pass can come from another kernel. Published measurements never run through `quest test`.
 task_cache = "public"
@@ -137,6 +138,13 @@ run = "python3 -m unittest -v runner.test_voice_netem"
 tier = "pr"
 paths = ["adapters/**"]
 run = "python3 -m unittest -v adapters.test_shipping_chromium"
+
+# Finishing a quest that the allowlist names must rerun this.
+[tests.integrity-lint]
+tier = "pr"
+dev_shell = "publish"
+paths = ["adapters/**", "quest/**"]
+run = "python3 -m unittest -v adapters.test_integrity_lint"
 
 [tests.voice-webrtc-pion]
 tier = "pr"

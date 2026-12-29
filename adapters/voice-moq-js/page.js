@@ -57,13 +57,11 @@ const TAP = `
 window.call = (options) => {
 	// A signal swallows what its subscribers throw, so failures end the call here.
 	const { promise, reject } = Promise.withResolvers();
-	const stopped = Promise.withResolvers();
-	window.abort = () => stopped.resolve();
 	const watch = (signal) => signal.subscribe((error) => error && reject(error));
-	return Promise.race([promise, converse(options, watch, stopped.promise)]);
+	return Promise.race([promise, converse(options, watch)]);
 };
 
-async function converse(options, watch, stopped) {
+async function converse(options, watch) {
 	const encoding = observe(AudioEncoder, "encode");
 	const packets = observe(EncodedAudioChunk, "copyTo");
 	const decoding = observe(AudioDecoder, "decode");
@@ -81,10 +79,8 @@ async function converse(options, watch, stopped) {
 	});
 	watch(connection.error);
 	const sessions = [];
-	let rebindDetected;
 	connection.status.subscribe((status) => {
 		if (status === "connected") sessions.push(performance.now());
-		if (status === "disconnected" && rebindDetected === undefined) rebindDetected = performance.now();
 	});
 	const transports = new Set();
 	connection.transport.subscribe((transport) => transport && transports.add(transport));
@@ -286,29 +282,6 @@ async function converse(options, watch, stopped) {
 
 	await tapped;
 	const { sync } = player;
-	const recovered = options.echo || await Promise.race([
-		until(player.audio.out.ended, Boolean).then(() => true),
-		stopped.then(() => false),
-	]);
-	if (!recovered) {
-		const rendition = player.audio.source.out.config.peek()
-			?? Object.values(encoder.out.catalog.peek()?.audio?.renditions ?? {})[0];
-		if (!rendition) throw Error("no negotiated audio rendition");
-		return {
-			origin, dialed, sessions, rebindDetected, transports: [...transports], up: encoder.out.stats.peek(),
-			catalog: encoder.out.catalog.peek(), rendition: { codec: rendition.codec, sampleRate: rendition.sampleRate, numberOfChannels: rendition.numberOfChannels },
-			lookahead_ms: sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis(),
-			presentation: { audio_output_ms: speaker.output ? speaker.output * 1000 : 0 },
-			playout: { delay_ms: 0, missing_ms: 0, frames: 0, bytes: 0, underruns: 0, skips: 0, stalls: 0, late: 0,
-				accelerated_ms: 0, trimmed_ms: 0, speaker_withdrawn_ms: 0 },
-			speaker: { marks: [], rate: RATE, pcm: new Uint8Array().toBase64() },
-			encoder_backend: encoding.name, decoder_backend: decoding.name, recovered: false,
-			capture_settings: captureSettings,
-			aec_mode: options.room
-				? (captureSettings?.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
-				: (options.epoch >= 4 ? "none" : "browser-baseline"),
-		};
-	}
 	await until(player.audio.out.stats, (stats) => stats?.frames > 0);
 	const lookahead_ms = sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis();
 	await until(player.audio.out.ended, Boolean);
@@ -339,7 +312,6 @@ async function converse(options, watch, stopped) {
 		origin,
 		dialed,
 		sessions,
-		rebindDetected,
 		transports: [...transports],
 		up: encoder.out.stats.peek(),
 		catalog: encoder.out.catalog.peek(),
@@ -367,6 +339,5 @@ async function converse(options, watch, stopped) {
 		aec_mode: options.room
 			? (captureSettings?.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
 			: (options.epoch >= 4 ? "none" : "browser-baseline"),
-		recovered: true,
 	};
 }

@@ -33,9 +33,9 @@ publisher, static reports, synthetic data and the site all read it through
   [`schema.toml`](../../profiles/voice/schema.toml), whose header explains every setting. `since_schema` is the
   report schema that introduces it. Published epochs never gain one, so stage an epoch for it first.
 - **Stage an epoch:** add its policy folder and its entry in
-  [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice` and
+  [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice`, `publish` and
   `grader/voice-calibrate` then restarts the command in that epoch, and `BENCH_VOICE_EPOCH` carries it to every
-  child process. A staged epoch can't be published.
+  child process. A staged epoch can't be published, and `publish report` and the site show it only while it is selected.
 - **Cut over:** move `active` to it and remove `staged`. Retired epochs stay listed so that their runs stay readable.
 
 ## Adapter contract
@@ -106,10 +106,9 @@ passed to each role. The roles still share the host filesystem.
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.
 5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
-   mid-turn and records the kernel transition. Voice Epoch 3 rows must recover
-   before the agent replies. Voice Epoch 4 rows rely on the shipped transport
-   behavior, and a row that stays on the old address is retained with
-   `rebinds = 0`, `rebind_detected_ms = null`, and a scored trailing outage.
+   mid-turn. Transports with connection migration rebind their live session;
+   others reconnect from the new address. The caller finishes its turn (after
+   recovering) before the agent replies.
 
 ## Synthesis and blackouts
 
