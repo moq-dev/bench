@@ -74,7 +74,10 @@ def _tokens(words):
         text = unicodedata.normalize("NFKC", str(word)).replace("’", "'").replace("‘", "'").replace("ʼ", "'")
         for part in _TOKEN.findall(text):
             if part in ",;:!?.":
-                if tokens and not (part == "." and tokens[-1].text.casefold() in {"st", "dr", *_TITLES, *_PERIOD_ABBREVIATIONS}):
+                previous = tokens[-1].text.casefold() if tokens else ""
+                protected = previous in {"st", "dr", *_TITLES}
+                protected |= TEXT_NORMALIZER_VERSION >= 2 and previous in _PERIOD_ABBREVIATIONS
+                if tokens and not (part == "." and protected):
                     tokens[-1] = tokens[-1]._replace(boundary=True)
             else:
                 tokens.append(_Token(owner, part))

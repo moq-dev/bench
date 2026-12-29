@@ -863,6 +863,10 @@ class VoiceTracking(unittest.TestCase):
 
 
 class CorpusFixture(unittest.TestCase):
+    @staticmethod
+    def pilot_chip_samples():
+        return registry.policy().get("pilot_chip_samples", 8)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -895,8 +899,8 @@ class VoiceCorpus(CorpusFixture):
     def test_schema_and_deterministic_pilot(self):
         validate_voice_manifest(self.manifest)
         first, second = self.root / "first", self.root / "second"
-        stamp_voice(self.manifest, self.files, first)
-        stamp_voice(self.manifest, self.files, second)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, second, self.pilot_chip_samples())
         self.assertEqual((first / "corpus.json").read_bytes(), (second / "corpus.json").read_bytes())
         for asset_id, _, _ in VOICE_ASSETS:
             self.assertEqual((first / f"{asset_id}.wav").read_bytes(), (second / f"{asset_id}.wav").read_bytes())
@@ -922,7 +926,7 @@ class VoiceCorpus(CorpusFixture):
 
     def test_stamped_fixture_grades_end_to_end(self):
         first = self.root / "fixture"
-        stamp_voice(self.manifest, self.files, first)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
         capture = self.root / "capture"
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
@@ -975,7 +979,7 @@ class VoiceCorpus(CorpusFixture):
         write_wav(self.files["caller-turn-01"], near)
         write_wav(self.files["downlink-reply-01"], render)
         write_wav(self.files["rir-small-room"], np.array([16384]))
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         self.render = read_wav(self.stamped / "downlink-reply-01.wav")
         self.echo = np.roll(render, 20 * 48)
@@ -1149,7 +1153,7 @@ class VoiceCorpus(CorpusFixture):
             if asset["id"] == "caller-turn-01":
                 asset["speech_windows_ms"] = [[40, 240]]
         self.stamped = self.root / "early"
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         write_wav(self.capture / "downlink.wav", read_wav(self.stamped / "downlink-reply-01.wav"))
         self.clock("downlink_timestamps.json", 0, [(0, 0)])
@@ -1288,11 +1292,11 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(decode, "ffmpeg -v error -i x.opus out.wav".split())
 
     def test_pilot_checks_catch_residue_and_fabricated_tails(self):
-        stamp_voice(self.manifest, self.files, self.root / "ref")
+        stamp_voice(self.manifest, self.files, self.root / "ref", self.pilot_chip_samples())
         names = calibrate.CALLERS + calibrate.REPLIES
         raw = {name: read_wav(self.files[name]) for name in names}
         stamped = {name: read_wav(self.root / f"ref/{name}.wav") for name in names}
-        assets = {asset["id"]: asset for asset in self.manifest["assets"]}
+        assets = {asset["id"]: asset for asset in json.loads((self.root / "ref/corpus.json").read_text())["assets"]}
         rows, failures = calibrate.pilot_checks(raw, stamped, assets)
         self.assertEqual(failures, [])
         self.assertEqual({(row["tail_ms"], row["zeroed_tail_coverage_pct"], row["truncated_tail_coverage_pct"]) for row in rows}, {(60, 62.5, 62.5)})

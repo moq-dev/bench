@@ -179,15 +179,15 @@ def pilot_round_trip_checks(stamped, assets):
         clean = audio.cancel_matches(capture, reference, matches, assets[name])
         clicks, buzz_ms = perceptual.artifacts(clean)
         pairs = np.array(sorted(matches.items()), dtype=np.int64)
-        step_alignment_ms = (1000 * np.diff(pairs[:, 1] - pairs[:, 0]) / audio.RATE) if len(pairs) > 1 else np.array([])
-        max_step_alignment_ms = float(np.max(np.abs(step_alignment_ms))) if len(step_alignment_ms) else None
+        alignment_ms = 1000 * (pairs[:, 1] - pairs[:, 0]) / audio.RATE if len(pairs) else np.array([])
+        max_alignment_ms = float(np.max(np.abs(alignment_ms))) if len(alignment_ms) else None
         row = dict(asset=name, matched_steps=len(matches), clicks=clicks, buzz_ms=buzz_ms,
-                   max_step_alignment_ms=max_step_alignment_ms)
+                   max_alignment_ms=max_alignment_ms)
         rows.append(row)
         if clicks or buzz_ms:
             failures.append(f"{name}: Opus pilot cancellation left {clicks} clicks and {buzz_ms:g} ms buzz")
-        if max_step_alignment_ms is None or max_step_alignment_ms > 10:
-            failures.append(f"{name}: Opus alignment step moved {max_step_alignment_ms} ms")
+        if max_alignment_ms is None or max_alignment_ms > 10:
+            failures.append(f"{name}: Opus alignment moved {max_alignment_ms} ms")
     return rows, failures
 
 
@@ -480,7 +480,8 @@ def verify(cache, work):
     meters, failures = perceptual_checks(raw, rooms["rir-small-room"], cache)
     pilot, missed = pilot_checks(raw, stamped, assets, cache)
     failures += missed
-    pilot_round_trip, missed = pilot_round_trip_checks(stamped, assets)
+    pilot_round_trip, missed = (pilot_round_trip_checks(stamped, assets)
+                                if registry.SELECTED.number >= 4 else ([], []))
     failures += missed
     # Unpack once before parallel graders share the model cache.
     model_dir(cache)
