@@ -68,6 +68,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 	rules: [
 		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Report `uplink.trailing_lost_ms` alongside both. A null delay means no speech arrived or the ending lost at least 200 ms of speech.",
 		"Quote `uplink.speech_arrived_ms` with `uplink.end_of_turn_ms`. The first is when the last speech reached the agent, and the second adds the wait of an agent that listens no faster than people talk. Runs before epoch 3 have only the second.",
+		"Quote `downlink.added_delay_ms` with `downlink.speech_coverage_pct`, `downlink.audio_coverage_pct` and `downlink.underruns`. It is how much further behind the reply fell after its first speech was heard: 0 if it never did, null if no speech arrived. A stack that skips late speech adds little and loses more. On a dropout at the start of a reply, read it beside `downlink.ttfa_ms`. Runs before epoch 4 do not have it, and `aec` never does.",
 		"Never quote ViSQOL, word error rate or a delay without the metrics in its `with` list. They cover only what arrived.",
 		"Never compare runs whose `epoch` or `schema_version` differ.",
 		"Report the spread across seeds, not just the median.",
