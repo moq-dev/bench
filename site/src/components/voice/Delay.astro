@@ -1,5 +1,5 @@
 ---
-// How late each moment of the turn that the test drops arrived. The script draws it from the checked seed's raw timeline.
+// How late each moment of the turn that the test drops was heard, by a listener at normal speed. The script draws it from the checked seed's raw timeline.
 import Scrubber from "@/components/Scrubber.astro";
 import { rate } from "@/lib/views";
 import type { VoiceRun, VoiceScenario } from "@/lib/voice/run";
@@ -29,8 +29,8 @@ const bands = steps.flatMap((step, i) => {
 	file={reply ? "reply-timeline.jsonl" : "voice-timeline.jsonl"}
 	table={["As a table", "Delay as a table"]}
 >
-	<h3>How late each moment arrived</h3>
-	<p>The line moves with the clip, and a click jumps to the moment something was said. If it was a second late, it plays a second later.{reply && " The delay is against a reply that plays at once, without a break."}</p>
+	<h3>How late each moment was heard</h3>
+	<p>The line moves with the clip, and a click jumps to the moment something was said. If it was a second late, it plays a second later.{!reply && " The agent listens at normal speed, so speech that arrives in a burst waits its turn."}{reply && " The delay is against a reply that plays at once, without a break."}</p>
 </Scrubber>
 
 <style is:global>

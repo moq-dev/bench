@@ -79,6 +79,7 @@ export const TABLES = [
 		label: "Caller to agent",
 		keys: [
 			"uplink.end_of_turn_ms",
+			"uplink.speech_arrived_ms",
 			"uplink.trailing_lost_ms",
 			"uplink.wer",
 			"uplink.speech_coverage_pct",
@@ -216,11 +217,15 @@ export function conditions(scenario: VoiceScenario): string[] {
 export const PRICES = {
 	up: {
 		late: "uplink.end_of_turn_ms",
+		/** The part of the delay before the speech arrived. Runs before epoch 3 did not measure it. */
+		arrived: "uplink.speech_arrived_ms",
 		lost: "uplink.wer",
 		also: ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
 	},
 	down: {
 		late: "downlink.latency_ms.p95",
+		/** A person hears the reply, and no faster than it plays. */
+		arrived: undefined,
 		/** Shown as what it falls short of 100% by. */
 		lost: "downlink.speech_coverage_pct",
 		also: ["downlink.audio_coverage_pct", "downlink.underruns"],
@@ -233,8 +238,8 @@ export const ECHO = ["aec.erle_db", "aec.double_talk_wer", "aec.speech_coverage_
 /** Every metric that the results page shows for a group. */
 export function shown(run: VoiceRun, group: string): string[] {
 	if (group === "echo") return ECHO;
-	const { late, lost, also } = PRICES[run.scenarios[run.groups[group].scenarios[0]].direction];
-	return [late, lost, ...also];
+	const { late, arrived, lost, also } = PRICES[run.scenarios[run.groups[group].scenarios[0]].direction];
+	return [late, ...(arrived && run.metrics[arrived] ? [arrived] : []), lost, ...also];
 }
 
 /** The notes that matter where a group's metrics are shown, or for one row of it. The rest are on the data page. */

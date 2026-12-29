@@ -148,7 +148,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     played.capture.write(
         &args.output_dir.join("downlink.wav"),
         &args.output_dir.join("downlink_timestamps.json"),
-        reply,
+        json!({"origin_ms": reply}),
     )?;
     args.signal("done", &json!({}))?;
 

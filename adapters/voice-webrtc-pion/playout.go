@@ -17,6 +17,12 @@ type block struct {
 	At     float64 `json:"capture_ms"`
 }
 
+// receipt dates a packet when the peer connection delivered it, before it waits for its turn to play.
+type receipt struct {
+	Sample int     `json:"sample"`
+	At     float64 `json:"received_ms"`
+}
+
 type arrival struct {
 	*rtp.Packet
 	at time.Time
@@ -34,6 +40,8 @@ type speaker struct {
 	started bool
 	pcm     []int16
 	blocks  []block
+	// In playing order, so a reordered packet can carry an earlier time than the one before it.
+	receipts []receipt
 }
 
 func (s *speaker) push(p *rtp.Packet, now time.Time) {
@@ -53,7 +61,7 @@ func (s *speaker) push(p *rtp.Packet, now time.Time) {
 }
 
 // pop returns the next due packet and the instant its first sample is handed over.
-func (s *speaker) pop(now time.Time) (*rtp.Packet, time.Time) {
+func (s *speaker) pop(now time.Time) (*arrival, time.Time) {
 	if len(s.queue) == 0 || now.Before(s.end) {
 		return nil, time.Time{}
 	}
@@ -70,7 +78,7 @@ func (s *speaker) pop(now time.Time) (*rtp.Packet, time.Time) {
 		}
 		s.next = p.Timestamp + samples
 		s.started = true
-		return p.Packet, at
+		return &p, at
 	}
 	s.queue = s.queue[1:]
 	at := s.end
@@ -79,10 +87,11 @@ func (s *speaker) pop(now time.Time) (*rtp.Packet, time.Time) {
 	}
 	s.next = p.Timestamp + samples
 	s.started = true
-	return p.Packet, at
+	return &p, at
 }
 
-func (s *speaker) play(pcm []int16, at time.Time) {
+func (s *speaker) play(pcm []int16, received, at time.Time) {
+	s.receipts = append(s.receipts, receipt{len(s.pcm), monotonicMS(received)})
 	if len(s.blocks) == 0 || at.After(s.end) {
 		s.blocks = append(s.blocks, block{len(s.pcm), monotonicMS(at)})
 	}

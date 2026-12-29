@@ -24,7 +24,7 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
 - **Cold connect:** the caller speaks as it dials. Pion sends nothing before DTLS
   connects, so those words are lost.
 - **Playout:** both ends hand packets to a 48 kHz output in order, on arrival when the queue is
-  empty, and log when. The runner adds the caller's speaker.
+  empty, and log when. The agent's `received` keeps the arrivals. The runner adds the caller's speaker.
   The queue has no skip ceiling. Both endpoints report `max_latency_ms: null`.
 - **Rebind:** The caller restarts ICE on an OS address change and gathers its new address. Speech in between is lost.
 - **AEC:** Pion has no echo canceller, so the adapter rejects `aec`.

@@ -42,6 +42,8 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
     right = 100 * sum(word in heard for word in ENTITIES) / len(ENTITIES)
     trailing = 10 * round(100 * LASTS["up"] * gone / len(WORDS)) if at + gone == len(WORDS) else 0
     late = 80 + 2500 * wobble.random() * bad
+    arrived = late if VOICE_ROWS[cell.adapter].browser_agent else min(late, 60 + late / 10)
+    cut = trailing >= TURN_LOSS_MS
 
     def section(share):
         return dict(sound(1 - share, share == 0), speech_coverage_pct=100 * share, audio_coverage_pct=99.9 * share, silence_pct=100 * (1 - share), underruns=round(9 * (1 - share)))
@@ -51,7 +53,7 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
         dnsmos_model_sha256=DNSMOS_MODEL[1], text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256="0" * 64, corpus_manifest_sha256="0" * 64,
         uplink=dict(section(1 - gone / len(WORDS)), wer=wer, entity_accuracy_pct=right, hypothesis=" ".join(heard).capitalize(),
                     intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0,
-                    trailing_lost_ms=trailing, end_of_turn_ms=None if trailing >= TURN_LOSS_MS else late),
+                    trailing_lost_ms=trailing, end_of_turn_ms=None if cut else late, speech_arrived_ms=None if cut else arrived),
         downlink=dict(section(1 - 0.4 * bad), visqol_mos=4.6 - 2 * bad * wobble.random()))
     if kind == "nat-rebind":
         value["uplink"].update(rebind_words_lost=min(gone, 3), rebind_wer=min(gone, 3) / 3)

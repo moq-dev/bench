@@ -6,12 +6,12 @@ import math
 from .. import perceptual
 from .normalize import SUPPORTED_TEXT_NORMALIZER_VERSIONS
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 TURN_LOSS_MS = 200.0
 SUPPORTED_SCHEMA_VERSIONS = tuple(range(1, SCHEMA_VERSION + 1))
-EPOCH = 2
+EPOCH = 3
 # The first schema of each epoch.
-EPOCHS = {1: 1, 2: 19}
+EPOCHS = {1: 1, 2: 19, 3: 20}
 SUITE = "voice"
 # Every file a graded cell holds.
 EVIDENCE = ("report.json", "transcript.json", "voice-timeline.jsonl", "conversation.wav", "reply-timeline.jsonl", "reply.wav")
@@ -56,6 +56,11 @@ def validate(report):
             raise ValueError("end_of_turn_ms requires received speech")
         if late is None and lost < TURN_LOSS_MS and up["speech_coverage_pct"] > 0:
             raise ValueError("end_of_turn_ms may be null only for lost or unmatched speech")
+        if version >= 20:
+            arrived = up.get("speech_arrived_ms")
+            if "speech_arrived_ms" not in up or (arrived is None) != (late is None) or (arrived is not None and (
+                    type(arrived) not in (int, float) or not math.isfinite(arrived) or arrived > late)):
+                raise ValueError("missing or invalid speech_arrived_ms")
     if version >= 4:
         normalizer_version = report.get("text_normalizer_version")
         if type(normalizer_version) is not int or normalizer_version not in SUPPORTED_TEXT_NORMALIZER_VERSIONS:

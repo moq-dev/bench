@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -239,8 +240,9 @@ class Reports(unittest.TestCase):
                 data = suite.describe(captures, {}, RUN, COMMIT, "synthetic", HOST)
                 if suite is voice:
                     cell = data["cells"]["ws-opus/blackout-500-mid/sender"]
-                    cell["seeds"]["1"]["metrics"]["uplink.end_of_turn_ms"] = None
-                    cell["summary"]["uplink.end_of_turn_ms"] = None
+                    for key in ("uplink.end_of_turn_ms", "uplink.speech_arrived_ms"):
+                        cell["seeds"]["1"]["metrics"][key] = None
+                        cell["summary"][key] = None
                 lay_out(suite, root, data, {cell: bundle / cell.path for cell in captures})
 
             def render(name):
@@ -290,9 +292,12 @@ class Reports(unittest.TestCase):
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
             sweep = files["voice-latest/charts/budget-500-2500.svg"]
-            for label in [*VOICE_ROWS, "150 ms", "750 ms", "3000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", "Lost at end ms", 'class="outage"']:
+            for label in [*VOICE_ROWS, "150 ms", "750 ms", "3000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "Speech arrived ms", "WER %", "Lost at end ms", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
+            # Lateness against words. A new column belongs in the table under the plot.
+            axes = [re.search(rf'<text x="{x}" y="{y}"[^>]*>([^<]*)<', sweep.decode())[1] for x, y in ((498, 433), (86, 98))]
+            self.assertEqual(axes, ["End of turn ms", "WER %"])
             self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
 
 
@@ -843,14 +848,18 @@ class Voice(Cases, unittest.TestCase):
         # Words and lateness are one trade, so neither goes without the other, nor without what was heard.
         for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.speech_coverage_pct"}),
                            ("uplink.entity_accuracy_pct", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
-                           ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
+                           ("uplink.end_of_turn_ms", {"uplink.speech_arrived_ms", "uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
+                           ("uplink.speech_arrived_ms", {"uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
                            ("uplink.rebind_wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
                            ("downlink.latency_ms.p95", {"downlink.audio_coverage_pct"}),
                            ("downlink.visqol_mos", {"downlink.audio_coverage_pct", "downlink.silence_pct"}),
                            ("aec.erle_db", {"aec.speech_coverage_pct", "aec.double_talk_wer"})):
             self.assertLessEqual(needs, set(catalog["metrics"][key]["with"]))
-        for metric in catalog["metrics"].values():
+        for key, metric in catalog["metrics"].items():
             self.assertLessEqual(set(metric.get("with", [])), catalog["metrics"].keys())
+            # Neither lateness is quoted without the other, whatever it is quoted for.
+            delays = {"uplink.end_of_turn_ms", "uplink.speech_arrived_ms"}
+            self.assertIn(len(delays & {key, *metric.get("with", [])}), (0, 2), key)
 
     def test_voice_opus_mode(self):
         for cell in self.cells:
@@ -885,6 +894,8 @@ class Voice(Cases, unittest.TestCase):
             "failed: Clean speech": ("speech coverage", alone(clean / "report.json", lambda value: value["uplink"].update(speech_coverage_pct=97))),
             "failed: Clean reply quality": ("visqol", alone(clean / "report.json", lambda value: value["downlink"].update(visqol_mos=4.3))),
             "missing ending": ("trailing_lost_ms", alone(cell / "report.json", lambda value: value["uplink"].pop("trailing_lost_ms"))),
+            "missing arrival": ("speech_arrived_ms", alone(cell / "report.json", lambda value: value["uplink"].pop("speech_arrived_ms"))),
+            "early ending": ("speech_arrived_ms", alone(cell / "report.json", lambda value: value["uplink"].update(speech_arrived_ms=value["uplink"]["end_of_turn_ms"] + 1))),
             "false ending": ("end_of_turn_ms", alone(cell / "report.json", lambda value: value["uplink"].update(trailing_lost_ms=200, end_of_turn_ms=60))),
             "edited score": ("does not match transcript", edit(cell / "report.json", lambda value: value["uplink"].update(wer=0.0))),
             "missing coverage": ("speech_coverage_pct", alone(cell / "report.json", lambda value: value["uplink"].pop("speech_coverage_pct"))),

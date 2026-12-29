@@ -9,7 +9,7 @@ export type Suite = "av" | "voice";
 /** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
 export const KNOWN: Record<Suite, Record<number, readonly number[]>> = {
 	av: { 1: [14] },
-	voice: { 1: [19], 2: [19] },
+	voice: { 1: [19], 2: [19], 3: [20] },
 };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;

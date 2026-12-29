@@ -17,7 +17,12 @@ const cells = Object.entries(run.cells).map(([path, cell]) => {
 });
 const measured = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [{ ...rest, cell }] : []));
 const gaps = cells.flatMap(({ cell, ...rest }) => (cell.status === "ok" ? [] : [{ ...rest, cell }]));
-const [LATE, WRONG, HEARD] = ["uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct"];
+const [LATE, ARRIVED, WRONG, HEARD] = [
+	"uplink.end_of_turn_ms",
+	"uplink.speech_arrived_ms",
+	"uplink.wer",
+	"uplink.speech_coverage_pct",
+];
 
 test("the Voice matrix drops cellular scenarios and blackouts cover both directions", () => {
 	expect(Object.keys(run.scenarios)).toHaveLength(30);
@@ -34,9 +39,10 @@ test("the Voice matrix drops cellular scenarios and blackouts cover both directi
 
 test("words, lateness and quality always come with what they cost or do not cover", () => {
 	const pairs = {
-		[WRONG]: [HEARD, LATE, "uplink.trailing_lost_ms"],
-		"uplink.entity_accuracy_pct": [HEARD, LATE],
-		[LATE]: ["uplink.trailing_lost_ms", WRONG, HEARD],
+		[WRONG]: [HEARD, LATE, ARRIVED, "uplink.trailing_lost_ms"],
+		"uplink.entity_accuracy_pct": [HEARD, LATE, ARRIVED],
+		[LATE]: [ARRIVED, "uplink.trailing_lost_ms", WRONG, HEARD],
+		[ARRIVED]: [LATE, "uplink.trailing_lost_ms", WRONG, HEARD],
 		"downlink.visqol_mos": ["downlink.audio_coverage_pct", "downlink.silence_pct"],
 		"downlink.latency_ms.p95": ["downlink.audio_coverage_pct"],
 		"downlink.latency_ms.p99": ["downlink.audio_coverage_pct"],
@@ -75,8 +81,8 @@ function bars(source: string) {
 test("every chart and table shows the time and the words together", () => {
 	for (const { scenario, adapter, label, cell } of measured) {
 		if (cell.summary[WRONG] === undefined) continue;
-		const [late, wrong, heard, trailing] = [LATE, WRONG, HEARD, "uplink.trailing_lost_ms"].map((key) =>
-			readout(run, cell, key),
+		const [late, arrived, wrong, heard, trailing] = [LATE, ARRIVED, WRONG, HEARD, "uplink.trailing_lost_ms"].map(
+			(key) => readout(run, cell, key),
 		);
 		const has = (text: string, parts: string[]) => parts.every((part) => text.includes(part));
 		const where = [scenario, adapter];
@@ -87,8 +93,8 @@ test("every chart and table shows the time and the words together", () => {
 				const [bar, ...more] = bars(source).filter((bar) => bar.scenario === scenario && bar.adapter === adapter);
 				expect([...where, more.length]).toEqual([...where, 0]);
 				expect(bar.title).toStartWith(label);
-				const time = cell.summary[LATE] ? late.text : "lost";
-				expect([...where, bar.text, has(bar.text, [time, wrong.text, beside(heard), beside(trailing)])]).toEqual([
+				const times = cell.summary[LATE] ? [late.text, `${arrived.label}: ${arrived.text}`] : ["lost"];
+				expect([...where, bar.text, has(bar.text, [...times, wrong.text, beside(heard), beside(trailing)])]).toEqual([
 					...where,
 					bar.text,
 					true,
@@ -115,6 +121,32 @@ test("every chart and table shows the time and the words together", () => {
 			expect(seeds).toContain(`${wrong.seeds[i]} ${beside(heard, heard.seeds[i])} ${beside(late, late.seeds[i])}`);
 		});
 	}
+});
+
+test("a bar is as long as the turn is late, and its solid part as the speech was", () => {
+	let waits = 0;
+	const lanes = [
+		...at("/voice/").matchAll(
+			/<a class="run" href="\/voice\/([^/]+)\/([^/]+)\/".*?<span class="late track".*?<\/span>/gs,
+		),
+	];
+	for (const [source, scenario, adapter] of lanes) {
+		const cell = run.cells[cellOf(adapter, scenario)];
+		if (run.scenarios[scenario].direction !== "up" || cell.status !== "ok") continue;
+		const [late, arrived] = [LATE, ARRIVED].map((key) => cell.summary[key]?.median);
+		const [wait, solid] = [/<i class="wait" style="width:([\d.]+)%/, /<i style="width:([\d.]+)%/].map((found) =>
+			Number(source.match(found)?.[1] ?? 0),
+		);
+		if (typeof late !== "number" || typeof arrived !== "number") {
+			expect([scenario, adapter, wait, solid]).toEqual([scenario, adapter, 0, 0]);
+			continue;
+		}
+		if (wait) waits++;
+		// The two parts keep the proportion of the two numbers, to the rounding of a hundredth of the track.
+		expect(Math.abs(solid * late - (wait + solid) * arrived)).toBeLessThan(0.02 * late);
+	}
+	expect(waits).toBeGreaterThan(0);
+	expect(waits).toBeLessThan(lanes.length);
 });
 
 test("every caller test runs at the same max latencies, and a stack without one runs it once", () => {
