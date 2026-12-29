@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,22 +42,28 @@ def fixture(length=96_000):
 class Registry(unittest.TestCase):
     """One list of metrics and epochs, and one epoch per process."""
 
+    # Numbers that no real epoch or schema has yet.
+    staged = registry.Epoch(max(registry.EPOCHS) + 1, *[max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1] * 2,
+                            f"profiles/voice-epoch-{max(registry.EPOCHS) + 1}/policy.toml")
+
     def checkout(self):
-        """Copy the grader into a checkout with a staged epoch 4, whose policy asks for more."""
+        """Copy the grader into a checkout with a staged epoch of its own, whose policy asks for more."""
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         for name in ("grader", "profiles"):
             shutil.copytree(registry.ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
-        policy = (root / "profiles/voice-epoch-3/policy.toml").read_text()
-        for old, new in (("epoch = 3", "epoch = 4"), ("schema_version = 20", "schema_version = 21"), ("min_visqol_mos = 4.4", "min_visqol_mos = 4.5")):
-            self.assertEqual(policy.count(old), 1)
-            policy = policy.replace(old, new)
-        (root / "profiles/voice-epoch-4").mkdir()
-        (root / "profiles/voice-epoch-4/policy.toml").write_text(policy)
-        epochs = root / "profiles/voice/epochs.toml"
-        epochs.write_text(epochs.read_text().replace("active = 3", "active = 3\nstaged = 4")
-                          + '\n[epochs.4]\nfirst_schema = 21\nschema_version = 21\npolicy = "profiles/voice-epoch-4/policy.toml"\n')
+        folder = root / f"profiles/voice-epoch-{self.staged.number}"
+        policy = (root / registry.EPOCHS[registry.ACTIVE].policy).read_text()
+        for name, value in (("epoch", self.staged.number), ("schema_version", self.staged.schema_version), ("min_visqol_mos", 4.9)):
+            policy, count = re.subn(rf"(?m)^{name} = .*$", f"{name} = {value}", policy)
+            self.assertEqual(count, 1)
+        folder.mkdir()
+        (folder / "policy.toml").write_text(policy)
+        epochs = {**registry.EPOCHS, self.staged.number: self.staged}
+        (root / "profiles/voice/epochs.toml").write_text(f"active = {registry.ACTIVE}\nstaged = {self.staged.number}\n" + "".join(
+            f'[epochs.{number}]\nfirst_schema = {epoch.first_schema}\nschema_version = {epoch.schema_version}\npolicy = "{epoch.policy}"\n'
+            for number, epoch in epochs.items()))
         return root
 
     def test_calibrate_loads_the_selected_epoch(self):
@@ -76,7 +83,10 @@ class Registry(unittest.TestCase):
         def ask(*options):
             return subprocess.run([sys.executable, "-c", code, "--verify", *options], cwd=root, env=environment, text=True, capture_output=True)
 
-        for options, wanted in (((), "3 4.4 3 20"), (("--epoch", "3"), "3 4.4 3 20"), (("--epoch", "4"), "4 4.5 4 21"), (("--epoch=4",), "4 4.5 4 21")):
+        active, staged = registry.EPOCHS[registry.ACTIVE], self.staged
+        now = f"{active.number} {registry.policy(active)['min_visqol_mos']} {active.number} {active.schema_version}"
+        then = f"{staged.number} 4.9 {staged.number} {staged.schema_version}"
+        for options, wanted in (((), now), (("--epoch", str(active.number)), now), (("--epoch", str(staged.number)), then), ((f"--epoch={staged.number}",), then)):
             with self.subTest(options=options):
                 result = ask(*options)
                 self.assertEqual((result.stdout.split(), result.returncode), (wanted.split(), 0), result.stderr)
@@ -85,8 +95,8 @@ class Registry(unittest.TestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn("invalid choice", refused.stderr)
         # The launcher restarts too, not only `python3 -c`.
-        shown = subprocess.run([root / "grader/voice-calibrate", "--epoch", "4", "--help"], cwd=root, env=environment, text=True, capture_output=True, check=True)
-        self.assertIn("(default: 4)", " ".join(shown.stdout.split()))
+        shown = subprocess.run([root / "grader/voice-calibrate", "--epoch", str(staged.number), "--help"], cwd=root, env=environment, text=True, capture_output=True, check=True)
+        self.assertIn(f"(default: {staged.number})", " ".join(shown.stdout.split()))
         environment[registry.VARIABLE] = "2"
         self.assertIn("not an active or staged Voice epoch", ask().stderr)
 
@@ -110,6 +120,21 @@ class Registry(unittest.TestCase):
         for bad in (dict(active=2), dict(active=1, staged=1), dict(active=1, stage=2)):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "epoch"):
                 registry._epochs(dict(epochs={"1": epoch}, **bad))
+
+    def test_refuses_a_score_shown_without_its_pair(self):
+        metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
+
+        def schema(score, pair):
+            metrics = {"uplink.score": metric | {"with": ["uplink.pair"]} | score, "uplink.pair": metric | pair}
+            return registry._schema(dict(tables=[dict(id="caller", label="Caller")], fields={}, observed={}, metrics=metrics))
+
+        charted = dict(column=dict(label="New", chart="caller"))
+        for score, pair in (({}, {}), (charted, charted), (dict(quick=dict(label="new")),) * 2, (dict(kinds=["aec"]), {}), ({"not": ["aec"]},) * 2):
+            schema(score, pair)
+        for score, pair in ((dict(quick=dict(label="new")), {}), (dict(column=dict(label="New")), {}), (charted, dict(column=dict(label="New"))),
+                            ({}, dict(kinds=["aec"])), ({}, {"not": ["aec"]}), (dict(kinds=["aec"]), {"not": ["aec"]})):
+            with self.subTest(score=score, pair=pair), self.assertRaisesRegex(ValueError, "uplink.score .* pair uplink.pair"):
+                schema(score, pair)
 
     def test_values_are_checked_against_their_type_and_bounds(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)

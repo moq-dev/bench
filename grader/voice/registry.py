@@ -5,6 +5,7 @@ inherits through the environment.
 """
 
 import argparse
+import functools
 import math
 import os
 import sys
@@ -42,6 +43,28 @@ def _epochs(data: dict) -> tuple[dict[int, Epoch], int, int | None]:
     return epochs, active, staged
 
 
+def applies(metric: dict, kind: str) -> bool:
+    """Say whether a kind of scenario is scored on a metric."""
+    return kind in metric.get("kinds", [kind]) and kind not in metric.get("not", [])
+
+
+def _check_pairs(metrics: dict) -> None:
+    """Never let a score be shown without the ones it has to be read with."""
+    # Every kind that an entry names, and one that none does.
+    kinds = {"", *(kind for metric in metrics.values() for name in ("kinds", "not") for kind in metric.get(name, ()))}
+    for key, metric in metrics.items():
+        for other in metric.get("with", ()):
+            pair = metrics[other]
+            if any(applies(metric, kind) and not applies(pair, kind) for kind in kinds):
+                raise ValueError(f"Voice metric {key} is scored in scenarios without its pair {other}")
+            for place in ("column", "quick"):
+                if place in metric and place not in pair:
+                    raise ValueError(f"Voice metric {key} has a {place} setting and its pair {other} has none")
+            chart = metric.get("column", {}).get("chart")
+            if chart is not None and pair["column"].get("chart") != chart:
+                raise ValueError(f"Voice metric {key} is in the {chart} chart without its pair {other}")
+
+
 def _schema(data: dict) -> dict:
     """Reject an entry that a consumer would misread or silently skip."""
     metrics, tables = data["metrics"], [table["id"] for table in data["tables"]]
@@ -56,6 +79,7 @@ def _schema(data: dict) -> dict:
             raise ValueError(f"Voice metric {key} is paired with unknown {sorted(unknown)}")
         if metric.get("derived", False) == ("type" in metric):
             raise ValueError(f"Voice metric {key} needs a type, or to be derived")
+    _check_pairs(metrics)
     for key, field in data["fields"].items():
         if key in metrics or "type" not in field or field.keys() - CHECKED - {"unshown"}:
             raise ValueError(f"invalid Voice report field {key}")
@@ -109,6 +133,12 @@ def policy(epoch: Epoch = SELECTED) -> dict:
     return found
 
 
+@functools.cache
+def _kinds(number: int) -> dict[str, str]:
+    """Name the kind of each scenario in an epoch."""
+    return {name: scenario["kind"] for name, scenario in policy(EPOCHS[number])["scenarios"].items()}
+
+
 def _since(entries: dict, schema: int) -> dict:
     return {key: entry for key, entry in entries.items() if entry.get("since_schema", 1) <= schema}
 
@@ -150,7 +180,11 @@ def quick(schema: int) -> tuple[tuple[str, str], ...]:
 
 
 def validate(report: dict, schema: int) -> None:
-    """Check every value that a report section declares against its type and bounds."""
+    """Check every value that a report section declares against its type and bounds.
+
+    A scenario that its epoch does not list, such as a scorer's own test, has to have every required value.
+    """
+    kind = _kinds(report["epoch"]).get(report.get("scenario"))
     for key, entry in _since({**METRICS, **SCHEMA["fields"]}, schema).items():
         section, *path = key.split(".")
         value = report.get(section)
@@ -164,7 +198,7 @@ def validate(report: dict, schema: int) -> None:
             if value is KeyError:
                 break
         if value is KeyError:
-            if entry.get("required"):
+            if entry.get("required") and (kind is None or applies(entry, kind)):
                 raise ValueError(f"missing voice metric {key}")
         elif value is None:
             if not entry.get("nullable"):

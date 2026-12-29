@@ -45,7 +45,7 @@ def verify(suite, root: Path, run_id: str, commit: str, host: dict) -> tuple[dic
 
 def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
     """Upload a run that passes every check, then point its suite's latest at it. Safe to repeat."""
-    if registry.SELECTED.number != registry.ACTIVE:
+    if suite is voice and registry.SELECTED.number != registry.ACTIVE:
         raise ValueError("a staged Voice epoch is a rehearsal, so it cannot be published")
     description, hashes = verify(suite, root, run_id, commit, host)
     held, version = bucket.read(suite.LATEST)

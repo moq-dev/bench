@@ -296,7 +296,7 @@ quick = { label = "made up" }
                 from publish import report, synthetic_voice, voice
                 from runner import quick
                 from runner.voice import bundle
-                cells = [cell for cell in voice.matrix() if cell.adapter == "ws-opus" and cell.profile in ("clean", "aec")]
+                cells = [cell for cell in voice.matrix() if cell.adapter == "ws-opus" and cell.profile in ("clean", "blackout-500-mid")]
                 root = Path(sys.argv[1])
                 with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
                     synthetic_voice.bundle(root, marked=False)
@@ -319,7 +319,7 @@ quick = { label = "made up" }
         self.assertEqual(found["refused"], [f"missing voice metric {key}", *[f"invalid voice metric {key}"] * 2])
         self.assertEqual(data["metrics"][key], dict(label="Made up delay", unit="ms", better="lower", about="Only in this test.", **{"with": ["uplink.wer"]}))
         self.assertEqual([table["label"] for table in data["tables"] if key in table["keys"]], ["Caller to agent"])
-        self.assertEqual([key in data["scenarios"][name]["metrics"] for name in ("clean", "aec")], [True, False])
+        self.assertEqual([key in data["scenarios"][name]["metrics"] for name in ("clean", "blackout-500-mid")], [True, False])
         self.assertTrue(5 <= data["cells"]["ws-opus/clean/sender"]["summary"][key]["median"] <= 9)
         self.assertEqual(data["columns"][-1], dict(key=key, label="Made up ms"))
         self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
@@ -869,9 +869,13 @@ class Voice(Cases, unittest.TestCase):
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
     def test_a_staged_epoch_is_never_published(self):
-        with patch.object(registry, "ACTIVE", self.suite.EPOCH - 1), self.assertRaisesRegex(ValueError, "rehearsal"):
-            self.publish()
-        self.assertEqual(self.server.objects, {})
+        with patch.object(registry, "ACTIVE", registry.SELECTED.number - 1):
+            with self.assertRaisesRegex(ValueError, "rehearsal"):
+                self.publish()
+            self.assertEqual(self.server.objects, {})
+            # The A/V suite has epochs of its own, so this gets as far as looking for the bundle.
+            with self.assertRaisesRegex(ValueError, "no index.json"):
+                main.publish(run, self.root / "missing", None, RUN, COMMIT, HOST)
 
     def test_publish_rejects_missing_or_off_veth_webrtc_signaling(self):
         cell = next(c for c in voice.matrix() if c.adapter == "webrtc-chrome-default" and c.profile == "clean")

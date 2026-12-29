@@ -39,7 +39,7 @@ FOLDER = folder(EPOCH)
 def keys(kind: str) -> list[str]:
     """List the metrics that a kind of scenario is scored on."""
     return [key for key, metric in CATALOG["metrics"].items()
-            if kind in metric.get("kinds", [kind]) and kind not in metric.get("not", [])]
+            if registry.applies(metric, kind)]
 
 
 def first_heard(rows: list[dict]) -> float | None:
