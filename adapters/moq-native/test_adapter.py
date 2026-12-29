@@ -112,9 +112,11 @@ class Ladder(unittest.TestCase):
             "0.avc3": dict(codec="avc3.42c020", codedWidth=1280, codedHeight=720),
             "video/low": dict(codec="avc3.42c00d", codedWidth=320, codedHeight=180)}}}
         final = {"renditions": {"0.avc3": dict(bitrate=1), "video/low": dict(frames=3, bytes=9)}}
-        observed = adapter.ladder(final, catalog)
+        observed = adapter.ladder(catalog)
         self.assertEqual([entry["name"] for entry in observed["catalog_renditions"]], ["video/low", "0.avc3"])
-        self.assertEqual(observed["active_renditions"], [dict(name="video/low", frames_sent=3, bytes_sent=9)])
+        self.assertNotIn("active_renditions", observed)
+        self.assertEqual(adapter.ladder(catalog, final), dict(active_renditions=[
+            dict(name="video/low", frames_sent=3, bytes_sent=9)]))
 
 
 def envelope(kind, command, media=None, version=1, **payload):
@@ -342,7 +344,7 @@ class Live(unittest.TestCase):
         """Kill one real exporter after its rung has sent frames, before the clip ends."""
         work = self.root / "killed"
         work.mkdir()
-        report = work / "moq-impaired/report.out"
+        report = work / "impaired/moq-impaired/report.out"
         killed = False
 
         def sample(waits):
@@ -365,7 +367,7 @@ class Live(unittest.TestCase):
         self.assertTrue(killed)
         stderr = (work / "evidence/stderr.log").read_text()
         self.assertIn("video/mid exporter exited before clip end", stderr)
-        relay = (work / "relay.log").read_text()
+        relay = (work / "peer/relay.log").read_text()
         self.assertIn("listening", relay)
         self.assertIn(relay, stderr)
 

@@ -75,7 +75,6 @@ Implementation steps:
 
 ## Required
 
-- [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - `nat-rebind`, per-seed blackout offsets, and centralized clocks must land before rehearsal
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - unified AEC room and `#250` calibration must land before rehearsal
 
 ## Hosts

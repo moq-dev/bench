@@ -134,6 +134,7 @@ type options struct {
 	peerAudioMS                 float64
 	minLatency, latency         int
 	speed                       float64
+	epoch, recoveryTimeout      int
 }
 
 func (o options) event(name string, at float64) error {

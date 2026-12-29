@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/coder/websocket"
 	"golang.org/x/sys/unix"
@@ -31,11 +32,12 @@ type connection struct {
 // caller owns the live connection and replaces it when the interface's address moves.
 type caller struct {
 	options
-	iface   *net.Interface
-	moved   chan struct{} // An IPv4 address changed. Capacity one coalesces events.
-	roots   *x509.CertPool
-	current *connection
-	history []*connection
+	iface          *net.Interface
+	moved          chan struct{} // An IPv4 address changed. Capacity one coalesces events.
+	roots          *x509.CertPool
+	current        *connection
+	history        []*connection
+	rebindDetected *float64
 }
 
 // watch signals every IPv4 address change, as browsers do before failing their
@@ -141,7 +143,7 @@ func (c *caller) connect(ctx context.Context) error {
 // follow reconnects if the live connection's address left the interface.
 func (c *caller) follow(ctx context.Context) (bool, error) {
 	ip, err := c.address()
-	if err != nil || ip.Equal(c.current.tls.LocalAddr().(*net.TCPAddr).IP) {
+	if err != nil || ip == nil || ip.Equal(c.current.tls.LocalAddr().(*net.TCPAddr).IP) {
 		return false, err
 	}
 	c.current.ws.CloseNow()
@@ -155,7 +157,14 @@ func (c *caller) send(ctx context.Context, data []byte) error {
 	if err == nil {
 		return nil
 	}
+	if c.epoch >= 4 {
+		stamp := now()
+		c.rebindDetected = &stamp
+		return err
+	}
 	if moved, e := c.follow(ctx); e != nil || !moved {
+		stamp := now()
+		c.rebindDetected = &stamp
 		return errors.Join(err, e)
 	}
 	return c.current.ws.Write(ctx, websocket.MessageBinary, data)
@@ -182,11 +191,13 @@ func runCaller(ctx context.Context, o options) error {
 	if c.iface, err = interfaceOf(net.ParseIP(o.bind)); err != nil {
 		return err
 	}
-	stop, err := watch(c.moved)
-	if err != nil {
-		return err
+	if c.epoch < 4 {
+		stop, err := watch(c.moved)
+		if err != nil {
+			return err
+		}
+		defer stop()
 	}
-	defer stop()
 
 	// A call is normally up before the caller speaks. A cold connect starts with
 	// the user already talking, so the microphone queues until the upgrade.
@@ -245,13 +256,37 @@ func runCaller(ctx context.Context, o options) error {
 		return err
 	}
 
-	var player speaker
+	player := speaker{blocks: make([]block, 0)}
 	var burst float64
 	var received int
+	hearCtx := ctx
+	var timeoutCancel context.CancelFunc
+	if o.epoch >= 4 {
+		recoveryTimeout := o.recoveryTimeout
+		if recoveryTimeout <= 0 {
+			recoveryTimeout = 5000
+		}
+		hearCtx, timeoutCancel = context.WithTimeout(ctx, time.Duration(recoveryTimeout)*time.Millisecond)
+	}
 	for done := false; !done; {
-		data, m, err := hear(ctx, c.current.ws)
+		data, m, err := hear(hearCtx, c.current.ws)
 		if err != nil {
-			return err
+			if hearCtx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+				return err
+			}
+			if err := c.report(c.current.protocol, c.current.latency, codec.describe(), map[string]any{
+				"mode": "sender", "aec_mode": "none", "media_interface": c.iface.Name,
+				"encoded_bytes":       map[string]int{"up": sent, "down": received},
+				"payload_bitrate_bps": observed(sent, frames), "connections": c.history,
+				"hop":                map[string]any{"local": c.current.tls.LocalAddr().String(), "remote": c.current.tls.RemoteAddr().String()},
+				"rebind_detected_ms": valueOrNil(c.rebindDetected),
+			}, map[string]any{}); err != nil {
+				return err
+			}
+			if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": origin}, false); err != nil {
+				return err
+			}
+			return nil
 		}
 		switch {
 		case data != nil && burst != 0:
@@ -263,6 +298,10 @@ func runCaller(ctx context.Context, o options) error {
 			received += len(data)
 		case m.Type == "reply" && burst == 0:
 			burst = m.At
+			if timeoutCancel != nil {
+				timeoutCancel()
+				hearCtx = ctx
+			}
 		case m.Type == "done" && burst != 0:
 			done = true
 		default:
@@ -281,7 +320,7 @@ func runCaller(ctx context.Context, o options) error {
 	if err := c.current.ws.Close(websocket.StatusNormalClosure, ""); err != nil {
 		return err
 	}
-	if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": burst}); err != nil {
+	if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": burst}, false); err != nil {
 		return err
 	}
 	return o.report(c.current.protocol, c.current.latency, codec.describe(), map[string]any{
@@ -289,5 +328,13 @@ func runCaller(ctx context.Context, o options) error {
 		"media_interface": c.iface.Name, "aec_mode": "none",
 		"encoded_bytes": map[string]int{"up": sent, "down": received}, "payload_bitrate_bps": observed(sent, frames),
 		"connections": c.history, "tcp": stats,
+		"rebind_detected_ms": valueOrNil(c.rebindDetected),
 	}, map[string]any{})
+}
+
+func valueOrNil(value *float64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }

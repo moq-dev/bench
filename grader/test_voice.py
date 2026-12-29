@@ -24,7 +24,7 @@ from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERS
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _alignment, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _alignment, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _receipt_clocks, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
 
 def setUpModule():
@@ -297,6 +297,24 @@ class VoiceGolden(unittest.TestCase):
         caller = to_caller_ms(clock + 70, {0: 0, 960: 480})
         self.assertEqual(_transcript_words(result, caller), ([("hello", 0), ("world", 20)], {0, 2}))
         np.testing.assert_array_equal(to_caller_ms(clock, {}), clock)
+
+    def test_shared_receipt_projection_honors_min_latency_floor(self):
+        data = {
+            "origin_ms": 1000,
+            "min_latency_ms": 100,
+            "received": [
+                {"sample": 0, "received_ms": 1020},
+                {"sample": 960, "received_ms": 1010},
+                {"sample": 1920, "received_ms": 1050},
+            ],
+        }
+        paced, arrival, origin = _receipt_clocks(data, 2880)
+        self.assertEqual(origin, 1000)
+        np.testing.assert_allclose(arrival[[0, 960, 1920]], [20, 20, 50])
+        self.assertAlmostEqual(paced[0], 120)
+        self.assertAlmostEqual(paced[960], 140)
+        self.assertAlmostEqual(paced[1920], 160)
+        self.assertTrue(np.all(np.diff(paced) > 0))
 
     def test_barge_in_clock_gap_is_silence(self):
         samples = np.zeros(48_000, dtype=np.int16)
