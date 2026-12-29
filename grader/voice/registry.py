@@ -202,7 +202,9 @@ def validate(report: dict, schema: int) -> None:
         value = report.get(section)
         if entry.get("derived"):
             continue
-        if value is not None and not isinstance(value, dict):
+        if value is None:
+            continue
+        if not isinstance(value, dict):
             raise ValueError(f"invalid voice metric {key}")
         for name in path:
             # A distribution is null as a whole when nothing arrived.
@@ -217,7 +219,7 @@ def validate(report: dict, schema: int) -> None:
             if entry.get("required") and (kind is None or applies(entry, kind)):
                 raise ValueError(f"missing voice metric {key}")
         elif value is None:
-            if not entry.get("nullable"):
+            if not entry.get("nullable") and (kind is None or applies(entry, kind)):
                 raise ValueError(f"voice metric {key} cannot be null")
         elif (type(value) not in TYPES[entry["type"]]
               or entry["type"] != "string" and not (math.isfinite(value) and entry.get("min", -math.inf) <= value <= entry.get("max", math.inf))):
