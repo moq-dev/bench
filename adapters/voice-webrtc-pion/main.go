@@ -34,8 +34,8 @@ type config struct {
 	ManifestOut  string         `json:"manifest_out"`
 	EventsOut    string         `json:"events_out"`
 	ControlDir   string         `json:"control_dir"`
-	Uplink       string         `json:"uplink"`
-	Downlink     string         `json:"downlink"`
+	InputAudio   string         `json:"input_audio"`
+	PeerAudioMS  float64        `json:"peer_audio_ms"`
 	CallMode     string         `json:"call_mode"`
 	Metadata     map[string]any `json:"metadata"`
 }
@@ -174,7 +174,7 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 }
 
 func (c *config) agent(ctx context.Context) error {
-	reply, err := readWAV(c.Downlink)
+	reply, err := readWAV(c.InputAudio)
 	if err != nil {
 		return err
 	}
@@ -466,7 +466,7 @@ func (c *config) negotiate(p *peer, options *webrtc.OfferOptions) error {
 }
 
 func (c *config) caller(ctx context.Context) error {
-	turn, err := readWAV(c.Uplink)
+	turn, err := readWAV(c.InputAudio)
 	if err != nil {
 		return err
 	}

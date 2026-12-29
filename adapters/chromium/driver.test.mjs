@@ -115,7 +115,7 @@ test('LiveKit startup rejects a child that exits before readiness', { timeout: 6
 
 test('driveVoice emits event anchors and propagates page failures', { timeout: 60_000 }, async () => {
 	const configPath = file('voice.json', JSON.stringify({
-		role: 'caller', uplink: file('uplink.wav', ''), downlink: file('downlink.wav', ''),
+		role: 'caller', input_audio: file('uplink.wav', ''),
 		output_dir: work, control_dir: work, events_out: file('events.jsonl', ''),
 	}));
 	const script = file('voice-page.mjs', "globalThis.boom = () => reportError(Error('voice page failed'))");

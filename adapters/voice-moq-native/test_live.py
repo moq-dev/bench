@@ -32,8 +32,6 @@ def stamp(_, source):
     for seed, (key, seconds) in enumerate((("uplink_asset_id", 6), ("downlink_asset_id", 16))):
         noise = np.random.default_rng(seed).normal(0, 3000, seconds * RATE)
         write_wav(source / f"{POLICY[key]}.wav", np.clip(np.convolve(noise, np.ones(12) / 4, "same"), -32000, 32000))
-    (source / "corpus.json").write_text(json.dumps({"assets": [
-        {"id": POLICY[key], "path": f"{POLICY[key]}.wav"} for key in ("uplink_asset_id", "downlink_asset_id")]}))
 
 
 def coverage(source, work, key, capture, timestamps):

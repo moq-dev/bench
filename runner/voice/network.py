@@ -11,8 +11,6 @@ from pathlib import Path
 
 from .. import netns
 from ..netns import now
-from ..presentation import DEVICE
-from .matrix import AEC_KEYS, POLICY, TTS_SPEED, VOICE_ROWS, scenario_policy
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -112,13 +110,11 @@ class WireSeries(threading.Thread):
 
     PERIOD_S = 0.01
 
-    def __init__(self, path, drain_ms):
+    def __init__(self, path):
         super().__init__(daemon=True)
         self.row = wire()
         self.error = None
         self._path = path
-        self._drain_ms = drain_ms
-        self._end_ms = None
         self._done = threading.Event()
 
     def run(self):
@@ -126,7 +122,7 @@ class WireSeries(threading.Thread):
             with self._path.open("x") as stream:
                 print(json.dumps(self.row), file=stream)
                 deadline = time.monotonic()
-                while self._end_ms is None or self.row["timestamp_ms"] < self._end_ms:
+                while not self._done.is_set():
                     # Skip missed ticks instead of bunching late samples.
                     deadline = max(deadline + self.PERIOD_S, time.monotonic())
                     self._done.wait(deadline - time.monotonic())
@@ -146,12 +142,8 @@ class WireSeries(threading.Thread):
         self.start()
         return self
 
-    def __exit__(self, error, *_):
-        # Native callers may exit as soon as the last buffer leaves the player.
-        # Keep measuring the veth while the reference speaker drains that buffer.
-        self._end_ms = now() + (self._drain_ms if error is None else 0)
-        if error is not None or not self._drain_ms:
-            self._done.set()
+    def __exit__(self, *_):
+        self._done.set()
         self.join()
 
 
@@ -167,7 +159,7 @@ def _anchor_time(work, anchor_name, started, offsets):
     }.get(anchor_name, {"utterance_started", "speech_started", "first_audio", "tts_first_audio"})
     roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
     for role in roles:
-        path = work / f"{role}.events.jsonl"
+        path = work / role / f"{role}.events.jsonl"
         try:
             events = path.open("rb")
         except FileNotFoundError:
@@ -190,34 +182,29 @@ def _anchor_time(work, anchor_name, started, offsets):
     return None
 
 
-def run(executable, adapter, latency, source, work, min_latency="0"):
+def run(executable, adapter, latency, min_latency, work, control, audio, environments,
+        runner_dir, profile_toml, policy, tts_speed):
     supervisor, agent_mac = setup()
-    profile = tomllib.loads((work / "evidence/profile.toml").read_text())
+    profile = tomllib.loads(profile_toml)
     scenario = profile["name"]
-    policy = scenario_policy(scenario)
     direction = policy["direction"]
     anchor_name = policy.get("anchor")
     steps = profile[direction].get("steps", [])
-    control = work / "control"
-    control.mkdir()
     mode = policy["kind"] if policy["kind"] in ("cold-connect", "aec") else "normal"
-    args = [executable, "--adapter", adapter, "--call-mode", mode,
-            "--min-latency-ms", str(min_latency), "--max-latency-ms", latency,
-            "--input-dir", source, "--output-dir", work, "--control-dir", control,
-            "--uplink-asset", POLICY["uplink_asset_id"], "--downlink-asset", POLICY["downlink_asset_id"],
-            "--tts-speed", str(TTS_SPEED)]
-    if mode == "aec":
-        args += ["--aec-params", json.dumps({key: profile[key] for key in AEC_KEYS})]
 
     def command(role, ip, endpoint):
-        return [*args, "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
-                "--manifest-out", work / f"{role}.json", "--events-out", work / f"{role}.events.jsonl"]
+        output = work / role
+        return [executable, "--adapter", adapter, "--call-mode", mode,
+                "--min-latency-ms", str(min_latency), "--max-latency-ms", str(latency),
+                *audio[role], "--output-dir", output, "--control-dir", control, "--tts-speed", str(tts_speed),
+                "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
+                "--manifest-out", output / f"{role}.json", "--events-out", output / f"{role}.events.jsonl"]
 
     # The agent always binds its veth address. This keeps UDP, TCP, QUIC, and
     # WebTransport on the same isolated L3 path with identical accounting.
     bind = REMOTE
     agent_command = command("agent", bind, f"{bind}:0")
-    with supervisor.peer(agent_command, announce=True) as agent:
+    with supervisor.peer(agent_command, announce=True, env=environments["agent"]) as agent:
         # Use MoQ audio-quality's 20 s bind allowance.
         deadline = now() + netns.BIND_MS
         line = bytearray()
@@ -244,8 +231,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
         phase_evidence = []
         times = [netns.duration(step["at"]) * 1000 for step in steps]
         key = f"{direction}_bytes"
-        drain_ms = DEVICE["audio_output_ms"] if VOICE_ROWS[adapter].presentation == "runner" else 0
-        with WireSeries(work / "wire_bytes_series.jsonl", drain_ms) as series:
+        with WireSeries(runner_dir / "wire_bytes_series.jsonl") as series:
             initial = series.row[key]
 
             def read_anchor(started):
@@ -289,7 +275,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
                 return True
 
             anchor, phase, caller_pid = supervisor.run(
-                agent, command("caller", netns.IMPAIRED_IP, target), read_anchor=read_anchor,
+                agent, command("caller", netns.IMPAIRED_IP, target), env=environments["caller"], read_anchor=read_anchor,
                 phases=len(steps), scheduled=scheduled, apply=apply, sample=lambda _: series.check(),
                 caller_budget_ms=max(times, default=0) + netns.STARTUP_MS)
         series.check()
@@ -313,7 +299,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
     rebind_mode = None
     if any(entry["rebind"] for entry in phase_evidence):
         rebind_mode = "veth-address-rotation"
-        agent_data = json.loads((work / "agent.json").read_text())
+        agent_data = json.loads((work / "agent/agent.json").read_text())
         peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
         if not peers or peers[0] != netns.IMPAIRED_IP or netns.REBOUND_IP not in peers[1:]:
             raise ValueError("agent did not observe caller source-IP migration")
@@ -326,7 +312,7 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
               "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}
     if policy["kind"] == "downlink-blackout":
         lost, restored = phase_evidence
-        rows = [json.loads(line) for line in (work / "wire_bytes_series.jsonl").read_text().splitlines()]
+        rows = [json.loads(line) for line in (runner_dir / "wire_bytes_series.jsonl").read_text().splitlines()]
         # The link delays every reply byte, so what arrived by the anchor came before the reply.
         start = max((item["down_bytes"] for item in rows if item["timestamp_ms"] <= anchor), default=0)
         report["blackout"] = {
@@ -337,8 +323,12 @@ def run(executable, adapter, latency, source, work, min_latency="0"):
     if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
         report["rebind_ms"] = rebind["rebound_ms"] - anchor
-    (work / "backend.json").write_text(json.dumps(report))
+    (runner_dir / "backend.json").write_text(json.dumps(report))
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:5], Path(sys.argv[5]), *(sys.argv[6:7]))
+    with sys.stdin:
+        config = json.load(sys.stdin)
+    for key in ("work", "runner_dir"):
+        config[key] = Path(config[key])
+    run(**config)
