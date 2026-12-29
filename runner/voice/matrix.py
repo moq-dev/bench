@@ -10,7 +10,7 @@ import tomli_w
 
 from grader.stamp import VOICE_ROLES
 from grader.voice import registry
-from ..matrix import ROOT, Presentation
+from ..common import ROOT, Presentation
 
 POLICY = registry.policy()
 VOICE_EPOCH = POLICY["epoch"]

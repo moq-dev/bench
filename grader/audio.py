@@ -112,7 +112,7 @@ def locate(reference, captured, clock):
     """Track the stamped signal, checking pitch splices against speech without the pilot."""
     # Voice also depends on this module for PCM and playout primitives.
     from .voice.align import locate as track
-    from .voice.score import _unstamp
+    from .voice.clock import _unstamp
 
     return track(reference, _unstamp(reference, {}), captured, clock) if len(captured) else {}
 
