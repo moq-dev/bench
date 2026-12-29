@@ -329,6 +329,9 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
               "rebinds": 0, "rebind_mode": "veth-address-rotation" if rebind else None, "raw": raw,
               "veth": {key: row[key] for key in ("up_bytes", "down_bytes")},
               **rebind}
+    if "start_offsets_ms" in policy:
+        # Lets the verdict check the seed's offset against the policy.
+        report["anchor_ms"] = anchor
     if policy["kind"] == "downlink-blackout":
         lost, restored = phase_evidence
         rows = [json.loads(line) for line in (runner_dir / "wire_bytes_series.jsonl").read_text().splitlines()]

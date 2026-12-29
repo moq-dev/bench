@@ -109,7 +109,11 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         settings,
     ))?;
 
-    let mut capture = Capture::default();
+    let mut capture = if args.epoch >= 4 {
+        Capture::receipts_only()
+    } else {
+        Capture::default()
+    };
     let abandoned = loop {
         let read = tokio::select! {
             read = heard.read() => read,

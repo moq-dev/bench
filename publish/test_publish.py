@@ -26,7 +26,7 @@ from grader.voice.normalize import word_errors
 from grader.voice.recovery import graded_outages
 from runner import bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
-from runner.voice import bundle as voice_bundle
+from runner.voice import bundle as voice_bundle, matrix
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
 from . import diff, report, run, synthetic, synthetic_voice, voice
@@ -376,6 +376,40 @@ quick = { label = "made up" }
         self.assertEqual(data["columns"][-1], dict(key=key, label="Made up ms"))
         self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
         self.assertEqual(found["quick"][-1], ["made up", key])
+
+    def test_the_staged_epoch_gates_every_clean_limit(self):
+        if registry.STAGED is None:
+            self.skipTest("no epoch is staged")
+        script = """if True:
+            import json, sys
+            from pathlib import Path
+            from unittest.mock import patch
+            from publish import synthetic_voice, voice
+            from runner.voice import bundle
+            cells = [cell for cell in voice.matrix() if cell.adapter == "moq-js-direct" and cell.profile in ("clean", "clean-max-100", "clean-max-5000")]
+            root = Path(sys.argv[1])
+            with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
+                synthetic_voice.bundle(root, marked=False)
+            refused = {}
+            for cell in cells:
+                voice.capture(root, cell, 1)
+                path = root / cell.path / "1/report.json"
+                report = json.loads(path.read_text())
+                report["uplink"]["speech_coverage_pct"] = 97
+                path.write_text(json.dumps(report))
+                try:
+                    voice.capture(root, cell, 1)
+                except ValueError as error:
+                    refused[cell.profile] = str(error)
+            print(json.dumps(refused))"""
+        with tempfile.TemporaryDirectory() as temp:
+            done = subprocess.run([sys.executable, "-c", script, str(Path(temp) / "bundle")], cwd=registry.ROOT, text=True, capture_output=True,
+                                  env=os.environ | {registry.VARIABLE: str(registry.STAGED)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        refused = json.loads(done.stdout)
+        self.assertEqual(refused.keys(), {"clean", "clean-max-100", "clean-max-5000"})
+        for error in refused.values():
+            self.assertIn("insufficient Voice speech coverage", error)
 
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1034,6 +1068,23 @@ class Voice(Cases, unittest.TestCase):
         self.rewrite(path / "impairment.report.json", lambda data: data["raw"]["pids"].update(agent=88))
         with self.assertRaisesRegex(ValueError, "host.jsonl.*roots"):
             voice.capture(root, cell, 1)
+
+    def test_only_epoch_4_says_when_each_seed_dropped(self):
+        for name in voice_profiles():
+            scenario = voice.scenario(name)
+            self.assertFalse({"seed_links", "seed_start_offsets_ms", "seed_after_ttfa_offsets_ms"} & scenario.keys(), name)
+            if scenario["kind"] == "downlink-blackout":
+                self.assertTrue(scenario["about"].endswith("starting half a second in."))
+        with patch.object(matrix, "POLICY", registry.policy(registry.EPOCHS[4])):
+            up, down, clean = (voice.scenario(name) for name in ("blackout-500-mid", "tts-blackout-500", "clean"))
+        self.assertNotIn("seed_links", clean)
+        self.assertEqual((up["seed_start_offsets_ms"], down["seed_after_ttfa_offsets_ms"]), ([0, 150, 350], [-150, 0, 100]))
+        self.assertIn("starts 2.5 to 2.85 s in", up["about"])
+        self.assertIn("starting 0.35 to 0.6 s in", down["about"])
+        for scenario, starts in ((up, [2.5, 2.65, 2.85]), (down, [0.35, 0.5, 0.6])):
+            self.assertEqual(scenario["links"], scenario["seed_links"]["1"])
+            for way in ("up", "down"):
+                self.assertEqual([scenario["seed_links"][seed][way]["steps"][0]["at_s"] for seed in "123"], starts)
 
     def test_catalog_covers_the_matrix(self):
         catalog = voice.CATALOG

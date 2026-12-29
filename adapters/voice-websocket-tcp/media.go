@@ -80,6 +80,9 @@ type receipt struct {
 // speaker logs when each frame is handed to a 48 kHz output. Frames go in arrival order and
 // a burst waits for the samples already queued. The runner adds the output device's delay.
 type speaker struct {
+	// From Epoch 4 the harness plays the agent's speech from its receipts.
+	receiptsOnly bool
+
 	pcm      []int16
 	blocks   []block
 	receipts []receipt
@@ -88,6 +91,10 @@ type speaker struct {
 
 func (s *speaker) play(pcm []int16, at float64) {
 	s.receipts = append(s.receipts, receipt{len(s.pcm), at})
+	if s.receiptsOnly {
+		s.pcm = append(s.pcm, pcm...)
+		return
+	}
 	// Closer than half a sample is rounding.
 	if len(s.blocks) == 0 || at-s.end > 500.0/rate {
 		s.end = at
@@ -106,7 +113,9 @@ func (s *speaker) write(wav, timestamps string, clock map[string]any) error {
 	if err := os.WriteFile(wav, b, 0o644); err != nil {
 		return err
 	}
-	clock["audio"] = append([]block{}, s.blocks...)
+	if !s.receiptsOnly {
+		clock["audio"] = append([]block{}, s.blocks...)
+	}
 	return writeJSON(timestamps, clock)
 }
 

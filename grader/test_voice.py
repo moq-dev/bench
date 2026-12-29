@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import wave
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -18,7 +19,7 @@ import numpy as np
 from . import audio, perceptual
 from .audio import STEP, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
-from .voice import align, calibrate, model, registry, score
+from .voice import align, calibrate, clock as voice_clock, model, registry, score
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
@@ -26,13 +27,29 @@ from .voice.recovery import graded_outages
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
-from .voice.clock import manifests
+from .voice.clock import _clock, agent_clock, manifests, playout_floor
 
 
 def setUpModule():
     # The corpus verifier runs both real models. Keep the synthetic suite offline.
     unittest.enterModuleContext(patch.object(perceptual, "score_dnsmos", return_value=dict.fromkeys(perceptual.DNSMOS)))
     unittest.enterModuleContext(patch.object(perceptual, "score_aecmos", return_value=dict(aecmos_echo=3.5, aecmos_deg=4.1)))
+
+
+@contextmanager
+def voice_epoch(number):
+    """Grade an uplink the way another epoch does."""
+    with patch.object(voice_clock, "EPOCH", number), patch.object(score, "EPOCH", number):
+        yield
+
+
+def played_out(arrivals, floor=0, length=20):
+    """Queue chunks one at a time, as Pion's `playout.go` does. The harness has to agree with it."""
+    starts, end = [], -math.inf
+    for at in arrivals:
+        starts.append(max(at, end) if starts else max(min(arrivals) + floor, at))
+        end = starts[-1] + length
+    return starts
 
 
 def fixture(length=96_000):
@@ -420,6 +437,96 @@ class VoiceGolden(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertAlmostEqual(found[name][0], wanted[0], delta=0.1)
                 self.assertAlmostEqual(found[name][1], wanted[1], delta=0.1)
+
+    def test_the_harness_plays_receipts_like_a_real_queue(self):
+        random = np.random.default_rng(11)
+        with tempfile.TemporaryDirectory() as folder, voice_epoch(4):
+            path = Path(folder) / "timestamps.json"
+            for case in range(200):
+                count, floor = int(random.integers(1, 40)), int(random.choice([0, 60, 200]))
+                # Jitter reorders neighbours, and a stall releases a burst.
+                arrivals = 20.0 * np.arange(count) + random.exponential(15, count)
+                stall = random.uniform(0, 20 * count)
+                arrivals[(arrivals > stall) & (arrivals < stall + 300)] = stall + 300
+                path.write_text(json.dumps(dict(origin_ms=5000, received=[dict(sample=960 * i, received_ms=5000 + at) for i, at in enumerate(arrivals)])))
+                found = agent_clock(path, 960 * count, floor)
+                with self.subTest(case=case):
+                    np.testing.assert_allclose(found.heard[::960], played_out(arrivals, floor), atol=1e-6)
+                    np.testing.assert_allclose(found.received[::960], np.maximum.accumulate(arrivals), atol=1e-6)
+                    self.assertTrue((np.diff(found.heard) > 0).all())
+                    self.assertTrue((found.heard[::960] >= found.received[::960] - 1e-6).all())
+            self.assertEqual(found.origin_ms, 5000)
+            # A reordered first packet starts the floor, but nothing plays before it is here.
+            for arrivals, floor, first in (((30, 10), 60, 70), ((90, 10), 60, 90), ((30, 10), 0, 30)):
+                path.write_text(json.dumps(dict(origin_ms=0, received=[dict(sample=960 * i, received_ms=at) for i, at in enumerate(arrivals)])))
+                self.assertEqual(agent_clock(path, 1920, floor).heard[0], first)
+
+    def test_receipts_need_an_observed_floor_and_no_other_clock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "timestamps.json"
+            receipts = dict(origin_ms=0, received=[dict(sample=0, received_ms=5)])
+            path.write_text(json.dumps(receipts))
+            with self.assertRaisesRegex(ValueError, "invalid voice timestamps"):
+                agent_clock(path, 960, 0)  # Epoch 3 has no playout clock to fall back on.
+            with voice_epoch(4):
+                for floor in (None, -1, 0.5, True):
+                    with self.subTest(floor=floor), self.assertRaisesRegex(ValueError, "playout floor"):
+                        agent_clock(path, 960, floor)
+                for bad in ([], None, [dict(sample=1, received_ms=5)], [dict(sample=0, received_ms=math.nan)],
+                            [dict(sample=0, received_ms=5)] * 2, [dict(sample=0, received_ms=5), dict(sample=960, received_ms=5)]):
+                    path.write_text(json.dumps(dict(receipts, received=bad)))
+                    with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "receipts"):
+                        agent_clock(path, 960, 0)
+                path.write_text(json.dumps(dict(receipts, audio=[dict(sample=0, capture_ms=5)])))
+                with self.assertRaisesRegex(ValueError, "leave its playout clock"):
+                    agent_clock(path, 960, 0)
+                path.write_text(json.dumps(dict(origin_ms=0, received=[])))
+                self.assertEqual(len(agent_clock(path, 0, 0).heard), 0)
+                # A browser's hand-offs are all it can observe.
+                path.write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=5)])))
+                found = agent_clock(path, 960)
+                np.testing.assert_array_equal(found.heard, _clock(path, 960)[0])
+                self.assertIs(found.received, found.heard)
+        # The agent's floor counts, whatever the caller's is. Null means that its stack applies none.
+        self.assertEqual(playout_floor(dict(min_latency_ms=200, agent=dict(min_latency_ms=60))), 60)
+        self.assertEqual(playout_floor(dict(min_latency_ms=200, agent=dict(min_latency_ms=None))), 0)
+        with self.assertRaises(KeyError):
+            playout_floor(dict(min_latency_ms=200, agent={}))
+
+    def test_speech_arrives_with_the_chunk_that_ends_it(self):
+        reference = fixture()[: 96 * 960]
+        corpus = {"transcript": "hello", "speech_windows_ms": [[0, 1900]]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "timestamps.json"
+
+            def lateness(epoch, lookahead, late=lambda at: at + 30, floor=0):
+                """Grade a codec that delays speech by its look-ahead, so steps straddle chunks."""
+                capture = np.pad(reference, (lookahead, 960 - lookahead))
+                arrivals = [late(20 * (i + 1)) for i in range(len(capture) // 960)]
+                log = dict(origin_ms=1000, received=[dict(sample=960 * i, received_ms=1000 + at) for i, at in enumerate(arrivals)])
+                if epoch < 4:
+                    log["audio"] = [dict(sample=960 * i, capture_ms=1000 + at) for i, at in enumerate(played_out(arrivals, floor))]
+                path.write_text(json.dumps(log))
+                with voice_epoch(epoch):
+                    scores, _ = score_uplink(reference, capture, corpus, hypothesis="hello", timestamps=path, min_latency_ms=floor)
+                return scores["speech_arrived_ms"], scores["end_of_turn_ms"]
+
+            burst = lambda at: at + 30 if at < 500 else max(at + 30, 2100)
+            # The last speech starts at 1890 ms. 312 samples is libopus's look-ahead, and 480 puts the step across no edge.
+            for lookahead in (0, 120, 312, 480, 700):
+                with self.subTest(lookahead=lookahead):
+                    arrived, heard = lateness(4, lookahead)
+                    self.assertAlmostEqual(arrived, heard, delta=1e-6)
+                    self.assertAlmostEqual(heard, 50 + lookahead / 48, delta=0.1)
+                    arrived, heard = lateness(4, lookahead, burst)
+                    self.assertLess(arrived, heard - 500)
+                    # A floor delays what the agent hears, and not what reached it.
+                    floored = lateness(4, lookahead, floor=60)
+                    self.assertAlmostEqual(floored[1], 110 + lookahead / 48, delta=0.1)
+                    self.assertAlmostEqual(floored[0], floored[1] - 60, delta=1e-6)
+                    # Epoch 3 is published, so it keeps taking the step's place in its chunk for a wait.
+                    arrived, heard = lateness(3, lookahead)
+                    self.assertAlmostEqual(heard - arrived, (480 + lookahead) % 960 / 48, delta=0.1)
 
     def test_all_prior_schema_versions_remain_readable(self):
         self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
@@ -1344,7 +1451,7 @@ class Unanswered(CorpusFixture):
             scenario="nat-rebind", uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")))
         if backend:
             (capture / "backend.json").write_text(json.dumps(backend))
-            (capture / "adapter.json").write_text(json.dumps(dict(agent=dict(tts_handoff_ms=list(handoffs)))))
+            (capture / "adapter.json").write_text(json.dumps(dict(agent=dict(tts_handoff_ms=list(handoffs), min_latency_ms=None))))
         with patch("grader.voice.score.transcribe", return_value=dict(text="", tokens=[], timestamps=[])):
             grade(stamped, capture, self.root / "result")
         return json.loads((self.root / "result/report.json").read_text())

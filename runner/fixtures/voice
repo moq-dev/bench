@@ -34,12 +34,14 @@ def emit(path, event):
     return at
 
 
-def record(folder, capture, stamps, at, **log):
+def record(folder, capture, stamps, at, playout=True, **log):
     """Write one silent 20 ms frame, handed over 7 ms after its origin, with whatever else this role logs."""
+    if playout:
+        log["audio"] = [{"sample": 0, "capture_ms": at + 7}]
     with wave.open(str(folder / capture), "wb") as wav:
         wav.setparams((1, 2, 48000, 0, "NONE", ""))
         wav.writeframes(bytes(1920))
-    (folder / stamps).write_text(json.dumps({"origin_ms": at, "audio": [{"sample": 0, "capture_ms": at + 7}], **log}))
+    (folder / stamps).write_text(json.dumps({"origin_ms": at, **log}))
 
 
 def silence(folder, at):
@@ -218,7 +220,7 @@ def main():
             handoffs, heard = [], []
             synthesis = None if stuck else lambda at: synthesize(at, chunks, speed, handoffs)
             peers, sent = echo(sock, tcp, done, args.events_out, synthesis, fixture.get("burst", 0), heard)
-        record(args.output_dir, "audio.wav", "timestamps.json", heard[0],
+        record(args.output_dir, "audio.wav", "timestamps.json", heard[0], playout=args.epoch < 4,
                received=[{"sample": 0, "received_ms": heard[0] + 7}])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}

@@ -19,7 +19,7 @@ from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    TTS_SPEED, VOICE_ROWS, VoiceCell, latency_budget, min_latency_budget, scenario_policy,
+    TTS_SPEED, VOICE_ROWS, VoiceCell, impairment_steps, latency_budget, min_latency_budget, scenario_policy,
 )
 from . import run, voice
 from .synthetic import NOTE, RUNS, draw, host_log, sound
@@ -179,7 +179,8 @@ def backend(cell: VoiceCell, seed: int) -> dict:
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
         pids=dict(caller=2, agent=3),
-        phase_evidence=[dict(phase=at, counter=at, scheduled_ms=1000 * duration(step["at"]), requested_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
+        phase_evidence=[dict(phase=at, counter=at, at_s=duration(step["at"]), scheduled_ms=1000 * duration(step["at"]),
+                             requested_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
                         for at, step in enumerate(steps)],
         rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind" and not stuck(cell)), raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
@@ -191,7 +192,12 @@ def backend(cell: VoiceCell, seed: int) -> dict:
             if graded_outages(cell.profile):
                 value.update(anchor_ms=0, rebind_verified=True, rebind_ms=phase["rebound_ms"],
                              rebind_detected_ms=noticed(cell))
-    if scenario_policy(cell.profile)["kind"] == "downlink-blackout":
+    policy = scenario_policy(cell.profile)
+    if "start_offsets_ms" in policy:
+        lost, restored = value["phase_evidence"]
+        value["anchor_ms"], restored["scheduled_ms"] = 0, lost["timestamp_ms"] + policy["blackout_ms"]
+        restored["requested_ms"], restored["timestamp_ms"] = restored["scheduled_ms"], restored["scheduled_ms"] + 1
+    if policy["kind"] == "downlink-blackout":
         value["blackout"] = dict(
             {key: dict(bytes=0, packets=0) for key in ("loss_start_offered", "loss_end_delivered")},
             loss_end_offered=dict(bytes=2 * ENCODED, packets=1), end_delivered=dict(bytes=2 * ENCODED, packets=1), drops=1)
@@ -199,21 +205,21 @@ def backend(cell: VoiceCell, seed: int) -> dict:
 
 
 @cache
-def gap(profile: str, way: str, speed: float) -> tuple[float, float]:
+def gap(profile: str, way: str, speed: float, seed: int) -> tuple[float, float]:
     """Which part of a turn can't get through, in seconds. Never, for a scenario that drops nothing of it."""
     policy = scenario_policy(profile)
     if policy["kind"] == "cold-connect" and way == "up":
         return 0, 3 * policy["rtt_ms"] / 1000
     if policy["direction"] != way or "blackout_ms" not in policy:
         return math.inf, math.inf
-    start = policy.get("start_ms", 500)  # A reply always drops half a second in.
-    return speed * start / 1000, speed * (start + policy["blackout_ms"]) / 1000
+    start, end = (speed * duration(step["at"]) for step in impairment_steps(policy, seed))
+    return start, end
 
 
 @cache
-def timeline(profile: str, way: str, speed: float, silent: bool = False) -> bytes:
+def timeline(profile: str, way: str, speed: float, seed: int, silent: bool = False) -> bytes:
     """Make up one story per scenario: the first half of a dropout is lost, and the rest comes late and catches up."""
-    (start, end), echo, seconds = gap(profile, way, speed), scenario_policy(profile)["kind"] == "aec", LASTS[way]
+    (start, end), echo, seconds = gap(profile, way, speed, seed), scenario_policy(profile)["kind"] == "aec", LASTS[way]
     rows = []
     # An echo timeline goes on while the reply does.
     for tick in range(100 * (seconds + (echo and way == "up"))):
@@ -226,9 +232,9 @@ def timeline(profile: str, way: str, speed: float, silent: bool = False) -> byte
 
 
 @cache
-def conversation(profile: str, way: str, speed: float, silent: bool = False) -> bytes:
+def conversation(profile: str, way: str, speed: float, seed: int, silent: bool = False) -> bytes:
     """Beep once per word on the left. The right hears the same a little later, minus what the dropout took."""
-    (start, end), seconds = gap(profile, way, speed), LASTS[way]
+    (start, end), seconds = gap(profile, way, speed, seed), LASTS[way]
     samples, beat = array.array("h", bytes(4 * RATE * (seconds + 1))), LASTS["up"] / len(WORDS)
     for sample in range(RATE * seconds):
         at = sample / RATE
@@ -282,8 +288,9 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "profile.toml", (profile, seed), lambda: cell.profile_text(seed))
             for way, log, sound in (("up", "voice-timeline.jsonl", "conversation.wav"), ("down", "reply-timeline.jsonl", "reply.wav")):
                 speed, silent = pace(cell, way), way == "down" and stuck(cell)
-                write(path / log, (profile, speed, silent), lambda: timeline(profile, way, speed, silent))
-                write(path / sound, (gap(profile, way, speed), silent), lambda: conversation(profile, way, speed, silent))
+                lost = gap(profile, way, speed, seed)
+                write(path / log, (profile, lost, silent), lambda: timeline(profile, way, speed, seed, silent))
+                write(path / sound, (lost, silent), lambda: conversation(profile, way, speed, seed, silent))
             write(path / "host.jsonl", (cell, seed), lambda: host_log(cell, seed, row.topology, 0, sum(LASTS.values())))
             write(path / "wire_bytes_series.jsonl", None, lambda: json.dumps(dict(note=NOTE)) + "\n")
             completed[cell, seed] = fingerprint(path)

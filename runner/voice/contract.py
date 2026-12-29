@@ -16,7 +16,7 @@ from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from ..common import PIN
 from ..netns import verify_backend
-from .matrix import AEC_KEYS, VoiceRow
+from .matrix import AEC_KEYS, VOICE_EPOCH, VoiceRow
 
 
 @dataclass(frozen=True)
@@ -261,6 +261,16 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("media_interface", expected_interface, interface, "wrong dedicated media leg")
     return VoiceManifest(expected.name, mode, expected.transport, expected.codec, sample_rate, channels,
                          observed_min, observed_latency, {k: int(v) for k, v in encoded.items()}, versions, hop, data)
+
+
+def verify_uplink_log(row: VoiceRow, log: dict) -> None:
+    """Require the agent's clocks for the caller's speech to be the ones that its kind of stack can observe."""
+    # A browser hands speech over only as it plays. Every other agent says when it got it, and could use it then.
+    if row.browser_agent == ("received" in log):
+        raise ValueError(f"timestamps.json must {'not ' if row.browser_agent else ''}log when this agent received speech")
+    # From Epoch 4 the harness plays that speech to the agent, the same way for every row.
+    if VOICE_EPOCH >= 4 and row.browser_agent != ("audio" in log):
+        raise ValueError(f"timestamps.json must {'' if row.browser_agent else 'not '}log when this agent played speech")
 
 
 # The synthesizer hands speech over in the 20 ms frames every row sends.
