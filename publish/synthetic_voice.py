@@ -117,6 +117,7 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
             "echoCancellation": not cell.adapter.startswith("moq-js"),
             "noiseSuppression": not cell.adapter.startswith("moq-js"),
             "autoGainControl": not cell.adapter.startswith("moq-js"),
+            "voiceIsolation": False,
             "channelCount": 1,
             "sampleRate": 48000,
         }
