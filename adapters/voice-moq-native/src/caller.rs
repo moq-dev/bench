@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Context;
 use moq_net::origin;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::media::{self, Capture, Negotiated, Speech, TICK, Traffic};
 use crate::{Adapter, Args};
@@ -109,7 +109,8 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let (outgoing, incoming) = (moq_tokio::origin::spawn(), moq_tokio::origin::spawn());
 
     let player = player(&incoming, LOOKAHEAD)?;
-    let played = tokio::spawn(play(player));
+    let (started, started_rx) = oneshot::channel();
+    let played = tokio::spawn(play(player, Some(started)));
 
     let mut speech = Speech::publish(&outgoing, "caller")?;
     let (current, mut connection) = watch::channel(None);
@@ -125,63 +126,66 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
 
     let call = async {
         // A call is normally up before the caller speaks. In a cold connect they already are.
-        let settings = match args.call_mode {
+        let (settings, origin_ms) = match args.call_mode {
             crate::CallMode::ColdConnect => {
-                let (settings, ()) =
+                let (settings, origin_ms) =
                     tokio::try_join!(settings, speak(&args, &mut speech, &prompt))?;
-                settings
+                (settings, origin_ms)
             }
             crate::CallMode::Normal => {
                 let settings = settings.await?;
-                speak(&args, &mut speech, &prompt).await?;
-                settings
+                let origin_ms = speak(&args, &mut speech, &prompt).await?;
+                (settings, origin_ms)
             }
         };
-        let played = match tokio::time::timeout(
-            Duration::from_millis(args.recovery_timeout_ms),
-            played,
-        )
-        .await
-        {
-            Ok(played) => played??,
-            Err(_) => {
-                let connection = connection
-                    .wait_for(Option::is_some)
-                    .await?
-                    .clone()
-                    .context("never connected")?;
-                let local = connection
-                    .observed_address()
-                    .context("the peer never reported our address")?;
-                Capture::default().write(
-                    &args.output_dir.join("downlink.wav"),
-                    &args.output_dir.join("downlink_timestamps.json"),
-                    json!({"origin_ms": 0.0}),
-                    false,
-                )?;
-                let topology = match args.adapter {
-                    Adapter::MoqNativeDirect => "direct",
-                    Adapter::MoqNativeRelay => "relay",
-                };
-                let manifest = json!({
-                    "adapter": args.adapter.name(), "mode": "sender",
-                    "transport": connection.transport().context("no transport")?.as_str(),
-                    "codec": "opus", "negotiated_codec": "opus", "topology": topology,
-                    "sample_rate_hz": 48_000, "channels": 1, "bitrate_bps": 32_000,
-                    "opus_mode": null, "min_latency_ms": Value::Null,
-                    "max_latency_ms": settings["max_latency_ms"],
-                    "lookahead_ms": LOOKAHEAD.as_millis() as u64,
-                    "encoder_backend": media::encoder_backend()?, "decoder_backend": "moq-watch",
-                    "hop": {"local": local.to_string(), "remote": args.impairment_endpoint.to_string()},
-                    "media_interface": interface, "connects": connection.connects(),
-                    "rebind_detected_ms": Value::Null,
-                    "encoded_bytes": {"up": traffic.sent(), "down": 0},
-                    "versions": {"moq": crate::moq_revision()?},
-                });
-                args.report(&manifest, &json!({"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}))?;
-                args.signal("done", &json!({}))?;
-                return anyhow::Ok(None);
+        let played = if args.epoch >= 4 {
+            match tokio::time::timeout(Duration::from_millis(args.recovery_timeout_ms), started_rx)
+                .await
+            {
+                Ok(Ok(())) => played.await??,
+                _ => {
+                    played.abort();
+                    let connection = connection
+                        .wait_for(Option::is_some)
+                        .await?
+                        .clone()
+                        .context("never connected")?;
+                    let local = connection
+                        .observed_address()
+                        .context("the peer never reported our address")?;
+                    Capture::default().write(
+                        &args.output_dir.join("downlink.wav"),
+                        &args.output_dir.join("downlink_timestamps.json"),
+                        json!({"origin_ms": origin_ms}),
+                        false,
+                    )?;
+                    let topology = match args.adapter {
+                        Adapter::MoqNativeDirect => "direct",
+                        Adapter::MoqNativeRelay => "relay",
+                    };
+                    let manifest = json!({
+                        "adapter": args.adapter.name(), "mode": "sender",
+                        "transport": connection.transport().context("no transport")?.as_str(),
+                        "codec": "opus", "negotiated_codec": "opus", "topology": topology,
+                        "sample_rate_hz": 48_000, "channels": 1, "bitrate_bps": 32_000,
+                        "opus_mode": null, "min_latency_ms": Value::Null,
+                        "max_latency_ms": settings["max_latency_ms"],
+                        "lookahead_ms": LOOKAHEAD.as_millis() as u64,
+                        "encoder_backend": media::encoder_backend()?, "decoder_backend": "moq-watch",
+                        "aec_mode": "none",
+                        "hop": {"local": local.to_string(), "remote": args.impairment_endpoint.to_string()},
+                        "media_interface": interface, "connects": connection.connects(),
+                        "rebind_detected_ms": Value::Null,
+                        "encoded_bytes": {"up": traffic.sent(), "down": 0},
+                        "versions": {"moq": crate::moq_revision()?},
+                    });
+                    args.report(&manifest, &json!({"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}))?;
+                    args.signal("done", &json!({}))?;
+                    return anyhow::Ok(None);
+                }
             }
+        } else {
+            played.await??
         };
         anyhow::Ok(Some((settings, played)))
     };
@@ -257,7 +261,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
 }
 
 /// Speak the prompt in real time.
-async fn speak(args: &Args, speech: &mut Speech, prompt: &[i16]) -> anyhow::Result<()> {
+async fn speak(args: &Args, speech: &mut Speech, prompt: &[i16]) -> anyhow::Result<f64> {
     let start = tokio::time::Instant::now();
     let origin_ms = args.emit("utterance_started")?;
     args.signal("utterance", &json!({"origin_ms": origin_ms}))?;
@@ -266,7 +270,8 @@ async fn speak(args: &Args, speech: &mut Speech, prompt: &[i16]) -> anyhow::Resu
         tokio::time::sleep_until(start + TICK * tick).await;
         speech.write(chunk)?;
     }
-    speech.finish()
+    speech.finish()?;
+    Ok(origin_ms)
 }
 
 /// The settings the agent reports from its live subscription to our speech.
@@ -298,13 +303,20 @@ struct Played {
 }
 
 /// Capture what the player sounds until the reply has played out.
-async fn play(player: moq_watch::Player) -> anyhow::Result<Played> {
+async fn play(
+    player: moq_watch::Player,
+    first: Option<oneshot::Sender<()>>,
+) -> anyhow::Result<Played> {
     let mut pcm = player.pcm().context("no PCM output")?;
     let start = media::past_ms(pcm.start());
     let mut capture = Capture::default();
+    let mut first = first;
     let mut playing = None;
     let mut retired = None;
     while let Some(block) = pcm.read().await {
+        if let Some(sender) = first.take() {
+            let _ = sender.send(());
+        }
         let samples: Vec<i16> = block
             .data
             .iter()
@@ -343,7 +355,7 @@ mod tests {
     async fn burst(lookahead: Duration) -> (usize, u64) {
         let origin = moq_tokio::origin::spawn();
         let mut speech = Speech::publish(&origin, "agent").unwrap();
-        let played = tokio::spawn(play(player(&origin, lookahead).unwrap()));
+        let played = tokio::spawn(play(player(&origin, lookahead).unwrap(), None));
         let tone: Vec<i16> = (0..8 * media::RATE)
             .map(|sample| ((f64::from(sample) * 0.05).sin() * 8000.0) as i16)
             .collect();

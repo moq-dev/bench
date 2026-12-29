@@ -190,10 +190,10 @@ async function listen(subscribed: () => void) {
 	const timestamps: number[] = [];
 	const gaps: { after: number; ms: number }[] = [];
 	const expired = Symbol('recovery timeout');
-	const timeout = received('utterance_started').then(({ monotonic_ms }) => new Promise((resolve) => {
+	const timeout = config.epoch >= 4 ? received('utterance_started').then(({ monotonic_ms }) => new Promise((resolve) => {
 		const delay = Math.max(0, monotonic_ms + config.prompt_ms + config.recovery_timeout_ms - monotonic());
 		setTimeout(() => resolve(expired), delay);
-	}));
+	})) : new Promise(() => {});
 	let timedOut = false;
 	let uplinkBytes = 0;
 	let failure: unknown;
@@ -217,9 +217,14 @@ async function listen(subscribed: () => void) {
 	for (;;) {
 		let broadcast = following.active.peek();
 		while (!broadcast) {
-			await following.active.changed();
+			const changed = await Promise.race([following.active.changed(), timeout]);
+			if (changed === expired) {
+				timedOut = true;
+				break;
+			}
 			broadcast = following.active.peek();
 		}
+		if (timedOut) break;
 		let finished = false;
 		try {
 			const root = new Json.Snapshot.Consumer<Catalog.Root>({
@@ -229,7 +234,13 @@ async function listen(subscribed: () => void) {
 			});
 			let entry: [string, Catalog.AudioConfig] | undefined;
 			while (!entry) {
-				const next = await root.latest();
+				const next = await Promise.race([root.latest(), timeout]);
+				if (next === expired) {
+					timedOut = true;
+					finished = true;
+					root.close();
+					break;
+				}
 				if (!next) throw new Error("caller catalog ended");
 				entry = Object.entries(next.value.audio?.renditions ?? {})[0];
 			}
@@ -281,7 +292,13 @@ async function listen(subscribed: () => void) {
 			console.error("uplink interrupted", error);
 		}
 		if (finished) break;
-		if (following.active.peek() === broadcast) await following.active.changed();
+		if (following.active.peek() === broadcast) {
+			const changed = await Promise.race([following.active.changed(), timeout]);
+			if (changed === expired) {
+				timedOut = true;
+				break;
+			}
+		}
 	}
 	following.close();
 	await decoder.flush();

@@ -68,14 +68,15 @@ function draw(width: number, ticks: Tick[], bands: Band[]): Drawing {
 }
 
 /** Read one seed's timeline, and which part of the turn each band hit. */
-async function read(file: Response, { seconds, bands: clock, reply }: Config): Promise<Timeline> {
+async function read(file: Response, { seconds, bands: clock, seedBands, reply }: Config): Promise<Timeline> {
 	const [log, adapter] = await Promise.all([
 		file.text(),
 		reply ? get(new URL("adapter.json", file.url)).then((response) => response.json()) : null,
 	]);
 	const ticks = parse(log, seconds);
 	const seed = document.querySelector<HTMLInputElement>("input[name=seed]:checked")?.value;
-	const bands = adapter ? made(clock, adapter.agent.tts_handoff_ms, ticks) : config.seedBands?.[seed ?? ""] ?? clock;
+	const schedule = seedBands?.[seed ?? ""] ?? clock;
+	const bands = adapter ? made(schedule, adapter.agent.tts_handoff_ms, ticks) : schedule;
 	return {
 		at: ticks.map(({ at }) => at),
 		draw: (width) => draw(width, ticks, bands),

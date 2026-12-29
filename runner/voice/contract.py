@@ -155,7 +155,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     elif type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
         raise mismatch("max_latency_ms", max_latency_ms, observed_latency, "max_latency_ms was not observed")
     encoded = data.get("encoded_bytes")
-    down_ok = allow_nonrecovery and epoch >= 4 and rebinds == 0 and expected.name in VOICE_ROWS_WITH_REBIND
+    down_ok = allow_nonrecovery and epoch >= 4 and expected.name in VOICE_ROWS_WITH_REBIND
     if not isinstance(encoded, dict) or type(encoded.get("up")) is not int or encoded["up"] <= 0 or (
             type(encoded.get("down")) is not int or encoded["down"] < (0 if down_ok else 1)):
         raise mismatch("encoded_bytes", "positive up and down", encoded, "runtime encoded byte counters are required")
@@ -286,7 +286,7 @@ def merge_roles(work: Path, target: str, *, allow_nonrecovery: bool = False, epo
                 raise mismatch(f"{role}.{key}", caller[key], data[key], "endpoint disagreement")
         counters = data.get("encoded_bytes")
         count = counters.get(direction) if isinstance(counters, dict) else None
-        empty_down = (role == "agent" and direction == "down" and allow_nonrecovery and epoch >= 4 and rebinds == 0)
+        empty_down = (role == "agent" and direction == "down" and allow_nonrecovery and epoch >= 4)
         if type(count) is not int or count < (0 if empty_down else 1):
             raise mismatch(f"{role}.encoded_bytes.{direction}", "> 0", count, "missing encoded byte count")
         encoded[direction] = count

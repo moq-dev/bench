@@ -263,7 +263,9 @@ async function converse(options, watch, stopped) {
 		stopped.then(() => false),
 	]);
 	if (!recovered) {
-		const rendition = player.audio.source.out.config.peek();
+		const rendition = player.audio.source.out.config.peek()
+			?? Object.values(encoder.out.catalog.peek()?.audio?.renditions ?? {})[0];
+		if (!rendition) throw Error("no negotiated audio rendition");
 		return {
 			origin, dialed, sessions, transports: [...transports], up: encoder.out.stats.peek(),
 			catalog: encoder.out.catalog.peek(), rendition: { codec: rendition.codec, sampleRate: rendition.sampleRate, numberOfChannels: rendition.numberOfChannels },

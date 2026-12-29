@@ -259,12 +259,15 @@ func runCaller(ctx context.Context, o options) error {
 	var player speaker
 	var burst float64
 	var received int
-	recoveryTimeout := o.recoveryTimeout
-	if recoveryTimeout <= 0 {
-		recoveryTimeout = 5000
+	hearCtx := ctx
+	var timeoutCancel context.CancelFunc
+	if o.epoch >= 4 {
+		recoveryTimeout := o.recoveryTimeout
+		if recoveryTimeout <= 0 {
+			recoveryTimeout = 5000
+		}
+		hearCtx, timeoutCancel = context.WithTimeout(ctx, time.Duration(recoveryTimeout)*time.Millisecond)
 	}
-	hearCtx, cancel := context.WithTimeout(ctx, time.Duration(recoveryTimeout)*time.Millisecond)
-	defer cancel()
 	for done := false; !done; {
 		data, m, err := hear(hearCtx, c.current.ws)
 		if err != nil {
@@ -275,6 +278,7 @@ func runCaller(ctx context.Context, o options) error {
 				"mode": "sender", "aec_mode": "none", "media_interface": c.iface.Name,
 				"encoded_bytes":       map[string]int{"up": sent, "down": received},
 				"payload_bitrate_bps": observed(sent, frames), "connections": c.history,
+				"hop":                map[string]any{"local": c.current.tls.LocalAddr().String(), "remote": c.current.tls.RemoteAddr().String()},
 				"rebind_detected_ms": valueOrNil(c.rebindDetected),
 			}, map[string]any{}); err != nil {
 				return err
@@ -294,6 +298,10 @@ func runCaller(ctx context.Context, o options) error {
 			received += len(data)
 		case m.Type == "reply" && burst == 0:
 			burst = m.At
+			if timeoutCancel != nil {
+				timeoutCancel()
+				hearCtx = ctx
+			}
 		case m.Type == "done" && burst != 0:
 			done = true
 		default:

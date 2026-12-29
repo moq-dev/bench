@@ -100,7 +100,8 @@ def agent(args, work):
                   reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
                   tts_speed=args.tts_speed, events_out=str(args.events_out),
                   overlap=args.call_mode == "aec", recovery_timeout_ms=args.recovery_timeout_ms,
-                  prompt_ms=len(read_wav(asset(args, args.uplink_asset))) * 1000 / RATE)
+                  prompt_ms=len(read_wav(asset(args, args.uplink_asset))) * 1000 / RATE,
+                  epoch=args.epoch)
     relay = None
     with ExitStack() as stack:
         if args.adapter == "moq-js-relay":

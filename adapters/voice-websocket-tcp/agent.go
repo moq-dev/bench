@@ -162,6 +162,10 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 				})
 			}
 		case m.Type == "end" && a.origin != 0 && a.burst == 0:
+			if timer != nil {
+				timer.Stop()
+				timer = nil
+			}
 			a.receiptLag = now() - m.At
 			if err := a.speak(ctx, ws); err != nil {
 				return err

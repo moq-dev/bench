@@ -153,7 +153,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             true,
         )?;
         let transport = transport.wait_for(Option::is_some).await?.clone();
-        let manifest = json!({
+        let mut manifest = json!({
             "adapter": args.adapter.name(), "mode": "agent", "transport": transport,
             "topology": if matches!(&hop, Hop::Relay(..)) { "relay" } else { "direct" },
             "local": local.to_string(), "peer_history": peers.history(),
@@ -165,6 +165,10 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             "received_bytes": heard.stats().bytes, "versions": {"moq": crate::moq_revision()?},
             "rebind_detected_ms": Value::Null,
         });
+        if let Hop::Relay(relay, _, _) = &hop {
+            manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
+            manifest["versions"]["moq-relay"] = relay.version.clone().into();
+        }
         return args.report(&manifest, &json!({"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}));
     }
 

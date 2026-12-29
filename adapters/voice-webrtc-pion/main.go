@@ -147,15 +147,19 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	}
 	p.Lock()
 	defer p.Unlock()
-	kind, name, _ := strings.Cut(p.mime, "/")
-	if kind != "audio" || (p.received == 0 && !(c.Epoch >= 4 && name == "downlink")) || len(p.routes) == 0 {
+	kind, negotiatedName, _ := strings.Cut(p.mime, "/")
+	if negotiatedName == "" {
+		negotiatedName = "opus"
+	}
+	if (name == "audio" && kind != "audio") ||
+		(p.received == 0 && !(c.Epoch >= 4 && name == "downlink")) || len(p.routes) == 0 {
 		return errors.New("no media observed")
 	}
 	last := p.routes[len(p.routes)-1]
 	media := p.mediaInterface
 	manifest := map[string]any{
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
-		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
+		"negotiated_codec": negotiatedName, "codec": negotiatedName, "sample_rate_hz": hz, "channels": p.codec.channels,
 		"bitrate_bps": bps, "opus_mode": mode, "min_latency_ms": p.speaker.floor.Milliseconds(),
 		"max_latency_ms":  nil,
 		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
@@ -304,7 +308,11 @@ func (c *config) agent(ctx context.Context) error {
 		close(finished)
 		return handoffs[0], nil
 	})
-	handle(controlRoutes, "/abort", func([]byte) (any, error) {
+	handle(controlRoutes, "/abort", func(body []byte) (any, error) {
+		var origin float64
+		if err := json.Unmarshal(body, &origin); err != nil {
+			return nil, err
+		}
 		go func() {
 			silence()
 			if err := <-listening; err != nil {
@@ -319,7 +327,7 @@ func (c *config) agent(ctx context.Context) error {
 				}
 			}
 			p.Unlock()
-			if err := c.report(p, "audio", 0, map[string]any{
+			if err := c.report(p, "audio", origin, map[string]any{
 				"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
 				"encoded_bytes": map[string]int{"down": 0}, "tts_handoff_ms": []float64{},
 				"rebind_detected_ms": nil,
@@ -643,8 +651,9 @@ func (c *config) caller(ctx context.Context) error {
 			}
 			select {
 			case <-deadline.C:
-				_ = c.postControl("/abort", nil, nil)
-				failures <- c.report(p, "downlink", 0, map[string]any{
+				_ = c.postControl("/abort", monotonicMS(origin), nil)
+				began = monotonicMS(origin)
+				failures <- c.report(p, "downlink", monotonicMS(origin), map[string]any{
 					"mode": "sender", "aec_mode": "none", "connect_ms": connect,
 					"encoded_bytes":      map[string]int{"up": p.sent, "down": p.received},
 					"rebind_detected_ms": nil,

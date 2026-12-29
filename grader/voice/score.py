@@ -660,7 +660,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     capture_path = capture_dir / "audio.wav"
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
     adapter_manifest = json.loads((capture_dir / "adapter.json").read_text()) if (capture_dir / "adapter.json").exists() else {}
-    min_latency_ms = adapter_manifest.get("min_latency_ms", 0)
+    min_latency_ms = adapter_manifest.get("min_latency_ms") or 0
     wire = capture_dir / "wire_bytes_series.jsonl"
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
@@ -678,7 +678,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         scenario = metadata.get("scenario", "clean")
         down = None
         downlink_path = capture_dir / "downlink.wav"
-        nonrecovered_rebind = metadata.get("scenario_kind", scenario) == "nat-rebind" and metadata.get("rebinds") == 0
+        nonrecovered_rebind = metadata.get("scenario_kind", scenario) == "nat-rebind" and metadata.get("rebind_outage", False)
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
             raise ValueError(f"{scenario} capture requires downlink.wav")
         if downlink_path.exists() and not (nonrecovered_rebind and downlink_path.stat().st_size <= 44):

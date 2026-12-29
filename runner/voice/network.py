@@ -289,7 +289,7 @@ def run(executable, adapter, latency, source, work, min_latency="0", epoch=str(P
                 agent, command("caller", netns.IMPAIRED_IP, target), read_anchor=read_anchor,
                 phases=len(steps), scheduled=scheduled, apply=apply, sample=lambda _: series.check(),
                 caller_budget_ms=max(times, default=0) + netns.STARTUP_MS,
-                allow_caller_failure=POLICY["epoch"] >= 4 and policy["kind"] == "nat-rebind")
+            )
         series.check()
         row = series.row
         if anchor_name and anchor is None:
@@ -340,7 +340,12 @@ def run(executable, adapter, latency, source, work, min_latency="0", epoch=str(P
         rebind = next(item for item in phase_evidence if item["rebind"])
         report["rebind_ms"] = rebind["rebound_ms"] - anchor
         caller_data = json.loads((work / "caller.json").read_text())
-        report["rebind_detected_ms"] = caller_data.get("rebind_detected_ms")
+        detected = caller_data.get("rebind_detected_ms")
+        report["rebind_detected_ms"] = (
+            detected - anchor
+            if isinstance(detected, (int, float)) and anchor is not None
+            else detected
+        )
     (work / "backend.json").write_text(json.dumps(report))
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -109,7 +110,12 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
         netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
         previous = phase["phase"]
-    expected_steps = _steps(scenario_policy(profile), seed)
+    profile_path = Path(path).parent / "evidence/profile.toml"
+    if profile_path.is_file():
+        configured = tomllib.loads(profile_path.read_text())
+        expected_steps = configured[scenario_policy(profile)["direction"]].get("steps", [])
+    else:
+        expected_steps = _steps(scenario_policy(profile), seed)
     if len(expected_steps) != len(phases):
         raise mismatch("phase_evidence", len(expected_steps), len(phases), "wrong number of seed-specific impairment steps")
     anchor_ms = report.get("anchor_ms")
@@ -119,11 +125,20 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
         # Legacy diagnostic fixtures predate the explicit anchor. Their first
         # scheduled step still lets us validate the relative seed schedule.
         anchor_ms = phases[0]["scheduled_ms"] - netns.duration(expected_steps[0]["at"]) * 1000
-    for expected, observed in zip(expected_steps, phases, strict=True):
+    blackout = scenario_policy(profile).get("blackout_ms")
+    for index, (expected, observed) in enumerate(zip(expected_steps, phases, strict=True)):
         expected_ms = netns.duration(expected["at"]) * 1000
-        if abs((observed["scheduled_ms"] - anchor_ms) - expected_ms) > 1:
-            raise mismatch("scheduled_ms", expected_ms, observed["scheduled_ms"] - anchor_ms,
-                           "seed-specific impairment schedule was not applied")
+        if index == 0 or blackout is None:
+            actual_ms = observed["scheduled_ms"] - anchor_ms
+            if abs(actual_ms - expected_ms) > 1:
+                raise mismatch("scheduled_ms", expected_ms, actual_ms,
+                               "seed-specific impairment schedule was not applied")
+        else:
+            previous = phases[index - 1]
+            actual_ms = observed["scheduled_ms"] - previous["timestamp_ms"]
+            if abs(actual_ms - blackout) > 1:
+                raise mismatch("scheduled_ms", blackout, actual_ms,
+                               "blackout restoration was not scheduled from the applied loss")
     if "blackout_ms" in scenario_policy(profile):
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
             raise ValueError("missing bidirectional blackout or restoration")

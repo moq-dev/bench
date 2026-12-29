@@ -64,7 +64,10 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, allow_empty
         if reply["audio"]:
             played += DEVICE["audio_output_ms"]
     # The reply can start first in echo tests. Exclude browser launch and shutdown at both ends.
-    active_ms = [min(caller["origin_ms"], reply["origin_ms"]), max(heard, played)]
+    starts = [caller["origin_ms"]]
+    if reply["audio"] or not allow_empty_downlink:
+        starts.append(reply["origin_ms"])
+    active_ms = [min(starts), max(heard, played)]
     # Presenting twice would delay the reply twice, so the evidence can only be written once.
     with (work / "presentation.json").open("x") as evidence:
         json.dump(dict(uplink=dict(plane="agent", source="hand-off"), downlink=downlink, active_ms=active_ms), evidence)

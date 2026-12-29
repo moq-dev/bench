@@ -31,7 +31,7 @@ async function report(page, extra) {
 			encoder_backend: backend,
 			opus_mode: null,
 			decoder_backend: backend,
-			media_interface: interfaceOf(seen.hop.local.split(':')[0]),
+			media_interface: config.media_interface ?? interfaceOf(seen.hop.local.split(':')[0]),
 			clock_error_ms: page.rtt / 2,
 			...seen,
 			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: extra.recovered === false ? 0 : received_bytes },
@@ -68,7 +68,7 @@ async function agent(page) {
 		'/abort': async (origin) => {
 			cancelled.resolve();
 			const began = origin.origin_ms;
-			timestamps = { origin_ms: began, audio: await page.call('record', { origin_ms: began, empty: true }) };
+			timestamps = { origin_ms: began, audio: await page.call('record', { origin_ms: began }) };
 			saveTimestamps(timestamps);
 			await replied;
 			await report(page, {
@@ -202,6 +202,7 @@ await using resources = new AsyncDisposableStack();
 await driveVoice(process.argv[2], describe, async (page) => {
 	// Unix socket paths are limited to 108 bytes, so both roles use relative names.
 	process.chdir(page.config.control_dir);
+	page.config.media_interface = interfaceOf(page.config.bind_ip);
 	await page.call('prepare', { offset: page.offset, device: Boolean(page.room) });
 	return page.caller ? caller(page) : agent(page);
 });

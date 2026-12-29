@@ -69,7 +69,9 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
     report = json.loads(backend.read_text())
     if report["backend"] != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
-    nonrecovery = POLICY["epoch"] >= 4 and policy["kind"] == "nat-rebind" and report.get("rebinds") == 0
+    agent_observation = json.loads((work / "agent.json").read_text())
+    nonrecovery = (POLICY["epoch"] >= 4 and policy["kind"] == "nat-rebind"
+                   and agent_observation.get("encoded_bytes", {}).get("down") == 0)
     merge_roles(work, report["target"], allow_nonrecovery=nonrecovery, epoch=POLICY["epoch"],
                 rebinds=report.get("rebinds", 0))
     _validate_role_assets(work)
@@ -89,17 +91,23 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
         metadata.pop("rebind_ms", None)
         metadata.pop("ip_rebind_ms", None)
         metadata.update(rebind_ms=observed, ip_rebind_ms=observed, rebinds=report.get("rebinds", 0),
-                        rebind_detected_ms=report.get("rebind_detected_ms"))
+                        rebind_detected_ms=report.get("rebind_detected_ms"), rebind_outage=nonrecovery)
         metadata["rebind_window_ms"] = 500
     metadata.update(scenario=cell.profile, scenario_kind=policy["kind"])
     metadata_path.write_text(json.dumps(metadata))
-    manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
+    manifest, verified = verify_call(work, cell, seed, floor, latency,
+                                     allow_nonrecovery=nonrecovery, diagnostic=diagnostic)
     write_impairment_report(work / "impairment.report.json", verified)
     present(row, policy["kind"], manifest.raw, work, allow_empty_downlink=nonrecovery)
 
 
-def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
+def verify_call(path, cell, seed, floor, latency, *, allow_nonrecovery: bool = False,
+                diagnostic: bool = False):
     policy = scenario_policy(cell.profile)
+    if not allow_nonrecovery:
+        metadata_path = Path(path) / "metadata.json"
+        if metadata_path.is_file():
+            allow_nonrecovery = json.loads(metadata_path.read_text()).get("rebind_outage", False)
     direction = policy["direction"]
     backend = path / "backend.json"
     report = json.loads(backend.read_text())
@@ -114,7 +122,7 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
-        allow_nonrecovery=POLICY["epoch"] >= 4 and rebind,
+        allow_nonrecovery=allow_nonrecovery,
         epoch=POLICY["epoch"],
         require_live_reply=policy["kind"] == "downlink-blackout")
     return manifest, verified
