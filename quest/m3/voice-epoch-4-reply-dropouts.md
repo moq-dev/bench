@@ -41,27 +41,33 @@ Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit & review):
     (rejected: sweep `downlink-blackout` across `[100, 1000, 5000]`; defer
     `#269` to Epoch 5; duplicate all 3 placements at 500 ms too).
   - **End-placement anti-bypass rule (`AGENTS.md` Rule 2)**: at `tts_speed = 6`,
-    an 8.09 s reply finishes synthesis in 1.35 s, so an `end` blackout hits an
-    idle link for pre-buffering MoQ/WebSocket stacks while hitting live
-    streaming audio for real-time WebRTC. For `placement = "end"`, evaluate
-    the **live-traffic branch first** and accept a capture iff kernel counters
-    in `runner/voice/impairment.py` prove:
-    1. **Live traffic hit the blackout** (`drops > 0`, `restored[0] > lost[0]`,
-       and `unsent_share >= 0.5`) -> `already_buffered = False`, **or**
+    an 8.09 s reply finishes synthesis in 1.35 s, so an `end` blackout
+    (`after_ttfa_ms = 5500`, ~68% into the 8.09 s reply, leaving ~1 s after
+    recovery) hits an idle link for pre-buffering MoQ/WebSocket stacks while
+    hitting ~18.5% (`1.5 s / 8.09 s`) of live streaming audio for real-time
+    WebRTC. For `placement = "end"`, evaluate the **live-traffic branch first**
+    and accept a capture iff kernel counters in `runner/voice/impairment.py`
+    prove:
+    1. **Live traffic hit the blackout**: `drops > 0`, `restored[0] > lost[0]`,
+       and `share >= 0.15` (calibrated for a 1.5 s end blackout spanning 18.5%
+       of the 8.09 s reply, whereas `start` and `mid` keep `share >= 0.5`) ->
+       `already_buffered = False`, **or**
     2. **The reply had already finished crossing the impaired link before the
-       blackout began**: `drops == 0` (no packets dropped during the blackout),
-       at most 5% of encoded bytes were sent during/after the blackout
-       (`max(during, after) / encoded_bytes < 0.05`, i.e., `>= 95%` crossed
-       before `loss_start`), overall directional byte floor
-       (`2 * wire >= encoded_bytes` and `2 * impaired >= encoded_bytes`) passes,
-       AND `tts_handoff_ms` proves 6× synthesis completed before
+       blackout began**: `share < 0.05` (at most 5% of encoded bytes sent
+       during/after the blackout, i.e., `>= 95%` crossed before `loss_start`,
+       tolerating occasional QUIC/WebSocket keepalive pings dropped during the
+       blackout rather than requiring `drops == 0`), overall directional byte
+       floor (`2 * wire >= encoded_bytes` and `2 * impaired >= encoded_bytes`)
+       passes, AND `tts_handoff_ms` proves 6× synthesis completed before
        `blackout_start_ms` -> `already_buffered = True`, persisted in
        `impairment.report.json` and `run.json` and disclosed explicitly beside
-       the results. A half-delivered reply (e.g., 55% crossed, 45% dropped by
-       the blackout) fails both branches cleanly rather than being mislabelled
-       as `already_buffered` (rejected: check `already_buffered` before live
-       traffic; allow `50%` pre-blackout delivery to claim `already_buffered`;
-       waive `unsent_share` without pre-blackout verification).
+       the results. Anything in the middle (`0.05 <= share < 0.15`, or
+       `share >= 0.15` with `drops == 0`) fails loud, and a half-delivered reply
+       cannot claim `already_buffered` (rejected: require `drops == 0`, which
+       voids MoQ on its 3 s QUIC keepalive ping; keep `share >= 0.5` on `end`,
+       which a real-time 8.09 s WebRTC reply cannot reach; check
+       `already_buffered` before live traffic; waive `unsent_share` without
+       pre-blackout verification).
 
 Implementation steps:
 
@@ -79,8 +85,9 @@ Implementation steps:
     before substantial pre-buffering), `[scenarios.tts-blackout-1500-mid]`
     (`placement = "mid"`, `after_ttfa_ms = 500`), and
     `[scenarios.tts-blackout-1500-end]` (`placement = "end"`,
-    `after_ttfa_ms = 4000`, inside the real-time 8.09 s reply while well after
-    6× synthesis's 1.35 s completion).
+    `after_ttfa_ms = 5500`, ~68% into the real-time 8.09 s reply — mirroring
+    `blackout-1500-end` at ~70% of the caller utterance and leaving ~1 s after
+    recovery — while well after 6× synthesis's 1.35 s completion).
   - Keep `downlink-blackout` un-swept in `runner/voice/matrix.py` (only caller
     `direction == "up"` non-AEC tests sweep `swept_max_latency_ms`).
   - Ensure `tts-blackout-1500-start` seed offsets never schedule a negative
@@ -90,12 +97,13 @@ Implementation steps:
   - In `runner/voice/impairment.py`, keep strict `unsent_share >= 0.5` and
     `drops > 0` for `start` and `mid` placements.
   - For `placement = "end"`, check the live-traffic branch first
-    (`drops > 0 and restored[0] > lost[0] and share >= 0.5` ->
-    `already_buffered = False`), and only when no live reply hit the blackout
-    accept `already_buffered = True` if `drops == 0`, `share < 0.05` (so at
-    least 95% of encoded bytes crossed before `loss_start`), the directional
-    byte floor passes, and final `tts_handoff_ms < blackout_start_ms`,
-    persisting `already_buffered` in `impairment.report.json` and `run.json`.
+    (`drops > 0 and restored[0] > lost[0] and share >= 0.15` ->
+    `already_buffered = False`), and only otherwise accept
+    `already_buffered = True` if `share < 0.05` (at least 95% of encoded bytes
+    crossed before `loss_start`, tolerating dropped QUIC/WebSocket keepalive
+    pings without requiring `drops == 0`), the directional byte floor passes,
+    and final `tts_handoff_ms < blackout_start_ms`, persisting
+    `already_buffered` in `impairment.report.json` and `run.json`.
 - **Update labels, group copy, `publish/report.py`, `site/src/lib/llms.ts`,
   and Voice site views**:
   - Update `publish/voice.py:181-183` so Epoch 4 reply dropouts include their
@@ -120,8 +128,9 @@ Implementation steps:
     `publish/test_publish.py`, and `site/test/voice.test.ts` covering
     `downlink.added_delay_ms` (0 ms for pre-buffered reply, positive spike for
     mid-reply stall, `null` on complete loss), `placement = "end"` live-traffic
-    precedence and `already_buffered` acceptance vs rejection on partial
-    delivery (e.g., 55% crossed / 45% dropped), distinct start/mid/end labels
+    precedence and `already_buffered` acceptance (including with a dropped
+    keepalive ping) vs rejection on partial delivery (e.g., `share == 0.10` or
+    un-dropped `share >= 0.15`), distinct start/mid/end labels
     and group copy, and retained Epoch 1–3 report/site compatibility.
   - Run live Voice netem tests on `--epoch 4` for `tts-blackout-1500-{start,mid,end}`
     and full `just check` / `just ci` on Linux.
