@@ -158,6 +158,19 @@ class Registry(unittest.TestCase):
         # Schema 1 came before the barge-in scorer.
         validate(dict(report, schema_version=1, downlink={**section, "barge_in_stop_ms": -1}))
 
+    def test_max_latency_scenarios_keep_their_base_kind(self):
+        kinds = registry._kinds(registry.ACTIVE)
+        self.assertEqual(kinds["blackout-500-mid-max-150"], "uplink-blackout")
+        self.assertEqual(kinds["clean-max-3000"], "clean")
+
+    def test_non_mapping_sections_are_rejected(self):
+        section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+        report = dict(suite="voice", epoch=1, schema_version=3, uplink=section)
+        with self.assertRaisesRegex(ValueError, "invalid voice metric downlink"):
+            validate({**report, "downlink": 7})
+        with self.assertRaisesRegex(ValueError, "invalid voice metric downlink.latency_ms"):
+            validate({**report, "downlink": {"latency_ms": 7}})
+
 
 class VoiceGolden(unittest.TestCase):
     def test_caller_and_reply_meters_ignore_recording_slack(self):
