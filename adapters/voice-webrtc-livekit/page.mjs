@@ -7,9 +7,15 @@ const BITRATE = 32_000;
 const RATE = 48000;
 
 const waits = [];
+const states = [];
 const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
 // The Voice namespace reaches no STUN server.
-const peers = liveKitPeers({ receiving: true, iceServers: [], observe: (peer) => watch(peer).catch(fail) });
+const peers = liveKitPeers({ receiving: true, iceServers: [], observe: (peer) => {
+		const stamp = () => states.push({ monotonic_ms: performance.timeOrigin + performance.now() + shift, state: peer.connectionState });
+		peer.addEventListener('connectionstatechange', stamp);
+		stamp();
+		watch(peer).catch(fail);
+	} });
 
 // Record how long decoded audio waited in the jitter buffer, over each 100 ms of the call.
 async function watch(peer) {
@@ -96,15 +102,18 @@ Object.assign(globalThis, {
 			buffer_wait_ms: waits,
 			presentation,
 			reconnects: restarts,
+			states,
 			peer_connections: peers.length,
 			aec_mode: echoCancellation ? 'browser-' + (echoCancellation === true ? 'default' : echoCancellation) : 'none',
 			capture_settings: settings,
 		};
 	},
-	async record(origin_ms) {
+	async record(value, empty = false) {
+		const origin_ms = typeof value === 'object' ? value.origin_ms : value;
+		empty ||= typeof value === 'object' && value.empty;
 		if (!recorders.length) throw Error('no remote audio track');
 		const blocks = await Promise.all(recorders.map((recorder) => recorder.stop()));
-		const upload = await uploadVoiceCapture(blocks.flat(), origin_ms - shift, shift, output);
+		const upload = await uploadVoiceCapture(empty ? [] : blocks.flat(), origin_ms - shift, shift, output);
 		presentation = upload.presentation;
 		return upload.audio;
 	},
