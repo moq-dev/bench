@@ -23,9 +23,9 @@ from ..matrix import ROOT
 from ..netns import UNSHARE, check_support, checked, mismatch
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
-from .bundle import index, verify_seed
-from .contract import merge_roles, rebound_ms, verify_adapter, verify_synthesis
-from .impairment import verify_impairment, write_impairment_report
+from .bundle import index, verify_call, verify_seed
+from .contract import merge_roles, verify_synthesis
+from .impairment import write_impairment_report
 from .inputs import role_inputs
 from .presentation import present
 from .matrix import (
@@ -102,30 +102,11 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
         metadata.update(rebind_ms=observed, ip_rebind_ms=observed, rebind_window_ms=500)
     (work / "metadata.json").write_text(json.dumps(metadata))
     manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
+    if "synthetic" in manifest.raw:
+        raise mismatch("synthetic", "absent", manifest.raw["synthetic"], "synthetic live observation")
     write_impairment_report(work / "impairment.report.json", verified)
     present(row, policy["kind"], manifest.raw, work)
     return manifest.versions
-
-
-def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
-    policy = scenario_policy(cell.profile)
-    direction = policy["direction"]
-    backend = path / "backend.json"
-    report = json.loads(backend.read_text())
-    rebind = policy["kind"] == "nat-rebind"
-    manifest = verify_adapter(
-        path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
-        expected_remote=report["endpoint"], expected_interface="veth-c",
-        require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
-        diagnostic=diagnostic)
-    # The publisher also reads marked preview bundles. Live calls and resumes cannot be previews.
-    if "synthetic" in manifest.raw:
-        raise mismatch("synthetic", "absent", manifest.raw["synthetic"], "synthetic live observation")
-    verified = verify_impairment(
-        backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-        profile=cell.profile, seed=seed, require_rebind=rebind,
-        require_live_reply=policy["kind"] == "downlink-blackout")
-    return manifest, verified
 
 
 def accept(cell, seed, work: Path, destination: Path, **options):
@@ -176,7 +157,10 @@ def run_voice(output: Path, *, adapter=None, profile=None,
             raise ValueError(f"changed versions for {cell.adapter}")
 
     def recheck(path, cell, seed):
-        return verify_seed(path, cell, seed, **options)
+        verified = verify_seed(path, cell, seed, **options)
+        if "synthetic" in verified.manifest.raw:
+            raise mismatch("synthetic", "absent", verified.manifest.raw["synthetic"], "synthetic live observation")
+        return verified
 
     jobs = product(cells, selected_seeds(seeds, VOICE_SEEDS))
     with exclusive(), staged(output, diagnostic=diagnostic, resume=resume) as stage:

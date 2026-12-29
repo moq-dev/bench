@@ -45,19 +45,9 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
     # Every other agent queues speech behind what it is still playing, and has to say when it got it.
     if row.browser_agent == ("received" in caller):
         raise ValueError(f"timestamps.json must {'not ' if row.browser_agent else ''}log when this agent received speech")
-    observed = manifest.get("presentation")
-    downlink = dict(plane="user", source=row.presentation, device=SPEAKER)
-    if row.presentation == "browser":
-        if kind == "aec" and observed == {"device": "room"}:
-            # The microphone hears this device, so moving the reply alone would break the echo's timing.
-            downlink = dict(plane="room", source="room")
-        else:
-            check_speaker(observed)
-        downlink["observed"] = observed
-    elif observed is not None:
-        raise ValueError("a native row must log hand-off times and leave output delay to the runner")
-    else:
-        downlink.update(applied=dict(audio_output_ms=DEVICE["audio_output_ms"]), raw_timestamps=reply)
+    downlink = _downlink(row, kind, manifest)
+    if "applied" in downlink:
+        downlink["raw_timestamps"] = reply
         if reply["audio"]:
             played += DEVICE["audio_output_ms"]
     # The reply can start first in echo tests. Exclude browser launch and shutdown at both ends.
