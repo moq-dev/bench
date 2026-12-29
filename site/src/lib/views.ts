@@ -64,7 +64,7 @@ export const VIEWS: View[] = [
 	},
 ];
 
-export function resources(...roles: ResourceRole[]) {
+function resources(...roles: ResourceRole[]) {
 	return {
 		label: "Resources",
 		keys: roles.flatMap((role) => [`resources.${role}.cpu_per_s`, `resources.${role}.peak_rss_mb`]),

@@ -2,12 +2,15 @@
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import io
 import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -18,6 +21,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from grader import perceptual
+from grader.voice import registry
 from grader.voice.normalize import word_errors
 from runner import bundle
 from runner.matrix import GROUPS, POLICY, ROWS
@@ -229,6 +233,97 @@ class Reports(unittest.TestCase):
             self.assertNotEqual({element.attrib["cy"] for element in strips[0].iter() if element.attrib.get("class") == "delay dot"},
                                 {element.attrib["cy"] for element in strips[1].iter() if element.attrib.get("class") == "delay dot"})
             self.assertNotIn("stroke-dasharray", ET.tostring(chart).decode())
+
+    def test_retained_voice_epochs(self):
+        """Runs from before run.json carried its own columns: epoch 1 as published, and 2 and 3 as made up by their own commits."""
+        now = ["End of turn ms", "WER %", "Speech arrived ms", "Lost at end ms", "Speech heard %", "Caller silent %", "Codec kb/s",
+               "TTFA ms", "Reply heard %", "Silence %", "Reply audio %", "Reply ViSQOL"]
+        before = [label for label in now if label != "Speech arrived ms"]
+        for epoch, columns in ((1, before), (2, before), (3, now)):
+            with self.subTest(epoch=epoch), tempfile.TemporaryDirectory() as temp:
+                data = json.loads(gzip.decompress((Path(__file__).parent / f"fixtures/voice-epoch-{epoch}.json.gz").read_bytes()))
+                self.assertNotIn("columns", data)
+                root, prefix = Path(temp), f"runs/voice-epoch-{epoch}/{data['run_id']}"
+                entry = {key: data[key] for key in ("run_id", "epoch", "schema_version")} | dict(run=f"{prefix}/run.json")
+                main.write(root / prefix / "run.json", data)
+                main.write(root / voice.LATEST, dict(kind=data["kind"], runs=[entry]))
+                report.generate(root, root / "out", [voice])
+                files = {file.name: file.read_text() for file in (root / "out").rglob("*") if file.is_file()}
+                header = next(line for line in files["results.md"].splitlines() if line.startswith("| Stack"))
+                self.assertEqual(header, f"| Stack | Scenario / mode | {' | '.join(columns)} | Evidence |")
+                chart = ET.fromstring(files["budget-1500-1500.svg"])
+                heads = [text.text for text in chart.iter("{http://www.w3.org/2000/svg}text") if text.get("y") == "469"]
+                self.assertEqual(heads, ["Stack / seed range", *columns[:columns.index("TTFA ms")]])
+                self.assertIn("tts-blackout-2000.svg", files)
+                # Epoch 1 swept every max latency under other names, and each still has its row.
+                limits = {data["scenarios"][name]["budget_ms"] for name in data["scenarios"] if data["scenarios"][name].get("start_ms") == 1500}
+                for limit in limits:
+                    self.assertIn(f"moq-js-direct · {limit} ms", files["budget-1500-1500.svg"])
+                for bad in (dict(epoch=9), dict(schema_version=18)):
+                    main.write(root / voice.LATEST, dict(kind=data["kind"], runs=[entry | bad]))
+                    with self.assertRaisesRegex(ValueError, "unknown epoch"):
+                        report.generate(root, root / "out", [voice])
+
+    def test_a_metric_added_to_the_registry_reaches_every_consumer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ("grader", "runner", "publish", "profiles"):
+                shutil.copytree(registry.ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copy(registry.ROOT / "flake.lock", root)
+            with (root / "profiles/voice/schema.toml").open("a") as file:
+                file.write("""
+[metrics."uplink.made_up_ms"]
+label = "Made up delay"
+about = "Only in this test."
+table = "caller"
+unit = "ms"
+better = "lower"
+kinds = ["clean"]
+with = ["uplink.wer"]
+type = "number"
+min = 5
+max = 9
+required = true
+since_schema = 20
+column = { label = "Made up ms" }
+quick = { label = "made up" }
+""")
+            script = """if True:
+                import json, sys
+                from pathlib import Path
+                from unittest.mock import patch
+                from grader.voice.report import validate
+                from publish import report, synthetic_voice, voice
+                from runner import quick
+                from runner.voice import bundle
+                cells = [cell for cell in voice.matrix() if cell.adapter == "ws-opus" and cell.profile in ("clean", "aec")]
+                root = Path(sys.argv[1])
+                with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
+                    synthetic_voice.bundle(root, marked=False)
+                    data = voice.describe(voice.check(root)[0], {}, "2020-01-01T0000Z-abcdef0", "abcdef0", "published", dict(cpu="", arch="", cores=1, kernel=""))
+                refused = []
+                for value in (None, 4, 10):
+                    graded = json.loads((root / "ws-opus/clean/sender/1/report.json").read_text())
+                    graded["uplink"].pop("made_up_ms") if value is None else graded["uplink"].update(made_up_ms=value)
+                    try:
+                        validate(graded)
+                    except ValueError as error:
+                        refused.append(str(error))
+                files = report.build_report(data, root, "runs/x")
+                print(json.dumps(dict(data=data, refused=refused, quick=quick.VOICE_METRICS, results=files["results.md"].decode())))"""
+            environment = os.environ | dict(PYTHONPATH=str(root))
+            done = subprocess.run([sys.executable, "-c", script, str(root / "bundle")], cwd=root, env=environment, text=True, capture_output=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            found, key = json.loads(done.stdout), "uplink.made_up_ms"
+        data = found["data"]
+        self.assertEqual(found["refused"], [f"missing voice metric {key}", *[f"invalid voice metric {key}"] * 2])
+        self.assertEqual(data["metrics"][key], dict(label="Made up delay", unit="ms", better="lower", about="Only in this test.", **{"with": ["uplink.wer"]}))
+        self.assertEqual([table["label"] for table in data["tables"] if key in table["keys"]], ["Caller to agent"])
+        self.assertEqual([key in data["scenarios"][name]["metrics"] for name in ("clean", "aec")], [True, False])
+        self.assertTrue(5 <= data["cells"]["ws-opus/clean/sender"]["summary"][key]["median"] <= 9)
+        self.assertEqual(data["columns"][-1], dict(key=key, label="Made up ms"))
+        self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
+        self.assertEqual(found["quick"][-1], ["made up", key])
 
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -772,6 +867,11 @@ class Voice(Cases, unittest.TestCase):
     cells = [cell for cell in voice.matrix() if cell.profile == "clean" and cell.adapter in ("ws-pcm16", "ws-opus", "webrtc-chrome-default", "moq-js-relay")
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
+
+    def test_a_staged_epoch_is_never_published(self):
+        with patch.object(registry, "ACTIVE", self.suite.EPOCH - 1), self.assertRaisesRegex(ValueError, "rehearsal"):
+            self.publish()
+        self.assertEqual(self.server.objects, {})
 
     def test_publish_rejects_missing_or_off_veth_webrtc_signaling(self):
         cell = next(c for c in voice.matrix() if c.adapter == "webrtc-chrome-default" and c.profile == "clean")

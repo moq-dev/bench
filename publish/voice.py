@@ -8,6 +8,7 @@ import json
 import tomllib
 from pathlib import Path
 
+from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner.voice.bundle import clean, fingerprint, index
@@ -19,12 +20,20 @@ from runner.voice.matrix import (
 )
 from . import resources, run
 
-SUITE, LATEST, FOLDER, SEEDS = "voice", "voice-latest.json", f"runs/voice-epoch-{EPOCH}", list(VOICE_SEEDS)
-CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text())
+SUITE, LATEST, SEEDS = "voice", "voice-latest.json", list(VOICE_SEEDS)
+# The schema that each epoch's runs have.
+EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
+CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text()) | dict(metrics=registry.metrics(SCHEMA_VERSION))
 KINDS = {group["kind"]: name for name, group in CATALOG["groups"].items()}
-# In report.json but not worth a row: a repeat of the transcript, and inputs to other scores.
-UNSHOWN = {"uplink.hypothesis", "aec.far_end_only_windows", "aec.double_talk_rms"}
 matrix = voice_matrix
+
+
+def folder(epoch: int) -> str:
+    """Name the folder that holds an epoch's runs."""
+    return f"runs/voice-epoch-{epoch}"
+
+
+FOLDER = folder(EPOCH)
 
 
 def keys(kind: str) -> list[str]:
@@ -49,7 +58,7 @@ def scores(report: dict, kind: str, rows: list[dict]) -> dict:
             nested = value if isinstance(value, dict) else {None: value}
             found.update({".".join(filter(None, (section, name, inner))): each for inner, each in nested.items()})
     wanted = [key for key in keys(kind) if not key.startswith("resources.")]
-    extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in UNSHOWN]
+    extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in registry.UNSHOWN]
     if extra:
         raise ValueError(f"no label for {', '.join(extra)}")
     values = {}
@@ -201,14 +210,13 @@ def describe(captures: dict[VoiceCell, dict[int, dict]], gaps: dict[VoiceCell, d
     cells, versions = run.tabulate(matrix(), captures, gaps, kind)
     scenarios = {name: scenario(name) for name in voice_profiles()}
     used = {key for each in scenarios.values() for key in each["metrics"]}
-    metrics = {key: {name: value for name, value in metric.items() if name not in ("kinds", "not")}
-               for key, metric in CATALOG["metrics"].items() if key in used}
+    metrics = {key: registry.describe(metric) for key, metric in CATALOG["metrics"].items() if key in used}
     present = groups(scenarios)
     return dict(
         run.header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds,
         contention_reruns=list(contention_reruns), host=host,
         caller=dict(caller or {}, seconds=lengths["caller"]), reply=dict(seconds=lengths["reply"], speed=TTS_SPEED),
-        metrics=metrics, groups=present, scenarios=scenarios,
+        metrics=metrics, tables=registry.tables(metrics), columns=registry.columns(SCHEMA_VERSION), groups=present, scenarios=scenarios,
         adapters={name: dict(CATALOG["adapters"][name], budgeted=row.budgeted, transport=row.transport,
                              codec=row.codec, topology=row.topology, versions=versions.get(name))
                   for name, row in VOICE_ROWS.items()},

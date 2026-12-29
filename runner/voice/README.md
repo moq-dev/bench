@@ -6,7 +6,7 @@ namespaces, iproute2 >= 6.7, Linux kernel >= 6.13).
 
 The full matrix is defined in [`matrix.py`](matrix.py) and
 [`profiles/voice-epoch-3/policy.toml`](../../profiles/voice-epoch-3/policy.toml)
-(epoch 3, schema 20):
+(epoch 3, schema 20, the `active` one in [`epochs.toml`](../../profiles/voice/epochs.toml)):
 
 ```sh
 quest gate nix develop --command python3 -m runner.voice runs/voice-epoch-3/new-run
@@ -22,6 +22,21 @@ latency override also requires one of those diagnostic flags; full publications
 refuse bound overrides, use the epoch policy's own limits (`0 ms` min, `750 ms`
 default max plus the `150 ms` and `3000 ms` sweep), and publish atomically only
 after every seed passes.
+
+## Metrics and epochs
+
+[`profiles/voice`](../../profiles/voice) is the only list of either. The grader, this runner, `just quick`, the
+publisher, static reports, synthetic data and the site all read it through
+[`registry.py`](../../grader/voice/registry.py), or on the site `src/lib/voice/registry.ts`.
+
+- **Add a metric:** compute it in `grader/voice/score.py` and declare it in
+  [`schema.toml`](../../profiles/voice/schema.toml), whose header explains every setting. `since_schema` is the
+  report schema that introduces it. Published epochs never gain one, so stage an epoch for it first.
+- **Stage an epoch:** add its policy folder and its entry in
+  [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice` and
+  `grader/voice-calibrate` then restarts the command in that epoch, and `BENCH_VOICE_EPOCH` carries it to every
+  child process. A staged epoch can't be published.
+- **Cut over:** move `active` to it and remove `staged`. Retired epochs stay listed so that their runs stay readable.
 
 ## Adapter contract
 

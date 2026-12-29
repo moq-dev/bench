@@ -285,7 +285,8 @@ It prints Markdown tables, writes `.tmp/voice-calibrate/verify.json` (override w
 `--output`) and exits nonzero on failure.
 
 ```sh
-nix develop --command grader/voice-calibrate --verify
+nix develop --command grader/voice-calibrate --verify             # the active epoch
+nix develop --command grader/voice-calibrate --verify --epoch <n>  # a staged one
 ```
 
 It grades the whole pinned corpus with the live recognizer: Clean twice, Opus and

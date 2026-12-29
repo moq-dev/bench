@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
-import { canceller, cell as cellOf, middle, notes, page, settings, shown, TABLES, tests, time } from "@/lib/voice/run";
+import { canceller, cell as cellOf, middle, notes, page, settings, shown, tests, time } from "@/lib/voice/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
@@ -377,7 +377,7 @@ test("what is not equal is said beside the numbers it touches", () => {
 });
 
 test("every metric has a place, and lateness comes before words", () => {
-	const placed = TABLES.flatMap((table) => table.keys);
+	const placed = run.tables.flatMap((table) => table.keys);
 	for (const key of Object.keys(run.metrics)) expect(placed).toContain(key);
 	expect(placed.indexOf(LATE)).toBeLessThan(placed.indexOf(WRONG));
 	// Trends opens on the first metric, so the test it opens on must measure that.
