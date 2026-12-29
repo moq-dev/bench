@@ -32,6 +32,8 @@ VOIP_KBPS = (24, 32, 48, 64)
 FRAME = 20 * MS
 CALLERS = tuple(f"caller-turn-{i:02}" for i in range(1, 5))
 REPLIES = tuple(f"downlink-reply-{i:02}" for i in range(1, 3))
+BARGE_INS = tuple(f"barge-in-{i:02}" for i in range(1, 3))
+PILOT_ROUND_TRIP_ASSETS = CALLERS + REPLIES + BARGE_INS
 PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))
 # Each grade holds about 1-3 GB, so bound them by memory, not cores.
 GRADE_JOBS = 6
@@ -40,8 +42,8 @@ POLICY = registry.policy()
 
 
 def raw_corpus(cache):
-    """Return the hash-verified, unstamped callers and replies."""
-    return {name: audio.read_wav(fetch(cache, (url, digest))) for name, url, digest in VOICE_ASSETS if name in CALLERS + REPLIES}
+    """Return the hash-verified, unstamped speech assets."""
+    return {name: audio.read_wav(fetch(cache, (url, digest))) for name, url, digest in VOICE_ASSETS if name in PILOT_ROUND_TRIP_ASSETS}
 
 
 def opus_commands(source, encoded, decoded, kbps, application="audio"):
@@ -167,6 +169,28 @@ def pilot_checks(raw, stamped, assets, cache=None):
     return rows, failures
 
 
+def pilot_round_trip_checks(stamped, assets):
+    """Verify pilot cancellation and alignment after an Opus round trip for every speech asset."""
+    rows, failures = [], []
+    for name in PILOT_ROUND_TRIP_ASSETS:
+        reference = stamped[name]
+        capture = opus(reference, 48)
+        matches, _ = _alignment(reference, capture, np.arange(len(capture)) / MS, assets[name])
+        clean = audio.cancel_matches(capture, reference, matches, assets[name])
+        clicks, buzz_ms = perceptual.artifacts(clean)
+        pairs = np.array(sorted(matches.items()), dtype=np.int64)
+        step_alignment_ms = (1000 * np.diff(pairs[:, 1] - pairs[:, 0]) / audio.RATE) if len(pairs) > 1 else np.array([])
+        max_step_alignment_ms = float(np.max(np.abs(step_alignment_ms))) if len(step_alignment_ms) else None
+        row = dict(asset=name, matched_steps=len(matches), clicks=clicks, buzz_ms=buzz_ms,
+                   max_step_alignment_ms=max_step_alignment_ms)
+        rows.append(row)
+        if clicks or buzz_ms:
+            failures.append(f"{name}: Opus pilot cancellation left {clicks} clicks and {buzz_ms:g} ms buzz")
+        if max_step_alignment_ms is None or max_step_alignment_ms > 10:
+            failures.append(f"{name}: Opus alignment step moved {max_step_alignment_ms} ms")
+    return rows, failures
+
+
 LOSSES_MS = (20, 40, 100, 500)
 STRETCHES = (-0.1, -0.05, 0.05, 0.1)
 
@@ -274,7 +298,11 @@ def alignment_row(job):
             matches, found = track(capture)
             stretched[f"{condition} {rate:+.0%}"] = 100 * found[speech].mean()
             with tempfile.TemporaryDirectory() as temp:
-                quality[f"{condition} {rate:+.0%}"] = audio.visqol(reference, capture, matches, Path(temp), speech=True)
+                quality_reference, quality_capture = reference, capture
+                if registry.SELECTED.number >= 4:
+                    quality_reference = _unstamp(reference, asset)
+                    quality_capture = audio.cancel_matches(capture, reference, matches, asset)
+                quality[f"{condition} {rate:+.0%}"] = audio.visqol(quality_reference, quality_capture, matches, Path(temp), speech=True)
     losses = []
     for length_ms in LOSSES_MS:
         for kind, (capture, replaced) in damaged(reference, length_ms).items():
@@ -445,12 +473,14 @@ def verify(cache, work):
     stamp_voice_from_cache(cache, reference)
     corpus = json.loads((reference / "corpus.json").read_text())
     assets = {asset["id"]: asset for asset in corpus["assets"]}
-    stamped = {name: audio.read_wav(reference / f"{name}.wav") for name in CALLERS + REPLIES}
+    stamped = {name: audio.read_wav(reference / f"{name}.wav") for name in PILOT_ROUND_TRIP_ASSETS}
     raw = raw_corpus(cache)
     rooms = {name: audio.read_wav(reference / f"{name}.wav") for name in ("rir-small-room", "rir-large-room")}
     perceptual.prefetch(cache, aec=True)
     meters, failures = perceptual_checks(raw, rooms["rir-small-room"], cache)
     pilot, missed = pilot_checks(raw, stamped, assets, cache)
+    failures += missed
+    pilot_round_trip, missed = pilot_round_trip_checks(stamped, assets)
     failures += missed
     # Unpack once before parallel graders share the model cache.
     model_dir(cache)
@@ -473,7 +503,7 @@ def verify(cache, work):
     clean = {}
     for name, report in reports.items():
         condition, _, caller = name.partition("/")
-        if condition == "clean" or (registry.SELECTED.number < 4 and condition.startswith(("opus-", "voip-", "pcm24"))):
+        if condition == "clean" or condition.startswith(("opus-", "voip-", "pcm24")):
             missed = floor_failures(report)
             clean[name] = dict(uplink=report["uplink"], downlink=report["downlink"], failures=missed)
             failures += [f"{name}: {item}" for item in missed]
@@ -493,7 +523,8 @@ def verify(cache, work):
             metric: [report[metric.split(".")[0]][metric.split(".")[1]] for report in (reports[before], reports[after])] for metric in expected})
     return dict(asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
                 dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1], aecmos_model_sha256=perceptual.AECMOS_MODEL[1],
-                perceptual=meters, pilot=pilot, alignment=alignment, clean=clean, controls=controls, failures=failures)
+                perceptual=meters, pilot=pilot, pilot_round_trip=pilot_round_trip,
+                alignment=alignment, clean=clean, controls=controls, failures=failures)
 
 
 def _number(value):

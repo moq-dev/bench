@@ -1,15 +1,18 @@
 """Deterministic spoken-form normalization for English voice transcripts."""
 
-import os
 import re
 import unicodedata
 from typing import NamedTuple
 
-TEXT_NORMALIZER_VERSION = 2 if os.environ.get("BENCH_VOICE_EPOCH") == "4" else 1
+from . import registry
+
+TEXT_NORMALIZER_VERSION = 2 if registry.SELECTED.number >= 4 else 1
 SUPPORTED_TEXT_NORMALIZER_VERSIONS = (1, 2)
 
 _MONTHS = {name: index for index, name in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"), 1)}
-_MONTH_ABBREVIATIONS = dict(zip(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), _MONTHS))
+_MONTH_ABBREVIATIONS = dict(zip(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"),
+                               ("january", "february", "march", "april", "may", "june", "july", "august", "september", "september", "october", "november", "december")))
+_PERIOD_ABBREVIATIONS = set(_MONTH_ABBREVIATIONS) - {"may"}
 _UNITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _TEENS = ("ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
 _TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
@@ -71,7 +74,7 @@ def _tokens(words):
         text = unicodedata.normalize("NFKC", str(word)).replace("’", "'").replace("‘", "'").replace("ʼ", "'")
         for part in _TOKEN.findall(text):
             if part in ",;:!?.":
-                if tokens and not (part == "." and tokens[-1].text.casefold() in {"st", "dr", *_TITLES, *_MONTH_ABBREVIATIONS}):
+                if tokens and not (part == "." and tokens[-1].text.casefold() in {"st", "dr", *_TITLES, *_PERIOD_ABBREVIATIONS}):
                     tokens[-1] = tokens[-1]._replace(boundary=True)
             else:
                 tokens.append(_Token(owner, part))
@@ -88,7 +91,8 @@ def normalize_aligned(words):
         following = tokens[i + 1].text if i + 1 < len(tokens) and not token.boundary else ""
         word = token.text.casefold()
         group = groups[token.owner]
-        if word in _MONTH_ABBREVIATIONS and following and following.casefold().rstrip("stndrh").isdigit():
+        day = following.casefold().rstrip("stndrh") if following else ""
+        if TEXT_NORMALIZER_VERSION >= 2 and word in _MONTH_ABBREVIATIONS and day.isdigit() and 1 <= int(day) <= 31:
             group.append(_MONTH_ABBREVIATIONS[word])
             continue
         if word in ("st", "dr"):
@@ -107,7 +111,7 @@ def normalize_aligned(words):
                 group.extend(_ordinal(int(digits[:-2])))
                 continue
             number = int(digits)
-            if word == digits and (previous.casefold() in _MONTHS or previous.casefold() in _MONTH_ABBREVIATIONS) and 1 <= number <= 31:
+            if word == digits and (previous.casefold() in _MONTHS or TEXT_NORMALIZER_VERSION >= 2 and previous.casefold() in _MONTH_ABBREVIATIONS) and 1 <= number <= 31:
                 group.extend(_ordinal(number))
             elif word == digits and len(digits) == 4:
                 group.extend(_year(number))

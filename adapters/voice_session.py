@@ -46,7 +46,7 @@ def configure():
         near, reply, rir = (read_wav(args.input_dir / assets[key]["path"])
                             for key in (args.uplink_asset, args.downlink_asset, aec["rir_asset_id"]))
         delay_ms = aec["acoustic_delay_ms"]
-        config["gain"] = echo_gain(near, reply, rir, delay_ms, aec["enr_db"])
+        config["gain"] = echo_gain(near, reply, rir, delay_ms, aec["enr_db"], assets[args.uplink_asset])
         config["impulse"] = str(args.control_dir / "impulse.f32")
         impulse(rir, delay_ms, config["gain"]).tofile(config["impulse"])
     path = args.control_dir / f"{args.role}.config.json"

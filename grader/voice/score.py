@@ -17,6 +17,7 @@ from ..stamp import VOICE_MANIFEST
 from .align import locate
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
+from . import registry
 from .report import EPOCH, SCHEMA_VERSION, SUITE, TURN_LOSS_MS, serialize
 from .rir import VAD_RMS, derive_masks, score_aec, synthesize_echo, window_power
 
@@ -461,10 +462,13 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     # The speaker carries the same pilot in AEC and ordinary replies. Fitting
     # gain here would subtract voiced speech that correlates with the pilot.
     clean = audio.cancel_matches(capture, stamped, matches, corpus)
+    visqol_reference, visqol_capture = reference, capture
+    if EPOCH >= 4:
+        visqol_reference, visqol_capture = _unstamp(reference, corpus), clean
     result = {
         **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
-        "visqol_mos": audio.visqol(_unstamp(reference, corpus), clean, matches, temp, speech=True),
+        "visqol_mos": audio.visqol(visqol_reference, visqol_capture, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
         "audio_coverage_pct": 100 * len(matched) / len(latency),
         "silence_pct": float(silence),
@@ -571,6 +575,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     corpus = json.loads((reference_dir / "corpus.json").read_text())
     if corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
         raise ValueError("voice fixture was not stamped from the pinned corpus manifest, so stamp it again")
+    expected_pilot = registry.policy().get("pilot_chip_samples", 8)
+    if corpus.get("pilot_chip_samples", 8) != expected_pilot:
+        raise ValueError("voice fixture uses a different pilot chip length than the selected epoch")
     metadata_path = capture_dir / "metadata.json"
     metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
     if not isinstance(metadata, dict):
