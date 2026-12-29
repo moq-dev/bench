@@ -8,7 +8,7 @@ from pathlib import Path
 
 from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
-from .common import Diagnostic, POLICY, SEEDS, diagnostic_flags, diagnostic_source_identity, fingerprint, reports, selected_seeds, selectors, staged, summarize
+from .common import Diagnostic, POLICY, SEEDS, diagnostic_flags, diagnostic_source_identity, fingerprint, regular, reports, selected_seeds, selectors, staged, summarize
 from .matrix import Cell, matrix
 
 TRANSPORT = ("profile.toml", "adapter.json", "impairment.report.json", "presentation.json", "host.jsonl", "wire_series.jsonl")
