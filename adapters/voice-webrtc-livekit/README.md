@@ -45,6 +45,9 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
 Chromium opens it with the SDK's default echo cancellation, gain control and noise suppression.
 The staged Epoch 4 manifest keeps the complete `MediaStreamTrack.getSettings()` object, including
 `voiceIsolation`, so changes in the browser's capture path remain visible. Its `far_lead_ms` check
-uses the first audible sample in the room's downlink timeline. The SFU hand-off timestamp is earlier
-than that sample and cannot establish the acoustic lead. This was the timing mismatch behind the
-earlier high-WER, zero-entity LiveKit observation, while the runtime mode remains `browser-default`.
+uses the first audible sample in the room's downlink timeline. The SFU hand-off timestamp is recorded
+separately and is not used as the acoustic onset. The Epoch 4 diagnostic capture measured the caller
+with `aec_mode: browser-default`, `echoCancellation: true`, `noiseSuppression: true`,
+`autoGainControl: true`, 48 kHz mono, 34.8 dB ERLE, 41.2% WER, and 88.9% entity accuracy.
+Those measurements show the row is no longer the historical 107% WER / zero-entity result, while
+the capture settings and room timing needed to investigate issue #250 remain in the evidence.

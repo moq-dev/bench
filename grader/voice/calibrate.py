@@ -402,7 +402,7 @@ def captures(stamped, rooms, corpus):
     ):
         lead = lead_ms * MS
         near, mic = (np.pad(samples, (lead, len(speaker) - lead - len(samples))) for samples in (_unstamp(stamped[caller], corpus), stamped[caller]))
-        echo = synthesize_echo(_unstamp(speaker, corpus), rooms[metadata["rir_asset_id"]], metadata.get("acoustic_delay_ms", 0), near, 0)
+        echo = synthesize_echo(_unstamp(speaker, corpus), rooms[metadata["rir_asset_id"]], metadata.get("acoustic_delay_ms", 0), near, metadata.get("enr_db", 0))
         metadata |= dict(scenario="aec", render_tap=True)
         result[f"{name}/base"] = Capture(caller, reply, mic[lead:], speaker, metadata, lead_ms)
         result[f"{name}/echo"] = Capture(caller, reply, np.clip(mic + echo, -32768, 32767).astype(np.int16)[lead:], speaker, metadata, lead_ms)

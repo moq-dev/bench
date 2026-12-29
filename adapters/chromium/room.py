@@ -23,8 +23,9 @@ from grader.voice.rir import VAD_RMS, convolve_rir, synthesize_echo
 
 STEP = 480
 PERIOD_NS = 10_000_000
-# PulseAudio refills the pipe in uneven chunks, so keep 40 ms in hand.
-CUSHION = 4 * 2 * STEP
+# Pipe lengths are bytes, while STEP is samples. PulseAudio refills unevenly, so keep 40 ms in hand.
+BLOCK_BYTES = 2 * STEP
+CUSHION = 4 * BLOCK_BYTES
 
 
 def echo_gain(near, reply, rir, delay_ms, enr_db):
@@ -70,6 +71,13 @@ def pipe(path):
     # Default pipes could add 680 ms of latency.
     fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, 2 * 4096)
     return fd
+
+
+def consume_speaker_block(queued):
+    """Take one 10 ms speaker block and leave later samples queued."""
+    if len(queued) < BLOCK_BYTES:
+        return None, queued
+    return np.frombuffer(queued[:BLOCK_BYTES], "<i2"), queued[BLOCK_BYTES:]
 
 
 def main():
@@ -124,17 +132,20 @@ def run(config, near, room, speaker, microphone, daemon):
             # PulseAudio ignores the pipe until the browser opens the microphone.
             os.read(microphone, 1 << 16)
         try:
-            queued += os.read(speaker, CUSHION + 2 * STEP - len(queued))
+            queued += os.read(speaker, CUSHION + BLOCK_BYTES - len(queued))
         except BlockingIOError:
             pass
         block = np.zeros(STEP, "<i2")
         playing = playing or len(queued) >= CUSHION
-        if playing and len(queued) >= 2 * STEP:
-            block, queued = np.frombuffer(queued[:2 * STEP], "<i2"), queued[2 * STEP:]
-        elif playing:
-            if spoken is not None:
+        if playing:
+            # The room clock, timestamps, and overlap-add response all advance in 10 ms steps.
+            next_block, queued = consume_speaker_block(queued)
+            if next_block is not None:
+                block = next_block
+            elif spoken is not None:
                 raise RuntimeError("the speaker ran dry")
-            playing = False
+            else:
+                playing = False
         if armed and spoken is None and np.sqrt(np.mean(block.astype(float) ** 2)) >= VAD_RMS:
             # The caller talks over the reply after the epoch's locked lead.
             spoken = len(rendered) + config["metadata"]["far_lead_ms"] * 1_000_000 // PERIOD_NS
