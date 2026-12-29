@@ -24,8 +24,5 @@
   "adapters/voice-moq-js/page.js": {
     "rule8-private-symbol": "quest/m3/retire-moq-watch-rendered-symbol.md",
     "rule8-prototype": "quest/m3/retire-moq-js-flush-and-prototype-patches.md"
-  },
-  "adapters/voice-moq-native/src/caller.rs": {
-    "rule3-hardcoded-manifest": "quest/m3/revert-voice-epoch-4-rebind-and-clocks.md"
   }
 }
