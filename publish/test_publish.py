@@ -411,6 +411,40 @@ quick = { label = "made up" }
         self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
         self.assertEqual(found["quick"][-1], ["made up", key])
 
+    def test_the_staged_epoch_gates_every_clean_limit(self):
+        if registry.STAGED is None:
+            self.skipTest("no epoch is staged")
+        script = """if True:
+            import json, sys
+            from pathlib import Path
+            from unittest.mock import patch
+            from publish import synthetic_voice, voice
+            from runner.voice import bundle
+            cells = [cell for cell in voice.matrix() if cell.adapter == "moq-js-direct" and cell.profile in ("clean", "clean-max-100", "clean-max-5000")]
+            root = Path(sys.argv[1])
+            with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
+                synthetic_voice.bundle(root, marked=False)
+            refused = {}
+            for cell in cells:
+                voice.capture(root, cell, 1)
+                path = root / cell.path / "1/report.json"
+                report = json.loads(path.read_text())
+                report["uplink"]["speech_coverage_pct"] = 97
+                path.write_text(json.dumps(report))
+                try:
+                    voice.capture(root, cell, 1)
+                except ValueError as error:
+                    refused[cell.profile] = str(error)
+            print(json.dumps(refused))"""
+        with tempfile.TemporaryDirectory() as temp:
+            done = subprocess.run([sys.executable, "-c", script, str(Path(temp) / "bundle")], cwd=registry.ROOT, text=True, capture_output=True,
+                                  env=os.environ | {registry.VARIABLE: str(registry.STAGED)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        refused = json.loads(done.stdout)
+        self.assertEqual(refused.keys(), {"clean", "clean-max-100", "clean-max-5000"})
+        for error in refused.values():
+            self.assertIn("insufficient Voice speech coverage", error)
+
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

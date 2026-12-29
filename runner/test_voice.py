@@ -21,7 +21,7 @@ from .common import MOQ_REV
 from .testing import Folder, host_log, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
-from .voice.contract import merge_roles, verify_adapter, verify_synthesis
+from .voice.contract import merge_roles, verify_adapter, verify_synthesis, verify_uplink_log
 from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
@@ -711,7 +711,7 @@ class VoiceRunner(Isolated):
             with patch.object(run, "AEC", {**run.AEC, "far_lead_ms": 900}), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
 
-    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None, lead=0):
+    def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None, lead=0, floor=None, playout=False):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""
         folder = tempfile.TemporaryDirectory(dir=self.root)
         self.addCleanup(folder.cleanup)
@@ -723,17 +723,20 @@ class VoiceRunner(Isolated):
             role.mkdir()
             write_wav(role / capture, np.zeros(960 * len(times), "i2"))
             raw[stamps] = dict(origin_ms=origin, audio=[dict(sample=960 * i, capture_ms=origin + at) for i, at in enumerate(times)])
-            if stamps == "timestamps.json" and (not row.browser_agent if received is None else received):
+            logs_receipts = stamps == "timestamps.json" and (not row.browser_agent if received is None else received)
+            if logs_receipts and EPOCH >= 4 and not playout:
+                del raw[stamps]["audio"]
+            if logs_receipts:
                 raw[stamps]["received"] = [dict(sample=960 * i, received_ms=origin + at - lead) for i, at in enumerate(times)]
             (role / stamps).write_text(json.dumps(raw[stamps]))
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
         (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
-        manifest = dict(agent=dict(tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
+        manifest = dict(min_latency_ms=999, agent=dict(min_latency_ms=floor, tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))
         self.assertEqual(evidence["uplink"], dict(plane="agent", source="hand-off"))
         self.assertEqual(evidence["active_ms"][0], origin)
-        self.assertAlmostEqual(evidence["active_ms"][1], origin + max(up[-1], down[-1] + (30 if row.presentation == "runner" else 0)) + 959 / 48)
+        self.assertAlmostEqual(evidence["active_ms"][1], origin + max(up[-1] + (floor or 0), down[-1] + (30 if row.presentation == "runner" else 0)) + 959 / 48)
         self.assertEqual(uplink, raw["timestamps.json"])
         self.assertEqual(evidence["downlink"].get("raw_timestamps", raw["downlink_timestamps.json"]), raw["downlink_timestamps.json"])
         self.assertEqual((reply["origin_ms"], [block["sample"] for block in reply["audio"]]), (origin, [960 * i for i in range(len(down))]))
@@ -746,6 +749,65 @@ class VoiceRunner(Isolated):
         for name, row in matrix.VOICE_ROWS.items():
             with self.subTest(row=name), self.assertRaisesRegex(ValueError, "when this agent received speech"):
                 self.present(name, SPEAKER if row.presentation == "browser" else None, received=row.browser_agent)
+
+    def test_the_harness_plays_speech_to_every_agent_that_can_queue_it(self):
+        """The published epoch takes an agent's own playout clock, and the next one refuses it."""
+        if EPOCH < 4:
+            self.present("ws-opus")
+            return
+        with self.assertRaisesRegex(ValueError, "leave its playout clock"):
+            self.present("ws-opus", playout=True)
+        # The agent's own floor moves its last sample. `present` gives the caller another.
+        self.present("webrtc-pion-p2p", up=(100,), floor=60)
+
+    def test_agents_log_only_what_their_stack_observes(self):
+        for name, row in matrix.VOICE_ROWS.items():
+            for log in ({"audio"}, {"received"}, {"audio", "received"}):
+                wanted = {"audio"} if row.browser_agent else {"received"} if EPOCH >= 4 else {"audio", "received"}
+                # Before Epoch 4 the clock's own parser refuses a missing playout clock.
+                allowed = log == wanted or EPOCH < 4 and not row.browser_agent and "received" in log
+                with self.subTest(row=name, log=log), nullcontext() if allowed else self.assertRaisesRegex(ValueError, "timestamps.json must"):
+                    verify_uplink_log(row, dict.fromkeys(log))
+
+    def test_every_clean_limit_is_gated(self):
+        swept = [f"clean-max-{limit}" for limit in matrix.VOICE_SWEPT_LATENCY_MS]
+        self.assertEqual([name for name in matrix.voice_profiles() if matrix.gated(name)], ["clean", *(swept if EPOCH >= 4 else [])])
+        folder = self.root / "graded"
+        folder.mkdir()
+        for name in ("clean", *swept, "blackout-500-mid"):
+            cell = VoiceCell("moq-js-direct", name)
+            for side, key, value in (("uplink", "wer", 0), ("uplink", "wer", 0.9), ("uplink", "speech_coverage_pct", 97), ("downlink", "silence_pct", 2.1)):
+                report = good_report(name)
+                report[side][key] = value
+                (folder / "report.json").write_text(json.dumps(report))
+                refused = value and matrix.gated(name)
+                with self.subTest(name=name, key=key, value=value), self.assertRaises(ValueError) if refused else nullcontext():
+                    run.check_report(cell, folder)
+        with self.assertRaisesRegex(ValueError, "clean capture"):
+            clean(good_report("blackout-500-mid"))
+
+    def test_every_clean_cell_runs_before_an_impaired_one(self):
+        with (patch.object(run, "voice_inputs", fixture_inputs(stamp_reply)), patch.object(run, "build"),
+              patch.object(run, "exclusive", nullcontext), patch.object(run, "measure") as measure):
+            run.run_voice(self.root / "out", adapter="moq-js-direct", seeds=[1])
+        cells = [cell for cell, _ in measure.call_args.args[1]]
+        first = [cell.profile for cell in cells if measure.call_args.args[2](cell)]
+        self.assertEqual(first, [name for name in matrix.voice_profiles() if matrix.gated(name)])
+
+    @on_linux
+    def test_the_staged_epoch_keeps_the_same_contract(self):
+        """Run what differs by epoch again in a process of the staged one, up to the grader."""
+        if registry.STAGED in (None, EPOCH):
+            self.skipTest("no other epoch is staged")
+        names = [f"runner.test_voice.VoiceRunner.{name}" for name in (
+            "test_the_harness_plays_speech_to_every_agent_that_can_queue_it", "test_agents_log_only_what_their_stack_observes",
+            "test_every_clean_limit_is_gated", "test_every_clean_cell_runs_before_an_impaired_one", "test_clean_and_publication",
+            "test_agents_that_queue_speech_say_when_they_got_it", "test_every_row_shares_the_speaker",
+            "test_a_delay_never_hides_a_bad_clock", "test_the_grader_hears_the_shared_speaker")]
+        done = subprocess.run([sys.executable, "-m", "unittest", *names], cwd=matrix.ROOT, text=True, capture_output=True,
+                              env=os.environ | {registry.VARIABLE: str(registry.STAGED)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(f"Ran {len(names)} tests", done.stderr)
 
     def test_every_row_shares_the_speaker(self):
         native = {"ws-opus", "ws-pcm16", "moq-native-direct", "moq-native-relay", "webrtc-pion-p2p"}
@@ -792,7 +854,8 @@ class VoiceRunner(Isolated):
                 self.present("webrtc-chrome-default", SPEAKER, **bad)
 
     def test_a_delay_never_hides_a_bad_clock(self):
-        for bad in (dict(down=(7, 8)), dict(down=(40, 7)), dict(up=(7, 8))):
+        # From Epoch 4 the harness makes the agent's playout clock, and receipts 1 ms apart are only a burst.
+        for bad in (dict(down=(7, 8)), dict(down=(40, 7)), *([dict(up=(7, 8))] if EPOCH < 4 else [])):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "voice audio"):
                 self.present("ws-opus", **bad)
         # performance.now() restarts per page, and Date.now() is wall time.
