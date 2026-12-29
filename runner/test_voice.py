@@ -48,6 +48,8 @@ def good_report(scenario="clean"):
                   asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
                   uplink=dict(paired, wer=0, entity_accuracy_pct=100, end_of_turn_ms=60, speech_arrived_ms=60, trailing_lost_ms=0),
                   downlink=dict(paired, visqol_mos=4.6))
+    if SCHEMA_VERSION >= 21 and scenario != "aec":
+        report["downlink"].update(ttfa_ms=100, added_delay_ms=0)
     if scenario == "aec":
         report["aecmos_model_sha256"] = AECMOS_MODEL[1]
         report["aec"] = dict(aecmos_echo=4, aecmos_deg=4, erle_db=30, false_barge_in_rate_pct=0,

@@ -229,7 +229,7 @@ class VoiceNetem(Isolated):
             cell = VoiceCell("ws-opus", "tts-blackout-500-start")
             work = self.capture_fixture(cell, seconds=2)
             backend = json.loads((work / "backend.json").read_text())
-            encoded = json.loads((work / "adapter.json").read_text())["encoded_bytes"]["down"]
+            encoded = json.loads((work / "caller/caller.json").read_text())["encoded_bytes"]["down"]
             verdict = verify_impairment(work / "backend.json", direction="down", encoded_bytes=encoded, profile=cell.profile, seed=1, require_live_reply=True)
         lost, restored = backend["phase_evidence"]
         self.assertEqual((lost["at_s"], lost["scheduled_ms"]), (0, backend["anchor_ms"]))

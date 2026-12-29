@@ -777,7 +777,7 @@ class Cases:
             "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
             "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update({"agent.bun" if self.suite is voice else "extra": "1.2.3"}))),
-            "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
+            "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION - 1))),
             "extra symlink": ("unsafe bundle path", lambda root: (root / "other").symlink_to(root / self.impaired.adapter)),
             "fifo": ("regular file", lambda root: os.mkfifo(root / "pipe")),
             "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),

@@ -226,8 +226,8 @@ test("a reply dropout shows its start or its added delay by place, and older epo
 		return { at, tip: source.match(/data-lines="([^"]*)"/)?.[1] ?? "" };
 	};
 	expect(texts(reply(now), ".heads")).toEqual([
-		expect.stringMatching(/^Added Starts .*Reply starts Reply lost/),
-		expect.stringMatching(/^\S+ (ms|s)? ?Reply delay added Reply lost/),
+		expect.stringMatching(/^Added Starts \S+\sm?s Reply starts Reply lost/),
+		expect.stringMatching(/^\S+\sm?s\sReply delay added Reply lost/),
 	]);
 	// The delay after the first speech is in plain sight beside it, so a fast start can't hide a stall.
 	expect(bar(start, "moq-js-direct").at).toMatch(/Reply delay added: 4\.32\s?s\s+Reply starts: /);
