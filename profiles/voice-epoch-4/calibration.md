@@ -71,9 +71,10 @@ in the retained single-seed table. The entity column still needs a three-seed br
 publication sweep before it can be used to rank the rows.
 
 The staged verifier (`grader/voice-calibrate --verify --epoch 4`) passes its
-full corpus and both uncancelled-echo controls. Those controls require ERLE to
-fall and false-barge rate to rise, which are the two metrics that move in both
-the ordinary and earlier-reply constructions.
+full corpus and both uncancelled-echo controls. The ordinary 0 dB pair checks
+ERLE, false-barge rate, double-talk WER, and entity accuracy. The lower-ENR
+earlier-reply pair checks ERLE and false-barge rate, the two metrics that move
+in that construction.
 
 Compared with that old point, the staged calibration's retained capture lowered
 LiveKit's WER from 107% to 17.6% and raised entity accuracy from 0% to 100%
