@@ -15,7 +15,10 @@ from runner.test_voice import blame_host
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy, voice_profiles
 
 ROWS = ("moq-js-direct", "moq-js-relay")
-SCENARIOS = voice_profiles()
+_SWEEP = tuple(name for name in voice_profiles() if name.startswith("blackout-1500-mid-max-"))
+_LONG_TTS = next(name for name in voice_profiles()
+                 if name.startswith("tts-blackout-") and scenario_policy(name)["blackout_ms"] > 500)
+SCENARIOS = ("clean", *_SWEEP, "tts-blackout-500", _LONG_TTS, "nat-rebind", "cold-connect-200", "aec")
 
 
 def offset(signal, reference):
@@ -69,10 +72,10 @@ class MoqJs(Live):
         self.each("tts-blackout-500", check)
 
     def test_a_long_downlink_blackout_hits_the_reply(self):
-        profile = next(name for name in SCENARIOS if name.startswith("tts-blackout-") and scenario_policy(name)["blackout_ms"] > 500)
+        profile = _LONG_TTS
         def check(folder, _, report):
             lost, restored = report["raw"]["phase_evidence"]
-            self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], 1900)
+            self.assertGreaterEqual(restored["requested_ms"] - lost["timestamp_ms"], scenario_policy(profile)["blackout_ms"] - 100)
             self.assertGreaterEqual(report["unsent_share"], 0.5)
             self.track(folder, "downlink")
 

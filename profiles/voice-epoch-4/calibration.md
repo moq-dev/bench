@@ -35,13 +35,14 @@ capture and a four-row, three-seed publication are still required before Epoch
 
 Compared with that old point, the staged calibration lowered LiveKit's WER from
 107% to 41.2% and raised entity accuracy from 0% to 88.9% while retaining a live
-browser-default AEC3 path. Both current browser rows report the same 48 kHz mono
-capture shape and all three processing flags enabled. Their room timelines date
-the interruption from the first audible sample, while the LiveKit hand-off is
-recorded separately. The hand-off and room onset stay ordered, and the locked
-1,500 ms lead is observed, so the old 107% result was caused by an insufficient
-convergence window at the old 1,000 ms point combined with LiveKit's longer SFU
-delivery path, rather than a hidden capture setting or a room-clock offset.
-The retained evidence cannot distinguish a LiveKit SDK effect from ordinary
-libwebrtc variance after that convergence window. The missing tuned row and
-three-seed sweep remain explicit cutover work. Epoch 3 remains unchanged.
+browser-default AEC3 path. Chrome default and LiveKit report all three browser
+processing flags enabled. Chrome tuned reports only `echoCancellation: true`,
+as requested by that row. All three current browser rows report 48 kHz mono.
+Their room timelines date the interruption from the first audible sample, while
+the LiveKit hand-off is recorded separately. The hand-off and room onset stay
+ordered, and the locked 1,500 ms lead is observed. These measurements rule out a
+hidden capture setting or a room-clock offset, but they do not identify whether
+the improvement came from the lead, the quieter echo, or their interaction,
+because both profile parameters changed together. The LiveKit-specific cause is
+therefore undetermined pending the two single-factor control points and the
+three-seed sweep. Epoch 3 remains unchanged.
