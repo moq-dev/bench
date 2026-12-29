@@ -3,45 +3,58 @@
 ## Goal
 
 Rehearse the complete staged Voice Epoch 4 matrix (`#248`–`#252`, harness-owned
-arrival/playout clocks, unified browser AEC room, incommensurate pilot, and
-per-seed blackout offsets) end-to-end on Linux, verify backward compatibility
-with retained Voice Epochs 1–3 on `bench.moq.dev`, and flip the active Voice
-default to Epoch 4 once PR `#257` (Voice Epoch 3) has landed.
+agent clocks, unified browser AEC room, incommensurate pilot, and per-seed
+blackout offsets) end-to-end on Linux and `nixos`, verify backward
+compatibility with retained Voice Epochs 1–3 on `bench.moq.dev`, remove the
+temporary Epoch 3 adapter compatibility branches, and cut the active Voice
+default over to Epoch 4.
 
 ## Plan
 
 Decided 2026-12-28 (maintainer, `/quest-plan`):
 
-- ✅ Let draft PR `#257` land as Voice Epoch 3 and cut over all batched
-  `#248`–`#252` fixes together as **Voice Epoch 4** in one verified cutover
-  quest so we pay only one full `nixos` Voice rehearsal and publication sweep
-  (rejected: cut over per issue across Epochs 4–8).
+- ✅ Keep Voice Epoch 3 (PR `#257`, already merged on `main`) immutable and cut
+  over all batched `#248`–`#252` fixes together as **Voice Epoch 4** in one
+  verified cutover quest so we pay only one full `nixos` Voice rehearsal and
+  publication sweep (rejected: cut over per issue across Epochs 4–8).
 
 Implementation steps:
 
-- Confirm draft PR `#257` (Voice Epoch 3, `uplink.speech_arrived_ms`) has
-  landed on `main` (and its Epoch 3 schema is registered in
-  `profiles/voice/epochs.toml` and `profiles/voice/schema.toml`).
-- Run a live Linux `tc netem` rehearsal across the staged Voice Epoch 4 matrix
-  via `--epoch 4` and verify:
+- **Add pre-cutover `nixos` rehearsal support to `.github/workflows/bench.yml`**:
+  - Add an optional `epoch` workflow_dispatch input honored **only** when
+    `action == 'rehearse'` (forwarding `--epoch <N>` to `python3 -m
+    runner.voice`), so staged Voice Epoch 4 can be rehearsed end-to-end on the
+    `nixos` benchmark host **before** flipping `active = 4` on `main`.
+- **Rehearse the full staged Voice Epoch 4 matrix (`--epoch 4`)** on Linux /
+  `nixos` and verify:
   - Every Clean seed passes objective capture integrity gates (`AGENTS.md` Rule
     4) AND scores `buzz_ms == 0` on clean rows (`#251`).
-  - `nat-rebind` logs stack-observed detection-to-recovery timing with zero
-    adapter-authored netlink/interface watchers (`#248`).
-  - `blackout-*` and `tts-blackout-*` verify shifted per-seed `start_ms`
-    schedules across all 3 seeds without phase-locking TCP RTO (`#249`).
+  - `nat-rebind` verifies kernel `veth-c` rotation (`10.231.0.1 -> 10.231.0.3`),
+    logs stack-observed `rebind_detected_ms` (or `null`), and scores
+    non-migrating stacks honestly without voiding the run (`#248`).
+  - Uplink `blackout-*` (`start_ms` offsets `[0, 150, 350]` ms) and downlink
+    `tts-blackout-*` (`after_ttfa_ms` offsets `[-150, 0, 100]` ms) pass all
+    anti-bypass checks including `unsent_share >= 0.5` on every seed (`#249`).
   - `aec` runs all browser rows through `adapters/chromium/room.py` with full
-    `capture_settings` and separates working AEC3 rows from the uncancelled
-    MoQ JS baseline (`#250`).
+    `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
+    clearly separates working AEC3 rows from the uncancelled baseline (`#250`).
   - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`).
-- Build the site locally with retained Voice Epochs 1–3 alongside the staged
-  Voice Epoch 4 bundle and verify every page, chart, audio player, and
-  `publish report` output renders cleanly.
-- Flip `active = 4` in `profiles/voice/epochs.toml` (leaving Epochs 1–3
-  immutable per `AGENTS.md` Rule 6), update `runner/README.md`,
-  `grader/README.md`, and `publish/README.md`, and immediately dispatch
-  `.github/workflows/bench.yml` (`rehearse` on `voice`) after merge to confirm
-  a clean `nixos` full-matrix run before the next monthly cron.
+- **Verify site & report backward compatibility**:
+  - Build the site locally with retained Voice Epochs 1–3 alongside the staged
+    Voice Epoch 4 bundle and verify every page, chart, audio player, and
+    `publish report` output renders cleanly (including older Epochs 1–3
+    `run.json` files without embedded table metadata).
+- **Cut over active default and remove temporary Epoch 3 adapter branches**:
+  - Once the `nixos` rehearsal is green, flip `active = 4` in
+    `profiles/voice/epochs.toml` (leaving `profiles/voice-epoch-{1,2,3}/`
+    immutable per `AGENTS.md` Rule 6).
+  - Delete the temporary `--epoch 3` adapter compatibility branches (old MoQ JS
+    Web Audio room, old `nat-rebind` watchers, old agent 1× pacing loops) from
+    the Voice adapters, and update `runner/README.md`, `grader/README.md`, and
+    `publish/README.md`.
+  - After merge (well clear of the monthly `0 8 2 * *` cron), dispatch
+    `.github/workflows/bench.yml` (`rehearse` on `voice`) with default inputs;
+    if it fails, immediately revert the `active = 4` flip before the next cron.
 - Run `just check` and `just ci`.
 
 ## Required

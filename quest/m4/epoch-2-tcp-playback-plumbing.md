@@ -39,16 +39,16 @@ Implementation steps:
 - **Stage `profiles/epoch-2/` while keeping Epoch 1 active until cutover**
   (`AGENTS.md` Rule 6):
   - Copy `profiles/epoch-1/policy.toml` and `profiles/epoch-1/scenarios.toml`
-    to `profiles/epoch-2/` as the staged Epoch 2 profile set, while keeping
-    `EPOCH = 1` in `grader/report.py` and `profiles/epoch-1/` as the default
-    active matrix in `runner/matrix.py` so the live monthly A/V cron in
-    `.github/workflows/bench.yml` continues publishing Epoch 1 runs and cannot
-    publish or lock an incomplete `runs/2/...` run before the new playback arms
-    land.
-  - Add an explicit non-default Epoch 2 profile/matrix selector (used by unit
-    tests, live adapter tests, and local rehearsals until
+    to `profiles/epoch-2/` and register Epoch 2 as `staged` in
+    `profiles/av/epochs.toml` (keeping `active = 1` so the live monthly A/V
+    cron in `.github/workflows/bench.yml` continues publishing Epoch 1 runs and
+    cannot publish or lock an incomplete `runs/2/...` run before the new
+    playback arms land).
+  - Use the `--epoch 2` staged selector from
+    [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md)
+    for unit tests, live adapter tests, and local rehearsals until
     [Verify Epoch 2 HLS, QMux WebSocket, and JS bundle-size reports](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md)
-    cuts the default over to `EPOCH = 2`).
+    flips `active = 2` in `profiles/av/epochs.toml`.
   - Review `warmup_s`, `duration_s` (`clean`, `av-bloat`, `cellular-step`), and
     role drain limits (`BIND_MS` in `runner/netns.py`, browser `TAIL_MS`) in
     `profiles/epoch-2/` for classic HLS steady-state startup and post-drop
@@ -115,6 +115,7 @@ Implementation steps:
 ## Required
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - Epoch 1 profiles, schemas, and site stay frozen until first public publication (`2027-01-05`)
+- [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
 - [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
 
 ## Hosts
@@ -122,8 +123,6 @@ Implementation steps:
 - linux - two-netns netem runner and TCP anti-bypass tests run on Linux
 
 ## Related
-
-- [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides the shared `--epoch` staged Epoch 2 selector if landed first
 
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions
 - [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - downstream consumer of `websocket-tcp` and receiver-only playback plumbing

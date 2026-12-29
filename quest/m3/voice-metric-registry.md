@@ -5,10 +5,10 @@
 Eliminate the ~47-file shotgun surgery required for Voice metric and epoch
 changes by introducing one declarative Voice metric & epoch registry
 (`profiles/voice/schema.toml` + `profiles/voice/epochs.toml` with `--epoch`
-selection for active vs. staged epochs), driving `grader/voice/report.py`,
+selection for active vs. staged epochs), driving `grader/voice/{report,calibrate}.py`,
 `runner/voice/`, `runner/quick.py`, `publish/{voice.py,report.py,synthetic_voice.py}`,
-and `site/src/lib/voice/` from it, preserving retained Voice Epochs 1–3, and
-deleting dead `barge-in` code.
+`site/src/lib/voice/`, `quest.toml`, and `test_cache.py` from it while
+preserving retained Voice Epochs 1–3 and existing `barge-in` scorer plumbing.
 
 ## Plan
 
@@ -29,44 +29,48 @@ Implementation steps:
     6), scenario `kinds`/`not` applicability, table group & display order,
     `publish/report.py` column/scale flags, `runner/quick.py` inclusion, and
     `since_schema` version.
-  - Declare Voice epochs (`active` + optional `staged`, schema version, policy
-    path) in `profiles/voice/epochs.toml` and add `--epoch` to
-    `runner/voice/run.py` so staged epochs (such as Voice Epoch 4) run cleanly
-    without editing `justfile`, `quest.toml`, or hardcoded `voice-epoch-N` paths
-    in `runner/voice/matrix.py`.
+  - Declare Voice epochs (`active = 3`, plus optional `staged`, schema version,
+    and policy path) in `profiles/voice/epochs.toml`, and add `--epoch` to
+    `runner/voice/run.py` and `grader/voice/calibrate.py` (replacing the
+    hardcoded `profiles/voice-epoch-3/policy.toml` in `grader/voice/calibrate.py`
+    and `runner/voice/matrix.py`).
+  - Update `justfile`, `quest.toml` (`[tests.voice-corpus]` and
+    `[tests.voice-corpus-live]` paths), and `test_cache.py` so edits under
+    `profiles/voice/**` and any `profiles/voice-epoch-*/**` invalidate cached
+    grader tests automatically without editing `quest.toml` on every epoch
+    bump.
 - **Drive every Voice consumer from the registry**:
   - `grader/voice/report.py`: replace manual per-metric validation ladders with
     schema-driven validation while retaining full compatibility with published
-    Voice Epochs 1–3 (`schema_version` 1–20 once PR `#257` lands).
+    Voice Epochs 1–3 (`schema_version` 1–20) and keeping the existing
+    `barge-in` scorer, validation, and calibration code intact for the planned
+    `0.23` barge-in epoch (`quest/m2/README.md`, `VISION.md`).
   - `publish/voice.py` & `publish/report.py`: generate metric definitions,
     `with` checks, table groups/order, and `COLUMNS`/`CALLER`/`ANSWER`/`SCALE`
-    from the registry, embed resolved table metadata into `run.json`, and allow
-    `publish report` to render any retained epoch from its own `run.json`.
+    from the registry, embed resolved table metadata into new `run.json`
+    bundles, and fall back to `profiles/voice/schema.toml` keyed by `(epoch,
+    schema_version)` when rendering retained Epoch 1–3 `run.json` files that
+    were published without embedded table metadata or `kinds`/`not` tags.
   - `site/src/lib/data.ts` & `site/src/lib/voice/run.ts`: read `TABLES`,
-    `with` pairings, and epoch/schema acceptance from `run.json` + the shared
-    registry instead of duplicating metric lists and version numbers in TS.
+    `with` pairings, and epoch/schema acceptance from `run.json` (with
+    registry fallback for retained Epochs 1–3) instead of duplicating metric
+    lists and version numbers in TS.
   - `runner/quick.py` & `publish/synthetic_voice.py`: derive Voice summary keys
     and synthetic metric stubs from the registry instead of parallel hardcoded
     lists.
-- **Delete dead `barge-in` code**:
-  - Remove unreachable `barge-in` scoring, validation, calibration, and
-    synthetic paths from `grader/voice/score.py` (`_barge_in_metrics`,
-    `barge_in_onset_ms`), `grader/voice/report.py`, `grader/voice/calibrate.py`,
-    `grader/test_voice.py`, and `publish/voice.py` (zero `barge-in` scenarios
-    exist in any `profiles/voice-epoch-*/policy.toml`). Keep validation
-    compatible with any retained published Voice Epoch 1–3 `report.json` that
-    contains null `barge_in_*` / `post_interrupt_*` fields.
 - **Validation**:
-  - Verify existing Voice Epoch 1, 2 (and 3 if PR `#257` has landed) `run.json`
-    fixtures still parse, validate, report, and build the site identically.
+  - Test against real retained Voice Epoch 1–3 `run.json` fixtures (without
+    embedded table metadata) to verify `publish/report.py` and `site/` render
+    them identically alongside new registry-backed bundles.
   - Add a regression test asserting that adding a test metric in `schema.toml`
     propagates automatically to validation, `publish/voice.py`,
-    `publish/report.py`, and `site/` without editing consumer tables.
+    `publish/report.py`, and `site/` without editing consumer tables, and that
+    `grader/voice-calibrate --epoch` loads the selected epoch's policy.
   - Run `just check` and `just ci`.
 
 ## Hosts
 
-- linux - Voice grader, runner, publish, and site tests run on Linux
+- linux - Voice grader, calibrator, runner, publish, and site tests run on Linux
 
 ## Related
 

@@ -4,10 +4,10 @@
 
 Eliminate redundant builds, multi-GB input re-stamping, and forced
 single-threaded A/V grading in `runner/quick.py`, `runner/__main__.py`,
-`runner/voice/run.py`, and `runner/batch.py` so `just quick --baseline` runs in
-one batched pass per suite, reuses immutable cached stamped fixtures, scales
-grader threads to available cores, and emits machine-readable `quick.json`
-summaries for agents and PR workflows.
+`runner/voice/run.py`, and `runner/batch.py` so `just quick` runs in one
+batched pass per suite, reuses digest-verified cached stamped fixtures, scales
+grader threads to available cores, and emits neutral machine-readable
+`quick.json` summaries for agents and PR workflows.
 
 ## Plan
 
@@ -31,16 +31,19 @@ Implementation steps:
     `_run_voice` with one batched `av_runner.run(...)` and one batched
     `voice_runner.run_voice(...)` call so `build()` and fixture stamping run
     once per suite instead of up to 14 times.
-  - Emit a machine-readable `quick.json` beside the terminal table and reuse
-    `publish/diff.py`-compatible comparison formatting for `--compare` so
-    agents and upstream `moq`/`kodecs` PR workflows can parse deltas directly.
-- **Cache immutable stamped inputs under `$BENCH_CACHE_DIR/stamped/`**:
+  - Emit a machine-readable `quick.json` beside the terminal table with plain
+    `{ old, new, delta }` values for `--compare`—never applying
+    `publish/diff.py:shift()` or `improvement`/`regression` verdict labels to
+    single-seed runs (`AGENTS.md` Rule 7).
+- **Cache digest-verified stamped inputs under `$BENCH_CACHE_DIR/stamped/`**:
   - Key stamped A/V Y4M/WAV and Voice WAV directories by a deterministic hash
     of the pinned corpus manifest, stamper code/constants, and requested
-    durations.
-  - Lock cached stamped files `0444` and preserve `runner/supervisor.py`'s
-    `ctimes()` immutability verification so no adapter can ever tamper with
-    cached inputs (`AGENTS.md` Rule 4).
+    durations, storing per-file SHA-256 digests in the cache entry manifest.
+  - Verify every cached file's SHA-256 digest on every cache hit (matching
+    `grader/stamp.py:fetch()`), keep `0444` permissions and
+    `runner/supervisor.py`'s `ctimes()` check during capture, and immediately
+    evict the cache entry if `verify_inputs()` ever detects tampering
+    (`AGENTS.md` Rule 4).
 - **Scale diagnostic grader threads (`runner/batch.py`)**:
   - Replace hardcoded `"--threads", "1"` in `measure()` with
     `max(1, physical_cores // workers)` so `workers == 1` diagnostic runs
@@ -49,11 +52,13 @@ Implementation steps:
 - **Validation**:
   - Add unit tests in `runner/test_runner.py`, `runner/test_batch.py`, and
     `runner/test_voice.py` covering repeatable CLI selectors, stamped-cache
-    hit/invalidation and `0444` immutability, dynamic `--threads`, and
-    `quick.json` generation.
-  - Measure wall-clock time of `just quick --baseline` on an 8-core Linux host
-    before/after and confirm the single-seed MoQ + baseline loop approaches the
-    ~5-minute target in `VISION.md`.
+    SHA-256 verification and eviction on tamper, dynamic `--threads`, and
+    neutral `quick.json` `{ old, new, delta }` output.
+  - Measure wall-clock time on an 8-core Linux host before/after and confirm
+    single-adapter `just quick` (165 s real-time A/V capture + 4 Voice calls +
+    multi-core grading) lands near the ~5-minute `VISION.md` target, with
+    `just quick --baseline` (two adapters, ~330 s real-time A/V capture + 8
+    Voice calls) bounded tightly by real-time capture duration (~8–9 minutes).
   - Run `just check` and `just ci`.
 
 ## Hosts
