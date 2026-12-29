@@ -190,12 +190,15 @@ class VoiceRunner(Isolated):
         from .voice import run as voice
         from .voice.matrix import VoiceRow
         program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
-        with (patch.object(VoiceRow, "executable", program),
-              patch.object(voice, "voice_inputs", lambda *_: subprocess.run([stamp], check=True))):
-            voice.build([program])
-            with self.assertRaises(subprocess.CalledProcessError):
-                voice.run_voice(self.root / "output")
-
+        with patch.object(VoiceRow, "executable", program), patch.object(voice, "voice_inputs", lambda *_: subprocess.run([stamp], check=True)):
+            for status, expected in ((0, ["build"]), (1, ["build"])):
+                log = self.root / "log"
+                log.write_text("")
+                script(program.with_name("build"), f"echo build >> {log}; exit {status}")
+                with self.subTest(status=status):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        voice.run_voice(self.root / "output")
+                    self.assertEqual(log.read_text().split(), expected)
     def test_repeatable_voice_selectors(self):
         argv = ["voice", str(self.root / "out"), "--adapter", "moq-js-direct", "--adapter", "ws-opus",
                 "--profile", "nat-rebind", "--profile", "aec", "--profile", "nat-rebind", "--seed", "1"]

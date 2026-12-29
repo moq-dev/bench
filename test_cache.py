@@ -197,6 +197,8 @@ class CacheScopes(unittest.TestCase):
             elif name == "voice-runner":
                 # The registry checks execute permission without importing the launchers.
                 patterns = ["adapters/voice-*/run"]
+            elif name == "build-live":
+                patterns = ["adapters/moq-js-*", "adapters/moq-native*", "adapters/moq_relay.py", "adapters/webrtc-*", "adapters/chromium/**", "adapters/live_slots.py", "adapters/test_build.py"]
             else:
                 patterns = ["adapters/**"]
             with self.subTest(task=name):

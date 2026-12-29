@@ -177,10 +177,11 @@ def reports(root: Path, completed: dict, cells, seeds, fingerprint):
 
 
 import re
+from .netns import mismatch
 PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
 def verify_backend(key: str, name) -> None:
     if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
-        raise ValueError(f"missing {key} backend")
+        raise mismatch(key, "observed backend", name, f"missing {key} backend")
     if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
-        raise ValueError(f"hardware {key} backend")
+        raise mismatch(key, "software backend", name, f"hardware {key} backend")

@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import sys
 import tempfile
 import tomllib
@@ -11,23 +10,15 @@ from pathlib import Path
 from . import netns, presentation, simulcast
 from .matrix import MOQ_REV, POLICY, ROOT, ROWS, Cell
 from .netns import mismatch, now
+from .common import PIN, verify_backend
 from .supervisor import launch
 
 ROLES = {"impaired": (netns.IMPAIRED_IP, netns.PEER_IP), "peer": (netns.PEER_IP, netns.IMPAIRED_IP)}
 LINKS = {"up": netns.Link("veth-a"), "down": netns.Link("veth-b", "peer")}
-PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 WIRE_MS = 100
 # A single missed sample is invalid. Keep this tied to the sampling cadence,
 # rather than the much wider impairment-step lateness allowance.
 WIRE_GAP_MS = 150
-
-
-def verify_backend(key: str, name) -> None:
-    """Require a named software codec implementation on the capture host."""
-    if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
-        raise mismatch(key, "observed backend", name, f"missing {key} backend")
-    if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
-        raise mismatch(key, "software backend", name, f"hardware {key} backend")
 
 
 def endpoint(address, ip):

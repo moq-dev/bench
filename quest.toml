@@ -27,7 +27,7 @@ run = "quest check"
 
 [tests.grader]
 tier = "pr"
-paths = ["grader/*.py", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "runner/common.py"]
+paths = ["grader/*.py", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "runner/common.py", "runner/netns.py"]
 run = "python3 -m unittest -v grader.test_golden"
 
 [tests.runner]
@@ -52,7 +52,7 @@ run = "python3 -m unittest -v adapters.test_install_scripts"
 
 [tests.simulcast]
 tier = "pr"
-paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock", "runner/common.py"]
+paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock", "runner/common.py", "runner/netns.py"]
 run = "python3 -m unittest -v runner.test_simulcast"
 
 [tests.voice-corpus]
@@ -87,8 +87,9 @@ run = "python3 -m unittest -v adapters.test_live_slots"
 
 [tests.moq-native]
 tier = "gate"
+phase = "fast"
 paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/moq_relay.py", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/epoch-1/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py"]
-run = "python3 -m unittest discover -v -s adapters/moq-native"
+run = "python3 -m unittest discover -v -s adapters/moq-native -p test_adapter.py"
 
 [tests.chromium-audio]
 tier = "pr"
@@ -108,7 +109,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 # It compiles, so it stays out of the fast phase.
 [tests.build-live]
 tier = "gate"
-paths = ["adapters/moq-js-*", "adapters/moq-native*", "adapters/moq_relay.py", "adapters/webrtc-*", "adapters/chromium/**", "adapters/live_slots.py", "adapters/test_build.py", "runner/**", "grader/**", "profiles/epoch-*/**", "site/scripts/install", "flake.lock", "adapters/**"]
+paths = ["adapters/moq-js-*", "adapters/moq-native*", "adapters/moq_relay.py", "adapters/webrtc-*", "adapters/chromium/**", "adapters/live_slots.py", "adapters/test_build.py", "runner/**", "grader/**", "profiles/epoch-*/**", "site/scripts/install", "flake.lock"]
 run = "python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
@@ -166,6 +167,7 @@ run = "go test -C adapters/voice-websocket-tcp ./..."
 
 [tests.voice-websocket-tcp-netem]
 tier = "gate"
+phase = "fast"
 paths = ["adapters/voice-websocket-tcp/**", "adapters/compile.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py"]
 run = "python3 -m unittest discover -v -s adapters/voice-websocket-tcp"
 
@@ -177,11 +179,13 @@ run = "node --test adapters/chromium/speaker.test.mjs"
 # Browsers play audio in real time here, so run before the builds that would starve them.
 [tests.voice-moq-js]
 tier = "gate"
+phase = "fast"
 paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/moq_relay.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-js"
 
 [tests.voice-webrtc-chrome]
 tier = "gate"
+phase = "fast"
 paths = ["adapters/voice-webrtc-chrome/**", "adapters/voice_session.py", "adapters/chromium/*.mjs", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py"]
 run = "python3 -m unittest -v adapters.voice-webrtc-chrome.test_adapter"
 
@@ -195,6 +199,21 @@ tier = "gate"
 after = ["voice-moq-native"]
 paths = ["adapters/voice-moq-native/**", "adapters/compile.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
+
+[tests.voice-moq-js-unit]
+tier = "pr"
+paths = ["adapters/voice-moq-js/test_evidence.py", "adapters/voice-moq-js/evidence.py", "adapters/voice-moq-js/clock.ts", "grader/audio.py", "grader/voice/clock.py", "grader/voice/rir.py", "adapters/**", "runner/**", "grader/**", "profiles/**", "flake.lock"]
+run = "python3 -m unittest discover -v -s adapters/voice-moq-js -p test_evidence.py"
+
+[tests.voice-webrtc-chrome-unit]
+tier = "pr"
+paths = ["adapters/voice-webrtc-chrome/test_adapter.py", "adapters/voice-webrtc-chrome/test_manifest.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/**", "grader/**", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "adapters/**", "profiles/**"]
+run = "python3 -m unittest discover -v -s adapters/voice-webrtc-chrome -p test_manifest.py"
+
+[tests.moq-native-unit]
+tier = "pr"
+paths = ["adapters/moq-native/test_adapter.py", "adapters/moq-native/**", "adapters/moq_relay.py", "runner/**", "grader/**", "profiles/epoch-1/**", "flake.lock", "adapters/**", "profiles/**"]
+run = "python3 -m unittest discover -v -s adapters/moq-native -p test_unit.py"
 
 [tests.publish]
 tier = "pr"
