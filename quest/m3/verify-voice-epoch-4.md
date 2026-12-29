@@ -81,7 +81,7 @@ Implementation steps:
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
 - [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - `nat-rebind`, per-seed blackout offsets, and centralized clocks must land before rehearsal
-- Complete and record the LiveKit #250 107% WER diagnosis before Epoch 4 cutover, as specified in the AEC verification step above.
+- [Voice Epoch 4: diagnose the LiveKit AEC gap](/quest/m3/voice-epoch-4-aec-room.md) - complete and record the LiveKit #250 107% WER diagnosis before Epoch 4 cutover
 
 ## Hosts
 
