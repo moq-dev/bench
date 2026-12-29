@@ -452,7 +452,7 @@ class Contention:
         self.previous = None
         self.saturated = False
 
-    def check(self, current):
+    def check(self, current, *, live=False):
         if not isinstance(current, dict) or type(current.get("time_ns")) is not int:
             raise ValueError("invalid host.jsonl time_ns")
         worst = current.get("max_wait")
@@ -463,7 +463,9 @@ class Contention:
             if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"invalid host.jsonl {key}")
         if worst["wait_ms"] > MAX_WAIT_MS:
-            raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core: {worst}")
+            # Only the live monitor owns the thread details. Saved text must stay out of the upload log.
+            details = f": {worst}" if live else ""
+            raise ContendedHost(f"contended host: a thread waited {worst['wait_ms']:.1f} ms for a core{details}")
         previous = self.previous
         self.previous = current
         if previous is None:
@@ -504,7 +506,7 @@ def monitor(capture: subprocess.Popen, path: Path, min_idle_pct: float, sample=s
             capture.poll()
             if capture.returncode:
                 raise subprocess.CalledProcessError(capture.returncode, capture.args)
-            contention.check(current)
+            contention.check(current, live=True)
             if capture.returncode is not None:
                 return
             # A wide gap between scans loosens the bound on a wait, so other work must not add to it.

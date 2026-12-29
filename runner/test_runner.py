@@ -554,6 +554,10 @@ class Runner(Folder):
         row = dict(time_ns=1, cpu_s=1, idle_s=1, steal_s=1, used_bytes=100, max_wait=dict(wait_ms=host.MAX_WAIT_MS))
         path.write_text(host_log(idle=5, wait=host.MAX_WAIT_MS))
         host.verify_log(path, 5)
+        path.write_text(json.dumps(dict(row, max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1, name="untrusted thread"))))
+        with self.assertRaisesRegex(host.ContendedHost, "waited") as caught:
+            host.verify_log(path, 5)
+        self.assertNotIn("untrusted thread", str(caught.exception))
         for change in [dict(time_ns=1), dict(time_ns=0), dict(time_ns=2.0), dict(time_ns=True),
                        dict(max_wait={}), dict(max_wait=dict(wait_ms=-1)), dict(max_wait=dict(wait_ms=math.nan)),
                        dict(used_bytes=-1), dict(used_bytes=math.inf), dict(cpu_s=True), dict(idle_s=math.nan),
