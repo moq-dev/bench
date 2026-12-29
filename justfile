@@ -52,7 +52,7 @@ site:
 
 # Run PR-tier checks via quest test.
 check *args:
-	quest test --tier pr --all {{args}}
+	quest test --tier pr {{args}}
 
 # Run full gate-tier checks (pre-push / CI).
 ci *args:

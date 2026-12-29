@@ -58,6 +58,11 @@ Implementation steps:
     `publish/run.py` publishes—and replace direct-row `peer_history`
     migration enforcement in `runner/voice/network.py` with the runner-owned
     veth flow observer's `10.231.0.1 -> 10.231.0.3` transition tracking.
+  - Verify the kernel address rotation separately from live flow migration.
+    Epoch 3 requires a positive transition count. For Epoch 4, test a shipped
+    stack that stays on the old address as well as one that migrates. Preserve
+    `rebinds = 0` and `rebind_detected_ms = null` for non-recovery and grade
+    the outage under the existing Voice contract.
   - Delete `localHop()` (`/proc/net/udp` parsing) from
     `adapters/chromium/driver.mjs`.
 - **Validation**:

@@ -40,9 +40,10 @@ Implementation steps:
     blackout/reconnect when no subscriber is attached yet), wait for the
     subscriber to attach (`until(encoder.out.active, Boolean)`) before calling
     `broadcast.close()` so a turn is never closed before the agent reads it.
-  - Verify all `voice-moq-js` live profiles (`clean`, `cold`, `echo`,
-    `blackout-*`, `nat-rebind`) deliver the complete final word with zero
-    clipping.
+  - Verify the flush preserves the final word on connected and recovered
+    calls. For Epoch 4 `nat-rebind` non-recovery, let the existing stop signal
+    end the subscriber wait and preserve the measured outage, including a
+    reply with zero decoded frames.
 - **Delete all `.prototype` monkey-patches across MoQ JS adapters**:
   - `adapters/moq-js-relay/page.js`: remove `observe()` prototype wrappers on
     `VideoEncoder.prototype.encode`, `VideoDecoder.prototype.decode`, and
@@ -56,8 +57,8 @@ Implementation steps:
   - `adapters/voice-moq-js/page.js`: remove `observe()` prototype wrappers on
     `AudioEncoder.prototype.encode` and `AudioDecoder.prototype.decode`,
     verifying runtime execution via `encoder.out.stats.peek()` and
-    `player.audio.out.stats.peek()` (`frames > 0`) alongside native WebCodecs
-    constructor checks, emitting `"WebCodecs AudioEncoder"` and
+    `player.audio.out.stats.peek()` (positive frame counts for media actually
+    sent or received) alongside native WebCodecs constructor checks, emitting `"WebCodecs AudioEncoder"` and
     `"WebCodecs AudioDecoder"`.
   - `adapters/voice-moq-js/agent.ts`: remove `backend()` prototype wrappers on
     `globalThis.AudioEncoder.prototype.encode` and
