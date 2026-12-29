@@ -23,7 +23,9 @@ AV_BASELINE = "webrtc-chrome-p2p"
 AV_SCENARIOS = ("clean", "cellular-step", "av-bloat")
 VOICE_DEFAULT = "moq-js-direct"
 VOICE_BASELINE = "webrtc-chrome-tuned"
-VOICE_PROFILES = ("clean", "blackout-1500-mid", "tts-blackout-2000", "nat-rebind")
+VOICE_PROFILES = ("clean", "blackout-1500-mid",
+                  "tts-blackout-1500" if registry.SELECTED.number >= 4 else "tts-blackout-2000",
+                  "nat-rebind")
 
 AV_METRICS = (
     ("vmaf", "video.vmaf.mean"),

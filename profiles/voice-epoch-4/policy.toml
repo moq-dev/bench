@@ -5,7 +5,7 @@ seeds = [1, 2, 3]
 min_idle_pct = 5
 min_speech_coverage_pct = 98
 # ViSQOL speech mode on unstamped references and pilot-cancelled captures.
-# The pinned VOIP/time-stretch floor is 3.436, while the PLC control is 3.207.
+# The lowest pinned reply score is 3.436 (downlink-reply-01, VOIP 32 kbps, +10% stretch).
 min_visqol_mos = 3.4
 max_wer = 0.2
 min_entity_accuracy_pct = 98
@@ -75,6 +75,7 @@ blackout_ms = 500
 after_ttfa_ms = 500
 up = { delay = "20ms" }
 down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+# As long as the caller's long dropout, so the two halves of a call can be compared.
 [scenarios.tts-blackout-1500]
 anchor = "first-audio"
 kind = "downlink-blackout"

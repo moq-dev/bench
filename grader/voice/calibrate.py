@@ -324,8 +324,7 @@ def alignment_checks(stamped, assets):
     failures = [f"{row['asset']}: {name} covers only {value:.1f}%" for row in rows for name, value in row["stretched"].items() if value < floor]
     # Clean grades quality on replies only.
     failures += [f"{row['asset']}: {name} ViSQOL {value}" for row in rows if row["asset"] in REPLIES
-                 for name, value in row["quality"].items()
-                 if value is None or value < POLICY["min_visqol_mos"]]
+                 for name, value in row["quality"].items() if value is None or value < POLICY["min_visqol_mos"]]
     failures += [f"{row['asset']}: {item['length_ms']} ms {item['kind']} passes the Clean floor" for row in rows for item in row["losses"] if item["coverage_pct"] >= floor]
     return rows, failures + credit_failures(rows)
 
