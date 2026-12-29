@@ -122,6 +122,10 @@ Implementation steps:
     and zero flaky or weakened checks.
   - Run `just check` and `just ci`.
 
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - edits `grader/audio.py:locate()` and `grader/voice/align.py` used by A/V `grader/grade.py:104`, so wait until A/V Epoch 1 launches to keep the A/V rehearsal path frozen
+
 ## Hosts
 
 - linux - FFmpeg, VMAF, ViSQOL, and libopus unit test timing and verification run on Linux

@@ -57,9 +57,12 @@ Decided 2026-12-29 (afk, /quest-afk):
   defaults in production `grade()` for test convenience).
 - ✅ Require `downlink.wav` to exist in `grade()` (supporting an explicit empty
   `downlink.wav` only when Voice Epoch 4 non-recovered `nat-rebind` explicitly
-  opts in through the shipped `metadata.rebind_outage` contract) and
+  opts in through the persisted non-recovery evidence contract defined by
+  [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md),
+  without relying on unpublished `metadata.json`) and
   require `uplink` + `downlink` in `grader/voice/report.py:validate()` for
-  current schema versions (rejected: allow missing `downlink` silently).
+  current schema versions (rejected: allow missing `downlink` silently; depend
+  on reverted `#278`'s unpublished `metadata.rebind_outage` flag).
 - ✅ Lock only **actually published** historical epoch files via a checked-in
   `profiles/LOCK.json` verified in PR-tier tests (`voice-epoch-1`,
   `voice-epoch-3`, and `epoch-1` once `m1/site-and-schedule.md` launches —
@@ -105,9 +108,10 @@ Implementation steps:
     actually published immutable epoch file
     (`profiles/voice-epoch-1/policy.toml`, `profiles/voice-epoch-3/policy.toml`,
     and `profiles/epoch-1/{policy,scenarios}.toml` once A/V Epoch 1 publishes —
-    omitting unpublished `profiles/voice-epoch-2/policy.toml`, optionally
-    marking `published = false` on Epoch 2 in `profiles/voice/epochs.toml` so
-    the lock check distinguishes published vs retired-unpublished epochs).
+    omitting unpublished `profiles/voice-epoch-2/policy.toml`), and mark
+    `published = false` on `[epochs.2]` in `profiles/voice/epochs.toml` so
+    the lock check deterministically distinguishes published vs
+    retired-unpublished epochs.
   - Add a PR-tier test (covered by `quest.toml` on `profiles/**`, `grader/**`,
     `site/src/lib/data.ts`) verifying:
     - Every file listed in `profiles/LOCK.json` matches its recorded SHA-256.
@@ -138,3 +142,4 @@ Implementation steps:
 ## Related
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - relies on explicit pilot metadata from `corpus.json` so Epoch 4 never falls back to Epoch 1's 8-sample pilot
+- [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - defines the persisted non-recovery evidence contract for empty `downlink.wav`

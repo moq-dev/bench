@@ -19,9 +19,9 @@ audit:
 
 - **Fix `runner/build_cache.py` symlink & publish-order bugs (#266)**:
   - In `_permissions()` (`runner/build_cache.py:19-26`), skip symlinks
-    (`if child.is_symlink(): continue`) so `site/node_modules`'s `.bin/*` and
-    workspace symlinks never crash on dangling targets or mutate permissions
-    outside the cache entry.
+    (`if child.is_symlink(): continue`) as a guard so symlinked directories
+    inside `site/node_modules` never have permissions mutated outside the cache
+    entry.
   - Apply `_permissions()` to children inside `staged` **before** atomic
     `staged.rename(entry)` (`runner/build_cache.py:49-50`), tightening `entry`
     itself immediately after rename so an interruption never publishes a
@@ -67,11 +67,11 @@ audit:
     `registry.choose(parser)` (`--epoch`) and `--cache`, and call
     `check_support()`, `perceptual.prefetch()`, and `model_dir()` upfront
     before building adapters or stamping multi-GB inputs.
-  - Add a per-cache `flock` under `$BENCH_CACHE_DIR/stamped/` in
-    `runner/stamped.py`, include `runner/stamped.py` and Voice policy stamping
-    parameters in `_key()`, and store A/V stamped clips per duration (so
-    `smoke` `[40]`, `quick` `[40, 60, 70]`, and `av` `[40, 60, 65, 70]` reuse
-    shared duration directories instead of duplicating 20–30+ GB of Y4M).
+  - In `runner/stamped.py`, include `runner/stamped.py` and Voice policy
+    stamping parameters in `_key()`, and store A/V stamped clips per duration
+    (so `smoke` `[40]`, `quick` `[40, 60, 70]`, and `av` `[40, 60, 65, 70]`
+    reuse shared duration directories instead of duplicating 20–30+ GB of Y4M;
+    no extra `flock` is needed because both runners already hold `exclusive()`).
   - Split/cap `--threads` between concurrent `video.measure` (`libvmaf`) and
     `render` (`x264`) inside `grader/grade.py:106-114` / `runner/batch.py:97`
     so diagnostic runs do not oversubscribe cores >2× (e.g., passing

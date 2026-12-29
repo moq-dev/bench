@@ -22,27 +22,28 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit):
 
 - ✅ Make Voice Epoch 4 the complete, long-lived Voice methodology reset before
-  cutover (avoiding an immediate Voice Epoch 5): include full `#269` (reply
-  added-delay metric, `1500 ms` at `start`/`mid`/`end` + `500 ms` at `mid`,
-  swept across `[100, 1000, 5000]`, with kernel-verified `already_buffered`
-  anti-bypass for `placement = "end"`), fix `speech_arrived_ms` chunk-end
-  straddle bias, re-gate all `kind == "clean"` cells (`clean-max-100`,
-  `clean-max-5000`) under objective Clean integrity gates (`AGENTS.md` Rule 4),
-  require 16 kbps Opus & telephone-band ViSQOL rejection proof before accepting
-  any `min_visqol_mos` adjustment in `#279`, and confirm `(1500, -6)` AEC
-  separation of uncancelled MoQ JS in `#277` (rejected: defer `#269` to Epoch 5
-  or omit reply sweeps; weaken ViSQOL floor without degraded-codec proof).
+  cutover (avoiding an immediate Voice Epoch 5): include `#269` (reply
+  added-delay metric, `1500 ms` at `start`/`mid`/`end` + `500 ms` at `mid` at
+  the default setting since `max_latency_ms` covers only caller uplink, with
+  kernel-verified `already_buffered` anti-bypass for `placement = "end"`), fix
+  `speech_arrived_ms` chunk-end straddle bias, re-gate all `kind == "clean"`
+  cells (`clean-max-100`, `clean-max-5000`) under objective Clean integrity
+  gates (`AGENTS.md` Rule 4), require 16 kbps Opus & telephone-band ViSQOL
+  rejection proof before accepting any `min_visqol_mos` adjustment in `#279`,
+  and confirm `(1500, -6)` AEC separation of uncancelled MoQ JS in `#277`
+  (rejected: defer `#269` to Epoch 5; sweep reply dropouts on an unused uplink
+  limit; weaken ViSQOL floor without degraded-codec proof).
 
 Implementation steps:
 
 - **Add pre-cutover `nixos` rehearsal support to `.github/workflows/bench.yml`**:
   - Add an optional `epoch` `workflow_dispatch` input honored **only** when
     `action == 'rehearse'`, forwarding `--epoch <N>` to **both**
-    `python3 -m runner.voice` and `python3 -m publish check --suite voice` (adding
-    `--epoch` support to `publish/voice.py` / `publish/__main__.py` for
-    rehearsals), so staged Voice Epoch 4 can be measured and validated
-    end-to-end on the `nixos` benchmark host **before** flipping `active = 4`
-    on `main`.
+    `python3 -m runner.voice` and `python3 -m publish check --suite voice`
+    (consuming the `publish/__main__.py` `--epoch` flag wired in
+    [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md)),
+    so staged Voice Epoch 4 can be measured and validated end-to-end on the
+    `nixos` benchmark host **before** flipping `active = 4` on `main`.
 - **Rehearse the full staged Voice Epoch 4 matrix (`--epoch 4`)** on Linux /
   `nixos` and verify:
   - Every Clean seed (`clean`, `clean-max-100`, `clean-max-5000`) passes
@@ -53,10 +54,10 @@ Implementation steps:
     preserves stack-observed `rebind_detected_ms` (even when `rebinds == 0`,
     or `null` when undetected), and scores non-migrating stacks honestly
     without voiding the run (`#248`).
-  - Uplink `blackout-*` (`start_ms` offsets `[0, 150, 350]` ms) and downlink
-    `tts-blackout-*` (`1500 ms` at `start`/`mid`/`end`, `500 ms` at `mid`,
-    swept across `[100, 1000, 5000]`) pass all anti-bypass checks (including
-    `unsent_share >= 0.5` on `start`/`mid` and kernel-verified
+  - Uplink `blackout-*` (`start_ms` offsets `[0, 150, 350]` ms, swept across
+    `[100, 1000, 5000]`) and downlink `tts-blackout-*` (`1500 ms` at
+    `start`/`mid`/`end`, `500 ms` at `mid`) pass all anti-bypass checks
+    (including `unsent_share >= 0.5` on `start`/`mid` and kernel-verified
     `already_buffered` on `end`), and report `downlink.added_delay_ms` cleanly
     (`#249`, `#269`, `#270`).
   - `aec` runs all browser rows through `adapters/chromium/room.py` with full
@@ -100,7 +101,8 @@ Implementation steps:
 - [Voice Epoch 4: deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - per-seed blackout offsets (`#249`) must land before rehearsal
 - [Voice Epoch 4: shared harness agent clocks, speech_arrived_ms fix, and Clean sweep gate](/quest/m3/voice-epoch-4-agent-clocks.md) - shared clocks, `speech_arrived_ms` fix, and Clean sweep gating must land before rehearsal
 - [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) must land before rehearsal
-- [Voice Epoch 4: reply-dropout added-delay metric and start/mid/end latency sweep](/quest/m3/voice-epoch-4-reply-dropouts.md) - reply added-delay metric and sweep (`#269`) must land before rehearsal
+- [Voice Epoch 4: reply-dropout added-delay metric and start/mid/end placements](/quest/m3/voice-epoch-4-reply-dropouts.md) - reply added-delay metric and start/mid/end placements (`#269`) must land before rehearsal
+- [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md) - provides `publish/__main__.py` `--epoch` wiring used by pre-cutover `bench.yml` rehearsals
 
 ## Hosts
 
@@ -113,4 +115,4 @@ Implementation steps:
 - [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room & calibration
 - [moq-dev/bench#251](https://github.com/moq-dev/bench/issues/251) - pilot vs. `buzz_ms`
 - [moq-dev/bench#252](https://github.com/moq-dev/bench/issues/252) - month abbreviations
-- [moq-dev/bench#269](https://github.com/moq-dev/bench/issues/269) - reply-dropout added delay & start/mid/end sweep
+- [moq-dev/bench#269](https://github.com/moq-dev/bench/issues/269) - reply-dropout added delay & start/mid/end placements

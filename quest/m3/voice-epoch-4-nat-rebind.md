@@ -21,8 +21,15 @@ Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit):
 Implementation steps:
 
 - **Stage `recovery_timeout_ms = 5000` in `profiles/voice-epoch-4/policy.toml`**
-  and forward `--epoch` and `--recovery-timeout-ms` to Voice adapters (and
-  `runner/fixtures/voice`) only when `epoch >= 4`.
+  and forward `--recovery-timeout-ms` alongside the canonical `--epoch` flag
+  (preserved by `revert-voice-epoch-4-rebind-and-clocks.md`) to Voice adapters
+  and `runner/fixtures/voice` when `epoch >= 4`.
+- **Update `AGENTS.md` Rule 2 and `runner/voice/README.md` for Voice Epoch 4**:
+  - Update `AGENTS.md` Rule 2 and `runner/voice/README.md` to state that Voice
+    Epoch 3 requires a positive live-flow transition count, while Voice Epoch 4
+    permits a shipped stack to remain on the old address (`rebinds = 0`),
+    preserves any genuinely observed `rebind_detected_ms` (or `null` when
+    undetected), and grades the resulting outage.
 - **Fix every Voice adapter cleanly for Epoch 4 `nat-rebind` (keeping Epoch 3
   unchanged)**:
   - Disable adapter-authored netlink/interface-change watchers and manual
@@ -97,10 +104,14 @@ Implementation steps:
     `grader/test_voice.py`, `publish/test_publish.py`, and
     `site/test/voice.test.ts` covering migrated, non-recovered, and `--resume`
     Epoch 4 `nat-rebind` cells plus unchanged Epoch 3 behavior.
-  - Add **live Linux `tc netem` Epoch 4 `nat-rebind` tests** exercising both
-    migrating (`voice-moq-native` / `voice-webrtc-*`) and non-migrating
-    (`voice-websocket-tcp`, `voice-moq-js`) stacks end-to-end (including clean
-    empty-downlink grading and contract validation).
+  - Add **live Linux `tc netem` Epoch 4 `nat-rebind` tests** exercising both a
+    stack whose shipped SDK migrates (`voice-webrtc-livekit` /
+    `voice-webrtc-chrome`) and non-migrating shipped stacks
+    (`voice-websocket-tcp`, `voice-moq-js`, and `voice-moq-native` — since
+    `voice-moq-native`'s `Client::rebind` currently lives in its adapter
+    address-polling loop, it is non-migrating on Epoch 4 until upstream
+    `moq-dev/moq` ships built-in migration) end-to-end, including clean
+    empty-downlink grading and contract validation.
   - Run `just check` and full `just ci` cleanly on Linux.
 
 ## Required

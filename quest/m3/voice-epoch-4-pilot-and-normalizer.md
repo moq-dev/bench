@@ -60,6 +60,10 @@ Implementation steps:
     speech still fall cleanly below the proposed floor before lowering it.
   - Run `just check` and `just ci`.
 
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - edits `grader/audio.py` and `grader/stamp.py` shared with A/V, so wait until A/V Epoch 1 launches to keep the A/V rehearsal path frozen
+
 ## Hosts
 
 - linux - Voice corpus calibration, Opus/ViSQOL, and grader tests run on Linux

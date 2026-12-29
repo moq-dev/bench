@@ -30,8 +30,9 @@ scoped and preserve published Epoch 1 & Voice Epoch 1/3 schemas):
   - Flush `sys.stderr` alongside `sys.stdout` before `os.execve` in `choose()`
     (`grader/voice/registry.py:125`).
   - Wire `registry.choose(parser)` (`--epoch`) into `publish/__main__.py`
-    (refusing `publish upload` on a staged epoch while allowing `publish check`
-    and `publish preview` for staged rehearsals).
+    (sole owner of this wiring, consumed by `verify-voice-epoch-4.md`'s
+    `bench.yml` rehearsal dispatch; refuse `publish upload` on a staged epoch
+    while allowing `publish check` and `publish preview` for staged rehearsals).
   - Align staged Epoch 4 visibility between Python (`readable_epoch`) and
     TypeScript (`site/src/lib/voice/registry.ts:15`): explicitly document and
     enforce one rule (site & `publish report` may render staged rehearsal
@@ -44,8 +45,10 @@ scoped and preserve published Epoch 1 & Voice Epoch 1/3 schemas):
     horizontally (`step = 838 / 7 = 119.7 px` currently clips bold headers and
     values).
   - Guard `data["groups"].get("reply")` in `publish/report.py:316` and
-    `voice.groups.reply?.scenarios.at(-1)` in `site/src/lib/llms.ts:20` so
-    partial previews lacking `reply` do not crash with `KeyError` / `TypeError`.
+    `voice.groups.reply?.scenarios.at(-1)` in `site/src/lib/llms.ts:20` (sole
+    owner of these missing-`reply` guards, referenced by
+    `voice-epoch-4-reply-dropouts.md`) so partial previews lacking `reply` do
+    not crash with `KeyError` / `TypeError`.
   - Fix `site/src/components/voice/Tradeoff.astro:91` (`ms <= ends.late`
     matching line 162's rendered mark so a tick drawn at `ms === ends.late`
     always shows its legend).
@@ -81,4 +84,5 @@ scoped and preserve published Epoch 1 & Voice Epoch 1/3 schemas):
 
 ## Related
 
-- [Voice Epoch 4: reply-dropout added-delay metric and start/mid/end latency sweep](/quest/m3/voice-epoch-4-reply-dropouts.md) - extends `publish/report.py` and `llms.ts` for Epoch 4 reply dropouts
+- [Voice Epoch 4: reply-dropout added-delay metric and start/mid/end placements](/quest/m3/voice-epoch-4-reply-dropouts.md) - extends `publish/report.py` and `llms.ts` for Epoch 4 reply dropouts using the missing-`reply` guards added here
+- [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - consumes the `publish/__main__.py` `--epoch` wiring added here
