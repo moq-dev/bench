@@ -163,7 +163,7 @@ def caller(args, work):
     if room:
         # The shared room owns both the PulseAudio sink and source. Its impulse response and
         # parameters are runner-owned inputs, while page.js only sees the live microphone track.
-        impulse_path = args.control_dir / "impulse.f32"
+        impulse_path = work / "impulse.f32"
         profile = args.aec_params
         impulse(read_wav(args.aec_rir_wav), profile["acoustic_delay_ms"], profile["echo_gain"]).tofile(impulse_path)
         room_path = work / "room.json"

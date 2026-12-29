@@ -37,14 +37,16 @@ four-row, three-seed publication is still required before Epoch 4 is cut over.
 
 The retained table must not be read as proof that WER or entity accuracy
 separates the uncancelled row. Fresh staged-point diagnostics found the
-following for MoQ JS direct. All three deterministic seeds fail the staged 20%
-WER ceiling, while entity accuracy alone is not a stable discriminator.
+following for MoQ JS direct. All three deterministic seeds exceed the staged
+20% Clean reference WER threshold, while entity accuracy alone is not a stable
+discriminator. These are AEC diagnostics, so the Clean threshold is descriptive
+here rather than a publication gate.
 
 | MoQ JS direct seed | WER | entity accuracy | double-talk WER | ERLE (dB) | result |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 94.1% | 55.6% | 60.0% | 1.27 | valid, fails WER and entity gates |
-| 2 | 47.1% | 100% | 20.0% | 1.33 | valid, fails WER gate |
-| 3 | 88.2% | 55.6% | 53.3% | 1.30 | valid, fails WER and entity gates |
+| 1 | 94.1% | 55.6% | 60.0% | 1.27 | valid, above Clean WER reference |
+| 2 | 47.1% | 100% | 20.0% | 1.33 | valid, above Clean WER reference |
+| 3 | 88.2% | 55.6% | 53.3% | 1.30 | valid, above Clean WER reference |
 
 The two single-factor LiveKit controls identify the primary cause of the old
 107% WER result. They use the same staged profile and one deterministic seed,
@@ -63,9 +65,9 @@ reproducing the 0% entity result. The ENR control is the strong causal signal
 for the #250 failure. The single lead control is consistent with a secondary
 effect, but its one-seed WER is within the spread of the retained staged
 captures, so it is not treated as independently established. The staged point
-keeps the lower ENR and the longer lead. MoQ JS WER fails the 20% ceiling in
-all three seeds, while Chrome default also misses that ceiling in the retained
-single-seed table. The entity column still needs a three-seed browser
+keeps the lower ENR and the longer lead. MoQ JS WER exceeds the 20% Clean
+reference in all three seeds, while Chrome default also exceeds that reference
+in the retained single-seed table. The entity column still needs a three-seed browser
 publication sweep before it can be used to rank the rows.
 
 Compared with that old point, the staged calibration's retained capture lowered
