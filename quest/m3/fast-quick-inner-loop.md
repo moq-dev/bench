@@ -67,4 +67,4 @@ Implementation steps:
 
 ## Related
 
-- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - removes the `_check_native_override` restriction in `runner/quick.py`
+- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - removes the `_check_native_override` restriction in `runner/quick.py`

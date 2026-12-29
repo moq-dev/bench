@@ -51,7 +51,11 @@ Implementation steps:
 - **Delete adapter-side sniffers and socket scrapers (`AGENTS.md` Rule 8)**:
   - Delete `Peers` (`AF_PACKET` raw socket sniffer) and `Hops` (`/proc/net/udp`
     poller) from `adapters/voice-moq-js/evidence.py`.
-  - Delete `ss -Huan` socket scraping from `adapters/moq-native/adapter.py`.
+  - Delete `ss -Huan` socket scraping (`hop()`) and adapter-reported
+    `accepted.json` IP-pair reliance from `adapters/moq-native/adapter.py` and
+    `adapters/moq-js-direct/run`, and replace direct-row `peer_history`
+    migration enforcement in `runner/voice/network.py` with the runner-owned
+    veth flow observer's `10.231.0.1 -> 10.231.0.3` transition tracking.
   - Delete `localHop()` (`/proc/net/udp` parsing) from
     `adapters/chromium/driver.mjs`.
 - **Validation**:
@@ -75,3 +79,5 @@ Implementation steps:
 - [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - downstream consumer of runner-owned TCP hop anti-bypass
 - [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel `runner/netns.py` supervision deduplication split off the Epoch 2 critical path
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - sibling Epoch 2 A/V foundation
+- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - downstream consumer of runner-owned direct-row hop verification
+- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - downstream consumer of runner-owned direct-row `nat-rebind` source-IP transition tracking

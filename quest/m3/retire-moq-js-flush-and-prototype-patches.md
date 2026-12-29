@@ -82,7 +82,7 @@ Implementation steps:
 
 ## Related
 
-- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m3/retire-moq-rust-log-scraping.md) - sibling `#14879`-gated Rust telemetry cleanup
+- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - sibling `#14879`-gated Rust telemetry cleanup
 - [Retire Symbol.for("@moq/watch/rendered") onto @moq/watch public PCM tap](/quest/m3/retire-moq-watch-rendered-symbol.md) - sibling `#13805`-gated JS private-symbol cleanup
 - [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m3/simplify-voice-moq-js-agent-headless.md) - sibling `0.23.x` headless JS agent simplification
 - [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - touches `adapters/voice-moq-js/`

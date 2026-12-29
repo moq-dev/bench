@@ -41,7 +41,13 @@ Implementation steps:
   spawning, log/metrics reading, and `BENCH_MOQ_NATIVE` version pinning)
   covering both `moq-native-direct` and `moq-native-relay` with `--lookahead`,
   `--max-latency`, `--audio-kind voice`, mono WAV output, `--tts-speed`
-  synthesis pacing, and QUIC connection migration on `nat-rebind`.
+  synthesis pacing, and QUIC connection migration on `nat-rebind`. Because
+  stock `moq` CLI omits peer remote IPs from `--metrics` and has no `/sessions`
+  endpoint on direct `--listen` mode, direct-row `nat-rebind` source-IP
+  transition verification (`10.231.0.1 -> 10.231.0.3`) relies on
+  [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md)'s
+  runner-owned veth flow observer rather than `adapters/voice-moq-native/src/agent.rs`'s
+  `remote_addr_handle()` `peer_history` polling.
 - Delete `adapters/voice-moq-native/{Cargo.toml,Cargo.lock,build,src/}`,
   migrate its live test onto `adapters/voice_live.py`, and remove its `cargo
   build` / `cargo test` entries from `.github/workflows/bench.yml` and
@@ -50,6 +56,10 @@ Implementation steps:
   remove `cargo`, `rustc`, and `rustfmt` from `flake.nix` (plus the Cargo/Rust
   dev-shell note in `AGENTS.md`). Quest supplies the `mbx` shim hook.
 - Run `just check` and `just ci`.
+
+## Required
+
+- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned `nat-rebind` source-IP transition verification for direct `moq --listen` Voice rows without `remote_addr_handle()` polling in a custom Rust crate
 
 ## Waiting
 
@@ -61,5 +71,5 @@ Implementation steps:
 
 ## Related
 
-- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m3/retire-moq-rust-log-scraping.md) - sibling upstream-gated native CLI/relay cleanup
+- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - sibling upstream-gated native CLI/relay cleanup
 - [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m3/simplify-voice-moq-js-agent-headless.md) - sibling upstream-gated Voice JS simplification

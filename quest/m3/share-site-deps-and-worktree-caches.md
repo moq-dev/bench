@@ -118,4 +118,4 @@ Implementation steps:
 ## Related
 
 - [Make quick a true ~5-minute diagnostic loop with cached inputs and multi-core grading](/quest/m3/fast-quick-inner-loop.md) - adds `$BENCH_CACHE_DIR/stamped/` shared fixture cache
-- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - removes `adapters/voice-moq-native/build` altogether once upstream lands
+- [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m4/retire-voice-moq-native-crate.md) - removes `adapters/voice-moq-native/build` altogether once upstream lands
