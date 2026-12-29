@@ -142,5 +142,4 @@ Implementation steps:
 
 ## Related
 
-- [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - fixes `voice-moq-js` memory and reliability
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually removes the remaining Cargo crate altogether

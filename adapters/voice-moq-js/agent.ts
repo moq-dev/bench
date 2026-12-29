@@ -243,6 +243,9 @@ async function listen(subscribed: () => void) {
 			subscribed();
 			signal("budget", { max_latency_ms: delay.max?.asMillis() });
 			consumer = new Container.Consumer(track, { format: new Container.Legacy.Format(rendition), delay });
+			// Container.Consumer owns the subscriber after construction. Keep the local reference only
+			// so a constructor failure can close the subscription that was created immediately before it.
+			track = undefined;
 			for (;;) {
 				const next = await consumer.next();
 				if (!next) break;
@@ -271,9 +274,8 @@ async function listen(subscribed: () => void) {
 			if (decoder.state === "closed") throw error;
 			console.error("uplink interrupted", error);
 		} finally {
-			// The container reader does not own a subscriber passed to it. Close every reader and
-			// subscription on normal track completion and on a reconnect, or its signal effect survives
-			// until GC and retains the transport's buffers.
+			// Close the reader and any subscription whose ownership was not transferred after an
+			// interrupted track or a constructor failure.
 			consumer?.close();
 			track?.close();
 			root?.close();
