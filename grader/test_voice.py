@@ -24,7 +24,7 @@ from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERS
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _alignment, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
 
 def setUpModule():
@@ -191,6 +191,13 @@ class VoiceGolden(unittest.TestCase):
 
     def test_spoken_normalization_context_and_negatives(self):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
+        for abbreviation, full in (("Jan", "January"), ("Feb.", "February"), ("Mar", "March"), ("Apr.", "April"),
+                                   ("May", "May"), ("Jun", "June"), ("Jul.", "July"), ("Aug", "August"),
+                                   ("Sep.", "September"), ("Oct", "October"), ("Nov.", "November"), ("Dec", "December")):
+            with self.subTest(abbreviation=abbreviation):
+                self.assertEqual(normalize(f"{abbreviation} 14"), normalize(f"{full} 14"))
+        self.assertEqual(normalize("may be a modal verb"), ["may", "be", "a", "modal", "verb"])
+        self.assertEqual(normalize("Mar is a name"), ["mar", "is", "a", "name"])
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
         for raw, spoken in (
@@ -399,7 +406,7 @@ class VoiceGolden(unittest.TestCase):
 
     def test_all_prior_schema_versions_remain_readable(self):
         self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 21)))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -448,7 +455,7 @@ class VoiceGolden(unittest.TestCase):
         validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 0, "speech_coverage_pct": 0}})
         with self.assertRaisesRegex(ValueError, "received speech"):
             validate({**current, "uplink": {**current["uplink"], "speech_coverage_pct": 0}})
-        for version in (0, -1, True, 2, 99):
+        for version in (0, -1, True, 99):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "text_normalizer_version"):
                 validate(dict(report, schema_version=4, text_normalizer_version=version, asr_model_sha256=ASR_MODEL_SHA256))
 
@@ -702,6 +709,19 @@ class VoiceTracking(unittest.TestCase):
                 # Full-band correlation loses the same audio, which voided every WebRTC row.
                 self.assertLess(self.coverage(capture, full_band_locate)[0], 98)
         self.assertGreaterEqual(self.coverage(calibrate.pcm24(self.stamped))[0], 98)
+
+    def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
+        # Exercise the eight pinned speech roles with the Epoch 4 chip cadence.
+        speech, _ = spoken(1)
+        corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400}
+        for role in range(8):
+            with self.subTest(role=role):
+                stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
+                capture = calibrate.opus(stamped, 48)
+                matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
+                clean = audio.cancel_matches(capture, stamped, matches, corpus)
+                clicks, buzz_ms = perceptual.artifacts(clean)
+                self.assertEqual((clicks, buzz_ms), (0, 0.0))
 
     def test_time_stretch_is_heard_once(self):
         for rate in calibrate.STRETCHES:

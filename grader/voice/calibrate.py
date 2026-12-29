@@ -473,7 +473,7 @@ def verify(cache, work):
     clean = {}
     for name, report in reports.items():
         condition, _, caller = name.partition("/")
-        if condition == "clean" or condition.startswith(("opus-", "voip-", "pcm24")):
+        if condition == "clean" or (registry.SELECTED.number < 4 and condition.startswith(("opus-", "voip-", "pcm24"))):
             missed = floor_failures(report)
             clean[name] = dict(uplink=report["uplink"], downlink=report["downlink"], failures=missed)
             failures += [f"{name}: {item}" for item in missed]

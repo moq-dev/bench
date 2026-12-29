@@ -464,7 +464,7 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     result = {
         **_meters(capture, clean, stamped, clock, latency, cache),
         "latency_ms": percentiles(matched),
-        "visqol_mos": audio.visqol(reference, capture, matches, temp, speech=True),
+        "visqol_mos": audio.visqol(_unstamp(reference, corpus), clean, matches, temp, speech=True),
         "speech_coverage_pct": float(_speech_coverage(steps, latency)),
         "audio_coverage_pct": 100 * len(matched) / len(latency),
         "silence_pct": float(silence),
