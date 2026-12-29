@@ -17,14 +17,15 @@ def key(files, *settings):
     return hashlib.sha256(json.dumps([os.uname().sysname, os.uname().machine, settings, inputs]).encode()).hexdigest()
 
 
-def cached(directory, name, link, build):
+def cached(directory, identify, link, build):
+    name = identify()
     cache = default_cache().resolve() / directory
     cache.mkdir(parents=True, exist_ok=True)
     entry = cache / name
     artifact = entry / link.name
     with (cache / f".{name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # The Bun install is a directory. Never replace it while another checkout is using it.
+        # Drop malformed entries before publishing a replacement.
         if entry.exists() and not artifact.exists():
             shutil.rmtree(entry)
         if not entry.exists():
@@ -33,7 +34,12 @@ def cached(directory, name, link, build):
                 staged.mkdir()
                 build(staged / link.name)
                 (staged / link.name).stat()
+                # A checkout can change while we wait for the lock or the compiler.
+                if identify() != name:
+                    raise RuntimeError(f"inputs changed while building {name}")
                 staged.rename(entry)
+        elif identify() != name:
+            raise RuntimeError(f"inputs changed while waiting for {name}")
         artifact.stat()
     link.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=link.parent) as temp:

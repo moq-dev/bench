@@ -105,6 +105,7 @@ echo install >> "$BENCH_CACHE_DIR/log"
         go = script(root / "bin/go", """
 set -eu
 while [ "$1" != -o ]; do shift; done
+if [ -e "$BENCH_CACHE_DIR/mutate" ]; then printf four > main.go; fi
 cat main.go > "$2"
 echo build >> "$BENCH_CACHE_DIR/log"
 test ! -e "$BENCH_CACHE_DIR/fail"
@@ -130,6 +131,17 @@ test ! -e "$BENCH_CACHE_DIR/fail"
         src.write_text("one")
         self.assertTrue(compile_in(left).samefile(b))
         self.assertEqual((root / "log").read_text().splitlines(), ["build"] * 3)
+
+        # Even a successful compiler must not populate the original key after a concurrent edit.
+        src.write_text("three")
+        (root / "mutate").touch()
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            compile_in(left)
+        self.assertIn(b"inputs changed", error.exception.stderr)
+        self.assertTrue(a.samefile(b))
+        (root / "mutate").unlink()
+        src.write_text("three")
+        self.assertEqual(compile_in(left).read_text(), "three")
 
 
 class Build(Isolated):

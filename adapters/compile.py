@@ -19,11 +19,12 @@ def tool(name):
 
 def compile_adapter(name):
     src = Path("adapters") / name
-    files = [Path("adapters/compile.py"), src / "build"]
+    common = [Path("adapters/compile.py"), src / "build"]
     artifact = name
     if name in ("voice-webrtc-pion", "voice-websocket-tcp"):
-        files.extend([src / "go.mod", src / "go.sum"])
-        files.extend(path for path in src.glob("*.go") if not path.name.endswith("_test.go"))
+        def sources():
+            return [src / "go.mod", src / "go.sum", *(p for p in src.glob("*.go") if not p.name.endswith("_test.go"))]
+
         opus = subprocess.check_output(["pkg-config", "--cflags", "--libs", "opus"], text=True)
         settings = [tool("go"), tool("pkg-config"), tool(os.environ.get("CC", "cc")), opus]
         settings += [os.environ.get(var) for var in ("GOFLAGS", "GOOS", "GOARCH", "GOAMD64", "GOARM64",
@@ -34,7 +35,9 @@ def compile_adapter(name):
                            cwd=src, check=True)
 
     elif name == "voice-moq-native":
-        files.extend([Path("flake.lock"), src / "Cargo.toml", src / "Cargo.lock", *(src / "src").rglob("*.rs")])
+        def sources():
+            return [Path("flake.lock"), src / "Cargo.toml", src / "Cargo.lock", *(src / "src").rglob("*.rs")]
+
         settings = [tool("cargo"), tool(os.environ.get("RUSTC", "rustc")), tool(os.environ.get("CC", "cc")),
                     os.environ.get("RUSTFLAGS"), os.environ.get("CARGO_ENCODED_RUSTFLAGS")]
 
@@ -46,7 +49,10 @@ def compile_adapter(name):
     elif name == "webrtc-mediasoup-sfu":
         artifact += ".js"
         peer = src / "peer.js"
-        files.extend([peer, src / "package.json", src / "package-lock.json"])
+
+        def sources():
+            return [peer, src / "package.json", src / "package-lock.json"]
+
         modules = Path(os.environ["BENCH_MEDIASOUP_SFU"]).resolve()
         esbuild = modules / "node_modules/.bin/esbuild"
         settings = [str(modules), tool(str(esbuild)), tool("node")]
@@ -61,7 +67,11 @@ def compile_adapter(name):
 
     else:
         raise ValueError(f"unknown adapter {name}")
-    cached("builds", f"{name}-{key(files, settings)}", Path(".tmp") / artifact, build)
+
+    def identify():
+        return f"{name}-{key(common + sources(), settings)}"
+
+    cached("builds", identify, Path(".tmp") / artifact, build)
 
 
 if __name__ == "__main__":
