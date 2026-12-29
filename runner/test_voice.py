@@ -191,7 +191,7 @@ class VoiceRunner(Isolated):
         from .voice.matrix import VoiceRow
         program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
         with patch.object(VoiceRow, "executable", program), patch.object(voice, "voice_inputs", lambda *_: subprocess.run([stamp], check=True)):
-            for status, expected in ((0, ["build"]), (1, ["build"])):
+            for status, expected in ((0, ["build", "stamp"]), (1, ["build"])):
                 log = self.root / "log"
                 log.write_text("")
                 script(program.with_name("build"), f"echo build >> {log}; exit {status}")
