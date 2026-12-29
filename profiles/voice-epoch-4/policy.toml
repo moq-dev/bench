@@ -19,12 +19,6 @@ swept_max_latency_ms = [100, 5000]
 # Kyutai's streaming Pocket TTS reports "~6x real-time on a CPU of MacBook Air M4":
 # https://github.com/kyutai-labs/pocket-tts/blob/796abfa0037a4172e9334566b3cfbf6df8eec240/README.md
 tts_speed = 6
-# Once the utterance has ended, every role has this same bounded window to
-# recover a moved path before flushing the evidence it has observed.
-recovery_timeout_ms = 5000
-# Deterministic seed offsets keep blackout phases from sharing a TCP RTO phase.
-uplink_blackout_start_offsets_ms = [0, 150, 350]
-tts_blackout_after_ttfa_offsets_ms = [-150, 0, 100]
 uplink_asset_id = "caller-turn-01"
 downlink_asset_id = "downlink-reply-01"
 

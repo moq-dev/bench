@@ -68,9 +68,8 @@ Implementation steps:
     existing Voice contract.
   - Delete `localHop()` (`/proc/net/udp` parsing) from
     `adapters/chromium/driver.mjs`, and remove the retired `rule8-socket-scraper`
-    entries from `adapters/integrity_allowlist.json` once
-    [Add PR-tier static linter for AGENTS.md Rules 3 and 8](/quest/m3/static-adapter-integrity-lint.md)
-    is in place.
+    entries from `adapters/integrity_allowlist.json`, which
+    `adapters/test_integrity_lint.py` enforces.
 - **Validation**:
   - Add unit and live Linux two-netns tests proving the runner-owned observers
     detect unconnected UDP/QUIC peer tuples, connected TCP tuples, `nat-rebind`

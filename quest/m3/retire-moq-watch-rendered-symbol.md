@@ -31,10 +31,8 @@ Implementation steps:
   played-audio PCM tap (preserving exact `missing_ms`, `SpeakerClock`,
   `first_playout`, and recorded PCM fidelity).
 - Delete the `rule8-private-symbol` entry for `adapters/voice-moq-js/page.js`
-  from `adapters/integrity_allowlist.json` (from
-  [Add PR-tier static linter for AGENTS.md Rules 3 and 8](/quest/m3/static-adapter-integrity-lint.md)),
-  or add the `Symbol.for("@moq/` check to `adapters/` unit tests if the shared
-  linter has not landed yet (`AGENTS.md` Rule 8).
+  from `adapters/integrity_allowlist.json`, which
+  `adapters/test_integrity_lint.py` enforces.
 - Run live Linux tests for `voice-moq-js`, plus `just check` and `just ci`.
 
 ## Required
