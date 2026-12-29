@@ -157,7 +157,7 @@ async function caller(page) {
 		origin ??= await speak();
 	}
 	await emit('utterance_started', origin);
-	const turn = (statSync(config.uplink).size - 44) / 96;
+	const turn = (statSync(config.input_audio).size - 44) / 96;
 	await sleep(Math.max(0, origin + turn - monotonic()));
 	// The agent answers once the turn ends, over whatever address the call recovered on.
 	// Chromium can select a pair on the new address that never reaches the SFU, so ask the SFU.

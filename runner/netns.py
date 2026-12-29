@@ -363,14 +363,9 @@ def check_exit(child):
 def watch(*children):
     """Yield the children still running every 10 ms, and raise once one has failed."""
     while True:
-        running = []
         for child in children:
-            status = child.poll()
-            if status not in (0, None):
-                raise subprocess.CalledProcessError(status, child.args)
-            if status is None:
-                running.append(child)
-        yield running
+            check_exit(child)
+        yield [child for child in children if child.returncode is None]
         time.sleep(0.01)
 
 
@@ -393,14 +388,16 @@ class PhaseSupervisor:
         setup(self.namespace, links["up"].interface, far.interface)
 
     @contextmanager
-    def peer(self, command: Command, *, announce: bool = False) -> Iterator[subprocess.Popen]:
+    def peer(self, command: Command, *, announce: bool = False, env=None) -> Iterator[subprocess.Popen]:
         """Voice binds before the caller can start. A/V starts its clock before either role."""
         options = dict(stdout=subprocess.PIPE, bufsize=0) if announce else {}
+        if env is not None:
+            options.update(env=env, stdin=subprocess.DEVNULL)
         self.started = now()
         with process(["ip", "netns", "exec", self.namespace, *command], **options) as peer:
             yield peer
 
-    def run(self, peer: subprocess.Popen, command: Command, *,
+    def run(self, peer: subprocess.Popen, command: Command, *, env=None,
             read_anchor: Callable[[float], float | None], phases: int,
             scheduled: Callable[[int, float], float], apply: Callable[[int, float], bool],
             sample: Callable[[float], None] | None = None, caller_budget_ms: float | None = None,
@@ -414,9 +411,9 @@ class PhaseSupervisor:
         started = now() if caller else self.started
         anchor = drain = None
         phase = 0
-        with process(command) as local:
-            watched = watch(peer, local)
-            for running in watched:
+        options = {} if env is None else dict(env=env, stdin=subprocess.DEVNULL)
+        with process(command, **options) as local:
+            for running in watch(peer, local):
                 if caller_budget_ms is not None and now() >= started + caller_budget_ms:
                     raise TimeoutError("Voice capture exceeded its profile deadline")
                 if caller and local not in running and (phase < phases or not running):

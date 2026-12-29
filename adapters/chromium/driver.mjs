@@ -254,7 +254,7 @@ export async function emitEvent(path, event, monotonic_ms) {
 export async function driveVoice(configPath, describe, run) {
 	const config = JSON.parse(readFileSync(configPath, 'utf8'));
 	const caller = config.role === 'caller';
-	const clip = caller ? config.uplink : config.downlink;
+	const clip = config.input_audio;
 	const wav = join(config.output_dir, caller ? 'downlink.wav' : 'audio.wav');
 	const timestamps = join(config.output_dir, caller ? 'downlink_timestamps.json' : 'timestamps.json');
 	const emit = (event, time) => emitEvent(config.events_out, event, time);

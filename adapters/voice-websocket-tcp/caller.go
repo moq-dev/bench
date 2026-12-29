@@ -172,7 +172,7 @@ func (c *caller) send(ctx context.Context, data []byte) error {
 
 // runCaller speaks one utterance and plays the reply.
 func runCaller(ctx context.Context, o options) error {
-	pcm, err := readWAV(filepath.Join(o.input, o.uplink+".wav"))
+	pcm, err := readWAV(o.inputAudio)
 	if err != nil {
 		return err
 	}

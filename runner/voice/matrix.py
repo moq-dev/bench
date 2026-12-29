@@ -34,6 +34,8 @@ class VoiceRow:
     codec: Literal["opus", "pcm16"]
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     presentation: Presentation
+    caller_components: tuple[str, ...]
+    agent_components: tuple[str, ...]
     can_floor_min: bool = False
     can_cap_max: bool = False
     # The agent is a browser too, which hands speech over only as fast as it plays.
@@ -54,17 +56,27 @@ class VoiceRow:
 
 
 VOICE_ROWS = {row.name: row for row in (
-    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner"),
-    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner"),
-    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner", can_cap_max=True),
-    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner", can_cap_max=True),
-    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser", can_cap_max=True),
-    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser", can_cap_max=True),
-    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", browser_agent=True),
-    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True, browser_agent=True),
-    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser", browser_agent=True),
+    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner",
+             ("go", "coder-websocket", "libopus"), ("go", "coder-websocket", "libopus")),
+    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner",
+             ("go", "coder-websocket"), ("go", "coder-websocket")),
+    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner",
+             ("moq",), ("moq",), can_cap_max=True),
+    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner",
+             ("moq",), ("moq", "moq-relay"), can_cap_max=True),
+    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser",
+             ("moq", "chromium"), ("moq", "bun", "web-transport"), can_cap_max=True),
+    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser",
+             ("moq", "chromium"), ("moq", "moq-relay", "bun", "web-transport"), can_cap_max=True),
+    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser",
+             ("chromium",), ("chromium",), browser_agent=True),
+    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser",
+             ("chromium",), ("chromium",), can_floor_min=True, browser_agent=True),
+    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser",
+             ("chromium",), ("chromium", "livekit"), browser_agent=True),
     # Pion does not impose a playout queue ceiling. It reports a null max budget.
-    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True),
+    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner",
+             ("pion",), ("pion",), can_floor_min=True),
 )}
 
 

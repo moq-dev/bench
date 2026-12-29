@@ -42,18 +42,30 @@ publisher, static reports, synthetic data and the site all read it through
 
 The runner executes `adapters/voice-<dir>/run` twice per seed (`--role agent`
 and `--role caller`) inside two isolated namespaces joined by `veth-c` (caller)
-and `veth-a` (agent). Flags are assembled in [`network.py`](network.py):
+and `veth-a` (agent). Flags are assembled in [`network.py`](network.py). Each
+role receives only its own read-only WAV in a private input directory and its
+own output directory. A separate temporary control directory carries only
+coordination messages between the roles.
 
 - `--adapter <row>`, `--role agent|caller`, `--call-mode normal|cold-connect|aec`
 - `--min-latency-ms`, `--max-latency-ms`, `--tts-speed`
-- `--input-dir`, `--output-dir`, `--control-dir`
-- `--uplink-asset`, `--downlink-asset` (pinned IDs echoed back in role metadata)
+- `--input-audio <absolute-wav-path>`, `--peer-audio-ms <duration-in-ms>`
+- `--output-dir`, `--control-dir`
 - `--bind-ip`, `--impairment-endpoint`
 - `--manifest-out`, `--events-out`
-- `--aec-params` (`aec` only: JSON with `rir_asset_id`, `acoustic_delay_ms`, `far_lead_ms`, `enr_db`; the caller must echo all four values in `caller.metadata.json`)
+- Only the AEC caller gets `--aec-rir-wav` and `--aec-params` (JSON with
+  `acoustic_delay_ms`, `far_lead_ms`, `enr_db`, and runner-computed `echo_gain`).
 
-Neither role receives a scenario name or reads `profile.toml`; the runner stamps
-`scenario` and `scenario_kind` into merged metadata.
+Neither role receives a scenario name, `profile.toml`, `corpus.json`, runner
+evidence, or the other role's input or output. The runner stamps `scenario`,
+`scenario_kind`, asset IDs, AEC policy fields, and observed rebind timing into
+merged metadata. Roles may report runtime observations such as `burst_origin_ms`
+and `render_tap`. Supplying a runner-owned key invalidates the call.
+
+The runner gives each role its own scratch space, an allowlisted environment
+and a PATH that rejects build tools during capture. Only the MoQ JS agent may
+use Bun to run its prebuilt bundle. This isolates the files and arguments
+passed to each role. The roles still share the host filesystem.
 
 1. **Coordination and sockets.** Use `--control-dir` for harness coordination
    (port discovery, turn events). WebRTC offers, answers, and reconnects cross
@@ -69,18 +81,23 @@ Neither role receives a scenario name or reads `profile.toml`; the runner stamps
 4. **Observations.** Each role writes `--manifest-out`, `--events-out`, and
    `<role>.metadata.json` alongside uplink (`audio.wav`, `timestamps.json`) and
    downlink (`downlink.wav`, `downlink_timestamps.json`) captures. Shared fields
-   must agree; [`contract.py`](contract.py) merges and validates both roles:
-   - Both report adapter, transport, negotiated codec, sample rate, channels,
-     bitrate, encoder/decoder backends, `opus_mode`, latency bounds, and
-     component version pins (matching `flake.lock` for MoQ in full runs).
+   must agree. [`contract.py`](contract.py) merges and validates both roles.
+   - Both report adapter, transport, topology, codec, negotiated codec, sample
+     rate, channels, bitrate, software encoder and decoder backends, `opus_mode`,
+     latency bounds, and exactly the component pins for their role in
+     [`matrix.py`](matrix.py). Full runs require the MoQ revision in `flake.lock`.
+     Live roles must omit the `synthetic` marker.
    - Agent reports `local` socket, `encoded_bytes.down`, `tts_handoff_ms`,
-     ordered `peer_history` on NAT rebind, and `server_pid` when hosting a relay
+     ordered `peer_history` on every call, and `server_pid` when hosting a relay
      or SFU.
    - Caller reports `encoded_bytes.up`, `hop` (or `ice_pair`), `media_interface`
      (`veth-c`), `aec_mode`, and playout settings.
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
      P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
+     Both roles report matching `sdp_features`. Each tuned Chrome endpoint
+     provides `red_media` showing redundancy on at least half the media packets,
+     excluding padding.
    - Anchor events (`utterance_started`/`speech_started` for uplink profiles,
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.

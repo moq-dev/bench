@@ -233,7 +233,7 @@ func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 func runAgent(ctx context.Context, o options, ready io.Writer) error {
 	a := &agent{options: o, done: make(chan error, 1), handoffs: []float64{}}
 	var err error
-	if a.reply, err = readWAV(filepath.Join(o.input, o.downlink+".wav")); err != nil {
+	if a.reply, err = readWAV(o.inputAudio); err != nil {
 		return err
 	}
 	if a.codec, err = newCodec(protocols[o.adapter]); err != nil {
