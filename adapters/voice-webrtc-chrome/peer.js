@@ -8,7 +8,7 @@ const SETTLE_MS = 8000;
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-globalThis.run = async ({ role, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset }) => {
+globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, aec, clip_ms, peer_clip_ms, offset }) => {
 	const caller = role === 'caller';
 	// The host placed performance.now() on its CLOCK_MONOTONIC.
 	const shift = offset - performance.timeOrigin;

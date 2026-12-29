@@ -59,7 +59,7 @@ def capture(row, latency, source, work, *, policy, profile, min_latency=VOICE_DE
                 environments[role] = stack.enter_context(clean_env(Path(tmp) / role, runtimes=runtimes))
             config = dict(executable=str(program), adapter=row.name, latency=latency, min_latency=min_latency,
                           work=str(work), control=str(control), audio=audio, environments=environments,
-                          policy=policy, tts_speed=TTS_SPEED)
+                          policy=policy, tts_speed=TTS_SPEED, epoch=POLICY["epoch"])
             command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network"]
             before = ctimes(inputs)
             launch(command, source, runner_dir, POLICY["min_idle_pct"], sample, keep_failed=keep_failed,

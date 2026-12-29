@@ -183,7 +183,7 @@ def _anchor_time(work, anchor_name, started, offsets):
 
 
 def run(executable, adapter, latency, min_latency, work, control, audio, environments,
-        runner_dir, profile_toml, policy, tts_speed):
+        runner_dir, profile_toml, policy, tts_speed, epoch=3):
     supervisor, agent_mac = setup()
     profile = tomllib.loads(profile_toml)
     scenario = profile["name"]
@@ -195,6 +195,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
     def command(role, ip, endpoint):
         output = work / role
         return [executable, "--adapter", adapter, "--call-mode", mode,
+                "--epoch", str(epoch),
                 "--min-latency-ms", str(min_latency), "--max-latency-ms", str(latency),
                 *audio[role], "--output-dir", output, "--control-dir", control, "--tts-speed", str(tts_speed),
                 "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,

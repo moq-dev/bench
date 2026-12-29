@@ -37,6 +37,7 @@ type config struct {
 	InputAudio   string         `json:"input_audio"`
 	PeerAudioMS  float64        `json:"peer_audio_ms"`
 	CallMode     string         `json:"call_mode"`
+	Epoch        int            `json:"epoch"`
 	Metadata     map[string]any `json:"metadata"`
 }
 

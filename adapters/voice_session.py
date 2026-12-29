@@ -12,6 +12,7 @@ def parse_call(adapters=None):
     """Both endpoints need turn ordering. Only the AEC caller needs a room."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--adapter", choices=adapters, required=True)
+    parser.add_argument("--epoch", type=int, default=3)
     for flag in ("bind-ip", "impairment-endpoint"):
         parser.add_argument(f"--{flag}", required=True)
     for flag in ("input-audio", "output-dir", "control-dir", "manifest-out", "events-out"):
