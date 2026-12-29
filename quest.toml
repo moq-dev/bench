@@ -109,7 +109,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 # It compiles, so it stays out of the fast phase.
 [tests.build-live]
 tier = "gate"
-paths = ["adapters/moq-js-*", "adapters/moq-native*", "adapters/moq_relay.py", "adapters/webrtc-*", "adapters/chromium/**", "adapters/live_slots.py", "adapters/test_build.py", "runner/**", "grader/**", "profiles/epoch-*/**", "site/scripts/install", "flake.lock"]
+paths = ["adapters/moq-js-*", "adapters/moq-native*", "adapters/moq_relay.py", "adapters/webrtc-*", "adapters/chromium/**", "adapters/live_slots.py", "adapters/test_build.py", "runner/**", "grader/**", "profiles/epoch-*/**", "profiles/voice/**", "profiles/voice-epoch-*/**", "site/scripts/install", "flake.lock"]
 run = "python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
