@@ -163,7 +163,6 @@ Implementation steps:
 
 ## Related
 
-- [Scale live capture slots to host capacity and split browser vs. native pools](/quest/m3/scale-live-slots-and-split-pools.md) - removes slot serialization when live suites run together
 - [Diagnose and fix voice-moq-js memory spikes and live test failures](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - fixes `voice-moq-js` memory and reliability
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - eventually removes the remaining Cargo crate altogether
 - [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - adds `profiles/voice/` paths cleanly alongside narrowed globs
