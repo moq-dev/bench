@@ -56,8 +56,6 @@ Implementation steps:
       binds bands to the requested seed independent of DOM selection changes.
   - Run `just check` and `just ci`.
 
-## Required
-
 
 ## Hosts
 

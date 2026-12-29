@@ -92,8 +92,6 @@ Implementation steps:
   - Run live Voice adapter tests under `--epoch 4` and full `just check` /
     `just ci` on Linux.
 
-## Required
-
 
 ## Hosts
 

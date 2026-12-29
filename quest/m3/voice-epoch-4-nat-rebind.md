@@ -114,8 +114,6 @@ Implementation steps:
     empty-downlink grading and contract validation.
   - Run `just check` and full `just ci` cleanly on Linux.
 
-## Required
-
 
 ## Hosts
 
