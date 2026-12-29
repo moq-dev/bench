@@ -88,9 +88,9 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             Hop::Relay(relay, client, connection)
         }
     };
-    let local = match &hop {
-        Hop::Direct(addr) => *addr,
-        Hop::Relay(relay, _, _) => relay.addr,
+    let (local, topology) = match &hop {
+        Hop::Direct(addr) => (*addr, "direct"),
+        Hop::Relay(relay, _, _) => (relay.addr, "relay"),
     };
     println!("{}", json!({"ready": local.to_string()}));
 
@@ -144,6 +144,8 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "adapter": args.adapter.name(),
         "mode": "agent",
         "transport": transport,
+        "topology": topology,
+        "codec": negotiated.codec,
         "local": local.to_string(),
         "peer_history": peers.history(),
         "negotiated_codec": negotiated.codec,

@@ -12,9 +12,8 @@ from pathlib import Path
 
 from ..matrix import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
+from ..transport import PIN, verify_backend
 from .matrix import VoiceRow
-
-_PIN = re.compile(r"(?:v?\d+(?:\.\d+){2,3}(?:[-+][\w.+-]+)?|[0-9a-f]{40})")
 
 
 @dataclass(frozen=True)
@@ -38,7 +37,7 @@ class VoiceManifest:
 def _endpoint(value, *, allow_missing=False, field="endpoint"):
     if value is None and allow_missing:
         return None
-    if not isinstance(value, str) or not re.fullmatch(r"10\.231\.0\.[123]:[1-9][0-9]{0,4}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"10\.231\.0\.[123]:[1-9][0-9]{0,4}", value) or int(value.split(":")[1]) > 65535:
         raise mismatch(field, "media-veth address", value, "invalid voice media endpoint")
     return value
 
@@ -58,6 +57,20 @@ def _expected_moq_revision(diagnostic: bool) -> str:
     if not diagnostic:
         return MOQ_REV
     return os.environ.get("BENCH_MOQ_REVISION") or MOQ_REV
+
+
+def _red_media(role, value):
+    if not isinstance(value, dict) or value.get("error") or value.get("malformed_packets"):
+        raise mismatch(f"{role}.red_media", "valid RED media evidence", value, "invalid RED media")
+    for key in ("media_packets", "redundant_packets", "redundant_blocks"):
+        if type(value.get(key)) is not int or value[key] <= 0:
+            raise mismatch(f"{role}.red_media.{key}", "> 0", value.get(key), "missing RED media")
+    # Only media packets count towards the threshold. Probing padding carries no audio.
+    redundant = value["redundant_packets"]
+    if redundant > value["media_packets"] or redundant > value["redundant_blocks"]:
+        raise mismatch(f"{role}.red_media", "consistent packet and block counts", value, "impossible RED counts")
+    if 2 * redundant < value["media_packets"]:
+        raise mismatch(f"{role}.red_media", "redundancy on half the media packets", value, "insufficient RED media")
 
 
 def _signaling(data, media, p2p, rebind_at_ms):
@@ -80,8 +93,7 @@ def _signaling(data, media, p2p, rebind_at_ms):
             remote = _endpoint(entry.get("remote"), field=f"{field}.remote")
             caller, peer = (local, remote) if role == "caller" else (remote, local)
             ip = caller and caller.split(":")[0]
-            if (peer != target or (caller and ip not in (IMPAIRED_IP, REBOUND_IP))
-                    or any(int(addr.split(":")[1]) > 65535 for addr in (peer, caller) if addr)):
+            if peer != target or (caller and ip not in (IMPAIRED_IP, REBOUND_IP)):
                 raise mismatch(field, f"caller veth to {target}", entry, "signaling left the media veth")
             at = entry.get("monotonic_ms")
             if type(at) not in (int, float) or not 0 <= at < math.inf:
@@ -121,9 +133,11 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("channels", 1, channels, "Voice AI requires mono audio")
     if not isinstance(data.get("agent"), dict):
         raise mismatch("agent", "object", data.get("agent", "missing"), "missing agent observations")
-    endpoints = (data, data["agent"])
+    if "synthetic" in data["agent"]:
+        raise mismatch("agent.synthetic", "absent", data["agent"]["synthetic"], "synthetic endpoint observation")
+    endpoints = (("caller", data), ("agent", data["agent"]))
     verify_server(expected.topology, data["agent"])
-    for role in endpoints:
+    for name, role in endpoints:
         opus_mode = role.get("opus_mode")
         if "opus_mode" not in role or opus_mode not in (None, "audio", "voip"):
             raise mismatch("opus_mode", "null, voip or audio", role.get("opus_mode", "missing"), "invalid Opus mode")
@@ -131,22 +145,28 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
             raise mismatch("opus_mode", None, opus_mode, "PCM must report null opus_mode")
         if expected.name in ("ws-opus", "webrtc-pion-p2p") and opus_mode is None:
             raise mismatch("opus_mode", "voip or audio", opus_mode, "libopus application readback required")
-        role_min = role.get("min_latency_ms")
+        for key in ("encoder_backend", "decoder_backend"):
+            verify_backend(f"{name}.{key}", role.get(key))
+        for key in ("topology", "codec"):
+            if role.get(key) != required[key]:
+                raise mismatch(f"{name}.{key}", required[key], role.get(key), "endpoint disagreement")
+        if "min_latency_ms" not in role:
+            raise mismatch(f"{name}.min_latency_ms", "observed floor or null", "missing", "missing playout floor")
+        role_min = role["min_latency_ms"]
         if role_min is not None:
             if type(role_min) is not int or role_min < 0:
-                raise mismatch("min_latency_ms", "null or non-negative integer", role_min, "invalid floor")
-            if role_min > 0 and not expected.can_floor_min:
-                raise mismatch("min_latency_ms", "null or 0", role_min, "cannot enforce a non-zero min_latency_ms floor")
-        if min_latency_ms > 0 and expected.can_floor_min:
-            if role_min is None or role_min < min_latency_ms:
-                raise mismatch("min_latency_ms", f">= {min_latency_ms}", role_min, "min_latency_ms floor was not observed")
+                raise mismatch(f"{name}.min_latency_ms", "null or non-negative integer", role_min, "invalid floor")
+            if role_min > 0 and (not expected.can_floor_min or min_latency_ms == 0):
+                raise mismatch(f"{name}.min_latency_ms", "null or 0", role_min, "cannot enforce a non-zero min_latency_ms floor")
+        if min_latency_ms > 0 and expected.can_floor_min and role_min != min_latency_ms:
+            raise mismatch(f"{name}.min_latency_ms", min_latency_ms, role_min, "min_latency_ms floor was not observed")
     observed_min = data.get("min_latency_ms")
     observed_latency = data.get("max_latency_ms")
     if not expected.can_cap_max:
         if "max_latency_ms" not in data or observed_latency is not None:
             raise mismatch("max_latency_ms", None, data.get("max_latency_ms", "missing"), "uncapped row requires null")
         if expected.transport == "webrtc-udp" and expected.presentation == "browser":
-            for role in (data, data.get("agent", {})):
+            for _, role in endpoints:
                 waits = role.get("buffer_wait_ms")
                 if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
                     raise mismatch("buffer_wait_ms", "non-negative waits", waits, "uncapped WebRTC needs both endpoints")
@@ -158,15 +178,17 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     bitrate = data.get("bitrate_bps")
     if type(bitrate) is not int or bitrate <= 0:
         raise mismatch("bitrate_bps", "> 0", bitrate, "runtime negotiated bitrate is required")
-    for key in ("encoder_backend", "decoder_backend"):
-        if not isinstance(data.get(key), str) or not data[key]:
-            raise mismatch(key, "non-empty string", data.get(key), "runtime backend observation is required")
     if expected.transport == "webrtc-udp":
-        sdp = data.get("sdp_features")
-        if not isinstance(sdp, dict) or any(type(sdp.get(key)) is not bool for key in ("red", "inband_fec", "dred", "audio_nack")):
-            raise mismatch("sdp_features", "feature flags", sdp, "runtime WebRTC SDP features are required")
-        if expected.name == "webrtc-chrome-tuned" and (not sdp["red"] or not sdp["inband_fec"]):
-            raise mismatch("sdp_features", "RED and in-band FEC", sdp, "missing tuned Chrome features")
+        for name, role in endpoints:
+            sdp = role.get("sdp_features")
+            if not isinstance(sdp, dict) or any(type(sdp.get(key)) is not bool for key in ("red", "inband_fec", "dred", "audio_nack")):
+                raise mismatch(f"{name}.sdp_features", "feature flags", sdp, "runtime WebRTC SDP features are required")
+            if sdp != data["sdp_features"]:
+                raise mismatch(f"{name}.sdp_features", data["sdp_features"], sdp, "endpoint disagreement")
+            if expected.name == "webrtc-chrome-tuned":
+                if not sdp["red"] or not sdp["inband_fec"]:
+                    raise mismatch(f"{name}.sdp_features", "RED and in-band FEC", sdp, "missing tuned Chrome features")
+                _red_media(name, role.get("red_media"))
     if expected.transport == "webtransport":
         withdrawn = data.get("playout", {}).get("speaker_withdrawn_ms")
         if type(withdrawn) not in (int, float) or not 0 <= withdrawn < math.inf:
@@ -178,12 +200,13 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("aec_mode", "observed mode", data.get("aec_mode"), "runtime AEC mode is required")
     versions = data.get("versions")
     expected_moq = _expected_moq_revision(diagnostic)
-    if not isinstance(versions, dict) or not versions:
-        raise mismatch("versions", "pinned versions", versions, "runtime component pins are required")
+    pins = {f"caller.{key}" for key in expected.caller_components} | {f"agent.{key}" for key in expected.agent_components}
+    if not isinstance(versions, dict) or versions.keys() != pins:
+        raise mismatch("versions", sorted(pins), versions, "wrong set of runtime component pins")
     for name, pin in versions.items():
         component = name.rsplit(".", 1)[-1]
         valid_pin = isinstance(pin, str) and (
-            _PIN.fullmatch(pin)
+            PIN.fullmatch(pin)
             or (diagnostic and pin == "unpinned" and component in ("moq", "moq-relay"))
         )
         if not valid_pin:
@@ -195,7 +218,13 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         raise mismatch("hop", "address pair", hop, "missing runtime media hop")
     if expected_remote is not None and hop["remote"] != expected_remote:
         raise mismatch("hop.remote", expected_remote, hop["remote"], "wrong impairment endpoint")
-    _endpoint(hop.get("local"), allow_missing=expected.transport in ("webtransport", "websocket"))
+    local = _endpoint(hop.get("local"), allow_missing=expected.transport in ("webtransport", "websocket"))
+    peers = data["agent"].get("peer_history")
+    first = peers[0] if isinstance(peers, list) and peers else None
+    if not _endpoint(first, field="agent.peer_history[0]").startswith(f"{IMPAIRED_IP}:"):
+        raise mismatch("agent.peer_history", f"{IMPAIRED_IP}:port", peers, "missing impaired caller peer")
+    if local and not (require_rebind and local.startswith(f"{REBOUND_IP}:")) and first != local:
+        raise mismatch("agent.peer_history[0]", local, first, "peer disagrees with caller hop")
     if expected.transport == "webrtc-udp":
         if require_rebind and (type(rebind_at_ms) not in (int, float) or not 0 <= rebind_at_ms < math.inf):
             raise mismatch("phase_evidence.rebound_ms", "finite non-negative timestamp", rebind_at_ms, "invalid rebind time")
@@ -254,9 +283,11 @@ def merge_roles(work: Path, target: str) -> None:
     agent = json.loads((work / "agent.json").read_text())
     if caller.get("mode") != "sender" or agent.get("mode") not in ("agent", "receiver"):
         raise mismatch("mode", "sender and agent/receiver", (caller.get("mode"), agent.get("mode")), "invalid roles")
-    shared = ("adapter", "transport", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms")
+    shared = ("adapter", "transport", "topology", "codec", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms")
     encoded = {}
     for role, data, direction in (("caller", caller, "up"), ("agent", agent, "down")):
+        if "synthetic" in data:
+            raise mismatch(f"{role}.synthetic", "absent", data["synthetic"], "synthetic live observation")
         for key in shared:
             if key not in data:
                 raise mismatch(f"{role}.{key}", "present", "missing", "missing endpoint observation")
@@ -273,8 +304,7 @@ def merge_roles(work: Path, target: str) -> None:
         if type(data.get("bitrate_bps")) is not int or data["bitrate_bps"] <= 0:
             raise mismatch(f"{role}.bitrate_bps", "> 0", data.get("bitrate_bps"), "runtime negotiated bitrate is required")
         for key in ("encoder_backend", "decoder_backend"):
-            if not isinstance(data.get(key), str) or not data[key]:
-                raise mismatch(f"{role}.{key}", "non-empty string", data.get(key), "runtime observation is required")
+            verify_backend(f"{role}.{key}", data.get(key))
     caller_versions = caller.get("versions")
     agent_versions = agent.get("versions")
     if not all(isinstance(pins, dict) and pins for pins in (caller_versions, agent_versions)):
