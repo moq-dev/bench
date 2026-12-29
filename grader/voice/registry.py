@@ -222,7 +222,7 @@ def validate(report: dict, schema: int) -> None:
             if entry.get("required") and (kind is None or applies(entry, kind)):
                 raise ValueError(f"missing voice metric {key}")
         elif value is None:
-            if not entry.get("nullable") and (kind is None or applies(entry, kind)):
+            if not entry.get("nullable"):
                 raise ValueError(f"voice metric {key} cannot be null")
         elif (type(value) not in TYPES[entry["type"]]
               or entry["type"] != "string" and not (math.isfinite(value) and entry.get("min", -math.inf) <= value <= entry.get("max", math.inf))):

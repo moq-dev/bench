@@ -73,10 +73,10 @@ def text(x, y, value, style="", anchor="start"):
     return f'<text x="{x:g}" y="{y:g}" class="{style}" text-anchor="{anchor}">{escape(str(value))}</text>'
 
 
-def svg(data, title, subtitle, height, content):
+def svg(data, title, subtitle, height, content, width=1120):
     stamp = f'{data["kind"].upper()}   /   {data["run_id"]}'
     return "\n".join([
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 {height}" role="img">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img">',
         f'<title>{escape(title)} · {escape(stamp)}</title>',
         """<style>
 svg{color:#162942;color-scheme:light dark}.paper{fill:#fafbfd}
@@ -87,7 +87,7 @@ path{fill:none;stroke:currentColor;stroke-width:1.6}.grid{opacity:.16;stroke-wid
 .range{opacity:.5;stroke-width:2.5}.seed{opacity:.55}.dot{fill:currentColor}
 @media(prefers-color-scheme:dark){svg{color:#e4ebf7}.paper{fill:#101b2a}.marker{stroke:#101b2a}}
 </style><rect width="100%" height="100%" class="paper"/>""",
-        text(24, 36, title, "heading"), text(1256, 34, stamp, "label", "end"), text(24, 64, subtitle),
+        text(24, 36, title, "heading"), text(width - 24, 34, stamp, "label", "end"), text(24, 64, subtitle),
         *content, "</svg>\n"
     ]).encode()
 
@@ -181,7 +181,7 @@ def scatter(data, title, groups, columns):
         taken.append((left, left + width, pos))
         content.extend([f'<path class="seed" d="M{cx} {cy}L{left} {pos-4}"/>', text(left, pos, label, "marker")])
     return svg(data, title, "Dots show seeds. Large dots mark medoids. Bars span paired seeds. Table shows median [min–max]. × marks missing coordinates.",
-               496 + 25 * len(rows), content)
+               496 + 25 * len(rows), content, width=1280)
 
 
 def timeline(data, root, scenario, mode, groups, link):

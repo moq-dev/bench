@@ -134,8 +134,8 @@ class Reports(unittest.TestCase):
         rows = defaultdict(list)
         for node in chart.iter("{http://www.w3.org/2000/svg}text"):
             if float(node.get("y")) >= 469:
-                # Generous average advances: bold labels at 12px and regular values at 13px or less.
-                size = len(node.text) * (7.2 if node.get("class") == "label" else 6.5)
+                # Generous average advances: semibold labels at 14px and regular values at 13px.
+                size = len(node.text) * (8 if node.get("class") == "label" else 6.5)
                 left = float(node.get("x")) - {None: 0, "start": 0, "middle": size / 2, "end": size}[node.get("text-anchor")]
                 rows[node.get("y")].append((left, left + size, node.text))
         self.assertEqual(len(rows["469"]), 8)
@@ -263,7 +263,7 @@ class Reports(unittest.TestCase):
             self.assertNotIn("stroke-dasharray", ET.tostring(chart).decode())
 
     def test_retained_voice_epochs(self):
-        """Runs from before run.json carried its own columns: epoch 1 as published, and 2 and 3 as made up by their own commits."""
+        """Runs from before run.json carried its own columns: epoch 1 as published, and trimmed, made-up ones for 2 and 3."""
         now = ["End of turn ms", "WER %", "Speech arrived ms", "Lost at end ms", "Speech heard %", "Caller silent %", "Codec kb/s",
                "TTFA ms", "Reply heard %", "Silence %", "Reply audio %", "Reply ViSQOL"]
         before = [label for label in now if label != "Speech arrived ms"]
