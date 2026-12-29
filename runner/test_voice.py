@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from . import batch, host, netns, stamped, supervisor
+from .matrix import MOQ_REV
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
@@ -346,24 +347,35 @@ class VoiceRunner(Isolated):
     def adapter(self, name, **update):
         row = matrix.VOICE_ROWS[name]
         mode = "voip" if name in ("ws-opus", "webrtc-pion-p2p") else None
-        endpoint = dict(min_latency_ms=None, max_latency_ms=None, buffer_wait_ms=[30, 80.5], opus_mode=mode)
+        endpoint = dict(topology=row.topology, codec=row.codec, min_latency_ms=None, max_latency_ms=750 if row.can_cap_max else None,
+                        buffer_wait_ms=[30, 80.5], opus_mode=mode, encoder_backend="fixture", decoder_backend="fixture")
+        versions = {f"{role}.{key}": MOQ_REV if key in ("moq", "moq-relay") else "1.0.0"
+                    for role, components in (("caller", row.caller_components), ("agent", row.agent_components))
+                    for key in components}
         data = {
-            **endpoint, "agent": endpoint, "mode": "sender", "adapter": name, "topology": row.topology,
-            "transport": row.transport, "codec": row.codec, "negotiated_codec": row.codec,
+            **endpoint, "agent": dict(endpoint, peer_history=["10.231.0.1:1"]), "mode": "sender", "adapter": name,
+            "transport": row.transport, "negotiated_codec": row.codec,
             "sample_rate_hz": 24000 if row.codec == "pcm16" else 48000, "channels": 1, "bitrate_bps": 32000,
-            "encoded_bytes": {"up": 100, "down": 100}, "encoder_backend": "fixture", "decoder_backend": "fixture",
-            "sdp_features": dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True),
-            "aec_mode": "none", "versions": {"fixture": "1.0.0"}, "media_interface": "veth-c",
+            "encoded_bytes": {"up": 100, "down": 100}, "versions": versions,
+            "aec_mode": "none", "media_interface": "veth-c",
             "hop": {"local": "10.231.0.1:1", "remote": "10.231.0.2:2"},
         }
-        if row.topology == "sfu":
+        if row.topology in ("relay", "sfu"):
             data["agent"]["server_pid"] = 4
+        if row.transport == "webtransport":
+            data["playout"] = dict(speaker_withdrawn_ms=0)
+        if row.transport == "webrtc-udp":
+            for side in (data, data["agent"]):
+                side["sdp_features"] = dict.fromkeys(("red", "inband_fec", "dred", "audio_nack"), True)
+                if name == "webrtc-chrome-tuned":
+                    side["red_media"] = dict(media_packets=100, redundant_packets=50, redundant_blocks=50,
+                                             padding_packets=200, malformed_packets=0)
+        if row.topology == "sfu":
             data["signaling"] = [dict(local=None, remote="10.231.0.2:7880", monotonic_ms=0)]
-        data.update(update)
-        if row.transport == "webrtc-udp" and row.topology == "p2p" and isinstance(data["agent"], dict):
+        if row.topology == "p2p":
             data["signaling"] = [dict(local="10.231.0.1:3", remote="10.231.0.2:2", monotonic_ms=0)]
-            data["agent"] = dict(data["agent"], signaling=[dict(local="10.231.0.2:2", remote="10.231.0.1:3", monotonic_ms=1)])
-        return data
+            data["agent"]["signaling"] = [dict(local="10.231.0.2:2", remote="10.231.0.1:3", monotonic_ms=1)]
+        return data | update
 
     def verify(self, data, **kwargs):
         path = self.root / "adapter.json"
@@ -400,11 +412,74 @@ class VoiceRunner(Isolated):
             self.verify(data, diagnostic=True)
 
     def test_diagnostic_rejects_unpinned_non_moq_component(self):
-        data = self.adapter("moq-native-direct", max_latency_ms=750)
-        data["agent"] = {**data["agent"], "max_latency_ms": 750}
-        data["versions"] = {"caller.moq": "unpinned", "agent.moq": "unpinned", "caller.chromium": "unpinned"}
-        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "chromium|pin"):
+        data = self.adapter("moq-js-direct")
+        data["versions"].update(dict.fromkeys(("caller.moq", "agent.moq", "caller.chromium"), "unpinned"))
+        with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "invalid runtime component pin: field=versions.caller.chromium"):
             self.verify(data, diagnostic=True)
+
+    def test_exact_component_pins_per_role(self):
+        for name in matrix.VOICE_ROWS:
+            data = self.adapter(name)
+            self.verify(data)
+            versions = data["versions"]
+            for key in versions:
+                with self.subTest(name=name, missing=key), self.assertRaisesRegex(ValueError, "versions"):
+                    self.verify(dict(data, versions={k: v for k, v in versions.items() if k != key}))
+                if key.endswith((".moq", ".moq-relay")):
+                    with self.subTest(name=name, wrong=key), self.assertRaisesRegex(ValueError, "revision"):
+                        self.verify(dict(data, versions=versions | {key: "0" * 40}))
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "versions"):
+                self.verify(dict(data, versions=versions | {"caller.extra": "1.0.0"}))
+
+    def test_bilateral_software_backends_and_floors(self):
+        for name in ("webrtc-chrome-tuned", "webrtc-pion-p2p"):
+            for role in ("caller", "agent"):
+                data = self.adapter(name)
+                side = data if role == "caller" else data["agent"]
+                for key in ("encoder_backend", "decoder_backend"):
+                    for bad in ("  ", " UNKNOWN ", "N/A", "NVENC", "hardware", None):
+                        with self.subTest(role=role, key=key, bad=bad), patch.dict(side, {key: bad}), self.assertRaisesRegex(ValueError, f"{role}.{key}"):
+                            self.verify(data)
+                side["min_latency_ms"] = 1
+                with self.assertRaisesRegex(ValueError, f"{role}.min_latency_ms"):
+                    self.verify(data)
+                data["agent"]["min_latency_ms"] = data["min_latency_ms"] = 200
+                side["min_latency_ms"] = 210
+                with self.assertRaisesRegex(ValueError, f"{role}.min_latency_ms"):
+                    self.verify(data, min_latency_ms=200)
+
+    def test_bilateral_sdp_and_red_media(self):
+        data = self.adapter("webrtc-chrome-tuned")
+        self.verify(data)  # Exactly half the media packets, plus padding.
+        for role, side in (("caller", data), ("agent", data["agent"])):
+            flags = side.pop("sdp_features")
+            with self.assertRaisesRegex(ValueError, "sdp_features"):
+                self.verify(data)
+            side["sdp_features"] = flags
+            with patch.dict(flags, audio_nack=False), self.assertRaisesRegex(ValueError, "sdp_features"):
+                self.verify(data)
+            proof = side.pop("red_media")
+            with self.assertRaisesRegex(ValueError, f"{role}.red_media"):
+                self.verify(data)
+            side["red_media"] = proof
+            for key, bad in (("media_packets", True), ("media_packets", 0), ("redundant_packets", 49),
+                             ("redundant_packets", 101), ("redundant_blocks", 0), ("malformed_packets", 1), ("error", "failed")):
+                with self.subTest(role=role, key=key), patch.dict(proof, {key: bad}), self.assertRaisesRegex(ValueError, f"{role}.red_media"):
+                    self.verify(data)
+
+    def test_first_peer_is_the_impaired_caller(self):
+        data = self.adapter("ws-opus")
+        for peers in (None, [], ["10.231.0.2:1"], ["10.231.0.3:1"], ["10.231.0.1:2"]):
+            data["agent"]["peer_history"] = peers
+            with self.subTest(peers=peers), self.assertRaisesRegex(ValueError, "peer_history"):
+                self.verify(data)
+        data["hop"]["local"] = "10.231.0.3:4"
+        self.verify(data, require_rebind=True)
+        data["hop"]["local"] = None
+        self.verify(data)
+        data["agent"]["peer_history"] = ["10.231.0.3:4"]
+        with self.assertRaisesRegex(ValueError, "peer_history"):
+            self.verify(data, require_rebind=True)
 
     def test_webrtc_signaling_rebind(self):
         data = self.adapter("webrtc-pion-p2p")
@@ -437,7 +512,7 @@ class VoiceRunner(Isolated):
             self.verify(sfu)
 
     def test_uncapped_rows_report_buffer_wait_instead_of_a_budget(self):
-        endpoint = {"min_latency_ms": None, "max_latency_ms": None, "buffer_wait_ms": [30, 80.5], "opus_mode": None}
+        endpoint = self.adapter("webrtc-chrome-tuned")["agent"]
 
         def verify(name, requested_min=0, **update):
             return self.verify(self.adapter(name, **update), min_latency_ms=requested_min)
@@ -479,11 +554,11 @@ class VoiceRunner(Isolated):
             verify("webrtc-chrome-default", min_latency_ms=200)
         # TCP rows report max_latency_ms: null without requiring WebRTC jitter-buffer waits.
         for name in ("ws-opus", "ws-pcm16"):
-            self.assertIsNone(verify(name, buffer_wait_ms=None, agent={"opus_mode": "voip" if name == "ws-opus" else None}).max_latency_ms)
+            self.assertIsNone(verify(name, buffer_wait_ms=None, agent=dict(self.adapter(name)["agent"], buffer_wait_ms=None)).max_latency_ms)
             with self.assertRaisesRegex(ValueError, "uncapped"):
                 verify(name, max_latency_ms=750)
         pion = verify("webrtc-pion-p2p", requested_min=200, min_latency_ms=200, buffer_wait_ms=None,
-                      agent={"min_latency_ms": 200, "max_latency_ms": None, "opus_mode": "voip"})
+                      agent=dict(self.adapter("webrtc-pion-p2p")["agent"], min_latency_ms=200))
         self.assertIsNone(pion.max_latency_ms)
         for bad in (750, 749):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -864,7 +939,7 @@ class VoiceRunner(Isolated):
                                 ({}, "speaker clock"), ({"speaker_withdrawn_ms": -1}, "speaker clock")):
             path.write_text(json.dumps({**data, "playout": playout}))
             with self.subTest(playout), self.assertRaisesRegex(ValueError, reason) if reason else nullcontext():
-                verify_adapter(path, row, mode="sender", max_latency_ms=data["max_latency_ms"])
+                verify_adapter(path, row, mode="sender", max_latency_ms=data["max_latency_ms"], diagnostic=True)
 
     def write_roles(self, **agent):
         """Write what a good call's two roles report, with these changes to the agent's."""
@@ -873,7 +948,8 @@ class VoiceRunner(Isolated):
             "negotiated_codec": "opus", "sample_rate_hz": 48000, "channels": 1,
             "max_latency_ms": 750, "bitrate_bps": 32000,
             "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder",
-            "versions": {"fixture": "1.0.0"}, "encoded_bytes": {"up": 100},
+            "topology": "direct", "codec": "opus",
+            "versions": dict.fromkeys(("go", "coder-websocket", "libopus"), "1.0.0"), "encoded_bytes": {"up": 100},
         }
         agent = {
             **caller, "mode": "agent", "local": "10.231.0.2:1234",
@@ -885,6 +961,7 @@ class VoiceRunner(Isolated):
     def test_missing_role_observations_have_context(self):
         for role, key, field in (("agent", "local", "local"), ("caller", "max_latency_ms", "max_latency_ms"),
                                  ("agent", "max_latency_ms", "max_latency_ms"),
+                                 ("agent", "topology", "topology"), ("caller", "codec", "codec"),
                                  ("caller", "encoded_bytes", "encoded_bytes.up"),
                                  ("agent", "encoded_bytes", "encoded_bytes.down")):
             with self.subTest(role=role, key=key):
@@ -894,6 +971,15 @@ class VoiceRunner(Isolated):
                 del data[key]
                 path.write_text(json.dumps(data))
                 with self.assertRaisesRegex(ValueError, f"field={role}.{field} expected=.* actual="):
+                    merge_roles(self.root, "10.231.0.2:1234")
+
+    def test_live_roles_must_agree_and_have_no_synthetic_marker(self):
+        for role in ("caller", "agent"):
+            for key, bad in (("topology", "relay"), ("codec", "pcm16"), ("synthetic", False)):
+                self.write_roles()
+                path = self.root / f"{role}.json"
+                path.write_text(json.dumps(json.loads(path.read_text()) | {key: bad}))
+                with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, key):
                     merge_roles(self.root, "10.231.0.2:1234")
 
     def test_agent_renegotiation_is_rejected(self):
