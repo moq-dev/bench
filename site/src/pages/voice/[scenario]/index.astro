@@ -87,7 +87,7 @@ const PRICE = down
 		<p>Each dot is one seed.{scenario.metrics.includes("resources.caller.cpu_per_s") && " Resources cover the active call. CPU is the average number of cores used. Peak RSS is the largest resident memory total sampled for each role. The relay or SFU counts separately."}</p>
 		<Numbers
 			run={run}
-			tables={tables(scenario.metrics)}
+			tables={tables(run, scenario)}
 			about={scenario.label}
 			at={(adapter) => ({ path: cell(adapter, name), href: page(name, adapter) })}
 			scale={Object.keys(run.adapters).map((adapter) => cell(adapter, name))}

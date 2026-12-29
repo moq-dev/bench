@@ -77,7 +77,6 @@ Implementation steps:
 
 ## Related
 
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - registry driving Voice Epoch 4
 - [moq-dev/bench#248](https://github.com/moq-dev/bench/issues/248) - `nat-rebind` fairness
 - [moq-dev/bench#249](https://github.com/moq-dev/bench/issues/249) - per-seed blackout phase offsets
 - [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room & calibration

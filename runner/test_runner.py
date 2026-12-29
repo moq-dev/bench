@@ -1,5 +1,6 @@
 """Negative contracts plus live captures across real network namespaces."""
 
+import hashlib
 import io
 import json
 import math
@@ -23,7 +24,7 @@ import numpy as np
 
 from grader.perceptual import DNSMOS_MODEL
 from grader.audio import write_wav
-from . import bundle, host, netns, presentation, supervisor, transport
+from . import bundle, host, netns, presentation, quick, stamped, supervisor, transport
 from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenario_budget
 from .testing import Folder, in_netns, on_linux, receipts
@@ -220,6 +221,25 @@ class Runner(Folder):
                                                   "freeze_pct": 1, "latency_ms": {"p95": 120},
                                                   "recovery": {"time_to_latency_ms": 400}}}))
         self.assertIn("vmaf=89->90 (delta 1)", render_summary(self.root / "quick", previous))
+        output = self.root / "quick"
+        with (patch.object(quick.av_runner, "run") as av_run, patch.object(quick.voice_runner, "run_voice") as voice_run,
+              patch("sys.stdout", new=io.StringIO())):
+            quick.run_quick(output, baseline=True, compare=previous, resume=True, keep_failed=True)
+            av_run.assert_called_once_with(output / "av", adapter=("moq-native-direct", "webrtc-chrome-p2p"),
+                                           scenario=quick.AV_SCENARIOS, seeds=(1,), keep_failed=True, resume=True)
+            voice_run.assert_called_once_with(output / "voice", adapter=("moq-js-direct", "webrtc-chrome-tuned"),
+                                              profile=quick.VOICE_PROFILES, seeds=(1,), keep_failed=True, resume=True)
+            result = json.loads((output / "quick.json").read_text())
+            cell = result["av"]["moq-native-direct"]["cellular-step/sender"]
+            self.assertEqual(cell["vmaf"], {"old": 89, "new": 90, "delta": 1})
+            self.assertEqual(cell["freeze"], {"old": 1, "new": 1, "delta": 0})
+            call = result["voice"]["moq-js-direct"]["blackout-1500-mid"]
+            self.assertEqual(call["WER"], {"old": None, "new": 0.1, "delta": None})
+            quick.run_quick(output, suite="av", resume=True)
+            result = json.loads((output / "quick.json").read_text())
+            self.assertEqual(result["voice"], {})
+            self.assertEqual(result["av"]["moq-native-direct"]["cellular-step/sender"]["vmaf"],
+                             {"old": None, "new": 90, "delta": None})
         failed = self.root / "quick/av.failed/graded/report.json"
         failed.parent.mkdir(parents=True)
         failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
@@ -317,11 +337,6 @@ class Runner(Folder):
     def test_diagnostic_flags_never_publish(self):
         from . import __main__ as runner
 
-        def stamp(command, check):
-            self.assertEqual(command[2], "--durations")
-            for seconds in command[3:]:
-                (command[1] / seconds).mkdir(parents=True)
-
         def measure(stage, jobs, *args, diagnostic, **kwargs):
             measured.extend(jobs)
             self.assertEqual(diagnostic.output, output)
@@ -333,17 +348,24 @@ class Runner(Folder):
 
         for flags in (["--suite", "bufferbloat"], ["--preset", "game-stream", "--adapter", "webrtc-chrome-p2p", "--scenario", "av-bloat"],
                       ["--mode", "receiver"], ["--seed", "2", "--seed", "3"],
-                      ["--keep-failed"], ["--resume"]):
+                      ["--keep-failed"], ["--resume"],
+                      ["--adapter", "moq-native-direct", "--adapter", "webrtc-chrome-p2p",
+                       "--scenario", "low-bw", "--scenario", "3g", "--scenario", "3g", "--seed", "1"]):
             output, measured = self.root / flags[0], []
             with (self.subTest(flags=flags), patch.object(sys, "argv", ["runner", str(output), *flags]),
                   patch.object(runner.perceptual, "prefetch"), patch.object(runner, "exclusive"),
                   patch.object(runner, "check_support"),
                   patch.object(runner, "build"), patch.object(runner, "Video", video),
-                  patch.object(runner.subprocess, "run", stamp), patch.object(runner, "measure", measure),
+                  patch.object(runner, "av_inputs", return_value=nullcontext(self.root)), patch.object(runner, "measure", measure),
                   patch.object(runner, "index", side_effect=AssertionError("diagnostic publication"))):
                 runner.main()
                 self.assertTrue(measured)
-                self.assertEqual({seed for _, seed in measured}, {2, 3} if "--seed" in flags else set(SEEDS))
+                if flags.count("--adapter") == 2:
+                    self.assertCountEqual([(cell.adapter, cell.scenario, seed) for cell, seed in measured],
+                                          [(name, scenario, 1) for name in ("moq-native-direct", "webrtc-chrome-p2p")
+                                           for scenario in ("clean", "low-bw", "3g")])
+                else:
+                    self.assertEqual({seed for _, seed in measured}, {2, 3} if "--seed" in flags else set(SEEDS))
                 if "--preset" in flags:
                     self.assertEqual({cell.latency_budget for cell, _ in measured if cell.scenario != "clean"}, {(200, 1000)})
                 self.assertFalse((output / "index.json").exists())
@@ -1466,6 +1488,64 @@ class Commands(unittest.TestCase):
                                         (dict(rate=rate), -1), ({}, 1_000_000), (dict(batch=dict(count=0, window="20ms")), None), (dict(loss=2), None)):
             with self.subTest(config=config, bits_per_second=bits_per_second), self.assertRaises(ValueError):
                 netns.packet_queue(dict(delay="1ms", **config), bits_per_second)
+
+
+class Stamped(Folder):
+    def inputs(self, durations=(40, 60)):
+        return stamped.av_inputs(self.root, "stamp", durations)
+
+    def stamp(self, command, check):
+        if command[0] == "sync":
+            return
+        self.assertEqual(command[2], "--durations")
+        for seconds in command[3:command.index("--cache")]:
+            source = command[1] / seconds
+            source.mkdir(parents=True)
+            for name in ("video.y4m", "audio.wav"):
+                (source / name).write_text(seconds + name)
+
+    def test_verified_av_cache_hit_and_invalidation(self):
+        with patch.object(stamped.subprocess, "run", side_effect=self.stamp) as build:
+            with self.inputs() as entry:
+                self.assertEqual(entry.parent, self.root / "stamped")
+                manifest = json.loads((entry / "manifest.json").read_text())
+                self.assertEqual(len(manifest["files"]), 4)
+                for name, digest in manifest["files"].items():
+                    self.assertEqual(digest, hashlib.sha256((entry / name).read_bytes()).hexdigest())
+                    self.assertEqual((entry / name).stat().st_mode & 0o777, 0o444)
+            with self.inputs((60, 40, 60)) as hit:
+                self.assertEqual(hit, entry)
+            self.assertEqual(build.call_count, 2)
+            with self.inputs((40,)) as shorter:
+                self.assertNotEqual(shorter, entry)
+            with patch.object(stamped.stamp, "VIDEO", ("new", "pin")), self.inputs() as other:
+                self.assertNotEqual(other, entry)
+            file = entry / "60/video.y4m"
+            file.chmod(0o644)
+            file.write_bytes(b"x" * file.stat().st_size)
+            file.chmod(0o444)
+            with self.assertRaisesRegex(ValueError, "SHA-256"), self.inputs():
+                self.fail("accepted tampered stamped input")
+            self.assertFalse(entry.exists())
+            with self.inputs() as repaired:
+                self.assertEqual((repaired / "60/video.y4m").read_text(), "60video.y4m")
+            self.assertEqual(sum(call.args[0][0] != "sync" for call in build.call_args_list), 4)
+            self.assertEqual(sum(call.args[0][0] == "sync" for call in build.call_args_list), 4)
+
+    def test_capture_tampering_evicts_all_durations(self):
+        evidence = self.root / "evidence"
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        with patch.object(stamped.subprocess, "run", self.stamp), self.inputs():
+            pass
+        with self.assertRaisesRegex(ValueError, "changed the stamped reference"), self.inputs() as entry:
+            def change(*args):
+                (entry / "60/audio.wav").unlink()
+                raise host.ContendedHost("busy")
+
+            with patch.object(supervisor, "monitor", change):
+                supervisor.launch([sys.executable, "-c", ""], entry, evidence, 5)
+        self.assertFalse(entry.exists())
 
 
 class Launch(Folder):

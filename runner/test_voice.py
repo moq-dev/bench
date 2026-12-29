@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from . import batch, host, netns, supervisor
+from . import batch, host, netns, stamped, supervisor
 from .testing import Folder, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
@@ -50,6 +50,17 @@ def good_report(scenario="clean"):
         report["aec"] = dict(aecmos_echo=4, aecmos_deg=4, erle_db=30, false_barge_in_rate_pct=0,
                              double_talk_wer=0, entity_accuracy_pct=100, speech_coverage_pct=100)
     return report
+
+
+def fixture_inputs(stamp):
+    """Give each synthetic capture its own uncached corpus."""
+    @contextmanager
+    def inputs(cache):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "voice-input"
+            stamp(cache, source)
+            yield source
+    return inputs
 
 
 def stamp_reply(cache, source):
@@ -158,6 +169,47 @@ class Isolated(Folder):
 
 
 class VoiceRunner(Isolated):
+    def test_repeatable_voice_selectors(self):
+        argv = ["voice", str(self.root / "out"), "--adapter", "moq-js-direct", "--adapter", "ws-opus",
+                "--profile", "nat-rebind", "--profile", "aec", "--profile", "nat-rebind", "--seed", "1"]
+        with (patch.object(sys, "argv", argv), patch.object(run, "check_support"), patch.object(run, "model_dir"),
+              patch.object(run.perceptual, "prefetch") as prefetch, patch.object(run, "build") as build,
+              patch.object(run, "voice_inputs", fixture_inputs(stamp_reply)), patch.object(run, "measure") as measure):
+            run.main()
+        prefetch.assert_called_once_with(None, aec=True)
+        build.assert_called_once()
+        measure.assert_called_once()
+        self.assertIsNotNone(measure.call_args.kwargs["diagnostic"])
+        self.assertCountEqual(list(measure.call_args.args[1]),
+                              [(VoiceCell(name, profile), 1) for name in ("moq-js-direct", "ws-opus")
+                               for profile in ("clean", "nat-rebind")] + [(VoiceCell("moq-js-direct", "aec"), 1)])
+
+    def test_voice_cache_checks_wavs_and_corpus_on_each_hit(self):
+        def build(cache, source):
+            source.mkdir()
+            for _, name in stamped.stamp.VOICE_ROLES.values():
+                (source / name).write_text(name)
+            (source / "corpus.json").write_text("{}")
+
+        with patch.object(stamped.stamp, "stamp_voice_from_cache", side_effect=build) as stamp:
+            with run.voice_inputs(self.root) as entry:
+                self.assertTrue(all(file.stat().st_mode & 0o777 == 0o444 for file in entry.iterdir()))
+            with run.voice_inputs(self.root) as hit:
+                self.assertEqual(hit, entry)
+            stamp.assert_called_once()
+            for name in ("caller-turn-01.wav", "rir-large-room.wav", "corpus.json"):
+                file = entry / name
+                original = file.read_bytes()
+                file.chmod(0o644)
+                file.write_bytes(b"x" * len(original))
+                file.chmod(0o444)
+                with self.assertRaisesRegex(ValueError, "SHA-256"), run.voice_inputs(self.root):
+                    self.fail("accepted tampered Voice input")
+                self.assertFalse(entry.exists())
+                with run.voice_inputs(self.root) as fresh:
+                    self.assertEqual((fresh / name).read_bytes(), original)
+            self.assertEqual(stamp.call_count, 4)
+
     def test_voice_row_capabilities(self):
         rows = matrix.VOICE_ROWS
         for name, row in rows.items():
@@ -247,7 +299,7 @@ class VoiceRunner(Isolated):
             index(self.root, {})
 
     @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @graded_by(fixture_grade)
     def test_run_voice_media_paths(self):
@@ -447,7 +499,7 @@ class VoiceRunner(Isolated):
                 matrix.validate_profiles()
 
     @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
     @blame_host()
@@ -555,7 +607,7 @@ class VoiceRunner(Isolated):
             self.present("ws-opus", lead=4990)
 
     @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @patch.object(run, "VOICE_SEEDS", (1,))
     def test_the_grader_hears_the_shared_speaker(self):
@@ -689,6 +741,18 @@ class VoiceRunner(Isolated):
             with self.assertRaisesRegex(ValueError, "monotonic clock"):
                 anchor(bad)
 
+    def test_the_command_starts_in_the_epoch_it_names(self):
+        def ask(*options):
+            return subprocess.run([sys.executable, "-m", "runner.voice", *options, "--help"], cwd=matrix.ROOT, text=True, capture_output=True,
+                                  # Wide enough that argparse wraps no path.
+                                  env=os.environ | dict(COLUMNS="1000"))
+
+        for options in ((), ("--epoch", str(EPOCH))):
+            shown = ask(*options)
+            self.assertEqual(shown.returncode, 0, shown.stderr)
+            self.assertIn(f"(default: runs/voice-epoch-{EPOCH}/new-run)", " ".join(shown.stdout.split()))
+        self.assertIn("invalid choice", ask("--epoch", str(EPOCH - 1)).stderr)
+
     def test_publication_requires_unchanged_complete_evidence(self):
         cells = [VoiceCell("ws-opus", "clean"), VoiceCell("ws-pcm16", "clean")]
         completed = receipts(self.root, cells, VOICE_SEEDS, bundle.REQUIRED, json.dumps(good_report()), bundle.fingerprint)
@@ -727,9 +791,10 @@ class VoiceRunner(Isolated):
                 self.verify_rebind(scheduled_ms=0, timestamp_ms=1000)
 
         with (patch.object(netns, "STEP_LATE_MS", 100), patch("runner.test_build.build"),
-              patch("adapters.voice_live.live_slot", nullcontext),
+              patch("adapters.voice_live.live_slot", return_value=nullcontext()) as slot,
               patch.object(run, "run_voice", side_effect=check) as capture):
             Live.capture(self.root, [VoiceCell("ws-opus", "tts-blackout-2000")])
+            slot.assert_called_once_with(pool=Live.SLOT_POOL)
             capture.assert_called_once()
             with self.assertRaisesRegex(ValueError, "delta_ms=100 limit_ms=100"):
                 self.verify_rebind(scheduled_ms=0, timestamp_ms=100)
@@ -786,7 +851,7 @@ class VoiceRunner(Isolated):
                     self.verify_rebind(**update)
 
     @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @graded_by(fixture_grade)
     @patch.object(run, "VOICE_SEEDS", (1,))
@@ -902,7 +967,7 @@ class VoiceRunner(Isolated):
                 cleanup.assert_called_once()
 
     @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     def test_failed_bind_cleans_stage(self):
         with patch.object(matrix.VoiceRow, "executable", Path(sys.executable)):
             with self.assertRaises(subprocess.CalledProcessError):

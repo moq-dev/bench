@@ -64,10 +64,6 @@ Implementation steps:
     LiveKit, and MoQ JS on `--epoch 4`.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - provides the staged Voice Epoch 4 registry and `--epoch` selector
-
 ## Hosts
 
 - linux - PulseAudio virtual room, Chromium AEC3, and live Linux netem Voice tests run on Linux

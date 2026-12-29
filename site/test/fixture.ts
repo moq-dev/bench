@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { load, parse } from "@/lib/data";
 
 export const site = join(import.meta.dir, "..");
@@ -23,6 +24,10 @@ export const rawVoice = () => bare(voice);
 
 export const accept = (value: unknown) => parse(value, "/runs/1/x/run.json", "av");
 export const acceptVoice = (value: unknown) => parse(value, "/runs/voice-epoch-1/x/run.json", "voice");
+
+/** A run.json from before runs carried their own tables: epoch 1 as published, and 2 and 3 as made up by their own commits. */
+export const retained = (epoch: number): ReturnType<typeof rawVoice> =>
+	JSON.parse(gunzipSync(readFileSync(join(site, `../publish/fixtures/voice-epoch-${epoch}.json.gz`))).toString());
 
 /** The same run, as if every cell had passed. */
 export function whole<R extends ReturnType<typeof raw> | ReturnType<typeof rawVoice>>(value: R): R {
@@ -127,5 +132,5 @@ export async function build(environment: Record<string, string | undefined>) {
 	// The copied run is not where its evidence is, so only links between pages count.
 	const broken = dead(html, out).filter((link) => !/ to \/(runs\/|(voice-)?latest\.json$)/.test(link));
 	rmSync(out, { recursive: true });
-	return { code, text: code ? text : "", pages: [...html.keys()], home: html.get("/") ?? "", broken };
+	return { code, text: code ? text : "", html, pages: [...html.keys()], home: html.get("/") ?? "", broken };
 }

@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
+
+from grader.voice import registry
 
 from . import __main__ as av_runner
 from .matrix import MOQ_REV, ROWS
@@ -29,16 +32,7 @@ AV_METRICS = (
     ("p95 delay (ms)", "video.latency_ms.p95"),
     ("recovery (ms)", "video.recovery.time_to_latency_ms"),
 )
-VOICE_METRICS = (
-    ("WER", "uplink.wer"),
-    ("speech coverage", "uplink.speech_coverage_pct"),
-    ("arrived (ms)", "uplink.speech_arrived_ms"),
-    ("EoT (ms)", "uplink.end_of_turn_ms"),
-    ("trailing loss (ms)", "uplink.trailing_lost_ms"),
-    ("reply coverage", "downlink.speech_coverage_pct"),
-    ("TTFA (ms)", "downlink.ttfa_ms"),
-    ("rebind words lost", "uplink.rebind_words_lost"),
-)
+VOICE_METRICS = registry.quick(registry.SELECTED.schema_version)
 
 
 @dataclass(frozen=True)
@@ -94,24 +88,6 @@ def _check_native_override(adapters: Iterable[str]) -> None:
         )
 
 
-def _run_av(output: Path, adapters: tuple[str, ...], *, resume: bool, keep_failed: bool) -> None:
-    continued = False
-    for adapter in adapters:
-        for scenario in AV_SCENARIOS:
-            av_runner.run(output, adapter=adapter, scenario=scenario, seeds=(1,),
-                          keep_failed=keep_failed, resume=resume or continued)
-            continued = True
-
-
-def _run_voice(output: Path, adapters: tuple[str, ...], *, resume: bool, keep_failed: bool) -> None:
-    continued = False
-    for adapter in adapters:
-        for profile in VOICE_PROFILES:
-            voice_runner.run_voice(output, adapter=adapter, profile=profile, seeds=(1,),
-                                  keep_failed=keep_failed, resume=resume or continued)
-            continued = True
-
-
 def _value(data: dict, path: str):
     value = data
     for field in path.split("."):
@@ -129,6 +105,12 @@ def _number(value) -> str:
     return f"{value:.2f}" if isinstance(value, float) else str(value)
 
 
+def _delta(new, old):
+    if type(new) in (int, float) and type(old) in (int, float):
+        return new - old
+    return None
+
+
 def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str, str, str], dict[str, object]]:
     """Read one-seed reports from a quick output tree without trusting indexes."""
     rows: dict[tuple[str, str, str], dict[str, object]] = {}
@@ -137,6 +119,8 @@ def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str
     report_paths = [path for suite in ("av", "voice")
                     for path in (root / suite).rglob("report.json") if (root / suite).is_dir()]
     for report_path in sorted(report_paths):
+        if report_path.parent.name != "1":
+            continue
         report = json.loads(report_path.read_text())
         relative = report_path.relative_to(root).parts
         if report.get("suite") == "voice":
@@ -162,38 +146,47 @@ def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str
     return rows
 
 
+def _summary(root: Path, compare: Path | None, plan: QuickPlan | None):
+    """Generate the terminal and JSON views from the same seed-1 reports."""
+    current = collect_metrics(root, plan)
+    if compare is not None and not compare.is_dir():
+        raise FileNotFoundError(compare)
+    previous = collect_metrics(compare, plan) if compare is not None else {}
+    result = {"av": {}, "voice": {}}
+    lines = ["Quick diagnostic summary", ""]
+    comparisons = []
+    for kind, title, metric_set in (("av", "A/V", AV_METRICS), ("voice", "Voice", VOICE_METRICS)):
+        keys = [key for key in sorted(current.keys() | previous.keys()) if key[0] == kind]
+        if any(key in current for key in keys):
+            lines.append(title)
+            lines.append(" | ".join(("adapter", "scenario", *(label for label, _ in metric_set))))
+        for key in keys:
+            _, adapter, scenario = key
+            now, old = current.get(key, {}), previous.get(key, {})
+            metrics = {}
+            for label, _ in metric_set:
+                new, prior = now.get(label), old.get(label)
+                metrics[label] = dict(old=prior, new=new, delta=_delta(new, prior))
+            result[kind].setdefault(adapter, {})[scenario] = metrics
+            if key in current:
+                lines.append(" | ".join((adapter, scenario, *(_number(now[label]) for label in metrics))))
+            if compare is not None:
+                detail = "missing paired row"
+                if key in current and key in previous:
+                    detail = ", ".join(
+                        f"{label}={_number(pair['old'])}->{_number(pair['new'])} (delta {_number(pair['delta'])})"
+                        for label, pair in metrics.items())
+                comparisons.append(f"{kind} {adapter} {scenario} | {detail}")
+        if keys:
+            lines.append("")
+    if compare is not None:
+        lines.extend((f"Comparison to {compare}", "", *comparisons, ""))
+    return "\n".join(lines), result
+
+
 def render_summary(root: Path, compare: Path | None = None, plan: QuickPlan | None = None) -> str:
     """Render paired objective metrics and optional deltas from an earlier run."""
-    current = collect_metrics(root, plan)
-    lines = ["Quick diagnostic summary", ""]
-    for kind, title, metric_set in (("av", "A/V", AV_METRICS), ("voice", "Voice", VOICE_METRICS)):
-        rows = [(key, values) for key, values in sorted(current.items()) if key[0] == kind]
-        if not rows:
-            continue
-        lines.append(title)
-        lines.append(" | ".join(("adapter", "scenario", *(label for label, _ in metric_set))))
-        for (_, adapter, scenario), values in rows:
-            lines.append(" | ".join((adapter, scenario, *(_number(values[label]) for label, _ in metric_set))))
-        lines.append("")
-    if compare is not None:
-        if not compare.is_dir():
-            raise FileNotFoundError(compare)
-        previous = collect_metrics(compare, plan)
-        lines.extend((f"Comparison to {compare}", ""))
-        for key in sorted(set(current) | set(previous)):
-            now, old = current.get(key), previous.get(key)
-            if now is None or old is None:
-                lines.append(f"{key[0]} {key[1]} {key[2]} | missing paired row")
-                continue
-            deltas = []
-            metric_set = VOICE_METRICS if key[0] == "voice" else AV_METRICS
-            for label, _ in metric_set:
-                left, right = now[label], old[label]
-                delta = left - right if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool) else None
-                deltas.append(f"{label}={_number(right)}->{_number(left)} (delta {_number(delta)})")
-            lines.append(f"{key[0]} {key[1]} {key[2]} | " + ", ".join(deltas))
-        lines.append("")
-    return "\n".join(lines)
+    return _summary(root, compare, plan)[0]
 
 
 def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (), baseline: bool = False,
@@ -202,11 +195,20 @@ def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (),
     plan = select_plan(suite, adapters, baseline)
     _check_native_override(plan.voice)
     output = output.absolute()
+    if compare is not None and not compare.is_dir():
+        raise FileNotFoundError(compare)
     if plan.av:
-        _run_av(output / "av", plan.av, resume=resume, keep_failed=keep_failed)
+        av_runner.run(output / "av", adapter=plan.av, scenario=AV_SCENARIOS, seeds=(1,),
+                      keep_failed=keep_failed, resume=resume)
     if plan.voice:
-        _run_voice(output / "voice", plan.voice, resume=resume, keep_failed=keep_failed)
-    summary = render_summary(output, compare, plan)
+        voice_runner.run_voice(output / "voice", adapter=plan.voice, profile=VOICE_PROFILES, seeds=(1,),
+                               keep_failed=keep_failed, resume=resume)
+    summary, result = _summary(output, compare, plan)
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        path = Path(tmp) / "quick.json"
+        path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+        path.replace(output / "quick.json")
     print(summary, end="" if summary.endswith("\n") else "\n")
     return summary
 

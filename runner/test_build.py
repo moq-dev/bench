@@ -113,12 +113,12 @@ class Build(Isolated):
         # Rows that share a program share its build.
         program, stamp = self.root / "adapter/run", script(self.root / "stamp", f"echo stamp >> {self.root}/log; exit 1")
         with (patch.object(VoiceRow, "executable", program),
-              patch.object(voice, "stamp_voice_from_cache", lambda *_: subprocess.run([stamp], check=True))):
+              patch.object(voice, "voice_inputs", lambda *_: subprocess.run([stamp], check=True))):
             self.check([program], voice.run_voice)
 
     def test_av(self):
         script(self.root / "grader/stamp", f"echo stamp >> {self.root}/log; exit 1")
-        with patch.object(av, "ROOT", self.root):
+        with patch.object(av, "ROOT", self.root), patch.object(av, "default_cache", return_value=self.root / "cache"):
             self.check([self.root / "adapters" / name / "run" for name in ROWS], av.run)
 
     def test_a_short_build_fails_a_capture(self):

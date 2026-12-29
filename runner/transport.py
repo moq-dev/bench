@@ -239,7 +239,7 @@ def scored(cell: Cell, report: dict):
     return dict(scored_bytes=delivered, offered_bytes=offered[cell.direction], scored_ms=last["time_ms"] - first["time_ms"])
 
 
-def capture(cell: Cell, seed: int, source: Path, work: Path, *, keep_failed=False, diagnostic=False):
+def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None, keep_failed=False, diagnostic=False):
     """Measure a fresh pair of adapter roles and return their validated version pins."""
     evidence = work / "evidence"
     evidence.mkdir()
@@ -251,7 +251,8 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, keep_failed=Fals
                    ROOT / "adapters" / cell.adapter / "run", cell.mode, str(POLICY["warmup_s"]),
                    str(POLICY["duration_s"][cell.scenario]), source, work, control,
                    "" if min_ms is None else str(min_ms), "" if max_ms is None else str(max_ms)]
-        launch(command, source, evidence, POLICY["min_idle_pct"], keep_failed=keep_failed)
+        # Protect sibling durations as well as the one played in this capture.
+        launch(command, references or source, evidence, POLICY["min_idle_pct"], keep_failed=keep_failed)
     try:
         manifest = merge(cell, *(json.loads((work / f"{role}.json").read_text()) for role in ROLES))
     except ValueError as error:
