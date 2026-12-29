@@ -71,6 +71,15 @@ Implementation steps:
   isolation.
 - Run `just check`.
 
+Parked: parked/m3/simplify-host-monitor @ 39e4d324692b183a70329c18e30b295137d83bc1 (https://github.com/moq-dev/bench/pull/239)
+
+## Waiting
+
+- Maintainer: how should the steal and outside-work limits be calibrated? The rehearsal that holds the evidence is sealed, and agents can't open it. The host's own metrics suggest that a 20 ms steal limit could void healthy captures. What remains: set STEAL_LIMIT_MS and OUTSIDE_LIMIT_MS in runner/host.py from the numbers, delete the quest, run /quest-review. just ci passes 36 of 36.
+  - Open the sealed rehearsal and post the script's output (Recommended) - one command with the bundle key, prints host timing and no scores: https://github.com/moq-dev/bench/pull/239#issuecomment-8137296118. If steal shows the made-up waits, pin each of the VM's virtual CPUs and rehearse again before setting that limit
+  - Let a one-off job on main open it - no one handles the key, but it needs its own PR that gives the publish environment's key to a new job
+  - Keep the 400 Hz profiler - nothing to calibrate, but this simplification is dropped
+
 ## Required
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes `runner/host.py` through A/V Epoch 1 launch and produces post-vCPU-pinning `nixos` calibration data
