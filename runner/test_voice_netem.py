@@ -13,7 +13,7 @@ from unittest.mock import patch
 import tomli_w
 
 from .testing import in_netns, on_linux
-from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, graded_by, stamp_reply
+from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, fixture_inputs, graded_by, stamp_reply
 from .voice import run
 from .voice.matrix import VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
 
@@ -35,7 +35,7 @@ class Early(VoiceCell):
 
 class VoiceNetem(Isolated):
     @on_linux
-    @patch.object(run, "stamp_voice_from_cache", stamp_reply)
+    @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     @patch.object(VoiceRow, "executable", FIXTURE)
     @blame_host()
     def test_resume_after_failed_grade(self):
@@ -90,7 +90,7 @@ class VoiceNetem(Isolated):
             return output / cell.path / "1"
 
         with (graded_by(fixture_grade), patch.object(VoiceRow, "executable", FIXTURE),
-              patch.multiple(run, voice_matrix=lambda: [thread.cell], stamp_voice_from_cache=stamp,
+              patch.multiple(run, voice_matrix=lambda: [thread.cell], voice_inputs=fixture_inputs(stamp),
                              exclusive=nullcontext, VOICE_SEEDS=(1,)),
               ThreadPoolExecutor(len(cases)) as pool):
             return [pool.submit(record, index, *case) for index, case in enumerate(cases)]

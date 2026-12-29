@@ -8,12 +8,16 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from .host import ContendedHost, monitor, sample
+from .host import monitor, sample
+
+
+class ChangedInputs(ValueError):
+    """Invalidates every duration in the active stamped cache entry."""
 
 
 def ctimes(source: Path):
     """Read when each input last changed. No adapter can set this time back."""
-    return {file: file.stat().st_ctime_ns for file in source.rglob("*")}
+    return {file: file.lstat().st_ctime_ns for file in source.rglob("*")}
 
 
 def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sample, *, keep_failed=False):
@@ -22,19 +26,19 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
     before, text = ctimes(source), profile.read_text()
 
     def verify_inputs():
-        if ctimes(source) != before:
-            raise ValueError("adapter changed the stamped reference")
-        if profile.read_text() != text:
-            raise ValueError("changed impairment profile")
+        try:
+            if ctimes(source) != before:
+                raise ChangedInputs("adapter changed the stamped reference")
+            if profile.read_text() != text:
+                raise ChangedInputs("changed impairment profile")
+        except OSError as error:
+            raise ChangedInputs("capture inputs became unreadable") from error
 
     with (evidence / "stderr.log").open("w+b") if keep_failed else nullcontext() as log:
         try:
             with subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=log, start_new_session=True) as supervisor:
                 try:
                     monitor(supervisor, evidence / "host.jsonl", min_idle_pct, sample)
-                except ContendedHost as error:
-                    verify_inputs()
-                    raise
                 finally:
                     # Also reap both roles if startup or capture failed.
                     try:
@@ -52,5 +56,6 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
                 log.seek(0)
                 shutil.copyfileobj(log, sys.stderr.buffer)
             raise
-    # Never grade against a reference that changed during capture.
-    verify_inputs()
+        finally:
+            # Inspect even a failed or contended capture after the supervisor is gone.
+            verify_inputs()
