@@ -32,10 +32,12 @@ Decided 2026-12-29 (maintainer, `/quest-import`):
   `with = ["downlink.speech_coverage_pct", "downlink.audio_coverage_pct", "downlink.underruns"]`,
   `0` when unbroken, `null` when no speech arrives or on `aec`), charting
   `downlink.added_delay_ms` vs. `downlink.speech_coverage_pct` on `mid` reply
-  dropouts and `downlink.ttfa_ms` vs. `downlink.speech_coverage_pct` on `start`
-  reply dropouts across static reports, `just quick`, `llms.ts`, and the
-  interactive site while preserving retained Epochs 1–3 compatibility
-  (rejected: 200 ms median baseline; reusing existing `downlink.latency_ms.p99`).
+  dropouts and `downlink.ttfa_ms` vs. `downlink.speech_coverage_pct` (with
+  `downlink.added_delay_ms` displayed beside it so any first-chunk scheduling
+  race cannot hide a post-TTFA stall) on `start` reply dropouts across static
+  reports, `just quick`, `llms.ts`, and the interactive site while preserving
+  retained Epochs 1–3 compatibility (rejected: 200 ms median baseline; reusing
+  existing `downlink.latency_ms.p99`).
 - ✅ **Stage into Voice Epoch 4 (`schema_version = 21`)** as a `## Required`
   prerequisite to [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)
   so we pay only one full `nixos` Voice rehearsal and publication sweep
@@ -56,8 +58,11 @@ Settled internal design choices:
   asymmetric unplaced `tts-blackout-{500,1500}` beside `*-start`).
 - ✅ **Multi-chart and per-place `since_schema` in `grader/voice/registry.py`**:
   let `column.chart` accept a string or list of chart IDs so
-  `downlink.speech_coverage_pct` can participate in both `"answer"` (`ttfa_ms`
-  vs. coverage) and `"reply-mid"` (`added_delay_ms` vs. coverage) while
+  `downlink.added_delay_ms`, `downlink.speech_coverage_pct`,
+  `downlink.audio_coverage_pct`, and `downlink.underruns` can participate in
+  both `"answer"` (start-of-reply: `ttfa_ms` vs. `speech_coverage_pct`, with
+  `added_delay_ms` shown beside `ttfa_ms` in the table) and `"reply-mid"`
+  (mid-reply: `added_delay_ms` vs. `speech_coverage_pct`) while
   `_check_pairs()` still enforces complete `with` coverage per chart, and let
   `column` / `quick` declare an optional `since_schema` so `downlink.underruns`
   and `downlink.audio_coverage_pct` satisfy `_check_pairs()` at schema 21
@@ -119,18 +124,21 @@ Implementation steps:
       `with = ["downlink.speech_coverage_pct", "downlink.audio_coverage_pct", "downlink.underruns"]`,
       `type = "number"`, `min = 0`, `nullable = true`, `required = true`,
       `since_schema = 21`,
-      `column = { label = "Reply added ms", order = 9, chart = "reply-mid" }`,
+      `column = { label = "Reply added ms", order = 10, chart = ["answer", "reply-mid"] }`,
       and `quick = { label = "added delay (ms)", order = 8 }`.
     - Keep `downlink.ttfa_ms` paired with `with = ["downlink.speech_coverage_pct"]`
-      and `chart = "answer"` (`order = 8`). Re-number `downlink` column/quick
-      orders so `downlink.speech_coverage_pct` (`chart = ["answer", "reply-mid"]`)
-      is second in both `"answer"` and `"reply-mid"`, `downlink.audio_coverage_pct`
-      joins `chart = "reply-mid"` and adds
-      `quick = { label = "reply audio", order = 9, since_schema = 21 }`,
-      `downlink.underruns` adds
-      `column = { label = "Reply gaps", order = 13, chart = "reply-mid", since_schema = 21 }`
-      and `quick = { label = "reply gaps", order = 10, since_schema = 21 }`, and
-      `downlink.visqol_mos` stays the highest-ordered column (`order = 14`) so
+      and `chart = "answer"` (`order = 8`). Order `downlink.speech_coverage_pct`
+      at `order = 9` (`chart = ["answer", "reply-mid"]`) so `"answer"` keeps
+      `(downlink.ttfa_ms, downlink.speech_coverage_pct)` as its first two
+      columns (X/Y axes) with `downlink.added_delay_ms` right beside them in
+      the table (`order = 10`, schema 21+ only); keep `downlink.silence_pct` at
+      `order = 11` (`chart = "answer"`), set `downlink.audio_coverage_pct` to
+      `order = 12` (`chart = ["answer", "reply-mid"]`) plus
+      `quick = { label = "reply audio", order = 9, since_schema = 21 }`, add
+      `downlink.underruns` at `order = 13`
+      (`column = { label = "Reply gaps", order = 13, chart = ["answer", "reply-mid"], since_schema = 21 }`,
+      `quick = { label = "reply gaps", order = 10, since_schema = 21 }`), and
+      keep `downlink.visqol_mos` as the highest-ordered column (`order = 14`) so
       retained Epochs 1–3 headers and
       `test_a_metric_added_to_the_registry_reaches_every_consumer` remain valid.
     - Update `grader/voice/registry.py` (`_check_pairs`, `columns`, `quick`) to
@@ -173,8 +181,11 @@ Implementation steps:
     - In `gap()`, replace `policy.get("start_ms", 500)` with
       `policy["start_ms"] if policy["direction"] == "up" else policy["after_ttfa_ms"]`.
     - In `report()`, populate synthetic `downlink.added_delay_ms` when
-      `SCHEMA_VERSION >= 21` and `kind != "aec"` (`0.0` on `clean`, low on
-      `start`, larger on `mid`), and verify `backend()` / `bundle()` satisfy
+      `SCHEMA_VERSION >= 21` and `kind != "aec"` (`0.0` on `clean`, non-zero
+      spread on both `start` and `mid` blackouts — never assuming `start` has
+      near-zero added delay, since `runner/netns.py`'s 10 ms poll and reverse-first
+      `apply_step` can let early 6× reply chunks escape before `loss 100%` takes
+      effect), and verify `backend()` / `bundle()` satisfy
       `verify_impairment(..., require_live_reply=True)` at `at = "0s"` as well
       as mid offsets.
   - `publish/report.py`:
@@ -182,13 +193,20 @@ Implementation steps:
     - In `charts()`, emit the longest `blackout_ms` reply chart per placement
       present in `data["groups"]["reply"]["scenarios"]`:
       - On `placement == "mid"` when `"downlink.added_delay_ms"` is in
-        `data["metrics"]`: emit `<scenario>.svg` plotting `labels(data, "reply-mid")`
-        (`downlink.added_delay_ms` vs. `downlink.speech_coverage_pct`, e.g.
+        `data["metrics"]`: emit `<scenario>.svg` plotting
+        `downlink.added_delay_ms` (X) vs. `downlink.speech_coverage_pct` (Y)
+        with the remaining `labels(data, "reply-mid")` columns (`Reply audio %`,
+        `Reply gaps`) in the table (ordering `(downlink.added_delay_ms, downlink.speech_coverage_pct)`
+        first before passing to `scatter()`, e.g.
         `Reply speech and added delay · 1.5 s mid-reply dropout`).
       - On `placement == "start"`: emit `<scenario>.svg` plotting
-        `labels(data, "answer")` (`downlink.ttfa_ms` vs.
-        `downlink.speech_coverage_pct`, e.g.
-        `Reply speech and TTFA · 1.5 s start-of-reply dropout`).
+        `labels(data, "answer")` — `downlink.ttfa_ms` (X) vs.
+        `downlink.speech_coverage_pct` (Y) with `downlink.added_delay_ms`
+        (`Reply added ms`), `Silence %`, `Reply audio %`, and `Reply gaps`
+        right beside them in the table (e.g.
+        `Reply speech and TTFA · 1.5 s start-of-reply dropout`), so any seed
+        where initial chunks beat the qdisc change still exposes its post-TTFA
+        stall.
       - When `placement` is absent (retained Epochs 1–3): keep emitting
         `tts-blackout-2000.svg` (`Reply speech and TTFA · 2 s dropout` via
         `labels(data, "answer")`).
@@ -204,11 +222,14 @@ Implementation steps:
     - Widen `VoiceScenario["placement"]` to `"early" | "start" | "mid" | "end"`
       and map `"start"` in `dropout()` and `Heard.astro`'s placement lookup.
     - Add a per-scenario `price(run, scenario)` helper selecting
-      `downlink.ttfa_ms` on `placement === "start"`, `downlink.added_delay_ms`
-      on `mid` when `run.metrics["downlink.added_delay_ms"]` exists (Epoch 4+),
-      and falling back to `downlink.latency_ms.p95` on retained Epochs 1–3;
-      keep `downlink.speech_coverage_pct` as `lost` and
-      `["downlink.audio_coverage_pct", "downlink.underruns"]` as `also`.
+      `downlink.ttfa_ms` on `placement === "start"` (with `downlink.added_delay_ms`
+      included beside it in `also` and as the secondary visible delay readout
+      whenever `run.metrics["downlink.added_delay_ms"]` exists),
+      `downlink.added_delay_ms` on `mid` when
+      `run.metrics["downlink.added_delay_ms"]` exists (Epoch 4+), and falling
+      back to `downlink.latency_ms.p95` on retained Epochs 1–3; keep
+      `downlink.speech_coverage_pct` as `lost` and
+      `["downlink.audio_coverage_pct", "downlink.underruns"]` in `also`.
     - Update `shown(run, group)` to take the union of `price(run, scenario)`
       keys across all scenarios in the group.
   - `site/src/lib/readout.ts`:
@@ -219,6 +240,15 @@ Implementation steps:
       `price(run, run.scenarios[panel.name])` (`"Reply starts"` on `start`,
       `"Reply delay added"` on Epoch 4+ `mid`, `"Reply behind, p95"` on
       retained Epochs 1–3) with a shared ms scale across panels.
+    - On `start` panels when `run.metrics["downlink.added_delay_ms"]` exists,
+      render `downlink.added_delay_ms` visibly beside `downlink.ttfa_ms` in the
+      left value column (mirroring the two-value `.both` column layout with an
+      `Added` / `Starts` header, keeping the added-delay readout visible on
+      narrow viewports rather than inheriting `.arrived`'s mobile `display: none`)
+      as well as in the tooltip and accessible text, keeping the bar length
+      strictly on `downlink.ttfa_ms` (no composite score per `AGENTS.md` Rule
+      7) while ensuring a seed whose first chunks beat the qdisc change cannot
+      hide a post-TTFA stall behind a low TTFA.
   - `site/src/pages/voice/[scenario]/index.astro`:
     - Order downlink `PRICE` with `downlink.ttfa_ms` first on `start` and
       `downlink.added_delay_ms` first on Epoch 4+ `mid` (including
@@ -248,12 +278,14 @@ Implementation steps:
   - `publish/test_publish.py`: verify `test_retained_voice_epochs`,
     `test_a_metric_added_to_the_registry_reaches_every_consumer`, and Epoch 4
     synthetic bundle/report generation emitting both `tts-blackout-1500-start.svg`
-    (TTFA vs. Reply heard) and `tts-blackout-1500-mid.svg` (Added delay vs.
-    Reply heard) with unique labels and accurate `seed_after_ttfa_offsets_ms`.
+    (TTFA vs. Reply heard, with `Reply added ms` in its table) and
+    `tts-blackout-1500-mid.svg` (Added delay vs. Reply heard) with unique
+    labels and accurate `seed_after_ttfa_offsets_ms`.
   - `site/test/voice.test.ts` & `site/test/data.test.ts`: verify Epoch 4 site
-    rendering (`downlink.added_delay_ms` on `mid`, `downlink.ttfa_ms` on
-    `start`, `"never"` on null `added_delay_ms`, `llms.txt` SVG link) alongside
-    retained Voice Epochs 1–3.
+    rendering (`downlink.added_delay_ms` on `mid`, `downlink.ttfa_ms` with
+    visible `downlink.added_delay_ms` readout beside it on `start`, `"never"`
+    on null `added_delay_ms`, `llms.txt` SVG link) alongside retained Voice
+    Epochs 1–3.
   - Run `just check` and `just ci`.
 
 ## Hosts

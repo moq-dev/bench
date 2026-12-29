@@ -45,9 +45,10 @@ Implementation steps:
   - `downlink.added_delay_ms` (paired with `downlink.speech_coverage_pct`,
     `downlink.audio_coverage_pct`, and `downlink.underruns`) is reported
     neutrally on all non-`aec` rows, charted vs. `downlink.speech_coverage_pct`
-    on `mid` reply dropouts while `downlink.ttfa_ms` stays charted on `start`
-    reply dropouts across static SVG reports, `just quick`, `llms.txt`, and the
-    interactive site (`#269`).
+    on `mid` reply dropouts while `downlink.ttfa_ms` stays charted (with
+    `downlink.added_delay_ms` shown beside it) on `start` reply dropouts across
+    static SVG reports, `just quick`, `llms.txt`, and the interactive site
+    (`#269`).
   - `aec` runs all browser rows through `adapters/chromium/room.py` with full
     `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
     clearly separates working AEC3 rows from the uncancelled baseline (`#250`).
