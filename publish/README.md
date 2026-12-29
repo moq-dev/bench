@@ -13,16 +13,17 @@ nix develop --command python3 -m publish upload <bundle> host.json    # verify, 
 nix develop --command python3 -m publish pull <out>                   # fetch what the site builds from
 nix develop --command python3 -m publish preview <out> <bundle>... --run-id 2027-01-05T0312Z-adc5a46
 nix develop --command python3 -m publish synthetic <out>              # made-up runs for tests and hosted previews
-nix develop --command python3 -m publish report <out> <reports>       # render newest results locally
+nix develop --command python3 -m publish report <data-dir> <out-dir>  # render newest results locally
 ```
 
 Name a bundle's folder after its run ID: the UTC start and the commit it measured. `preview` combines partial runs for
-a local look and fills the rest of the matrix with gaps (`--gap <cell>=void:<reason>` explains one). Its output, like
-`synthetic`'s, can never be uploaded, and the public site build refuses it.
+a local look (accepting repeatable `--seed` and `--gap <cell>=<missing|void|failed>:<reason>`) and fills the rest of the
+matrix with gaps. Its output, like `synthetic`'s, can never be uploaded, and the public site build refuses it.
 
 ## Static reports
 
-Run `report` on data from `pull`, `synthetic` or `preview`. Each nonempty suite writes
+Run `report` on data from `pull`, `synthetic` or `preview`. It reads retained Voice epochs with the columns of their own
+schema, and refuses an epoch or schema version that it doesn't know. Each nonempty suite writes
 `latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
 The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
 which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,
@@ -72,10 +73,11 @@ runs/<epoch>/<run-id>/<cell>/<seed>/<file>   evidence
 runs/voice-epoch-<epoch>/<run-id>/...        the same for Voice
 ```
 
-The site's Method & data pages document the fields. `catalog.json` and `voice.json` hold the labels, units and pairing
-rules that `run.json` carries. `run.json` also carries `contention_reruns`, a
+The site's Method & data pages document the fields. `catalog.json` for video calls and `profiles/voice/schema.toml`
+for Voice hold the labels, units and pairing rules that `run.json` carries. A Voice `run.json` also carries its `tables`
+and report `columns`, which the ones published before it did take from `schema.toml`. `run.json` also carries `contention_reruns`, a
 bounded log of host-contention captures that were voided before their reruns.
-`voice.json` also lists what is not equal between the Voice rows, which the site prints
+`voice.json` describes the Voice tests and rows, and lists what is not equal between the Voice rows, which the site prints
 beside the numbers it touches. Reread it whenever an adapter changes.
 
 - Every write is conditional (`If-None-Match: *`), and the bucket locks `runs/`, so nothing published is ever replaced.
@@ -92,6 +94,10 @@ last sample presented in either direction. This includes any silence an adapter
 records while draining the call. Longer quiet tails can lower average CPU.
 The server is the separate
 relay or SFU worker. Its values are null on direct calls.
+
+Before computing those metrics, `check` and `upload` replay the runner's contention
+checks over every sample in `host.jsonl`, including warmup and shutdown. Diagnostic
+`--resume` also rechecks the log before reusing a seed, even when its hashes match.
 
 The publisher joins the capture PIDs to `ns_pid` in `host.jsonl`. Each sampled process
 belongs to its nearest role ancestor, including itself. CPU is the sum of process CPU
@@ -126,7 +132,8 @@ The cell pages show it as the stack's own count, and never rank by it.
 
 ## The workflow
 
-[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. With `publish` it
+[`bench.yml`](../.github/workflows/bench.yml) does all of it when dispatched with `run` and a suite. It also runs Voice
+by itself at 08:00 UTC on the 2nd of each month. With `publish` it
 starts from a run that is [already measured](#when-publishing-fails). With `rehearse` it measures, checks and seals a full
 run, and nothing can publish it, `publish` included. With `deploy` it only rebuilds the site from the runs
 already published, or says that there are none yet. Runs of both suites wait for each other,
@@ -141,7 +148,9 @@ shares nothing with the ones that hold a token:
 | `deploy` | GitHub's, new for each job | `wrangler` | The Cloudflare token |
 
 - `measure` seals the run with a public key, because anyone can download the artifacts of a public repository, and a run
-  that fails the checks in `upload` must never be seen. `upload` opens it and checks every seed again.
+  that fails the checks in `upload` must never be seen. `upload` checks the whole archive before extracting it into
+  a fresh directory. Only directories and regular files at unique relative paths are allowed. The publisher also
+  rejects symbolic links, hardlinks and special files on disk before checking every seed again.
 - Each job fetches what the one before it uploaded by artifact ID, which a later artifact can't take over. A re-run of a measuring dispatch whose `measure` job was skipped instead fetches that run's sealed `run` artifact by the current workflow run ID. `publish` takes an immutable sealed artifact ID, so a later rerun cannot replace the selected capture. `deploy` re-runs keep their normal site-artifact downloads.
 - None of this can make a compromised contender's numbers true.
 

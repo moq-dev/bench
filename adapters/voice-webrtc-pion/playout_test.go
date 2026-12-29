@@ -29,7 +29,7 @@ func TestSpeakerQueue(t *testing.T) {
 				break
 			}
 			played = append(played, int(p.Timestamp-first)/samples)
-			s.play(make([]int16, samples), when)
+			s.play(make([]int16, samples), p.at, when)
 		}
 	}
 	// Every distinct packet in the burst plays, including the oldest.
@@ -39,6 +39,12 @@ func TestSpeakerQueue(t *testing.T) {
 	want := []block{{0, monotonicMS(at(0))}, {3 * samples, monotonicMS(at(100))}}
 	if !reflect.DeepEqual(s.blocks, want) {
 		t.Fatalf("blocks %v, want %v", s.blocks, want)
+	}
+	// Slots 1 and 2 keep the times they got here, and so does the whole burst.
+	for i, ms := range []int{0, 16, 15, 100, 100, 100, 100, 100} {
+		if want := (receipt{i * samples, monotonicMS(at(ms))}); s.receipts[i] != want {
+			t.Fatalf("receipt %d is %v, want %v", i, s.receipts[i], want)
+		}
 	}
 }
 

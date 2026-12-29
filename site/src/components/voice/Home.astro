@@ -4,88 +4,45 @@
 import Notes from "@/components/Notes.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
-import { format, GAPS } from "@/lib/readout";
-import { cell, notes, shown } from "@/lib/voice/run";
-import Pareto from "./Pareto.astro";
-import Table from "./Table.astro";
+import { notes, shown, tests } from "@/lib/voice/run";
+import Echo from "./Echo.astro";
+import Heard from "./Heard.astro";
 import Tradeoff from "./Tradeoff.astro";
 
 const run = latest("voice");
-const count = Object.keys(run.adapters).length;
-const numbers = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
-const { words } = run.caller;
-/** Pick a representative middle test of a group rather than always leading with the harshest extreme. */
-const start = (names: string[]) => names[Math.floor(names.length / 2)];
-/** What only this group measures. */
-const beside: Record<string, string[]> = { connect: ["uplink.first_heard_ms"], rebind: ["uplink.rebind_words_lost"] };
+/** The dropout that its own chart starts with. A preview may have none. */
+const dropouts = tests(run, run.groups.dropout?.scenarios ?? []);
+const lead = dropouts[Math.floor(dropouts.length / 2)];
 ---
 
-<Page run={run} tab="results" canonical="/voice/" title="Voice AI · bench.moq.dev" description={`${numbers[count] ?? count} ways to carry a call with an AI agent, on the same bad lines. What each one delays, and what it loses.`}>
-	<div class="intro">
+<Page run={run} tab="results" canonical="/voice/" title="Voice AI · bench.moq.dev" description="What a bad network does to a voice AI call: which words the agent got over WebRTC, MoQ and WebSocket, and how late.">
 	<div class="lede">
-		<h1>How live transports carry Voice AI under impairment</h1>
-		<p>
-			{numbers[count] ?? count} stacks carry one caller to an AI agent, and its reply back, across clean, lossy, roaming and echo-room links. Each chart pairs latency against what arrived, without ranking subjective trade-offs.
-		</p>
+		<h1>What a bad network does to a voice AI call</h1>
+		<p>A caller says one sentence to an AI agent while we break the network. Then we check which words the agent got, and how late.</p>
 	</div>
 
-	<figure class="script card">
-		<figcaption>Every caller says</figcaption>
-		<blockquote>{run.caller.text}</blockquote>
-		<p>Read out, that is {words.length} words, so one wrong word is {format(1 / words.length, { unit: "ratio", better: "lower" })}.</p>
-	</figure>
-	</div>
+	{lead && <Heard run={run} test={lead} />}
 
 	{Object.entries(run.groups).map(([id, group]) => (
 		<section aria-labelledby={id}>
 			<h2 id={id}>{group.label}</h2>
-			<p>{group.about}</p>
-			{!group.scenarios.some((name) => Object.keys(run.adapters).some((adapter) => run.cells[cell(adapter, name)]?.status === "ok")) ? (
-				<p class="gap none"><b>{GAPS.missing}</b></p>
-			) : ["dropout", "connect", "rebind", "cellular", "control"].includes(id) ? (
-				<Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} start={start(group.scenarios)} also={["uplink.speech_coverage_pct", "uplink.trailing_lost_ms", ...(beside[id] ?? [])]} />
-			) : id === "budget" ? (
-				<Pareto run={run} id="t-budget" scenarios={group.scenarios} start={start(group.scenarios) ?? ""} />
-			) : id === "reply" ? (
-				<Tradeoff run={run} id="t-reply" scenarios={group.scenarios} start={start(group.scenarios)} late="downlink.latency_ms.p95" title="Reply behind, p95" lost="downlink.speech_coverage_pct" rest="Reply speech lost" also={["downlink.underruns"]} more={false}>
-					{group.scenarios.map((name, i) => <div class={`panel t-reply-${i}`}><Table run={run} group={id} name={name} /></div>)}
-				</Tradeoff>
-			) : (
-				group.scenarios.map((name) => <Table run={run} group={id} name={name} />)
-			)}
-			<Notes run={run} notes={notes(run, id, shown(run, id))} />
+			<p class="about">{group.about}</p>
+			{id === "echo" ? group.scenarios.map((name) => <Echo run={run} name={name} />) : <Tradeoff run={run} id={`t-${id}`} scenarios={group.scenarios} />}
+			<Notes run={run} notes={notes(run, id, shown(run, id))} fold />
 		</section>
 	))}
 </Page>
 
 <style>
-	.intro {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
-		gap: 1.5rem clamp(2rem, 5vw, 5rem);
-		align-items: end;
+	.lede h1 {
+		max-width: 17ch;
 	}
 
-	.script {
-		margin: 0;
-		padding: 1.2rem 1.4rem;
-		display: grid;
-		gap: 0.5rem;
+	h2 {
+		margin-bottom: -0.6rem;
+	}
+
+	.about {
 		color: var(--soft);
-	}
-
-	blockquote {
-		margin: 0;
-		color: var(--ink);
-		font-size: clamp(1.15rem, 1rem + 0.7vw, 1.45rem);
-		line-height: 1.35;
-		font-weight: 560;
-		text-wrap: balance;
-	}
-
-	.none {
-		max-width: none;
-		padding: 0.6rem 0.9rem;
-		border-radius: 6px;
 	}
 </style>

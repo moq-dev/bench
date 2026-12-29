@@ -9,10 +9,7 @@ from typing import Literal, NamedTuple
 
 import tomli_w
 
-ROOT = Path(__file__).resolve().parents[1]
-POLICY = tomllib.loads((ROOT / "profiles/epoch-1/policy.toml").read_text())
-MOQ_REV = json.loads((ROOT / "flake.lock").read_text())["nodes"]["moq"]["locked"]["rev"]
-SEEDS = (1, 2, 3)
+from .common import MOQ_REV, POLICY, ROOT, SEEDS
 PRESETS = POLICY["presets"]
 SCENARIO_PRESET = POLICY.get("scenario_preset", {})
 SCENARIOS = tomllib.loads((ROOT / "profiles/epoch-1/scenarios.toml").read_text())["scenarios"]
@@ -33,8 +30,7 @@ def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
     return preset.get("min_latency_ms"), preset.get("max_latency_ms")
 
 
-# Who adds the display and speaker delay to timestamps.json. A native player logs when it hands
-# media off, so the runner adds the reference device's. A browser times its own output.
+# Who adds the display and speaker delay to timestamps.json.
 Presentation = Literal["runner", "browser"]
 Mode = Literal["sender", "receiver"]
 
@@ -52,19 +48,27 @@ class Row:
 
     transport: Literal["quic", "webtransport", "webrtc-udp"]
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
-    components: tuple[str, ...]
+    impaired_components: tuple[str, ...]
+    peer_components: tuple[str, ...]
     presentation: Presentation | ByMode
+    receiver_bytes_role: Literal["peer", "impaired"] = "peer"
     can_floor_min: bool = True
     can_cap_max: bool = True
     can_decoupled: bool = True
 
+    @property
+    def components(self):
+        return tuple(dict.fromkeys(self.impaired_components + self.peer_components))
+
+    def applied_budget(self, min_ms: int | None, max_ms: int | None):
+        """Fixed-delay players can enforce only a pair of equal bounds."""
+        if not self.can_decoupled and min_ms != max_ms:
+            return None, None
+        return min_ms if self.can_floor_min else None, max_ms if self.can_cap_max else None
+
     def supports_budget(self, min_ms: int | None, max_ms: int | None) -> bool:
         """Whether this row enforces at least one bound of the requested budget."""
-        if min_ms is None and max_ms is None:
-            return True
-        if min_ms is not None and max_ms is not None and min_ms != max_ms and not self.can_decoupled:
-            return False
-        return (min_ms is not None and self.can_floor_min) or (max_ms is not None and self.can_cap_max)
+        return (min_ms, max_ms) == (None, None) or self.applied_budget(min_ms, max_ms) != (None, None)
 
     def modes(self, scenario: str) -> tuple[Mode, ...]:
         """Which end holds the impaired link.
@@ -83,14 +87,18 @@ class Row:
 
 
 ROWS = {
-    "moq-native-direct": Row("quic", "direct", ("moq",), "runner", can_decoupled=False),
-    "moq-native-relay": Row("quic", "relay", ("moq", "moq-relay"), "runner", can_decoupled=False),
-    "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"),
+    "moq-native-direct": Row("quic", "direct", ("moq",), ("moq",), "runner", can_decoupled=False),
+    "moq-native-relay": Row("quic", "relay", ("moq",), ("moq", "moq-relay"), "runner", can_decoupled=False),
+    "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"), ("moq",),
                          ByMode(sender="runner", receiver="browser"), can_decoupled=False),
-    "moq-js-relay": Row("webtransport", "relay", ("moq", "moq-relay", "chromium"), "browser", can_decoupled=False),
-    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), "browser", can_cap_max=False),
-    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium", "livekit"), "browser", can_cap_max=False),
-    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup"), "browser", can_cap_max=False),
+    "moq-js-relay": Row("webtransport", "relay", ("moq", "chromium"), ("moq", "chromium", "moq-relay"),
+                        "browser", can_decoupled=False),
+    "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), ("chromium",), "browser", can_cap_max=False),
+    # LiveKit exposes egress through the impaired subscriber's RTCP sender reports.
+    "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium",), ("chromium", "livekit"), "browser",
+                              receiver_bytes_role="impaired", can_cap_max=False),
+    "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup-client"),
+                                ("chromium", "mediasoup-client", "mediasoup"), "browser", can_cap_max=False),
 }
 
 

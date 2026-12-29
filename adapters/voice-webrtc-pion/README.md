@@ -1,6 +1,6 @@
 # Pion Voice AI
 
-The `webrtc-pion-p2p` Voice row: a native Pion caller and a single-port Pion agent.
+The `webrtc-pion-p2p` [Voice runner](../../runner/voice/README.md) row: a native Pion caller and a single-port Pion agent.
 Run from the repository root. The runner builds the adapter before its first call.
 
 ```sh
@@ -23,8 +23,10 @@ quest gate nix develop --command python3 -m runner.voice .tmp/pion --adapter web
   first stamp is the reply's origin.
 - **Cold connect:** the caller speaks as it dials. Pion sends nothing before DTLS
   connects, so those words are lost.
-- **Playout:** both ends hand packets to a 48 kHz output in order, on arrival when the queue is
-  empty, and log when. The runner adds the caller's speaker.
-  The queue has no skip ceiling. Both endpoints report `max_latency_ms: null`.
+- **Playout:** both ends hand packets to a 48 kHz output in order, holding until any
+  requested `min_latency_ms` floor has elapsed (`0 ms` by default) and logging hand-off times.
+  The agent's `received` keeps the arrivals. The runner adds the caller's
+  [speaker delay](../../runner/voice/README.md#voice-timing).
+  The queue has no skip ceiling; both endpoints report `max_latency_ms: null`.
 - **Rebind:** The caller restarts ICE on an OS address change and gathers its new address. Speech in between is lost.
 - **AEC:** Pion has no echo canceller, so the adapter rejects `aec`.

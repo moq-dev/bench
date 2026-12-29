@@ -1,5 +1,6 @@
 """Exercise both rows through the runner boundary offline, with a short stream."""
 
+import itertools
 import json
 import math
 import os
@@ -20,7 +21,7 @@ import psutil
 import tomli_w
 
 import adapter
-from adapters.live_slots import COUNT, live_slot
+from adapters.live_slots import live_slot, pool_size
 from grader.audio import read_wav
 from grader.grade import clocks
 from grader.stamp import stamp
@@ -111,18 +112,63 @@ class Ladder(unittest.TestCase):
             "0.avc3": dict(codec="avc3.42c020", codedWidth=1280, codedHeight=720),
             "video/low": dict(codec="avc3.42c00d", codedWidth=320, codedHeight=180)}}}
         final = {"renditions": {"0.avc3": dict(bitrate=1), "video/low": dict(frames=3, bytes=9)}}
-        observed = adapter.ladder(final, catalog)
+        observed = adapter.ladder(catalog)
         self.assertEqual([entry["name"] for entry in observed["catalog_renditions"]], ["video/low", "0.avc3"])
-        self.assertEqual(observed["active_renditions"], [dict(name="video/low", frames_sent=3, bytes_sent=9)])
+        self.assertNotIn("active_renditions", observed)
+        self.assertEqual(adapter.ladder(catalog, final), dict(active_renditions=[
+            dict(name="video/low", frames_sent=3, bytes_sent=9)]))
 
 
-class Estimates(unittest.TestCase):
-    def test_reads_the_listeners_own_rates(self):
-        log = ("TRACE moq::inbound: inbound send estimate session=0 rate=None\n"
-               "TRACE moq::inbound: inbound send estimate session=0 rate=Some(Rate(700000))\n")
-        self.assertEqual(adapter.estimates(log), [700000])
-        with self.assertRaisesRegex(ValueError, "no send estimate"):
-            adapter.estimates(log.splitlines()[0])
+def envelope(kind, command, media=None, version=1, **payload):
+    """A `--metrics` line as moq#14762 writes it."""
+    schema = dict(version=version, command=command, session=dict(startedMs=890.5),
+                  transport=dict(kind="quic", version="moq-lite-07", peerImplementation="moq-relay/0.23"))
+    return dict(schema=schema | (dict(media=media) if media else {}), type=kind, **payload)
+
+
+class Metrics(unittest.TestCase):
+    # One playback as either CLI writes it. Unix times are today's size, where a double's milliseconds
+    # still resolve a microsecond.
+    CLOCK = 1_796_506_617_231_967
+    LEGACY = [
+        dict(type="frame", index=0, pts=33_333, wall=CLOCK + 50_001, at=50_123, width=320, height=180),
+        dict(type="manifest", moq="0.22.12", implementation="moq", start=CLOCK - 7, transport="quic",
+             version="moq-lite-07", peer_implementation="moq-relay/0.23", clock=CLOCK,
+             video=dict(rendition="video/low", codec="avc1.42c00d", decoder="kodecs-h264", renditions=[], frames=1),
+             audio=dict(rendition="audio", codec="opus", decoder="opus", sample_rate=48000, channels=2,
+                        start=CLOCK + 1, at=1, frames=96000, skips=1, trimmed=2_667, underruns=0, accelerated=5_001)),
+    ]
+
+    def versioned(self):
+        frame, manifest = self.LEGACY
+        audio = {key: value for key, value in manifest["audio"].items() if key != "sample_rate"}
+        audio |= dict(sampleRate=48000) | {key: audio[key] / 1000 for key in ("start", "at", "trimmed", "accelerated")}
+        media = dict(moq="0.22.12", implementation="moq", start=manifest["start"] / 1000, clock=self.CLOCK / 1000,
+                     video=manifest["video"], audio=audio)
+        times = {key: frame[key] / 1000 for key in ("pts", "wall", "at")}
+        return [envelope("frame", "play", index=0, width=320, height=180, **times),
+                envelope("sample", "play", at=1.5, outputLatency=20.0),
+                envelope("summary", "play", media, status="ok")]
+
+    def playback(self, records):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "metrics.ndjson"
+            path.write_text("".join(json.dumps(record) + "\n" for record in records))
+            return adapter.playback(path)
+
+    def test_both_schemas_read_the_same(self):
+        frame, manifest = self.LEGACY
+        for records in (self.LEGACY, self.versioned()):
+            shown, played = self.playback(records)
+            self.assertEqual(shown, [frame])
+            self.assertEqual(played, manifest)
+
+    def test_rejects_unknown_versions_and_truncated_files(self):
+        with self.assertRaisesRegex(ValueError, "schema version 2"):
+            adapter.metric(json.dumps(envelope("frame", "play", version=2, pts=1.0)))
+        for records in ([], self.LEGACY[:1], self.versioned()[:-1], [envelope("summary", "play", status="error")]):
+            with self.assertRaisesRegex(ValueError, "do not end"):
+                self.playback(records)
 
 
 class PlaybackStart(unittest.TestCase):
@@ -145,13 +191,20 @@ class PlaybackStart(unittest.TestCase):
             adapter.received(args, SimpleNamespace(wait=lambda: None), self.work, [(900, 0)])
             return json.loads(args.timestamps_out.read_text())["origin_ms"]
 
-        for delay in (15, 33):
-            with self.subTest(delay=delay):
+        for delay, versioned in itertools.product((15, 33), (False, True)):
+            with self.subTest(delay=delay, versioned=versioned):
                 pts = 100_000 + delay * 1000
-                self.metrics.write_text(json.dumps(dict(type="start", clock=900_000, pts=pts)) + "\n")
-                frame = dict(index=0, width=192, height=120, pts=pts, wall=1_100_000)
-                played = dict(clock=900_000, video=dict(codec="avc1.42c020", decoder="kodecs-h264"),
+                begin = dict(type="start", clock=900_000, pts=pts)
+                frame = dict(type="frame", index=0, width=192, height=120, pts=pts, wall=1_100_000)
+                played = dict(type="manifest", start=900_000, clock=900_000,
+                              video=dict(codec="avc1.42c020", decoder="kodecs-h264"),
                               audio=dict(start=1_100_000, codec="opus", decoder="opus"))
+                if versioned:
+                    begin = envelope("start", "import", clock=900.0, pts=pts / 1000)
+                    frame = envelope("frame", "play", index=0, width=192, height=120, pts=pts / 1000, wall=1100.0)
+                    media = dict(start=900.0, clock=900.0, video=played["video"], audio=played["audio"] | dict(start=1100.0))
+                    played = envelope("summary", "play", media, status="ok")
+                self.metrics.write_text(json.dumps(begin) + "\n")
                 (self.work / "metrics.ndjson").write_text(json.dumps(frame) + "\n" + json.dumps(played) + "\n")
 
                 # The subscription origin trips the guard at 15 ms but silently passes one frame early at 33 ms.
@@ -174,9 +227,14 @@ class PlaybackStart(unittest.TestCase):
             adapter.playback_start(self.publisher)
 
     def test_rejects_start_without_wall_clock(self):
-        self.metrics.write_text('{"type":"start","pts":0}\n')
-        with self.assertRaisesRegex(ValueError, "wall clock"):
-            adapter.playback_start(self.publisher)
+        for record in (dict(type="start", pts=0), envelope("start", "import", pts=0.0)):
+            self.metrics.write_text(json.dumps(record) + "\n")
+            with self.assertRaisesRegex(ValueError, "wall clock"):
+                adapter.playback_start(self.publisher)
+
+    def test_keeps_fractional_milliseconds(self):
+        self.metrics.write_text(json.dumps(envelope("start", "import", clock=1796506617231.967, pts=33.333)) + "\n")
+        self.assertEqual(adapter.playback_start(self.publisher), 1796506617265300)
 
 
 class Decoded(unittest.TestCase):
@@ -236,7 +294,7 @@ class Live(unittest.TestCase):
         def record(cell):
             work = cls.root / f"{cell.adapter}-{cell.scenario}-{cell.mode}"
             work.mkdir()
-            with live_slot():
+            with live_slot("native"):
                 try:
                     capture(cell, 1, cls.root / clips[cell.scenario], work)
                 except Exception as error:
@@ -248,7 +306,7 @@ class Live(unittest.TestCase):
                                         ("low-bw", ("moq-native-direct",)),
                                         ("clean", ("moq-native-direct", "moq-native-relay")))
                  for row in rows for mode in ("sender", "receiver")]
-        with ThreadPoolExecutor(COUNT) as pool:
+        with ThreadPoolExecutor(min(len(cells), pool_size("native"), 8)) as pool:
             captures = {cell: pool.submit(record, cell) for cell in cells}
         for future in captures.values():
             future.result()
@@ -286,7 +344,7 @@ class Live(unittest.TestCase):
         """Kill one real exporter after its rung has sent frames, before the clip ends."""
         work = self.root / "killed"
         work.mkdir()
-        report = work / "moq-impaired/report.out"
+        report = work / "impaired/moq-impaired/report.out"
         killed = False
 
         def sample(waits):
@@ -302,14 +360,14 @@ class Live(unittest.TestCase):
             return snapshot
 
         cell = Cell("moq-native-relay", "bufferbloat", "clean", "sender")
-        with (live_slot(), patch.object(transport, "launch", partial(transport.launch, sample=sample)),
+        with (live_slot("native"), patch.object(transport, "launch", partial(transport.launch, sample=sample)),
               patch.dict(POLICY, duration_s={"clean": 6}),
               self.assertRaises(subprocess.CalledProcessError)):
             capture(cell, 1, self.root / "long", work, keep_failed=True)
         self.assertTrue(killed)
         stderr = (work / "evidence/stderr.log").read_text()
         self.assertIn("video/mid exporter exited before clip end", stderr)
-        relay = (work / "relay.log").read_text()
+        relay = (work / "peer/relay.log").read_text()
         self.assertIn("listening", relay)
         self.assertIn(relay, stderr)
 

@@ -165,10 +165,16 @@ def hop(args, process):
 
 def accept(args, listener, port):
     """Report the impaired role's address as it reached this end's socket."""
-    remote = listener.find(rf"accepted host=\S* ip=({re.escape(args.peer_ip)}:\d+) ")[1]
+    remote, alpn = listener.find(rf"accepted host=\S* ip=({re.escape(args.peer_ip)}:\d+) alpn=(\S+)$").groups()
+    if alpn == "h3":
+        transport = "webtransport"
+    elif alpn == "moql" or alpn.startswith(("moq-lite-", "moqt-")):
+        transport = "quic"
+    else:
+        raise ValueError(f"unexpected MoQ ALPN {alpn}")
     seen = dict(local=f"{args.local_ip}:{port}", remote=remote)
     publish(args.control_dir / "accepted.json", seen)
-    return seen
+    return seen, transport
 
 
 def reports(process):
@@ -176,23 +182,61 @@ def reports(process):
     return [json.loads(line) for line in process.output.read_text().splitlines()]
 
 
-def estimates(log):
-    """List the send estimates a listening publisher's encoders followed. Its report omits them."""
-    rates = [int(rate) for rate in re.findall(r"inbound send estimate .*rate=Some\(Rate\((\d+)", log)]
-    if not rates:
-        raise ValueError("the listener reported no send estimate")
-    return rates
+def micros(ms):
+    """Whole microseconds, the resolution upstream reads its clocks at before it writes milliseconds."""
+    return round(ms * 1000)
 
 
-def ladder(final, catalog):
-    """Join the live catalog with what the publisher sent of each video rendition."""
+def metric(line):
+    """Read a line of `moq --metrics` as the record the pinned CLI writes, in integer microseconds.
+
+    Since moq#14762 each line is a versioned envelope in fractional milliseconds. Drop the unversioned
+    form once the flake pins that release.
+    """
+    record = json.loads(line)
+    if "schema" not in record:
+        return record
+    schema = record.pop("schema")
+    if schema["version"] != 1:
+        raise ValueError(f"unsupported moq metrics schema version {schema['version']}")
+    if record["type"] in ("start", "frame"):
+        return {key: micros(value) if key in ("pts", "clock", "wall", "at") else value
+                for key, value in record.items()}
+    if record["type"] != "summary" or "media" not in schema:
+        return record
+    # The manifest keeps one shape across both, so published evidence does not depend on the pin.
+    media, transport = schema["media"], schema.get("transport", {})
+    manifest = media | dict(type="manifest", start=micros(media["start"]))
+    if "clock" in media:
+        manifest["clock"] = micros(media["clock"])
+    for name, key in (("transport", "kind"), ("version", "version"), ("peer_implementation", "peerImplementation")):
+        if key in transport:
+            manifest[name] = transport[key]
+    if "audio" in media:
+        audio = manifest["audio"] = dict(media["audio"])
+        if "sampleRate" in audio:
+            audio["sample_rate"] = audio.pop("sampleRate")
+        for key in audio.keys() & {"start", "at", "trimmed", "accelerated"}:
+            audio[key] = micros(audio[key])
+    return manifest
+
+
+def playback(path):
+    """Read the pictures a player presented and the manifest it ended with, skipping other records."""
+    records = [metric(line) for line in path.read_text().splitlines()]
+    if not records or records[-1].get("type") != "manifest":
+        raise ValueError("the player's metrics do not end with its manifest")
+    return [record for record in records if record.get("type") == "frame"], records[-1]
+
+
+def ladder(catalog, final=None):
+    """The player reports the catalog, the publisher only its transmitted rungs."""
     video = sorted(catalog["video"]["renditions"].items(), key=lambda item: item[1]["codedWidth"])
-    return dict(
-        catalog_renditions=[dict(name=name, codec=entry["codec"], width=entry["codedWidth"],
-                                 height=entry["codedHeight"]) for name, entry in video],
-        active_renditions=[dict(name=name, frames_sent=sent["frames"], bytes_sent=sent["bytes"])
-                           for name, _ in video if (sent := final["renditions"][name]).get("frames")],
-    )
+    if final is None:
+        return dict(catalog_renditions=[dict(name=name, codec=entry["codec"], width=entry["codedWidth"],
+                                             height=entry["codedHeight"]) for name, entry in video])
+    return dict(active_renditions=[dict(name=name, frames_sent=sent["frames"], bytes_sent=sent["bytes"])
+                                   for name, _ in video if (sent := final["renditions"][name]).get("frames")])
 
 
 def send(args, stack, work, connection):
@@ -219,7 +263,7 @@ def playback_start(publisher):
         if exited:
             raise RuntimeError(f"publisher exited before writing its start metrics\n{publisher.tail()}")
         time.sleep(0.005)
-    record = json.loads(line)
+    record = metric(line)
     if record.get("type") != "start":
         raise ValueError(f"expected a publisher start record, got {record}")
     try:
@@ -294,7 +338,7 @@ def received(args, player, work, clocks, restamped=False):
     player.wait()
     publish(args.control_dir / "received", {})
     clocks = [*clocks, now()]
-    *shown, played = map(json.loads, (work / "metrics.ndjson").read_text().splitlines())
+    shown, played = playback(work / "metrics.ndjson")
     origin = await_file(args.control_dir / "origin.json")["origin_ms"]
 
     video = Video(args.output_video)
@@ -386,7 +430,10 @@ def run(args, stack, work):
     if args.role == "impaired":
         manifest["hop"] = hop(args, endpoint)
     else:
-        manifest["accepted"] = accept(args, relay or endpoint, port)
+        manifest["accepted"], transport = accept(args, relay or endpoint, port)
+        if not relay:
+            # The media endpoint itself accepted the impaired socket.
+            manifest.update(topology="direct", transport=transport)
     if args.role == "impaired" or args.relay:
         link = session(endpoint)
         manifest.update(transport=link["transport"], moq_version=link["version"])
@@ -413,13 +460,13 @@ def run(args, stack, work):
     if args.sending:
         observed, final = sent(args, endpoint, reader)
         manifest.update(observed)
-        if args.relay:
-            manifest["ladder"] = ladder(final, await_file(control / "catalog.json"))
         # The relay, not the publisher, offers the media to an impaired receiver.
         if not (args.relay and direction == "down"):
             manifest["encoded_bytes"] = {direction: sum(r.get("bytes", 0) for r in final["renditions"].values())}
     else:
         manifest.update(received(args, endpoint, work, clocks))
+    if args.relay:
+        manifest["ladder"] = ladder(await_file(control / "catalog.json"), final if args.sending else None)
     if relay:
         await_file(control / "received")
         if direction == "down":

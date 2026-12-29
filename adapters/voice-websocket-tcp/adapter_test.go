@@ -99,6 +99,10 @@ func TestSpeaker(t *testing.T) {
 	if want := []block{{0, 100}, {3 * samples, 190}}; !slices.Equal(s.blocks, want) || s.end != 210 {
 		t.Fatalf("%v until %v, want %v until 210", s.blocks, s.end, want)
 	}
+	// Waiting its turn doesn't change when a frame got here.
+	if want := []receipt{{0, 100}, {samples, 105}, {2 * samples, 106}, {3 * samples, 190}}; !slices.Equal(s.receipts, want) {
+		t.Fatalf("received %v, want %v", s.receipts, want)
+	}
 }
 
 func TestCallMode(t *testing.T) {
@@ -135,16 +139,16 @@ func loopback(t *testing.T, adapter, kind string) options {
 		pcm := tone(440, int(seconds*rate)+1)
 		var s speaker
 		s.play(pcm, 1)
-		if err := s.write(filepath.Join(dir, name+".wav"), filepath.Join(dir, "unused.json"), 0); err != nil {
+		if err := s.write(filepath.Join(dir, name+".wav"), filepath.Join(dir, "unused.json"), map[string]any{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return options{adapter: adapter, kind: kind, latency: 750, speed: 6, input: dir, output: dir, control: dir,
-		bind: "127.0.0.1", uplink: "up", downlink: "down"}
+	return options{adapter: adapter, kind: kind, latency: 750, speed: 6, output: dir, control: dir, bind: "127.0.0.1"}
 }
 
 func (o options) as(role, endpoint string) options {
 	o.role, o.endpoint = role, endpoint
+	o.inputAudio = filepath.Join(o.output, map[string]string{"caller": "up.wav", "agent": "down.wav"}[role])
 	o.manifest, o.events = filepath.Join(o.output, role+".json"), filepath.Join(o.output, role+".events.jsonl")
 	return o
 }
@@ -211,7 +215,10 @@ func TestConversation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					source, _ := readWAV(filepath.Join(o.input, map[string]string{"agent": "up", "caller": "down"}[role]+".wav"))
+					source, err := readWAV(filepath.Join(o.output, map[string]string{"agent": "up.wav", "caller": "down.wav"}[role]))
+					if err != nil {
+						t.Fatal(err)
+					}
 					if len(got) < len(source) || rms(got) < 6000 {
 						t.Errorf("%s heard %d of %d samples at %f RMS", role, len(got), len(source), rms(got))
 					}

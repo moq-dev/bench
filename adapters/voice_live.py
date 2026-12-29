@@ -18,14 +18,14 @@ from unittest.mock import patch
 
 import numpy as np
 
-from adapters.live_slots import COUNT, live_slot
+from adapters.live_slots import live_slot, pool_size
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
 from grader.voice.report import EVIDENCE
-from grader.voice.score import _alignment, _clock
+from grader.voice.clock import _alignment, _clock
 from runner import netns
-from runner.test_build import built
-from runner.test_voice import Isolated, blame_host, good_report, graded_by, idle_sample
+from runner.build_test_helpers import built
+from runner.test_voice import Isolated, blame_host, fixture_inputs, good_report, graded_by, idle_sample
 from runner.voice import run
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
@@ -35,10 +35,10 @@ ROOM = VOICE_ROLES[AEC["rir_asset_id"]][1]
 
 
 def utterance_s(profile):
-    kind = scenario_policy(profile)["kind"]
-    if kind in ("clean", "cold-connect", "downlink-blackout"):
+    policy = scenario_policy(profile)
+    if policy["kind"] in ("clean", "cold-connect", "downlink-blackout"):
         return 2.5
-    if kind == "uplink-pareto":
+    if policy.get("placement") == "mid":
         # The mid-turn loss ends at 3 s. Keep a full second of recovery.
         return 4
     return UTTERANCE_S
@@ -48,20 +48,16 @@ def synthetic_corpus(cache, source, profile, reply_s):
     """Write syllable-like noise bursts under the pinned asset IDs."""
     source.mkdir()
     noise = np.random.default_rng(3)
-    assets = []
     for asset_id, seconds in ((POLICY["uplink_asset_id"], utterance_s(profile)), (POLICY["downlink_asset_id"], reply_s)):
         count = int(seconds * RATE)
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
         path = VOICE_ROLES[asset_id][1]
         write_wav(source / path, np.clip(speech + pilot(count), -32768, 32767))
-        assets.append({"id": asset_id, "path": path})
     # It ends on its last reflection, like the pinned rooms. A voice codec would not send silence after it.
     rir = np.zeros(2401)
     rir[[24, 900, 2400]] = 16000, 5000, 2000
     write_wav(source / ROOM, rir)
-    assets.append({"id": AEC["rir_asset_id"], "path": ROOM})
-    (source / "corpus.json").write_text(json.dumps({"assets": assets}))
 
 
 def keep_capture(source, work, destination):
@@ -79,6 +75,8 @@ def keep_capture(source, work, destination):
 
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(Isolated):
+    SLOT_POOL = "browser"
+    MAX_CAPTURE_CONCURRENCY = 8
     # Cells to capture once for the whole class. Tests may also run their own with `run_cells`.
     CELLS = ()
     # At real-time WebRTC playout, 5.5 s remain after the 500 ms lead and 2 s blackout.
@@ -105,7 +103,7 @@ class Live(Isolated):
         def run_cell(cell):
             thread.cell = cell
             output = root / cell.adapter / cell.profile
-            with live_slot(), blame_host():
+            with live_slot(pool=cls.SLOT_POOL), blame_host():
                 try:
                     run.run_voice(output, adapter=cell.adapter)
                 except Exception as error:
@@ -118,8 +116,8 @@ class Live(Isolated):
 
         with (built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
-                             stamp_voice_from_cache=stamp),
-              ThreadPoolExecutor(COUNT) as pool):
+                             voice_inputs=fixture_inputs(stamp)),
+              ThreadPoolExecutor(min(len(cells), pool_size(cls.SLOT_POOL), cls.MAX_CAPTURE_CONCURRENCY)) as pool):
             return dict(zip(cells, pool.map(run_cell, cells)))
 
     def run_cells(self, adapter, *profiles):

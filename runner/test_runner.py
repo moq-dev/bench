@@ -1,5 +1,6 @@
 """Negative contracts plus live captures across real network namespaces."""
 
+import hashlib
 import io
 import json
 import math
@@ -23,10 +24,10 @@ import numpy as np
 
 from grader.perceptual import DNSMOS_MODEL
 from grader.audio import write_wav
-from . import bundle, host, netns, presentation, supervisor, transport
+from . import bundle, host, netns, presentation, quick, stamped, supervisor, transport
 from grader.report import EPOCH, SCHEMA_VERSION
 from .matrix import Cell, GROUPS, POLICY, ROWS, SCENARIOS, SEEDS, matrix, scenario_budget
-from .testing import Folder, in_netns, on_linux, receipts
+from .testing import Folder, host_log, in_netns, on_linux, receipts
 from .voice import network
 from .voice.matrix import VOICE_ROWS, VoiceCell, voice_profiles
 from .quick import collect_metrics, render_summary, select_plan
@@ -62,7 +63,7 @@ class Runner(Folder):
     def setUp(self):
         super().setUp()
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
-                             video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec",
+                             video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec", decoded_sizes={"1280x720": 300},
                              h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None,
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
                              quality_limitation_reason="none", cpu_limited_pct=0,
@@ -220,6 +221,25 @@ class Runner(Folder):
                                                   "freeze_pct": 1, "latency_ms": {"p95": 120},
                                                   "recovery": {"time_to_latency_ms": 400}}}))
         self.assertIn("vmaf=89->90 (delta 1)", render_summary(self.root / "quick", previous))
+        output = self.root / "quick"
+        with (patch.object(quick.av_runner, "run") as av_run, patch.object(quick.voice_runner, "run_voice") as voice_run,
+              patch("sys.stdout", new=io.StringIO())):
+            quick.run_quick(output, baseline=True, compare=previous, resume=True, keep_failed=True)
+            av_run.assert_called_once_with(output / "av", adapter=("moq-native-direct", "webrtc-chrome-p2p"),
+                                           scenario=quick.AV_SCENARIOS, seeds=(1,), keep_failed=True, resume=True)
+            voice_run.assert_called_once_with(output / "voice", adapter=("moq-js-direct", "webrtc-chrome-tuned"),
+                                              profile=quick.VOICE_PROFILES, seeds=(1,), keep_failed=True, resume=True)
+            result = json.loads((output / "quick.json").read_text())
+            cell = result["av"]["moq-native-direct"]["cellular-step/sender"]
+            self.assertEqual(cell["vmaf"], {"old": 89, "new": 90, "delta": 1})
+            self.assertEqual(cell["freeze"], {"old": 1, "new": 1, "delta": 0})
+            call = result["voice"]["moq-js-direct"]["blackout-1500-mid"]
+            self.assertEqual(call["WER"], {"old": None, "new": 0.1, "delta": None})
+            quick.run_quick(output, suite="av", resume=True)
+            result = json.loads((output / "quick.json").read_text())
+            self.assertEqual(result["voice"], {})
+            self.assertEqual(result["av"]["moq-native-direct"]["cellular-step/sender"]["vmaf"],
+                             {"old": None, "new": 90, "delta": None})
         failed = self.root / "quick/av.failed/graded/report.json"
         failed.parent.mkdir(parents=True)
         failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
@@ -317,11 +337,6 @@ class Runner(Folder):
     def test_diagnostic_flags_never_publish(self):
         from . import __main__ as runner
 
-        def stamp(command, check):
-            self.assertEqual(command[2], "--durations")
-            for seconds in command[3:]:
-                (command[1] / seconds).mkdir(parents=True)
-
         def measure(stage, jobs, *args, diagnostic, **kwargs):
             measured.extend(jobs)
             self.assertEqual(diagnostic.output, output)
@@ -333,17 +348,24 @@ class Runner(Folder):
 
         for flags in (["--suite", "bufferbloat"], ["--preset", "game-stream", "--adapter", "webrtc-chrome-p2p", "--scenario", "av-bloat"],
                       ["--mode", "receiver"], ["--seed", "2", "--seed", "3"],
-                      ["--keep-failed"], ["--resume"]):
+                      ["--keep-failed"], ["--resume"],
+                      ["--adapter", "moq-native-direct", "--adapter", "webrtc-chrome-p2p",
+                       "--scenario", "low-bw", "--scenario", "3g", "--scenario", "3g", "--seed", "1"]):
             output, measured = self.root / flags[0], []
             with (self.subTest(flags=flags), patch.object(sys, "argv", ["runner", str(output), *flags]),
                   patch.object(runner.perceptual, "prefetch"), patch.object(runner, "exclusive"),
                   patch.object(runner, "check_support"),
                   patch.object(runner, "build"), patch.object(runner, "Video", video),
-                  patch.object(runner.subprocess, "run", stamp), patch.object(runner, "measure", measure),
+                  patch.object(runner, "av_inputs", return_value=nullcontext(self.root)), patch.object(runner, "measure", measure),
                   patch.object(runner, "index", side_effect=AssertionError("diagnostic publication"))):
                 runner.main()
                 self.assertTrue(measured)
-                self.assertEqual({seed for _, seed in measured}, {2, 3} if "--seed" in flags else set(SEEDS))
+                if flags.count("--adapter") == 2:
+                    self.assertCountEqual([(cell.adapter, cell.scenario, seed) for cell, seed in measured],
+                                          [(name, scenario, 1) for name in ("moq-native-direct", "webrtc-chrome-p2p")
+                                           for scenario in ("clean", "low-bw", "3g")])
+                else:
+                    self.assertEqual({seed for _, seed in measured}, {2, 3} if "--seed" in flags else set(SEEDS))
                 if "--preset" in flags:
                     self.assertEqual({cell.latency_budget for cell, _ in measured if cell.scenario != "clean"}, {(200, 1000)})
                 self.assertFalse((output / "index.json").exists())
@@ -403,23 +425,86 @@ class Runner(Folder):
             return self.verify()
 
     def test_merge(self):
-        near = dict(mode="sender", encoder="x264", versions=dict(chromium="1.2.3"), ice_pair=PAIR)
-        far = dict(mode="sender", decoder="lavc", versions=dict(other="1.2.4"),
+        shared = dict(adapter=SENDER.adapter, mode="sender", topology="p2p", transport="webrtc-udp",
+                      versions=dict(chromium="1.2.3"), video_codec="h264", audio_codec="opus")
+        near = dict(shared, encoder="x264", audio_bitrate_bps=32000, opus_mode=None, encoded_bytes={"up": 201}, ice_pair=PAIR)
+        far = dict(shared, decoder="lavc", decoded_sizes={}, receiver={"presentation": BROWSER},
                    ice_pair=dict(local=PAIR["remote"], remote=PAIR["local"]))
         merged = transport.merge(SENDER, near, far)
         self.assertEqual((merged["ice_pair"], merged["encoder"], merged["decoder"]), (PAIR, "x264", "lavc"))
-        self.assertEqual(merged["versions"], dict(chromium="1.2.3", other="1.2.4"))
+        self.assertEqual(merged["versions"], shared["versions"])
         self.assertEqual(merged["peer"], far)
         with self.assertRaisesRegex(ValueError, "roles selected different ICE pairs") as wrong_pair:
             transport.merge(SENDER, near, {**far, "ice_pair": PAIR})
         self.assertIn(f"expected={far['ice_pair']} actual={PAIR}", str(wrong_pair.exception))
-        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", None)):
+        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", None),
+                           ("video_codec", "vp8"), ("audio_codec", "aac")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "roles"):
                 transport.merge(SENDER, near, {**far, key: value})
-        # An SFU's own peer uses the clean loopback, so only the impaired hop counts.
-        relayed = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
-        lan = dict(local="127.0.0.1:1", remote="127.0.0.1:2")
-        self.assertEqual(transport.merge(relayed, near, {**far, "ice_pair": lan})["ice_pair"], PAIR)
+        for role in (near, far):
+            for key in ("adapter", "mode", "topology", "transport", "versions"):
+                with self.subTest(key=key), patch.dict(role), self.assertRaisesRegex(ValueError, key):
+                    del role[key]
+                    transport.merge(SENDER, near, far)
+            for bad in (dict(synthetic=False), dict(versions={}), dict(peer={})):
+                with self.subTest(bad=bad), patch.dict(role, bad), self.assertRaises(ValueError):
+                    transport.merge(SENDER, near, far)
+        for role, field in ((near, "encoder"), (near, "opus_mode"), (far, "decoded_sizes"), (far, "decoder")):
+            with patch.dict(role), self.assertRaisesRegex(ValueError, field):
+                del role[field]
+                transport.merge(SENDER, near, far)
+        # Identical duplicate observations are still from the wrong end.
+        for role, fields in ((near, ("decoder", "decoded_sizes", "receiver", "latency_budget")),
+                             (far, ("encoder", "audio_bitrate_bps", "opus_mode", "publisher_reports", "encoded_bytes",
+                                    "quality_limitation_durations", "quality_limitation_reason", "cpu_limited_pct"))):
+            for key in fields:
+                with self.subTest(key=key), patch.dict(role, {key: merged.get(key)}), self.assertRaisesRegex(ValueError, key):
+                    transport.merge(SENDER, near, far)
+
+    def test_sfu_ownership(self):
+        for adapter in ("webrtc-livekit-sfu", "webrtc-mediasoup-sfu"):
+            for mode in ("sender", "receiver"):
+                cell = replace(SENDER, adapter=adapter, mode=mode)
+                shared = dict(adapter=adapter, mode=mode, topology="sfu", transport="webrtc-udp")
+                versions = {"chromium": "1.2.3"}
+                if adapter == "webrtc-mediasoup-sfu":
+                    versions["mediasoup-client"] = "3.29.0"
+                near = dict(shared, versions=versions, ice_pair=PAIR)
+                server = "livekit" if adapter == "webrtc-livekit-sfu" else "mediasoup"
+                far = dict(shared, versions=versions | {server: "1.2.3"}, server_pid=4, simulcast={"sfu_rids": []},
+                           ice_pair=dict(local="127.0.0.1:1", remote="127.0.0.1:2"))
+                sender, receiver = (near, far) if mode == "sender" else (far, near)
+                sender.update(encoder="x264", audio_bitrate_bps=32000, opus_mode=None)
+                sender.setdefault("simulcast", {}).update(encodings=[], sdp_rids=[], sdp_video_codecs=[], layers=[])
+                receiver.update(decoder="lavc", decoded_sizes={})
+                owner, other = (near, far) if mode == "sender" or server == "livekit" else (far, near)
+                owner["encoded_bytes"] = {cell.direction: 201}
+                with self.subTest(cell=cell):
+                    self.assertEqual(transport.merge(cell, near, far)["ice_pair"], PAIR)
+                    for role, bad in ((near, dict(server_pid=4)), (far, dict(versions=versions)),
+                                      (other, dict(encoded_bytes=owner["encoded_bytes"])),
+                                      (near, dict(simulcast={"sfu_rids": []})), (receiver, dict(simulcast={"layers": []}))):
+                        with patch.dict(role, bad), self.assertRaises(ValueError):
+                            transport.merge(cell, near, far)
+                    # Moving the counter to the wrong end must also fail when no duplicate exists.
+                    other["encoded_bytes"] = owner.pop("encoded_bytes")
+                    with self.assertRaisesRegex(ValueError, "encoded_bytes"):
+                        transport.merge(cell, near, far)
+
+    def test_relay_ownership(self):
+        cell = replace(RECEIVER, adapter="moq-native-relay")
+        shared = dict(adapter=cell.adapter, mode="receiver", topology="relay", transport="quic")
+        near = dict(shared, versions={"moq": transport.MOQ_REV}, hop=PAIR, decoder="lavc", decoded_sizes={},
+                    ladder={"catalog_renditions": []})
+        far = dict(shared, versions={"moq": transport.MOQ_REV, "moq-relay": transport.MOQ_REV}, server_pid=4,
+                   encoder="x264", audio_bitrate_bps=32000, opus_mode=None, ladder={"active_renditions": []},
+                   encoded_bytes={"down": 201})
+        self.assertEqual(transport.merge(cell, near, far)["ladder"], near["ladder"] | far["ladder"])
+        for role, bad in ((near, dict(ladder=far["ladder"])), (far, dict(ladder=near["ladder"])),
+                          (near, dict(encoded_bytes={"down": 1})), (far, dict(versions=near["versions"])),
+                          (far, dict(encoded_bytes={"up": 201}))):
+            with self.subTest(bad=bad), patch.dict(role, bad), self.assertRaises(ValueError):
+                transport.merge(cell, near, far)
 
     def test_native_resolution(self):
         shown = [dict(capture_ms=i, width=640, height=360) for i in range(2)]
@@ -465,6 +550,12 @@ class Runner(Folder):
         self.manifest["latency_budget"] = dict(requested_min_ms=200, requested_max_ms=1000,
                                                applied_min_ms=200, applied_max_ms=None)
         self.verify(game)
+        for floor in (None, 201, 200.0, True):
+            with patch.dict(self.manifest["latency_budget"], applied_min_ms=floor), self.assertRaisesRegex(ValueError, "applied_min_ms"):
+                self.verify(game)
+        with patch.dict(self.manifest["latency_budget"]), self.assertRaisesRegex(ValueError, "applied_max_ms"):
+            del self.manifest["latency_budget"]["applied_max_ms"]
+            self.verify(game)
         # Claiming a max skip cap on a floor-only stack must be rejected.
         for bad in (
             dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=200, applied_max_ms=1000),
@@ -482,16 +573,23 @@ class Runner(Folder):
                     bare[field] = val
                     with self.assertRaisesRegex(ValueError, f"cannot enforce {field}"):
                         self.verify(game)
-        # MoQ supports both bounds, but min cannot exceed max.
-        native = Cell(NATIVE["adapter"], "bufferbloat", "av-bloat", "sender", 200, 1000)
+        # Stock MoQ only enforces a fixed delay, including a fixed zero.
+        native = replace(game, adapter=NATIVE["adapter"])
         self.assertFalse(ROWS[native.adapter].supports_budget(200, 1000))
         self.assertTrue(ROWS[native.adapter].supports_budget(1000, 1000))
         self.manifest.update(NATIVE, hop=self.manifest.pop("ice_pair"))
-        self.manifest["latency_budget"]["applied_max_ms"] = 1000
-        self.verify(native)
-        self.manifest["latency_budget"]["applied_min_ms"] = 1200
-        with self.assertRaisesRegex(ValueError, "exceeds"):
-            self.verify(native)
+        for low, high in ((None, 500), (200, None), (200, 1000), (1000, 1000), (0, 0)):
+            cell = replace(native, min_latency_ms=low, max_latency_ms=high)
+            fixed = low if low == high else None
+            budget = dict(requested_min_ms=low, requested_max_ms=high, applied_min_ms=fixed, applied_max_ms=fixed)
+            self.manifest["latency_budget"] = budget
+            self.verify(cell)
+            for field in ("applied_min_ms", "applied_max_ms"):
+                for wrong in ((None, fixed + 1) if fixed is not None else (low or high,)):
+                    with self.subTest(cell=cell, field=field), patch.dict(budget, {field: wrong}), self.assertRaisesRegex(ValueError, field):
+                        self.verify(cell)
+            with patch.dict(budget, applied_min_ms=200, applied_max_ms=1000), self.assertRaises(ValueError):
+                self.verify(cell)
         # Diagnostic overrides with an inverted latency range are rejected up front.
         from . import __main__ as runner_main
         with self.assertRaisesRegex(ValueError, "must not exceed"):
@@ -503,7 +601,8 @@ class Runner(Folder):
         with patch.object(host, "LOCK", self.root / "lock"), host.exclusive():
             with self.assertRaises(BlockingIOError), host.exclusive():
                 self.fail("two concurrent runs")
-        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
+        samples = [dict(time_ns=i * 10**9, cpu_s=96*i, idle_s=4*i, steal_s=0, used_bytes=0,
+                        max_wait=dict(wait_ms=host.MAX_WAIT_MS)) for i in range(3)]
         adapter = Mock(returncode=None, pid=os.getpid())
         with self.assertRaisesRegex(host.ContendedHost, "saturation"):
             host.monitor(adapter, self.root / "host.jsonl", 5, Mock(side_effect=samples))
@@ -512,13 +611,53 @@ class Runner(Folder):
         finished = Mock(returncode=0, pid=os.getpid())
         with self.assertRaisesRegex(host.ContendedHost, "waited"):
             host.monitor(finished, self.root / "final-wait.jsonl", 5,
-                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
-                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+                         Mock(return_value=dict(samples[0], max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
         failed = Mock(returncode=1, pid=os.getpid())
         with self.assertRaises(subprocess.CalledProcessError):
             host.monitor(failed, self.root / "failed.jsonl", 5,
-                         Mock(return_value=dict(time_ns=0, cpu_s=0, idle_s=0,
-                                                max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+                         Mock(return_value=dict(samples[0], max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1))))
+
+        for name, reason in (("host", "saturation"), ("final-wait", "waited")):
+            with self.assertRaisesRegex(host.ContendedHost, reason):
+                host.verify_log(self.root / f"{name}.jsonl", 5)
+        host.verify_log(self.root / "spike.jsonl", 5)
+
+    def test_host_log_requires_complete_monotonic_counters(self):
+        path = self.root / "host.jsonl"
+        path.write_text("")
+        with self.assertRaisesRegex(ValueError, "empty"):
+            host.verify_log(path, 5)
+        row = dict(time_ns=1, cpu_s=1, idle_s=1, steal_s=1, used_bytes=100, max_wait=dict(wait_ms=host.MAX_WAIT_MS))
+        path.write_text(host_log(idle=5, wait=host.MAX_WAIT_MS))
+        host.verify_log(path, 5)
+        path.write_text(json.dumps(dict(row, max_wait=dict(wait_ms=host.MAX_WAIT_MS + 1, name="untrusted thread"))))
+        with self.assertRaisesRegex(host.ContendedHost, "waited") as caught:
+            host.verify_log(path, 5)
+        self.assertNotIn("untrusted thread", str(caught.exception))
+        for change in [dict(time_ns=1), dict(time_ns=0), dict(time_ns=2.0), dict(time_ns=True),
+                       dict(max_wait={}), dict(max_wait=dict(wait_ms=-1)), dict(max_wait=dict(wait_ms=math.nan)),
+                       dict(used_bytes=-1), dict(used_bytes=math.inf), dict(cpu_s=True), dict(idle_s=math.nan),
+                       dict(cpu_s=0), dict(idle_s=0), dict(steal_s=0)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                path.write_text(json.dumps(row) + "\n" + json.dumps(dict(row, time_ns=2) | change))
+                host.verify_log(path, 5)
+
+    def test_fingerprint_checks_every_directory_and_file(self):
+        path = self.root / SENDER.path / "1"
+        path.mkdir(parents=True)
+        file = path / "adapter.json"
+        file.write_text("{}")
+        for target in (self.root / SENDER.adapter, path.parent, path, file):
+            with self.subTest(target=target):
+                saved = target.rename(target.with_suffix(".saved"))
+                target.symlink_to(saved)
+                with self.assertRaises(ValueError):
+                    bundle.fingerprint(path, (file.name,), root=self.root)
+                target.unlink()
+                saved.rename(target)
+        (self.root / "link").hardlink_to(file)
+        with self.assertRaises(ValueError):
+            bundle.fingerprint(path, (file.name,), root=self.root)
 
     def test_wait_for_quiet_requires_three_policy_samples(self):
         reads = Mock(side_effect=[96, 97, 4, 96, 97, 4, 4, 4])
@@ -570,6 +709,41 @@ class Runner(Folder):
 
         with patch.dict(os.environ, {"BENCH_CACHE_DIR": "~/bench-cache"}, clear=False):
             self.assertEqual(default_cache(), Path.home() / "bench-cache")
+
+    def test_prefetch_uses_a_cache_lock_during_capture(self):
+        import fcntl
+        from . import prefetch
+
+        cache = self.root / "cache"
+
+        def check_lock(*_):
+            with (cache / ".prefetch.lock").open() as lock, self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        with (patch.object(host, "LOCK", self.root / "host.lock"), host.exclusive(),
+              patch.object(prefetch, "prefetch", side_effect=check_lock) as called):
+            prefetch.main(["--suite", "av", "--cache", str(cache)])
+        called.assert_called_once_with("av", cache)
+        with (cache / ".prefetch.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_prefetch_and_voice_share_one_model_extraction(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from grader.voice import model
+
+        def extract(archive, folder):
+            staged = folder / model.MODEL_DIR
+            staged.mkdir()
+            for name in ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"):
+                (staged / name).write_text("model")
+            return staged
+
+        with (patch.object(model, "fetch"), patch.object(model, "_safe_extract", side_effect=extract) as unpack,
+              ThreadPoolExecutor(2) as pool):
+            first, second = pool.map(model.model_dir, [self.root, self.root])
+        unpack.assert_called_once()
+        self.assertEqual(first, second)
+        self.assertEqual((first / "tokens.txt").read_text(), "model")
 
     def test_doctor_reports_supported_host(self):
         from . import doctor
@@ -864,6 +1038,258 @@ while os.read(0, 1):
                     return
         self.skipTest("this kernel books no sleep as a wait")
 
+    def test_sleep_of_a_new_thread_booked_as_a_wait(self):
+        """A thread's first sleep is no wait either, whether or not a scan falls into it."""
+        busy = min(self.cpus)
+        self.hog(busy)
+        other = min(self.cpus - {busy})
+        child = self.python("""
+import struct, threading
+def sleeper():
+    os.sched_setaffinity(0, {int(sys.argv[1])})
+    end = time.thread_time() + 0.001
+    while time.thread_time() < end: pass
+    os.write(1, struct.pack("i", threading.get_native_id()))
+    os.read(0, 1)
+    os.write(1, b"2")
+    os.read(0, 1)
+os.write(1, b"0")
+while os.read(0, 1):
+    thread = threading.Thread(target=sleeper)
+    thread.start()
+    thread.join()
+""", busy)
+        made_up = [0, 0]
+        with host.Waits(child.pid, 5) as waits:
+            for i in range(80):
+                began = time.monotonic_ns()
+                waits.scan()
+                child.stdin.write(b"1")
+                tid, = struct.unpack("i", child.stdout.read(4))
+                while Path(f"/proc/{tid}/stat").read_text().rpartition(")")[2].split()[0] == "R":
+                    pass
+                os.sched_setaffinity(tid, {other})
+                time.sleep(0.03 + i % 8 / 2000)
+                scanned, booked, counted = i % 2, 0, 0
+                if scanned:
+                    began = time.monotonic_ns()
+                    waits.scan()
+                    booked, counted = waits.threads[tid].waited, sum(ns for *_, ns in waits.threads[tid].waits)
+                child.stdin.write(b"2")
+                self.assertEqual(child.stdout.read(1), b"2")
+                waits.scan()
+                # The thread slept, or did not exist, at `began`. It cannot have waited longer since.
+                possible = time.monotonic_ns() - began
+                thread = waits.threads[tid]
+                booked, counted = thread.waited - booked, sum(ns for *_, ns in thread.waits) - counted
+                self.assertLessEqual(counted, possible)
+                if booked > 1e6 * host.MAX_WAIT_MS + (possible if scanned else 0) and 2 * booked > possible:
+                    made_up[scanned] += 1
+                    self.assertIn(tid, waits.watched)
+                child.stdin.write(b"3")
+                if all(made_up):
+                    return
+        self.skipTest(f"this kernel booked too few sleeps as waits: {made_up}")
+
+    def test_new_thread_starved_from_outside(self):
+        """Threads that each live for less than 100 ms are starved all the same."""
+        core = min(self.cpus)
+        self.hog(core)
+        child = self.python("""
+import threading
+def work():
+    end = time.thread_time() + 0.03
+    while time.thread_time() < end: pass
+os.sched_setaffinity(0, {int(sys.argv[1])})
+os.write(1, b"0")
+while True:
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+""", core)
+        starved = set()
+        # A host with one core has nothing to deny, so the hog's CPU must explain the wait.
+        with patch.object(os, "cpu_count", return_value=1), host.Waits(child.pid, 5) as waits:
+            waits.cpus = {core}  # As if the runner had left it only this one.
+            end = time.monotonic() + 10
+            while len(starved) < 3 and time.monotonic() < end:
+                for _ in range(10):
+                    time.sleep(host.SCAN_S)
+                    waits.scan()
+                waits.judge()
+                if (worst := waits.take())["wait_ms"] > host.MAX_WAIT_MS:
+                    starved.add(worst["tid"])
+        self.assertEqual(len(starved - {child.pid}), len(starved))
+        self.assertEqual(len(starved), 3)
+
+    def test_burst_by_itself(self):
+        """A capture's threads that queue behind each other blame nobody, whatever the host's own counters show."""
+        child = self.python("""
+import threading
+os.sched_setaffinity(0, {int(sys.argv[1])})
+def work():
+    while True:
+        end = time.thread_time() + 0.002
+        while time.thread_time() < end: pass
+        time.sleep(0.001)
+for _ in range(8): threading.Thread(target=work, daemon=True).start()
+os.write(1, b"0")
+time.sleep(60)
+""", max(self.cpus))
+        times, scans = host.psutil.cpu_times(), 0
+        steal = lambda: times._replace(steal=times.steal + scans * 0.0183)
+        # Only the other processes of this shared host are left out.
+        with (patch.object(os, "cpu_count", return_value=1), patch.object(host.psutil, "cpu_times", steal),
+              patch.object(host.Outside, "read", lambda outside, _: outside.readings.append((0, 0))),
+              host.Waits(child.pid, 5) as waits):
+            waits.cpus = {max(self.cpus)}  # As if the runner had left it only this one, on a host with no other.
+            for scans in range(1, 51):
+                time.sleep(host.SCAN_S)
+                waits.scan()
+                if scans % 10 == 0:
+                    waits.judge()
+        self.assertGreater(max(waits.wait_ns.values()), 5e6 * host.MAX_WAIT_MS)
+        self.assertEqual(waits.take(), dict(wait_ms=0))
+
+    def outside(self, script, *args, ours=False):
+        """Return the CPU s that a process says it used in a second, and what the capture's monitor saw outside."""
+        child = self.python("""
+import struct
+def spin(seconds):
+    end = time.process_time() + seconds
+    while time.process_time() < end: pass
+def spent():
+    return sum(os.times()[:4])
+os.write(1, b"0")
+os.read(0, 1)
+before, end = spent(), time.monotonic() + 1
+while time.monotonic() < end:
+""" + script + """
+os.write(1, struct.pack("d", spent() - before))
+os.read(0, 1)
+""", *args)
+        others = {int(pid) for pid in os.listdir("/proc") if pid.isdigit()} - {child.pid}
+        listed = os.listdir
+
+        def listdir(path):
+            """Hide what else runs on this host, but not what the child started."""
+            return [name for name in listed(path) if path != "/proc" or not name.isdigit() or int(name) not in others
+                    and self.descends(int(name), child.pid)]
+        idle = self.python("os.write(1, b'0'); time.sleep(60)")
+        with (patch.object(os, "listdir", listdir), patch.object(os, "cpu_count", return_value=1),
+              host.Waits(child.pid if ours else idle.pid, 5) as waits):
+            before = waits.outside.ran_ns
+            child.stdin.write(b"1")
+            while not select.select([child.stdout], [], [], host.SCAN_S)[0]:
+                waits.scan()
+            waits.scan()
+            spent, = struct.unpack("d", child.stdout.read(8))
+            return spent, (waits.outside.ran_ns - before) / 1e9
+
+    @staticmethod
+    def descends(pid, ancestor):
+        try:
+            while pid > 1 and pid != ancestor:
+                pid = int(host.after_name(Path(f"/proc/{pid}/stat").read_bytes())[1])
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+        return pid == ancestor
+
+    def test_outside_cpu(self):
+        steady, children = "    spin(0.01)", """
+    if not (pid := os.fork()):
+        spin(0.012)
+        os._exit(0)
+    os.waitpid(pid, 0)"""
+        for name, script in dict(steady=steady, children=children).items():
+            with self.subTest(name):
+                spent, seen = self.outside(script)
+                self.assertGreater(spent, 0.3)
+                self.assertAlmostEqual(seen, spent, delta=0.1 * spent + 0.04)
+            with self.subTest(name, ours=True):
+                self.assertEqual(self.outside(script, ours=True)[1], 0)
+
+    def test_other_users_count(self):
+        """Root's processes have clocks that anyone can read."""
+        if Path("/proc/1").stat().st_uid == os.getuid():
+            self.skipTest("requires another user's process")
+        self.assertGreater(host.cpu_ns(1), 0)
+        outside = host.Outside()
+        outside.read([])
+        self.assertIn(1, outside.clocks)
+
+    def test_starved_by_other_processes(self):
+        """One long process outside starves a capture, and so do many that each live for a few ms."""
+        core = min(self.cpus)
+        if len(self.cpus) == 1:
+            self.skipTest("requires a second core")
+        os.sched_setaffinity(0, self.cpus - {core})
+        pin = "os.sched_setaffinity(0, {int(sys.argv[1])}); os.write(1, b'0')\nwhile True:"
+        for name, work in dict(long=" pass", short="""
+    if not (pid := os.fork()):
+        end = time.process_time() + 0.006
+        while time.process_time() < end: pass
+        os._exit(0)
+    os.waitpid(pid, 0)
+""").items():
+            with self.subTest(name):
+                others = [self.python(pin + work, core) for _ in range(2)]
+                child, worst = self.python(pin + " pass", core), dict(wait_ms=0)
+                with patch.object(os, "cpu_count", return_value=1), host.Waits(child.pid, 5) as waits:
+                    waits.cpus = {core}  # As if the runner had left it only this one, on a host with no other.
+                    end = time.monotonic() + 10
+                    while worst["wait_ms"] <= host.MAX_WAIT_MS and time.monotonic() < end:
+                        for _ in range(10):
+                            time.sleep(host.SCAN_S)
+                            waits.scan()
+                        waits.judge()
+                        worst = waits.take()
+                self.assertGreater(worst["wait_ms"], host.MAX_WAIT_MS)
+                # The void explains itself.
+                self.assertGreaterEqual(sum(worst["waits_ms"]) + 0.1, worst["wait_ms"])
+                self.assertTrue(worst["name"].startswith("python"))
+                self.assertGreaterEqual(worst["outside_cpu_ms"], worst["wait_ms"])
+                self.assertIn("steal_ms", worst)
+                for process in (*others, child):
+                    process.kill()
+                    process.wait()
+
+    def test_short_lives_count(self):
+        """The capture's CPU includes threads and processes that came and went between two scans."""
+        child = self.python("""
+import struct, threading, warnings
+warnings.simplefilter("ignore")  # Python warns of forking next to threads.
+def work():
+    end = time.thread_time() + 0.004
+    while time.thread_time() < end: pass
+def spent():
+    return sum(os.times()[:4])
+os.write(1, b"0")
+os.read(0, 1)
+before, end = spent(), time.monotonic() + 1
+while time.monotonic() < end:
+    if not (pid := os.fork()):
+        work()
+        os._exit(0)
+    os.waitpid(pid, 0)
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+os.write(1, struct.pack("d", spent() - before))
+os.read(0, 1)
+""")
+        with host.Waits(child.pid, 5) as waits:
+            before = waits.tree_ns
+            child.stdin.write(b"1")
+            while not select.select([child.stdout], [], [], host.SCAN_S)[0]:
+                waits.scan()
+            waits.scan()
+            spent, = struct.unpack("d", child.stdout.read(8))
+            seen = (waits.tree_ns - before) / 1e9
+        self.assertGreater(spent, 0.5)
+        # Each of the four times that make up `spent` is only good to a clock tick, before and after.
+        self.assertAlmostEqual(seen, spent, delta=8 * host.TICK_NS / 1e9)
+
     def test_wait_after_a_sleep(self):
         """The monitor counts at least what a thread that times its own waits saw."""
         core = min(self.cpus)
@@ -903,7 +1329,7 @@ while os.read(0, 1):
                 original = getattr(os, step)
 
                 def exits(path, *args, **kwargs):
-                    if child.returncode is None:
+                    if child.returncode is None and path != "/proc":
                         # The kernel has found the process, but not yet what was asked of it.
                         if step == "listdir":
                             found = os.open(os.path.dirname(path), os.O_RDONLY)
@@ -945,19 +1371,17 @@ while os.read(0, 1):
             now += seconds
 
         def scan(_, threads=None):
-            if threads == {}:
-                return
             scans.append(now)
-            spend(0.003)
+            spend(0.007 if threads is None else 0.003)  # A full scan also walks the tree.
 
         def sample(_):
             rows.append(now)
             spend(0.015)
-            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), max_wait=dict(wait_ms=0))
+            return dict(time_ns=round(rows[-1] * 1e9), cpu_s=0, idle_s=len(rows), steal_s=0, used_bytes=0, max_wait=dict(wait_ms=0))
         capture = Mock(returncode=None, pid=os.getpid())
         capture.poll.side_effect = lambda: setattr(capture, "returncode", 0 if now > 3 else None)
         with (patch.object(host, "time", Mock(monotonic=lambda: now, sleep=spend, monotonic_ns=lambda: 0, process_time_ns=lambda: 0)),
-              patch.object(host.Waits, "scan", scan), patch.object(host.Waits, "walk", lambda _: spend(0.004)),
+              patch.object(host.Waits, "scan", scan),
               patch.object(host.Waits, "judge", lambda _: None)):
             host.monitor(capture, self.log, 5, sample)
         gaps = [after - before for before, after in zip(scans[1:], scans[2:])]
@@ -974,20 +1398,35 @@ while os.read(0, 1):
         # Each full row spans the second that the idle rule needs.
         self.assertTrue(all(1 <= after - before < 1.05 for before, after in zip(rows, rows[1:-1])))
 
-    def scan(self, *windows, busy_ms=(6400,) * 4):
+    def scan(self, *windows, outside_ms=(6400,) * 4, host_ms=0):
         """Feed one thread's cumulative (CPU, wait) in ms through 100 ms windows of a 64-core host."""
-        clock = iter([(i * 10**8, sum(busy_ms[:i]) * 10**6) for i in range(len(windows) + 1)])
+        def read(outside, _):
+            outside.ran_ns = sum(outside_ms[:scans]) * 10**6
+            outside.readings.append((scans * 10**8, outside.ran_ns))
         # This process stands for a live thread nobody restricted.
         thread = host.Thread(os.getpid(), os.getpid())
-        updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else (0, 0)
+        thread.stat, thread.read_ns = b"1 (a (b) c) R", 0
+        updates = (thread.update(i * 10**8, False, i * 10**8, *(ms * 10**6 for ms in window)) if window else 0
                    for i, window in enumerate([None, *windows]))
-        with (patch.object(host.Waits, "_clock", lambda _: next(clock)), patch.object(os, "cpu_count", return_value=64),
-              patch.object(host.Waits, "walk", lambda waits: waits.threads.update({thread.tid: thread})),
+
+        def clock(waits):
+            # What the host shows beyond the capture is steal, or rounding.
+            return scans * 10**8, waits.tree_ns, waits.tree_ns + scans * host_ms * 10**6, scans * host_ms * 10**6
+
+        def walk(waits):
+            found = {} if waits.threads else {thread.tid: thread}
+            waits.threads.update(found)
+            return found
+        scans = 0
+        with (patch.object(host.Waits, "_clock", clock), patch.object(os, "cpu_count", return_value=64),
+              patch.object(host.Outside, "read", read),
+              patch.object(host.Waits, "walk", walk),
+              patch.object(host.Waits, "count", lambda waits: setattr(waits, "tree_ns", thread.ran)),
               patch.object(thread, "scan", lambda: next(updates)),
               patch.object(os, "sched_getaffinity", return_value=set(range(64)))):
             peaks = []
             with host.Waits(1, 5) as waits:
-                for _ in windows:
+                for scans in range(1, len(windows) + 1):
                     waits.scan()
                     waits.judge()
                     peaks.append(waits.take()["wait_ms"])
@@ -998,23 +1437,50 @@ while os.read(0, 1):
         self.assertEqual(self.scan((10, 3), (20, 17), (30, 42)), [3, 14, 25])
         # A scan can miss a thread. A smaller reading is a new thread with a reused ID.
         self.assertEqual(self.scan((10, 50), None, (20, 51), (1, 2)), [50, 0, 1, 2])
-        # Others ran for 10 ms in all, so they cannot explain a 30 ms wait.
-        self.assertEqual(self.scan((40, 0), (80, 30), busy_ms=(45, 45)), [0, 0])
+        # Others ran for 10 ms in all, so they explain no more than that of a 30 ms wait.
+        self.assertEqual(self.scan((40, 0), (80, 30), outside_ms=(5, 5)), [0, 10])
+        # Nor does steal, which a hypervisor can make up.
+        self.assertEqual(self.scan((40, 0), (80, 30), outside_ms=(0, 0), host_ms=1830), [0, 0])
         # Others filled the host in the window where the wait began, then stopped.
-        self.assertEqual(self.scan((10, 0), (20, 50), busy_ms=(6400, 10)), [0, 50])
+        self.assertEqual(self.scan((10, 0), (20, 50), outside_ms=(6400, 10)), [0, 50])
         # The capture filled the host by itself.
         self.assertEqual(self.scan((6100, 30)), [0])
         with patch.object(os, "getpriority", side_effect=[0, 10]):
             self.assertEqual(self.scan((10, 30)), [0])
 
-    def longest(self, *readings):
-        """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart."""
-        thread, waits = host.Thread(os.getpid(), os.getpid()), host.Waits(os.getpid(), 5)
+    def longest(self, *readings, absent_ns=None, outside_ms=None):
+        """Feed one thread's (asleep, cumulative wait in ms) through scans 10 ms apart.
+
+        Other work fills the host, or runs for `outside_ms` before each scan.
+        """
+        thread, waits = host.Thread(os.getpid(), os.getpid(), absent_ns), host.Waits(os.getpid(), 5)
         self.addCleanup(thread.close)
-        for i, (asleep, waited) in enumerate(readings, 1):
-            if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)[1]):
-                waits.note(thread, wait)
-        return waits.longest[thread.tid][0] / 1e6
+        waits.outside = waits.outside or host.Outside()
+        ran = [0, *(outside_ms or [10**6] * len(readings))]
+        with patch.object(waits.outside, "read"):
+            waits.outside.readings.append((0, 0))
+            for i, (asleep, waited) in enumerate(readings, 1):
+                waits.outside.ran_ns = sum(ran[:i + 1]) * 10**6
+                waits.outside.readings.append((i * 10**7, waits.outside.ran_ns))
+                if (wait := thread.update(i * 10**7, asleep, i * 10**7, 0, waited * 10**6)):
+                    waits.note(thread, wait)
+                waits.settle()
+        return waits.longest.get(thread.tid, (0,))[0] / 1e6
+
+    def test_each_wait_needs_its_own_cause(self):
+        asleep, ready = True, False
+        # Ten waits of 3 ms each, of a thread that also sleeps in between.
+        burst = [(asleep, 3 * i) for i in range(11)]
+        self.assertEqual(self.longest(*burst), 30)
+        # Other work before or after a wait did not cause it, however much there was.
+        self.assertEqual(self.longest(*burst, outside_ms=[500] + [0] * 10), 0)
+        self.assertEqual(self.longest(*burst, outside_ms=[0, 0, 500] + [0] * 8), 3)
+        self.assertEqual(self.longest(*burst, outside_ms=[0] + [2] * 10), 20)
+        # A thread never seen asleep may have begun each wait before the last scan, but nothing counts twice.
+        self.assertEqual(self.longest(*[(ready, 3 * i) for i in range(11)], outside_ms=[0] + [1] * 10), 10)
+        # One long wait shows only once it is over. All that ran since it began can have caused it.
+        self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 4, (ready, 45), outside_ms=[0] + [9] * 5), 45)
+        self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 4, (ready, 45), outside_ms=[0, 9, 0, 0, 0, 0]), 9)
 
     def test_suspect_waits(self):
         thread = host.Thread(os.getpid(), os.getpid())
@@ -1034,6 +1500,11 @@ while os.read(0, 1):
         self.assertEqual(self.longest((asleep, 0), *[(ready, 0)] * 3, (ready, 45)), 40)
         # Never seen asleep, so all of it may be real.
         self.assertEqual(self.longest(*[(ready, 0)] * 4, (ready, 45)), 45)
+        # The last scan found no such thread, so no more than the time since can be real.
+        self.assertEqual(self.longest((ready, 45), absent_ns=0), 10)
+        self.assertEqual(self.longest((asleep, 45), absent_ns=0), 10)
+        # It started right after that scan, and has been ready since.
+        self.assertEqual(self.longest(*[(ready, 0)] * 3, (ready, 39), absent_ns=0), 39)
         # Seen asleep only after the wait ended.
         self.assertEqual(self.longest(*[(ready, 0)] * 4, (asleep, 45)), 45)
         # A move between cores books a wait in parts.
@@ -1136,24 +1607,94 @@ class Commands(unittest.TestCase):
                 netns.packet_queue(dict(delay="1ms", **config), bits_per_second)
 
 
+class Stamped(Folder):
+    def inputs(self, durations=(40, 60)):
+        return stamped.av_inputs(self.root, "stamp", durations)
+
+    def stamp(self, command, check):
+        if command[0] == "sync":
+            return
+        self.assertEqual(command[2], "--durations")
+        for seconds in command[3:command.index("--cache")]:
+            source = command[1] / seconds
+            source.mkdir(parents=True)
+            for name in ("video.y4m", "audio.wav"):
+                (source / name).write_text(seconds + name)
+
+    def test_verified_av_cache_hit_and_invalidation(self):
+        with patch.object(stamped.subprocess, "run", side_effect=self.stamp) as build:
+            with self.inputs() as entry:
+                self.assertEqual(entry.parent, self.root / "stamped")
+                manifest = json.loads((entry / "manifest.json").read_text())
+                self.assertEqual(len(manifest["files"]), 4)
+                for name, digest in manifest["files"].items():
+                    self.assertEqual(digest, hashlib.sha256((entry / name).read_bytes()).hexdigest())
+                    self.assertEqual((entry / name).stat().st_mode & 0o777, 0o444)
+            with self.inputs((60, 40, 60)) as hit:
+                self.assertEqual(hit, entry)
+            self.assertEqual(build.call_count, 2)
+            with self.inputs((40,)) as shorter:
+                self.assertNotEqual(shorter, entry)
+            with patch.object(stamped.stamp, "VIDEO", ("new", "pin")), self.inputs() as other:
+                self.assertNotEqual(other, entry)
+            file = entry / "60/video.y4m"
+            file.chmod(0o644)
+            file.write_bytes(b"x" * file.stat().st_size)
+            file.chmod(0o444)
+            with self.assertRaisesRegex(ValueError, "SHA-256"), self.inputs():
+                self.fail("accepted tampered stamped input")
+            self.assertFalse(entry.exists())
+            with self.inputs() as repaired:
+                self.assertEqual((repaired / "60/video.y4m").read_text(), "60video.y4m")
+            self.assertEqual(sum(call.args[0][0] != "sync" for call in build.call_args_list), 4)
+            self.assertEqual(sum(call.args[0][0] == "sync" for call in build.call_args_list), 4)
+
+    def test_capture_tampering_evicts_all_durations(self):
+        evidence = self.root / "evidence"
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        with patch.object(stamped.subprocess, "run", self.stamp), self.inputs():
+            pass
+        with self.assertRaisesRegex(ValueError, "changed the stamped reference"), self.inputs() as entry:
+            def change(*args):
+                (entry / "60/audio.wav").unlink()
+                raise host.ContendedHost("busy")
+
+            with patch.object(supervisor, "monitor", change):
+                supervisor.launch([sys.executable, "-c", ""], entry, evidence, 5)
+        self.assertFalse(entry.exists())
+
+
 class Launch(Folder):
     """Every capture of either suite runs through one launch, which refuses a changed input."""
+
+    def test_compiler_trap_is_independent_of_host_tmpdir(self):
+        # Simulate the mount over the host runtime directory during namespace setup.
+        host_tmp = self.root / "host-tmp"
+        host_tmp.mkdir()
+        with (patch.object(tempfile, "tempdir", str(host_tmp)),
+              self.assertRaisesRegex(RuntimeError, "go ran during a capture"),
+              supervisor.clean_env(self.root / "role") as env):
+            host_tmp.rename(self.root / "hidden")
+            subprocess.run(["go", "version"], env=env, check=False)
 
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"
         source.mkdir()
         evidence.mkdir()
+        relay = self.root / "peer/relay.log"
+        relay.parent.mkdir()
         (evidence / "profile.toml").touch()
         command = [sys.executable, "-c", """
 import os, signal, sys
 from pathlib import Path
 Path(sys.argv[1]).write_bytes(b"relay after bind\\n")
 os.kill(os.getpid(), signal.SIGKILL)
-""", self.root / "relay.log"]
+""", relay]
         stderr = io.BytesIO()
         with (patch.object(sys, "stderr", Mock(buffer=stderr)),
               self.assertRaises(subprocess.CalledProcessError) as failure):
-            supervisor.launch(command, source, evidence, 0)
+            supervisor.launch(command, source, evidence, 0, relay=relay)
         self.assertEqual(failure.exception.returncode, -signal.SIGKILL)
         self.assertEqual(stderr.getvalue(), b"relay after bind\n")
         self.assertFalse((evidence / "stderr.log").exists())
@@ -1222,8 +1763,9 @@ class Netns(unittest.TestCase):
         executable = root / "adapters" / cell.adapter / "run"
         executable.parent.mkdir(parents=True)
         executable.symlink_to(FIXTURES / "av")
+        executable.with_name("fixture.json").write_text(json.dumps(bend))
         self.log = work / "evidence/stderr.log"
-        with (patch.object(transport, "ROOT", root), patch.dict(os.environ, AV_FIXTURE=json.dumps(bend)),
+        with (patch.object(transport, "ROOT", root),
               # Fixture runs publish no scores, so they do not need an idle host.
               patch.dict(POLICY, warmup_s=0.1, duration_s={cell.scenario: scored_s}, min_idle_pct=0), patch.object(host, "MAX_WAIT_MS", math.inf),
               # The fixture also disables the host monitor, so synthetic supervisor
@@ -1250,6 +1792,19 @@ class Netns(unittest.TestCase):
             for name in ("timeline.jsonl", "comparison.mp4"):
                 (graded / name).write_bytes(b"test-only")
             (graded / "report.json").write_text(json.dumps(report()))
+            (work / "evidence/host.jsonl").write_text(host_log())
+            adapter = work / "evidence/adapter.json"
+            manifest = json.loads(adapter.read_text())
+            for missing in (True, False):
+                broken = manifest.copy()
+                if missing:
+                    del broken["decoded_sizes"]
+                else:
+                    broken["decoded_sizes"] = {"1280x720": 2}
+                adapter.write_text(json.dumps(broken))
+                with self.assertRaisesRegex(ValueError, "decoded_sizes"):
+                    runner.accept(cell, work, graded)
+            adapter.write_text(json.dumps(manifest))
             hashes = runner.accept(cell, work, graded)
             diagnostic.save(graded, cell, 2, hashes)
             jobs = [(cell, 2)]
@@ -1257,6 +1812,11 @@ class Netns(unittest.TestCase):
             with patch.object(transport, "POLICY", dict(warmup_s=0.1, duration_s={cell.scenario: 0.1})):
                 self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), [])
                 path = diagnostic.output / cell.path / "2"
+                for log in (host_log(idle=0), host_log(wait=host.MAX_WAIT_MS + 1)):
+                    (path / "host.jsonl").write_text(log)
+                    (path / ".verified.json").write_text(json.dumps(diagnostic.receipt(bundle.fingerprint(path))))
+                    self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), jobs)
+                (path / "host.jsonl").write_text(host_log())
                 impairment = json.loads((path / "impairment.report.json").read_text())
                 impairment["seed"] = 3
                 (path / "impairment.report.json").write_text(json.dumps(impairment))
@@ -1280,6 +1840,45 @@ class Netns(unittest.TestCase):
                 self.assertEqual(actual["verdict"]["scored_ms"], last["time_ms"] - first["time_ms"])
                 self.assertLess(actual["verdict"]["scored_bytes"], actual[cell.direction]["bytes"])
                 self.assertGreaterEqual(actual["verdict"]["offered_bytes"], actual["verdict"]["scored_bytes"])
+
+    def test_adapter_boundary(self):
+        ambient = dict.fromkeys(("MOQ_TEST", "HTTP_PROXY", "NODE_OPTIONS", "RUST_LOG", "GOMAXPROCS",
+                                 "TOKIO_WORKER_THREADS", "SSLKEYLOGFILE", "AV_FIXTURE", "UNDECLARED"), "ambient")
+        for cell in (SENDER, RECEIVER):
+            with self.subTest(cell=cell), patch.dict(os.environ, ambient):
+                self.capture(cell, inspect=True)
+                work = self.log.parent.parent
+                scratch = set()
+                for role in ("peer", "impaired"):
+                    own = work / role
+                    seen = json.loads((own / "seen.json").read_text())
+                    self.assertEqual(seen["pid1"][1:], ["-m", "runner.transport"])
+                    self.assertEqual(seen["stdin"], "")
+                    env = seen["env"]
+                    self.assertFalse(ambient.keys() & env.keys())
+                    self.assertEqual([env[key] for key in ("TZ", "LC_ALL", "NO_COLOR")], ["UTC", "C.UTF-8", "1"])
+                    # Nix's Python wrapper spells PYTHONNOUSERSITE=1 as "true".
+                    self.assertEqual(seen["no_user_site"], 1)
+                    self.assertEqual(env["HOME"], env["TMPDIR"])
+                    self.assertEqual(env["HOME"], env["XDG_RUNTIME_DIR"])
+                    scratch.add(env["HOME"])
+                    for value in ("profile.toml", "host.jsonl", "wire_series.jsonl", "impairment.json",
+                                  "stderr.log", "warmup_s", "scored_s", cell.scenario):
+                        self.assertNotIn(value, json.dumps(seen))
+                    self.assertNotIn("0.1", seen["argv"])
+                    files = list(map(Path, seen["files"]))
+                    self.assertEqual([file for file in files if file.name == "manifest.json"], [own / "manifest.json"])
+                    for flag in ("--manifest-out", "--output-video", "--output-audio", "--timestamps-out"):
+                        if flag in seen["argv"]:
+                            self.assertEqual(Path(seen["argv"][seen["argv"].index(flag) + 1]).parent, own)
+                self.assertEqual(len(scratch), 2)
+
+    def test_ignored_compilers_void_either_role(self):
+        for role in ("peer", "impaired"):
+            with self.subTest(role=role), self.assertRaises(RuntimeError) as failure:
+                self.capture(compile=role)
+            self.assertEqual(str(failure.exception).splitlines(),
+                             [f"{tool} ran during a capture" for tool in ("go", "cc", "esbuild", "esbuild")])
 
     def test_wireless_reverse_netem_seed_is_distinct(self):
         for scenario in ("3g", "lossy-wifi"):
@@ -1389,8 +1988,7 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
             (work / "evidence").mkdir()
             step = ('rate = { bits_per_second = 1000000, burst = 1500, queue = "100ms" }\n'
                     'steps = [{ at = "1s", bits_per_second = 500000 }]')
-            (work / "evidence/profile.toml").write_text(
-                f'name = "pair"\nshared = true\nseed = 1\n[up]\n{step}\n[down]\n{step}\n')
+            profile = f'name = "pair"\nshared = true\nseed = 1\n[up]\n{step}\n[down]\n{step}\n'
             def sample(count):
                 return dict(link=dict(stats64=dict(tx=dict(bytes=count))), qdiscs=[dict(bytes=count)])
 
@@ -1411,8 +2009,9 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
                   patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
-                transport.supervise("fixture", "sender", 0, 1, work, work, work)
-            report = json.loads((work / "impairment.json").read_text())
+                transport.supervise("fixture", "sender", 0, 1, work, work, work, work / "evidence",
+                                    profile, {"impaired": {}, "peer": {}})
+            report = json.loads((work / "evidence/impairment.json").read_text())
             self.assertEqual(report["pids"], {"peer": 2, "impaired": 3})
             self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])
             self.assertEqual([row["time_ms"] for row in report["scored"]], [0, 1000])

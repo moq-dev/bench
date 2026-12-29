@@ -1,5 +1,5 @@
 ---
-// The caller's sentence as the agent's recognizer heard it. Gone words are hatched, and wrong ones say what was heard instead.
+// The caller's sentence as the agent's recognizer heard it. Lost words are struck, and wrong ones say what was heard instead.
 import type { Slip, VoiceRun } from "@/lib/voice/run";
 
 interface Props {
@@ -8,7 +8,9 @@ interface Props {
 }
 
 const { run, errors = [] } = Astro.props;
-const { words, key } = run.caller;
+const { words, key, text } = run.caller;
+/** The grader's words are lower case. Show the ones that the script spells the same way as it writes them. */
+const written = new Map(text.split(/\s+/).map((word) => [word.toLowerCase().replace(/[^\p{L}\p{N}']/gu, ""), word.replace(/[^\p{L}\p{N}']/gu, "")]));
 const slip = (at: number) => errors.find((error) => "word" in error && error.word === at);
 const extra = (at: number) => errors.flatMap((error) => ("before" in error && error.before === at ? [error.heard] : []));
 ---
@@ -19,7 +21,7 @@ const extra = (at: number) => errors.flatMap((error) => ("before" in error && er
 		return (
 			<Fragment>
 				{extra(at).map((heard) => <Fragment><ins>{heard}</ins>{" "}</Fragment>)}
-				{word && (wrong ? <Fragment><del class:list={{ key: key.includes(at) }}>{word}</del>{wrong.heard !== null && <Fragment>{" "}<ins>{wrong.heard}</ins></Fragment>}</Fragment> : <span class:list={{ key: key.includes(at) }}>{word}</span>)}
+				{word && (wrong ? <Fragment><del class:list={{ key: key.includes(at) }}>{written.get(word) ?? word}</del>{wrong.heard !== null && <Fragment>{" "}<ins>{wrong.heard}</ins></Fragment>}</Fragment> : <span class:list={{ key: key.includes(at) }}>{written.get(word) ?? word}</span>)}
 				{" "}
 			</Fragment>
 		);
@@ -39,19 +41,17 @@ const extra = (at: number) => errors.flatMap((error) => ("before" in error && er
 
 	.words del,
 	.words del.key {
-		padding: 0.1em 0.35em;
-		border-radius: 3px;
-		color: var(--gap-ink);
-		background: repeating-linear-gradient(135deg, var(--gap) 0 5px, transparent 5px 10px);
+		padding: 0.05em 0.25em;
+		border-radius: 4px;
+		color: var(--soft);
+		background: color-mix(in oklab, var(--pen) 14%, transparent);
 		text-decoration: line-through;
+		text-decoration-color: var(--pen);
+		text-decoration-thickness: 2px;
 	}
 
 	.words ins {
-		padding: 0.1em 0.35em;
-		border-radius: 3px;
-		border: 1px solid var(--axis);
-		background: var(--surface);
 		text-decoration: none;
-		font-weight: 600;
+		font-weight: 700;
 	}
 </style>

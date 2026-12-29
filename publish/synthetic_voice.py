@@ -10,8 +10,10 @@ from functools import cache
 from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
+from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
+from runner.matrix import MOQ_REV
 from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
@@ -42,6 +44,8 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
     right = 100 * sum(word in heard for word in ENTITIES) / len(ENTITIES)
     trailing = 10 * round(100 * LASTS["up"] * gone / len(WORDS)) if at + gone == len(WORDS) else 0
     late = 80 + 2500 * wobble.random() * bad
+    arrived = late if VOICE_ROWS[cell.adapter].browser_agent else min(late, 60 + late / 10)
+    cut = trailing >= TURN_LOSS_MS
 
     def section(share):
         return dict(sound(1 - share, share == 0), speech_coverage_pct=100 * share, audio_coverage_pct=99.9 * share, silence_pct=100 * (1 - share), underruns=round(9 * (1 - share)))
@@ -51,7 +55,7 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
         dnsmos_model_sha256=DNSMOS_MODEL[1], text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256="0" * 64, corpus_manifest_sha256="0" * 64,
         uplink=dict(section(1 - gone / len(WORDS)), wer=wer, entity_accuracy_pct=right, hypothesis=" ".join(heard).capitalize(),
                     intelligible_turn_pct=100.0 if wer <= 0.1 and right == 100 else 0.0,
-                    trailing_lost_ms=trailing, end_of_turn_ms=None if trailing >= TURN_LOSS_MS else late),
+                    trailing_lost_ms=trailing, end_of_turn_ms=None if cut else late, speech_arrived_ms=None if cut else arrived),
         downlink=dict(section(1 - 0.4 * bad), visqol_mos=4.6 - 2 * bad * wobble.random()))
     if kind == "nat-rebind":
         value["uplink"].update(rebind_words_lost=min(gone, 3), rebind_wer=min(gone, 3) / 3)
@@ -61,6 +65,22 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
                             speech_coverage_pct=100 - 30 * bad)
     else:
         value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad, p99=100 + 2000 * bad))
+    return invent(value, kind, wobble)
+
+
+def invent(value: dict, kind: str, wobble) -> dict:
+    """Make up any other metric that this kind of scenario is scored on, within the bounds that the registry gives it."""
+    for key in voice.keys(kind):
+        metric = voice.CATALOG["metrics"][key]
+        if metric.get("derived"):
+            continue
+        *sections, name = key.split(".")
+        held = value
+        for section in sections:
+            held = held.setdefault(section, {})
+        low = metric.get("min", 0)
+        made_up = low + (metric.get("max", low + 1) - low) * wobble.random()
+        held.setdefault(name, round(made_up) if metric["type"] == "integer" else made_up)
     return value
 
 
@@ -85,17 +105,27 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
     policy, uncapped = scenario_policy(cell.profile), not row.can_cap_max
     floor = min_latency_budget(policy)
     applied_min = floor if (row.can_floor_min and (row.can_cap_max or floor > 0)) else None
+    versions = {f"{role}.{key}": MOQ_REV if key in ("moq", "moq-relay") else "0.0.0"
+                for role, components in (("caller", row.caller_components), ("agent", row.agent_components))
+                for key in components}
+    endpoint = dict(topology=topology, codec=codec, min_latency_ms=applied_min,
+                    max_latency_ms=None if uncapped else latency_budget(policy),
+                    encoder_backend="synthetic encoder", decoder_backend="synthetic decoder",
+                    opus_mode="voip" if cell.adapter in ("ws-opus", "webrtc-pion-p2p") else None)
+    peers = [f"{IMPAIRED_IP}:40000"]
+    if policy["kind"] == "nat-rebind":
+        peers.append(f"{REBOUND_IP}:40000")
     value = dict(
-        adapter=cell.adapter, mode=cell.mode, transport=transport, codec=codec, negotiated_codec=codec, topology=topology,
+        **endpoint, adapter=cell.adapter, mode=cell.mode, transport=transport, negotiated_codec=codec,
         sample_rate_hz=24_000 if codec == "pcm16" else 48_000, channels=1, bitrate_bps=384_000 if codec == "pcm16" else 32_000,
-        min_latency_ms=applied_min,
-        max_latency_ms=None if uncapped else latency_budget(policy), encoded_bytes=dict(up=ENCODED, down=ENCODED),
-        encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
-        versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
-        hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+        encoded_bytes=dict(up=ENCODED, down=ENCODED), versions=versions, aec_mode=aec_mode(cell), media_interface="veth-c",
+        hop=dict(local=peers[0], remote=f"{PEER_IP}:50000"),
+        agent=dict(**endpoint, peer_history=peers, tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+    if EPOCH >= 4:
+        value["rebind_detected_ms"] = None
+        value["agent"]["rebind_detected_ms"] = None
     if topology in ("relay", "sfu"):
         value["agent"]["server_pid"] = 4
-    value["opus_mode"] = value["agent"]["opus_mode"] = "voip" if cell.adapter in ("ws-opus", "webrtc-pion-p2p") else None
     if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
@@ -110,6 +140,12 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
             value["signaling"] = [dict(local=None, remote=f"{PEER_IP}:7880", monotonic_ms=at) for _, at in sockets]
         tuned = cell.adapter == "webrtc-chrome-tuned"
         value["sdp_features"] = dict(red=tuned, inband_fec=True, dred=False, audio_nack=tuned)
+        value["agent"]["sdp_features"] = value["sdp_features"].copy()
+        if tuned:
+            red = {"media_packets": 100, "redundant_packets": 100, "redundant_blocks": 100,
+                   "packets": 100, "padding_packets": 0, "red_packets": 100, "malformed_packets": 0}
+            value["red_media"] = red
+            value["agent"]["red_media"] = red.copy()
     if transport == "webtransport":
         value["playout"] = dict(speaker_withdrawn_ms=0)
     return value | ({"synthetic": NOTE} if marked else {})
@@ -123,15 +159,19 @@ def backend(cell: VoiceCell, seed: int) -> dict:
     value = dict(
         backend="linux-netem", verify=True, exit_code=0, seed=seed, profile=cell.profile, endpoint=f"{PEER_IP}:50000",
         pids=dict(caller=2, agent=3),
+        anchor_ms=0,
         phase_evidence=[dict(phase=at, counter=at, scheduled_ms=1000 * duration(step["at"]), timestamp_ms=1000 * duration(step["at"]) + 1)
                         for at, step in enumerate(steps)],
-        rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"), raw=dict(up=counters, down=counters),
+        rebinds=int(scenario_policy(cell.profile)["kind"] == "nat-rebind"),
+        rebind_verified=scenario_policy(cell.profile)["kind"] == "nat-rebind", raw=dict(up=counters, down=counters),
         veth=dict(up_bytes=2 * ENCODED, down_bytes=2 * ENCODED))
     for step, phase in zip(steps, value["phase_evidence"]):
         if step.get("loss") is not None:
             phase["loss_by_direction"] = {"up": step["loss"], "down": step["loss"]}
         if step.get("rebind"):
             phase.update(rebind=True, rebound_ms=phase["timestamp_ms"] + 1)
+            value["rebind_ms"] = phase["rebound_ms"] - value["anchor_ms"]
+            value["rebind_detected_ms"] = None
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout":
         value["blackout"] = dict(
             {key: dict(bytes=0, packets=0) for key in ("loss_start_offered", "loss_end_delivered")},
@@ -190,13 +230,11 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
     completed, shared = {}, {}
 
     def write(path: Path, key, make):
-        """Write each distinct body once and link the rest, since most cells tell the same story."""
-        if first := shared.get((path.name, key)):
-            path.hardlink_to(first)
-        else:
+        """Generate each distinct body once, giving each seed its own regular file."""
+        if (path.name, key) not in shared:
             body = make()
-            path.write_bytes(body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode())
-            shared[path.name, key] = path
+            shared[path.name, key] = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        path.write_bytes(shared[path.name, key])
 
     # Exercise a completely lost turn on one seed, even as the scenario list changes.
     # Draw the row by hash and keep it separate from the missing, void and failed cells.
@@ -215,7 +253,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             write(path / "backend.json", (profile, seed), lambda: backend(cell, seed))
             write(path / "impairment.report.json", (profile, seed), lambda: verify_impairment(
                 path / "backend.json", direction=policy["direction"], encoded_bytes=ENCODED, profile=profile, seed=seed,
-                require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout").as_dict())
+                require_rebind=policy["kind"] == "nat-rebind", require_live_reply=policy["kind"] == "downlink-blackout",
+                allow_nonrecovery=EPOCH >= 4 and policy["kind"] == "nat-rebind", epoch=EPOCH).as_dict())
             write(path / "presentation.json", source, lambda: dict(
                 uplink=dict(plane="agent", source="hand-off"), downlink=dict(plane=plane, source=source),
                 active_ms=[0, 1000 * sum(LASTS.values())]))

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -10,16 +9,21 @@ from typing import Literal
 import tomli_w
 
 from grader.stamp import VOICE_ROLES
-from ..matrix import ROOT, Presentation
+from grader.voice import registry
+from ..common import ROOT, Presentation
 
-POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-1" / "policy.toml").read_text())
+POLICY = registry.policy()
 VOICE_EPOCH = POLICY["epoch"]
 AEC = POLICY["scenarios"]["aec"]
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")
 VOICE_SEEDS = tuple(POLICY["seeds"])
 VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
+VOICE_SWEPT_LATENCY_MS = tuple(POLICY["swept_max_latency_ms"])
 TTS_SPEED = POLICY["tts_speed"]
+RECOVERY_TIMEOUT_MS = POLICY.get("recovery_timeout_ms", 5000)
+
+
 @dataclass(frozen=True)
 class VoiceRow:
     """One executable's runtime contract and supported playout controls."""
@@ -30,8 +34,12 @@ class VoiceRow:
     codec: Literal["opus", "pcm16"]
     topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
     presentation: Presentation
+    caller_components: tuple[str, ...]
+    agent_components: tuple[str, ...]
     can_floor_min: bool = False
     can_cap_max: bool = False
+    # The agent is a browser too, which hands speech over only as fast as it plays.
+    browser_agent: bool = False
 
     @property
     def executable(self) -> Path:
@@ -48,17 +56,27 @@ class VoiceRow:
 
 
 VOICE_ROWS = {row.name: row for row in (
-    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner"),
-    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner"),
-    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner", can_cap_max=True),
-    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner", can_cap_max=True),
-    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser", can_cap_max=True),
-    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser", can_cap_max=True),
-    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser"),
-    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser", can_floor_min=True),
-    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser"),
+    VoiceRow("ws-opus", "websocket-tcp", "websocket", "opus", "direct", "runner",
+             ("go", "coder-websocket", "libopus"), ("go", "coder-websocket", "libopus")),
+    VoiceRow("ws-pcm16", "websocket-tcp", "websocket", "pcm16", "direct", "runner",
+             ("go", "coder-websocket"), ("go", "coder-websocket")),
+    VoiceRow("moq-native-direct", "moq-native", "quic", "opus", "direct", "runner",
+             ("moq",), ("moq",), can_cap_max=True),
+    VoiceRow("moq-native-relay", "moq-native", "quic", "opus", "relay", "runner",
+             ("moq",), ("moq", "moq-relay"), can_cap_max=True),
+    VoiceRow("moq-js-direct", "moq-js", "webtransport", "opus", "direct-browser-server", "browser",
+             ("moq", "chromium"), ("moq", "bun", "web-transport"), can_cap_max=True),
+    VoiceRow("moq-js-relay", "moq-js", "webtransport", "opus", "relay", "browser",
+             ("moq", "chromium"), ("moq", "moq-relay", "bun", "web-transport"), can_cap_max=True),
+    VoiceRow("webrtc-chrome-default", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser",
+             ("chromium",), ("chromium",), browser_agent=True),
+    VoiceRow("webrtc-chrome-tuned", "webrtc-chrome", "webrtc-udp", "opus", "p2p", "browser",
+             ("chromium",), ("chromium",), can_floor_min=True, browser_agent=True),
+    VoiceRow("webrtc-livekit-sfu", "webrtc-livekit", "webrtc-udp", "opus", "sfu", "browser",
+             ("chromium",), ("chromium", "livekit"), browser_agent=True),
     # Pion does not impose a playout queue ceiling. It reports a null max budget.
-    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner", can_floor_min=True),
+    VoiceRow("webrtc-pion-p2p", "webrtc-pion", "webrtc-udp", "opus", "p2p", "runner",
+             ("pion",), ("pion",), can_floor_min=True),
 )}
 
 
@@ -82,7 +100,7 @@ class VoiceCell:
         policy = scenario_policy(self.profile)
         direction = policy["direction"]
         links = {way: policy[way] for way in ("up", "down")}
-        if steps := _steps(policy):
+        if steps := _steps(policy, seed):
             links[direction] = {**links[direction], "steps": steps}
             if "blackout_ms" in policy:
                 reverse = "down" if direction == "up" else "up"
@@ -92,12 +110,22 @@ class VoiceCell:
         return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 
 
-def _steps(policy: dict) -> list[dict]:
+def _steps(policy: dict, seed: int | None = None) -> list[dict]:
     """Time the impaired link's changes from the scenario's own keys, unless it lists them."""
     link = policy[policy["direction"]]
     derived = []
     if "blackout_ms" in policy:
-        start = policy["start_ms"] if "start_ms" in policy else policy["after_ttfa_ms"]
+        if policy["direction"] == "up":
+            start = policy["start_ms"]
+            offsets = policy.get("uplink_blackout_start_offsets_ms", POLICY.get("uplink_blackout_start_offsets_ms", ()))
+        else:
+            start = policy["after_ttfa_ms"]
+            offsets = policy.get("tts_blackout_after_ttfa_offsets_ms", POLICY.get("tts_blackout_after_ttfa_offsets_ms", ()))
+        if seed is not None and offsets:
+            try:
+                start += offsets[VOICE_SEEDS.index(seed)]
+            except (ValueError, IndexError, TypeError) as error:
+                raise ValueError("Voice blackout offsets must cover every deterministic seed") from error
         rate = link["rate"]["bits_per_second"]
         derived = [{"at": f"{at / 1000:g}s", "bits_per_second": rate, "loss": loss}
                    for at, loss in ((start, 1.0), (start + policy["blackout_ms"], 0.0))]
@@ -108,14 +136,24 @@ def _steps(policy: dict) -> list[dict]:
     return derived or link.get("steps", [])
 
 
+def _scenarios() -> dict[str, dict]:
+    """Repeat every caller test at each swept limit. A limit covers only what the caller says, and aec scores the canceller."""
+    found = {}
+    for name, policy in POLICY["scenarios"].items():
+        found[name] = policy
+        if policy["direction"] == "up" and policy["kind"] != "aec":
+            found.update({f"{name}-max-{limit}": {**policy, "max_latency_ms": limit} for limit in VOICE_SWEPT_LATENCY_MS})
+    return found
+
+
 def voice_profiles() -> tuple[str, ...]:
-    return ("clean", *(name for name in sorted(POLICY["scenarios"]) if name != "clean"))
+    return ("clean", *(name for name in sorted(_scenarios()) if name != "clean"))
 
 
 def scenario_policy(name: str) -> dict:
     """Return the epoch-locked metadata for a Voice scenario."""
     try:
-        return dict(POLICY["scenarios"][name])
+        return dict(_scenarios()[name])
     except KeyError as error:
         raise ValueError(f"unknown Voice scenario {name}") from error
 
@@ -162,8 +200,9 @@ validate_profiles()
 def voice_matrix():
     """Yield the complete adapter/profile matrix in deterministic order."""
     for profile in voice_profiles():
-        kind = scenario_policy(profile)["kind"]
+        policy = scenario_policy(profile)
         for row in VOICE_ROWS.values():
-            if kind == "aec" and not row.aec or kind == "uplink-pareto" and not row.budgeted:
+            # A stack that ignores the limit would only repeat its default cell.
+            if policy["kind"] == "aec" and not row.aec or "max_latency_ms" in policy and not row.budgeted:
                 continue
             yield VoiceCell(row.name, profile)

@@ -15,8 +15,8 @@ client a single path, from `10.231.0.1` to the server's UDP port on
 WebSocket crosses on a Unix socket in the control directory, so only media
 sees the impairment. A reconnect on either side voids the run.
 
-The publisher uses LiveKit's 180p, 360p and 720p H.264 presets with every
-layer enabled. The [shared Chromium workers](../chromium/) inject the stamped
+The publisher uses LiveKit's 180p, 360p and 720p H.264 presets with `dynacast`
+disabled and every layer enabled. The [shared Chromium workers](../chromium/) inject the stamped
 clip and capture decoded tracks. LiveKit announces video after the first
 publisher RTP, so playback starts once both clients have joined. Capture is
 ready before the subscriber joins, and attaches to each track as it is announced.
@@ -31,8 +31,9 @@ reports the codecs the SFU answered, in order, and how many packets the receiver
 discarded as redundant.
 
 The receiver negotiates mono Opus by removing the SDK's stereo request on
-renegotiation. It captures for ten seconds after the clip ends, since epoch 1's
-deepest queue has delayed presentations by 5.2 seconds.
+renegotiation. It captures for ten seconds plus any requested playout floor
+after the clip ends, since epoch 1's deepest queue has delayed presentations by
+5.2 seconds.
 
 `adapter.json` combines both roles. The publisher reports its encodings,
 negotiated RIDs and per-layer counters, and the peer asks the server's

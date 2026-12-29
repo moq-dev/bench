@@ -8,10 +8,10 @@ from pathlib import Path
 
 import numpy as np
 
-from adapters.voice_live import UTTERANCE_S, Live
+from adapters.voice_live import UTTERANCE_S, Live, utterance_s
 from grader.audio import STEP, read_wav
 from grader.voice.rir import VAD_RMS, window_power
-from grader.voice.score import _clock
+from grader.voice.clock import _clock
 from runner.test_voice import judged
 from runner.voice.matrix import AEC, AEC_KEYS, VoiceCell, min_latency_budget, scenario_policy
 
@@ -124,6 +124,15 @@ class Chrome(Live):
         VoiceCell("webrtc-chrome-default", "clean"), VoiceCell("webrtc-chrome-default", "cold-connect-80"),
         VoiceCell("webrtc-chrome-tuned", "nat-rebind"), VoiceCell("webrtc-chrome-tuned", "aec"))
 
+    def test_each_browser_got_only_its_clip_and_the_peer_duration(self):
+        for cell, folder in self.folders.items():
+            for role, seconds in (("caller", self.REPLY_S), ("agent", utterance_s(cell.profile))):
+                with self.subTest(cell=cell, role=role):
+                    config = json.loads((folder / role / f"{role}.config.json").read_text())
+                    self.assertEqual(Path(config["input_audio"]).parent.name, role)
+                    self.assertEqual(config["peer_audio_ms"], seconds * 1000)
+                    self.assertFalse({"uplink", "downlink", "input_dir"} & config.keys())
+
     @judged
     def test_impairments_share_a_blind_normal_call(self):
         folders = self.run_cells(self.REBIND.adapter, "blackout-1500-mid")
@@ -132,7 +141,7 @@ class Chrome(Live):
             with self.subTest(profile=profile):
                 self.track(folder, "downlink")
             for role in ("agent", "caller"):
-                config = json.loads((folder / "control" / f"{role}.config.json").read_text())
+                config = json.loads((folder / role / f"{role}.config.json").read_text())
                 self.assertEqual(config["call_mode"], "normal")
                 self.assertIsNone(config.get("aec_params"))
                 self.assertFalse({"scenario", "scenario_kind"} & config.keys())

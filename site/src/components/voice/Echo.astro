@@ -1,0 +1,120 @@
+---
+// What each stack with a microphone and a loudspeaker sends back while both sides talk.
+import { beside, GAPS, readout } from "@/lib/readout";
+import { rows } from "@/lib/views";
+import { canceller, cell, ECHO, middle, page, type VoiceRun } from "@/lib/voice/run";
+import Play from "./Play.astro";
+
+interface Props {
+	run: VoiceRun;
+	name: string;
+}
+
+const { run, name } = Astro.props;
+const groups = rows(run)
+	.map((group) => ({ ...group, stacks: group.adapters.flatMap((adapter) => {
+		const found = run.cells[cell(adapter.id, name)];
+		return found ? [{ adapter, found }] : [];
+	}) }))
+	.filter((group) => group.stacks.length);
+---
+
+<div class="sheet" role="region" tabindex="0" aria-label={run.scenarios[name].label}>
+	<table class="echo">
+		<thead>
+			<tr>
+				<th scope="col">Stack</th>
+				<th scope="col">Echo canceller</th>
+				{ECHO.map((key) => <th scope="col" title={run.metrics[key].about}>{run.metrics[key].label}</th>)}
+			</tr>
+		</thead>
+		{groups.map((group) => (
+			<tbody data-protocol={group.protocol}>
+				{group.stacks.map(({ adapter, found }) => (
+					<tr>
+						<th scope="row">
+							<span class="stack">
+								<a href={page(name, adapter.id)}>{adapter.label}</a>
+								{found.status === "ok" && <Play run={run} adapter={adapter.id} scenario={name} seed={middle(found.seeds, ["aec.double_talk_wer", "aec.speech_coverage_pct"])} />}
+							</span>
+						</th>
+						{found.status === "ok" ? (
+							<Fragment>
+								<td>{canceller(Object.values(found.seeds)[0].canceller)}</td>
+								{ECHO.map((key) => {
+									const value = readout(run, found, key);
+									return <td title={[value.range, ...value.paired.map((other) => beside(other))].filter(Boolean).join(", ")}><b>{value.text}</b></td>;
+								})}
+							</Fragment>
+						) : <td class="gap" colspan={1 + ECHO.length}><b>{GAPS[found.status]}</b> <span>{found.reason}</span></td>}
+					</tr>
+				))}
+			</tbody>
+		))}
+	</table>
+</div>
+<p class="more"><a href={page(name)}>Hear every call, and see every number</a></p>
+
+<style>
+	.echo {
+		width: 100%;
+		min-width: 40rem;
+		padding: 0.3rem 1.25rem 0.6rem;
+		font-size: 0.95rem;
+	}
+
+	th,
+	td {
+		padding: 0.55rem 0 0.55rem 1rem;
+		text-align: right;
+	}
+
+	thead th {
+		vertical-align: bottom;
+		color: var(--soft);
+		font-size: 0.86rem;
+		font-weight: 450;
+	}
+
+	tbody th,
+	tbody td {
+		border-top: 1px solid var(--rule);
+	}
+
+	th:first-child {
+		padding-left: 0;
+		text-align: left;
+	}
+
+	tbody th a {
+		padding-left: 0.75rem;
+		border-left: 4px solid var(--pen);
+		text-decoration: none;
+	}
+
+	tbody th a:hover {
+		text-decoration: underline;
+	}
+
+	/* The name keeps one width, so the buttons line up. */
+	.stack {
+		display: grid;
+		grid-template-columns: 11rem auto;
+		justify-content: start;
+		align-items: center;
+	}
+
+	.stack :global(.play) {
+		width: 1.9rem;
+		height: 1.9rem;
+		margin-block: -0.3rem;
+	}
+
+	.stack :global(.play svg) {
+		width: 0.95rem;
+	}
+
+	td b {
+		font-weight: 620;
+	}
+</style>

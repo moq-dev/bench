@@ -8,29 +8,39 @@ import json
 import tomllib
 from pathlib import Path
 
+from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
+from runner import host
 from runner.voice.bundle import clean, fingerprint, index
 from runner.voice.contract import rebound_ms, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
-    TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
+    POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import resources, run
 
-SUITE, LATEST, FOLDER, SEEDS = "voice", "voice-latest.json", f"runs/voice-epoch-{EPOCH}", list(VOICE_SEEDS)
-CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text())
+SUITE, LATEST, SEEDS = "voice", "voice-latest.json", list(VOICE_SEEDS)
+# The schema that each epoch's runs have.
+EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
+CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text()) | dict(metrics=registry.metrics(SCHEMA_VERSION))
 KINDS = {group["kind"]: name for name, group in CATALOG["groups"].items()}
-# In report.json but not worth a row: a repeat of the transcript, and inputs to other scores.
-UNSHOWN = {"uplink.hypothesis", "aec.far_end_only_windows", "aec.double_talk_rms"}
 matrix = voice_matrix
+
+
+def folder(epoch: int) -> str:
+    """Name the folder that holds an epoch's runs."""
+    return f"runs/voice-epoch-{epoch}"
+
+
+FOLDER = folder(EPOCH)
 
 
 def keys(kind: str) -> list[str]:
     """List the metrics that a kind of scenario is scored on."""
     return [key for key, metric in CATALOG["metrics"].items()
-            if kind in metric.get("kinds", [kind]) and kind not in metric.get("not", [])]
+            if registry.applies(metric, kind)]
 
 
 def first_heard(rows: list[dict]) -> float | None:
@@ -49,7 +59,7 @@ def scores(report: dict, kind: str, rows: list[dict]) -> dict:
             nested = value if isinstance(value, dict) else {None: value}
             found.update({".".join(filter(None, (section, name, inner))): each for inner, each in nested.items()})
     wanted = [key for key in keys(kind) if not key.startswith("resources.")]
-    extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in UNSHOWN]
+    extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in registry.UNSHOWN]
     if extra:
         raise ValueError(f"no label for {', '.join(extra)}")
     values = {}
@@ -82,15 +92,20 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
     kind, direction = policy["kind"], policy["direction"]
     with run.judging(cell, seed):
         hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
-            path, fingerprint, cell.profile_text(seed),
+            root, path, fingerprint, cell.profile_text(seed),
             "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
+        host.verify_log(path / "host.jsonl", VOICE_POLICY["min_idle_pct"])
         rebind = kind == "nat-rebind"
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c",
-                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
+                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None,
+                                  rebinds=backend.get("rebinds", 0), allow_nonrecovery=EPOCH >= 4 and rebind,
+                                  epoch=EPOCH)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
+                                    allow_nonrecovery=EPOCH >= 4 and rebind,
+                                    epoch=EPOCH,
                                     require_live_reply=kind == "downlink-blackout")
         if verdict.as_dict() != impairment:
             raise ValueError("impairment.report.json does not support its verdict")
@@ -100,15 +115,15 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
                 or (presentation["downlink"]["plane"], presentation["downlink"]["source"]) not in allowed):
             raise ValueError("presentation.json names the wrong plane or source")
         validate(report)
-        if report["schema_version"] != SCHEMA_VERSION or report["scenario"] != cell.profile:
-            raise ValueError("report.json has another schema_version or scenario")
+        if (report["epoch"], report["schema_version"], report["scenario"]) != (EPOCH, SCHEMA_VERSION, cell.profile):
+            raise ValueError("report.json has another epoch, schema_version or scenario")
         rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
         reply = (path / "reply-timeline.jsonl").read_text().splitlines()
         values = scores(report, kind, rows)
         pids = backend["pids"]
         values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
                                         manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
-        if kind == "clean":
+        if cell.profile == "clean":
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])
         wrong = word_errors(caller["words"], heard)
@@ -125,6 +140,8 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         budget_ms=manifest.max_latency_ms if row.budgeted else None,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
+        rebinds=verdict.rebinds, rebind_ms=verdict.rebind_ms,
+        rebind_detected_ms=verdict.rebind_detected_ms,
         caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
         reply_seconds=len(reply) / 100, synthetic="synthetic" in raw)
 
@@ -153,37 +170,44 @@ def scenario(name: str) -> dict:
     policy = scenario_policy(name)
     kind, budget = policy["kind"], latency_budget(policy)
     profile = tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(SEEDS[0]))
-    if kind in ("uplink-blackout", "uplink-pareto"):
+    seed_profiles = {
+        str(seed): tomllib.loads(VoiceCell(next(iter(VOICE_ROWS)), name).profile_text(seed))
+        for seed in SEEDS
+    }
+    if kind == "uplink-blackout":
         gone, place = seconds(policy["blackout_ms"]), {"early": "at the start", "mid": "in the middle", "end": "at the end"}[policy["placement"]]
         text = dict(label=f"{gone} dropout {place}",
                     about=f"Both directions lose every packet for {gone}, {place} of the sentence.")
-        if kind == "uplink-pareto":
-            text["label"] += f", {seconds(budget)} budget"
     elif kind == "downlink-blackout":
         gone = seconds(policy["blackout_ms"])
-        text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting half a second in.")
+        text = dict(label=f"{gone} dropout in the reply", about=f"Both directions lose every packet for {gone}, starting at the locked seed offset.")
     elif kind == "cold-connect":
         text = dict(label=f"{policy['rtt_ms']} ms round trip", about=f"The caller starts talking and dialing at once, {policy['rtt_ms']} ms away.")
     else:
-        text = CATALOG["scenarios"][name]
-    facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "placement", "rtt_ms") if key in policy}
+        text = dict(CATALOG["scenarios"][kind])
+    if "max_latency_ms" in policy:
+        text["label"] += f", {seconds(budget)} max latency"
+    facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "after_ttfa_ms", "placement", "rtt_ms") if key in policy}
+    if kind == "uplink-blackout":
+        facts["seed_start_offsets_ms"] = VOICE_POLICY.get("uplink_blackout_start_offsets_ms", [])
+    elif kind == "downlink-blackout":
+        facts["seed_after_ttfa_offsets_ms"] = VOICE_POLICY.get("tts_blackout_after_ttfa_offsets_ms", [])
+    seed_links = {
+        seed: {way: link(seed_profile.get(way, {})) for way in ("up", "down")}
+        for seed, seed_profile in seed_profiles.items()
+    }
     return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
                 budget_ms=budget, **facts,
-                metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")})
+                metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")},
+                seed_links=seed_links)
 
 
 def groups(scenarios: dict) -> dict:
     """Sort the scenarios into the catalog's groups, leaving out a group this epoch has no scenario for."""
     order = lambda name: [scenarios[name].get(key) or 0 for key in ("blackout_ms", "rtt_ms", "start_ms", "budget_ms")]
     found = {name: [] for name in CATALOG["groups"]}
-    drop = lambda each: (each.get("blackout_ms"), each.get("start_ms"))
-    swept = {drop(each) for each in scenarios.values() if each["kind"] == "uplink-pareto"}
     for name in sorted(scenarios, key=order):
-        each = scenarios[name]
-        found[KINDS[each["kind"]]].append(name)
-        # A dropout test is also the default budget's point in the sweep of that dropout.
-        if each["kind"] == "uplink-blackout" and drop(each) in swept:
-            found[KINDS["uplink-pareto"]].append(name)
+        found[KINDS[scenarios[name]["kind"]]].append(name)
     return {name: dict(label=group["label"], about=group["about"], scenarios=found[name])
             for name, group in CATALOG["groups"].items() if found[name]}
 
@@ -207,14 +231,13 @@ def describe(captures: dict[VoiceCell, dict[int, dict]], gaps: dict[VoiceCell, d
     cells, versions = run.tabulate(matrix(), captures, gaps, kind)
     scenarios = {name: scenario(name) for name in voice_profiles()}
     used = {key for each in scenarios.values() for key in each["metrics"]}
-    metrics = {key: {name: value for name, value in metric.items() if name not in ("kinds", "not")}
-               for key, metric in CATALOG["metrics"].items() if key in used}
+    metrics = {key: registry.describe(metric) for key, metric in CATALOG["metrics"].items() if key in used}
     present = groups(scenarios)
     return dict(
         run.header(run_id, commit), suite=SUITE, kind=kind, epoch=EPOCH, schema_version=SCHEMA_VERSION, seeds=seeds,
         contention_reruns=list(contention_reruns), host=host,
         caller=dict(caller or {}, seconds=lengths["caller"]), reply=dict(seconds=lengths["reply"], speed=TTS_SPEED),
-        metrics=metrics, groups=present, scenarios=scenarios,
+        metrics=metrics, tables=registry.tables(metrics), columns=registry.columns(SCHEMA_VERSION), groups=present, scenarios=scenarios,
         adapters={name: dict(CATALOG["adapters"][name], budgeted=row.budgeted, transport=row.transport,
                              codec=row.codec, topology=row.topology, versions=versions.get(name))
                   for name, row in VOICE_ROWS.items()},

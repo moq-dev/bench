@@ -4,7 +4,7 @@ Run from the repository root on Linux. The dev shell supplies the [pinned
 packages](package.nix) in `BENCH_MEDIASOUP_SFU` with install scripts disabled.
 The [worker](worker.nix) is pinned separately in `MEDIASOUP_WORKER_BIN`.
 Before the first capture, the runner bundles the current `peer.js` offline
-into `.tmp/` with the pinned esbuild.
+into `.tmp/webrtc-mediasoup-sfu.js` with the pinned esbuild.
 
 ```sh
 quest gate nix develop --command python3 -m runner .tmp/mediasoup --adapter webrtc-mediasoup-sfu --scenario low-bw
@@ -26,8 +26,8 @@ two-channel RTP mapping with stereo disabled.
 
 The [shared Chromium I/O module](../chromium/) injects the stamped clip and
 captures decoded tracks. The sender waits for both legs to connect and for
-the receiver to attach its capture. Capture continues for ten seconds after
-the last frame, beyond epoch 1's longest queue.
+the receiver to attach its capture. Capture continues for ten seconds plus any
+requested playout floor after the last frame, beyond epoch 1's longest queue.
 
 A fake microphone, opened after recording and never sent, makes Chromium name
 its codec implementations. The

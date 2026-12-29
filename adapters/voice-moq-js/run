@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run one endpoint of a Voice AI call over MoQ JS, per the runner.voice contract."""
 
-import argparse
 import base64
 import hashlib
 import json
@@ -20,9 +19,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-from adapters.chromium.room import echo_gain  # noqa: E402
-from evidence import RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
-from grader.audio import read_wav, write_wav  # noqa: E402
+from evidence import FRAME, RATE, Hops, Peers, bound, receipt_lag  # noqa: E402
+from grader.audio import write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
 
@@ -54,15 +52,23 @@ def await_file(path, process=None, deadline_s=20):
     return json.loads(path.read_text())
 
 
+def await_any(paths, process=None, deadline_s=20):
+    deadline = time.monotonic() + deadline_s
+    paths = tuple(Path(path) for path in paths)
+    while True:
+        for path in paths:
+            if path.exists():
+                return json.loads(path.read_text())
+        if process and process.poll() is not None:
+            raise RuntimeError(f"endpoint exited with {process.returncode}")
+        if time.monotonic() >= deadline:
+            raise TimeoutError(paths)
+        time.sleep(0.005)
+
+
 def record_event(path, name, stamp):
     with path.open("a") as events:
         print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
-
-
-def asset(args, name):
-    corpus = json.loads((args.input_dir / "corpus.json").read_text())
-    entry, = [item for item in corpus["assets"] if item["id"] == name]
-    return args.input_dir / entry["path"]
 
 
 def encode(path):
@@ -83,9 +89,10 @@ def agent(args, work):
     peers = Peers(ip)
     result, pcm = work / "result.json", work / "uplink.pcm"
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
-                  reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
+                  reply=str(args.input_audio), max_latency_ms=args.max_latency_ms,
                   tts_speed=args.tts_speed, events_out=str(args.events_out),
-                  overlap=args.call_mode == "aec")
+                  overlap=args.call_mode == "aec", epoch=args.epoch,
+                  recovery_timeout_ms=args.recovery_timeout_ms, prompt_ms=args.peer_audio_ms)
     relay = None
     with ExitStack() as stack:
         if args.adapter == "moq-js-relay":
@@ -117,8 +124,12 @@ def agent(args, work):
     observed = json.loads(result.read_text())
     spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
-    (args.output_dir / "timestamps.json").write_text(
-        json.dumps({"origin_ms": spoken, "audio": playout(observed["arrivals"])}))
+    timestamps = {"origin_ms": spoken,
+                  "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}
+    if args.epoch < 4:
+        from evidence import playout
+        timestamps["audio"] = playout(observed["arrivals"])
+    (args.output_dir / "timestamps.json").write_text(json.dumps(timestamps))
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:
@@ -134,31 +145,31 @@ def agent(args, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "moq_versions": sorted({session["version"] for session in observed["sessions"]}),
         # The playout clock hides how promptly a stalled turn's end arrived.
-        "end_receipt_lag_ms": receipt_lag(observed["arrivals"], observed["timestamps"]),
+        "end_receipt_lag_ms": receipt_lag(observed["arrivals"], observed["timestamps"]) if observed["arrivals"] else 0,
         "sessions": len(observed["sessions"]), "subscriptions": observed["subscriptions"], "gaps": observed["gaps"],
         "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
         "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
     }
     if relay:
         manifest["server_pid"] = relay.child.pid
-    return manifest, {"burst_origin_ms": observed["reply"]["origin"],
-                      "first_uplink_ms": observed["arrivals"][0] - spoken}
+    manifest["rebind_detected_ms"] = observed.get("rebindDetected")
+    manifest["recovered"] = not observed.get("timed_out", False)
+    metadata = {"first_uplink_ms": observed["arrivals"][0] - spoken if observed["arrivals"] else None}
+    if not observed.get("timed_out", False):
+        metadata["burst_origin_ms"] = observed["reply"]["origin"]
+    return manifest, metadata
 
 
 def echo(args):
     """Describe the live room between the rendered reply and the microphone."""
     profile = args.aec_params
-    room = asset(args, profile["rir_asset_id"])
-    near, reply = (read_wav(asset(args, name)) for name in (args.uplink_asset, args.downlink_asset))
-    gain = echo_gain(near, reply, read_wav(room), profile["acoustic_delay_ms"], profile["enr_db"])
-    return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"],
-             "lead_ms": profile["far_lead_ms"]},
-            profile | {"render_tap": True})
+    return ({"rir": encode(args.aec_rir_wav), "gain": profile["echo_gain"], "delay_ms": profile["acoustic_delay_ms"],
+             "lead_ms": profile["far_lead_ms"]}, {"render_tap": True})
 
 
 def caller(args, work):
     server = await_file(args.control_dir / "server")
-    call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(asset(args, args.uplink_asset)),
+    call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(args.input_audio),
             "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": args.call_mode == "cold-connect"}
     metadata = {}
     if args.call_mode == "aec":
@@ -179,18 +190,24 @@ def caller(args, work):
         finally:
             browser.kill()
     seen = hops.finish()
-    # The render tap dates when the reply became audible, which only the caller knows.
-    record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
     observed = json.loads(result.read_text())
     transport, = observed["transports"]
     # A slow dial is hedged with a second one, and either may win.
     if not any(observed["dials"]):
         raise ValueError("Chromium never established WebTransport")
-    burst = await_file(args.control_dir / "reply")["monotonic_ms"]
+    event = await_any((args.control_dir / "reply", args.control_dir / "abort"), browser)
+    timed_out = event.get("event") == "abort"
+    # The render tap dates when the reply became audible, which only the caller knows.
+    if not timed_out:
+        record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
+    burst = event["monotonic_ms"]
     speaker = observed["speaker"]
-    captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
-                               "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
-    write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
+    if timed_out:
+        write_wav(args.output_dir / "downlink.wav", np.empty(0, dtype=np.int16))
+    else:
+        captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
+                                   "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
+        write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
     (args.output_dir / "downlink_timestamps.json").write_text(
         json.dumps({"origin_ms": burst, "audio": [
             {"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
@@ -208,34 +225,24 @@ def caller(args, work):
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
         "min_latency_ms": None, "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
-        "encoded_bytes": {"up": observed["up"]["bytes"], "down": observed["playout"]["bytes"]},
+        "encoded_bytes": {"up": observed["up"]["bytes"], "down": 0 if timed_out else observed["playout"]["bytes"]},
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
         "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
+        "rebind_detected_ms": observed.get("rebindDetected"), "recovered": not timed_out,
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
     return manifest, metadata
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--adapter", choices=TOPOLOGY, required=True)
-    parser.add_argument("--role", choices=("agent", "caller"), required=True)
-    for name in ("bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
-        parser.add_argument(f"--{name}", required=True)
-    for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
-        parser.add_argument(f"--{name}", type=Path, required=True)
-    parser.add_argument("--min-latency-ms", type=int, default=0)
-    parser.add_argument("--max-latency-ms", type=int, required=True)
-    parser.add_argument("--tts-speed", type=float, required=True)
-    args = parse_call(parser)
+    args = parse_call(TOPOLOGY)
     with tempfile.TemporaryDirectory() as directory:
         manifest, metadata = (agent if args.role == "agent" else caller)(
             args, Path(directory))
     manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"],
                  "opus_mode": None}
-    metadata |= {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
 

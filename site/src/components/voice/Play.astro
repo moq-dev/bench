@@ -1,0 +1,34 @@
+---
+// Plays what one call's listener received: the agent, or the caller where the test drops the reply.
+import { cell, time, type VoiceRun } from "@/lib/voice/run";
+
+interface Props {
+	run: VoiceRun;
+	adapter: string;
+	scenario: string;
+	seed: number;
+	/** Play the side that the page's picker chose, instead of what arrived. */
+	picked?: boolean;
+}
+
+const { run, adapter, scenario, seed, picked = false } = Astro.props;
+const { direction, budget_ms: ms } = run.scenarios[scenario];
+const [clip, who] = direction === "down" ? ["reply.wav", "caller"] : ["conversation.wav", "agent"];
+const { label, budgeted } = run.adapters[adapter];
+const call = `call ${run.seeds.indexOf(seed) + 1} of ${run.seeds.length}`;
+const about = [label, budgeted && direction === "up" && `${time(ms)} max latency`, call].filter(Boolean).join(", ");
+---
+
+<button
+	type="button"
+	class="play"
+	aria-pressed="false"
+	data-clip={`${run.base}${cell(adapter, scenario)}/${seed}/${clip}`}
+	aria-label={`Play ${about}`}
+	data-picked={picked ? "" : undefined}
+	title={picked ? `Play ${call}` : `Play what the ${who} received, ${call}`}
+><svg viewBox="0 0 16 16" aria-hidden="true"><path class="go" d="M4.5 2.8v10.4L13 8z" /><path class="stop" d="M4 4h8v8H4z" /></svg></button>
+
+<script>
+	import "@/scripts/channels";
+</script>

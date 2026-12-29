@@ -46,7 +46,8 @@ const workflows = await Promise.all(
 			on: Record<string, unknown>;
 			permissions: unknown;
 			defaults: unknown;
-			env?: unknown;
+			"run-name": string;
+			env: Record<string, string>;
 			concurrency: unknown;
 			jobs: Record<string, Job>;
 		},
@@ -55,12 +56,28 @@ const workflows = await Promise.all(
 const found = workflows.find(({ name }) => name === "bench.yml");
 if (!found) throw new Error("no bench.yml");
 const { jobs, ...bench } = found.value;
+/** The suite that each cron measures. */
+const SCHEDULED: Record<string, string> = { "0 8 2 * *": "voice" };
 const secrets = (value: unknown) => [
 	...new Set([...JSON.stringify(value ?? null).matchAll(/secrets\.(\w+)/g)].map(([, name]) => name)),
 ];
 
-test("nothing starts from a pull request, a push or a schedule", () => {
-	for (const { name, value } of workflows) expect([name, Object.keys(value.on)]).toEqual([name, ["workflow_dispatch"]]);
+test("nothing starts from a pull request or a push, and only a suite's own monthly schedule publishes by itself", () => {
+	for (const { name, value } of workflows) {
+		const allowed = name === "bench.yml" ? ["schedule", "workflow_dispatch"] : ["workflow_dispatch"];
+		expect([name, Object.keys(value.on).sort()]).toEqual([name, allowed]);
+	}
+	const crons = (bench.on.schedule as { cron: string }[]).map(({ cron }) => cron);
+	for (const cron of crons) expect(cron).toMatch(/^\d+ \d+ ([1-9]|1\d|2[0-8]) \* \*$/);
+	// A schedule has no inputs, so its cron alone names the suite, the same one everywhere.
+	for (const value of [bench.env.SUITE, bench["run-name"]]) {
+		const named = [...value.matchAll(/github\.event\.schedule == '([^']+)' && '(\w+)'/g)];
+		expect(named.map(([, cron, suite]) => [cron, suite])).toEqual(crons.map((cron) => [cron, SCHEDULED[cron]]));
+	}
+	// Both dispatches and schedules reach every step that measures and publishes.
+	expect(bench["run-name"]).toStartWith(`\${{ inputs.action || 'run' }} `);
+	expect(JSON.stringify(jobs)).not.toContain("inputs.action == 'run'");
+	expect(JSON.stringify(jobs)).not.toContain("inputs.suite");
 });
 
 test("everything runs for main of this repository only", () => {
@@ -298,7 +315,7 @@ test("a run reaches the upload sealed and whole", async () => {
 		const root = join(temp, machine);
 		mkdirSync(root);
 		cpSync(sealed, join(root, "run.tar.age"));
-		const { ok } = await step("upload", "Open the run", root, {
+		const { ok } = await step("upload", "Open the run", join(site, ".."), {
 			RUNNER_TEMP: root,
 			BUNDLE_KEY: key,
 			GITHUB_OUTPUT: join(root, "output"),
@@ -320,6 +337,51 @@ test("a run reaches the upload sealed and whole", async () => {
 	expect(await seal(RUN_ID)).toMatchObject({ ok: false, output: "?? .gitignore\n" });
 });
 
+test("Open the run rejects unsafe members before extracting even the first file", async () => {
+	const key = await Bun.$`age-keygen`.quiet().text();
+	const recipient = (await Bun.$`age-keygen -y < ${new Response(key)}`.text()).trim();
+	const id = "2027-01-05T0312Z-adc5a46";
+	for (const [name, type] of [
+		["host.json", "2"],
+		[`${id}/seed`, "2"],
+		[`${id}/hardlink`, "1"],
+		[`${id}/pipe`, "6"],
+		[`${id}/device`, "3"],
+		[`${id}/./index.json`, "0"],
+		["../escaped", "0"],
+		["absolute", "0"],
+	]) {
+		const root = mkdtempSync(join(temp, "unsafe-"));
+		const escaped = join(root, "escaped");
+		const pack = `
+import sys, tarfile
+run, name, kind = sys.argv[1:]
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+    for path, tag in [(run, "5"), (run + "/index.json", "0"), ("host.json", "0"), (name, kind)]:
+        if path == "host.json" and name == path and tag == "0":
+            continue
+        member = tarfile.TarInfo(path)
+        member.type = tag.encode()
+        if member.islnk() or member.issym():
+            member.linkname = run + "/index.json"
+        archive.addfile(member)
+`;
+		const path = name === "absolute" ? escaped : name;
+		await Bun.$`python3 -c ${pack} ${id} ${path} ${type} | age -r ${recipient} -o ${join(root, "run.tar.age")}`;
+		const output = join(root, "output");
+		const opened = await step("upload", "Open the run", join(site, ".."), {
+			RUNNER_TEMP: root,
+			BUNDLE_KEY: key,
+			GITHUB_OUTPUT: output,
+		});
+		expect([name, opened.ok]).toEqual([name, false]);
+		expect(opened.output).toContain("run archive");
+		expect(existsSync(escaped)).toBeFalse();
+		expect(existsSync(join(root, "run"))).toBeFalse();
+		expect(existsSync(output)).toBeFalse();
+	}
+});
+
 test("a link in the built site stops the deploy", async () => {
 	const root = join(temp, "linked");
 	await Bun.write(join(root, "site/dist/index.html"), "");
@@ -332,7 +394,8 @@ test("a link in the built site stops the deploy", async () => {
 test("each suite is measured, checked and uploaded as itself", async () => {
 	const { suite } = (bench.on.workflow_dispatch as { inputs: Record<string, { options: string[] }> }).inputs;
 	expect(suite.options).toEqual(Object.keys(KNOWN));
-	expect(bench.env).toEqual({ SUITE: `\${{ inputs.suite }}` });
+	expect(bench.env.SUITE).toStartWith(`\${{ inputs.suite || `);
+	for (const scheduled of Object.values(SCHEDULED)) expect(suite.options).toContain(scheduled);
 	const root = join(temp, "suites");
 	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@" >&2\n');
 	chmodSync(join(root, "bin/python3"), 0o755);

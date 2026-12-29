@@ -29,8 +29,10 @@ defaults. The rest:
   default package leaves out.
 - `--demand` holds frame 0 until the player subscribes. When playback starts,
   `import raw --metrics` flushes the first picture and sample's timestamp.
-  The adapter converts `clock + pts` from Unix microseconds to monotonic
-  milliseconds and publishes `origin.json` for the runner's live profile steps.
+  The adapter converts `clock + pts` from Unix to monotonic milliseconds and
+  publishes `origin.json` for the runner's live profile steps. It reads both the
+  pinned CLI's microsecond records and the versioned millisecond envelope of
+  newer ones, and records the same `player` manifest for either.
 - `--linger 15s` keeps the finished broadcast up while a slow link drains. The
   player leaving ends it.
 - The relay row's `--rendition` flags follow the SFU rows' halving ladder.

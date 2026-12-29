@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, validate
-from .. import bundle as evidence
+from .. import common as evidence
 from .matrix import POLICY, VOICE_SEEDS, VoiceCell, voice_matrix
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
@@ -50,8 +50,8 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]], co
     for cell, reports in evidence.reports(root, completed, voice_matrix(), VOICE_SEEDS, fingerprint):
         for report in reports:
             validate(report)
-            if report["schema_version"] != SCHEMA_VERSION or report.get("scenario") != cell.profile:
-                raise ValueError("mismatched Voice schema or scenario")
+            if (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile):
+                raise ValueError("mismatched Voice epoch, schema or scenario")
             if cell.profile == "clean":
                 clean(report)
         metrics = {}

@@ -1,401 +1,645 @@
 ---
-// What each stack pays when speech goes missing: time on the left, words on the right. Neither shows alone,
-// and both bars are the same color, because neither price is the better one to pay.
-import type { Metric, Spread } from "@/lib/data";
+// What each stack pays when speech goes missing: time on the left, words on the right. Neither shows alone, and
+// a stack with a max latency gets one thin bar per limit. The solid part of the time ends when the last speech arrived,
+// and the light part is what an agent that listens at normal speed still has to hear. Color says the protocol, never which price is better.
+import type { Spread } from "@/lib/data";
 import { beside, between, format, GAPS, readout } from "@/lib/readout";
-import { rows } from "@/lib/views";
-import { cell, page, pickers, tick, tidy, type VoiceRun } from "@/lib/voice/run";
+import { PROTOCOLS, rows, short } from "@/lib/views";
+import { cell, choice, middle, PRICES, page, settings, tests, tick, tidy, time, type VoiceRun } from "@/lib/voice/run";
 import Picker from "./Picker.astro";
+import Play from "./Play.astro";
 
 interface Props {
 	run: VoiceRun;
 	/** Unique in the page. */
 	id: string;
-	/** The tests to choose from. */
+	/** The scenarios of the tests to choose from. */
 	scenarios: string[];
-	start?: string;
-	late?: string;
-	/** A shorter name for `late`, which shares a phone's width with the other side's. */
-	title?: string;
-	/** What is lost. With `rest`, it is what a percentage falls short of 100 by. */
-	lost?: string;
-	rest?: string;
-	/** Metrics printed beside the loss. */
-	also?: string[];
 	/** Link to the test's own page. */
 	more?: boolean;
 }
 
-const {
-	run,
-	id,
-	scenarios,
-	start = scenarios[0],
-	late = "uplink.end_of_turn_ms",
-	title = run.metrics[late].label,
-	lost = "uplink.wer",
-	rest,
-	also = ["uplink.speech_coverage_pct", "uplink.trailing_lost_ms"],
-	more = true,
-} = Astro.props;
-const choice = pickers(run, scenarios);
-const loss = rest ? { ...run.metrics[lost], better: "lower" as const } : run.metrics[lost];
-const flip = (value: number) => (rest ? 100 - value : value);
+const SIDES = {
+	up: {
+		...PRICES.up,
+		titles: ["Turn ends late", "Words wrong"],
+		/** What the time column says when the last of the speech never came. */
+		never: "end lost",
+	},
+	down: {
+		...PRICES.down,
+		titles: ["Reply behind, p95", "Reply lost"],
+		never: "never",
+	},
+};
+
+const { run, id, scenarios, more = true } = Astro.props;
+const { direction } = run.scenarios[scenarios[0]];
+const { late, lost, also, titles, never } = SIDES[direction];
+/** Runs before epoch 3 did not measure it, and a reply has a person at the end of it. */
+const arrived = run.metrics[SIDES[direction].arrived ?? ""] ? SIDES[direction].arrived : undefined;
+const up = direction === "up";
+const loss = { ...run.metrics[lost], better: "lower" as const };
+const flip = (value: number) => (up ? value : 100 - value);
+const ABOUT = up
+	? {
+			webrtc: "No max latency to set. Each stack picks its own delay.",
+			moq: "You set a max latency. Speech later than that is skipped.",
+			websocket: "No max latency to set. TCP delivers every byte in order.",
+		}
+	: {
+			webrtc: "Sends the reply only as fast as it plays.",
+			moq: `Sends the reply ahead, as fast as it's made (${run.reply.speed}× speed).`,
+			websocket: "Sends the reply ahead too. TCP must resend what was lost before anything newer plays.",
+		};
 
 /** One scale per side for every choice, so switching between them compares too. */
-const top = (key: string, of: (value: number) => number) =>
+const top = (key: string, of: (value: number) => number, least: number) =>
 	tidy(
 		Math.max(
-			{ ratio: 0.1, "%": 10, ms: 100 }[run.metrics[key].unit] ?? 1,
+			least,
 			...scenarios.flatMap((name) =>
 				Object.keys(run.adapters).flatMap((adapter) => {
 					const found = run.cells[cell(adapter, name)];
 					const spread = found?.status === "ok" && found.summary[key];
-					return spread ? [of(spread.min), of(spread.max)] : [];
+					return spread ? [of(spread.median)] : [];
 				}),
 			),
 		),
 	);
-const ends = { late: top(late, (value) => value), lost: top(lost, flip) };
-const share = (value: number, end: number) => `${Math.min(100, (100 * value) / end).toFixed(2)}%`;
-/** Place a bar and the line from its lowest to its highest seed. */
-function bar(spread: Spread, end: number, of = (value: number) => value) {
-	const [min, max] = [of(spread.min), of(spread.max)].sort((a, b) => a - b);
-	return { spread: { min, max }, width: share(of(spread.median), end), from: share(min, end), span: max > min ? share(max - min, end) : "" };
+const ends = { late: top(late, (value) => value, 100), lost: top(lost, flip, up ? 0.1 : 10) };
+const share = (value: number, end: number) => `${Math.max(0, Math.min(100, (100 * value) / end)).toFixed(2)}%`;
+/** Say the lowest to the highest seed, which a flipped score has the other way round. */
+function range(spread: Spread, same: string) {
+	const [min, max] = [flip(spread.min), flip(spread.max)].sort((a, b) => a - b);
+	return format(min, loss) === format(max, loss) ? same : between(min, max, loss);
 }
-const same = ({ min, max }: { min: number; max: number }, metric: Metric) => format(min, metric) === format(max, metric);
 
-const panels = scenarios.map((name) => ({
-	name,
+const panels = tests(run, scenarios).map((test) => ({
+	name: test.name,
+	choice: choice(run.scenarios[test.name]),
 	groups: rows(run)
-		.map((group) => ({ ...group, adapters: group.adapters.filter((adapter) => run.cells[cell(adapter.id, name)]) }))
-		.filter((group) => group.adapters.length),
+		.map((group) => ({
+			...group,
+			stacks: group.adapters
+				.map((adapter) => ({ adapter, bars: settings(run, adapter.id, test).filter(({ name }) => run.cells[cell(adapter.id, name)]) }))
+				.filter(({ bars }) => bars.length),
+		}))
+		.filter((group) => group.stacks.length),
 }));
+const start = Math.floor(panels.length / 2);
+const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.some(({ bars }) => bars.some(({ ms }) => ms && ms < ends.late))));
 ---
 
 <div class="tradeoff" id={id}>
-	<Picker id={id} pickers={choice.pickers} choices={choice.choices} start={start} />
+	{panels.length > 1 && <Picker id={id} options={panels.map((panel) => panel.choice)} start={start} />}
+	{(arrived || capped) && (
+		<ul class="key">
+			{arrived && <li><i class="swatch" aria-hidden="true" />The last speech arrives</li>}
+			{arrived && <li><i class="swatch wait" aria-hidden="true" />The turn ends, if the agent listens at normal speed</li>}
+			{capped && <li><i class="mark" aria-hidden="true" />The max latency we set. Normal network delay comes on top.</li>}
+		</ul>
+	)}
 	{panels.map(({ name, groups }, panel) => (
 		<div class={`panel ${id}-${panel}`}>
-			<div class="sheet">
-				<table class:list={["trade", { wide: also.length > 1 }]} aria-label={run.scenarios[name].label}>
-					<thead>
-						<tr>
-							<th scope="col" class="who">Stack</th>
-							<th scope="col" class="late"><small aria-hidden="true">{tick(ends.late, run.metrics[late])}</small>{title}</th>
-							<th scope="col" class="lost">{rest ?? loss.label}<small aria-hidden="true">{tick(ends.lost, loss)}</small></th>
-						</tr>
-					</thead>
-					{groups.map((group) => (
-						<tbody>
-							<tr class="group"><th scope="rowgroup" colspan="3">{group.label}</th></tr>
-							{group.adapters.map((adapter) => {
-								const found = run.cells[cell(adapter.id, name)];
-								const who = <th scope="row" class="who"><a href={page(name, adapter.id)}>{adapter.label}</a></th>;
-								if (found.status !== "ok") return <tr>{who}<td class="gap" colspan="2" title={found.reason}><b>{GAPS[found.status]}</b></td></tr>;
-								const [time, words] = [readout(run, found, late), readout(run, found, lost)];
-								if (!words.spread) throw new Error(`${adapter.id} on ${name} has no ${lost}, which is measured even when nothing arrives`);
-								const [left, right] = [time.spread && bar(time.spread, ends.late), bar(words.spread, ends.lost, flip)];
-								const said = format(flip(words.spread.median), loss);
-								const others = also.map((key) => readout(run, found, key));
-								const lines = [
-									`${time.label}: ${time.text}`,
-									time.range && `${time.range}, IQR ${time.iqr}`,
-									`${rest ?? words.label}: ${said}`,
-									`${same(right.spread, loss) ? words.range : between(right.spread.min, right.spread.max, loss)}, IQR ${words.iqr}`,
-									...others.map((each) => `${each.label}: ${each.text}`),
-								].filter(Boolean);
-								return (
-									<tr data-tip={`${adapter.label}, ${run.scenarios[name].label}`} data-lines={lines.join("|")}>
-										{who}
-										<td class="late">
-											<b>{time.text}</b>
-											<span class="track" aria-hidden="true">
-												<i class:list={{ gap: !left }} style={`width:${left?.width ?? "100%"}`} />
-												{left?.span && <u style={`right:${left.from};width:${left.span}`} />}
-											</span>
-										</td>
-										<td class="lost">
-											<span class="track" aria-hidden="true">
-												<i style={`width:${right.width}`} />
-												{right.span && <u style={`left:${right.from};width:${right.span}`} />}
-											</span>
-											<b>{said}</b>
-											<small>{others.map((each, i) => <span>{`${i ? ", " : ""}${beside(each)}`}</span>)}</small>
-										</td>
-									</tr>
-								);
-							})}
-						</tbody>
-					))}
-				</table>
+			<div class:list={["lanes", "card", { both: arrived }]} role="group" aria-label={run.scenarios[name].label}>
+				<div class="lane heads" aria-hidden="true">
+					{up && <span class="limit">Max latency</span>}
+					{arrived && <span class="value"><span class="arrived">Arrives</span> <span>Ends</span></span>}
+					<span class="late"><small>{tick(ends.late, run.metrics[late])}</small><b>{titles[0]}</b></span>
+					<span class="lost"><b>{titles[1]}</b><small>{tick(ends.lost, loss)}</small></span>
+				</div>
+				{Object.entries(PROTOCOLS).map(([id, label]) => {
+					const own = groups.filter((group) => group.protocol === id);
+					return own.length > 0 && (
+						<div class="proto" data-protocol={id}>
+							<h3>{label} <small>{ABOUT[id as keyof typeof ABOUT]}</small></h3>
+							{own.map(({ served, stacks }) => stacks.map(({ adapter, bars }, at) => (
+								<div class:list={["lane", { many: bars.length > 1, first: !at }]} style={`--bars:${bars.length}`}>
+									<span class="where">{!at && (served ? "Server" : "Direct")}</span>
+									<span class="who">{short(adapter)}{served && <small> server</small>}</span>
+									{bars.map(({ name: scenario, ms }) => {
+										const found = run.cells[cell(adapter.id, scenario)];
+										const limit = ms ? time(ms) : "";
+										const title = `${adapter.label}${limit && `, ${limit} max latency`}`;
+										const href = page(scenario, adapter.id);
+										if (found.status !== "ok") return (
+											<a class="run none" href={href} title={found.reason}>
+												<span class="hide">{title}: </span><span class="limit">{limit}</span><span class="gap"><b>{GAPS[found.status]}</b></span>
+											</a>
+										);
+										const [delay, words] = [readout(run, found, late), readout(run, found, lost)];
+										if (!words.spread) throw new Error(`${adapter.id} on ${scenario} has no ${lost}, which is measured even when nothing arrives`);
+										const early = arrived ? readout(run, found, arrived) : undefined;
+										/** How much of the delay the agent spends on hearing speech that is already there. */
+										const wait = early?.spread && delay.spread ? delay.spread.median - Math.max(0, early.spread.median) : 0;
+										const amount = flip(words.spread.median);
+										const said = format(amount, loss);
+										const others = also.map((key) => readout(run, found, key));
+										const lines = [
+											`${titles[0]}: ${delay.text}`,
+											delay.range && `${delay.range}, IQR ${delay.iqr}`,
+											!delay.spread && delay.seeds.join(", "),
+											early?.spread && `${early.label}: ${early.text}`,
+											`${titles[1]}: ${said}`,
+											`${range(words.spread, words.range)}, IQR ${words.iqr}`,
+											...others.map((each) => `${each.label}: ${each.text}`),
+										].filter(Boolean);
+										const missed = delay.seeds.filter((_, i) => Object.values(found.seeds)[i].metrics[late] === null).length;
+										return (
+											<Fragment>
+											<Play run={run} adapter={adapter.id} scenario={scenario} seed={middle(found.seeds, [lost, late])} />
+											<a class="run" href={href} data-tip={title} data-lines={lines.join("|")}>
+												<span class="hide">{title}: </span>
+												<span class="limit">{limit}</span>
+												<span class:list={["late", "value", { some: !delay.spread }]}>
+													{early?.spread && <span class="arrived"><span class="hide">{early.label}: </span>{early.text}</span>}
+													<span><span class="hide">{titles[0]}: </span>{delay.spread ? delay.text : missed === run.seeds.length ? never : `${missed} of ${run.seeds.length} lost`}</span>
+												</span>
+												<span class="late track" aria-hidden="true">
+													{wait > 0 && <i class="wait" style={`width:${share(wait, ends.late)}`} />}
+													<i class:list={{ never: !delay.spread }} style={`width:${delay.spread ? share(delay.spread.median - wait, ends.late) : "100%"}`} />
+													{ms && ms <= ends.late && <u style={`right:${share(ms, ends.late)}`} />}
+												</span>
+												<span class="lost track" aria-hidden="true"><i style={`width:${share(amount, ends.lost)}`} /></span>
+												<span class="lost value"><span class="hide">{titles[1]}: </span>{said}</span>
+												<span class="hide">{others.map((each) => `, ${beside(each)}`).join("")}</span>
+											</a>
+											</Fragment>
+										);
+									})}
+								</div>
+							)))}
+						</div>
+					);
+				})}
 			</div>
-			{more && <p class="more"><a href={page(name)}>{run.scenarios[name].direction === "up" ? "Hear what each agent got, and see every number" : "Every number for this test"}</a></p>}
+			{more && <p class="more"><a href={page(name)}>{up ? "Hear every call, and see every number" : "Hear every reply, and see every number"}</a></p>}
 		</div>
 	))}
-	<slot />
 </div>
 
 <style is:global>
-	.tradeoff {
-		display: grid;
-		gap: 1rem;
-		min-width: 0;
-	}
-
+	.tradeoff,
 	.tradeoff .panel {
 		display: grid;
-		gap: 0.6rem;
+		gap: 0.9rem;
 		min-width: 0;
 	}
 
-	.trade {
-		--value: 4.4rem;
-		--words: 9.5rem;
-		--late: calc(50% - 7.5rem);
-		display: block;
-		padding: 0.6rem 0 0.5rem;
-	}
-
-	.trade.wide {
-		--words: 16.5rem;
-		--late: calc(50% - 11rem);
-	}
-
-	.trade thead,
-	.trade tbody {
-		display: block;
-	}
-
-	.trade tr {
-		position: relative;
-		display: grid;
-		grid-template-columns: 12rem minmax(0, var(--late)) minmax(0, 1fr);
-		align-items: center;
-		padding: 0 0.9rem;
-	}
-
-	.trade th,
-	.trade td {
-		padding: 0.25rem 0;
-	}
-
-	.trade thead tr {
-		align-items: end;
-		font-size: 0.92rem;
-	}
-
-	.trade thead .who {
-		color: var(--soft);
-		font-weight: 450;
-		font-size: 0.85rem;
-	}
-
-	.trade thead .late,
-	.trade thead .lost {
+	.tradeoff .key {
 		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 0.6rem;
-	}
-
-	.trade thead .late {
-		padding: 0 0.6rem 0.35rem calc(var(--value) + 0.6rem);
-	}
-
-	.trade thead .lost {
-		padding: 0 calc(var(--words) + 0.6rem) 0.35rem 0.6rem;
-	}
-
-	.trade small {
+		flex-wrap: wrap;
+		gap: 0.2rem 1.5rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 		color: var(--soft);
-		font-weight: 400;
-		font-size: 0.85rem;
-		font-stretch: var(--numbers);
-		white-space: nowrap;
+		font-size: 0.9rem;
 	}
 
-	.trade .group {
-		display: block;
-	}
-
-	.trade .group th {
-		display: block;
-		color: var(--soft);
-		font-size: 0.82rem;
-		font-weight: 450;
-		padding: 0.7rem 0 0.15rem;
-	}
-
-	.trade tr[data-tip]:hover {
-		background: var(--wash);
-	}
-
-	.trade .who a {
-		text-decoration: none;
-		font-size: 0.95rem;
-	}
-
-	/* The whole row leads to the cell. */
-	.trade .who a::after {
-		content: "";
-		position: absolute;
-		inset: 0;
-	}
-
-	.trade .who a:hover {
-		text-decoration: underline;
-	}
-
-	.trade td {
-		display: grid;
-		align-items: center;
-		column-gap: 0.6rem;
-		align-self: stretch;
-	}
-
-	.trade td.late {
-		grid-template-columns: var(--value) minmax(0, 1fr);
-		text-align: right;
-		border-right: 2px solid var(--ink);
-	}
-
-	.trade td.lost {
-		grid-template-columns: minmax(0, 1fr) 3rem calc(var(--words) - 3.6rem);
-		margin-left: -2px;
-		border-left: 2px solid var(--ink);
-	}
-
-	.trade b {
-		font-weight: 600;
-		font-stretch: var(--numbers);
-		white-space: nowrap;
-	}
-
-	.trade .track {
-		position: relative;
-		height: 1.05rem;
+	.tradeoff .key li {
 		display: flex;
-		background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat;
+		align-items: center;
+		gap: 0.5rem;
 	}
 
-	.trade .late .track {
-		justify-content: flex-end;
+	.tradeoff .key i {
+		flex: none;
 	}
 
-	.trade .track i {
+	.tradeoff .swatch {
+		width: 1.1rem;
+		height: 0.7rem;
+		border-radius: 2px;
 		background: var(--pen);
 	}
 
-	.trade .late .track i {
+	.tradeoff .mark {
+		width: 2px;
+		height: 1rem;
+		border-radius: 1px;
+		background: var(--ink);
+	}
+
+	/* Speech that is here, but still has to be heard. */
+	.tradeoff .wait,
+	.lane .track .wait {
+		background: color-mix(in oklab, var(--pen) 38%, var(--surface));
+	}
+
+	.lanes {
+		padding: 0.4rem 1.25rem 0.5rem;
+		container-type: inline-size;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.lane {
+		display: grid;
+		grid-template-columns: 3.6rem 7.6rem 2rem 4rem var(--values, 5.4rem) minmax(0, 1.05fr) minmax(0, 1fr) 3.8rem;
+		align-items: center;
+		margin-left: 1rem;
+	}
+
+	.lane > .where,
+	.lane > .who {
+		grid-row: 1 / span var(--bars);
+	}
+
+	.lane .where {
+		grid-column: 1;
+		color: var(--soft);
+		font-size: 0.86rem;
+	}
+
+	.lane .who {
+		grid-column: 2;
+		font-weight: 550;
+		font-size: 0.95rem;
+	}
+
+	.lane .who small {
+		display: none;
+	}
+
+	.lane .play {
+		grid-column: 3;
+		width: 1.6rem;
+		height: 1.5rem;
+		border: 0;
+		border-radius: 4px;
+		background: none;
+	}
+
+	.lane .play:hover {
+		background: var(--raise);
+	}
+
+	.lane .play[aria-pressed="true"] {
+		background: var(--ink);
+	}
+
+	.lane .play svg {
+		width: 0.95rem;
+	}
+
+	/* The bar whose recording is playing. */
+	.play[aria-pressed="true"] + .run {
+		background: var(--raise);
+	}
+
+	.lane .run {
+		grid-column: 4 / -1;
+		display: grid;
+		grid-template-columns: subgrid;
+		align-items: center;
+		height: 1.7rem;
+		text-decoration: none;
+		border-radius: 3px;
+	}
+
+	.lane .run:hover {
+		background: var(--raise);
+	}
+
+	.lane .limit {
+		grid-column: 1;
+		color: var(--soft);
+		font-size: 0.88rem;
+		white-space: nowrap;
+	}
+
+	.lane .value {
+		font-weight: 620;
+		font-size: 0.92rem;
+		white-space: nowrap;
+	}
+
+	.lane .late.value {
+		padding-right: 0.6rem;
+		text-align: right;
+	}
+
+	.lanes.both {
+		--values: 9.8rem;
+	}
+
+	.both .late.value,
+	.both .heads .value {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 4.6rem;
+	}
+
+	.both .late.value > :last-child {
+		grid-column: 2;
+	}
+
+	.lane .arrived {
+		color: var(--soft);
+		font-weight: 450;
+	}
+
+	.lane .lost.value {
+		padding-left: 0.6rem;
+	}
+
+	.lane .track {
+		position: relative;
+		display: flex;
+		align-items: center;
+		height: 100%;
+	}
+
+	.lane .late.track {
+		justify-content: flex-end;
+		border-right: 1px solid var(--axis);
+	}
+
+	.lane .track i {
+		height: 0.8rem;
+		background: var(--pen);
+	}
+
+	.lane .late.track i:first-child {
 		border-radius: 4px 0 0 4px;
 	}
 
-	.trade .lost .track i {
+	.lane .lost.track i {
 		border-radius: 0 4px 4px 0;
 	}
 
-	.trade.wide td.lost small {
-		white-space: normal;
-		text-align: right;
-		overflow-wrap: anywhere;
+	.lane .track i.never {
+		background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--pen) 55%, transparent) 0 3px, transparent 3px 8px);
 	}
 
-	.trade .track i.gap {
-		background: var(--surface) repeating-linear-gradient(135deg, var(--gap) 0 5px, transparent 5px 10px);
-	}
-
-	/* Lowest to highest seed. */
-	.trade .track u {
+	/* The max latency that was set. */
+	.lane .track u {
 		position: absolute;
-		top: calc(50% - 1px);
-		height: 2px;
+		width: 2px;
+		height: 1.2rem;
+		margin-right: -1px;
+		border-radius: 1px;
 		background: var(--ink);
+		box-shadow: 0 0 0 1.5px var(--surface);
+	}
+
+	.lane .run .gap {
+		grid-column: 2 / -1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: calc(100% - 2px);
+		border-radius: 3px;
+	}
+
+	.lane .run .gap b {
+		padding: 0 0.4rem;
+		background: var(--surface);
+		font-size: 0.85rem;
+		font-weight: 550;
+	}
+
+	/* Several limits share one lane as thin bars. */
+	.lane.many :is(.run, .play) {
+		height: 1.2rem;
+	}
+
+	.lane.many .play svg {
+		width: 0.8rem;
+	}
+
+	.lane.many .run :is(.limit, .value, .gap b) {
+		font-size: 0.78rem;
+		line-height: 1;
+	}
+
+	.lane.many .track i {
+		height: 0.5rem;
+	}
+
+	.lane.many .late.track i:first-child {
+		border-radius: 3px 0 0 3px;
+	}
+
+	.lane.many .lost.track i {
+		border-radius: 0 3px 3px 0;
+	}
+
+	.lane.many .track u {
+		height: 0.8rem;
 		box-shadow: 0 0 0 1px var(--surface);
 	}
 
-	.trade td.gap {
-		grid-column: 2 / -1;
-		justify-items: center;
-		padding: 0.15rem 0;
-		margin: 0.1rem 0;
+	.lane.first:not(h3 + *) {
+		margin-top: 0.55rem;
+	}
+
+	.lane.many:not(h3 + *) {
+		margin-top: 0.7rem;
+	}
+
+	.lane.many.first:not(h3 + *) {
+		margin-top: 0.95rem;
+	}
+
+	.lane.heads {
+		align-items: end;
+		min-height: 2.5rem;
+		padding-bottom: 0.25rem;
+		font-size: 0.92rem;
+		white-space: nowrap;
+	}
+
+	.heads .limit {
+		grid-column: 4;
+	}
+
+	.heads .value {
+		grid-column: 5;
+		padding-right: 0.6rem;
+		color: var(--soft);
+		font-size: 0.88rem;
+		font-weight: 400;
+		text-align: right;
+	}
+
+	.heads b {
+		font-weight: 600;
+	}
+
+	.heads small {
+		color: var(--soft);
+		font-size: 0.85rem;
+	}
+
+	.heads .late,
+	.heads .lost {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+	}
+
+	.heads .late {
+		grid-column: 6;
+		padding-right: 0.6rem;
+	}
+
+	.heads .lost {
+		grid-column: 7;
+		padding-left: 0.6rem;
+	}
+
+	.proto {
+		position: relative;
+		padding: 0.75rem 0;
+		border-top: 1px solid var(--rule);
+	}
+
+	.proto::before {
+		content: "";
+		position: absolute;
+		inset: 0.85rem auto 0.85rem 0;
+		width: 4px;
+		border-radius: 2px;
+		background: var(--pen);
+	}
+
+	.proto h3 {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.1rem 0.75rem;
+		margin: 0 0 0.35rem 1rem;
+		line-height: 1.35;
+	}
+
+	.proto h3 small {
+		color: var(--soft);
+		font: 400 0.9rem / 1.35 "DM Sans Variable", system-ui, sans-serif;
+		letter-spacing: 0;
 	}
 
 	.tradeoff .more {
 		font-size: 0.95rem;
 	}
 
-	@media (max-width: 48rem) {
-		.trade,
-		.trade.wide {
-			--value: 3.3rem;
-			--words: 3.1rem;
-		}
-
-		.trade tr {
-			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-			padding: 0 0.7rem;
-		}
-
-		.trade .who {
-			grid-column: 1 / -1;
-			padding-bottom: 0;
-		}
-
-		.trade thead .who {
-			display: none;
-		}
-
-		.trade thead .late,
-		.trade thead .lost {
-			white-space: nowrap;
-			font-size: 0.88rem;
-		}
-
-		.trade thead .late {
-			padding: 0 0.4rem 0.35rem 0;
-		}
-
-		.trade thead .lost {
-			padding: 0 0 0.35rem 0.4rem;
-		}
-
-		.trade td {
-			padding: 0.1rem 0 0.4rem;
-			column-gap: 0.4rem;
-		}
-
-		.trade td.lost {
-			grid-template-columns: minmax(0, 1fr) var(--words);
-		}
-
-		/* What was heard sits at the end of the stack's own line. */
-		.trade td.lost small {
-			position: absolute;
-			right: 0.7rem;
-			top: 0.3rem;
-		}
-
-		/* Two figures need a line of their own. */
-		.trade.wide tr[data-tip] .who {
-			padding-bottom: 1.2rem;
-		}
-
-		.trade.wide td.lost small {
-			right: auto;
-			left: 0.7rem;
-			top: 1.7rem;
-		}
-
-		.trade td.gap {
-			grid-column: 1 / -1;
+	/* A finger needs more room than a thin bar gives it. */
+	@media (pointer: coarse) {
+		.lane.many :is(.run, .play) {
+			height: 1.6rem;
 		}
 	}
 
-	/* The smallest screens have room for the headings alone. */
-	@media (max-width: 21rem) {
-		.trade thead small {
+	@media (max-width: 48rem) {
+		.lanes {
+			padding-inline: 0.8rem;
+		}
+
+		/* Stacked, so every label starts at the same place. */
+		.tradeoff li + li .mark {
+			margin-inline: calc(0.55rem - 1px);
+		}
+	}
+
+	@container (max-width: 44rem) {
+		.lane {
+			grid-template-columns: 0 3.3rem 1.45rem 2.75rem 3.85rem minmax(0, 1.05fr) minmax(0, 1fr) 2.75rem;
+			margin-left: 0.8rem;
+		}
+
+		.proto h3 {
+			margin-left: 0.8rem;
+		}
+
+		.lane .where,
+		.lane .arrived,
+		.heads small,
+		.heads .limit,
+		.both .heads .value {
 			display: none;
+		}
+
+		/* The bar still shows when the speech arrived. */
+		.lanes.both {
+			--values: 3.85rem;
+		}
+
+		.both .late.value {
+			display: block;
+		}
+
+		/* Wider than its column, over the end of the name's, for fingers. */
+		.lane .play {
+			width: 1.75rem;
+			margin-left: -0.3rem;
+		}
+
+		.lane:not(.many) .play {
+			height: 2.1rem;
+		}
+
+		/* Without a limit to print, a long value such as "1 of 3 lost" may use its room. */
+		.lane:not(.many) .late.value {
+			grid-column: 1 / 3;
+		}
+
+		.lane:not(.many) .limit {
+			display: none;
+		}
+
+		.lane.many .some {
+			font-size: 0.68rem;
+			letter-spacing: -0.01em;
+		}
+
+		.lane .who {
+			font-size: 0.82rem;
+			line-height: 1.15;
+		}
+
+		.lane .who small {
+			display: block;
+			color: var(--soft);
+			font-weight: 400;
+			font-size: 0.75rem;
+		}
+
+		.lane:not(.many) .run {
+			height: 2.1rem;
+		}
+
+		.lane:not(.many) .run :is(.limit, .value) {
+			font-size: 0.82rem;
+		}
+
+		.lane .late.value {
+			padding-right: 0.35rem;
+		}
+
+		.lane .lost.value,
+		.heads .lost {
+			padding-left: 0.35rem;
+		}
+
+		.lane.heads {
+			font-size: 0.82rem;
+		}
+
+		.heads .late {
+			grid-column: 4 / 7;
+			justify-content: flex-end;
+			padding-right: 0.35rem;
+		}
+
+		.heads .lost {
+			grid-column: 7 / -1;
+		}
+	}
+
+	/* The headings outgrow their columns on the narrowest phones. */
+	@container (max-width: 20rem) {
+		.lane.heads {
+			font-size: 0.74rem;
 		}
 	}
 </style>

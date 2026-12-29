@@ -77,7 +77,7 @@ const config = {
 	.timeline .legend .ok {
 		height: 0.8rem;
 		border: 0;
-		background: var(--wash);
+		background: color-mix(in oklab, var(--pen) 12%, transparent);
 		outline: 1px solid var(--rule);
 	}
 
@@ -105,7 +105,7 @@ const config = {
 
 	.timeline .capacity-fill,
 	.timeline .band {
-		fill: var(--wash);
+		fill: color-mix(in oklab, var(--pen) 12%, transparent);
 	}
 
 	.timeline .capacity-line {

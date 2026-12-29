@@ -2,11 +2,15 @@
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -17,8 +21,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from grader import perceptual
+from grader.voice import registry
 from grader.voice.normalize import word_errors
-from runner import bundle
+from runner import bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
@@ -229,6 +234,97 @@ class Reports(unittest.TestCase):
                                 {element.attrib["cy"] for element in strips[1].iter() if element.attrib.get("class") == "delay dot"})
             self.assertNotIn("stroke-dasharray", ET.tostring(chart).decode())
 
+    def test_retained_voice_epochs(self):
+        """Runs from before run.json carried its own columns: epoch 1 as published, and 2 and 3 as made up by their own commits."""
+        now = ["End of turn ms", "WER %", "Speech arrived ms", "Lost at end ms", "Speech heard %", "Caller silent %", "Codec kb/s",
+               "TTFA ms", "Reply heard %", "Silence %", "Reply audio %", "Reply ViSQOL"]
+        before = [label for label in now if label != "Speech arrived ms"]
+        for epoch, columns in ((1, before), (2, before), (3, now)):
+            with self.subTest(epoch=epoch), tempfile.TemporaryDirectory() as temp:
+                data = json.loads(gzip.decompress((Path(__file__).parent / f"fixtures/voice-epoch-{epoch}.json.gz").read_bytes()))
+                self.assertNotIn("columns", data)
+                root, prefix = Path(temp), f"runs/voice-epoch-{epoch}/{data['run_id']}"
+                entry = {key: data[key] for key in ("run_id", "epoch", "schema_version")} | dict(run=f"{prefix}/run.json")
+                main.write(root / prefix / "run.json", data)
+                main.write(root / voice.LATEST, dict(kind=data["kind"], runs=[entry]))
+                report.generate(root, root / "out", [voice])
+                files = {file.name: file.read_text() for file in (root / "out").rglob("*") if file.is_file()}
+                header = next(line for line in files["results.md"].splitlines() if line.startswith("| Stack"))
+                self.assertEqual(header, f"| Stack | Scenario / mode | {' | '.join(columns)} | Evidence |")
+                chart = ET.fromstring(files["budget-1500-1500.svg"])
+                heads = [text.text for text in chart.iter("{http://www.w3.org/2000/svg}text") if text.get("y") == "469"]
+                self.assertEqual(heads, ["Stack / seed range", *columns[:columns.index("TTFA ms")]])
+                self.assertIn("tts-blackout-2000.svg", files)
+                # Epoch 1 swept every max latency under other names, and each still has its row.
+                limits = {data["scenarios"][name]["budget_ms"] for name in data["scenarios"] if data["scenarios"][name].get("start_ms") == 1500}
+                for limit in limits:
+                    self.assertIn(f"moq-js-direct · {limit} ms", files["budget-1500-1500.svg"])
+                for bad in (dict(epoch=9), dict(schema_version=18)):
+                    main.write(root / voice.LATEST, dict(kind=data["kind"], runs=[entry | bad]))
+                    with self.assertRaisesRegex(ValueError, "unknown epoch"):
+                        report.generate(root, root / "out", [voice])
+
+    def test_a_metric_added_to_the_registry_reaches_every_consumer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ("grader", "runner", "publish", "profiles"):
+                shutil.copytree(registry.ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copy(registry.ROOT / "flake.lock", root)
+            with (root / "profiles/voice/schema.toml").open("a") as file:
+                file.write("""
+[metrics."uplink.made_up_ms"]
+label = "Made up delay"
+about = "Only in this test."
+table = "caller"
+unit = "ms"
+better = "lower"
+kinds = ["clean"]
+with = ["uplink.wer"]
+type = "number"
+min = 5
+max = 9
+required = true
+since_schema = 20
+column = { label = "Made up ms" }
+quick = { label = "made up" }
+""")
+            script = """if True:
+                import json, sys
+                from pathlib import Path
+                from unittest.mock import patch
+                from grader.voice.report import validate
+                from publish import report, synthetic_voice, voice
+                from runner import quick
+                from runner.voice import bundle
+                cells = [cell for cell in voice.matrix() if cell.adapter == "ws-opus" and cell.profile in ("clean", "blackout-500-mid")]
+                root = Path(sys.argv[1])
+                with patch.object(bundle, "voice_matrix", lambda: cells), patch.object(voice, "matrix", lambda: cells), patch.object(synthetic_voice, "matrix", lambda: cells):
+                    synthetic_voice.bundle(root, marked=False)
+                    data = voice.describe(voice.check(root)[0], {}, "2020-01-01T0000Z-abcdef0", "abcdef0", "published", dict(cpu="", arch="", cores=1, kernel=""))
+                refused = []
+                for value in (None, 4, 10):
+                    graded = json.loads((root / "ws-opus/clean/sender/1/report.json").read_text())
+                    graded["uplink"].pop("made_up_ms") if value is None else graded["uplink"].update(made_up_ms=value)
+                    try:
+                        validate(graded)
+                    except ValueError as error:
+                        refused.append(str(error))
+                files = report.build_report(data, root, "runs/x")
+                print(json.dumps(dict(data=data, refused=refused, quick=quick.VOICE_METRICS, results=files["results.md"].decode())))"""
+            environment = os.environ | dict(PYTHONPATH=str(root))
+            done = subprocess.run([sys.executable, "-c", script, str(root / "bundle")], cwd=root, env=environment, text=True, capture_output=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            found, key = json.loads(done.stdout), "uplink.made_up_ms"
+        data = found["data"]
+        self.assertEqual(found["refused"], [f"missing voice metric {key}", *[f"invalid voice metric {key}"] * 2])
+        self.assertEqual(data["metrics"][key], dict(label="Made up delay", unit="ms", better="lower", about="Only in this test.", **{"with": ["uplink.wer"]}))
+        self.assertEqual([table["label"] for table in data["tables"] if key in table["keys"]], ["Caller to agent"])
+        self.assertEqual([key in data["scenarios"][name]["metrics"] for name in ("clean", "blackout-500-mid")], [True, False])
+        self.assertTrue(5 <= data["cells"]["ws-opus/clean/sender"]["summary"][key]["median"] <= 9)
+        self.assertEqual(data["columns"][-1], dict(key=key, label="Made up ms"))
+        self.assertIn("| Reply ViSQOL | Made up ms | Evidence |", found["results"])
+        self.assertEqual(found["quick"][-1], ["made up", key])
+
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -239,8 +335,9 @@ class Reports(unittest.TestCase):
                 data = suite.describe(captures, {}, RUN, COMMIT, "synthetic", HOST)
                 if suite is voice:
                     cell = data["cells"]["ws-opus/blackout-500-mid/sender"]
-                    cell["seeds"]["1"]["metrics"]["uplink.end_of_turn_ms"] = None
-                    cell["summary"]["uplink.end_of_turn_ms"] = None
+                    for key in ("uplink.end_of_turn_ms", "uplink.speech_arrived_ms"):
+                        cell["seeds"]["1"]["metrics"][key] = None
+                        cell["summary"][key] = None
                 lay_out(suite, root, data, {cell: bundle / cell.path for cell in captures})
 
             def render(name):
@@ -290,9 +387,12 @@ class Reports(unittest.TestCase):
             for adapter in ROWS:
                 self.assertIn(adapter.encode(), quality)
             sweep = files["voice-latest/charts/budget-500-2500.svg"]
-            for label in [*VOICE_ROWS, "750 ms", "350 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "WER %", "Lost at end ms", 'class="outage"']:
+            for label in [*VOICE_ROWS, "150 ms", "750 ms", "3000 ms", "Codec kb/s", "Speech heard %", "End of turn ms", "Speech arrived ms", "WER %", "Lost at end ms", 'class="outage"']:
                 self.assertIn(label.encode(), sweep)
             self.assertNotIn(b"blackout-1500", sweep)
+            # Lateness against words. A new column belongs in the table under the plot.
+            axes = [re.search(rf'<text x="{x}" y="{y}"[^>]*>([^<]*)<', sweep.decode())[1] for x, y in ((498, 433), (86, 98))]
+            self.assertEqual(axes, ["End of turn ms", "WER %"])
             self.assertIn(b"Reply heard %", files["voice-latest/charts/tts-blackout-2000.svg"])
 
 
@@ -324,9 +424,8 @@ class Cases:
             self.bucket = Bucket(f"http://127.0.0.1:{server.server_port}", "test")
 
     def copy(self):
-        """Hard link the good bundle, so a test must replace a file rather than edit it."""
         root = Path(tempfile.mkdtemp(dir=self.root)) / "bundle"
-        shutil.copytree(self.good, root, copy_function=os.link)
+        shutil.copytree(self.good, root)
         return root
 
     def rewrite(self, path, change):
@@ -478,7 +577,7 @@ class Cases:
             return command("check", root, commit=commit)
 
         named = self.root / RUN
-        shutil.copytree(self.good, named, copy_function=os.link)
+        shutil.copytree(self.good, named)
         self.assertEqual(json.loads(check(named)), run.machine())
         with self.assertRaisesRegex(ValueError, "not measured at commit"):
             check(named, NEXT_COMMIT)
@@ -493,6 +592,40 @@ class Cases:
                 command("upload", named, host)
         self.assertEqual(self.server.log, [])
         host.write_text(json.dumps(HOST))
+        for target in (host, named, named / "index.json", named / self.impaired.path / "1", named / self.impaired.adapter):
+            with self.subTest(link=target):
+                saved = target.rename(self.root / "original")
+                target.symlink_to(saved)
+                with self.assertRaisesRegex(ValueError, "link|unsafe|no index"):
+                    command("upload", named, host)
+                if target != host:
+                    with self.assertRaises(ValueError):
+                        check(named)
+                target.unlink()
+                saved.rename(target)
+        for target in (host, named / "index.json", named / self.impaired.path / "1/host.jsonl"):
+            with self.subTest(hardlink=target):
+                other = self.root / "link"
+                other.hardlink_to(target)
+                with self.assertRaises(ValueError):
+                    command("upload", named, host)
+                other.unlink()
+
+        # Alter only shutdown samples, beyond the resource window and without changing the index.
+        log = named / self.impaired.path / "1/host.jsonl"
+        original = log.read_text()
+        last = json.loads(original.splitlines()[-1])
+        after = [dict(last, time_ns=last["time_ns"] + i * 10**9, cpu_s=last["cpu_s"] + i) for i in (1, 2)]
+        for reason, rows in (("saturation", after), ("clock regressed", [after[0], last]),
+                             ("waited", [dict(after[0], max_wait=dict(wait_ms=monitor.MAX_WAIT_MS + 1))])):
+            with self.subTest(reason=reason):
+                log.write_text(original + "".join(json.dumps(row) + "\n" for row in rows))
+                with self.assertRaisesRegex(ValueError, reason):
+                    check(named)
+                with self.assertRaisesRegex(ValueError, reason):
+                    command("upload", named, host)
+        log.write_text(original)
+        self.assertEqual(self.server.log, [])
         command("upload", named, host)
         self.assertEqual(self.held(f"{self.prefix}/run.json")["host"], HOST)
         self.server.log.clear()
@@ -523,8 +656,10 @@ class Cases:
             "missing file": ("missing (Voice )?evidence", lambda root: (root / cell / "adapter.json").unlink()),
             "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
-            "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update(extra="1.2.3"))),
+            "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update({"agent.bun" if self.suite is voice else "extra": "1.2.3"}))),
             "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
+            "extra symlink": ("unsafe bundle path", lambda root: (root / "other").symlink_to(root / self.impaired.adapter)),
+            "fifo": ("regular file", lambda root: os.mkfifo(root / "pipe")),
             "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
             "diagnostic receipt": ("unexpected files", lambda root: (root / cell / ".verified.json").write_text("{}")),
             "extra file in a cell": ("unexpected files", lambda root: (root / cell / "video.y4m").write_text("hello")),
@@ -657,7 +792,8 @@ class Video(Cases, unittest.TestCase):
             rows = [*extra, process(4, 5, 4 + at / 2, 8), process(5, 3, 3, 5),
                     process(3, 1, 10 + at, 9 if at == 1 else 1), process(2, 1, 1 + at / 4, 6),
                     process(1, 0, 8 * at + 8, 999)]
-            return json.dumps(dict(time_ns=(start + at) * 10**9, processes=rows))
+            return json.dumps(dict(time_ns=(start + at) * 10**9, processes=rows, cpu_s=at + 1, idle_s=at + 1,
+                                   steal_s=0, used_bytes=10**9, max_wait=dict(wait_ms=0)))
 
         log.unlink()
         log.write_text("\n".join(snapshot(at) for at in (-1, 0, 1, seconds, seconds + 1)) + "\n")
@@ -768,6 +904,33 @@ class Voice(Cases, unittest.TestCase):
              or cell.adapter == "moq-js-direct" and cell.profile in ("clean", "aec", "blackout-1500-mid", "cold-connect-200", "nat-rebind", "tts-blackout-500")]
     impaired = next(cell for cell in cells if cell.profile == "blackout-1500-mid" and cell.adapter == "moq-js-direct")
 
+    def test_a_staged_epoch_is_never_published(self):
+        with patch.object(registry, "ACTIVE", registry.SELECTED.number - 1):
+            with self.assertRaisesRegex(ValueError, "rehearsal"):
+                self.publish()
+            self.assertEqual(self.server.objects, {})
+            # The A/V suite has epochs of its own, so this gets as far as looking for the bundle.
+            with self.assertRaisesRegex(ValueError, "no index.json"):
+                main.publish(run, self.root / "missing", None, RUN, COMMIT, HOST)
+
+    def test_voice_capture_checks_both_roles_before_publication(self):
+        root = self.copy()
+        for name, field, change in (
+                ("moq-js-relay", "versions", lambda v: v["versions"].pop("agent.moq-relay")),
+                ("moq-js-direct", "versions", lambda v: v["versions"].pop("caller.moq")),
+                ("webrtc-chrome-default", "sdp_features", lambda v: v["agent"].pop("sdp_features")),
+                ("ws-opus", "topology", lambda v: v["agent"].update(topology="relay")),
+                ("ws-opus", "codec", lambda v: v["agent"].update(codec="pcm16")),
+                ("ws-opus", "encoder_backend", lambda v: v.update(encoder_backend="unknown")),
+                ("ws-opus", "decoder_backend", lambda v: v["agent"].update(decoder_backend="NVDEC")),
+                ("ws-opus", "synthetic", lambda v: v["agent"].update(synthetic=False))):
+            cell = next(c for c in self.cells if c.adapter == name and c.profile == "clean")
+            path = root / cell.path / "1/adapter.json"
+            self.rewrite(path, change)
+            with self.subTest(name=name, field=field), self.assertRaisesRegex(ValueError, field):
+                voice.capture(root, cell, 1)
+            shutil.copyfile(self.good / cell.path / "1/adapter.json", path)
+
     def test_publish_rejects_missing_or_off_veth_webrtc_signaling(self):
         cell = next(c for c in voice.matrix() if c.adapter == "webrtc-chrome-default" and c.profile == "clean")
         for mutate in (lambda value: value.pop("signaling"),
@@ -804,9 +967,9 @@ class Voice(Cases, unittest.TestCase):
         # All roles exist during browser launch and shutdown. Neither is active speech.
         outside = [dict(p, rss_bytes=10**10) for p in samples[0]["processes"]]
         # A walk missing the relay cannot contribute a peak for either endpoint.
-        samples.insert(1, dict(time_ns=10**9, processes=[p for p in outside if p["ns_pid"] != 4]))
-        samples.insert(0, dict(time_ns=-10**9, processes=outside))
-        samples.append(dict(time_ns=samples[-1]["time_ns"] + 10**9, processes=outside))
+        samples.insert(1, dict(samples[0], time_ns=10**9, processes=[p for p in outside if p["ns_pid"] != 4]))
+        samples.insert(0, dict(samples[0], time_ns=-10**9, processes=outside))
+        samples.append(dict(samples[-1], time_ns=samples[-1]["time_ns"] + 10**9, processes=outside))
         log.unlink()
         log.write_text("".join(json.dumps(sample) + "\n" for sample in samples))
         self.assertEqual(voice.capture(root, cell, 1)[1]["metrics"], before)
@@ -820,7 +983,7 @@ class Voice(Cases, unittest.TestCase):
         self.assertEqual(catalog["adapters"].keys(), VOICE_ROWS.keys())
         self.assertEqual(len(voice.KINDS), len(catalog["groups"]))
         described = {name: voice.scenario(name) for name in voice_profiles()}
-        self.assertEqual(len(described), 21)
+        self.assertEqual(len(described), 30)
         self.assertNotIn("cellular", catalog["groups"])
         for scenario in described.values():
             if "blackout_ms" in scenario:
@@ -828,14 +991,11 @@ class Voice(Cases, unittest.TestCase):
                     self.assertEqual([step["loss_pct"] for step in link["steps"]], [100, 0])
                     self.assertEqual(link["bits_per_second"] is None, way != scenario["direction"])
         grouped = {name: group["scenarios"] for name, group in voice.groups(described).items()}
-        # The sweep borrows its default budget from the dropout tests. Nothing else is in two groups.
-        borrowed = ["blackout-500-mid", "blackout-1500-mid", "blackout-1500-end"]
-        self.assertEqual(sorted(sum(grouped.values(), [])), sorted([*described, *borrowed]))
-        budgets = {}
-        for name in grouped["budget"]:
-            budgets.setdefault((described[name]["blackout_ms"], described[name]["placement"]), []).append(described[name]["budget_ms"])
-        self.assertEqual(budgets, {(500, "mid"): [150, 350, 750, 1500, 3000], (1500, "mid"): [150, 350, 750, 1500, 3000], (1500, "end"): [750, 1500]})
-        self.assertLessEqual(set(borrowed), set(grouped["budget"]))
+        self.assertEqual(sorted(sum(grouped.values(), [])), sorted(described))
+        # Each caller test comes at every limit, shortest first. Replies and echo have only the default.
+        for group, names in grouped.items():
+            limits = [described[name]["budget_ms"] for name in names]
+            self.assertEqual(limits, [750] * len(names) if group in ("reply", "echo") else [150, 750, 3000] * (len(names) // 3), group)
         self.assertLessEqual(catalog["scenarios"].keys(), described.keys())
         labels = Counter(text["label"] for text in described.values())
         self.assertEqual(set(labels.values()), {1}, labels)
@@ -846,14 +1006,18 @@ class Voice(Cases, unittest.TestCase):
         # Words and lateness are one trade, so neither goes without the other, nor without what was heard.
         for key, needs in (("uplink.wer", {"uplink.end_of_turn_ms", "uplink.trailing_lost_ms", "uplink.speech_coverage_pct"}),
                            ("uplink.entity_accuracy_pct", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
-                           ("uplink.end_of_turn_ms", {"uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
+                           ("uplink.end_of_turn_ms", {"uplink.speech_arrived_ms", "uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
+                           ("uplink.speech_arrived_ms", {"uplink.end_of_turn_ms", "uplink.wer", "uplink.speech_coverage_pct", "uplink.trailing_lost_ms"}),
                            ("uplink.rebind_wer", {"uplink.end_of_turn_ms", "uplink.speech_coverage_pct"}),
                            ("downlink.latency_ms.p95", {"downlink.audio_coverage_pct"}),
                            ("downlink.visqol_mos", {"downlink.audio_coverage_pct", "downlink.silence_pct"}),
                            ("aec.erle_db", {"aec.speech_coverage_pct", "aec.double_talk_wer"})):
             self.assertLessEqual(needs, set(catalog["metrics"][key]["with"]))
-        for metric in catalog["metrics"].values():
+        for key, metric in catalog["metrics"].items():
             self.assertLessEqual(set(metric.get("with", [])), catalog["metrics"].keys())
+            # Neither lateness is quoted without the other, whatever it is quoted for.
+            delays = {"uplink.end_of_turn_ms", "uplink.speech_arrived_ms"}
+            self.assertIn(len(delays & {key, *metric.get("with", [])}), (0, 2), key)
 
     def test_voice_opus_mode(self):
         for cell in self.cells:
@@ -888,6 +1052,8 @@ class Voice(Cases, unittest.TestCase):
             "failed: Clean speech": ("speech coverage", alone(clean / "report.json", lambda value: value["uplink"].update(speech_coverage_pct=97))),
             "failed: Clean reply quality": ("visqol", alone(clean / "report.json", lambda value: value["downlink"].update(visqol_mos=4.3))),
             "missing ending": ("trailing_lost_ms", alone(cell / "report.json", lambda value: value["uplink"].pop("trailing_lost_ms"))),
+            "missing arrival": ("speech_arrived_ms", alone(cell / "report.json", lambda value: value["uplink"].pop("speech_arrived_ms"))),
+            "early ending": ("speech_arrived_ms", alone(cell / "report.json", lambda value: value["uplink"].update(speech_arrived_ms=value["uplink"]["end_of_turn_ms"] + 1))),
             "false ending": ("end_of_turn_ms", alone(cell / "report.json", lambda value: value["uplink"].update(trailing_lost_ms=200, end_of_turn_ms=60))),
             "edited score": ("does not match transcript", edit(cell / "report.json", lambda value: value["uplink"].update(wer=0.0))),
             "missing coverage": ("speech_coverage_pct", alone(cell / "report.json", lambda value: value["uplink"].pop("speech_coverage_pct"))),

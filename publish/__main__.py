@@ -6,6 +6,9 @@ import json
 import subprocess
 from pathlib import Path
 
+from grader.voice import registry
+from runner.bundle import regular
+
 from . import diff, report, run, synthetic, synthetic_voice, voice
 from .store import Bucket, encode
 
@@ -43,6 +46,8 @@ def verify(suite, root: Path, run_id: str, commit: str, host: dict) -> tuple[dic
 
 def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
     """Upload a run that passes every check, then point its suite's latest at it. Safe to repeat."""
+    if suite is voice and registry.SELECTED.number != registry.ACTIVE:
+        raise ValueError("a staged Voice epoch is a rehearsal, so it cannot be published")
     description, hashes = verify(suite, root, run_id, commit, host)
     held, version = bucket.read(suite.LATEST)
     latest = pointer(suite, description, held)
@@ -183,6 +188,10 @@ def main():
     args = parser.parse_args()
     suite = SUITES.get(getattr(args, "suite", None))
     if args.command in ("check", "upload"):
+        if args.bundle.is_symlink():
+            raise ValueError("refusing a symlinked bundle")
+        if args.command == "upload" and not regular(args.host):
+            raise ValueError("expected host.json to be a regular file without links")
         run_id = args.bundle.resolve().name
         if args.command == "check":
             host = run.machine()

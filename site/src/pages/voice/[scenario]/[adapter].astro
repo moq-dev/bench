@@ -12,9 +12,9 @@ import Words from "@/components/voice/Words.astro";
 import Page from "@/layouts/Page.astro";
 import { latest } from "@/lib/data";
 import { resourceFacts } from "@/lib/readout";
-import { rate, rows } from "@/lib/views";
+import { protocol, rate, rows } from "@/lib/views";
 import { VOICE_DOCS } from "@/lib/voice/files";
-import { canceller, cell, conditions, groupOf, notes, page, tables, time } from "@/lib/voice/run";
+import { canceller, cell, choice, conditions, groupOf, notes, page, settings, tables, tests, time } from "@/lib/voice/run";
 
 export function getStaticPaths() {
 	return Object.keys(latest("voice")?.cells ?? {}).map((path) => {
@@ -29,7 +29,9 @@ const [scenario, adapter, found] = [run.scenarios[name], run.adapters[id], run.c
 const group = groupOf(run, name);
 const base = `${run.base}${cell(id, name)}/`;
 const others = rows(run).flatMap((each) => each.adapters).filter((row) => run.cells[cell(row.id, name)]);
-const siblings = run.groups[group].scenarios.filter((each) => run.cells[cell(id, each)]);
+/** This stack on every test of the group, each at this max latency, and on this test at every max latency. */
+const every = tests(run, run.groups[group].scenarios).map((test) => ({ test, runs: settings(run, id, test).filter((each) => run.cells[cell(id, each.name)]) })).filter(({ runs }) => runs.length);
+const limits = every.find(({ runs }) => runs.some((each) => each.name === name))?.runs ?? [];
 // The turn that the test drops comes first, with the chart.
 const turns = scenario.direction === "down" ? (["reply", "caller"] as const) : (["caller", "reply"] as const);
 const TURNS = {
@@ -50,7 +52,7 @@ const raw = [
 ];
 ---
 
-<Page run={run} tab="results" title={`${adapter.label}, ${scenario.label} · Voice AI · bench.moq.dev`} description={`${adapter.label} on ${scenario.label}. The clip, the transcript, how late each moment arrived, and every seed.`}>
+<Page run={run} tab="results" protocol={protocol(adapter)} title={`${adapter.label}, ${scenario.label} · Voice AI · bench.moq.dev`} description={`${adapter.label} on ${scenario.label}. The clip, the transcript, how late each moment arrived, and every seed.`}>
 	<div class="lede">
 		<p class="crumbs"><a href={`/voice/#${group}`}>{run.groups[group].label}</a><a href={page(name)}>{scenario.label}</a></p>
 		<h1>{adapter.label}</h1>
@@ -60,8 +62,13 @@ const raw = [
 
 	<Switch
 		label="Same call"
+		names={["Test", "Max latency", "Stack"]}
 		groups={[
-			siblings.length <= 5 ? siblings.map((each) => ({ label: run.scenarios[each].label, href: page(each, id), here: each === name })) : [],
+			every.map(({ test, runs }) => {
+				const same = runs.find((each) => each.ms === scenario.budget_ms) ?? runs[0];
+				return { label: choice(run.scenarios[test.name]), href: page(same.name, id), here: runs === limits };
+			}),
+			limits.map((each) => ({ label: time(each.ms ?? 0), href: page(each.name, id), here: each.name === name })),
 			others.map((row) => ({ label: row.label, href: page(name, row.id), here: row.id === id })),
 		]}
 	/>
@@ -99,7 +106,7 @@ const raw = [
 
 			<section aria-labelledby="numbers">
 				<h2 id="numbers">Every seed</h2>
-				<Seeds run={run} cell={found} tables={tables(scenario.metrics)} />
+				<Seeds run={run} cell={found} tables={tables(run, scenario)} />
 				<Notes run={run} notes={notes(run, group, scenario.metrics, id)} bare />
 			</section>
 
@@ -115,7 +122,7 @@ const raw = [
 								["Stack", adapter.stack],
 								["Transport", `${adapter.transport}, ${adapter.topology}`],
 								["Codec", `${seen.codec.name}, ${seen.codec.sample_rate_hz / 1000} kHz, ${rate(seen.codec.bits_per_second)}`],
-								["Latency budget", seen.budget_ms === null ? `None. ${adapter.budget}` : `${time(seen.budget_ms)}. ${adapter.budget}`],
+								["Max latency", seen.budget_ms === null ? adapter.budget : `${time(seen.budget_ms)}. ${adapter.budget}`],
 								...(seen.min_latency_ms != null ? [["Playout floor", time(seen.min_latency_ms)] as [string, string]] : []),
 								...(seen.webrtc
 									? Object.entries(FEATURES).map(([key, label]): [string, string] => [label, seen.webrtc?.[key as keyof typeof FEATURES] ? "negotiated" : "off"])
@@ -128,6 +135,9 @@ const raw = [
 								["Reply captured", CAPTURED[seen.presentation]],
 								["Speech encoded", `${kb(seen.encoded_bytes.up)} up, ${kb(seen.encoded_bytes.down)} down`],
 								["Crossed the impaired link", kb(seen.impaired_bytes)],
+								...(scenario.kind === "nat-rebind" && seen.rebinds !== undefined ? [["Observed transport migrations", String(seen.rebinds)] as [string, string]] : []),
+								...(scenario.kind === "nat-rebind" && seen.rebind_ms !== undefined ? [["Kernel rotation", seen.rebind_ms == null ? "Not recorded" : time(seen.rebind_ms)] as [string, string]] : []),
+								...(scenario.kind === "nat-rebind" && seen.rebind_detected_ms !== undefined ? [["Stack detected rotation", seen.rebind_detected_ms == null ? "Not detected" : time(seen.rebind_detected_ms)] as [string, string]] : []),
 							]}
 							versions={adapter.versions}
 							raw={raw}

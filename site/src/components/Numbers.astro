@@ -59,7 +59,7 @@ function domain(key: string): [number, number] | null {
 					</tr>
 				</thead>
 				{groups.map((group) => (
-					<tbody>
+					<tbody data-protocol={group.protocol}>
 						<tr class="group"><th scope="rowgroup" colspan={1 + table.keys.length}>{group.label}</th></tr>
 						{group.adapters.map((adapter) => {
 							const { path, href } = at(adapter.id);

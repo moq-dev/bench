@@ -1,6 +1,12 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
 import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import wave
@@ -12,13 +18,14 @@ import numpy as np
 from . import audio, perceptual
 from .audio import STEP, read_wav, visqol, write_wav
 from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
-from .voice import align, calibrate, model, score
+from .voice import align, calibrate, model, registry, score
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.clock import _receipt_clocks, manifests
 
 
 def setUpModule():
@@ -31,6 +38,125 @@ def fixture(length=96_000):
     speech = np.random.default_rng(7).normal(0, 2500, length).astype("<i2")
     pilot = np.random.default_rng(1).choice([-400, 400], (length + 7) // 8).repeat(8)[:length]
     return (speech + pilot).astype("<i2")
+
+
+class Registry(unittest.TestCase):
+    """One list of metrics and epochs, and one epoch per process."""
+
+    # Numbers that no real epoch or schema has yet.
+    staged = registry.Epoch(max(registry.EPOCHS) + 1, *[max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1] * 2,
+                            f"profiles/voice-epoch-{max(registry.EPOCHS) + 1}/policy.toml")
+
+    def checkout(self):
+        """Copy the grader into a checkout with a staged epoch of its own, whose policy asks for more."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        for name in ("grader", "profiles"):
+            shutil.copytree(registry.ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+        folder = root / f"profiles/voice-epoch-{self.staged.number}"
+        policy = (root / registry.EPOCHS[registry.ACTIVE].policy).read_text()
+        for name, value in (("epoch", self.staged.number), ("schema_version", self.staged.schema_version), ("min_visqol_mos", 4.9)):
+            policy, count = re.subn(rf"(?m)^{name} = .*$", f"{name} = {value}", policy)
+            self.assertEqual(count, 1)
+        folder.mkdir()
+        (folder / "policy.toml").write_text(policy)
+        epochs = {**registry.EPOCHS, self.staged.number: self.staged}
+        (root / "profiles/voice/epochs.toml").write_text(f"active = {registry.ACTIVE}\nstaged = {self.staged.number}\n" + "".join(
+            f'[epochs.{number}]\nfirst_schema = {epoch.first_schema}\nschema_version = {epoch.schema_version}\npolicy = "{epoch.policy}"\n'
+            for number, epoch in epochs.items()))
+        return root
+
+    def test_calibrate_loads_the_selected_epoch(self):
+        root = self.checkout()
+        environment = {name: value for name, value in os.environ.items() if name != registry.VARIABLE} | dict(PYTHONPATH=str(root))
+        # Stand in for the corpus run, and ask a process like the real graders which epoch it stamps.
+        code = """if True:
+            import subprocess, sys
+            from grader.voice import calibrate
+            def verify(*_):
+                child = "from grader.voice import score; print(score.EPOCH, score.SCHEMA_VERSION)"
+                print(calibrate.POLICY["epoch"], calibrate.POLICY["min_visqol_mos"], flush=True)
+                sys.exit(subprocess.run([sys.executable, "-c", child]).returncode)
+            calibrate.verify = verify
+            calibrate.main()"""
+
+        def ask(*options):
+            return subprocess.run([sys.executable, "-c", code, "--verify", *options], cwd=root, env=environment, text=True, capture_output=True)
+
+        active, staged = registry.EPOCHS[registry.ACTIVE], self.staged
+        now = f"{active.number} {registry.policy(active)['min_visqol_mos']} {active.number} {active.schema_version}"
+        then = f"{staged.number} 4.9 {staged.number} {staged.schema_version}"
+        for options, wanted in (((), now), (("--epoch", str(active.number)), now), (("--epoch", str(staged.number)), then), ((f"--epoch={staged.number}",), then)):
+            with self.subTest(options=options):
+                result = ask(*options)
+                self.assertEqual((result.stdout.split(), result.returncode), (wanted.split(), 0), result.stderr)
+        # A retired epoch's runs can be read, but this code no longer measures it.
+        refused = ask("--epoch", "2")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("invalid choice", refused.stderr)
+        # The launcher restarts too, not only `python3 -c`.
+        shown = subprocess.run([root / "grader/voice-calibrate", "--epoch", str(staged.number), "--help"], cwd=root, env=environment, text=True, capture_output=True, check=True)
+        self.assertIn(f"(default: {staged.number})", " ".join(shown.stdout.split()))
+        environment[registry.VARIABLE] = "2"
+        self.assertIn("not an active or staged Voice epoch", ask().stderr)
+
+    def test_every_epoch_names_its_own_policy(self):
+        for epoch in registry.EPOCHS.values():
+            self.assertEqual(registry.policy(epoch)["epoch"], epoch.number)
+        with self.assertRaisesRegex(ValueError, "is not epoch 3"):
+            registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[2].policy))
+
+    def test_both_directions_lose_the_same_lengths(self):
+        # Epochs 1 to 3 dropped the caller for 0.5 and 1.5 s, and the reply for 0.5 and 2 s.
+        for number in range(4, max(registry.EPOCHS) + 1):
+            lengths = {"up": set(), "down": set()}
+            for scenario in registry.policy(registry.EPOCHS[number])["scenarios"].values():
+                if "blackout_ms" in scenario:
+                    lengths[scenario["direction"]].add(scenario["blackout_ms"])
+            self.assertEqual(lengths["up"], lengths["down"], number)
+
+    def test_refuses_a_registry_that_consumers_would_misread(self):
+        metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
+        epoch = dict(first_schema=1, schema_version=1, policy="policy.toml")
+
+        def schema(**change):
+            return registry._schema(dict(tables=[dict(id="caller", label="Caller")], fields={}, observed={}, metrics={"uplink.new": metric | change}))
+
+        schema()
+        for bad in (dict(tabel="caller"), dict(table="other"), dict(better="best"), {"with": ["uplink.other"]}, dict(type="float"), dict(derived=True)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "uplink.new"):
+                schema(**bad)
+        for bad in (dict(active=2), dict(active=1, staged=1), dict(active=1, stage=2)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "epoch"):
+                registry._epochs(dict(epochs={"1": epoch}, **bad))
+
+    def test_refuses_a_score_shown_without_its_pair(self):
+        metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
+
+        def schema(score, pair):
+            metrics = {"uplink.score": metric | {"with": ["uplink.pair"]} | score, "uplink.pair": metric | pair}
+            return registry._schema(dict(tables=[dict(id="caller", label="Caller")], fields={}, observed={}, metrics=metrics))
+
+        charted = dict(column=dict(label="New", chart="caller"))
+        for score, pair in (({}, {}), (charted, charted), (dict(quick=dict(label="new")),) * 2, (dict(kinds=["aec"]), {}), ({"not": ["aec"]},) * 2):
+            schema(score, pair)
+        for score, pair in ((dict(quick=dict(label="new")), {}), (dict(column=dict(label="New")), {}), (charted, dict(column=dict(label="New"))),
+                            ({}, dict(kinds=["aec"])), ({}, {"not": ["aec"]}), (dict(kinds=["aec"]), {"not": ["aec"]})):
+            with self.subTest(score=score, pair=pair), self.assertRaisesRegex(ValueError, "uplink.score .* pair uplink.pair"):
+                schema(score, pair)
+
+    def test_values_are_checked_against_their_type_and_bounds(self):
+        section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
+        report = dict(suite="voice", epoch=1, schema_version=3, uplink=section)
+        validate(dict(report, uplink={**section, "wer": 1.5, "post_interrupt_wire_bytes": None}, downlink={**section, "latency_ms": None, "barge_in_stop_ms": 80}))
+        for side, bad in (("uplink", dict(wer=-0.1)), ("uplink", dict(wer=True)), ("uplink", dict(wer=None)), ("uplink", dict(entity_accuracy_pct=101)),
+                          ("uplink", dict(underruns=1.5)), ("downlink", dict(silence_pct=math.nan)), ("downlink", dict(latency_ms=dict(p50="1"))),
+                          ("downlink", dict(barge_in_stop_ms=-1)), ("downlink", dict(post_interrupt_tail_wire_bytes=math.inf))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, f"voice metric {side}.{next(iter(bad))}"):
+                validate({**report, side: {**section, **bad}})
+        # Schema 1 came before the barge-in scorer.
+        validate(dict(report, schema_version=1, downlink={**section, "barge_in_stop_ms": -1}))
 
 
 class VoiceGolden(unittest.TestCase):
@@ -161,6 +287,24 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(_transcript_words(result, caller), ([("hello", 0), ("world", 20)], {0, 2}))
         np.testing.assert_array_equal(to_caller_ms(clock, {}), clock)
 
+    def test_shared_receipt_projection_honors_min_latency_floor(self):
+        data = {
+            "origin_ms": 1000,
+            "min_latency_ms": 100,
+            "received": [
+                {"sample": 0, "received_ms": 1020},
+                {"sample": 960, "received_ms": 1010},
+                {"sample": 1920, "received_ms": 1050},
+            ],
+        }
+        paced, arrival, origin = _receipt_clocks(data, 2880)
+        self.assertEqual(origin, 1000)
+        np.testing.assert_allclose(arrival[[0, 960, 1920]], [20, 20, 50])
+        self.assertAlmostEqual(paced[0], 120)
+        self.assertAlmostEqual(paced[960], 140)
+        self.assertAlmostEqual(paced[1920], 160)
+        self.assertTrue(np.all(np.diff(paced) > 0))
+
     def test_barge_in_clock_gap_is_silence(self):
         samples = np.zeros(48_000, dtype=np.int16)
         clock = np.r_[np.arange(4_800, dtype=float) / 48, 300 + np.arange(43_200, dtype=float) / 48]
@@ -237,9 +381,53 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(scores["trailing_lost_ms"], 100)
         self.assertIsNone(scores["end_of_turn_ms"])
 
+    def test_speech_arrived_leaves_out_only_the_wait_to_play(self):
+        """The same capture, handed over on time, in one late burst, out of order, and with its ending late or lost."""
+        reference = fixture()[: 96 * 960]
+        corpus = {"transcript": "hello", "speech_windows_ms": [[0, 1900]]}
+        chunks = len(reference) // 960
+        sent = [20 * (i + 1) for i in range(chunks)]
+        cases = {
+            "on time": [at + 30 for at in sent],
+            # Nothing gets through for a second, then all of it does at once.
+            "burst": [at + 30 if at < 500 else max(at + 30, 1530) for at in sent],
+            # The third to last chunk is late, so the two after it wait for it.
+            "swapped": [at + 30 + (40 if i == chunks - 3 else 0) for i, at in enumerate(sent)],
+            "late ending": [at + 30 if at < 1000 else max(at + 30, 3000) for at in sent],
+        }
+        found = {}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "timestamps.json"
+            for name, arrivals in cases.items():
+                blocks, end = [], -math.inf
+                for i, at in enumerate(arrivals):
+                    if at > end:
+                        end = at
+                        blocks.append(dict(sample=960 * i, capture_ms=1000 + at))
+                    end += 20
+                log = dict(origin_ms=1000, audio=blocks, received=[dict(sample=960 * i, received_ms=1000 + at) for i, at in enumerate(arrivals)])
+                path.write_text(json.dumps(log))
+                scores, details = score_uplink(reference, reference, corpus, hypothesis="hello", timestamps=path)
+                found[name] = scores["speech_arrived_ms"], scores["end_of_turn_ms"]
+                # An agent that logs nothing more was handed speech only as it played.
+                path.write_text(json.dumps({key: log[key] for key in ("origin_ms", "audio")}))
+                live, _ = score_uplink(reference, reference, corpus, hypothesis="hello", timestamps=path)
+                self.assertEqual(live["speech_arrived_ms"], live["end_of_turn_ms"])
+                self.assertEqual({**live, "speech_arrived_ms": None}, {**scores, "speech_arrived_ms": None})
+            for bad in ([], [dict(sample=1, received_ms=1050)], [dict(sample=0, received_ms=1051)], [dict(sample=0, received_ms=None)],
+                        [dict(sample=0, received_ms=1000), dict(sample=0, received_ms=1000)], [dict(sample=0, received_ms=1000), dict(sample=len(reference), received_ms=1000)]):
+                path.write_text(json.dumps(dict(origin_ms=1000, audio=[dict(sample=0, capture_ms=1050)], received=bad)))
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "receipts|before it was received"):
+                    score_uplink(reference, reference, corpus, hypothesis="hello", timestamps=path)
+        # The last speech starts at 1890 ms, halfway into a chunk that arrives whole.
+        for name, wanted in {"on time": (40, 50), "burst": (40, 1050), "swapped": (60, 90), "late ending": (1110, 2020)}.items():
+            with self.subTest(name=name):
+                self.assertAlmostEqual(found[name][0], wanted[0], delta=0.1)
+                self.assertAlmostEqual(found[name][1], wanted[1], delta=0.1)
+
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (19, 1))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 20)))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
@@ -268,6 +456,20 @@ class VoiceGolden(unittest.TestCase):
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         for version in (16, 17, 18, 19):
             validate(dict(current, schema_version=version))
+        # Epoch 2 began at schema 19.
+        validate(dict(current, epoch=2))
+        for epoch, version in ((2, 18), (0, 19), (3, 19), (4, 20), (None, 19)):
+            with self.subTest(epoch=epoch, version=version), self.assertRaisesRegex(ValueError, "unsupported voice report schema"):
+                validate(dict(current, epoch=epoch, schema_version=version))
+        # Epoch 3 began at schema 20, which says when the last speech arrived.
+        arrived = lambda value, **turn: dict(current, epoch=3, schema_version=20, uplink={**current["uplink"], **turn, "speech_arrived_ms": value})
+        validate(arrived(20))
+        validate(arrived(-1))
+        validate(arrived(None, end_of_turn_ms=None, trailing_lost_ms=200))
+        for bad in (dict(current, epoch=3, schema_version=20), arrived(21), arrived(None), arrived(math.nan), arrived(True),
+                    arrived(5, end_of_turn_ms=None, trailing_lost_ms=200)):
+            with self.subTest(bad=bad["uplink"]), self.assertRaisesRegex(ValueError, "speech_arrived_ms"):
+                validate(bad)
         with self.assertRaisesRegex(ValueError, "end_of_turn_ms"):
             validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 100}})
         validate({**current, "uplink": {**current["uplink"], "end_of_turn_ms": None, "trailing_lost_ms": 200}})
@@ -820,7 +1022,7 @@ class VoiceCorpus(CorpusFixture):
         self.run_grade(self.mic)
         outputs = [self.root / name for name in ("first", "second")]
         jobs = [(self.stamped, self.capture, output) for output in outputs]
-        manifest, = score.manifests(self.root, jobs, 1)
+        manifest, = manifests(self.root, jobs, 1)
         with patch("sys.argv", ["grade", "--batch", str(manifest)]), patch.object(score, "transcribe", return_value=self.asr):
             score.main()
         for output in outputs:
@@ -828,7 +1030,7 @@ class VoiceCorpus(CorpusFixture):
         # The existing output fails the second job. No later capture should run.
         before, after = self.root / "before", self.root / "after"
         jobs = [(self.stamped, self.capture, output) for output in (before, outputs[0], after)]
-        manifest, = score.manifests(self.root, jobs, 1)
+        manifest, = manifests(self.root, jobs, 1)
         with patch("sys.argv", ["grade", "--batch", str(manifest)]), patch.object(score, "transcribe", return_value=self.asr):
             with self.assertRaisesRegex(ValueError, "output already exists"):
                 score.main()

@@ -46,7 +46,7 @@ class Evidence(unittest.TestCase):
 
     def test_send_estimates(self):
         self.assertEqual(estimates([report(high=1), report(high=1, rate=700000)]), [700000])
-        with self.assertRaisesRegex(ValueError, "estimatedSendRate"):
+        with self.assertRaisesRegex(ValueError, "no send estimate"):
             estimates([report(high=1)])
 
     def test_ladder_order(self):

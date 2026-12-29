@@ -6,12 +6,14 @@ export const VOICE_DOCS: Docs = {
 	example: `run=$(curl -s https://bench.moq.dev/voice-latest.json | jq -r '.runs[0].run')
 curl -s "https://bench.moq.dev/$run" | jq '.cells
   | map_values(.summary // {} | {late: ."uplink.end_of_turn_ms".median,
+      arrived: ."uplink.speech_arrived_ms".median,
       trailing_lost_ms: ."uplink.trailing_lost_ms".median,
       wrong: ."uplink.wer".median, heard: ."uplink.speech_coverage_pct".median})'`,
 	evidence: {
 		"report.json": "The grader's metrics for this seed",
 		"transcript.json": "What the caller said and what the agent's speech recognizer heard",
-		"voice-timeline.jsonl": "One line per 10 ms of the caller's sentence: how late it arrived, or that it never did",
+		"voice-timeline.jsonl":
+			"One line per 10 ms of the caller's sentence: how late an agent that listens at normal speed heard it, or that it never arrived",
 		"conversation.wav":
 			"The caller on the left channel and what the agent received on the right, on one clock. Late speech plays late",
 		"reply-timeline.jsonl":
@@ -47,17 +49,17 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 		"cells[…].status": "`ok`, or `missing`, `void` or `failed` with a `reason`. A published run has only `ok`.",
 		'cells[…].summary["<metric>"]': "`{median, iqr, min, max}` over the seeds, or null when any seed measured nothing.",
 		'cells[…].seeds["<seed>"]':
-			"`metrics`, the transcript in `heard`, its `errors`, and the observed route, codec, budget, repair features and canceller.",
+			"`metrics`, the transcript in `heard`, its `errors`, and the observed route, codec, max latency (`budget_ms`), repair features and canceller.",
 		"cells[…].seeds[…].errors":
 			"`{word, heard}` for word number `word` of `caller.words`, where `heard` is null if it is gone, or `{before, heard}` for a word nobody said.",
 		caller: "The sentence every caller says, split into `words`. `key` lists the ones that carry its facts.",
 		'metrics["<metric>"]':
 			"`label`, `unit`, `better` (`lower`, `higher` or `none` for a neutral cost) and `with` (metrics to report beside it). A `ratio` of 0.1 is 10%.",
 		'adapters["<adapter>"].budgeted':
-			"Whether the stack has a latency budget to set. One without has no cell in the tests that change it.",
+			"Whether the stack has a max latency to set. One without runs each test once, at the scenario without a `-max-<ms>` suffix.",
 		'scenarios["<scenario>"]':
-			"The link in each direction with every step, the latency budget, and the `metrics` it scores.",
-		groups: "Tests that answer the same question. The default budget's tests are also in the budget sweep.",
+			"The link in each direction with every step, the max latency (`budget_ms`), and the `metrics` it scores. `<test>-max-<ms>` repeats a test at another max latency.",
+		groups: "Tests that answer the same question.",
 		notes: "What is not equal between stacks. Read these before comparing them.",
 		"epoch, schema_version": "Compare runs only when both match.",
 		contention_reruns:
@@ -65,6 +67,7 @@ curl -s "https://bench.moq.dev/$run" | jq '.cells
 	},
 	rules: [
 		"Never quote word error rate without `uplink.end_of_turn_ms`, or the other way round. Report `uplink.trailing_lost_ms` alongside both. A null delay means no speech arrived or the ending lost at least 200 ms of speech.",
+		"Quote `uplink.speech_arrived_ms` with `uplink.end_of_turn_ms`. The first is when the last speech reached the agent, and the second adds the wait of an agent that listens no faster than people talk. Runs before epoch 3 have only the second.",
 		"Never quote ViSQOL, word error rate or a delay without the metrics in its `with` list. They cover only what arrived.",
 		"Never compare runs whose `epoch` or `schema_version` differ.",
 		"Report the spread across seeds, not just the median.",

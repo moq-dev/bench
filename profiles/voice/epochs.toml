@@ -1,0 +1,28 @@
+# Every Voice epoch, and the one place that says which is measured. `grader/voice/registry.py` reads it.
+#
+# `active` is what every command measures and publishes. Add `staged = <n>` to rehearse the next epoch with
+# `--epoch <n>` while `active` stays as it is, then change `active` to cut over. An epoch's folder never changes once
+# it is published, so a retired one stays listed for its runs to be read.
+active = 3
+staged = 4
+
+# `first_schema` is the first report schema the epoch accepted. `schema_version` is the last, which its runs have.
+[epochs.1]
+first_schema = 1
+schema_version = 19
+policy = "profiles/voice-epoch-1/policy.toml"
+
+[epochs.2]
+first_schema = 19
+schema_version = 19
+policy = "profiles/voice-epoch-2/policy.toml"
+
+[epochs.3]
+first_schema = 20
+schema_version = 20
+policy = "profiles/voice-epoch-3/policy.toml"
+
+[epochs.4]
+first_schema = 21
+schema_version = 21
+policy = "profiles/voice-epoch-4/policy.toml"

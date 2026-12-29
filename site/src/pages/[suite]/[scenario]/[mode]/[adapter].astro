@@ -12,7 +12,7 @@ import Page from "@/layouts/Page.astro";
 import { latest, type Mode, ref } from "@/lib/data";
 import { DOCS } from "@/lib/files";
 import { format, resourceFacts } from "@/lib/readout";
-import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, rows, tables, tablesFor } from "@/lib/views";
+import { avNotes, budgetFacts, copies, facts, limited, MODES, media, ONCE, protocol, rows, tables, tablesFor } from "@/lib/views";
 
 export function getStaticPaths() {
 	return Object.keys(latest()?.cells ?? {}).map((path) => {
@@ -44,7 +44,7 @@ const fmtApplied = (ms: number | null) => (ms === null ? "not enforced" : fmtMs(
 const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, presented by the runner" };
 ---
 
-<Page run={run} tab={suite} title={`${adapter.label}, ${scenario.label} · bench.moq.dev`} description={`${adapter.label} on ${scenario.label}, ${MODES[at.mode].label.toLowerCase()}. Side by side video, timeline and every seed.`}>
+<Page run={run} protocol={protocol(adapter)} tab={suite} title={`${adapter.label}, ${scenario.label} · bench.moq.dev`} description={`${adapter.label} on ${scenario.label}, ${MODES[at.mode].label.toLowerCase()}. Side by side video, timeline and every seed.`}>
 	<div class="lede">
 		<p class="crumbs">
 			<a href={suite === Object.keys(run.suites)[0] ? "/" : `/${suite}/`}>{run.suites[at.suite].label}</a><a href={`/${suite}/${name}/`}>{scenario.label}</a>

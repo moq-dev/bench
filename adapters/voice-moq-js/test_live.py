@@ -9,12 +9,12 @@ from adapters.voice_live import ROOM, Live
 from grader.audio import read_wav
 from grader.stamp import VOICE_ROLES
 from grader.voice.rir import convolve_rir
-from grader.voice.score import _clock
+from grader.voice.clock import _clock
 from runner.test_voice import blame_host
 from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
 
 ROWS = ("moq-js-direct", "moq-js-relay")
-SCENARIOS = ("clean", "pareto-1500-150", "pareto-1500-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
+SCENARIOS = ("clean", "blackout-1500-mid-max-150", "blackout-1500-mid-max-3000", "tts-blackout-500", "tts-blackout-2000", "nat-rebind", "cold-connect-200", "aec")
 
 
 def offset(signal, reference):
@@ -25,6 +25,8 @@ def offset(signal, reference):
 
 
 class MoqJs(Live):
+    # Eight calls peaked at 4.57 GiB cgroup RSS on x64, while four calls peaked at 2.73 GiB.
+    MAX_CAPTURE_CONCURRENCY = 4
     CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
                   if (row, scenario) != ("moq-js-relay", "tts-blackout-500"))
     # At 6x, synthesis reaches halfway 458 ms after loss is due and leads playout by <10 s.
@@ -49,7 +51,7 @@ class MoqJs(Live):
 
     def test_max_latency_reaches_the_agent(self):
         for row in ROWS:
-            folders = [self.folders[VoiceCell(row, f"pareto-1500-{budget}")] for budget in (150, 3000)]
+            folders = [self.folders[VoiceCell(row, f"blackout-1500-mid-max-{budget}")] for budget in (150, 3000)]
             with self.subTest(row=row), blame_host(folders):
                 tight, loose = map(self.manifest, folders)
                 self.assertEqual([tight["agent"]["max_latency_ms"], loose["agent"]["max_latency_ms"]], [150, 3000])
@@ -105,7 +107,7 @@ class MoqJs(Live):
                 folder / "audio.wav", folder / "source" / VOICE_ROLES[POLICY["uplink_asset_id"]][1], folder / "downlink.wav"))
             rir = read_wav(folder / "source" / ROOM)
             events = {event["event"]: event["monotonic_ms"]
-                      for event in map(json.loads, (folder / "caller.events.jsonl").read_text().splitlines())}
+                      for event in map(json.loads, (folder / "caller/caller.events.jsonl").read_text().splitlines())}
             spoke_at = events["utterance_started"]
             self.assertAlmostEqual(spoke_at - events["first_playout"], AEC["far_lead_ms"], delta=10)
             # The room hears the reply when the caller does, and nothing cancels it.

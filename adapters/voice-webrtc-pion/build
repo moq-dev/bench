@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")"
-mkdir -p ../../.tmp
-flock ../../.tmp/voice-webrtc-pion.lock go build -o ../../.tmp/voice-webrtc-pion .
+cd "$(dirname "$0")/../.."
+exec python3 -m adapters.compile voice-webrtc-pion
