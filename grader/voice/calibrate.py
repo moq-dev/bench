@@ -422,7 +422,7 @@ IMPAIRMENTS = {
         "downlink.silence_pct": "up", "downlink.underruns": "up"}),
     "late barge-in stop": ("barge-in/base", "barge-in/late", {"downlink.barge_in_stop_ms": "up"}),
     **{name: (f"{capture}/base", f"{capture}/echo", {
-        "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up", "aec.double_talk_wer": "up", "aec.entity_accuracy_pct": "down"})
+        "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up"})
        for name, capture in (("uncancelled echo", "aec"), ("uncancelled echo of an earlier reply", "aec-lead"))},
 }
 

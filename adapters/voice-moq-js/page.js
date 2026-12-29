@@ -99,6 +99,7 @@ async function converse(options, watch, stopped) {
 	if (options.room) {
 		const stream = await navigator.mediaDevices.getUserMedia({
 			audio: {
+				sampleRate: RATE, channelCount: 1,
 				echoCancellation: false, noiseSuppression: false, autoGainControl: false,
 			},
 		});
@@ -302,6 +303,10 @@ async function converse(options, watch, stopped) {
 				accelerated_ms: 0, trimmed_ms: 0, speaker_withdrawn_ms: 0 },
 			speaker: { marks: [], rate: RATE, pcm: new Uint8Array().toBase64() },
 			encoder_backend: encoding.name, decoder_backend: decoding.name, recovered: false,
+			capture_settings: captureSettings,
+			aec_mode: options.room
+				? (captureSettings?.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
+				: (options.epoch >= 4 ? "none" : "browser-baseline"),
 		};
 	}
 	await until(player.audio.out.stats, (stats) => stats?.frames > 0);

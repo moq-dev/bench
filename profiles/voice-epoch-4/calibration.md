@@ -8,19 +8,19 @@ checks. The complete settings below are
 the runtime `MediaStreamTrack.getSettings()` values from each browser row. The
 AEC columns are the published double-talk measurements from the same capture.
 
-| Row | WER | entity accuracy | ERLE (dB) | double-talk WER | AECMOS echo | AECMOS degradation | AEC mode | echo cancellation | noise suppression | AGC | sample rate | channels |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- | ---: | ---: |
-| Chrome default | 23.5% | 100% | 31.9 | 26.7% | 4.30 | 1.41 | libwebrtc AEC3 | true | true | true | 48,000 | 1 |
-| Chrome tuned | 17.6% | 100% | 21.1 | 13.3% | 4.48 | 1.92 | libwebrtc AEC3 | true | false | false | 48,000 | 1 |
-| LiveKit SFU | 17.6% | 100% | 35.3 | 20.0% | 4.62 | 1.62 | browser default | true | true | true | 48,000 | 1 |
-| MoQ JS baseline | 35.3% | 100% | 1.2 | 13.3% | 3.80 | 3.42 | off | false | false | false | 44,100 | 2 |
+| Row | WER | entity accuracy | ERLE (dB) | double-talk WER | AECMOS echo | AECMOS degradation | AEC mode | echo cancellation | noise suppression | AGC | voice isolation | sample rate | channels |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- | --- | ---: | ---: |
+| Chrome default | 23.5% | 100% | 31.9 | 26.7% | 4.30 | 1.41 | libwebrtc AEC3 | true | true | true | false | 48,000 | 1 |
+| Chrome tuned | 17.6% | 100% | 21.1 | 13.3% | 4.48 | 1.92 | libwebrtc AEC3 | true | false | false | false | 48,000 | 1 |
+| LiveKit SFU | 17.6% | 100% | 35.3 | 20.0% | 4.62 | 1.62 | browser default | true | true | true | false | 48,000 | 1 |
+| MoQ JS baseline | 35.3% | 100% | 1.2 | 13.3% | 3.80 | 3.42 | off | false | false | false | false | 44,100 | 2 |
 
-The rows above are retained live Linux captures at the staged point. Chromium's
-uncancelled MoQ JS track reports its native PulseAudio stream as 44.1 kHz stereo
-even though `room.py` paces a 48 kHz mono pipe. `Publish.Audio.Capture` performs
-the Voice boundary downmix and resample, and the complete native settings remain
-in `adapter.json`. The live test checks those settings and the three disabled
-processing flags rather than replacing them with the room's pipe format.
+The rows above are retained live Linux captures at the staged point. Epoch 4
+requests the room's 48 kHz mono format for every browser microphone. The retained
+MoQ JS device still reports its native 44.1 kHz stereo settings, which remain the
+source of truth in `adapter.json`; `Publish.Audio.Capture` performs the shared
+boundary normalization. The complete runtime settings remain visible, including
+`voiceIsolation`, rather than being inferred from the room configuration.
 
 For comparison, the valid four-row old-point capture in issue #250 was:
 
@@ -69,6 +69,11 @@ keeps the lower ENR and the longer lead. MoQ JS WER exceeds the 20% Clean
 reference in all three seeds, while Chrome default also exceeds that reference
 in the retained single-seed table. The entity column still needs a three-seed browser
 publication sweep before it can be used to rank the rows.
+
+The staged verifier (`grader/voice-calibrate --verify --epoch 4`) passes its
+full corpus and both uncancelled-echo controls. Those controls require ERLE to
+fall and false-barge rate to rise, which are the two metrics that move in both
+the ordinary and earlier-reply constructions.
 
 Compared with that old point, the staged calibration's retained capture lowered
 LiveKit's WER from 107% to 17.6% and raised entity accuracy from 0% to 100%

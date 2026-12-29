@@ -49,7 +49,7 @@ class LiveKit(Live):
         self.assertEqual(manifest["aec_mode"], "browser-default")
         settings = manifest["capture_settings"]
         self.assertIsInstance(settings, dict)
-        self.assertTrue({"echoCancellation", "noiseSuppression", "autoGainControl", "sampleRate", "channelCount"} <= settings.keys())
+        self.assertTrue({"echoCancellation", "noiseSuppression", "autoGainControl", "voiceIsolation", "sampleRate", "channelCount"} <= settings.keys())
         self.assertEqual(manifest["presentation"], {"device": "room"})
         self.track(folder, "downlink")
         self.assert_interrupted(folder)

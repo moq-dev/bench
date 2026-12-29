@@ -115,6 +115,7 @@ class MoqJs(Live):
                 self.assertFalse(settings["echoCancellation"])
                 self.assertFalse(settings["noiseSuppression"])
                 self.assertFalse(settings["autoGainControl"])
+                self.assertIn("voiceIsolation", settings)
                 # Chromium's uncancelled PulseAudio track exposes its native 44.1 kHz stereo
                 # stream here. Publish.Audio.Capture downmixes and resamples it at the shared
                 # Voice boundary, so retain the runtime values instead of claiming the room's

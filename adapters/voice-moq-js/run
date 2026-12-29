@@ -68,6 +68,11 @@ def await_any(paths, process=None, deadline_s=20):
 
 
 def record_event(path, name, stamp):
+    # room.py announces the locked interruption origin before that sample is
+    # audible. Record the event on the shared monotonic clock at its timestamp.
+    delay = stamp["monotonic_ms"] - time.monotonic() * 1000
+    if delay > 0:
+        time.sleep(delay / 1000)
     with path.open("a") as events:
         print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
 

@@ -41,7 +41,10 @@ Implementation steps:
   - `aec` runs all browser rows through `adapters/chromium/room.py` with full
     `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
     records the WER, entity, ERLE, and AECMOS spread between AEC3 and the
-    uncancelled baseline (`#250`).
+    uncancelled baseline (`#250`). Cutover requires the three-seed browser sweep
+    to clearly separate every working canceller from the baseline by ERLE, with
+    each canceller at least 10 dB above the uncancelled baseline in every seed.
+    Keep #250 open until that margin is measured.
   - Finish the remaining three-seed browser sweep before cutover. Compare the
     staged runtime settings, room acoustic onset, SFU hand-off, and voice
     timelines, then publish the paired browser measurements. The current

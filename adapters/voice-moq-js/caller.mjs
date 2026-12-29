@@ -28,6 +28,9 @@ try {
 				});
 				return interrupted;
 			});
+			// Cleanup closes the room while the command may still be pending. Keep that
+			// rejection attached so a real page failure remains the reported error.
+			interrupt.catch(() => {});
 		}
 		publish(join(config.control, event), { event, monotonic_ms: toHost(at) });
 	});
