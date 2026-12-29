@@ -12,7 +12,8 @@ from pathlib import Path
 
 from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
-from ..common import PIN, verify_backend
+from ..common import PIN
+from ..netns import verify_backend
 from .matrix import AEC_KEYS, VoiceRow
 
 

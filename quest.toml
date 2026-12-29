@@ -202,17 +202,17 @@ run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 
 [tests.voice-moq-js-unit]
 tier = "pr"
-paths = ["adapters/voice-moq-js/test_evidence.py", "adapters/voice-moq-js/evidence.py", "adapters/voice-moq-js/clock.ts", "grader/audio.py", "grader/voice/clock.py", "grader/voice/rir.py", "adapters/**", "runner/**", "grader/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-moq-js/**", "adapters/moq-js-build", "adapters/moq_relay.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "adapters/voice-moq-js/test_evidence.py"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-js -p test_evidence.py"
 
 [tests.voice-webrtc-chrome-unit]
 tier = "pr"
-paths = ["adapters/voice-webrtc-chrome/test_adapter.py", "adapters/voice-webrtc-chrome/test_manifest.py", "adapters/voice_session.py", "adapters/chromium/**", "adapters/voice_live.py", "runner/**", "grader/**", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "adapters/**", "profiles/**"]
+paths = ["adapters/voice-webrtc-chrome/**", "adapters/voice_session.py", "adapters/chromium/*.mjs", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "adapters/voice-webrtc-chrome/test_manifest.py"]
 run = "python3 -m unittest discover -v -s adapters/voice-webrtc-chrome -p test_manifest.py"
 
 [tests.moq-native-unit]
 tier = "pr"
-paths = ["adapters/moq-native/test_adapter.py", "adapters/moq-native/**", "adapters/moq_relay.py", "runner/**", "grader/**", "profiles/epoch-1/**", "flake.lock", "adapters/**", "profiles/**"]
+paths = ["adapters/moq-native/**", "adapters/moq-native-*/run", "adapters/moq_relay.py", "adapters/live_slots.py", "runner/*.py", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/epoch-1/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "adapters/moq-native/test_unit.py"]
 run = "python3 -m unittest discover -v -s adapters/moq-native -p test_unit.py"
 
 [tests.publish]
