@@ -19,7 +19,8 @@ class Echo(unittest.TestCase):
 
     def gain(self, near, enr):
         """Return the gain from the clips as they are pinned, with their stamp."""
-        return echo_gain(near + pilot(len(near), VOICE_PILOT), self.reply + pilot(len(self.reply), VOICE_PILOT), self.rir, 80, enr)
+        stamped = [clip + pilot(len(clip), VOICE_PILOT) for clip in (near, self.reply)]
+        return echo_gain(*stamped, self.rir, 80, enr, VOICE_PILOT)
 
     def test_streamed_echo_matches_grader(self):
         for enr in (0, -6):

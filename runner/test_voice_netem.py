@@ -98,7 +98,8 @@ class VoiceNetem(Isolated):
     def capture_fixture(self, cell, **options):
         source, work = self.root / f"{cell.profile}-corpus", self.root / cell.profile
         stamp_reply(None, source)
-        (source / "corpus.json").write_text('{"transcript":"private words","entities":["private name"],"pilot_seed":23}')
+        corpus = source / "corpus.json"
+        corpus.write_text(json.dumps(dict(json.loads(corpus.read_text()), transcript="private words", entities=["private name"])))
         work.mkdir()
         policy = scenario_policy(cell.profile)
         with patch.object(VoiceRow, "executable", self.fixture(**options)):

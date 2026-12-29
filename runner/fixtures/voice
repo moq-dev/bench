@@ -187,6 +187,7 @@ def main():
             handoffs = []
             peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs),
                                fixture.get("burst", 0))
+        metadata["burst_origin_ms"] = handoffs[0]
         record(args.output_dir, "audio.wav", "timestamps.json", handoffs[0],
                received=[{"sample": 0, "received_ms": handoffs[0] + 7}])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
@@ -208,6 +209,8 @@ def main():
                     "encoded_bytes": {"up": sent, "down": received}}
         if transport == "webtransport":
             # What Chromium's fake speaker reports.
+            if room:
+                metadata["render_tap"] = True
             manifest["presentation"] = {"audio_output_ms": 30}
             manifest["playout"] = {"speaker_withdrawn_ms": 0}
         if "presentation" in fixture:

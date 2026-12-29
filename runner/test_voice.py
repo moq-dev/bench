@@ -26,7 +26,7 @@ from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
-from grader.audio import RATE, write_wav
+from grader.audio import RATE, VOICE_PILOT, pilot, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
@@ -69,8 +69,9 @@ def stamp_reply(cache, source):
     """Give each role a distinct clip and the AEC caller a unit impulse."""
     stamp_reply.cache = cache
     source.mkdir()
-    write_wav(source / f"{matrix.POLICY['uplink_asset_id']}.wav", np.full(2 * RATE, 2000, "i2"))
-    write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", np.full(RATE, 1000, "i2"))
+    (source / "corpus.json").write_text(json.dumps(VOICE_PILOT))
+    write_wav(source / f"{matrix.POLICY['uplink_asset_id']}.wav", 2000 + pilot(2 * RATE, VOICE_PILOT))
+    write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", 1000 + pilot(RATE, VOICE_PILOT))
     rir = np.zeros(480, "i2")
     rir[0] = 32767
     write_wav(source / f"{matrix.AEC['rir_asset_id']}.wav", rir)
