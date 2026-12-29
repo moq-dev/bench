@@ -17,7 +17,7 @@ from runner.voice.contract import rebound_ms, verify_adapter
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
-    latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
+    gated, latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import resources, run
 
@@ -120,7 +120,7 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         pids = backend["pids"]
         values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
                                         manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
-        if cell.profile == "clean":
+        if gated(cell.profile):
             clean(report)
         caller, heard = script(transcript), normalize(transcript["hypothesis"])
         wrong = word_errors(caller["words"], heard)

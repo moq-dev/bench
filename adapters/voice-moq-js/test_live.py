@@ -140,7 +140,7 @@ class MoqJs(Live):
             echo = offset(microphone, convolve_rir(speaker, rir, AEC["acoustic_delay_ms"]))
             self.assertAlmostEqual(spoke_at - offset(microphone, near) + echo, origin + played[0], delta=10)
             # Every recorded reflection has to reach the microphone before it closes.
-            heard, _ = _clock(folder / "timestamps.json", len(microphone))
+            heard = self.agent_clock(folder).heard
             room_ms = AEC["acoustic_delay_ms"] + len(rir) / 48
             self.assertGreaterEqual(spoke_at + heard[-1], origin + played[last_audible] + room_ms)
 
