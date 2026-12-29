@@ -5,10 +5,13 @@
   cacert,
   moq,
 }:
+let
+  # The moq lockfile that outputHash was computed from. Update both together.
+  lockHash = "b55ef4d97b7ced2239ac9e35c8ee1f8b28d8b7534db70b2a0ac82c28ec601220";
+in
 stdenvNoCC.mkDerivation {
-  name = "voice-moq-js-modules-${
-    builtins.substring 0 8 (builtins.hashFile "sha256" "${moq}/bun.lock")
-  }";
+  name = "voice-moq-js-modules-${builtins.substring 0 8 lockHash}";
+  passthru.lockMatches = builtins.hashFile "sha256" "${moq}/bun.lock" == lockHash;
   dontUnpack = true;
   dontFixup = true;
   nativeBuildInputs = [
