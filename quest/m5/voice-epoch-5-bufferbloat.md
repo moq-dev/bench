@@ -20,7 +20,7 @@ Decided 2026-12-29 (maintainer, `/quest-plan`):
   bufferbloat into Voice Epoch 4 before cutover; skip Voice bufferbloat).
 - ✅ Add 2 competing-TCP Voice scenarios (`caller-bloat` + `tts-bloat`:
   1 Mbps / 1.5 s FIFO queue + competing TCP Cubic, matching `blackout-1500` /
-  `tts-blackout-1500` across Voice's 100 ms / 1 s / 5 s caps; 28 cells,
+  `tts-blackout-1500-mid` across Voice's 100 ms / 1 s / 5 s caps; 28 cells,
   ~25 min on 8 cores) using the shared `runner/netns.py` cross-traffic engine
   (rejected: add both 500 ms and 1.5 s queue depths for 56 cells; single-flow
   narrowband self-bloat).
@@ -63,7 +63,7 @@ Implementation steps:
     - Link: `up = { delay = "20ms" }`,
       `down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "1.5s" } }`
       using `netns.impair()`'s byte-bounded `tbf` queue (matching
-      `tts-blackout-1500`'s 1.5 s duration and 20 ms delay).
+      `tts-blackout-1500-mid`'s 1.5 s duration and 20 ms delay).
     - Competing TCP Cubic download (`10.231.0.2 -> 10.231.0.1:19231`) starts
       **well before the agent's reply** (at call setup or at `utterance` start
       with the empirically calibrated pre-fill lead-in / `flows` count from
@@ -96,7 +96,7 @@ Implementation steps:
     `site/src/lib/voice/run.ts`, `site/src/components/voice/Home.astro`, and
     `site/src/components/voice/Tradeoff.astro` so `caller-bloat` (with its
     100 ms / 1 s / 5 s budget lanes) and `tts-bloat` render cleanly beside
-    `blackout-1500` and `tts-blackout-1500` (neutral presentation, paired
+    `blackout-1500` and `tts-blackout-1500-mid` (neutral presentation, paired
     speech-coverage/WER/entity metrics, and playable `conversation.wav`,
     preserving retained Voice Epochs 1–4 rendering).
 - **Tests & live validation**:

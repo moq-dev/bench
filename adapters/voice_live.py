@@ -22,7 +22,7 @@ from adapters.live_slots import live_slot, pool_size
 from grader.audio import RATE, read_wav, write_wav
 from grader.stamp import VOICE_ROLES, pilot
 from grader.voice.report import EVIDENCE
-from grader.voice.clock import _alignment, _clock
+from grader.voice.clock import _alignment, _clock, agent_clock, playout_floor
 from runner import netns
 from runner.build_test_helpers import built
 from runner.test_voice import Isolated, blame_host, fixture_inputs, good_report, graded_by, idle_sample
@@ -141,14 +141,19 @@ class Live(Isolated):
     def impairment(self, folder):
         return json.loads((folder / "impairment.report.json").read_text())
 
+    def agent_clock(self, folder):
+        return agent_clock(folder / "timestamps.json", len(read_wav(folder / "audio.wav")), playout_floor(self.manifest(folder)))
+
     def track(self, folder, capture):
         """Return each 10 ms source step's latency, or None where it was lost."""
-        name, asset, clock = {
-            "uplink": ("audio.wav", POLICY["uplink_asset_id"], "timestamps.json"),
-            "downlink": ("downlink.wav", POLICY["downlink_asset_id"], "downlink_timestamps.json"),
+        name, asset = {
+            "uplink": ("audio.wav", POLICY["uplink_asset_id"]),
+            "downlink": ("downlink.wav", POLICY["downlink_asset_id"]),
         }[capture]
         reference, captured = read_wav(folder / "source" / VOICE_ROLES[asset][1]), read_wav(folder / name)
-        _, latency = _alignment(reference, captured, _clock(folder / clock, len(captured))[0], POLICY)
+        clock = (self.agent_clock(folder).heard if capture == "uplink"
+                 else _clock(folder / "downlink_timestamps.json", len(captured))[0])
+        _, latency = _alignment(reference, captured, clock, POLICY)
         matched = [value for value in latency if value is not None]
         self.assertTrue(matched)
         # Shared clocks put every match after its source.

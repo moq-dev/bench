@@ -5,7 +5,7 @@
 #   label, about, short      what readers see. `short` names it beside another metric.
 #   table                    the table it belongs to, from `tables` below
 #   unit, better             `better` is lower, higher or none. `none` is a cost to weigh, not a score.
-#   objective                true only for delivery completeness, which may be shaded (AGENTS.md rule 7)
+#   objective                true only for delivery completeness, which may be shaded. Protocol identity is neutral (AGENTS.md rule 7)
 #   scale                    fixed ends for a score that has them
 #   with                     metrics that must be shown wherever this one is (AGENTS.md rule 6)
 #   kinds, not               only these kinds of scenario score it, or every kind but these
@@ -13,9 +13,10 @@
 #   derived                  true when the publisher works it out, so report.json does not hold it
 #   type, min, max           what report.json may hold: a finite `number` or an `integer`, within inclusive bounds
 #   nullable, required       whether it may be null, and whether a section may leave it out
-#   column                   a column of the static report: `label`, `order`, `scale` to multiply by, and the `chart`
-#                            that also shows it. The first two columns of a chart are its axes.
+#   column                   a column of the static report: `label`, `order`, `scale` to multiply by, and the `chart`,
+#                            or list of them, that also shows it. The first two columns of a chart are its axes.
 #   quick                    a column of `just quick`: `label` and `order`
+#                            Either one may have a later `since_schema` of its own.
 #
 # Rules that tie several metrics together, such as a turn that ends only if speech arrived, are in
 # `grader/voice/report.py`.
@@ -26,6 +27,9 @@ tables = [
   { id = "echo", label = "Echo, while both talk" },
   { id = "resources", label = "Resources" },
 ]
+
+# The first report schema with a chart. One that is not listed has always been there.
+charts = { reply-start = 21, reply-mid = 21 }
 
 # A report column that is no metric: what each seed observed at this path in run.json.
 [observed."codec.bits_per_second"]
@@ -363,8 +367,25 @@ not = ["aec"]
 with = ["downlink.speech_coverage_pct"]
 type = "number"
 nullable = true
-column = { label = "TTFA ms", order = 8, chart = "answer" }
+column = { label = "TTFA ms", order = 8, chart = ["answer", "reply-start"] }
 quick = { label = "TTFA (ms)", order = 7 }
+
+[metrics."downlink.added_delay_ms"]
+label = "Reply delay added"
+about = "How much further behind the reply fell after its first speech was heard: the peak delay of the speech that arrived, less the delay of the first. 0 if it never fell further behind."
+short = "added"
+table = "agent"
+unit = "ms"
+better = "lower"
+not = ["aec"]
+with = ["downlink.speech_coverage_pct", "downlink.audio_coverage_pct", "downlink.underruns"]
+type = "number"
+min = 0
+nullable = true
+required = true
+since_schema = 21
+column = { label = "Reply added ms", order = 10, chart = ["reply-start", "reply-mid"] }
+quick = { label = "added delay (ms)", order = 9 }
 
 [metrics."downlink.latency_ms.p50"]
 label = "Reply behind, median"
@@ -415,7 +436,7 @@ type = "number"
 min = 0
 max = 100
 required = true
-column = { label = "Reply heard %", order = 9, chart = "answer" }
+column = { label = "Reply heard %", order = 9, chart = ["answer", "reply-start", "reply-mid"] }
 quick = { label = "reply coverage", order = 6 }
 
 [metrics."downlink.audio_coverage_pct"]
@@ -431,7 +452,8 @@ type = "number"
 min = 0
 max = 100
 required = true
-column = { label = "Reply audio %", order = 11 }
+column = { label = "Reply audio %", order = 12, chart = ["reply-start", "reply-mid"] }
+quick = { label = "reply audio", order = 10, since_schema = 21 }
 
 [metrics."downlink.silence_pct"]
 label = "Quiet mid-reply"
@@ -445,7 +467,7 @@ type = "number"
 min = 0
 max = 100
 required = true
-column = { label = "Silence %", order = 10, chart = "answer" }
+column = { label = "Silence %", order = 11, chart = ["answer", "reply-start"] }
 
 [metrics."downlink.underruns"]
 label = "Gaps in the reply"
@@ -457,6 +479,8 @@ better = "lower"
 type = "integer"
 min = 0
 required = true
+column = { label = "Reply gaps", order = 13, chart = ["reply-start", "reply-mid"], since_schema = 21 }
+quick = { label = "reply gaps", order = 11, since_schema = 21 }
 
 [metrics."downlink.visqol_mos"]
 label = "Reply quality (ViSQOL)"
@@ -469,7 +493,7 @@ scale = [1, 5]
 with = ["downlink.audio_coverage_pct", "downlink.silence_pct"]
 type = "number"
 nullable = true
-column = { label = "Reply ViSQOL", order = 12 }
+column = { label = "Reply ViSQOL", order = 14 }
 
 [metrics."downlink.clicks"]
 label = "Reply clicks"

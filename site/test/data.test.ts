@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
+import { EPOCHS, STAGED } from "@/lib/voice/registry";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
 
 test("reads a run it knows", () => {
@@ -52,6 +53,22 @@ test("requires the new rate and two-way blackout only in the new schemas", () =>
 	expect(call.schema_version).toBe(20);
 	call.scenarios["blackout-1500-mid"].links.down.steps = [];
 	expect(() => acceptVoice(call)).toThrow("both directions");
+});
+
+test("shows a staged Voice epoch only while it is selected, and never as published", () => {
+	if (STAGED === undefined) return;
+	const staged = { ...whole(rawVoice()), epoch: STAGED, schema_version: EPOCHS[STAGED] };
+	const held = process.env.BENCH_VOICE_EPOCH;
+	try {
+		delete process.env.BENCH_VOICE_EPOCH;
+		expect(() => acceptVoice({ ...staged, kind: "preview" })).toThrow("is staged");
+		process.env.BENCH_VOICE_EPOCH = String(STAGED);
+		expect(acceptVoice({ ...staged, kind: "preview" }).epoch).toBe(STAGED);
+		expect(() => acceptVoice({ ...staged, kind: "published" })).toThrow("is staged");
+	} finally {
+		if (held === undefined) delete process.env.BENCH_VOICE_EPOCH;
+		else process.env.BENCH_VOICE_EPOCH = held;
+	}
 });
 
 test("refuses a published run with a gap", () => {
@@ -135,6 +152,96 @@ test("builds retained Voice runs, and shows a metric that only the run names", a
 	const [all, none] = [true, false].map((each) => pages.map(() => each).join());
 	expect(shows("Last speech arrives late")).toEqual([none, none, all, all]);
 	expect(shows("Made up delay")).toEqual([none, none, none, all]);
+}, 60_000);
+
+test("builds a preview without reply tests, and explains a max latency drawn at the very end of its scale", async () => {
+	const legend = "The max latency we set";
+	const [reaches, beyond] = await Promise.all(
+		[150, 100].map((late) => {
+			const voice = retained(3);
+			for (const name of voice.groups.reply.scenarios) {
+				delete voice.scenarios[name];
+				for (const path of Object.keys(voice.cells)) if (path.split("/")[1] === name) delete voice.cells[path];
+			}
+			delete (voice.groups as Partial<typeof voice.groups>).reply;
+			// The scale ends at the slowest median, and the lowest max latency here is 150 ms.
+			for (const cell of Object.values(voice.cells)) {
+				if (cell.status !== "ok" || !cell.summary["uplink.end_of_turn_ms"]) continue;
+				cell.summary["uplink.end_of_turn_ms"] = { median: late, iqr: 0, min: late, max: late };
+			}
+			return build({ BENCH_DATA: folder({ voice }) });
+		}),
+	);
+	for (const { code, text, broken } of [reaches, beyond]) expect([code, text, broken]).toEqual([0, "", []]);
+	const home = (built: typeof reaches) => built.html.get("/voice/") ?? "";
+	expect(home(reaches)).toContain(legend);
+	expect(home(beyond)).toContain("Turn ends late");
+	expect(home(beyond)).not.toContain(legend);
+}, 60_000);
+
+/** The synthetic run as epoch 4 has it: an added delay, and a dropout at each place in the reply. One start lost a whole reply. */
+function placed() {
+	const voice = rawVoice();
+	const key = "downlink.added_delay_ms";
+	const pairs = ["downlink.speech_coverage_pct", "downlink.audio_coverage_pct", "downlink.underruns"];
+	Object.assign(voice, { epoch: 4, schema_version: EPOCHS[4] });
+	voice.metrics[key] = {
+		label: "Reply delay added",
+		short: "added",
+		unit: "ms",
+		better: "lower",
+		about: "Made up.",
+		with: pairs,
+	};
+	voice.tables[1].keys.push(key);
+	const [start, mid] = voice.groups.reply.scenarios;
+	voice.scenarios[start].placement = "start";
+	voice.scenarios[mid].placement = "mid";
+	for (const scenario of Object.values(voice.scenarios)) if (scenario.kind !== "aec") scenario.metrics.push(key);
+	for (const [name, cell] of Object.entries(voice.cells)) {
+		if (cell.status !== "ok" || name.includes("/aec/")) continue;
+		const lost = name === `ws-opus/${start}/sender`;
+		for (const seed of Object.values(cell.seeds)) {
+			seed.metrics[key] = lost ? null : 4321;
+			if (lost) seed.metrics["downlink.ttfa_ms"] = null;
+		}
+		cell.summary[key] = lost ? null : { median: 4321, iqr: 0, min: 4321, max: 4321 };
+		if (lost) cell.summary["downlink.ttfa_ms"] = null;
+	}
+	return { voice, start, mid };
+}
+
+test("a reply dropout shows its start or its added delay by place, and older epochs keep theirs", async () => {
+	const { voice, start, mid } = placed();
+	const [now, before] = await Promise.all([
+		build({ BENCH_DATA: folder({ voice }), BENCH_VOICE_EPOCH: "4" }),
+		build({ BENCH_DATA: folder({ voice: retained(3) }) }),
+	]);
+	for (const { code, text, broken } of [now, before]) expect([code, text, broken]).toEqual([0, "", []]);
+	const reply = (built: typeof now) =>
+		(built.html.get("/voice/") ?? "").split('aria-labelledby="reply"')[1].split("</section>")[0];
+	const bar = (scenario: string, adapter: string) => {
+		const source = reply(now).split(`<a class="run" href="/voice/${scenario}/${adapter}/"`)[1].split("</a>")[0];
+		const [at] = texts(`<a class="run"${source}</a>`, "a");
+		return { at, tip: source.match(/data-lines="([^"]*)"/)?.[1] ?? "" };
+	};
+	expect(texts(reply(now), ".heads")).toEqual([
+		expect.stringMatching(/^Added Starts \S+\sm?s Reply starts Reply lost/),
+		expect.stringMatching(/^\S+\sm?s\sReply delay added Reply lost/),
+	]);
+	// The delay after the first speech is in plain sight beside it, so a fast start can't hide a stall.
+	expect(bar(start, "moq-js-direct").at).toMatch(/Reply delay added: 4\.32\s?s\s+Reply starts: /);
+	expect(bar(start, "moq-js-direct").tip).toContain("Reply delay added: 4.32");
+	expect(bar(mid, "moq-js-direct").at).toMatch(/Reply delay added: 4\.32/);
+	expect(bar(mid, "moq-js-direct").at).not.toContain("Reply starts");
+	expect(bar(start, "ws-opus").at).toContain("Reply starts: never");
+	expect(bar(start, "ws-opus").tip).toContain("Reply delay added: never");
+	const said = (scenario: string) => texts(now.html.get(`/voice/${scenario}/`) ?? "", ".take p").join();
+	expect(said(start)).toMatch(/to start, 4\.32\s?s added, \S+ heard, \S+ received, \d+ gaps?/);
+	expect(said(start)).toContain("never arrived, never arrived");
+	expect(said(mid)).toMatch(/4\.32\s?s added, [^,]+ to start, \S+ heard, \S+ received, \d+ gaps?/);
+	expect(reply(before)).toContain("Reply behind, p95");
+	for (const word of ["Reply delay added", "Reply starts", "Added"]) expect(reply(before)).not.toContain(word);
 }, 60_000);
 
 const calls = (page: string) => page.startsWith("/voice/");

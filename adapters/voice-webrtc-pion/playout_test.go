@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -9,10 +10,16 @@ import (
 )
 
 func TestSpeakerQueue(t *testing.T) {
+	for _, receiptsOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("receiptsOnly=%t", receiptsOnly), func(t *testing.T) { testSpeakerQueue(t, receiptsOnly) })
+	}
+}
+
+func testSpeakerQueue(t *testing.T, receiptsOnly bool) {
 	start := time.Now()
 	at := func(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
 	first := ^uint32(0) - samples + 1 // The second slot wraps the RTP clock.
-	var s speaker
+	s := speaker{receiptsOnly: receiptsOnly}
 	var played []int
 	// Slots 1 and 2 arrive swapped, 3 is lost, then a stalled link releases a
 	// burst of 4 to 8 with one duplicate and one packet that is already late.
@@ -37,6 +44,9 @@ func TestSpeakerQueue(t *testing.T) {
 		t.Fatalf("played %v, want %v", played, want)
 	}
 	want := []block{{0, monotonicMS(at(0))}, {3 * samples, monotonicMS(at(100))}}
+	if receiptsOnly {
+		want = nil
+	}
 	if !reflect.DeepEqual(s.blocks, want) {
 		t.Fatalf("blocks %v, want %v", s.blocks, want)
 	}

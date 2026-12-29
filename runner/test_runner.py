@@ -246,6 +246,13 @@ class Runner(Folder):
         failed.write_text(json.dumps({"video": {"vmaf": {"mean": 1}}}))
         self.assertNotIn("invalid A/V quick report path", render_summary(self.root / "quick"))
 
+    def test_quick_follows_the_selected_epoch(self):
+        script = "import json; from runner import quick; print(json.dumps([quick.VOICE_PROFILES, [name for name, _ in quick.VOICE_METRICS]]))"
+        found = {epoch: json.loads(subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1], env={**os.environ, "BENCH_VOICE_EPOCH": epoch},
+                                                  check=True, capture_output=True, text=True).stdout) for epoch in "34"}
+        self.assertEqual([profiles[2] for profiles, _ in found.values()], ["tts-blackout-2000", "tts-blackout-1500-mid"])
+        self.assertEqual(set(found["4"][1]) - set(found["3"][1]), {"added delay (ms)", "reply audio", "reply gaps"})
+
     def test_quick_summary_filters_selected_plan(self):
         extra = self.root / "quick/voice/moq-js-direct/blackout-1500-mid/sender/1/report.json"
         extra.parent.mkdir(parents=True, exist_ok=True)
@@ -536,8 +543,34 @@ class Runner(Folder):
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
             ("av_sync", "lip_sync_ms", None),
         ):
-            with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError):
+            with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError) as raised:
                 bundle.clean(good, bundle.metrics(good))
+            if key == "audio_coverage_pct":
+                self.assertIn("got 97.99", str(raised.exception))
+
+        # accept() attaches cell, seed, summary metrics, and player stats on Clean failure.
+        from . import __main__ as runner
+        cell = Cell("moq-js-direct", "bufferbloat", "clean", "sender")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work, destination = root / "work", root / "graded"
+            (work / "evidence").mkdir(parents=True)
+            destination.mkdir()
+            bad = report()
+            bad["audio"]["audio_coverage_pct"] = 96.5
+            (destination / "report.json").write_text(json.dumps(bad))
+            (work / "evidence/adapter.json").write_text(json.dumps({
+                "decoded_sizes": {"1280x720": 1},
+                "player": {"audio": {"underruns": 2, "skips": 1}},
+            }))
+            (work / "evidence/impairment.report.json").write_text(json.dumps({"seed": 2}))
+            (work / "timestamps.json").write_text(json.dumps({"video": [{"width": 1280, "height": 720}]}))
+            with self.assertRaisesRegex(ValueError, r"audio\.audio_coverage_pct >= 98 \(got 96\.5\)") as raised:
+                runner.accept(cell, work, destination)
+            note = "\n".join(getattr(raised.exception, "__notes__", ()))
+            self.assertIn("cell=moq-js-direct/bufferbloat/clean/sender seed=2", note)
+            self.assertIn("'audio.audio_coverage_pct': 96.5", note)
+            self.assertIn("'skips': 1", note)
 
     def test_latency_budget_contract(self):
         game = Cell("webrtc-chrome-p2p", "bufferbloat", "av-bloat", "sender", 200, 1000)

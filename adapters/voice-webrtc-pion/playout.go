@@ -32,7 +32,11 @@ type arrival struct {
 // next packet over on arrival, so the capture clock records the gap instead of
 // hiding it. The runner adds the output device's delay.
 type speaker struct {
-	floor   time.Duration
+	floor time.Duration
+	// From Epoch 4 the harness plays the agent's speech from its receipts. The queue still
+	// decides which packets are too late, because Pion has no jitter buffer of its own.
+	receiptsOnly bool
+
 	queue   []arrival
 	firstAt time.Time
 	end     time.Time
@@ -92,7 +96,7 @@ func (s *speaker) pop(now time.Time) (*arrival, time.Time) {
 
 func (s *speaker) play(pcm []int16, received, at time.Time) {
 	s.receipts = append(s.receipts, receipt{len(s.pcm), monotonicMS(received)})
-	if len(s.blocks) == 0 || at.After(s.end) {
+	if !s.receiptsOnly && (len(s.blocks) == 0 || at.After(s.end)) {
 		s.blocks = append(s.blocks, block{len(s.pcm), monotonicMS(at)})
 	}
 	s.end = at.Add(period)

@@ -73,7 +73,3 @@ Implementation steps:
 ## Hosts
 
 - linux - runs A/V and Voice `verify_seed()`, `unpack.py`, and `host.verify_log()` fuzz tests
-
-## Related
-
-- [Add property-based and metamorphic ground-truth oracles for graders and netem](/quest/m3/grader-metamorphic-oracles.md) - sibling grader and netem mathematical oracle suite

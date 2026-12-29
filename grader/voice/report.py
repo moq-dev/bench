@@ -30,6 +30,11 @@ def validate(report):
         raise ValueError("incomplete DNSMOS triple")
     if version >= 16 and isinstance(report.get("uplink"), dict):
         _validate_turn(report["uplink"], version)
+    down = report.get("downlink")
+    if version >= 21 and isinstance(down, dict) and report.get("scenario") != "aec" and "ttfa_ms" in down:
+        # Both come from the same received speech.
+        if (down["added_delay_ms"] is None) != (down["ttfa_ms"] is None):
+            raise ValueError("added_delay_ms does not match ttfa_ms")
     if version >= 4:
         normalizer_version = report.get("text_normalizer_version")
         expected_normalizer = 2 if epoch.number >= 4 else 1

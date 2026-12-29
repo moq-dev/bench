@@ -33,9 +33,9 @@ publisher, static reports, synthetic data and the site all read it through
   [`schema.toml`](../../profiles/voice/schema.toml), whose header explains every setting. `since_schema` is the
   report schema that introduces it. Published epochs never gain one, so stage an epoch for it first.
 - **Stage an epoch:** add its policy folder and its entry in
-  [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice` and
+  [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice`, `publish` and
   `grader/voice-calibrate` then restarts the command in that epoch, and `BENCH_VOICE_EPOCH` carries it to every
-  child process. A staged epoch can't be published.
+  child process. A staged epoch can't be published, and `publish report` and the site show it only while it is selected.
 - **Cut over:** move `active` to it and remove `staged`. Retired epochs stay listed so that their runs stay readable.
 
 ## Adapter contract
@@ -120,7 +120,10 @@ chunk 0. The runner voids a capture if any chunk is handed off early, missing,
 All Voice blackouts drop 100% of packets in both directions (verified by kernel
 readback at each transition), while keeping the rate cap on the direction under
 test. On `tts-blackout-*`, loss begins 500 ms after `first_audio` (when 37% of
-the reply exists):
+the reply exists). From Epoch 4, `tts-blackout-*-start` begins it at
+`first_audio` instead. The step lands a few milliseconds later, so the first
+chunks may beat it, and `downlink.ttfa_ms` is read beside
+`downlink.added_delay_ms`. On the later dropouts:
 
 - **MoQ and WebSocket Opus** send chunks as synthesized, so the player already
   holds ~2.5 s of speech when loss begins; later speech queues until the link
@@ -140,6 +143,14 @@ Chrome and LiveKit use libwebrtc's AEC3; MoQ JS runs uncancelled as the
 `aec_mode: "browser-baseline"` reference. Non-browser rows reject `aec`.
 
 Each profile step records due and applied times and is voided if `>= 1 s` late.
+
+From Epoch 4, each seed starts its blackouts at its own locked offset
+(`uplink_blackout_start_offsets_ms` and `tts_blackout_after_ttfa_offsets_ms`),
+so seeds do not all meet TCP's 200 ms retransmission timer at the same point.
+Those captures also record `anchor_ms`, and the verdict recomputes both steps
+from the policy and seed, never from `profile.toml`.
+A scenario may override the list: `tts-blackout-*-start` holds every seed at 0,
+because no seed can start before the reply does.
 
 ## Latency budgets and schemas
 
@@ -167,6 +178,14 @@ because they have no skip ceiling to set. The runner refuses duplicate
   in a late burst scores lower on `speech_arrived_ms` than on `end_of_turn_ms`,
   so neither is quoted alone. Both are `null` together when `>= 200 ms` of the
   ending is missing.
+- Voice schema 21 (staged epoch 4) adds `downlink.added_delay_ms`: the peak
+  delay of the reply speech that arrived, less the delay of the first of it. It
+  is `0` for an unbroken reply, and `null` when no speech arrives and on `aec`.
+  A stack that skips late speech adds little and loses more, so it is never
+  shown without reply coverage and gaps, and it gates nothing.
+
+Clean gates apply to the `clean` scenario in Epochs 2 and 3. From Epoch 4 they also
+apply to `clean-max-*`, and every Clean cell of a run passes before an impaired one starts.
 
 ## Impairment and netem
 
@@ -209,8 +228,8 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
 | `runner` | When the player hands each buffer to output | Adds 30 ms |
 | `browser` | When Chromium plays the buffer, with `presentation: {"audio_output_ms": 30}` in the manifest | Changes nothing; refuses any other device |
 
-- Agent `timestamps.json` always holds hand-off times (including Chromium
-  agents); an agent manifest with `presentation` voids the run. A clock wait
+- Agent `timestamps.json` holds hand-off times in `audio` (including Chromium
+  agents, but see the staged Epoch 4 below); an agent manifest with `presentation` voids the run. A clock wait
   `>= 2 ms` inside a 10 ms step breaks playback per the
   [grader rules](../../grader/README.md#output-and-formulas).
 - An agent that queues speech behind what it is still playing also logs
@@ -221,6 +240,11 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
   hands audio over only as it plays, so `VoiceRow.browser_agent` rows log no
   `received` array and both numbers are equal; the runner rejects a capture
   that logs `received` on a browser-agent row or omits it on another.
+- From staged Epoch 4 (schema 21), `received` replaces `audio` for those agents. They run no
+  48 kHz playout clock, and the runner rejects one that logs it. The harness makes that clock in
+  [`grader/voice/clock.py`](../../grader/voice/clock.py) from the arrivals and the floor in
+  `agent.min_latency_ms`, the same way for every row. Pion's queue still drops
+  packets that come after their turn, because Pion has no jitter buffer.
 - Read `audio_output_ms` from a running `AudioContext.outputLatency`. Chromium
   rounds it to 1 ms with microphone permission and 8 ms without, so grant
   permission.
