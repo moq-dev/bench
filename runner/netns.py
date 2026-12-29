@@ -35,6 +35,14 @@ def netem_seed(profile: dict, direction: str) -> int:
     return seed
 
 
+def verify_backend(key: str, name) -> None:
+    """Require a named software codec implementation on the capture host."""
+    if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
+        raise mismatch(key, "observed backend", name, f"missing {key} backend")
+    if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
+        raise mismatch(key, "software backend", name, f"hardware {key} backend")
+
+
 @dataclass(frozen=True)
 class Link:
     """One veth end. Its egress queue impairs the direction it sends."""

@@ -1,18 +1,9 @@
 """Runtime evidence for sending layers and WebRTC encoder limitations."""
 
-import re
-
 from .matrix import POLICY, ROWS, Cell
+from .netns import verify_backend
 
 LIMITATIONS = ("bandwidth", "cpu", "none", "other")
-
-
-def software_backend(key, name):
-    """Apply the same software-only policy to a call and each transmitting RID."""
-    if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
-        raise ValueError(f"missing {key} backend: {name!r}")
-    if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
-        raise ValueError(f"hardware {key} backend: {name!r}")
 
 
 def verify(cell: Cell, manifest: dict) -> float | None:
@@ -76,7 +67,7 @@ def simulcast(cell: Cell, observed: dict) -> float:
         raise ValueError("missing codec on a transmitting RID")
     encoders = [layer.get("encoder") for layer in active]
     for name in encoders:
-        software_backend("encoder", name)
+        verify_backend("encoder", name)
     if len(set(encoders)) != 1:
         raise ValueError(f"missing or inconsistent simulcast encoder: {encoders}")
 
