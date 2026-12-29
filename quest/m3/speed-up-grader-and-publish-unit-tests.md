@@ -110,5 +110,3 @@ Implementation steps:
 
 - linux - FFmpeg, VMAF, ViSQOL, and libopus unit test timing and verification run on Linux
 
-## Related
-
