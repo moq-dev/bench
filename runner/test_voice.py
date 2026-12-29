@@ -1001,7 +1001,7 @@ class VoiceRunner(Isolated):
         for role in ("caller", "agent"):
             for key, bad in (("topology", "relay"), ("codec", "pcm16"), ("synthetic", False)):
                 self.write_roles()
-                path = self.root / f"{role}.json"
+                path = self.root / role / f"{role}.json"
                 path.write_text(json.dumps(json.loads(path.read_text()) | {key: bad}))
                 with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, key):
                     merge_roles(self.root, "10.231.0.2:1234")
