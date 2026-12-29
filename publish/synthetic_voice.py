@@ -13,6 +13,7 @@ from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
+from runner.matrix import MOQ_REV
 from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
 from runner.voice.bundle import fingerprint, index
 from runner.voice.impairment import verify_impairment
@@ -104,17 +105,24 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
     policy, uncapped = scenario_policy(cell.profile), not row.can_cap_max
     floor = min_latency_budget(policy)
     applied_min = floor if (row.can_floor_min and (row.can_cap_max or floor > 0)) else None
+    versions = {f"{role}.{key}": MOQ_REV if key in ("moq", "moq-relay") else "0.0.0"
+                for role, components in (("caller", row.caller_components), ("agent", row.agent_components))
+                for key in components}
+    endpoint = dict(topology=topology, codec=codec, min_latency_ms=applied_min,
+                    max_latency_ms=None if uncapped else latency_budget(policy),
+                    encoder_backend="synthetic encoder", decoder_backend="synthetic decoder",
+                    opus_mode="voip" if cell.adapter in ("ws-opus", "webrtc-pion-p2p") else None)
+    peers = [f"{IMPAIRED_IP}:40000"]
+    if policy["kind"] == "nat-rebind":
+        peers.append(f"{REBOUND_IP}:40000")
     value = dict(
-        adapter=cell.adapter, mode=cell.mode, transport=transport, codec=codec, negotiated_codec=codec, topology=topology,
+        **endpoint, adapter=cell.adapter, mode=cell.mode, transport=transport, negotiated_codec=codec,
         sample_rate_hz=24_000 if codec == "pcm16" else 48_000, channels=1, bitrate_bps=384_000 if codec == "pcm16" else 32_000,
-        min_latency_ms=applied_min,
-        max_latency_ms=None if uncapped else latency_budget(policy), encoded_bytes=dict(up=ENCODED, down=ENCODED),
-        encoder_backend="synthetic encoder", decoder_backend="synthetic decoder", aec_mode=aec_mode(cell), media_interface="veth-c",
-        versions={"caller.synthetic": "0.0.0", "agent.synthetic": "0.0.0"},
-        hop=dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000"), agent=dict(tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+        encoded_bytes=dict(up=ENCODED, down=ENCODED), versions=versions, aec_mode=aec_mode(cell), media_interface="veth-c",
+        hop=dict(local=peers[0], remote=f"{PEER_IP}:50000"),
+        agent=dict(**endpoint, peer_history=peers, tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
     if topology in ("relay", "sfu"):
         value["agent"]["server_pid"] = 4
-    value["opus_mode"] = value["agent"]["opus_mode"] = "voip" if cell.adapter in ("ws-opus", "webrtc-pion-p2p") else None
     if uncapped and transport == "webrtc-udp":
         value["buffer_wait_ms"] = value["agent"]["buffer_wait_ms"] = [40]
     if transport == "webrtc-udp":
@@ -129,6 +137,12 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
             value["signaling"] = [dict(local=None, remote=f"{PEER_IP}:7880", monotonic_ms=at) for _, at in sockets]
         tuned = cell.adapter == "webrtc-chrome-tuned"
         value["sdp_features"] = dict(red=tuned, inband_fec=True, dred=False, audio_nack=tuned)
+        value["agent"]["sdp_features"] = value["sdp_features"].copy()
+        if tuned:
+            red = {"media_packets": 100, "redundant_packets": 100, "redundant_blocks": 100,
+                   "packets": 100, "padding_packets": 0, "red_packets": 100, "malformed_packets": 0}
+            value["red_media"] = red
+            value["agent"]["red_media"] = red.copy()
     if transport == "webtransport":
         value["playout"] = dict(speaker_withdrawn_ms=0)
     return value | ({"synthetic": NOTE} if marked else {})
