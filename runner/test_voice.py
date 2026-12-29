@@ -413,6 +413,13 @@ class VoiceRunner(Isolated):
         with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}), self.assertRaisesRegex(ValueError, "chromium|pin"):
             self.verify(data, diagnostic=True)
 
+    def test_epoch4_empty_downlink_requires_zero_rebinds(self):
+        data = self.adapter("ws-opus", rebind_detected_ms=None)
+        data["encoded_bytes"] = {"up": 100, "down": 0}
+        with self.assertRaisesRegex(ValueError, "encoded_bytes"):
+            self.verify(data, require_rebind=True, allow_nonrecovery=True, epoch=4, rebinds=1)
+        self.verify(data, require_rebind=True, allow_nonrecovery=True, epoch=4, rebinds=0)
+
     def test_webrtc_signaling_rebind(self):
         data = self.adapter("webrtc-pion-p2p")
         data["signaling"].append(dict(data["signaling"][0], local="10.231.0.3:65535", monotonic_ms=10))

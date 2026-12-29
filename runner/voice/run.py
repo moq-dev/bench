@@ -72,6 +72,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
     agent_observation = json.loads((work / "agent.json").read_text())
     nonrecovery = (POLICY["epoch"] >= 4 and policy["kind"] == "nat-rebind"
+                   and report.get("rebinds") == 0
                    and agent_observation.get("encoded_bytes", {}).get("down") == 0)
     merge_roles(work, report["target"], allow_nonrecovery=nonrecovery, epoch=POLICY["epoch"],
                 rebinds=report.get("rebinds", 0))
@@ -117,7 +118,8 @@ def verify_call(path, cell, seed, floor, latency, *, allow_nonrecovery: bool = F
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
-        rebinds=report.get("rebinds", 0), allow_nonrecovery=POLICY["epoch"] >= 4 and rebind,
+        rebinds=report.get("rebinds", 0),
+        allow_nonrecovery=allow_nonrecovery and POLICY["epoch"] >= 4 and rebind and report.get("rebinds") == 0,
         epoch=POLICY["epoch"],
         diagnostic=diagnostic)
     verified = verify_impairment(
