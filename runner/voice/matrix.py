@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -10,9 +9,10 @@ from typing import Literal
 import tomli_w
 
 from grader.stamp import VOICE_ROLES
+from grader.voice import registry
 from ..matrix import ROOT, Presentation
 
-POLICY = tomllib.loads((ROOT / "profiles" / "voice-epoch-3" / "policy.toml").read_text())
+POLICY = registry.policy()
 VOICE_EPOCH = POLICY["epoch"]
 AEC = POLICY["scenarios"]["aec"]
 AEC_KEYS = ("rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db")

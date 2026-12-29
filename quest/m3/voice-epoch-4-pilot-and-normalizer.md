@@ -59,10 +59,6 @@ Implementation steps:
     and zero false buzz.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - provides the staged Voice Epoch 4 registry, `--epoch` selector, and `voice-calibrate --epoch`
-
 ## Hosts
 
 - linux - Voice corpus calibration, Opus/ViSQOL, and grader tests run on Linux

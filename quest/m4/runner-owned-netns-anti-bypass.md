@@ -53,7 +53,9 @@ Implementation steps:
     poller) from `adapters/voice-moq-js/evidence.py`.
   - Delete `ss -Huan` socket scraping (`hop()`) and adapter-reported
     `accepted.json` IP-pair reliance from `adapters/moq-native/adapter.py` and
-    `adapters/moq-js-direct/run`, and replace direct-row `peer_history`
+    `adapters/moq-js-direct/run`—having `runner/netns.py`'s veth flow observer
+    supply the manifest `hop` that `runner/transport.py` validates and
+    `publish/run.py` publishes—and replace direct-row `peer_history`
     migration enforcement in `runner/voice/network.py` with the runner-owned
     veth flow observer's `10.231.0.1 -> 10.231.0.3` transition tracking.
   - Delete `localHop()` (`/proc/net/udp` parsing) from

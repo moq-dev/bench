@@ -1,8 +1,8 @@
 // What a Voice run holds, and how its tests and rows are named and ordered.
 
-import type { Adapter, AnyRun, Link, Metric, Seed } from "@/lib/data";
+import type { Adapter, AnyRun, Link, Metric, Seed, Table } from "@/lib/data";
 import { format } from "@/lib/readout";
-import { facts, resources } from "@/lib/views";
+import { facts } from "@/lib/views";
 
 /** A place where the agent's transcript differs. `heard` is null for a word that is gone, and `before` marks one nobody said. */
 export type Slip = { word: number; heard: string | null } | { before: number; heard: string };
@@ -62,6 +62,8 @@ export interface VoiceRun extends AnyRun<VoiceSeed> {
 	/** The sentence every caller says. `key` lists the words that carry its facts. A preview of echo alone has no `seconds`. */
 	caller: { text: string; words: string[]; key: number[]; seconds: number | null };
 	reply: { seconds: number; speed: number };
+	/** Every metric in reading order. A run published before it carried them gets those of its schema. */
+	tables: Table[];
 	groups: Record<string, { label: string; about: string; scenarios: string[] }>;
 	scenarios: Record<string, VoiceScenario>;
 	adapters: Record<string, VoiceAdapter>;
@@ -73,76 +75,11 @@ export interface VoiceRun extends AnyRun<VoiceSeed> {
 export const cell = (adapter: string, scenario: string) => `${adapter}/${scenario}/sender`;
 export const page = (scenario: string, adapter?: string) => `/voice/${scenario}/${adapter ? `${adapter}/` : ""}`;
 
-/** Every metric in reading order. Lateness comes before words, so no page leads with the score that waiting wins. */
-export const TABLES = [
-	{
-		label: "Caller to agent",
-		keys: [
-			"uplink.end_of_turn_ms",
-			"uplink.speech_arrived_ms",
-			"uplink.trailing_lost_ms",
-			"uplink.wer",
-			"uplink.speech_coverage_pct",
-			"uplink.entity_accuracy_pct",
-			"uplink.intelligible_turn_pct",
-			"uplink.first_heard_ms",
-			"uplink.rebind_words_lost",
-			"uplink.rebind_wer",
-			"uplink.silence_pct",
-			"uplink.underruns",
-			"uplink.audio_coverage_pct",
-			"uplink.clicks",
-			"uplink.buzz_ms",
-			"uplink.true_peak_dbtp",
-			"uplink.clipped_samples",
-			"uplink.loudness_lufs",
-			"uplink.dnsmos_sig",
-			"uplink.dnsmos_bak",
-			"uplink.dnsmos_ovr",
-		],
-	},
-	{
-		label: "Agent to caller",
-		keys: [
-			"downlink.ttfa_ms",
-			"downlink.latency_ms.p50",
-			"downlink.latency_ms.p95",
-			"downlink.latency_ms.p99",
-			"downlink.speech_coverage_pct",
-			"downlink.audio_coverage_pct",
-			"downlink.silence_pct",
-			"downlink.underruns",
-			"downlink.visqol_mos",
-			"downlink.clicks",
-			"downlink.buzz_ms",
-			"downlink.true_peak_dbtp",
-			"downlink.clipped_samples",
-			"downlink.loudness_lufs",
-			"downlink.dnsmos_sig",
-			"downlink.dnsmos_bak",
-			"downlink.dnsmos_ovr",
-		],
-	},
-	{
-		label: "Echo, while both talk",
-		keys: [
-			"aec.erle_db",
-			"aec.aecmos_echo",
-			"aec.aecmos_deg",
-			"aec.false_barge_in_rate_pct",
-			"aec.double_talk_wer",
-			"aec.entity_accuracy_pct",
-			"aec.speech_coverage_pct",
-		],
-	},
-	resources("caller", "agent", "server"),
-];
-
-/** The tables with only the metrics someone scored. */
-export function tables(scored: string[]) {
-	return TABLES.map((table) => ({ ...table, keys: table.keys.filter((key) => scored.includes(key)) })).filter(
-		(table) => table.keys.length,
-	);
+/** A run's tables with only the metrics that one of its tests is scored on. */
+export function tables(run: VoiceRun, { metrics }: VoiceScenario): Table[] {
+	return run.tables
+		.map((table) => ({ ...table, keys: table.keys.filter((key) => metrics.includes(key)) }))
+		.filter((table) => table.keys.length);
 }
 
 /** Name an echo canceller. Rows without one say so in different ways. */

@@ -11,7 +11,8 @@
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.2",
     "@fontsource-variable/dm-sans": "^6.0.1",
-    "astro": "^7.5.3"
+    "astro": "^7.5.3",
+    "smol-toml": "^1.9.1"
   },
   "devDependencies": {
     "@astrojs/ts-content-mapper": "^0.2.1",

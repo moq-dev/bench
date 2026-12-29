@@ -3,14 +3,12 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { EPOCHS, tables } from "@/lib/voice/registry";
 import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
-/** Schema versions this site can read, by suite and epoch. Add one only after checking what changed. */
-export const KNOWN: Record<Suite, Record<number, readonly number[]>> = {
-	av: { 1: [14] },
-	voice: { 1: [19], 2: [19], 3: [20] },
-};
+/** The schema version of each epoch this site can read, by suite. Voice lists its own in `profiles/voice/epochs.toml`. */
+export const KNOWN: Record<Suite, Record<number, number>> = { av: { 1: 14 }, voice: EPOCHS };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 
@@ -45,6 +43,12 @@ export interface Metric {
 	unavailable?: boolean;
 	/** Metrics that must be shown wherever this one is. */
 	with?: string[];
+}
+
+/** Metrics that a page shows together. */
+export interface Table {
+	label: string;
+	keys: string[];
 }
 
 export interface Link {
@@ -168,34 +172,29 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 	};
 	if (run.format !== FORMAT || run.suite !== suite)
 		throw new Error(`${path}: unknown format ${run.format} for ${run.suite}`);
-	if (!KNOWN[suite][run.epoch]?.includes(run.schema_version)) {
+	if (KNOWN[suite][run.epoch] !== run.schema_version) {
 		throw new Error(`${path}: unknown epoch ${run.epoch}, schema version ${run.schema_version}`);
 	}
-	const current = suite === "av" ? 14 : 19;
-	if (run.schema_version >= current && !Array.isArray(run.contention_reruns)) {
-		throw new Error(`${path}: missing contention_reruns`);
-	}
-	if (run.contention_reruns !== undefined) {
-		if (run.contention_reruns.length > 2) throw new Error(`${path}: too many contention_reruns`);
-		for (const record of run.contention_reruns) {
-			if (
-				!record ||
-				typeof record !== "object" ||
-				Object.keys(record).sort().join(",") !== "attempt,cell,reason,seed,timestamp_utc" ||
-				typeof record.cell !== "string" ||
-				!record.cell ||
-				!Number.isInteger(record.seed) ||
-				record.seed < 0 ||
-				!Number.isInteger(record.attempt) ||
-				!(record.attempt >= 1 && record.attempt <= 2) ||
-				typeof record.reason !== "string" ||
-				!record.reason ||
-				typeof record.timestamp_utc !== "string" ||
-				!record.timestamp_utc.endsWith("Z") ||
-				!Number.isFinite(Date.parse(record.timestamp_utc))
-			) {
-				throw new Error(`${path}: malformed contention_reruns record`);
-			}
+	if (!Array.isArray(run.contention_reruns)) throw new Error(`${path}: missing contention_reruns`);
+	if (run.contention_reruns.length > 2) throw new Error(`${path}: too many contention_reruns`);
+	for (const record of run.contention_reruns) {
+		if (
+			!record ||
+			typeof record !== "object" ||
+			Object.keys(record).sort().join(",") !== "attempt,cell,reason,seed,timestamp_utc" ||
+			typeof record.cell !== "string" ||
+			!record.cell ||
+			!Number.isInteger(record.seed) ||
+			record.seed < 0 ||
+			!Number.isInteger(record.attempt) ||
+			!(record.attempt >= 1 && record.attempt <= 2) ||
+			typeof record.reason !== "string" ||
+			!record.reason ||
+			typeof record.timestamp_utc !== "string" ||
+			!record.timestamp_utc.endsWith("Z") ||
+			!Number.isFinite(Date.parse(record.timestamp_utc))
+		) {
+			throw new Error(`${path}: malformed contention_reruns record`);
 		}
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
@@ -207,6 +206,10 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		}
 	}
 	if ("groups" in run) {
+		run.tables ??= tables(run);
+		const placed = run.tables.flatMap((table) => table.keys).sort();
+		if (placed.join() !== Object.keys(run.metrics).sort().join())
+			throw new Error(`${path}: the tables do not hold every metric once`);
 		for (const [name, scenario] of Object.entries(run.scenarios)) {
 			if (!scenario.blackout_ms) continue;
 			for (const way of ["up", "down"] as const) {

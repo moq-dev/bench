@@ -22,8 +22,8 @@ audit):
   intact.
 - ✅ Split agent-clock centralization out of the former combined
   `voice-epoch-4-rebind-and-clocks.md` quest so it lands in parallel with
-  `#248` (`nat-rebind`) and `#249` (blackout offsets) once
-  `/quest/m3/voice-metric-registry.md` merges (rejected: keep three orthogonal
+  `#248` (`nat-rebind`) and `#249` (blackout offsets) on top of the declarative
+  Voice registry (PR `#262`) (rejected: keep three orthogonal
   changes serialized inside one quest).
 
 Implementation steps:
@@ -64,10 +64,6 @@ Implementation steps:
     caller downlink clocks remain intact, and active Voice Epoch 3 behavior is
     unchanged.
   - Run `just check` and `just ci`.
-
-## Required
-
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - provides the staged Voice Epoch 4 registry and `--epoch` selector
 
 ## Hosts
 

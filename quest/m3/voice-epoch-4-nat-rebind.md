@@ -31,8 +31,8 @@ audit):
   harness-owned OS `network_changed` signal; exclude non-migrating rows from
   `nat-rebind`).
 - ✅ Split `#248` (`nat-rebind`) from `#249` (blackout offsets) and agent-clock
-  centralization so all three run in parallel once
-  `/quest/m3/voice-metric-registry.md` merges (rejected: keep three orthogonal
+  centralization so all three run in parallel on top of the declarative Voice
+  registry (PR `#262`) (rejected: keep three orthogonal
   changes bundled in one quest).
 
 Implementation steps:
@@ -99,10 +99,6 @@ Implementation steps:
     scored non-recovery (`rebinds == 0`, `rebind_detected_ms == null`) vs.
     migrating rows, and unchanged active Voice Epoch 3 behavior.
   - Run `just check` and `just ci`.
-
-## Required
-
-- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - provides the staged Voice Epoch 4 registry and `--epoch` selector
 
 ## Hosts
 
