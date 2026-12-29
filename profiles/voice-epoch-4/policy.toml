@@ -6,7 +6,6 @@ min_idle_pct = 5
 min_speech_coverage_pct = 98
 # ViSQOL speech mode on unstamped references and pilot-cancelled captures.
 # The pinned VOIP/time-stretch floor is 3.436, while the PLC control is 3.207.
-# Calibration also requires a silent control to remain below this Clean floor.
 min_visqol_mos = 3.4
 max_wer = 0.2
 min_entity_accuracy_pct = 98
