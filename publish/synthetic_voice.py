@@ -64,6 +64,9 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
         value["aec"] = dict(aecmos_echo=4.6 - 3 * bad, aecmos_deg=4.3 - bad, erle_db=30 * (1 - bad), false_barge_in_rate_pct=60 * bad, double_talk_wer=bad, entity_accuracy_pct=100 * (1 - bad),
                             speech_coverage_pct=100 - 30 * bad)
     else:
+        if SCHEMA_VERSION >= 21:
+            # A dropout at the very start adds delay too: the first chunks can beat it.
+            value["downlink"]["added_delay_ms"] = 1500 * bad * (0.7 + 0.3 * wobble.random())
         value["downlink"].update(ttfa_ms=100 + 900 * bad * wobble.random(), latency_ms=dict(p50=80 + 500 * bad, p95=90 + 1800 * bad, p99=100 + 2000 * bad))
     return invent(value, kind, wobble)
 
