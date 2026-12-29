@@ -105,6 +105,26 @@ func TestSpeaker(t *testing.T) {
 	}
 }
 
+func TestReceiptsOnly(t *testing.T) {
+	s := speaker{receiptsOnly: true}
+	for _, at := range []float64{100, 105, 190} {
+		s.play(make([]int16, samples), at)
+	}
+	if want := []receipt{{0, 100}, {samples, 105}, {2 * samples, 190}}; !slices.Equal(s.receipts, want) {
+		t.Fatalf("received %v, want %v", s.receipts, want)
+	}
+	clock, dir := map[string]any{"received": s.receipts}, t.TempDir()
+	if err := s.write(filepath.Join(dir, "audio.wav"), filepath.Join(dir, "timestamps.json"), clock); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := clock["audio"]; found {
+		t.Fatal("logged a playout clock")
+	}
+	if pcm, err := readWAV(filepath.Join(dir, "audio.wav")); err != nil || len(pcm) != 3*samples {
+		t.Fatal(len(pcm), err)
+	}
+}
+
 func TestCallMode(t *testing.T) {
 	for _, mode := range []string{"normal", "cold-connect"} {
 		if !validCallMode(mode) {

@@ -34,7 +34,7 @@ from .inputs import role_inputs
 from .presentation import present
 from .matrix import (
     AEC, AEC_KEYS, POLICY, TTS_SPEED, VOICE_ROWS, VOICE_DEFAULT_LATENCY_MS,
-    VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_SEEDS, latency_budget, min_latency_budget,
+    VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_SEEDS, gated, latency_budget, min_latency_budget,
     scenario_policy, voice_matrix, voice_profiles,
 )
 
@@ -138,7 +138,7 @@ def check_report(cell, destination):
         raise ValueError("mismatched Voice epoch, schema or scenario")
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout" and not isinstance(report.get("downlink"), dict):
         raise ValueError(f"{cell.profile} grading omitted downlink evidence")
-    if cell.profile == "clean":
+    if gated(cell.profile):
         clean(report)
 
 
@@ -211,7 +211,7 @@ def run_voice(output: Path, *, adapter=None, profile=None,
                 return source
 
             contention_reruns = []
-            completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
+            completed = measure(stage, jobs, lambda cell: gated(cell.profile), captured,
                                 ROOT / "grader/voice/grade", (), accept, voice=True,
                                 diagnostic=diagnostic, contention_reruns=contention_reruns,
                                 settle=lambda: wait_for_quiet(POLICY["min_idle_pct"]))

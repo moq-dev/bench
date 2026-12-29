@@ -8,7 +8,7 @@ from pathlib import Path
 
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, validate
 from .. import common as evidence
-from .matrix import POLICY, VOICE_SEEDS, VoiceCell, voice_matrix
+from .matrix import POLICY, VOICE_SEEDS, VoiceCell, gated, voice_matrix
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
             *EVIDENCE)
@@ -20,7 +20,7 @@ def clean(report: dict) -> None:
     uplink, downlink = report.get("uplink"), report.get("downlink")
     if not isinstance(uplink, dict) or not isinstance(downlink, dict):
         raise ValueError("Voice Clean requires uplink and downlink sections")
-    if report.get("scenario") != "clean":
+    if not gated(report.get("scenario")):
         raise ValueError("Clean requires a clean capture")
     for section in (uplink, downlink):
         if section["speech_coverage_pct"] < POLICY["min_speech_coverage_pct"]:
@@ -52,7 +52,7 @@ def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]], co
             validate(report)
             if (report["epoch"], report["schema_version"], report.get("scenario")) != (EPOCH, SCHEMA_VERSION, cell.profile):
                 raise ValueError("mismatched Voice epoch, schema or scenario")
-            if cell.profile == "clean":
+            if gated(cell.profile):
                 clean(report)
         metrics = {}
         for section in ("uplink", "downlink", "aec"):

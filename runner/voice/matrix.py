@@ -147,6 +147,11 @@ def scenario_policy(name: str) -> dict:
         raise ValueError(f"unknown Voice scenario {name}") from error
 
 
+def gated(name: str) -> bool:
+    """Say whether a scenario must pass Clean. Epochs 2 and 3 only gated it at the default limit."""
+    return name == "clean" or VOICE_EPOCH >= 4 and scenario_policy(name)["kind"] == "clean"
+
+
 def min_latency_budget(scenario: dict, fallback: int = VOICE_DEFAULT_MIN_LATENCY_MS) -> int:
     """Select the scenario's playout floor in ms, identical for every adapter."""
     value = scenario.get("min_latency_ms", fallback)
