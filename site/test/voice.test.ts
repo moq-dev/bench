@@ -5,7 +5,18 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
-import { canceller, cell as cellOf, conditions, middle, notes, page, settings, shown, tests, time } from "@/lib/voice/run";
+import {
+	canceller,
+	cell as cellOf,
+	conditions,
+	middle,
+	notes,
+	page,
+	settings,
+	shown,
+	tests,
+	time,
+} from "@/lib/voice/run";
 import { acceptVoice, rawVoice, read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
@@ -427,19 +438,29 @@ test("the delay chart keeps what was lost apart from what was late", () => {
 
 test("each seed's dropout is drawn where that seed had it", async () => {
 	const kept = { document: globalThis.document, fetch: globalThis.fetch };
-	const file = (body: string) => Object.assign(new Response(body), { url: "https://bench.moq.dev/a/seed/log.jsonl" });
+	const file = (body: string) =>
+		Object.defineProperty(new Response(body), "url", { value: "https://bench.moq.dev/a/seed/log.jsonl" });
 	// Another seed is checked by the time the files arrive, and the page must not be asked.
 	const page = { querySelectorAll: () => [], querySelector: () => ({ value: "3" }) };
-	Object.assign(globalThis, { document: page, fetch: async () => file(JSON.stringify({ agent: { tts_handoff_ms: [0, 20, 40] } })) });
+	Object.assign(globalThis, {
+		document: page,
+		fetch: async () => file(JSON.stringify({ agent: { tts_handoff_ms: [0, 20, 40] } })),
+	});
 	try {
 		const { read } = await import("@/scripts/delay");
-		const bands = Object.fromEntries(["1", "2", "3"].map((seed, i) => [seed, [{ from: i / 50, to: (i + 1) / 50, label: `seed ${seed}` }]]));
+		const bands = Object.fromEntries(
+			["1", "2", "3"].map((seed, i) => [seed, [{ from: i / 50, to: (i + 1) / 50, label: `seed ${seed}` }]]),
+		);
 		for (const reply of [false, true]) {
 			const config = { seconds: 0.06, bands, reply };
-			const found = await Promise.all(Object.keys(bands).map((seed) => read(file(ticks(1, 1, 1, 1, 1, 1)), config, seed)));
+			const found = await Promise.all(
+				Object.keys(bands).map((seed) => read(file(ticks(1, 1, 1, 1, 1, 1)), config, seed)),
+			);
 			for (const [i, { describe }] of found.entries())
-				expect([0, 2, 4].map((row) => describe(row)[2])).toEqual([0, 1, 2].map((at) => (at === i ? `seed ${i + 1}` : undefined)) as string[]);
-			expect(read(file(ticks(1, 1, 1, 1, 1, 1)), config, "4")).rejects.toThrow("seed 4");
+				expect([0, 2, 4].map((row) => describe(row)[2])).toEqual(
+					[0, 1, 2].map((at) => (at === i ? `seed ${i + 1}` : undefined)) as string[],
+				);
+			await expect(read(file(ticks(1, 1, 1, 1, 1, 1)), config, "4")).rejects.toThrow("seed 4");
 		}
 	} finally {
 		Object.assign(globalThis, kept);
