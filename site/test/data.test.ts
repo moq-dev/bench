@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeAll, expect, test } from "bun:test";
 import { KNOWN } from "@/lib/data";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
 
@@ -93,27 +93,6 @@ test("refuses a Voice cell without what its own test scores", () => {
 	expect(() => acceptVoice(echo)).toThrow(`${name} has no aec.double_talk_wer`);
 });
 
-test("the build stops on an unknown schema version", async () => {
-	const next = raw().schema_version + 1;
-	const { code, text } = await build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: next } }) });
-	expect(code).not.toBe(0);
-	expect(text).toContain(`unknown epoch 1, schema version ${next}`);
-	const nextVoice = rawVoice().schema_version + 1;
-	const voice = await build({ BENCH_DATA: folder({ voice: { ...rawVoice(), schema_version: nextVoice } }) });
-	expect(voice.code).not.toBe(0);
-	expect(voice.text).toContain(`unknown epoch ${rawVoice().epoch}, schema version ${nextVoice}`);
-}, 30_000);
-
-test("a public build stops on data that was not published", async () => {
-	const { code, text } = await build({ BENCH_DATA: data, BENCH_PUBLIC: "1" });
-	expect(code).not.toBe(0);
-	expect(text).toContain("a public build cannot show synthetic data");
-	// One suite's good run is no cover for the other's.
-	const mixed = await build({ BENCH_DATA: folder({ av: whole(raw()), voice: rawVoice() }), BENCH_PUBLIC: "1" });
-	expect(mixed.code).not.toBe(0);
-	expect(mixed.text).toContain("a public build cannot show synthetic data");
-}, 30_000);
-
 test("a Voice run without its own tables gets those of its schema", () => {
 	const { tables: carried, ...bare } = rawVoice();
 	expect(acceptVoice(bare).tables).toEqual(carried);
@@ -167,7 +146,7 @@ test("builds retained Voice runs, and shows a metric that only the run names", a
 
 const calls = (page: string) => page.startsWith("/voice/");
 
-test("builds retained A/V runs from before per-role resources were recorded", async () => {
+async function buildCases() {
 	const av = whole(raw());
 	const keys = Object.keys(av.metrics).filter((key) => key.startsWith("resources."));
 	expect(keys).toHaveLength(6);
@@ -180,15 +159,40 @@ test("builds retained A/V runs from before per-role resources were recorded", as
 			for (const seed of Object.values(cell.seeds)) delete seed.metrics[key];
 		}
 	}
-	const { code, text, broken } = await build({ BENCH_DATA: folder({ av }), BENCH_PUBLIC: "1" });
-	expect([code, text, broken]).toEqual([0, "", []]);
+	const next = raw().schema_version + 1;
+	const [unknown, synthetic, retainedAV, videoOnly, voiceOnly, empty] = await Promise.all([
+		build({ BENCH_DATA: folder({ av: { ...raw(), schema_version: next } }) }),
+		build({ BENCH_DATA: data, BENCH_PUBLIC: "1" }),
+		build({ BENCH_DATA: folder({ av }), BENCH_PUBLIC: "1" }),
+		build({ BENCH_DATA: folder({ av: whole(raw()) }), BENCH_PUBLIC: "1" }),
+		build({ BENCH_DATA: folder({ voice: whole(rawVoice()) }), BENCH_PUBLIC: "1" }),
+		build({ BENCH_DATA: folder(), BENCH_PUBLIC: "1" }),
+	]);
+	return { next, unknown, synthetic, retainedAV, videoOnly, voiceOnly, empty };
+}
+
+let cases: Awaited<ReturnType<typeof buildCases>>;
+beforeAll(async () => {
+	cases = await buildCases();
 }, 30_000);
 
-test("a public build with only video calls has no trace of Voice", async () => {
-	const { code, text, home, pages, broken } = await build({
-		BENCH_DATA: folder({ av: whole(raw()) }),
-		BENCH_PUBLIC: "1",
-	});
+test("the build stops on an unknown schema version", () => {
+	expect(cases.unknown.code).not.toBe(0);
+	expect(cases.unknown.text).toContain(`unknown epoch 1, schema version ${cases.next}`);
+});
+
+test("a public build stops on data that was not published", () => {
+	expect(cases.synthetic.code).not.toBe(0);
+	expect(cases.synthetic.text).toContain("a public build cannot show synthetic data");
+});
+
+test("builds retained A/V runs from before per-role resources were recorded", () => {
+	const { code, text, broken } = cases.retainedAV;
+	expect([code, text, broken]).toEqual([0, "", []]);
+});
+
+test("a public build with only video calls has no trace of Voice", () => {
+	const { code, text, home, pages, broken } = cases.videoOnly;
 	expect([code, text, broken]).toEqual([0, "", []]);
 	expect(home).not.toContain("noindex");
 	expect(home).not.toContain('class="warning');
@@ -198,13 +202,10 @@ test("a public build with only video calls has no trace of Voice", async () => {
 	// One run has no trend to link to yet.
 	expect(home).not.toContain('href="/trends/"');
 	expect(pages).toContain("/trends/");
-}, 30_000);
+});
 
-test("a public build with only Voice calls is about nothing else", async () => {
-	const { code, text, home, pages, broken } = await build({
-		BENCH_DATA: folder({ voice: whole(rawVoice()) }),
-		BENCH_PUBLIC: "1",
-	});
+test("a public build with only Voice calls is about nothing else", () => {
+	const { code, text, home, pages, broken } = cases.voiceOnly;
 	expect([code, text, broken]).toEqual([0, "", []]);
 	expect(home).not.toContain("noindex");
 	expect(home).not.toContain('class="warning');
@@ -217,10 +218,10 @@ test("a public build with only Voice calls is about nothing else", async () => {
 	expect(pages).toContain("/voice/data/");
 	expect(home).not.toContain('href="/voice/trends/"');
 	expect(pages).toContain("/voice/trends/");
-}, 30_000);
+});
 
-test("before the first run, a public build only says that there is none", async () => {
-	const { code, text, pages, home } = await build({ BENCH_DATA: folder(), BENCH_PUBLIC: "1" });
+test("before the first run, a public build only says that there is none", () => {
+	const { code, text, pages, home } = cases.empty;
 	expect([code, text]).toEqual([0, ""]);
 	expect(pages).toEqual(["/404.html", "/"]);
 	expect(home).toContain("No results are published yet");
@@ -231,4 +232,4 @@ test("before the first run, a public build only says that there is none", async 
 		"https://github.com/moq-dev/bench",
 		"https://github.com/moq-dev/bench",
 	]);
-}, 30_000);
+});

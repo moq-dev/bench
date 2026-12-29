@@ -17,7 +17,8 @@ EVIDENCE = ("report.json", "transcript.json", "voice-timeline.jsonl", "conversat
 def validate(report):
     """Reject reports that expose conditional scores without interruption data."""
     version, epoch = report.get("schema_version"), registry.EPOCHS.get(report.get("epoch"))
-    if version not in SUPPORTED_SCHEMA_VERSIONS or report.get("suite") != SUITE or epoch is None or version < epoch.first_schema:
+    if (version not in SUPPORTED_SCHEMA_VERSIONS or report.get("suite") != SUITE or epoch is None
+            or not registry.readable_epoch(epoch.number) or version < epoch.first_schema):
         raise ValueError("unsupported voice report schema")
     sections = [value for value in (report.get("uplink"), report.get("downlink")) if isinstance(value, dict)]
     if version >= 19 and len(sections) != 2:

@@ -11,7 +11,8 @@ from .matrix import VoiceRow
 SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}
 
 
-def _log(work: Path, role: str, capture: str, stamps: str, window: tuple[float, float]) -> tuple[dict, float]:
+def _log(work: Path, role: str, capture: str, stamps: str, window: tuple[float, float], *,
+         allow_empty: bool = False, min_latency_ms: int = 0) -> tuple[dict, float]:
     """Read one endpoint's own capture times, rejecting a bad clock before a delay could hide it."""
     for name in (capture, stamps):
         path = work / role / name
@@ -19,27 +20,37 @@ def _log(work: Path, role: str, capture: str, stamps: str, window: tuple[float, 
             raise ValueError(f"missing Voice capture {name}")
         # Only the receiving role can supply this direction to the grader.
         path.rename(work / name)
-    clock, origin = _clock(work / stamps, len(read_wav(work / capture)))
+    samples = len(read_wav(work / capture))
+    if not samples and not allow_empty:
+        raise ValueError(f"{capture} is empty")
+    clock, origin = _clock(work / stamps, samples, min_latency_ms)
     log = json.loads((work / stamps).read_text())
-    times = [origin, *(block["capture_ms"] for block in log["audio"]), *(chunk["received_ms"] for chunk in log.get("received", ()))]
+    times = ([] if not samples and allow_empty else [origin])
+    times += [*(block["capture_ms"] for block in log.get("audio", ())), *(chunk["received_ms"] for chunk in log.get("received", ()))]
     if any(not window[0] <= time <= window[1] for time in times):
         raise ValueError(f"{stamps} is not on the capture's monotonic clock")
     return log, origin + clock[-1] if len(clock) else origin
 
 
-def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
+def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, allow_empty_downlink: bool = False) -> None:
     """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
     if (work / "presentation.json").exists():
         raise FileExistsError(work / "presentation.json")
     first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
     window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]
-    caller, heard = _log(work, "agent", "audio.wav", "timestamps.json", window)
-    reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window)
+    agent_floor = manifest["agent"].get("min_latency_ms") or 0
+    caller, heard = _log(work, "agent", "audio.wav", "timestamps.json", window,
+                         min_latency_ms=agent_floor)
+    reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window,
+                         allow_empty=allow_empty_downlink)
     metadata = json.loads((work / "metadata.json").read_text())
-    handoff = manifest["agent"]["tts_handoff_ms"][0]
-    burst = metadata.get("burst_origin_ms")
-    if type(burst) not in (int, float) or not all(abs(origin - handoff) <= 1 for origin in (reply["origin_ms"], burst)):
-        raise ValueError("the reply must be timed from the agent's first hand-off")
+    if reply["audio"] or not allow_empty_downlink:
+        handoffs = manifest["agent"].get("tts_handoff_ms", [])
+        if not handoffs:
+            raise ValueError("the agent must report its first synthesized chunk")
+        burst = metadata.get("burst_origin_ms")
+        if type(burst) not in (int, float) or not all(abs(origin - handoffs[0]) <= 1 for origin in (reply["origin_ms"], burst)):
+            raise ValueError("the reply must be timed from the agent's first hand-off")
     # The agent feeds a recognizer. It has no speaker to wait for.
     if manifest["agent"].get("presentation") is not None:
         raise ValueError("an agent must log hand-off times, because it has no output device")
@@ -62,7 +73,10 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
         if reply["audio"]:
             played += DEVICE["audio_output_ms"]
     # The reply can start first in echo tests. Exclude browser launch and shutdown at both ends.
-    active_ms = [min(caller["origin_ms"], reply["origin_ms"]), max(heard, played)]
+    starts = [caller["origin_ms"]]
+    if reply["audio"] or not allow_empty_downlink:
+        starts.append(reply["origin_ms"])
+    active_ms = [min(starts), max(heard, played)]
     # Presenting twice would delay the reply twice, so the evidence can only be written once.
     with (work / "presentation.json").open("x") as evidence:
         json.dump(dict(uplink=dict(plane="agent", source="hand-off"), downlink=downlink, active_ms=active_ms), evidence)

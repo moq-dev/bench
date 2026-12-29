@@ -80,6 +80,7 @@ def keep_capture(source, work, destination):
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(Isolated):
     SLOT_POOL = "browser"
+    MAX_CAPTURE_CONCURRENCY = 8
     # Cells to capture once for the whole class. Tests may also run their own with `run_cells`.
     CELLS = ()
     # At real-time WebRTC playout, 5.5 s remain after the 500 ms lead and 2 s blackout.
@@ -120,7 +121,7 @@ class Live(Isolated):
         with (built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
                              voice_inputs=fixture_inputs(stamp)),
-              ThreadPoolExecutor(min(len(cells), pool_size(cls.SLOT_POOL), 8)) as pool):
+              ThreadPoolExecutor(min(len(cells), pool_size(cls.SLOT_POOL), cls.MAX_CAPTURE_CONCURRENCY)) as pool):
             return dict(zip(cells, pool.map(run_cell, cells)))
 
     def run_cells(self, adapter, *profiles):

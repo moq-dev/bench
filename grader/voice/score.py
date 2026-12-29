@@ -36,16 +36,19 @@ def word_error_rate(reference, hypothesis):
     return len(word_errors(ref, normalize(hypothesis))) / max(len(ref), 1)
 
 
-def _clock(path, samples):
+def _clock(path, samples, min_latency_ms=0):
     if path is None:
         raise ValueError("missing voice timestamps")
-    return _parse_clock(json.loads(Path(path).read_text()), samples)
+    return _parse_clock(json.loads(Path(path).read_text()), samples, min_latency_ms)
 
 
-def _parse_clock(data, samples):
+def _parse_clock(data, samples, min_latency_ms):
     """Parse a monotonic capture clock relative to its declared origin."""
     if not isinstance(data, dict):
         raise ValueError("invalid voice timestamps")
+    if "audio" not in data and "received" in data:
+        paced, _, origin = _receipt_clocks({**data, "min_latency_ms": min_latency_ms}, samples)
+        return paced, origin
     origin = data.get("origin_ms")
     blocks = data.get("audio")
     if type(origin) not in (int, float) or not math.isfinite(origin) or not isinstance(blocks, list):
@@ -75,6 +78,48 @@ def _parse_clock(data, samples):
     if not np.isfinite(clock).all() or np.any(np.diff(clock) <= 0):
         raise ValueError("voice audio clock is not strictly increasing")
     return clock, float(origin)
+
+
+def _receipt_clocks(data_or_path, samples):
+    """Project raw agent chunk receipts onto arrival and one-times playback clocks.
+
+    Agent adapters in Voice Epoch 4 only report when each decoded chunk reached the
+    agent. This shared projection preserves the receiver's reorder/drop decision and
+    applies the same real-time pacing formula to every non-device agent.
+    """
+    data = json.loads(Path(data_or_path).read_text()) if isinstance(data_or_path, (str, Path)) else data_or_path
+    origin = data.get("origin_ms")
+    chunks = data.get("received")
+    if type(origin) not in (int, float) or not math.isfinite(origin) or not isinstance(chunks, list):
+        raise ValueError("invalid voice receipts")
+    if not samples:
+        if chunks:
+            raise ValueError("timestamps contain receipts for an empty capture")
+        return np.empty(0), np.empty(0), float(origin)
+    starts = [chunk.get("sample") for chunk in chunks]
+    times = [chunk.get("received_ms") for chunk in chunks]
+    if (not starts or starts[0] != 0 or any(type(start) is not int for start in starts)
+            or any(start >= end for start, end in zip(starts, [*starts[1:], samples]))
+            or starts[-1] >= samples
+            or any(type(time) not in (int, float) or not math.isfinite(time) for time in times)):
+        raise ValueError("invalid voice receipts")
+    arrival_starts = np.maximum.accumulate(np.asarray(times, dtype=float)) - float(origin)
+    widths = np.diff([*starts, samples])
+    arrival = np.repeat(arrival_starts, widths)
+    paced_starts = np.empty(len(starts), dtype=float)
+    end = float("-inf")
+    floor = data.get("min_latency_ms", 0)
+    if type(floor) not in (int, float) or not math.isfinite(floor) or floor < 0:
+        raise ValueError("invalid voice playout floor")
+    for index, (start, received) in enumerate(zip(starts, arrival_starts, strict=True)):
+        paced_starts[index] = max(received, end)
+        if index == 0:
+            paced_starts[index] += float(floor)
+        end = paced_starts[index] + widths[index] / 48
+    paced = np.repeat(paced_starts, widths) + np.concatenate(
+        [np.arange(width, dtype=float) / 48 for width in widths]
+    )
+    return paced, arrival, float(origin)
 
 
 def _received(log, clock):
@@ -388,7 +433,7 @@ def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, met
     capture = np.asarray(capture, dtype=np.int16)
     if isinstance(timestamps, (str, Path)):
         timestamps = json.loads(Path(timestamps).read_text())
-    clock, origin_ms = _parse_clock(timestamps, len(capture))
+    clock, origin_ms = _parse_clock(timestamps, len(capture), (metadata or {}).get("min_latency_ms", 0))
     matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
     steps = _active_steps(active)
@@ -438,7 +483,8 @@ def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, met
         scores["rebind_wer"] = float(rebind_wer)
     return scores, {
         "latency_ms": latency, "matches": matches, "transcript": result, "clean": clean,
-        "clock": caller_clock, "heard_ms": clock, "origin_ms": origin_ms, "words": words, "token_ticks": token_ticks,
+        "clock": caller_clock, "heard_ms": clock, "arrival_clock": received, "origin_ms": origin_ms,
+        "words": words, "token_ticks": token_ticks,
     }
 
 
@@ -479,6 +525,31 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms, corpus, 
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
+
+
+def empty_downlink_scores():
+    """Return paired outage metrics for a Voice path that never recovered after NAT rotation."""
+    return {
+        "latency_ms": None,
+        "visqol_mos": None,
+        "speech_coverage_pct": 0.0,
+        "audio_coverage_pct": 0.0,
+        "silence_pct": 100.0,
+        "underruns": 0,
+        "ttfa_ms": None,
+        "clicks": 0,
+        "buzz_ms": 0.0,
+        "true_peak_dbtp": None,
+        "clipped_samples": 0,
+        "loudness_lufs": None,
+        "dnsmos_sig": None,
+        "dnsmos_bak": None,
+        "dnsmos_ovr": None,
+        "post_interrupt_wire_bytes": None,
+        "barge_in_stop_ms": None,
+        "barge_in_post_stop_leak_ms": None,
+        "post_interrupt_tail_wire_bytes": None,
+    }
 
 
 def _write_clip(reference, capture, clock, output):
@@ -580,14 +651,19 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     scenario = metadata.get("scenario")
     if not isinstance(scenario, str) or not scenario.strip():
         raise ValueError("missing or invalid scenario")
-    required = ["burst_origin_ms"]
+    speaker = audio.read_wav(capture_dir / "downlink.wav")
+    down_clock, down_origin = _clock(capture_dir / "downlink_timestamps.json", len(speaker))
+    # Only a non-recovered Epoch 4 NAT rotation can have no synthesized chunk to time.
+    rebind = scenario.partition("-max-")[0] == "nat-rebind"
+    outage = EPOCH == 4 and rebind and metadata.get("rebind_outage") is True and not len(speaker)
+    required = [] if outage else ["burst_origin_ms"]
     if scenario == "aec":
         if metadata.get("render_tap") is not True:
             raise ValueError("AEC captures must declare a live render tap (render_tap)")
         required.extend(("far_lead_ms", "acoustic_delay_ms", "enr_db"))
         room = _select_asset(corpus, metadata, "rir", "rir_asset_id")
     # Standalone captures may name the runner's -max-<ms> profile without a kind.
-    if scenario.partition("-max-")[0] == "nat-rebind" or metadata.get("scenario_kind") == "nat-rebind":
+    if rebind or metadata.get("scenario_kind") == "nat-rebind":
         required.append("rebind_ms")
     for key in required:
         if type(metadata.get(key)) not in (int, float) or not math.isfinite(metadata[key]):
@@ -602,8 +678,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         raise ValueError("caller corpus asset is missing transcript metadata")
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_dir / "audio.wav")
     down_ref = audio.read_wav(reference_dir / asset["path"])
-    speaker = audio.read_wav(capture_dir / "downlink.wav")
-    down_clock, down_origin = _clock(capture_dir / "downlink_timestamps.json", len(speaker))
+    adapter_path = capture_dir / "adapter.json"
+    if adapter_path.is_file():
+        manifest = json.loads(adapter_path.read_text())
+        metadata["min_latency_ms"] = manifest.get("min_latency_ms") or 0
     wire = capture_dir / "wire_bytes_series.jsonl"
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         temp = Path(directory)
@@ -612,13 +690,18 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         up = partial(score_uplink, reference, capture, uplink_corpus,
                      timestamps=capture_dir / "timestamps.json", metadata=metadata, cache=cache)
         leaks = set()
-        down = partial(
-            score_downlink,
-            down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
-            burst_origin_ms=metadata["burst_origin_ms"],
-            wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
-            barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
-        )
+        if outage:
+            # The empty capture projects to silence over the full pinned reply.
+            def down():
+                return empty_downlink_scores(), [None] * ((len(down_ref) + audio.STEP - 1) // audio.STEP)
+        else:
+            down = partial(
+                score_downlink,
+                down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
+                burst_origin_ms=metadata["burst_origin_ms"],
+                wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
+                barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
+            )
         if parallel:
             with ThreadPoolExecutor(1) as pool:
                 future = pool.submit(up)

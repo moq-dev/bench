@@ -24,7 +24,7 @@ from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERS
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _receipt_clocks, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, to_caller_ms, word_error_rate
 
 
 def setUpModule():
@@ -292,6 +292,29 @@ class VoiceGolden(unittest.TestCase):
         caller = to_caller_ms(clock + 70, {0: 0, 960: 480})
         self.assertEqual(_transcript_words(result, caller), ([("hello", 0), ("world", 20)], {0, 2}))
         np.testing.assert_array_equal(to_caller_ms(clock, {}), clock)
+
+    def test_shared_receipt_projection_honors_min_latency_floor(self):
+        data = {
+            "origin_ms": 1000,
+            "min_latency_ms": 100,
+            "received": [
+                {"sample": 0, "received_ms": 1020},
+                {"sample": 960, "received_ms": 1010},
+                {"sample": 1920, "received_ms": 1050},
+            ],
+        }
+        paced, arrival, origin = _receipt_clocks(data, 2880)
+        self.assertEqual(origin, 1000)
+        np.testing.assert_allclose(arrival[[0, 960, 1920]], [20, 20, 50])
+        reference = fixture(48000)
+        _, details = score_uplink(reference, reference, {"transcript": "hello"}, timestamps=data,
+                                  metadata={"min_latency_ms": 100}, hypothesis="hello")
+        np.testing.assert_array_equal(details["heard_ms"][:2880], paced)
+        np.testing.assert_array_equal(details["arrival_clock"][:2880], arrival)
+        self.assertAlmostEqual(paced[0], 120)
+        self.assertAlmostEqual(paced[960], 140)
+        self.assertAlmostEqual(paced[1920], 160)
+        self.assertTrue(np.all(np.diff(paced) > 0))
 
     def test_barge_in_clock_gap_is_silence(self):
         samples = np.zeros(48_000, dtype=np.int16)
@@ -1086,6 +1109,30 @@ class VoiceCorpus(CorpusFixture):
         with self.assertRaisesRegex(ValueError, "word_timestamps_ms"):
             self.run_grade(self.mic)
         self.assertFalse((self.root / "result").exists())
+
+    def test_empty_reply_requires_an_explicit_epoch4_rebind_outage(self):
+        self.conversation(timed=True)
+        self.meta.update(scenario="nat-rebind-max-150", rebind_ms=250, rebind_outage=True)
+        write_wav(self.capture / "downlink.wav", np.empty(0))
+        self.clock("downlink_timestamps.json", 990, [])
+        for epoch, outage in ((3, True), (4, False), (4, "true")):
+            self.meta["rebind_outage"] = outage
+            with self.subTest(epoch=epoch, outage=outage), patch.object(score, "EPOCH", epoch):
+                with self.assertRaisesRegex(ValueError, "empty downlink"):
+                    self.run_grade(self.mic)
+        self.meta["rebind_outage"] = True
+        del self.meta["burst_origin_ms"]
+        with (patch.object(registry, "SELECTED", registry.EPOCHS[4]),
+              patch.object(score, "EPOCH", 4), patch.object(score, "SCHEMA_VERSION", registry.EPOCHS[4].schema_version)):
+            report, _ = self.run_grade(self.mic)
+        self.assertEqual(report["downlink"]["audio_coverage_pct"], 0)
+        self.assertEqual(report["downlink"]["silence_pct"], 100)
+        left, right = self.clip("reply.wav")
+        np.testing.assert_array_equal(left, self.render)
+        self.assertFalse(right.any())
+        ticks = (self.root / "result/reply-timeline.jsonl").read_text().splitlines()
+        self.assertEqual(len(ticks), len(self.render) // STEP)
+        self.assertTrue(all(json.loads(tick)["latency_ms"] is None for tick in ticks))
 
     def test_clips_keep_the_waits_and_both_turns(self):
         self.conversation()

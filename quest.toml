@@ -45,7 +45,7 @@ run = "python3 -m unittest -v runner.test_batch"
 
 [tests.build]
 tier = "pr"
-paths = ["adapters/**", "runner/**", "grader/**", "profiles/**", "flake.lock"]
+paths = ["adapters/**", "runner/**", "grader/**", "profiles/**", "site/scripts/install", "flake.lock"]
 run = "python3 -m unittest -v runner.test_build"
 
 [tests.install-scripts]
@@ -55,7 +55,7 @@ run = "python3 -m unittest -v adapters.test_install_scripts"
 
 [tests.simulcast]
 tier = "pr"
-paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock"]
+paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/netns.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock"]
 run = "python3 -m unittest -v runner.test_simulcast"
 
 [tests.voice-corpus]
@@ -112,7 +112,7 @@ run = "node --test adapters/chromium/webtransport.test.mjs"
 # It compiles, so it stays out of the fast phase.
 [tests.build-live]
 tier = "gate"
-paths = ["adapters/**", "runner/**", "grader/**", "profiles/**", "flake.lock"]
+paths = ["adapters/**", "runner/**", "grader/**", "profiles/**", "site/scripts/install", "flake.lock"]
 run = "python3 -m unittest -v adapters.test_build"
 
 [tests.chromium-y4m]
@@ -148,7 +148,7 @@ run = "go test -C adapters/voice-webrtc-pion ./..."
 
 [tests.voice-webrtc-pion-live]
 tier = "gate"
-paths = ["adapters/voice-webrtc-pion/**", "adapters/voice_session.py", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-webrtc-pion/**", "adapters/compile.py", "adapters/voice_session.py", "adapters/chromium/room.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "go test -C adapters/voice-webrtc-pion ./... && python3 -m unittest -v adapters/voice-webrtc-pion/test_live.py"
 
 # Chromium plays audio in real time here too, like voice-moq-js below.
@@ -171,7 +171,7 @@ run = "go test -C adapters/voice-websocket-tcp ./..."
 [tests.voice-websocket-tcp-netem]
 tier = "pr"
 phase = "fast"
-paths = ["adapters/voice-websocket-tcp/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-websocket-tcp/**", "adapters/compile.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-websocket-tcp"
 
 [tests.chromium-speaker]
@@ -199,7 +199,7 @@ run = "cargo test --locked --release --manifest-path adapters/voice-moq-native/C
 
 [tests.voice-moq-native-netem]
 tier = "pr"
-paths = ["adapters/voice-moq-native/**", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
+paths = ["adapters/voice-moq-native/**", "adapters/compile.py", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/**", "profiles/**", "flake.lock"]
 run = "python3 -m unittest discover -v -s adapters/voice-moq-native"
 
 [tests.publish]
