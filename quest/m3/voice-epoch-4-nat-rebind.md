@@ -116,7 +116,6 @@ Implementation steps:
 
 ## Required
 
-- [Revert PR #278 to restore clean Voice Epoch 3 and unblock Epoch 4](/quest/m3/revert-voice-epoch-4-rebind-and-clocks.md) - reverts `#278`'s broken rebind changes first
 
 ## Hosts
 
