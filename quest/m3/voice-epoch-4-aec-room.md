@@ -18,6 +18,10 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
   across Chrome, LiveKit, MoQ JS, and future Wasm AEC (`VISION.md`) (rejected:
   keep two separate room simulators; bump an extra epoch just for `#250`).
 
+Progress on this branch: Epoch 4 room routing and staged calibration are
+implemented. The LiveKit #250 captures establish calibration improvement but
+not a causal explanation, so the diagnosis remains required before cutover.
+
 Implementation steps:
 
 - **Gate Epoch 4 MoQ JS room routing so active Voice Epoch 3 stays immutable**:
@@ -75,11 +79,3 @@ Implementation steps:
 ## Related
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - rehearses and cuts over all staged Voice Epoch 4 changes together and deletes the old Epoch 3 Web Audio room branch
-
-## Waiting
-
-- bench maintainers: The Epoch 4 room routing and staged calibration are
-  implemented in this branch. The remaining LiveKit #250 causal diagnosis is
-  still open because the current captures establish calibration improvement
-  without identifying a LiveKit-specific cause. Keep this quest required by the
-  Epoch 4 cutover quest until the diagnosis is recorded with measured evidence.
