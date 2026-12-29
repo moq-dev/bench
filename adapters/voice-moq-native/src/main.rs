@@ -61,16 +61,14 @@ struct Args {
     #[arg(long)]
     tts_speed: f64,
     #[arg(long)]
-    input_dir: PathBuf,
+    input_audio: PathBuf,
+    #[arg(long)]
+    peer_audio_ms: f64,
     #[arg(long)]
     output_dir: PathBuf,
     /// Out-of-band signaling between the endpoints, never media.
     #[arg(long)]
     control_dir: PathBuf,
-    #[arg(long)]
-    uplink_asset: String,
-    #[arg(long)]
-    downlink_asset: String,
     #[arg(long)]
     bind_ip: IpAddr,
     #[arg(long)]
@@ -79,25 +77,13 @@ struct Args {
     manifest_out: PathBuf,
     #[arg(long)]
     events_out: PathBuf,
+    #[arg(long, default_value_t = 3)]
+    epoch: u32,
+    #[arg(long, default_value_t = 5000)]
+    recovery_timeout_ms: u64,
 }
 
 impl Args {
-    fn wav(&self, id: &str) -> anyhow::Result<Vec<i16>> {
-        let corpus: Value = read_json(&self.input_dir.join("corpus.json"))?;
-        let assets = corpus["assets"]
-            .as_array()
-            .context("corpus without assets")?;
-        let asset = assets
-            .iter()
-            .find(|asset| asset["id"] == id)
-            .with_context(|| format!("corpus has no {id}"))?;
-        media::read_wav(
-            &self
-                .input_dir
-                .join(asset["path"].as_str().context("asset without a path")?),
-        )
-    }
-
     /// Append an event stamped on the host's monotonic clock.
     fn emit(&self, event: &str) -> anyhow::Result<f64> {
         use std::io::Write;

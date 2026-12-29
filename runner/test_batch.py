@@ -156,6 +156,7 @@ class Batch(Folder):
 
         jobs = list(product((Cell("low-bw"), Cell("clean")), (1, 2, 3)))
         with (patch.object(batch, "size", return_value=(2, 2)), patch.object(batch, "grade", grade),
+              patch.object(batch.psutil, "cpu_count", return_value=2),
               patch.object(batch.subprocess, "run", lambda command, check: events.append(command[0]))):
             completed = batch.measure(self.root, jobs, lambda cell: cell.path == "clean", record, "grader",
                                       ("--option",), accept,
@@ -168,6 +169,17 @@ class Batch(Folder):
                     expected += ["sync", ("record", path, seed)]
                 expected += [("grade", len(seeds))] + [("accept", path, seed) for seed in seeds]
         self.assertEqual(events, expected)
+
+    def test_av_grader_shares_physical_cores_across_workers(self):
+        for diagnostic, cores, workers, threads in ((True, 8, 3, 8), (False, 8, 3, 2), (False, 2, 3, 1)):
+            with (self.subTest(diagnostic=diagnostic, cores=cores, workers=workers),
+                  patch.object(batch.psutil, "cpu_count", return_value=cores),
+                  patch.object(batch.os, "sched_getaffinity", return_value=set(range(cores))),
+                  patch.object(batch, "size", return_value=(workers, workers)),
+                  patch.object(batch, "grade") as grade, patch.object(batch.subprocess, "run")):
+                batch.measure(self.root, [(Cell("clean"), 1)], lambda _: True, Mock(return_value=self.root),
+                              self.grader, (), Mock(), diagnostic=Mock() if diagnostic else None)
+                self.assertEqual(grade.call_args.args[-2:], ("--threads", str(threads)))
 
     def test_contention_reruns_are_logged_and_bounded_across_the_run(self):
         jobs = [(Cell("clean"), 1)]
@@ -286,6 +298,7 @@ with open(sys.argv[2]) as manifest:
     def test_a_batch_fits_the_host(self):
         def size(cores, disk, memory, voice=False):
             with (patch.object(batch.psutil, "cpu_count", return_value=cores),
+                  patch.object(batch.os, "sched_getaffinity", return_value=set(range(cores))),
                   patch.object(batch.psutil, "virtual_memory", return_value=SimpleNamespace(available=memory)),
                   patch.object(batch.shutil, "disk_usage", return_value=SimpleNamespace(free=disk))):
                 return batch.size(self.root, voice)

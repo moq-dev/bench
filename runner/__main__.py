@@ -1,10 +1,9 @@
-"""Run the entire epoch, or collect non-publishable evidence for one adapter."""
+"""Run the entire epoch, or collect non-publishable evidence for a diagnostic subset."""
 
 import argparse
 import json
 import inspect
 import os
-import subprocess
 import sys
 from dataclasses import replace
 from itertools import product
@@ -13,13 +12,15 @@ from pathlib import Path
 from grader import perceptual
 from grader.stamp import default_cache
 from grader.y4m import FPS, Video
+from . import host
 from .batch import measure
 from .build import build
 from .bundle import (TRANSPORT, clean, diagnostic_flags, diagnostic_source_identity, fingerprint, index,
-                     metrics, native_resolution, Diagnostic, selected_seeds, staged)
+                     metrics, native_resolution, Diagnostic, selected_seeds, selectors, staged)
 from .host import exclusive, wait_for_quiet
 from .matrix import GROUPS, POLICY, PRESETS, ROOT, ROWS, SEEDS, matrix
 from .netns import check_support
+from .stamped import av_inputs
 from .transport import capture, verify
 
 
@@ -38,11 +39,9 @@ def accept(cell, work: Path, destination: Path):
     """Move a graded capture's evidence beside its scores, and gate them."""
     report = json.loads((destination / "report.json").read_text())
     values = metrics(report, cell.dynamic)
-    row = ROWS[cell.adapter]
     manifest = json.loads((work / "evidence/adapter.json").read_text())
-    if "decoded_sizes" in manifest or (row.transport == "webrtc-udp" and "chromium" in row.components):
-        timestamps = json.loads((work / "timestamps.json").read_text())
-        native_resolution(timestamps, manifest.get("decoded_sizes"))
+    timestamps = json.loads((work / "timestamps.json").read_text())
+    native_resolution(timestamps, manifest.get("decoded_sizes"))
     if cell.scenario == "clean":
         clean(report, values)
     for name in TRANSPORT:
@@ -52,6 +51,7 @@ def accept(cell, work: Path, destination: Path):
 
 def recheck(path, cell, seed):
     hashes = fingerprint(path)
+    host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
     if (path / "profile.toml").read_text() != cell.profile(seed):
         raise ValueError("wrong diagnostic profile")
     manifest = json.loads((path / "adapter.json").read_text())
@@ -68,9 +68,10 @@ def recheck(path, cell, seed):
 
 
 def select(adapter, suite, scenario, mode):
-    cells = [cell for cell in matrix() if adapter is None or cell.adapter == adapter]
+    adapters, scenarios = selectors(adapter), selectors(scenario)
+    cells = [cell for cell in matrix() if adapters is None or cell.adapter in adapters]
     selected = {cell for cell in cells if (suite is None or cell.group == suite)
-                and (scenario is None or cell.scenario == scenario) and (mode is None or cell.mode == mode)}
+                and (scenarios is None or cell.scenario in scenarios) and (mode is None or cell.mode == mode)}
     # A relay has just one Clean baseline, even for receiver diagnostics.
     rows = {cell.adapter for cell in selected}
     return [cell for cell in cells if cell in selected or
@@ -114,10 +115,9 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         if not executable.is_file() or not os.access(executable, os.X_OK):
             raise FileNotFoundError(executable)
 
-    cache_option = cache
-    cache = cache or default_cache()
-    if cache_option is not None:
+    if cache is not None:
         os.environ["BENCH_CACHE_DIR"] = str(cache)
+    cache = cache or default_cache()
     with exclusive(), staged(output, diagnostic=diagnostic, resume=resume) as stage:
         jobs = product(cells, requested)
         if resume:
@@ -129,36 +129,32 @@ def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=N
         bundle = stage / "bundle"
         versions, sources = {}, {}
         durations = sorted({POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in cells})
-        stamp_command = [ROOT / "grader/stamp", stage / "source", "--durations", *map(str, durations)]
-        if cache_option is not None:
-            stamp_command.extend(("--cache", cache))
-        subprocess.run(stamp_command, check=True)
-        for seconds in durations:
-            source = stage / "source" / str(seconds)
-            if len(Video(source / "video.y4m")) != seconds * FPS:
-                raise ValueError("incomplete stamped input")
-            for file in source.iterdir():
-                file.chmod(0o444)
-            sources[seconds] = source
+        with av_inputs(cache, ROOT / "grader/stamp", durations) as inputs:
+            for seconds in durations:
+                source = inputs / str(seconds)
+                if len(Video(source / "video.y4m")) != seconds * FPS:
+                    raise ValueError("incomplete stamped input")
+                sources[seconds] = source
 
-        def record(cell, seed, work):
-            """Capture one run and return the input it played."""
-            source = sources[POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]]
-            print(cell.path / str(seed), flush=True)
-            pins = capture(cell, seed, source, work, keep_failed=keep_failed, diagnostic=diagnostic is not None)
-            if versions.setdefault(cell.adapter, pins) != pins:
-                raise ValueError(f"changed versions for {cell.adapter}")
-            return source
+            def record(cell, seed, work):
+                """Capture one run and return the input it played."""
+                source = sources[POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario]]
+                print(cell.path / str(seed), flush=True)
+                pins = capture(cell, seed, source, work, references=inputs, keep_failed=keep_failed,
+                               diagnostic=diagnostic is not None)
+                if versions.setdefault(cell.adapter, pins) != pins:
+                    raise ValueError(f"changed versions for {cell.adapter}")
+                return source
 
-        measure_kwargs = {"diagnostic": diagnostic}
-        contention_reruns = []
-        measure_kwargs["contention_reruns"] = contention_reruns
-        measure_kwargs["settle"] = lambda: wait_for_quiet(POLICY["min_idle_pct"])
-        if "per_capture" in inspect.signature(measure).parameters:
-            measure_kwargs["per_capture"] = step_options
-        completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,
-                            ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept,
-                            **measure_kwargs)
+            measure_kwargs = {"diagnostic": diagnostic}
+            contention_reruns = []
+            measure_kwargs["contention_reruns"] = contention_reruns
+            measure_kwargs["settle"] = lambda: wait_for_quiet(POLICY["min_idle_pct"])
+            if "per_capture" in inspect.signature(measure).parameters:
+                measure_kwargs["per_capture"] = step_options
+            completed = measure(stage, jobs, lambda cell: cell.scenario == "clean", record,
+                                ROOT / "grader/grade", ("--warmup", str(POLICY["warmup_s"])), accept,
+                                **measure_kwargs)
         if not diagnostic:
             result = index(bundle, completed, contention_reruns)
             (bundle / "index.json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")
@@ -174,8 +170,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path)
-    parser.add_argument("--adapter", choices=ROWS, help="diagnostic only, omits index.json")
-    parser.add_argument("--scenario", choices=sum(GROUPS.values(), ()), help="also runs Clean, omits index.json")
+    parser.add_argument("--adapter", action="append", choices=ROWS, help="diagnostic only, repeatable, omits index.json")
+    parser.add_argument("--scenario", action="append", choices=sum(GROUPS.values(), ()),
+                        help="also runs Clean, repeatable, omits index.json")
     parser.add_argument("--preset", choices=tuple(PRESETS), help="override non-Clean playout latency bounds (diagnostic)")
     parser.add_argument("--min-latency-ms", type=int, help="override playout floor in ms (diagnostic)")
     parser.add_argument("--max-latency-ms", type=int, help="override playout ceiling in ms (diagnostic)")

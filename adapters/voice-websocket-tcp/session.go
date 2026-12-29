@@ -127,13 +127,14 @@ func pins(f format) (map[string]string, error) {
 
 // options are the runner's arguments for one role.
 type options struct {
-	role, adapter, kind    string
-	input, output, control string
-	bind, endpoint         string
-	manifest, events       string
-	uplink, downlink       string
-	minLatency, latency    int
-	speed                  float64
+	role, adapter, kind         string
+	inputAudio, output, control string
+	bind, endpoint              string
+	manifest, events            string
+	peerAudioMS                 float64
+	minLatency, latency         int
+	speed                       float64
+	epoch, recoveryTimeout      int
 }
 
 func (o options) event(name string, at float64) error {
@@ -164,7 +165,6 @@ func (o options) report(protocol string, latency int, f format, manifest, metada
 	if err := writeJSON(o.manifest, shared); err != nil {
 		return err
 	}
-	metadata["uplink_asset_id"], metadata["downlink_asset_id"] = o.uplink, o.downlink
 	return writeJSON(filepath.Join(o.output, o.role+".metadata.json"), metadata)
 }
 

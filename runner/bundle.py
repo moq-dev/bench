@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import stat
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -97,12 +98,29 @@ def summarize(values):
     return dict(median=median(values), iqr=high - low, min=min(values), max=max(values))
 
 
-def fingerprint(path: Path, required=EVIDENCE) -> dict[str, str]:
+def regular(path: Path) -> bool:
+    """Evidence must have its own inode, even when a link points inside the bundle."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def fingerprint(path: Path, required=EVIDENCE, *, root: Path | None = None) -> dict[str, str]:
     """Bind successful verification to the exact raw evidence that will ship."""
+    directory = path if root is None else root
+    relative = path.relative_to(directory)
+    if ".." in relative.parts or directory.is_symlink():
+        raise ValueError(f"unsafe evidence path: {path}")
+    for part in relative.parts:
+        directory /= part
+        if directory.is_symlink():
+            raise ValueError(f"symlink in evidence path: {path}")
     result = {}
     for name in required:
         file = path / name
-        if file.is_symlink() or not file.is_file() or (not file.stat().st_size and name not in MAY_BE_EMPTY):
+        if file.parent != path or not regular(file) or (not file.stat().st_size and name not in MAY_BE_EMPTY):
             raise ValueError(f"missing evidence: {file}")
         with file.open("rb") as stream:
             result[name] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -118,7 +136,7 @@ def reports(root: Path, completed: dict, cells, seeds, fingerprint):
         found = []
         for seed in seeds:
             path = root / cell.path / str(seed)
-            if fingerprint(path) != completed[cell, seed]:
+            if fingerprint(path, root=root) != completed[cell, seed]:
                 raise ValueError(f"changed evidence: {path}")
             found.append(json.loads((path / "report.json").read_text()))
         yield cell, found
@@ -137,6 +155,13 @@ def staged(output: Path, *, diagnostic=False, resume=False):
         yield Path(folder)
         if not diagnostic and not resume:
             Path(folder, "bundle").rename(output)
+
+
+def selectors(value):
+    """Accept existing scalar calls and repeated CLI selectors alike."""
+    if value is None:
+        return None
+    return {value} if isinstance(value, str) else set(value)
 
 
 def selected_seeds(requested, allowed):
@@ -189,7 +214,7 @@ class Diagnostic:
         if path.resolve() != self.output.resolve() / cell.path / str(seed):
             raise ValueError(f"symlink in diagnostic path: {path}")
         receipt = path / ".verified.json"
-        if path.exists() and (not receipt.is_file() or receipt.is_symlink()):
+        if path.exists() and not regular(receipt):
             raise ValueError(f"unrecognized diagnostic directory: {path}")
         return path
 

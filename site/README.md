@@ -7,13 +7,15 @@ A static Astro site built from [published runs](../publish/README.md), plus a Cl
 Build once with synthetic data using `nix develop --command just site`, or use the lighter `.#publish` shell to run the build, local Worker preview, and test suite step by step:
 
 ```bash
-nix develop .#publish --command bun install --cwd site --frozen-lockfile
+nix develop .#publish --command site/scripts/install
 nix develop .#publish --command python3 -m publish synthetic .tmp/data
 cd site && export BENCH_DATA=$PWD/../.tmp/data
 nix develop ..#publish --command bun run build
 nix develop ..#publish --command bun scripts/serve.ts   # http://127.0.0.1:8787, with evidence
 nix develop ..#publish --command test/run               # build, lint, type-check, and tests (PR + gate tier)
 ```
+
+The installer links `site/node_modules` to a shared copy under `$BENCH_CACHE_DIR/site-modules` (by default `~/.cache/moq-bench/site-modules`). Run it again after changing the lockfile. To edit dependencies locally, unlink the symlink first and run `bun install` in `site`. The installer keeps real directories local.
 
 Use `python3 -m publish preview` instead of `synthetic` to inspect local diagnostic captures. Public builds (`BENCH_PUBLIC=1`) refuse unpublished data.
 

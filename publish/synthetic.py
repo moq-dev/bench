@@ -8,6 +8,7 @@ import hashlib
 import json
 import random
 import subprocess
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
@@ -19,7 +20,7 @@ from runner.bundle import fingerprint, index
 from runner import netns
 from runner.matrix import MOQ_REV, POLICY, ROWS, SEEDS, Cell, matrix
 from runner.netns import IMPAIRED_IP, PEER_IP
-from runner.transport import WIRE_MS, transitions, verify, wire_sample
+from runner.transport import WIRE_MS, merge, transitions, verify, wire_sample
 from . import run
 
 NOTE = "SYNTHETIC: made up, not a measurement"
@@ -80,45 +81,56 @@ def manifest(cell: Cell, marked: bool) -> dict:
     """Fill in the runtime observations the runner demands of this row."""
     row = ROWS[cell.adapter]
     hop = dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000")
-    value = {"adapter": cell.adapter, "mode": cell.mode, "transport": row.transport, "topology": row.topology,
-             "video_codec": "h264", "audio_codec": "opus", "encoder": "synthetic encoder", "decoder": "synthetic decoder",
-             "h264_profile": "42c01f", "audio_bitrate_bps": 32000, "opus_mode": None,
-             "versions": {name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in row.components},
-             "encoded_bytes": {cell.direction: 1_000_000}, "ice_pair" if row.transport == "webrtc-udp" else "hop": hop}
-    value["peer"] = dict(server_pid=4) if row.topology in ("relay", "sfu") else {}
+
+    def role(components):
+        return dict(adapter=cell.adapter, mode=cell.mode, transport=row.transport, topology=row.topology,
+                    video_codec="h264", audio_codec="opus",
+                    versions={name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in components})
+
+    impaired, peer = role(row.impaired_components), role(row.peer_components)
+    impaired["ice_pair" if row.transport == "webrtc-udp" else "hop"] = hop
+    if row.topology == "p2p":
+        peer["ice_pair"] = dict(local=hop["remote"], remote=hop["local"])
+    if row.topology in ("relay", "sfu"):
+        peer["server_pid"] = 4
+    sender, receiver = (impaired, peer) if cell.mode == "sender" else (peer, impaired)
+    sender.update(encoder="synthetic encoder", audio_bitrate_bps=32000, opus_mode=None)
+    receiver.update(decoder="synthetic decoder", decoded_sizes=decoded_sizes(POLICY["duration_s"][cell.scenario], POLICY["warmup_s"]))
+    (sender if row.transport == "webrtc-udp" else receiver)["h264_profile"] = "42c01f"
+    owner = impaired if cell.mode == "sender" or row.receiver_bytes_role == "impaired" else peer
+    owner["encoded_bytes"] = {cell.direction: 1_000_000}
     if row.transport == "webrtc-udp":
         cpu = 0 if cell.scenario == "clean" else 0.125
         limits = dict(quality_limitation_reason="none", quality_limitation_durations=dict(bandwidth=0, cpu=cpu, none=10 - cpu, other=0))
-        value["cpu_limited_pct"] = 10 * cpu
+        sender["cpu_limited_pct"] = 10 * cpu
         if row.topology == "p2p":
-            value.update(limits)
+            sender.update(limits)
     if row.topology == "sfu":
         rids = ["q", "h", "f"]
-        value["simulcast"] = dict(
+        sender["simulcast"] = dict(
             encodings=[dict(rid=rid, active=True, scale_resolution_down_by=4 >> i) for i, rid in enumerate(rids)],
-            sdp_rids=rids, sdp_video_codecs=["h264"], sfu_rids=rids,
+            sdp_rids=rids, sdp_video_codecs=["h264"],
             layers=[dict(rid=rid, active=True, codec="video/h264", encoder="synthetic encoder", frames_sent=300 * (i + 1),
                          bytes_sent=90000 << i, frame_width=width, frame_height=height, **limits)
                     for i, (rid, (width, height)) in enumerate(zip(rids, SIZES))])
+        peer.setdefault("simulcast", {})["sfu_rids"] = rids
     if row.topology == "relay":
-        value["ladder"] = dict(
-            catalog_renditions=[dict(name=f"{height}p", codec="avc1.42c01f", width=width, height=height) for width, height in SIZES],
+        receiver["ladder"] = dict(
+            catalog_renditions=[dict(name=f"{height}p", codec="avc1.42c01f", width=width, height=height) for width, height in SIZES])
+        sender["ladder"] = dict(
             active_renditions=[dict(name=f"{height}p", frames_sent=300, bytes_sent=90000 << i) for i, (_, height) in enumerate(SIZES)])
         if cell.scenario == "clean" and cell.mode == "sender":
             seconds = POLICY["warmup_s"] + POLICY["duration_s"]["clean"]
-            value["publisher_reports"] = [
+            sender["publisher_reports"] = [
                 dict(renditions={r["name"]: dict(frames=r["frames_sent"] * second // seconds)
-                                 for r in value["ladder"]["active_renditions"]})
+                                 for r in sender["ladder"]["active_renditions"]})
                 for second in range(1, seconds + 1)]
     min_req, max_req = cell.latency_budget
     if min_req is not None or max_req is not None:
-        fixed_only = not row.can_decoupled and min_req != max_req
-        value["latency_budget"] = dict(
-            requested_min_ms=min_req,
-            requested_max_ms=max_req,
-            applied_min_ms=None if (not row.can_floor_min or fixed_only) else min_req,
-            applied_max_ms=None if (not row.can_cap_max or fixed_only) else max_req,
-        )
+        floor, cap = row.applied_budget(min_req, max_req)
+        receiver["latency_budget"] = dict(requested_min_ms=min_req, requested_max_ms=max_req,
+                                          applied_min_ms=floor, applied_max_ms=cap)
+    value = merge(cell, impaired, peer)
     return value | ({"synthetic": NOTE} if marked else {})
 
 
@@ -175,6 +187,12 @@ def timeline(seconds: int, warmup: int) -> bytes:
 
 
 @cache
+def decoded_sizes(seconds, warmup):
+    frames = map(json.loads, timeline(seconds, warmup).splitlines())
+    return dict(Counter(f"{frame['width']}x{frame['height']}" for frame in frames))
+
+
+@cache
 def clip(seconds: int) -> bytes:
     """Render a placeholder that says what it is and what time it is."""
     text = "drawtext=text='SYNTHETIC DATA %{pts} s':fontcolor=white:fontsize=48:x=(w-tw)/2:y=(h-th)/2"
@@ -192,13 +210,15 @@ def host_log(cell, seed, topology, start, seconds):
     for at in (0, seconds):
         processes = [dict(pid=100 + pid, ns_pid=pid, ppid=103 if pid == 4 else 101,
                           cpu_s=cores[pid] * at, rss_bytes=rng.randrange(10_000_000, 500_000_000)) for pid in roles]
-        rows.append(json.dumps(dict(note=NOTE, time_ns=(start + at) * 10**9, processes=processes)))
+        rows.append(json.dumps(dict(note=NOTE, time_ns=round((start + at) * 10**9), processes=processes,
+                                    cpu_s=sum(cores.values()) * at, idle_s=(len(roles) + 1 - sum(cores.values())) * at,
+                                    steal_s=0, used_bytes=sum(p["rss_bytes"] for p in processes), max_wait=dict(wait_ms=0))))
     return "\n".join(rows) + "\n"
 
 
 def bundle(root: Path, salt: str = "", marked: bool = True):
     """Write a full matrix that passes every check, except that marked data can never be published."""
-    completed, shared = {}, {}
+    completed = {}
     # Encoding dominates and each length is its own FFmpeg, so fill the cache for all of them at once.
     with ThreadPoolExecutor() as pool:
         list(pool.map(clip, {POLICY["warmup_s"] + POLICY["duration_s"][cell.scenario] for cell in matrix()}))
@@ -214,13 +234,8 @@ def bundle(root: Path, salt: str = "", marked: bool = True):
             (path / "profile.toml").write_text(cell.profile(seed))
             warmup, seconds = POLICY["warmup_s"], POLICY["duration_s"][cell.scenario]
             (path / "host.jsonl").write_text(host_log(cell, seed, observed["topology"], 5 + warmup, seconds))
-            for name, make in (("timeline.jsonl", lambda: timeline(seconds, warmup)), ("comparison.mp4", lambda: clip(warmup + seconds))):
-                # Every cell tells the same story, so keep one copy.
-                if first := shared.get((name, seconds)):
-                    (path / name).hardlink_to(first)
-                else:
-                    (path / name).write_bytes(make())
-                    shared[name, seconds] = path / name
+            (path / "timeline.jsonl").write_bytes(timeline(seconds, warmup))
+            (path / "comparison.mp4").write_bytes(clip(warmup + seconds))
             completed[cell, seed] = fingerprint(path)
     (root / "index.json").write_text(json.dumps(index(root, completed)))
 

@@ -26,7 +26,7 @@ from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERS
 from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
+from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _receipt_clocks, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
 
 
 def offline():
@@ -127,6 +127,15 @@ class Registry(unittest.TestCase):
             self.assertEqual(registry.policy(epoch)["epoch"], epoch.number)
         with self.assertRaisesRegex(ValueError, "is not epoch 3"):
             registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[2].policy))
+
+    def test_both_directions_lose_the_same_lengths(self):
+        # Epochs 1 to 3 dropped the caller for 0.5 and 1.5 s, and the reply for 0.5 and 2 s.
+        for number in range(4, max(registry.EPOCHS) + 1):
+            lengths = {"up": set(), "down": set()}
+            for scenario in registry.policy(registry.EPOCHS[number])["scenarios"].values():
+                if "blackout_ms" in scenario:
+                    lengths[scenario["direction"]].add(scenario["blackout_ms"])
+            self.assertEqual(lengths["up"], lengths["down"], number)
 
     def test_refuses_a_registry_that_consumers_would_misread(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
@@ -299,6 +308,24 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(_transcript_words(result, caller), ([("hello", 0), ("world", 20)], {0, 2}))
         np.testing.assert_array_equal(to_caller_ms(clock, {}), clock)
 
+    def test_shared_receipt_projection_honors_min_latency_floor(self):
+        data = {
+            "origin_ms": 1000,
+            "min_latency_ms": 100,
+            "received": [
+                {"sample": 0, "received_ms": 1020},
+                {"sample": 960, "received_ms": 1010},
+                {"sample": 1920, "received_ms": 1050},
+            ],
+        }
+        paced, arrival, origin = _receipt_clocks(data, 2880)
+        self.assertEqual(origin, 1000)
+        np.testing.assert_allclose(arrival[[0, 960, 1920]], [20, 20, 50])
+        self.assertAlmostEqual(paced[0], 120)
+        self.assertAlmostEqual(paced[960], 140)
+        self.assertAlmostEqual(paced[1920], 160)
+        self.assertTrue(np.all(np.diff(paced) > 0))
+
     def test_barge_in_clock_gap_is_silence(self):
         samples = np.zeros(48_000, dtype=np.int16)
         clock = np.r_[np.arange(4_800, dtype=float) / 48, 300 + np.arange(43_200, dtype=float) / 48]
@@ -421,7 +448,7 @@ class VoiceGolden(unittest.TestCase):
 
     def test_all_prior_schema_versions_remain_readable(self):
         self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
-        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, 21)))
+        self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
         for version in (1, 2, 3):
