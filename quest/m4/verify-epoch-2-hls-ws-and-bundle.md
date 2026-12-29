@@ -6,8 +6,9 @@ Rehearse and verify the integrated Epoch 2 playback arms (`moq-js-ws`,
 `hls-ll`, `hls-classic`) alongside existing Epoch 1 A/V rows on
 `profiles/epoch-2/` (`clean`, `av-bloat`, `cellular-step`) and the static
 consumer JS bundle-size comparison end-to-end on Linux, cut the active A/V
-default over from Epoch 1 to Epoch 2 (`EPOCH = 2`) only once all arms pass
-`AGENTS.md` anti-tamper invariants and Epoch 1/2 site compatibility, and close
+default over from Epoch 1 to Epoch 2 (`active = 2` in `profiles/av/epochs.toml`)
+only once all arms pass `AGENTS.md` anti-tamper invariants and Epoch 1/2 site
+compatibility, and close
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228).
 
 ## Plan
@@ -49,15 +50,16 @@ Implementation steps:
   side-by-side MP4 evidence for all three new arms.
 - **Cut the active A/V default over to Epoch 2** only after the full Linux
   rehearsal above is green:
-  - Flip `EPOCH = 2` (and final Epoch 2 `SCHEMA_VERSION`) in `grader/report.py`
-    and switch `runner/matrix.py` / `publish/run.py` to default to
-    `profiles/epoch-2/` (`runs/2/...`), keeping `profiles/epoch-1/` immutable
-    and `site/src/lib/data.ts` reading both Epoch 1 (`1: [14]`) and Epoch 2
-    runs (`AGENTS.md` Rule 6).
+  - Flip `active = 2` (and final Epoch 2 `schema_version`) in
+    `profiles/av/epochs.toml` so `grader/report.py`, `runner/matrix.py`, and
+    `publish/run.py` all cut over to `profiles/epoch-2/` (`runs/2/...`) from
+    one source of truth, keeping `profiles/epoch-1/` immutable and
+    `site/src/lib/data.ts` reading both Epoch 1 (`1: [14]`) and Epoch 2 runs
+    (`AGENTS.md` Rule 6).
   - After the cutover merges to `main` (well clear of the monthly `0 8 1 * *`
     cron window), immediately dispatch `.github/workflows/bench.yml`
     (`rehearse` on `av`) to verify a complete Epoch 2 bundle on the benchmark
-    host, reverting the `EPOCH = 2` flip before the next cron if `rehearse`
+    host, reverting the `active = 2` flip before the next cron if `rehearse`
     fails.
 - Update top-level docs (`README.md`, `runner/README.md`, `publish/README.md`)
   for the Epoch 2 playback arms, Epoch 2 cutover, and bundle-size report where

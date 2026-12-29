@@ -82,8 +82,8 @@ Implementation steps:
     `encoder`/`decoder`, `ladder.catalog_renditions` parsed from the live HLS
     master playlist + `ladder.active_renditions` from the publisher, pinned
     `versions` (`moq`, `moq-relay`, `hls.js`, `chromium`), `encoded_bytes.down`
-    from server egress bytes, and TCP `hop` paired between `/proc/net/tcp` and
-    server-accepted peer sockets.
+    from server egress bytes, and runner-observed TCP `hop` verification from
+    `runner/netns.py`.
 - **Tests & live verification**:
   - Add unit tests covering HLS master-playlist ladder parsing, codec parity
     rejection (e.g. AAC fallback rejection), and TCP hop verification, plus
@@ -95,11 +95,11 @@ Implementation steps:
 
 ## Required
 
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - provides Epoch 2 profiles, `hls-tcp` / `ll-hls-tcp` transports, receiver-only playback topology, and `/proc/net/tcp` anti-bypass verification
+- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - provides Epoch 2 profiles, `hls-tcp` / `ll-hls-tcp` transports, receiver-only playback topology, and runner-owned TCP anti-bypass verification
 
 ## Hosts
 
-- linux - two-netns netem capture, Chromium MSE playback, and `/proc/net/tcp` hop verification run on Linux
+- linux - two-netns netem capture, Chromium MSE playback, and TCP hop verification run on Linux
 
 ## Related
 

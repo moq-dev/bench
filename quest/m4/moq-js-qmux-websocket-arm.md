@@ -53,10 +53,9 @@ Implementation steps:
   - Read `connection.transport.peek()` at runtime and fail loud unless it
     reports WebSocket (`"websocket"` mapped to manifest `transport =
     "websocket-tcp"`), never hardcoding the transport string.
-  - Pair the Chromium socket in `/proc/net/tcp` against `moq-relay`'s live
-    accepted peer address (`10.231.0.1:<port>` → `10.231.0.2:<port>`) and
-    enforce CDP `watchDials` rejection of any `WebTransport` or off-endpoint
-    connection.
+  - Verify Chromium's TCP tuple (`10.231.0.1:<port>` → `10.231.0.2:<port>`)
+    via `runner/netns.py`'s runner-owned socket observer and enforce CDP
+    `watchDials` rejection of any `WebTransport` or off-endpoint connection.
   - Record `encoded_bytes.down` from `moq-relay`'s Prometheus egress counter
     (`adapters/moq_relay.py`), `ladder.catalog_renditions` /
     `ladder.active_renditions`, pinned `moq` / `moq-relay` / `chromium`
@@ -71,11 +70,11 @@ Implementation steps:
 
 ## Required
 
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - provides Epoch 2 profiles, `websocket-tcp` transport, receiver-only playback topology, and `/proc/net/tcp` anti-bypass verification
+- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - provides Epoch 2 profiles, `websocket-tcp` transport, receiver-only playback topology, and runner-owned TCP anti-bypass verification
 
 ## Hosts
 
-- linux - two-netns netem capture and `/proc/net/tcp` hop verification run on Linux
+- linux - two-netns netem capture and TCP hop verification run on Linux
 
 ## Related
 

@@ -1,0 +1,85 @@
+# [S] Verify and cut over to Voice Epoch 4
+
+## Goal
+
+Rehearse the complete staged Voice Epoch 4 matrix (`#248`–`#252`, harness-owned
+agent clocks, unified browser AEC room, incommensurate pilot, and per-seed
+blackout offsets) end-to-end on Linux and `nixos`, verify backward
+compatibility with retained Voice Epochs 1–3 on `bench.moq.dev`, and cut the
+active Voice default over to Epoch 4 safely (deleting temporary Epoch 3 adapter
+compatibility branches only after the post-merge rehearsal is green).
+
+## Plan
+
+Decided 2026-12-28 (maintainer, `/quest-plan`):
+
+- ✅ Keep Voice Epoch 3 (PR `#257`, already merged on `main`) immutable and cut
+  over all batched `#248`–`#252` fixes together as **Voice Epoch 4** in one
+  verified cutover quest so we pay only one full `nixos` Voice rehearsal and
+  publication sweep (rejected: cut over per issue across Epochs 4–8).
+
+Implementation steps:
+
+- **Add pre-cutover `nixos` rehearsal support to `.github/workflows/bench.yml`**:
+  - Add an optional `epoch` `workflow_dispatch` input honored **only** when
+    `action == 'rehearse'`, forwarding `--epoch <N>` to **both**
+    `python3 -m runner.voice` and `python3 -m publish check --suite voice` (adding
+    `--epoch` support to `publish/voice.py` / `publish/__main__.py` for
+    rehearsals), so staged Voice Epoch 4 can be measured and validated
+    end-to-end on the `nixos` benchmark host **before** flipping `active = 4`
+    on `main`.
+- **Rehearse the full staged Voice Epoch 4 matrix (`--epoch 4`)** on Linux /
+  `nixos` and verify:
+  - Every Clean seed passes objective capture integrity gates (`AGENTS.md` Rule
+    4) AND scores `buzz_ms == 0` on clean rows (`#251`).
+  - `nat-rebind` verifies kernel `veth-c` rotation (`10.231.0.1 -> 10.231.0.3`),
+    logs stack-observed `rebind_detected_ms` (or `null`), and scores
+    non-migrating stacks honestly without voiding the run (`#248`).
+  - Uplink `blackout-*` (`start_ms` offsets `[0, 150, 350]` ms) and downlink
+    `tts-blackout-*` (`after_ttfa_ms` offsets `[-150, 0, 100]` ms) pass all
+    anti-bypass checks including `unsent_share >= 0.5` on every seed (`#249`).
+  - `aec` runs all browser rows through `adapters/chromium/room.py` with full
+    `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
+    clearly separates working AEC3 rows from the uncancelled baseline (`#250`).
+  - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`).
+- **Verify site & report backward compatibility**:
+  - Build the site locally with retained Voice Epochs 1–3 alongside the staged
+    Voice Epoch 4 bundle and verify every page, chart, audio player, and
+    `publish report` output renders cleanly (including older Epochs 1–3
+    `run.json` files without embedded table metadata).
+- **Cut over active default safely with atomic rollback**:
+  - Once the pre-cutover `--epoch 4` `nixos` rehearsal is green, flip
+    `active = 4` in `profiles/voice/epochs.toml` (leaving
+    `profiles/voice-epoch-{1,2,3}/` immutable per `AGENTS.md` Rule 6) and
+    update `runner/README.md`, `grader/README.md`, and `publish/README.md`—
+    keeping the `--epoch 3` adapter compatibility branches intact through this
+    cutover commit so reverting the cutover commit restores Voice Epoch 3
+    cleanly without breaking the monthly cron.
+  - After merge (well clear of the monthly `0 8 2 * *` cron), dispatch
+    `.github/workflows/bench.yml` (`rehearse` on `voice`) with default inputs;
+    if it fails, immediately revert the whole cutover commit before the next
+    cron.
+  - Only after the post-merge default `nixos` rehearsal is green, delete the
+    now-obsolete Epoch 3 adapter compatibility branches (old MoQ JS Web Audio
+    room, old `nat-rebind` watchers, old agent 1× pacing loops) in a follow-up
+    cleanup PR.
+- Run `just check` and `just ci`.
+
+## Required
+
+- [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
+- [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - `nat-rebind`, per-seed blackout offsets, and centralized clocks must land before rehearsal
+- [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - unified AEC room and `#250` calibration must land before rehearsal
+
+## Hosts
+
+- linux - full Voice Epoch 4 two-netns netem rehearsal runs on Linux
+
+## Related
+
+- [Replace scattered Voice metric and epoch definitions with a single declarative registry](/quest/m3/voice-metric-registry.md) - registry driving Voice Epoch 4
+- [moq-dev/bench#248](https://github.com/moq-dev/bench/issues/248) - `nat-rebind` fairness
+- [moq-dev/bench#249](https://github.com/moq-dev/bench/issues/249) - per-seed blackout phase offsets
+- [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room & calibration
+- [moq-dev/bench#251](https://github.com/moq-dev/bench/issues/251) - pilot vs. `buzz_ms`
+- [moq-dev/bench#252](https://github.com/moq-dev/bench/issues/252) - month abbreviations
