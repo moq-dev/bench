@@ -59,21 +59,25 @@ Settled decisions (2026-12-28, agent audit & review round 1):
   `"profiles/epoch-1/policy.toml"` while dropping
   `"profiles/epoch-1/scenarios.toml"` and A/V-only `runner/matrix.py` until
   Voice Epoch 4 or a shared policy file decouples it.
-- ✅ Route lightweight non-runner tasks (`quest-check`, `cache-scopes`,
-  `install-scripts`) to `dev_shell = "publish"` so doc/quest/metadata edits
-  skip evaluating `devShells.default`.
+- ✅ Route lightweight non-runner tasks that need no default-shell env vars
+  (`quest-check`, `cache-scopes`) to `dev_shell = "publish"` so doc/quest edits
+  skip evaluating `devShells.default` (keep `install-scripts` on the default
+  shell because `adapters/test_install_scripts.py:16-17` reads
+  `BENCH_LIVEKIT_CLIENT` and `BENCH_MEDIASOUP_SFU`).
 
 Implementation steps:
 
 - **Sever unnecessary cross-suite Python import edges**:
-  - Extract suite-independent primitives (`ROOT`, `Presentation`, `Diagnostic`,
-    `diagnostic_flags`, `diagnostic_source_identity`, `selected_seeds`,
-    `staged`, `fingerprint`, and `DEVICE`/`check_speaker`/`speaker`) out of
-    `runner/matrix.py` and `runner/bundle.py` into small shared modules
-    (e.g., `runner/common.py` reading only `profiles/epoch-1/policy.toml` for
-    `DEVICE`, without loading `profiles/epoch-1/scenarios.toml` or A/V `ROWS`),
-    and repoint `runner/voice/{matrix,run,presentation}.py` to them so Voice no
-    longer imports `runner/matrix.py` or `profiles/epoch-1/scenarios.toml`.
+  - Extract suite-independent primitives (`ROOT`, `MOQ_REV`, `Presentation`,
+    `Diagnostic`, `diagnostic_flags`, `diagnostic_source_identity`,
+    `selected_seeds`, `staged`, `fingerprint`, `reports`, `summarize`, and
+    `DEVICE`/`check_speaker`/`speaker`) out of `runner/matrix.py` and
+    `runner/bundle.py` into small shared modules (e.g., `runner/common.py`
+    reading only `profiles/epoch-1/policy.toml` for `DEVICE`, without loading
+    `profiles/epoch-1/scenarios.toml` or A/V `ROWS`), and repoint
+    `runner/voice/{matrix,run,presentation,contract,bundle}.py` to them so
+    Voice no longer imports `runner/matrix.py`, `runner/bundle.py`, or
+    `profiles/epoch-1/scenarios.toml`.
   - Extract `_clock`, `_unstamp`, `_alignment`, and `manifests` (zero
     dependency on ASR/WER/AEC scoring) out of `grader/voice/score.py` into
     `grader/voice/clock.py` (or `manifests` directly into `runner/batch.py`),
@@ -103,8 +107,9 @@ Implementation steps:
     `batch`, `chromium-room`) with only the `grader/voice/*.py` modules their
     import closures actually load (`align.py`, `clock.py`, `report.py`,
     `rir.py` as needed), verified automatically by `test_cache.py`.
-  - Set `dev_shell = "publish"` on `quest-check`, `cache-scopes`, and
-    `install-scripts` (updating `test_cache.py:test_shell`).
+  - Set `dev_shell = "publish"` on `quest-check` and `cache-scopes` (updating
+    `test_cache.py:test_shell`, while keeping `install-scripts` on the default
+    shell for `BENCH_LIVEKIT_CLIENT` / `BENCH_MEDIASOUP_SFU`).
   - Add `after = ["voice-moq-native"]` to `[tests.voice-moq-native-netem]` in
     `quest.toml` (keeping `--release` on both).
 - **Apply the maintainer's chosen PR-vs-gate tiering (`## Waiting`)**:

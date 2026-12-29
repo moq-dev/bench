@@ -79,11 +79,16 @@ Implementation steps:
     per-profile computations) while keeping `FullMatrix` unmarked
     (`kind="published"`) and `Reports` marked (`kind="synthetic"`).
 - **Speed up `grader` (`grader/test_golden.py`, `grader/voice/align.py`, `grader/audio.py`)**:
-  - Add an optional `full_scan_blocks: int = FULL_SCAN_BLOCKS` parameter to
-    `grader/voice/align.py:locate()` and pass it through `grader/audio.py:locate()`
-    (defaulting to `FULL_SCAN_BLOCKS` so production callers stay unchanged),
-    eliminating the module-global `patch.object(align, "FULL_SCAN_BLOCKS", ...)`
-    in `test_long_alignment_matches_full_scan_reference`.
+  - Add an optional `full_scan_blocks: int | None = None` parameter to
+    `grader/voice/align.py:locate()` (defaulting to `FULL_SCAN_BLOCKS` at call
+    time when `None` so production callers and any remaining module-level
+    overrides stay intact) and pass it through `grader/audio.py:locate()`.
+  - Convert both `test_long_alignment_matches_full_scan_reference` and the two
+    `patch.object(align, "FULL_SCAN_BLOCKS", 0)` calls in
+    `test_alignment_reacquires_after_voice_blackout_and_latency_jump`
+    (`grader/test_golden.py:424`, `:436`) to pass `full_scan_blocks=...`
+    explicitly so every test exercises its intended scan mode with zero
+    shared-global patching.
   - Run the four independent alignment calls (40 s local, 40 s full, 70 s local,
     70 s full) in `test_long_alignment_matches_full_scan_reference` and the two
     independent `grade()` calls (`threads=None` vs `threads=1`) in
