@@ -26,9 +26,9 @@ class Epochs(unittest.TestCase):
             with self.subTest(path=name):
                 verify_digest(ROOT / name, digest)
         # Staged epochs can still change. A/V joins the lock at first publication.
-        for number in range(1, registry.ACTIVE + 1):
-            epoch = registry.EPOCHS[number]
-            self.assertIn(epoch.policy, LOCK)
+        published = [epoch for number, epoch in registry.EPOCHS.items() if number <= registry.ACTIVE and epoch.published]
+        self.assertEqual({epoch.policy for epoch in published}, LOCK.keys())
+        for epoch in published:
             registry.policy(epoch)  # Checks both the epoch and its schema against epochs.toml.
             for path in (ROOT / epoch.policy).parent.rglob("*"):
                 if path.is_file():

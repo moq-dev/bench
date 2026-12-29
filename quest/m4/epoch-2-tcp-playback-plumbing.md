@@ -17,9 +17,8 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 - ✅ Plan `#228` now as blocked Epoch 2 quests under `quest/m4/` gated on
   `/quest/m1/site-and-schedule.md` so Epoch 1 profiles, schemas, and the
-  pre-launch site remain frozen until first publication (`2027-01-05`)
-  (rejected: leave unplanned until post-launch; brainstorm Epoch 2 first; drop
-  `#228`).
+  pre-launch site remain frozen until first publication (rejected: leave
+  unplanned until post-launch; brainstorm Epoch 2 first; drop `#228`).
 - ✅ Split `#228` into independently landable `[S]`/`[M]` quests under
   `quest/m4/` (plumbing, QMux WebSocket arm, LL-HLS + classic HLS arms,
   independent JS bundle-size comparison, and end-to-end verification) rather
@@ -114,9 +113,9 @@ Implementation steps:
 
 ## Required
 
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - Epoch 1 profiles, schemas, and site stay frozen until first public publication (`2027-01-05`)
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - Epoch 1 profiles, schemas, and site stay frozen until first public publication
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
-- [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
+- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
 
 ## Hosts
 
@@ -125,5 +124,6 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions
+- [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel `runner/netns.py` supervision deduplication split off the Epoch 2 critical path
 - [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - downstream consumer of `websocket-tcp` and receiver-only playback plumbing
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - downstream consumer of `hls-tcp` / `ll-hls-tcp` and receiver-only playback plumbing

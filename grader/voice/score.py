@@ -14,7 +14,7 @@ import numpy as np
 from .. import audio, perceptual
 from ..report import percentiles
 from ..stamp import VOICE_MANIFEST
-from .clock import _alignment, _clock, _parse_clock, _unstamp
+from .clock import _alignment, _clock, _unstamp, agent_clock, playout_floor
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
 from .report import EPOCH, SCHEMA_VERSION, SUITE, TURN_LOSS_MS, serialize
@@ -34,31 +34,6 @@ def word_error_rate(reference, hypothesis):
     """Return word error rate as a fraction."""
     ref = normalize(reference)
     return len(word_errors(ref, normalize(hypothesis))) / max(len(ref), 1)
-
-
-def _received(log, clock):
-    """Date every sample by when the stack handed its whole chunk to the agent.
-
-    Chunks are used in order, so one waits for any before it. An agent that only gets audio as it
-    plays logs no `received`, because its hand-off is the only time there is.
-    """
-    if "received" not in log:
-        return clock
-    chunks = log["received"]
-    if not isinstance(chunks, list) or bool(chunks) != bool(len(clock)):
-        raise ValueError("invalid voice receipts")
-    starts = [chunk.get("sample") for chunk in chunks]
-    times = [chunk.get("received_ms") for chunk in chunks]
-    if (any(type(start) is not int for start in starts) or starts[:1] != [0][: len(starts)]
-            or any(start >= end for start, end in zip(starts, [*starts[1:], len(clock)]))
-            or any(type(time) not in (int, float) or not math.isfinite(time) for time in times)):
-        raise ValueError("invalid voice receipts")
-    latest = np.maximum.accumulate(np.array(times, dtype=float)) - log["origin_ms"]
-    received = np.repeat(latest, np.diff([*starts, len(clock)]))
-    # An agent may round a chunk half a sample early onto the end of the one before it.
-    if np.any(received > clock + 1 / 48):
-        raise ValueError("voice audio was handed off before it was received")
-    return np.minimum(received, clock)
 
 
 def _project_caller_grid(samples, clock, count):
@@ -81,6 +56,19 @@ def to_caller_ms(clock, matches):
     # Interpolating latency on the physical clock preserves missing time between
     # arrivals. Never clamp an unmatched prefix or tail to the first/last word.
     return clock - np.interp(clock, arrival, arrival - source / 48)
+
+
+def _speech_arrived(heard_late, position, clock):
+    """Leave out of the last speech's lateness the time it waited for the agent to play what came before it."""
+    if clock.starts is None:
+        return float(heard_late)
+    if EPOCH < 4:
+        return float(heard_late - (clock.heard[position] - clock.received[position]))
+    # The step is usable once the chunk that ends it arrives. Compare both clocks where that chunk starts,
+    # because the chunk arrives whole and its own length is no wait.
+    end = min(position + audio.STEP, len(clock.heard)) - 1
+    chunk = clock.starts[np.searchsorted(clock.starts, end, side="right") - 1]
+    return float(heard_late - max(0.0, clock.heard[chunk] - clock.received[chunk]))
 
 
 def _transcript_words(result, caller_clock):
@@ -322,16 +310,15 @@ def _meters(capture, clean, stamped, clock, latency, cache):
     return perceptual.score(capture, audio.materialize_playout(clean[region], clock[region]), cache)
 
 
-def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, metadata=None, cache=None):
+def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, min_latency_ms=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
     stamped = np.asarray(reference, dtype=np.int16)
     if len(stamped) < audio.BLOCK:
         raise ValueError("uplink reference is shorter than one 100 ms block")
     reference = stamped[: len(stamped) // audio.STEP * audio.STEP]
     capture = np.asarray(capture, dtype=np.int16)
-    if isinstance(timestamps, (str, Path)):
-        timestamps = json.loads(Path(timestamps).read_text())
-    clock, origin_ms = _parse_clock(timestamps, len(capture), (metadata or {}).get("min_latency_ms", 0))
+    agent = agent_clock(timestamps, len(capture), min_latency_ms)
+    clock, origin_ms = agent.heard, agent.origin_ms
     matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
     steps = _active_steps(active)
@@ -363,10 +350,8 @@ def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, met
     scores["trailing_lost_ms"] = trailing * 10.0
     ended = last is not None and scores["trailing_lost_ms"] < TURN_LOSS_MS
     scores["end_of_turn_ms"] = latency[last] if ended else None
-    # The same speech, without the time it waited for the agent to play what came before it.
-    received = _received(timestamps, clock)
     position = {sample // audio.STEP: at for sample, at in matches.items()}.get(last)
-    scores["speech_arrived_ms"] = float(latency[last] - (clock[position] - received[position])) if ended else None
+    scores["speech_arrived_ms"] = _speech_arrived(latency[last], position, agent) if ended else None
     caller_clock = to_caller_ms(clock, matches)
     details = metadata or {}
     rebind = details.get("rebind_ms")
@@ -381,7 +366,7 @@ def score_uplink(reference, capture, corpus, *, timestamps, hypothesis=None, met
         scores["rebind_wer"] = float(rebind_wer)
     return scores, {
         "latency_ms": latency, "matches": matches, "transcript": result, "clean": clean,
-        "clock": caller_clock, "heard_ms": clock, "arrival_clock": received, "origin_ms": origin_ms,
+        "clock": caller_clock, "heard_ms": clock, "origin_ms": origin_ms,
         "words": words, "token_ticks": token_ticks,
     }
 
@@ -423,31 +408,6 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms, corpus, 
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
-
-
-def empty_downlink_scores():
-    """Return paired outage metrics for a Voice path that never recovered after NAT rotation."""
-    return {
-        "latency_ms": None,
-        "visqol_mos": None,
-        "speech_coverage_pct": 0.0,
-        "audio_coverage_pct": 0.0,
-        "silence_pct": 100.0,
-        "underruns": 0,
-        "ttfa_ms": None,
-        "clicks": 0,
-        "buzz_ms": 0.0,
-        "true_peak_dbtp": None,
-        "clipped_samples": 0,
-        "loudness_lufs": None,
-        "dnsmos_sig": None,
-        "dnsmos_bak": None,
-        "dnsmos_ovr": None,
-        "post_interrupt_wire_bytes": None,
-        "barge_in_stop_ms": None,
-        "barge_in_post_stop_leak_ms": None,
-        "post_interrupt_tail_wire_bytes": None,
-    }
 
 
 def _write_clip(reference, capture, clock, output):
@@ -551,16 +511,11 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         raise ValueError("missing or invalid scenario")
     speaker = audio.read_wav(capture_dir / "downlink.wav")
     down_clock, down_origin = _clock(capture_dir / "downlink_timestamps.json", len(speaker))
-    adapter_path = capture_dir / "adapter.json"
-    manifest = json.loads(adapter_path.read_text()) if adapter_path.is_file() else {}
-    metadata["min_latency_ms"] = manifest.get("min_latency_ms") or 0
-    # Chrome can record silence during an outage. Keep the actual capture and
-    # clock, and require a zero-byte agent observation before waiving its hand-off.
+    manifest_path = capture_dir / "adapter.json"
+    # Without it, `agent_clock` refuses the receipts it can't play out.
+    min_latency_ms = playout_floor(json.loads(manifest_path.read_text())) if manifest_path.is_file() else None
     rebind = scenario.partition("-max-")[0] == "nat-rebind"
-    down_bytes = manifest.get("agent", {}).get("encoded_bytes", {}).get("down")
-    outage = (EPOCH == 4 and rebind and metadata.get("rebind_outage") is True
-              and (not len(speaker) or (type(down_bytes) is int and down_bytes == 0)))
-    required = [] if outage else ["burst_origin_ms"]
+    required = ["burst_origin_ms"]
     if scenario == "aec":
         if metadata.get("render_tap") is not True:
             raise ValueError("AEC captures must declare a live render tap (render_tap)")
@@ -587,21 +542,16 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         temp = Path(directory)
         result_dir = temp / "result"
         result_dir.mkdir()
-        up = partial(score_uplink, reference, capture, uplink_corpus,
-                     timestamps=capture_dir / "timestamps.json", metadata=metadata, cache=cache)
+        up = partial(score_uplink, reference, capture, uplink_corpus, timestamps=capture_dir / "timestamps.json",
+                     min_latency_ms=min_latency_ms, metadata=metadata, cache=cache)
         leaks = set()
-        if outage:
-            # No synthesized reply reached the caller during the turn.
-            def down():
-                return empty_downlink_scores(), [None] * ((len(down_ref) + audio.STEP - 1) // audio.STEP)
-        else:
-            down = partial(
-                score_downlink,
-                down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
-                burst_origin_ms=metadata["burst_origin_ms"],
-                wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
-                barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
-            )
+        down = partial(
+            score_downlink,
+            down_ref, speaker, down_clock, temp, clock_origin_ms=down_origin,
+            burst_origin_ms=metadata["burst_origin_ms"],
+            wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
+            barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
+        )
         if parallel:
             with ThreadPoolExecutor(1) as pool:
                 future = pool.submit(up)

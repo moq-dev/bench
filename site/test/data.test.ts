@@ -1,5 +1,6 @@
 import { beforeAll, expect, test } from "bun:test";
 import { KNOWN } from "@/lib/data";
+import { EPOCHS, STAGED } from "@/lib/voice/registry";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
 
 test("the site knows the epochs and schemas emitted by both graders", () => {
@@ -59,6 +60,22 @@ test("requires the new rate and two-way blackout only in the new schemas", () =>
 	expect(call.schema_version).toBe(20);
 	call.scenarios["blackout-1500-mid"].links.down.steps = [];
 	expect(() => acceptVoice(call)).toThrow("both directions");
+});
+
+test("shows a staged Voice epoch only while it is selected, and never as published", () => {
+	if (STAGED === undefined) return;
+	const staged = { ...whole(rawVoice()), epoch: STAGED, schema_version: EPOCHS[STAGED] };
+	const held = process.env.BENCH_VOICE_EPOCH;
+	try {
+		delete process.env.BENCH_VOICE_EPOCH;
+		expect(() => acceptVoice({ ...staged, kind: "preview" })).toThrow("is staged");
+		process.env.BENCH_VOICE_EPOCH = String(STAGED);
+		expect(acceptVoice({ ...staged, kind: "preview" }).epoch).toBe(STAGED);
+		expect(() => acceptVoice({ ...staged, kind: "published" })).toThrow("is staged");
+	} finally {
+		if (held === undefined) delete process.env.BENCH_VOICE_EPOCH;
+		else process.env.BENCH_VOICE_EPOCH = held;
+	}
 });
 
 test("refuses a published run with a gap", () => {
@@ -142,6 +159,31 @@ test("builds retained Voice runs, and shows a metric that only the run names", a
 	const [all, none] = [true, false].map((each) => pages.map(() => each).join());
 	expect(shows("Last speech arrives late")).toEqual([none, none, all, all]);
 	expect(shows("Made up delay")).toEqual([none, none, none, all]);
+}, 60_000);
+
+test("builds a preview without reply tests, and explains a max latency drawn at the very end of its scale", async () => {
+	const legend = "The max latency we set";
+	const [reaches, beyond] = await Promise.all(
+		[150, 100].map((late) => {
+			const voice = retained(3);
+			for (const name of voice.groups.reply.scenarios) {
+				delete voice.scenarios[name];
+				for (const path of Object.keys(voice.cells)) if (path.split("/")[1] === name) delete voice.cells[path];
+			}
+			delete (voice.groups as Partial<typeof voice.groups>).reply;
+			// The scale ends at the slowest median, and the lowest max latency here is 150 ms.
+			for (const cell of Object.values(voice.cells)) {
+				if (cell.status !== "ok" || !cell.summary["uplink.end_of_turn_ms"]) continue;
+				cell.summary["uplink.end_of_turn_ms"] = { median: late, iqr: 0, min: late, max: late };
+			}
+			return build({ BENCH_DATA: folder({ voice }) });
+		}),
+	);
+	for (const { code, text, broken } of [reaches, beyond]) expect([code, text, broken]).toEqual([0, "", []]);
+	const home = (built: typeof reaches) => built.html.get("/voice/") ?? "";
+	expect(home(reaches)).toContain(legend);
+	expect(home(beyond)).toContain("Turn ends late");
+	expect(home(beyond)).not.toContain(legend);
 }, 60_000);
 
 const calls = (page: string) => page.startsWith("/voice/");

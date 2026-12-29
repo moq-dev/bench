@@ -249,6 +249,12 @@ Voice shares the tracking and late-packet rules above.
 - **Lateness** is that of the last 10 ms of speech the agent received. `end_of_turn_ms` dates it from
   the agent's playout, and `speech_arrived_ms` from when the agent received the whole chunk that
   holds it. The second is never larger, and both are null when 200 ms or more of the ending is missing.
+  Epoch 3 also takes the speech's place inside its chunk for a wait, so rows that log `received` score
+  up to 20 ms better than browsers there. Epoch 4 subtracts only the time that the chunk with the
+  speech's end spent queued, so the two are equal when nothing waits.
+- **Agent playout** in Epoch 4 is worked out by [clock.py](voice/clock.py) from each chunk's arrival and the agent's
+  observed `min_latency_ms`. The first chunk waits for the floor, counted from the earliest arrival, and each
+  later one until it arrives and the one before it ends. The agents of Epoch 3 log that clock themselves.
 - **Downlink ViSQOL** uses Google's 16 kHz speech mode for every row. The 48 kHz audio mode
   scored lossless 24 kHz PCM16 below 32 kbps Opus: about 4.65 without the pilot and 2.5 with
   it, although the replies hold under 0.001% of their energy above 12 kHz.
@@ -274,11 +280,8 @@ Each capture needs `audio.wav`, `timestamps.json`, `downlink.wav`, `downlink_tim
 and `metadata.json`. Metadata names the `scenario`, `uplink_asset_id`, `downlink_asset_id`
 and `burst_origin_ms`. For `aec`, include `rir_asset_id`, `far_lead_ms`, `acoustic_delay_ms`,
 `enr_db` and `render_tap: true`. For `nat-rebind`, supply the measured `rebind_ms` and use
-a caller asset with `word_timestamps_ms`. Only a Voice Epoch 4 NAT outage explicitly
-marked `rebind_outage: true` permits an empty reply with no burst origin. The empty
-WAV and its timestamps are still required. When Chrome records silence instead,
-the agent must report zero encoded reply bytes. The grader retains the recording
-and counts the entire missing reply as silence.
+a caller asset with `word_timestamps_ms`. An empty
+reply is refused.
 
 `conversation.wav` places what the agent received on the caller's clock, so late speech sounds
 late for every stack. `reply.wav` and `reply-timeline.jsonl` do the same for the reply, counted

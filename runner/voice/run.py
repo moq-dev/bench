@@ -34,7 +34,7 @@ from .inputs import role_inputs
 from .presentation import present
 from .matrix import (
     AEC, AEC_KEYS, POLICY, TTS_SPEED, VOICE_ROWS, VOICE_DEFAULT_LATENCY_MS,
-    VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_SEEDS, latency_budget, min_latency_budget,
+    VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_SEEDS, gated, latency_budget, min_latency_budget,
     scenario_policy, voice_matrix, voice_profiles,
 )
 
@@ -59,8 +59,7 @@ def capture(row, latency, source, work, *, policy, profile, min_latency=VOICE_DE
                 environments[role] = stack.enter_context(clean_env(Path(tmp) / role, runtimes=runtimes))
             config = dict(executable=str(program), adapter=row.name, latency=latency, min_latency=min_latency,
                           work=str(work), control=str(control), audio=audio, environments=environments,
-                          policy=policy, tts_speed=TTS_SPEED, epoch=POLICY["epoch"],
-                          recovery_timeout_ms=POLICY.get("recovery_timeout_ms", 5000))
+                          policy=policy, tts_speed=TTS_SPEED, epoch=POLICY["epoch"])
             command = [*UNSHARE, "--mount-proc", sys.executable, "-m", "runner.voice.network"]
             before = ctimes(inputs)
             launch(command, source, runner_dir, POLICY["min_idle_pct"], sample, keep_failed=keep_failed,
@@ -91,14 +90,10 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
     report = json.loads((work / "backend.json").read_text())
     if report["backend"] != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
-    agent_observation = json.loads((work / "agent" / "agent.json").read_text())
-    nonrecovery = (POLICY["epoch"] >= 4 and policy["kind"] == "nat-rebind"
-                   and report.get("rebinds") == 0
-                   and agent_observation.get("encoded_bytes", {}).get("down") == 0)
-    metadata = merge_roles(work, report["target"], allow_nonrecovery=nonrecovery,
-                           epoch=POLICY["epoch"], rebinds=report.get("rebinds", 0))
-    verify_synthesis(work / "agent", transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED,
-                     allow_empty=nonrecovery)
+    metadata = merge_roles(work, report["target"])
+    verify_synthesis(work / "agent", transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
+    metadata.update(scenario=cell.profile, scenario_kind=policy["kind"],
+                    uplink_asset_id=POLICY["uplink_asset_id"], downlink_asset_id=POLICY["downlink_asset_id"])
     if policy["kind"] == "aec":
         locked = {key: AEC[key] for key in AEC_KEYS}
         if any(policy[key] != value for key, value in locked.items()):
@@ -108,36 +103,23 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
         observed = report.get("rebind_ms")
         if type(observed) not in (int, float) or observed < 0:
             raise mismatch("rebind_ms", "non-negative timestamp", observed, "missing observed NAT rebind timing")
-        metadata.update(rebind_ms=observed,
-                        rebinds=report.get("rebinds", 0),
-                        rebind_detected_ms=report.get("rebind_detected_ms"),
-                        rebind_outage=nonrecovery, rebind_window_ms=500)
-    metadata.update(scenario=cell.profile, scenario_kind=policy["kind"],
-                    uplink_asset_id=POLICY["uplink_asset_id"],
-                    downlink_asset_id=POLICY["downlink_asset_id"])
+        metadata.update(rebind_ms=observed, rebind_window_ms=500)
     (work / "metadata.json").write_text(json.dumps(metadata))
-    manifest, verified = verify_call(work, cell, seed, floor, latency,
-                                     allow_nonrecovery=nonrecovery, diagnostic=diagnostic)
+    manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
     write_impairment_report(work / "impairment.report.json", verified)
-    present(row, policy["kind"], manifest.raw, work, allow_empty_downlink=nonrecovery)
+    present(row, policy["kind"], manifest.raw, work)
 
 
-def verify_call(path, cell, seed, floor, latency, *, allow_nonrecovery: bool = False,
-                diagnostic: bool = False):
+def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     policy = scenario_policy(cell.profile)
     direction = policy["direction"]
     backend = path / "backend.json"
     report = json.loads(backend.read_text())
     rebind = policy["kind"] == "nat-rebind"
-    if not allow_nonrecovery and (path / "metadata.json").is_file():
-        allow_nonrecovery = json.loads((path / "metadata.json").read_text()).get("rebind_outage", False)
     manifest = verify_adapter(
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
-        rebinds=report.get("rebinds", 0),
-        allow_nonrecovery=(allow_nonrecovery and POLICY["epoch"] >= 4 and rebind and report.get("rebinds") == 0),
-        epoch=POLICY["epoch"],
         diagnostic=diagnostic)
     # The publisher also reads marked preview bundles. Live calls and resumes cannot be previews.
     if "synthetic" in manifest.raw:
@@ -145,7 +127,6 @@ def verify_call(path, cell, seed, floor, latency, *, allow_nonrecovery: bool = F
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
-        allow_nonrecovery=allow_nonrecovery, epoch=POLICY["epoch"],
         require_live_reply=policy["kind"] == "downlink-blackout")
     return manifest, verified
 
@@ -157,7 +138,7 @@ def check_report(cell, destination):
         raise ValueError("mismatched Voice epoch, schema or scenario")
     if scenario_policy(cell.profile)["kind"] == "downlink-blackout" and not isinstance(report.get("downlink"), dict):
         raise ValueError(f"{cell.profile} grading omitted downlink evidence")
-    if cell.profile == "clean":
+    if gated(cell.profile):
         clean(report)
 
 
@@ -230,7 +211,7 @@ def run_voice(output: Path, *, adapter=None, profile=None,
                 return source
 
             contention_reruns = []
-            completed = measure(stage, jobs, lambda cell: cell.profile == "clean", captured,
+            completed = measure(stage, jobs, lambda cell: gated(cell.profile), captured,
                                 ROOT / "grader/voice/grade", (), accept, voice=True,
                                 diagnostic=diagnostic, contention_reruns=contention_reruns,
                                 settle=lambda: wait_for_quiet(POLICY["min_idle_pct"]))
