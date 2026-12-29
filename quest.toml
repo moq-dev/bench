@@ -61,6 +61,16 @@ tier = "pr"
 paths = ["grader/test_voice.py", "grader/voice/**", "grader/__init__.py", "grader/audio.py", "grader/perceptual.py", "grader/stamp.py", "grader/report.py", "grader/y4m.py", "grader/voice-calibrate", "profiles/voice/**", "profiles/voice-epoch-*/**"]
 run = "python3 -m unittest -v grader.test_voice"
 
+[tests.grader-oracles]
+tier = "pr"
+paths = ["grader/*.py", "grader/voice/**", "profiles/voice/**", "profiles/voice-epoch-*/**"]
+run = "python3 -m unittest -v grader.test_oracles"
+
+[tests.voice-oracles]
+tier = "pr"
+paths = ["grader/*.py", "grader/voice/**", "profiles/voice/**", "profiles/voice-epoch-*/**"]
+run = "python3 -m unittest -v grader.test_voice_oracles"
+
 [tests.moq-js-relay]
 tier = "pr"
 paths = ["adapters/moq-js-relay/**", "adapters/moq_relay.py", "adapters/chromium/driver.mjs", "adapters/chromium/browser.py", "adapters/chromium/y4m.py"]
@@ -133,6 +143,12 @@ tier = "pr"
 phase = "fast"
 paths = ["runner/fixtures/voice", "adapters/voice_live.py", "adapters/live_slots.py", "runner/*.py", "runner/voice/**", "grader/*.py", "grader/voice/align.py", "grader/voice/clock.py", "grader/voice/report.py", "grader/voice/rir.py", "profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml", "flake.lock", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py"]
 run = "python3 -m unittest -v runner.test_voice_netem"
+
+[tests.netem-oracle]
+tier = "gate"
+phase = "fast"
+paths = ["runner/__init__.py", "runner/netns.py", "runner/testing.py", "runner/test_netem_oracle.py", "flake.lock"]
+run = "python3 -m unittest -v runner.test_netem_oracle"
 
 [tests.shipping-chromium]
 tier = "pr"
