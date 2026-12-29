@@ -288,10 +288,6 @@ Implementation steps:
     Epochs 1–3.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Voice Epoch 4: deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - restores Epoch 4 per-seed blackout offset handling in `runner/voice/matrix.py` and `publish/voice.py` after `#278` is reverted
-
 ## Hosts
 
 - linux - live Voice netem start-of-reply blackout tests and grader calibration run on Linux
@@ -302,5 +298,4 @@ Implementation steps:
 
 ## Related
 
-- [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md) - owns the missing-`reply` guards in `publish/report.py` and `site/src/lib/llms.ts`
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - rehearses and cuts over all staged Voice Epoch 4 changes together

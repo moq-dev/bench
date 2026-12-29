@@ -135,9 +135,6 @@ const raw = [
 								["Reply captured", CAPTURED[seen.presentation]],
 								["Speech encoded", `${kb(seen.encoded_bytes.up)} up, ${kb(seen.encoded_bytes.down)} down`],
 								["Crossed the impaired link", kb(seen.impaired_bytes)],
-								...(scenario.kind === "nat-rebind" && seen.rebinds !== undefined ? [["Observed transport migrations", String(seen.rebinds)] as [string, string]] : []),
-								...(scenario.kind === "nat-rebind" && seen.rebind_ms !== undefined ? [["Kernel rotation", seen.rebind_ms == null ? "Not recorded" : time(seen.rebind_ms)] as [string, string]] : []),
-								...(scenario.kind === "nat-rebind" && seen.rebind_detected_ms !== undefined ? [["Stack detected rotation", seen.rebind_detected_ms == null ? "Not detected" : time(seen.rebind_detected_ms)] as [string, string]] : []),
 							]}
 							versions={adapter.versions}
 							raw={raw}

@@ -133,8 +133,8 @@ type options struct {
 	manifest, events            string
 	peerAudioMS                 float64
 	minLatency, latency         int
+	epoch                       int
 	speed                       float64
-	epoch, recoveryTimeout      int
 }
 
 func (o options) event(name string, at float64) error {

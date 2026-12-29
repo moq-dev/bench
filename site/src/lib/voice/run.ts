@@ -27,10 +27,6 @@ export interface VoiceSeed {
 	presentation: Seed["presentation"] | "room";
 	encoded_bytes: { up: number; down: number };
 	impaired_bytes: number;
-	/** Kernel address rotation and the stack's own detection observation. */
-	rebinds?: number;
-	rebind_ms?: number | null;
-	rebind_detected_ms?: number | null;
 }
 
 type VoiceLink = Omit<Link, "steps"> & {
@@ -47,16 +43,17 @@ export interface VoiceScenario {
 	budget_ms: number;
 	blackout_ms?: number;
 	start_ms?: number;
-	after_ttfa_ms?: number;
-	seed_start_offsets_ms?: number[];
-	seed_after_ttfa_offsets_ms?: number[];
 	placement?: "early" | "mid" | "end";
 	rtt_ms?: number;
 	/** The only metrics this test is scored on. */
 	metrics: string[];
+	/** The link each way, as the first seed had it. */
 	links: { up: VoiceLink; down: VoiceLink };
-	/** The locked impairment schedule for each deterministic seed. */
+	/** The link each way for every seed, in a run whose seeds start their dropouts at different moments. */
 	seed_links?: Record<string, { up: VoiceLink; down: VoiceLink }>;
+	/** How far each seed moves the start of a dropout, from `start_ms` or from half a second into the reply. */
+	seed_start_offsets_ms?: number[];
+	seed_after_ttfa_offsets_ms?: number[];
 }
 
 export interface VoiceAdapter extends Adapter {
@@ -150,11 +147,17 @@ export function middle(seeds: Record<string, VoiceSeed>, keys: string[]): number
 export function conditions(scenario: VoiceScenario): string[] {
 	const link = scenario.links[scenario.direction];
 	const found = facts(link);
+	const seeds = Object.values(scenario.seed_links ?? { all: scenario.links }).map((links) => links[scenario.direction]);
+	/** When a step comes, from the earliest seed to the latest. */
+	const when = (i: number) => {
+		const times = seeds.map(({ steps }) => steps[i].at_s);
+		return [...new Set([Math.min(...times), Math.max(...times)])].join("–");
+	};
 	link.steps.forEach((step, i) => {
 		const next = link.steps[i + 1];
 		if (step.loss_pct > (link.steps[i - 1]?.loss_pct ?? link.loss_pct))
-			found.push(`${step.loss_pct}% loss from ${step.at_s} s${next ? ` to ${next.at_s} s` : ""}`);
-		if (step.new_address) found.push(`New address at ${step.at_s} s`);
+			found.push(`${step.loss_pct}% loss from ${when(i)} s${next ? ` to ${when(i + 1)} s` : ""}`);
+		if (step.new_address) found.push(`New address at ${when(i)} s`);
 	});
 	return found;
 }

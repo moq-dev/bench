@@ -3,34 +3,51 @@
 import json
 import math
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from .. import audio
+from . import registry
 from .align import locate
 
 RATE = 48_000
+EPOCH = registry.SELECTED.number
 
-def _clock(path, samples, min_latency_ms=0):
+
+class AgentClock(NamedTuple):
+    """When the agent took each sample of the caller's speech, in ms after the origin."""
+
+    heard: np.ndarray
+    received: np.ndarray
+    # The first sample of every chunk the stack handed over, or None when the hand-off is all there is.
+    starts: np.ndarray | None
+    origin_ms: float
+
+
+def _clock(path, samples):
     """Parse a monotonic capture clock relative to its declared origin."""
     if path is None:
         return np.arange(samples, dtype=np.float64) / 48, 0.0
-    data = json.loads(Path(path).read_text())
+    return _handoffs(json.loads(Path(path).read_text()), samples)
+
+
+def _origin(data):
     origin = data.get("origin_ms")
-    blocks = data.get("audio")
     if type(origin) not in (int, float) or not math.isfinite(origin):
         raise ValueError("invalid voice timestamps")
-    if blocks is None and "received" in data:
-        data = {**data, "min_latency_ms": min_latency_ms}
-        paced, _, _ = _receipt_clocks(data, samples)
-        return paced, float(origin)
+    return float(origin)
+
+
+def _handoffs(data, samples):
+    origin, blocks = _origin(data), data.get("audio")
     if not isinstance(blocks, list):
         raise ValueError("invalid voice timestamps")
     clock = np.empty(samples)
     if not samples:
         if blocks:
             raise ValueError("timestamps contain audio for an empty capture")
-        return clock, float(origin)
+        return clock, origin
     if not blocks or blocks[0].get("sample") != 0:
         raise ValueError("voice audio timestamps must start at sample zero")
     previous_time = None
@@ -50,47 +67,65 @@ def _clock(path, samples, min_latency_ms=0):
         clock[start:end] = capture - origin + np.arange(end - start) / 48
     if not np.isfinite(clock).all() or np.any(np.diff(clock) <= 0):
         raise ValueError("voice audio clock is not strictly increasing")
-    return clock, float(origin)
-def _receipt_clocks(data_or_path, samples):
-    """Project raw agent chunk receipts onto arrival and one-times playback clocks.
+    return clock, origin
 
-    Agent adapters in Voice Epoch 4 only report when each decoded chunk reached the
-    agent. This shared projection preserves the receiver's reorder/drop decision and
-    applies the same real-time pacing formula to every non-device agent.
-    """
-    data = json.loads(Path(data_or_path).read_text()) if isinstance(data_or_path, (str, Path)) else data_or_path
-    origin = data.get("origin_ms")
-    chunks = data.get("received")
-    if type(origin) not in (int, float) or not math.isfinite(origin) or not isinstance(chunks, list):
+
+def _receipts(data, samples):
+    """Return each chunk's first sample, and when the stack handed it over in ms after the origin."""
+    chunks = data["received"]
+    if not isinstance(chunks, list) or bool(chunks) != bool(samples):
         raise ValueError("invalid voice receipts")
-    if not samples:
-        if chunks:
-            raise ValueError("timestamps contain receipts for an empty capture")
-        return np.empty(0), np.empty(0), float(origin)
     starts = [chunk.get("sample") for chunk in chunks]
     times = [chunk.get("received_ms") for chunk in chunks]
-    if (not starts or starts[0] != 0 or any(type(start) is not int for start in starts)
+    if (any(type(start) is not int for start in starts) or starts[:1] != [0][: len(starts)]
             or any(start >= end for start, end in zip(starts, [*starts[1:], samples]))
-            or starts[-1] >= samples
             or any(type(time) not in (int, float) or not math.isfinite(time) for time in times)):
         raise ValueError("invalid voice receipts")
-    arrival_starts = np.maximum.accumulate(np.asarray(times, dtype=float)) - float(origin)
+    return np.array(starts, dtype=np.int64), np.array(times, dtype=float) - _origin(data)
+
+
+def playout_floor(manifest):
+    """Read the playout floor the agent observed, where null means that its stack applies none."""
+    return manifest["agent"]["min_latency_ms"] or 0
+
+
+def agent_clock(path, samples, floor_ms=None):
+    """Date every sample by when the stack handed over its whole chunk, and by when the agent took it.
+
+    Chunks are used in order, so one waits for any before it. An agent that only gets audio as it
+    plays logs no `received`, because its hand-off is the only time there is. From Epoch 4, every
+    other agent logs nothing else, and this plays its chunks to it at 48 kHz.
+    """
+    data = json.loads(Path(path).read_text()) if path else {}
+    if "received" not in data:
+        heard, origin = _handoffs(data, samples) if path else _clock(None, samples)
+        return AgentClock(heard, heard, None, origin)
+    if EPOCH < 4:
+        heard, origin = _handoffs(data, samples)
+        starts, times = _receipts(data, samples)
+        received = np.repeat(np.maximum.accumulate(times), np.diff([*starts, samples]))
+        # An agent may round a chunk half a sample early onto the end of the one before it.
+        if np.any(received > heard + 1 / 48):
+            raise ValueError("voice audio was handed off before it was received")
+        return AgentClock(heard, np.minimum(received, heard), starts, origin)
+    if "audio" in data:
+        raise ValueError("an agent that logs receipts must leave its playout clock to the harness")
+    if type(floor_ms) is not int or floor_ms < 0:
+        raise ValueError("voice receipts need the agent's observed playout floor")
+    origin = _origin(data)
+    starts, times = _receipts(data, samples)
+    if not samples:
+        return AgentClock(np.empty(0), np.empty(0), starts, origin)
     widths = np.diff([*starts, samples])
-    arrival = np.repeat(arrival_starts, widths)
-    paced_starts = np.empty(len(starts), dtype=float)
-    end = float("-inf")
-    floor = data.get("min_latency_ms", 0)
-    if type(floor) not in (int, float) or not math.isfinite(floor) or floor < 0:
-        raise ValueError("invalid voice playout floor")
-    for index, (start, received) in enumerate(zip(starts, arrival_starts, strict=True)):
-        paced_starts[index] = max(received, end)
-        if index == 0:
-            paced_starts[index] += float(floor)
-        end = paced_starts[index] + widths[index] / 48
-    paced = np.repeat(paced_starts, widths) + np.concatenate(
-        [np.arange(width, dtype=float) / 48 for width in widths]
-    )
-    return paced, arrival, float(origin)
+    received = np.repeat(np.maximum.accumulate(times), widths)
+    # The floor runs from the first arrival, which a reordered packet can make a later chunk's.
+    due = times.copy()
+    due[0] = max(times.min() + floor_ms, times[0])
+    # A chunk plays when it arrives or once the one before it ends: start[i] = max(due[i], start[i-1] + length[i-1]).
+    played = np.maximum.accumulate(due - starts / 48)
+    return AgentClock(np.repeat(played, widths) + np.arange(samples) / 48, received, starts, origin)
+
+
 def _alignment(reference, capture, clock, corpus):
     """Return the alignment shared by every voice scoring path."""
     reference = np.asarray(reference, dtype=np.int16)
@@ -100,9 +135,13 @@ def _alignment(reference, capture, clock, corpus):
     for sample, position in matches.items():
         latency[sample // audio.STEP] = float(clock[position] - sample / 48)
     return matches, latency
+
+
 def _unstamp(samples, corpus):
     pilot = audio.pilot(len(samples), corpus)
     return np.clip(np.asarray(samples, dtype=np.int32) - pilot, -32768, 32767).astype(np.int16)
+
+
 def manifests(directory, captures, workers):
     """Split triples evenly across workers, keeping each capture on one worker."""
     for index in range(min(workers, len(captures))):

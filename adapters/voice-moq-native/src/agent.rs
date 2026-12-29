@@ -109,33 +109,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         settings,
     ))?;
 
-    let mut capture = Capture::default();
-    let recovery_deadline = if args.epoch >= 4 {
-        let origin = args.signaled("utterance").await?["origin_ms"]
-            .as_f64()
-            .context("utterance origin")?;
-        let deadline = origin + args.peer_audio_ms + args.recovery_timeout_ms as f64;
-        let remaining = (deadline - media::monotonic_ms()).max(0.0);
-        Some(tokio::time::Instant::now() + Duration::from_secs_f64(remaining / 1000.0))
+    let mut capture = if args.epoch >= 4 {
+        Capture::receipts_only()
     } else {
-        None
+        Capture::default()
     };
-    let mut stalled = false;
-    loop {
-        let read = if let Some(deadline) = recovery_deadline {
-            match tokio::time::timeout_at(deadline, heard.read()).await {
-                Ok(read) => read?,
-                Err(_) => {
-                    stalled = true;
-                    break;
-                }
-            }
-        } else {
-            heard.read().await?
-        };
-        let Some(read) = read else {
-            break;
-        };
+    while let Some(read) = heard.read().await? {
         let decode::Read::Frame(frame) = read else {
             continue;
         };
@@ -147,39 +126,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             .map(|pcm| i16::from_ne_bytes(*pcm))
             .collect();
         capture.push(media::monotonic_ms(), &samples);
-    }
-
-    if stalled {
-        // Keep the pre-rebind prompt evidence and publish a valid empty reply
-        // observation when the shipped transport never delivered the turn end.
-        let origin_ms = args.signaled("utterance").await?["origin_ms"]
-            .as_f64()
-            .context("utterance origin")?;
-        capture.write(
-            &args.output_dir.join("audio.wav"),
-            &args.output_dir.join("timestamps.json"),
-            json!({"origin_ms": origin_ms, "received": capture.received()}),
-            true,
-        )?;
-        let transport = transport.wait_for(Option::is_some).await?.clone();
-        let mut manifest = json!({
-            "adapter": args.adapter.name(), "mode": "agent", "transport": transport,
-            "topology": if matches!(&hop, Hop::Relay(..)) { "relay" } else { "direct" },
-            "local": local.to_string(), "peer_history": peers.history(),
-            "negotiated_codec": negotiated.codec, "codec": negotiated.codec,
-            "sample_rate_hz": negotiated.sample_rate,
-            "channels": negotiated.channels, "bitrate_bps": negotiated.bitrate_bps,
-            "opus_mode": null, "min_latency_ms": Value::Null, "max_latency_ms": max_latency_ms,
-            "encoder_backend": media::encoder_backend()?, "decoder_backend": heard.name(),
-            "encoded_bytes": {"down": 0}, "tts_handoff_ms": [],
-            "received_bytes": heard.stats().bytes, "versions": {"moq": crate::moq_revision()?},
-            "rebind_detected_ms": Value::Null,
-        });
-        if let Hop::Relay(relay, _, _) = &hop {
-            manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
-            manifest["versions"]["moq-relay"] = relay.version.clone().into();
-        }
-        return args.report(&manifest, &json!({}));
     }
 
     // The caller's turn is over.
@@ -194,7 +140,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         &args.output_dir.join("audio.wav"),
         &args.output_dir.join("timestamps.json"),
         json!({"origin_ms": origin_ms, "received": capture.received()}),
-        args.epoch >= 4,
     )?;
     args.signaled("done").await?;
 
@@ -220,7 +165,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "tts_handoff_ms": tts_handoff_ms,
         "received_bytes": heard.stats().bytes,
         "versions": {"moq": crate::moq_revision()?},
-        "rebind_detected_ms": Value::Null,
     });
     if let Hop::Relay(relay, _, _) = &hop {
         manifest["versions"]["moq-relay"] = relay.version.clone().into();

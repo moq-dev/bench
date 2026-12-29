@@ -535,8 +535,34 @@ class Runner(Folder):
             ("audio", "audio_coverage_pct", 97.99), ("audio", "silence_pct", 2.01),
             ("av_sync", "lip_sync_ms", None),
         ):
-            with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError):
+            with self.subTest(key=key), patch.dict(good[section], {key: value}), self.assertRaises(ValueError) as raised:
                 bundle.clean(good, bundle.metrics(good))
+            if key == "audio_coverage_pct":
+                self.assertIn("got 97.99", str(raised.exception))
+
+        # accept() attaches cell, seed, summary metrics, and player stats on Clean failure.
+        from . import __main__ as runner
+        cell = Cell("moq-js-direct", "bufferbloat", "clean", "sender")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work, destination = root / "work", root / "graded"
+            (work / "evidence").mkdir(parents=True)
+            destination.mkdir()
+            bad = report()
+            bad["audio"]["audio_coverage_pct"] = 96.5
+            (destination / "report.json").write_text(json.dumps(bad))
+            (work / "evidence/adapter.json").write_text(json.dumps({
+                "decoded_sizes": {"1280x720": 1},
+                "player": {"audio": {"underruns": 2, "skips": 1}},
+            }))
+            (work / "evidence/impairment.report.json").write_text(json.dumps({"seed": 2}))
+            (work / "timestamps.json").write_text(json.dumps({"video": [{"width": 1280, "height": 720}]}))
+            with self.assertRaisesRegex(ValueError, r"audio\.audio_coverage_pct >= 98 \(got 96\.5\)") as raised:
+                runner.accept(cell, work, destination)
+            note = "\n".join(getattr(raised.exception, "__notes__", ()))
+            self.assertIn("cell=moq-js-direct/bufferbloat/clean/sender seed=2", note)
+            self.assertIn("'audio.audio_coverage_pct': 96.5", note)
+            self.assertIn("'skips': 1", note)
 
     def test_latency_budget_contract(self):
         game = Cell("webrtc-chrome-p2p", "bufferbloat", "av-bloat", "sender", 200, 1000)

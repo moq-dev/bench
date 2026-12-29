@@ -5,7 +5,7 @@
 #   label, about, short      what readers see. `short` names it beside another metric.
 #   table                    the table it belongs to, from `tables` below
 #   unit, better             `better` is lower, higher or none. `none` is a cost to weigh, not a score.
-#   objective                true only for delivery completeness, which may be shaded (AGENTS.md rule 7)
+#   objective                true only for delivery completeness, which may be shaded. Protocol identity is neutral (AGENTS.md rule 7)
 #   scale                    fixed ends for a score that has them
 #   with                     metrics that must be shown wherever this one is (AGENTS.md rule 6)
 #   kinds, not               only these kinds of scenario score it, or every kind but these

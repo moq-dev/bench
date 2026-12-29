@@ -156,10 +156,12 @@ def measured(run_id: str) -> str:
 
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m publish", description=__doc__)
+    registry.choose(parser)
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add(name, text, *, suite=True):
         command = commands.add_parser(name, help=text)
+        registry.choose(command)
         if suite:
             command.add_argument("--suite", choices=SUITES, default="av", help="what the bundle measured (default: %(default)s)")
         return command
