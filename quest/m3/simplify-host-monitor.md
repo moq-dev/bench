@@ -24,6 +24,18 @@ Decided 2026-12-24 (maintainer, `/quest-plan`):
   20 ms steal / 100 ms outside-CPU thresholds up front; drop this quest and keep
   the 400 Hz `schedstat` profiler).
 
+Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit):
+
+- ✅ Leave PR `#246`'s 100–200 Hz `Outside` scanner untouched through the A/V
+  Epoch 1 launch (do not patch `#246`'s 1-scan zombie `lost_ns` bug in place),
+  then calibrate this 1 Hz monitor from post-vCPU-pinning `nixos` runs
+  ([kixel-ai/dotfiles#1943](https://github.com/kixel-ai/dotfiles/issues/1943)
+  pinned each `public-bench` VM vCPU 1:1 on Dec 29 00:12Z), delete `#246`'s
+  `Outside`/`Waits`/`runner/doctor.py:96-98` `/proc` walk, and update PR
+  `#274`'s `host.verify_log()` to the 1 Hz schema in the same PR (rejected:
+  churn `runner/host.py` before A/V launch; drop `#239` permanently and keep
+  the 486-line 100–200 Hz scanner).
+
 Implementation steps:
 
 - Inspect recorded full-matrix runs on the dedicated `nixos` VM first: verify
@@ -44,9 +56,12 @@ Implementation steps:
   per-thread wait rule), while keeping unscored live Voice suites at `1000` ms,
   so a supervisor stall cannot lengthen a 500 ms blackout unnoticed without
   making unscored live suites flake on busy hosts.
-- Delete `Files`, `own_choice`, `outside`, `Thread`, `Waits`, and the 10 ms /
-  2.5 ms polling loop in `runner/host.py`, plus the `RunQueue` unit tests in
-  `runner/test_runner.py`.
+- Delete `Files`, `Outside`, `own_choice`, `outside`, `Thread`, `Waits`, and
+  the 10 ms / 2.5 ms polling loop in `runner/host.py` (plus PR `#246`'s
+  `/proc/1/stat` check in `runner/doctor.py:96-98` and the `RunQueue` unit
+  tests in `runner/test_runner.py`), and update `runner/host.py:verify_log()`
+  (added in PR `#274`) and `publish/synthetic.py:host_log()` to validate the 1
+  Hz `steal_s`/`capture_cpu_s`/`iowait_s` schema cleanly.
 - Add unit tests covering single-second steal spikes, outside-CPU spikes,
   tightened `STEP_LATE_MS`, `exclusive()`, `host.jsonl` emission, clock
   regression detection, sustained saturation voiding, and non-zero child exit
@@ -55,6 +70,10 @@ Implementation steps:
   steal/outside-CPU checks, tightened `STEP_LATE_MS`, and dedicated-VM
   isolation.
 - Run `just check`.
+
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes `runner/host.py` through A/V Epoch 1 launch and produces post-vCPU-pinning `nixos` calibration data
 
 ## Hosts
 

@@ -2,11 +2,12 @@
 
 ## Goal
 
-Cut p50 wall-clock time of the three slowest single-threaded PR unit test suites
-(`voice-corpus` 88–102 s, `publish` 47–74 s, `grader` 38–53 s) materially
-(target: <20 s each on `azure-arm` / `desktop`, ~2–4× speedup overall) while
-preserving every existing behavioral assertion, determinism check, and coverage
-guarantee.
+Cut p50 wall-clock time of the three slowest single-threaded unit test suites
+(`voice-corpus` 88–102 s, `publish` 47–74 s, `grader` 38–53 s) by ~2–3× using
+clean, maintainable parallelism and dead-work removal (preserving PR `#274`'s
+no-hardlink synthetic bundle invariant and avoiding brittle module-setup
+pre-forking) so `just ci` stays fast on every core PR while preserving every
+behavioral assertion, determinism check, and coverage guarantee.
 
 ## Plan
 
@@ -49,6 +50,17 @@ Settled decisions (2026-12-28, agent audit & review round 1):
 - ✅ Keep `grader/voice-calibrate --verify` (`voice-corpus-live`) behavior 100%
   unchanged (`include_stretch=True` default on `alignment_row`).
 
+Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit):
+
+- ✅ Keep this quest (do not drop it just because PR `#287` made `just check`
+  diff-scoped — `just ci` still runs `voice-corpus`, `grader`, and `publish`
+  on nearly every core edit), but re-scope it to the clean, hack-free ~2–3×
+  wins (`include_stretch=False`, explicit `full_scan_blocks`, fake-S3 shutdown
+  poll fix, bounded worker pools, and no-hardlink-safe in-memory hashing
+  compatible with PR `#274`), dropping the arbitrary `<20 s` wall-clock target
+  and module-setup background pre-forking (rejected: drop the quest completely;
+  keep brittle module-setup pre-forking to chase `<20 s`).
+
 Implementation steps:
 
 - **Speed up `voice-corpus` (`grader/test_voice.py`, `grader/voice/calibrate.py`)**:
@@ -73,11 +85,13 @@ Implementation steps:
   - Parallelize independent A/V and Voice bundle builds + checks in
     `FullMatrix.test_every_cell_is_required`, independent A/V and Voice bundle
     builds + the two determinism passes (`render("first")` and `render("again")`)
-    in `Reports.test_both_suites`, and remove hot-loop overhead inside
-    `synthetic.bundle()` / `synthetic_voice.bundle()` (e.g., avoiding redundant
-    re-parsing/re-hashing of hardlinked shared files and caching pure
-    per-profile computations) while keeping `FullMatrix` unmarked
-    (`kind="published"`) and `Reports` marked (`kind="synthetic"`).
+    in `Reports.test_both_suites`, eliminate the fake S3 server's 0.5 s shutdown
+    poll delay in `publish/test_publish.py`, and remove hot-loop overhead
+    inside `synthetic.bundle()` / `synthetic_voice.bundle()` (such as hashing
+    each distinct body once in memory while still writing independent regular
+    files so every seed satisfies PR `#274`'s no-hardlink check) while keeping
+    `FullMatrix` unmarked (`kind="published"`) and `Reports` marked
+    (`kind="synthetic"`).
 - **Speed up `grader` (`grader/test_golden.py`, `grader/voice/align.py`, `grader/audio.py`)**:
   - Add an optional `full_scan_blocks: int | None = None` parameter to
     `grader/voice/align.py:locate()` (defaulting to `FULL_SCAN_BLOCKS` at call
@@ -92,19 +106,25 @@ Implementation steps:
   - Run the four independent alignment calls (40 s local, 40 s full, 70 s local,
     70 s full) in `test_long_alignment_matches_full_scan_reference` and the two
     independent `grade()` calls (`threads=None` vs `threads=1`) in
-    `test_missing_tail_replay` concurrently using a bounded
-    `ThreadPoolExecutor(min(4, os.cpu_count() or 1))` (with zero shared mutable
-    globals), plus parallelize independent VMAF/ViSQOL subprocess subtests in
-    `Golden` where subprocess execution dominates wall time.
+    `test_missing_tail_replay` concurrently using a bounded worker pool capped
+    to `min(4, os.cpu_count() or 1)` (with zero shared mutable globals and no
+    module-import/module-setup background pre-forking), plus parallelize
+    independent VMAF/ViSQOL subprocess subtests in `Golden` where subprocess
+    execution dominates wall time.
   - Keep every existing assertion, synthetic defect, barcode test, and
     determinism invariant unchanged.
 - **Validation**:
   - Time `python3 -m unittest -v grader.test_voice`,
     `python3 -m unittest -v grader.test_golden`, and
     `python3 -m unittest -v publish.test_publish` before and after on Linux,
-    confirming each suite drops below ~20 s p50 on `azure-arm` / `desktop` with
-    peak RSS <= 1.2 GiB and zero flaky or weakened checks.
+    confirming a clean ~2–3× wall-clock reduction with peak RSS <= 1.2 GiB,
+    byte-identical synthetic bundles passing PR `#274`'s no-hardlink checks,
+    and zero flaky or weakened checks.
   - Run `just check` and `just ci`.
+
+## Required
+
+- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - edits `grader/audio.py:locate()` and `grader/voice/align.py` used by A/V `grader/grade.py:104`, so wait until A/V Epoch 1 launches to keep the A/V rehearsal path frozen
 
 ## Hosts
 

@@ -13,5 +13,7 @@ launches.
 Every quest in `m3` preserves published epoch-1 evidence schemas and keeps
 genuinely useful test, calibration, visual, and local-preview capabilities
 intact while deleting real duplication and unnecessary toolchains. Quests run
-independently in parallel unless an upstream `moq-dev/moq` dependency gates
-retirement.
+independently in parallel unless gated on
+[Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md)
+(to keep the A/V launch path frozen until Epoch 1 publishes) or an upstream
+`moq-dev/moq` dependency.
