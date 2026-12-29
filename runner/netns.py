@@ -35,6 +35,14 @@ def netem_seed(profile: dict, direction: str) -> int:
     return seed
 
 
+def verify_backend(key: str, name) -> None:
+    """Require a named software codec implementation on the capture host."""
+    if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
+        raise mismatch(key, "observed backend", name, f"missing {key} backend")
+    if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
+        raise mismatch(key, "software backend", name, f"hardware {key} backend")
+
+
 @dataclass(frozen=True)
 class Link:
     """One veth end. Its egress queue impairs the direction it sends."""
@@ -388,14 +396,14 @@ class PhaseSupervisor:
         setup(self.namespace, links["up"].interface, far.interface)
 
     @contextmanager
-    def peer(self, command: Command, *, announce: bool = False) -> Iterator[subprocess.Popen]:
+    def peer(self, command: Command, *, announce: bool = False, env=None) -> Iterator[subprocess.Popen]:
         """Voice binds before the caller can start. A/V starts its clock before either role."""
         options = dict(stdout=subprocess.PIPE, bufsize=0) if announce else {}
         self.started = now()
-        with process(["ip", "netns", "exec", self.namespace, *command], **options) as peer:
+        with process(["ip", "netns", "exec", self.namespace, *command], env=env, stdin=subprocess.DEVNULL, **options) as peer:
             yield peer
 
-    def run(self, peer: subprocess.Popen, command: Command, *,
+    def run(self, peer: subprocess.Popen, command: Command, *, env=None,
             read_anchor: Callable[[float], float | None], phases: int,
             scheduled: Callable[[int, float], float], apply: Callable[[int, float], bool],
             sample: Callable[[float], None] | None = None, caller_budget_ms: float | None = None,
@@ -409,7 +417,7 @@ class PhaseSupervisor:
         started = now() if caller else self.started
         anchor = drain = None
         phase = 0
-        with process(command) as local:
+        with process(command, env=env, stdin=subprocess.DEVNULL) as local:
             for running in watch(peer, local):
                 if caller_budget_ms is not None and now() >= started + caller_budget_ms:
                     raise TimeoutError("Voice capture exceeded its profile deadline")

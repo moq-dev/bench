@@ -20,19 +20,10 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 
 Implementation steps:
 
-- **Stage `profiles/voice-epoch-4/policy.toml` and `--epoch` adapter forwarding
-  if not yet created by a sibling Epoch 4 quest**:
-  - If `profiles/voice-epoch-4/policy.toml` and `staged = 4` (`[epochs.4]`,
-    `schema_version = 21`) in `profiles/voice/epochs.toml` are not yet on
-    `main`, copy `profiles/voice-epoch-3/policy.toml` with `epoch = 4` and
-    register `staged = 4` (leaving `active = 3` and `profiles/voice-epoch-3/`
-    untouched), so all five Voice Epoch 4 quests can land concurrently in any
-    order.
-  - Ensure `runner/voice/network.py` forwards `--epoch` (or an explicit Epoch 4
-    behavior flag) to Voice adapters and gate the PulseAudio room path in
-    `adapters/voice-moq-js` on `--epoch 4` (keeping active Voice Epoch 3's
-    existing Web Audio room untouched for the monthly cron until
-    [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)
+- **Gate Epoch 4 MoQ JS room routing so active Voice Epoch 3 stays immutable**:
+  - Gate the PulseAudio room path in `adapters/voice-moq-js` on `--epoch 4`
+    (keeping active Voice Epoch 3's existing Web Audio room untouched for the
+    monthly cron until [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)
     flips `active = 4` and deletes the old Web Audio `ConvolverNode` room from
     `adapters/voice-moq-js/page.js`).
 - **Unify all browser Voice rows onto `adapters/chromium/room.py` in Epoch 4**:

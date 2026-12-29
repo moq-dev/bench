@@ -165,10 +165,16 @@ def hop(args, process):
 
 def accept(args, listener, port):
     """Report the impaired role's address as it reached this end's socket."""
-    remote = listener.find(rf"accepted host=\S* ip=({re.escape(args.peer_ip)}:\d+) ")[1]
+    remote, alpn = listener.find(rf"accepted host=\S* ip=({re.escape(args.peer_ip)}:\d+) alpn=(\S+)$").groups()
+    if alpn == "h3":
+        transport = "webtransport"
+    elif alpn == "moql" or alpn.startswith(("moq-lite-", "moqt-")):
+        transport = "quic"
+    else:
+        raise ValueError(f"unexpected MoQ ALPN {alpn}")
     seen = dict(local=f"{args.local_ip}:{port}", remote=remote)
     publish(args.control_dir / "accepted.json", seen)
-    return seen
+    return seen, transport
 
 
 def reports(process):
@@ -223,15 +229,14 @@ def playback(path):
     return [record for record in records if record.get("type") == "frame"], records[-1]
 
 
-def ladder(final, catalog):
-    """Join the live catalog with what the publisher sent of each video rendition."""
+def ladder(catalog, final=None):
+    """The player reports the catalog, the publisher only its transmitted rungs."""
     video = sorted(catalog["video"]["renditions"].items(), key=lambda item: item[1]["codedWidth"])
-    return dict(
-        catalog_renditions=[dict(name=name, codec=entry["codec"], width=entry["codedWidth"],
-                                 height=entry["codedHeight"]) for name, entry in video],
-        active_renditions=[dict(name=name, frames_sent=sent["frames"], bytes_sent=sent["bytes"])
-                           for name, _ in video if (sent := final["renditions"][name]).get("frames")],
-    )
+    if final is None:
+        return dict(catalog_renditions=[dict(name=name, codec=entry["codec"], width=entry["codedWidth"],
+                                             height=entry["codedHeight"]) for name, entry in video])
+    return dict(active_renditions=[dict(name=name, frames_sent=sent["frames"], bytes_sent=sent["bytes"])
+                                   for name, _ in video if (sent := final["renditions"][name]).get("frames")])
 
 
 def send(args, stack, work, connection):
@@ -425,7 +430,10 @@ def run(args, stack, work):
     if args.role == "impaired":
         manifest["hop"] = hop(args, endpoint)
     else:
-        manifest["accepted"] = accept(args, relay or endpoint, port)
+        manifest["accepted"], transport = accept(args, relay or endpoint, port)
+        if not relay:
+            # The media endpoint itself accepted the impaired socket.
+            manifest.update(topology="direct", transport=transport)
     if args.role == "impaired" or args.relay:
         link = session(endpoint)
         manifest.update(transport=link["transport"], moq_version=link["version"])
@@ -452,13 +460,13 @@ def run(args, stack, work):
     if args.sending:
         observed, final = sent(args, endpoint, reader)
         manifest.update(observed)
-        if args.relay:
-            manifest["ladder"] = ladder(final, await_file(control / "catalog.json"))
         # The relay, not the publisher, offers the media to an impaired receiver.
         if not (args.relay and direction == "down"):
             manifest["encoded_bytes"] = {direction: sum(r.get("bytes", 0) for r in final["renditions"].values())}
     else:
         manifest.update(received(args, endpoint, work, clocks))
+    if args.relay:
+        manifest["ladder"] = ladder(await_file(control / "catalog.json"), final if args.sending else None)
     if relay:
         await_file(control / "received")
         if direction == "down":

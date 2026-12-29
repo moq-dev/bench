@@ -42,11 +42,19 @@ Implementation steps:
     `capture_settings`, verifies `echoCancellation: false` on MoQ JS, and
     clearly separates working AEC3 rows from the uncancelled baseline (`#250`).
   - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`).
+  - Rows that can skip late speech run every caller test at 100 ms, 1 s (the
+    default) and 5 s, and caller and reply dropouts both last 0.5 and 1.5 s
+    (`#270`).
 - **Verify site & report backward compatibility**:
   - Build the site locally with retained Voice Epochs 1–3 alongside the staged
     Voice Epoch 4 bundle and verify every page, chart, audio player, and
     `publish report` output renders cleanly (including older Epochs 1–3
     `run.json` files without embedded table metadata).
+- **Rename what the active epoch names, in the cutover commit**:
+  `tts-blackout-2000` becomes `tts-blackout-1500`, and `-max-150` / `-max-3000`
+  become `-max-100` / `-max-5000`, in `runner/quick.py`, the Voice adapters'
+  `test_live.py`, `runner/test_voice*.py`, `publish/test_publish.py`,
+  `runner/fixtures/tc.json`, and both READMEs' limits and scenario lists.
 - **Cut over active default safely with atomic rollback**:
   - Once the pre-cutover `--epoch 4` `nixos` rehearsal is green, flip
     `active = 4` in `profiles/voice/epochs.toml` (leaving
@@ -68,9 +76,6 @@ Implementation steps:
 ## Required
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
-- [Voice Epoch 4: add deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - per-seed blackout offsets must land before rehearsal
-- [Voice Epoch 4: enforce shipped-only nat-rebind and score non-recovery](/quest/m3/voice-epoch-4-nat-rebind.md) - shipped-only `nat-rebind` and non-recovery scoring must land before rehearsal
-- [Voice Epoch 4: centralize agent-side uplink arrival and playout clocks](/quest/m3/voice-epoch-4-agent-clocks.md) - centralized agent clocks must land before rehearsal
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - unified AEC room and `#250` calibration must land before rehearsal
 
 ## Hosts

@@ -14,7 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from grader.report import EPOCH, SCHEMA_VERSION
-from runner.bundle import METRICS, clean, fingerprint, index, metrics, summarize
+from runner import host
+from runner.bundle import METRICS, clean, fingerprint, index, metrics, regular, summarize
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
 from runner.transport import verify
@@ -90,9 +91,9 @@ def judging(cell, seed: int):
         raise ValueError(f"{cell.path}/{seed}: {error}") from error
 
 
-def evidence(path: Path, fingerprint, profile: str, *names: str, preview=False) -> tuple[dict[str, str], list]:
+def evidence(root: Path, path: Path, fingerprint, profile: str, *names: str, preview=False) -> tuple[dict[str, str], list]:
     """Hash exactly the evidence that ships, from a capture of this profile. Return the named files' JSON too."""
-    hashes = fingerprint(path)
+    hashes = fingerprint(path, root=root)
     extra = {file.name for file in path.iterdir()} - hashes.keys()
     if preview:
         extra.discard(".verified.json")
@@ -108,8 +109,9 @@ def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, 
     path = root / cell.path / str(seed)
     with judging(cell, seed):
         hashes, (manifest, impairment, presentation, report) = evidence(
-            path, fingerprint, cell.profile(seed),
+            root, path, fingerprint, cell.profile(seed),
             "adapter.json", "impairment.report.json", "presentation.json", "report.json", preview=preview)
+        host.verify_log(path / "host.jsonl", POLICY["min_idle_pct"])
         verdict = impairment.pop("verdict", None)
         # The runner compared origin_ms with timestamps.json, which is too large to publish.
         try:
@@ -170,15 +172,30 @@ def check(root: Path) -> tuple[dict[Cell, dict[int, dict]], dict[str, str]]:
 
 def complete(root: Path, cells, seeds, capture, index) -> tuple[dict, dict[str, str]]:
     """Require every seed of every cell to pass, and nothing else to be in the bundle. Works for any suite."""
-    if not (root / "index.json").is_file():
+    if root.is_symlink():
+        raise ValueError("refusing a symlinked bundle")
+    if not root.is_dir() or not regular(root / "index.json"):
         raise ValueError(f"{root} has no index.json, so the runner did not finish the full matrix")
+    # Inspect even unexpected directories before reading any of the supplied files.
+    base = root.resolve()
+    found, pending = set(), [root]
+    while pending:
+        for entry in pending.pop().iterdir():
+            if entry.is_symlink() or not entry.resolve().is_relative_to(base):
+                raise ValueError(f"unsafe bundle path: {entry}")
+            if entry.is_dir():
+                pending.append(entry)
+            elif regular(entry):
+                found.add(str(entry.relative_to(root)))
+            else:
+                raise ValueError(f"expected a regular file without links: {entry}")
     completed, captures, files = {}, {}, {}
     for cell in cells:
         captures[cell] = {}
         for seed in seeds:
             completed[cell, seed], captures[cell][seed] = capture(root, cell, seed)
             files.update({f"{cell.path}/{seed}/{name}": value for name, value in completed[cell, seed].items()})
-    extra = {str(file.relative_to(root)) for file in root.rglob("*") if not file.is_dir()} - files.keys() - {"index.json"}
+    extra = found - files.keys() - {"index.json"}
     if extra:
         raise ValueError(f"unexpected files in the bundle: {sorted(extra)[:5]}")
     # Recompute the summaries, since index.json is the only file no hash covers.
@@ -228,7 +245,7 @@ def handed_over(text: str) -> dict:
     host = json.loads(text)
     if (type(host) is not dict or {key: type(value) for key, value in host.items()} != HOST
             or not all(str(value).isprintable() and len(str(value)) <= 100 for value in host.values())):
-        # Never quote it. It could be a link to a file of this machine, and the workflow's log is public.
+        # Never quote untrusted host text in the public workflow log.
         raise ValueError(f"expected {', '.join(HOST)} of the host that measured")
     return host
 

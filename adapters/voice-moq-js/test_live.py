@@ -25,6 +25,8 @@ def offset(signal, reference):
 
 
 class MoqJs(Live):
+    # Eight calls peaked at 4.57 GiB cgroup RSS on x64, while four calls peaked at 2.73 GiB.
+    MAX_CAPTURE_CONCURRENCY = 4
     CELLS = tuple(VoiceCell(row, scenario) for row in ROWS for scenario in SCENARIOS
                   if (row, scenario) != ("moq-js-relay", "tts-blackout-500"))
     # At 6x, synthesis reaches halfway 458 ms after loss is due and leads playout by <10 s.
@@ -105,7 +107,7 @@ class MoqJs(Live):
                 folder / "audio.wav", folder / "source" / VOICE_ROLES[POLICY["uplink_asset_id"]][1], folder / "downlink.wav"))
             rir = read_wav(folder / "source" / ROOM)
             events = {event["event"]: event["monotonic_ms"]
-                      for event in map(json.loads, (folder / "caller.events.jsonl").read_text().splitlines())}
+                      for event in map(json.loads, (folder / "caller/caller.events.jsonl").read_text().splitlines())}
             spoke_at = events["utterance_started"]
             self.assertAlmostEqual(spoke_at - events["first_playout"], AEC["far_lead_ms"], delta=10)
             # The room hears the reply when the caller does, and nothing cancels it.

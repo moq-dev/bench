@@ -118,9 +118,24 @@ func (a *agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	deadline := make(chan struct{})
+	var timer *time.Timer
 	for {
 		data, m, err := hear(ctx, ws)
 		if err != nil {
+			select {
+			case <-deadline:
+				return nil
+			default:
+			}
+			if a.epoch >= 4 && a.origin != 0 && timer != nil {
+				// A moved caller closes the old leg. Keep the agent alive only
+				// through the same post-utterance recovery window, then flush.
+				<-deadline
+				return nil
+			}
 			if a.tcp != nil && websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 				return nil
 			}
@@ -136,7 +151,17 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 			a.received += len(data)
 		case m.Type == "start" && a.origin == 0:
 			a.origin = m.At
+			if timer == nil && a.epoch >= 4 {
+				timer = time.AfterFunc(time.Duration(a.peerAudioMS+float64(a.recoveryTimeout))*time.Millisecond, func() {
+					close(deadline)
+					cancel()
+				})
+			}
 		case m.Type == "end" && a.origin != 0 && a.burst == 0:
+			if timer != nil {
+				timer.Stop()
+				timer = nil
+			}
 			a.receiptLag = now() - m.At
 			if err := a.speak(ctx, ws); err != nil {
 				return err
@@ -202,9 +227,9 @@ func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 
 // runAgent answers one caller, announcing its bound address on ready.
 func runAgent(ctx context.Context, o options, ready io.Writer) error {
-	a := &agent{options: o, done: make(chan error, 1)}
+	a := &agent{options: o, done: make(chan error, 1), handoffs: []float64{}}
 	var err error
-	if a.reply, err = readWAV(filepath.Join(o.input, o.downlink+".wav")); err != nil {
+	if a.reply, err = readWAV(o.inputAudio); err != nil {
 		return err
 	}
 	if a.codec, err = newCodec(protocols[o.adapter]); err != nil {
@@ -245,16 +270,16 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 		return err
 	}
 	clock := map[string]any{"origin_ms": a.origin, "received": a.speaker.receipts}
-	if err := a.speaker.write(filepath.Join(o.output, "audio.wav"), filepath.Join(o.output, "timestamps.json"), clock); err != nil {
+	if err := a.speaker.write(filepath.Join(o.output, "audio.wav"), filepath.Join(o.output, "timestamps.json"), clock, o.epoch >= 4); err != nil {
 		return err
 	}
-	if a.sent == 0 {
+	if a.sent == 0 && o.epoch < 4 {
 		return errors.New("no reply sent")
 	}
 	return o.report(a.protocol, a.latency, a.codec.describe(), map[string]any{
 		"mode": "agent", "local": local.String(), "peer_history": a.peers,
 		"encoded_bytes": map[string]int{"down": a.sent}, "received_payload_bytes": a.received,
 		"payload_bitrate_bps": observed(a.sent, a.frames), "end_receipt_lag_ms": a.receiptLag, "tcp": a.tcp,
-		"tts_handoff_ms": a.handoffs,
+		"tts_handoff_ms": a.handoffs, "rebind_detected_ms": nil,
 	}, map[string]any{"burst_origin_ms": a.burst})
 }

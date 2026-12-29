@@ -22,14 +22,9 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 
 Implementation steps:
 
-- **Stage `profiles/voice-epoch-4/policy.toml` if not yet created by a sibling
-  Epoch 4 quest**:
-  - If `profiles/voice-epoch-4/policy.toml` and `staged = 4` (`[epochs.4]`,
-    `schema_version = 21`) in `profiles/voice/epochs.toml` are not yet on
-    `main`, copy `profiles/voice-epoch-3/policy.toml` with `epoch = 4` and
-    register `staged = 4` (leaving `active = 3` and `profiles/voice-epoch-3/`
-    unchanged until [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)),
-    so all five Voice Epoch 4 quests can land concurrently in any order.
+- **Stage `profiles/voice-epoch-4/policy.toml`** (registered as `staged` in
+  `profiles/voice/epochs.toml` while keeping active Voice Epoch 3 unchanged
+  until [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)).
 - **Fix pilot vs. `buzz_ms` and ViSQOL (`#251`)**:
   - In `grader/audio.py` and `grader/stamp.py`, select a Voice Epoch 4 pilot
     chip length coprime to 128 samples (e.g., 7 or 9 samples at 48 kHz,
