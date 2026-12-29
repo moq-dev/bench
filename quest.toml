@@ -50,7 +50,7 @@ run = "python3 -m unittest -v adapters.test_install_scripts"
 
 [tests.simulcast]
 tier = "pr"
-paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock"]
+paths = ["runner/__init__.py", "runner/test_simulcast.py", "runner/simulcast.py", "runner/netns.py", "runner/matrix.py", "profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock"]
 run = "python3 -m unittest -v runner.test_simulcast"
 
 [tests.voice-corpus]
