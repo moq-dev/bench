@@ -128,6 +128,5 @@ Implementation steps:
 
 ## Related
 
-- [Require per-role component pins and bilateral runtime checks in Voice adapter.json](/quest/m3/harden-voice-manifest-contract.md) - sibling Voice `adapter.json` contract hardening
 - [Unify capture, resume, and publish seed verification across A/V and Voice](/quest/m3/unify-seed-bundle-verification.md) - cross-checks `decoded_sizes` against `timeline.jsonl` and `report.json` at publish time
 - [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - inherits the hardened `Row` ownership and `merge()` rules for Epoch 2 playback arms
