@@ -174,6 +174,9 @@ because they have no skip ceiling to set. The runner refuses duplicate
   so neither is quoted alone. Both are `null` together when `>= 200 ms` of the
   ending is missing.
 
+Clean gates apply to the `clean` scenario in Epochs 2 and 3. From Epoch 4 they also
+apply to `clean-max-*`, and every Clean cell of a run passes before an impaired one starts.
+
 ## Impairment and netem
 
 Voice uses the same unprivileged Linux `veth` + `tc netem` backend as A/V,
@@ -215,8 +218,8 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
 | `runner` | When the player hands each buffer to output | Adds 30 ms |
 | `browser` | When Chromium plays the buffer, with `presentation: {"audio_output_ms": 30}` in the manifest | Changes nothing; refuses any other device |
 
-- Agent `timestamps.json` always holds hand-off times (including Chromium
-  agents); an agent manifest with `presentation` voids the run. A clock wait
+- Agent `timestamps.json` holds hand-off times in `audio` (including Chromium
+  agents, but see the staged Epoch 4 below); an agent manifest with `presentation` voids the run. A clock wait
   `>= 2 ms` inside a 10 ms step breaks playback per the
   [grader rules](../../grader/README.md#output-and-formulas).
 - An agent that queues speech behind what it is still playing also logs
@@ -227,6 +230,11 @@ at agent hand-off with no device delay (an agent feeds an ASR, not a speaker).
   hands audio over only as it plays, so `VoiceRow.browser_agent` rows log no
   `received` array and both numbers are equal; the runner rejects a capture
   that logs `received` on a browser-agent row or omits it on another.
+- From staged Epoch 4 (schema 21), `received` replaces `audio` for those agents. They run no
+  48 kHz playout clock, and the runner rejects one that logs it. The harness makes that clock in
+  [`grader/voice/clock.py`](../../grader/voice/clock.py) from the arrivals and the floor in
+  `agent.min_latency_ms`, the same way for every row. Pion's queue still drops
+  packets that come after their turn, because Pion has no jitter buffer.
 - Read `audio_output_ms` from a running `AudioContext.outputLatency`. Chromium
   rounds it to 1 ms with microphone permission and 8 ms without, so grant
   permission.

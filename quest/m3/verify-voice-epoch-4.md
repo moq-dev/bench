@@ -122,7 +122,6 @@ Implementation steps:
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - unified AEC room and `#250` calibration must land before rehearsal
-- [Voice Epoch 4: shared harness agent clocks, speech_arrived_ms fix, and Clean sweep gate](/quest/m3/voice-epoch-4-agent-clocks.md) - shared clocks, `speech_arrived_ms` fix, and Clean sweep gating must land before rehearsal
 - [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) must land before rehearsal
 - [Voice Epoch 4: add reply added-delay metric and start-of-reply dropouts](/quest/m3/voice-epoch-4-reply-dropout-metrics.md) - start + mid reply dropouts and `downlink.added_delay_ms` (`#269`) must land before Epoch 4 rehearsal
 

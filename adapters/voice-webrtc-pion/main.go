@@ -124,7 +124,10 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	if err := writeWAV(filepath.Join(c.OutputDir, name+".wav"), p.speaker.pcm); err != nil {
 		return err
 	}
-	stamps := map[string]any{"origin_ms": origin, "audio": p.speaker.blocks}
+	stamps := map[string]any{"origin_ms": origin}
+	if !p.speaker.receiptsOnly {
+		stamps["audio"] = p.speaker.blocks
+	}
 	if name == "audio" {
 		stamps["received"] = p.speaker.receipts
 	}
@@ -196,6 +199,7 @@ func (c *config) agent(ctx context.Context) error {
 		return err
 	}
 	defer p.Close()
+	p.speaker.receiptsOnly = c.Epoch >= 4
 
 	var handoffs []float64
 	replied := make(chan error, 1)

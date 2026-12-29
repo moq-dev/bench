@@ -15,7 +15,7 @@ from .. import audio, perceptual
 from ..report import percentiles
 from ..stamp import VOICE_MANIFEST
 from .align import locate
-from .clock import _alignment, _clock, _unstamp, manifests
+from .clock import _alignment, _clock, _unstamp, agent_clock, playout_floor
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
 from .report import EPOCH, SCHEMA_VERSION, SUITE, TURN_LOSS_MS, serialize
@@ -35,36 +35,6 @@ def word_error_rate(reference, hypothesis):
     """Return word error rate as a fraction."""
     ref = normalize(reference)
     return len(word_errors(ref, normalize(hypothesis))) / max(len(ref), 1)
-
-
-
-
-
-
-def _received(path, clock):
-    """Date every sample by when the stack handed its whole chunk to the agent.
-
-    Chunks are used in order, so one waits for any before it. An agent that only gets audio as it
-    plays logs no `received`, because its hand-off is the only time there is.
-    """
-    log = json.loads(Path(path).read_text()) if path else {}
-    if "received" not in log:
-        return clock
-    chunks = log["received"]
-    if not isinstance(chunks, list) or bool(chunks) != bool(len(clock)):
-        raise ValueError("invalid voice receipts")
-    starts = [chunk.get("sample") for chunk in chunks]
-    times = [chunk.get("received_ms") for chunk in chunks]
-    if (any(type(start) is not int for start in starts) or starts[:1] != [0][: len(starts)]
-            or any(start >= end for start, end in zip(starts, [*starts[1:], len(clock)]))
-            or any(type(time) not in (int, float) or not math.isfinite(time) for time in times)):
-        raise ValueError("invalid voice receipts")
-    latest = np.maximum.accumulate(np.array(times, dtype=float)) - log["origin_ms"]
-    received = np.repeat(latest, np.diff([*starts, len(clock)]))
-    # An agent may round a chunk half a sample early onto the end of the one before it.
-    if np.any(received > clock + 1 / 48):
-        raise ValueError("voice audio was handed off before it was received")
-    return np.minimum(received, clock)
 
 
 def _project_caller_grid(samples, clock, count):
@@ -89,6 +59,19 @@ def to_caller_ms(clock, matches):
     return clock - np.interp(clock, arrival, arrival - source / 48)
 
 
+
+
+def _speech_arrived(heard_late, position, clock):
+    """Leave out of the last speech's lateness the time it waited for the agent to play what came before it."""
+    if clock.starts is None:
+        return float(heard_late)
+    if EPOCH < 4:
+        return float(heard_late - (clock.heard[position] - clock.received[position]))
+    # The step is usable once the chunk that ends it arrives. Compare both clocks where that chunk starts,
+    # because the chunk arrives whole and its own length is no wait.
+    end = min(position + audio.STEP, len(clock.heard)) - 1
+    chunk = clock.starts[np.searchsorted(clock.starts, end, side="right") - 1]
+    return float(heard_late - max(0.0, clock.heard[chunk] - clock.received[chunk]))
 
 
 def _transcript_words(result, caller_clock):
@@ -336,14 +319,15 @@ def _meters(capture, clean, stamped, clock, latency, cache):
     return perceptual.score(capture, audio.materialize_playout(clean[region], clock[region]), cache)
 
 
-def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, metadata=None, cache=None):
+def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None, min_latency_ms=None, metadata=None, cache=None):
     """Score an uplink capture using pilot alignment and the offline ASR oracle."""
     stamped = np.asarray(reference, dtype=np.int16)
     if len(stamped) < audio.BLOCK:
         raise ValueError("uplink reference is shorter than one 100 ms block")
     reference = stamped[: len(stamped) // audio.STEP * audio.STEP]
     capture = np.asarray(capture, dtype=np.int16)
-    clock, origin_ms = _clock(timestamps, len(capture))
+    agent = agent_clock(timestamps, len(capture), min_latency_ms)
+    clock, origin_ms = agent.heard, agent.origin_ms
     matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
     steps = _active_steps(active)
@@ -375,10 +359,8 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
     scores["trailing_lost_ms"] = trailing * 10.0
     ended = last is not None and scores["trailing_lost_ms"] < TURN_LOSS_MS
     scores["end_of_turn_ms"] = latency[last] if ended else None
-    # The same speech, without the time it waited for the agent to play what came before it.
-    received = _received(timestamps, clock)
     position = {sample // audio.STEP: at for sample, at in matches.items()}.get(last)
-    scores["speech_arrived_ms"] = float(latency[last] - (clock[position] - received[position])) if ended else None
+    scores["speech_arrived_ms"] = _speech_arrived(latency[last], position, agent) if ended else None
     caller_clock = to_caller_ms(clock, matches)
     details = metadata or {}
     rebind = details.get("ip_rebind_ms", details.get("rebind_ms")) if isinstance(details, dict) else None
@@ -541,6 +523,9 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         raise FileNotFoundError(ref_path)
     if not normalize(_reference_text(uplink_asset)):
         raise ValueError("caller corpus asset is missing transcript metadata")
+    manifest_path = capture_dir / "adapter.json"
+    # Without it, `agent_clock` refuses the receipts it can't play out.
+    min_latency_ms = playout_floor(json.loads(manifest_path.read_text())) if manifest_path.exists() else None
     capture_path = capture_dir / "audio.wav"
     reference, capture = audio.read_wav(ref_path), audio.read_wav(capture_path)
     wire = capture_dir / "wire_bytes_series.jsonl"
@@ -554,6 +539,7 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
             capture,
             uplink_corpus,
             timestamps=capture_dir / "timestamps.json" if (capture_dir / "timestamps.json").exists() else None,
+            min_latency_ms=min_latency_ms,
             metadata=metadata,
             cache=cache,
         )
