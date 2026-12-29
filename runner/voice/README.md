@@ -85,9 +85,10 @@ Neither role receives a scenario name or reads `profile.toml`; the runner stamps
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.
 5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
-   mid-turn. Transports with connection migration rebind their live session;
-   others reconnect from the new address. The caller finishes its turn (after
-   recovering) before the agent replies.
+   mid-turn and records the kernel transition. Voice Epoch 3 rows must recover
+   before the agent replies. Voice Epoch 4 rows rely on the shipped transport
+   behavior, and a row that stays on the old address is retained with
+   `rebinds = 0`, `rebind_detected_ms = null`, and a scored trailing outage.
 
 ## Synthesis and blackouts
 

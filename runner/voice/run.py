@@ -69,9 +69,11 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
     report = json.loads(backend.read_text())
     if report["backend"] != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
-    merge_roles(work, report["target"])
+    nonrecovery = POLICY["epoch"] >= 4 and policy["kind"] == "nat-rebind" and report.get("rebinds") == 0
+    merge_roles(work, report["target"], allow_nonrecovery=nonrecovery, epoch=POLICY["epoch"],
+                rebinds=report.get("rebinds", 0))
     _validate_role_assets(work)
-    verify_synthesis(work, transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED)
+    verify_synthesis(work, transport=row.transport, reply_ms=reply_ms, speed=TTS_SPEED, allow_empty=nonrecovery)
     metadata_path = work / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
     if policy["kind"] == "aec":
@@ -86,13 +88,14 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int, reply_ms: 
         # transition is the sole timestamp used by the grader.
         metadata.pop("rebind_ms", None)
         metadata.pop("ip_rebind_ms", None)
-        metadata.update(rebind_ms=observed, ip_rebind_ms=observed)
+        metadata.update(rebind_ms=observed, ip_rebind_ms=observed, rebinds=report.get("rebinds", 0),
+                        rebind_detected_ms=report.get("rebind_detected_ms"))
         metadata["rebind_window_ms"] = 500
     metadata.update(scenario=cell.profile, scenario_kind=policy["kind"])
     metadata_path.write_text(json.dumps(metadata))
     manifest, verified = verify_call(work, cell, seed, floor, latency, diagnostic=diagnostic)
     write_impairment_report(work / "impairment.report.json", verified)
-    present(row, policy["kind"], manifest.raw, work)
+    present(row, policy["kind"], manifest.raw, work, allow_empty_downlink=nonrecovery)
 
 
 def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
@@ -105,10 +108,13 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,
         expected_remote=report["endpoint"], expected_interface="veth-c",
         require_rebind=rebind, rebind_at_ms=rebound_ms(report) if rebind else None,
+        rebinds=report.get("rebinds", 0), allow_nonrecovery=POLICY["epoch"] >= 4 and rebind,
+        epoch=POLICY["epoch"],
         diagnostic=diagnostic)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
+        allow_nonrecovery=POLICY["epoch"] >= 4 and rebind,
         require_live_reply=policy["kind"] == "downlink-blackout")
     return manifest, verified
 

@@ -12,6 +12,7 @@ def parse_call(parser):
     """The caller needs turn ordering and room parameters only."""
     parser.add_argument("--call-mode", choices=("normal", "cold-connect", "aec"), required=True)
     parser.add_argument("--aec-params", type=json.loads)
+    parser.add_argument("--epoch", type=int, default=3)
     args = parser.parse_args()
     keys = {"rir_asset_id", "acoustic_delay_ms", "far_lead_ms", "enr_db"}
     if args.call_mode == "aec":

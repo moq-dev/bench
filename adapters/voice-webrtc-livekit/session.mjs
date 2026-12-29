@@ -35,6 +35,7 @@ async function report(page, extra) {
 			...seen,
 			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: received_bytes },
 			...extra,
+			rebind_detected_ms: null,
 		}),
 	);
 	writeFileSync(`${config.output_dir}/${config.role}.metadata.json`, JSON.stringify(config.metadata));

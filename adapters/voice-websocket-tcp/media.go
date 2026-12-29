@@ -99,7 +99,7 @@ func (s *speaker) play(pcm []int16, at float64) {
 }
 
 // write saves the capture and its clock, which holds whatever else this role logs.
-func (s *speaker) write(wav, timestamps string, clock map[string]any) error {
+func (s *speaker) write(wav, timestamps string, clock map[string]any, rawFlag ...bool) error {
 	if len(s.pcm) == 0 {
 		return errors.New("no audio received")
 	}
@@ -110,7 +110,10 @@ func (s *speaker) write(wav, timestamps string, clock map[string]any) error {
 	if err := os.WriteFile(wav, b, 0o644); err != nil {
 		return err
 	}
-	clock["audio"] = s.blocks
+	raw := len(rawFlag) > 0 && rawFlag[0]
+	if !raw {
+		clock["audio"] = s.blocks
+	}
 	return writeJSON(timestamps, clock)
 }
 

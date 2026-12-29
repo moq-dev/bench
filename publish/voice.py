@@ -97,9 +97,12 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c",
-                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
+                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None,
+                                  rebinds=backend.get("rebinds", 0), allow_nonrecovery=EPOCH >= 4 and rebind,
+                                  epoch=EPOCH)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
+                                    allow_nonrecovery=EPOCH >= 4 and rebind,
                                     require_live_reply=kind == "downlink-blackout")
         if verdict.as_dict() != impairment:
             raise ValueError("impairment.report.json does not support its verdict")
@@ -134,6 +137,8 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         budget_ms=manifest.max_latency_ms if row.budgeted else None,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
+        rebinds=verdict.rebinds, rebind_ms=verdict.rebind_ms,
+        rebind_detected_ms=verdict.rebind_detected_ms,
         caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
         reply_seconds=len(reply) / 100, synthetic="synthetic" in raw)
 
@@ -175,7 +180,11 @@ def scenario(name: str) -> dict:
         text = dict(CATALOG["scenarios"][kind])
     if "max_latency_ms" in policy:
         text["label"] += f", {seconds(budget)} max latency"
-    facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "placement", "rtt_ms") if key in policy}
+    facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "after_ttfa_ms", "placement", "rtt_ms") if key in policy}
+    if kind == "uplink-blackout":
+        facts["seed_start_offsets_ms"] = run.POLICY.get("uplink_blackout_start_offsets_ms", [])
+    elif kind == "downlink-blackout":
+        facts["seed_after_ttfa_offsets_ms"] = run.POLICY.get("tts_blackout_after_ttfa_offsets_ms", [])
     return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
                 budget_ms=budget, **facts,
                 metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")})

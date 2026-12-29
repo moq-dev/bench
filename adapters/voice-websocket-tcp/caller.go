@@ -182,11 +182,13 @@ func runCaller(ctx context.Context, o options) error {
 	if c.iface, err = interfaceOf(net.ParseIP(o.bind)); err != nil {
 		return err
 	}
-	stop, err := watch(c.moved)
-	if err != nil {
-		return err
+	if c.epoch < 4 {
+		stop, err := watch(c.moved)
+		if err != nil {
+			return err
+		}
+		defer stop()
 	}
-	defer stop()
 
 	// A call is normally up before the caller speaks. A cold connect starts with
 	// the user already talking, so the microphone queues until the upgrade.
@@ -281,7 +283,7 @@ func runCaller(ctx context.Context, o options) error {
 	if err := c.current.ws.Close(websocket.StatusNormalClosure, ""); err != nil {
 		return err
 	}
-	if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": burst}); err != nil {
+	if err := player.write(filepath.Join(o.output, "downlink.wav"), filepath.Join(o.output, "downlink_timestamps.json"), map[string]any{"origin_ms": burst}, false); err != nil {
 		return err
 	}
 	return o.report(c.current.protocol, c.current.latency, codec.describe(), map[string]any{
@@ -289,5 +291,6 @@ func runCaller(ctx context.Context, o options) error {
 		"media_interface": c.iface.Name, "aec_mode": "none",
 		"encoded_bytes": map[string]int{"up": sent, "down": received}, "payload_bitrate_bps": observed(sent, frames),
 		"connections": c.history, "tcp": stats,
+		"rebind_detected_ms": nil,
 	}, map[string]any{})
 }

@@ -1,6 +1,7 @@
 //! The caller speaks in real time and plays the agent's reply.
 
 use std::net::{IpAddr, SocketAddr};
+use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,6 +84,9 @@ async fn connected(
         eprintln!("connected from {:?}", connection.observed_address());
         // The replaced connection is dropped only now, so the broadcasts never go offline between.
         current.send_replace(Some(connection));
+        if args.epoch >= 4 {
+            pending::<()>().await;
+        }
         loop {
             tokio::time::sleep(TICK).await;
             let held = addresses(&interface, bound)?;
@@ -149,6 +153,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         &args.output_dir.join("downlink.wav"),
         &args.output_dir.join("downlink_timestamps.json"),
         json!({"origin_ms": reply}),
+        false,
     )?;
     args.signal("done", &json!({}))?;
 
@@ -187,6 +192,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "media_interface": self::interface(local.ip())?,
         "protocol": connection.version().map(|version| version.to_string()),
         "connects": connection.connects(),
+        "rebind_detected_ms": if args.epoch >= 4 { Value::Null } else { Value::Null },
         "encoded_bytes": {"up": traffic.sent()},
         "versions": {"moq": crate::moq_revision()?},
     });

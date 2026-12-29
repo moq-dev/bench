@@ -360,11 +360,12 @@ def check_exit(child):
         raise subprocess.CalledProcessError(child.returncode, child.args)
 
 
-def watch(*children):
+def watch(*children, allow_failures=()):
     """Yield the children still running every 10 ms, and raise once one has failed."""
     while True:
         for child in children:
-            check_exit(child)
+            if child not in allow_failures:
+                check_exit(child)
         yield [child for child in children if child.returncode is None]
         time.sleep(0.01)
 
@@ -399,6 +400,7 @@ class PhaseSupervisor:
             read_anchor: Callable[[float], float | None], phases: int,
             scheduled: Callable[[int, float], float], apply: Callable[[int, float], bool],
             sample: Callable[[float], None] | None = None, caller_budget_ms: float | None = None,
+            allow_caller_failure: bool = False,
             ) -> tuple[float | None, int, int]:
         """Return the anchor in ms, completed phase count and local PID.
 
@@ -410,10 +412,12 @@ class PhaseSupervisor:
         anchor = drain = None
         phase = 0
         with process(command) as local:
-            for running in watch(peer, local):
+            watched = (watch(peer, local, allow_failures=(local,)) if allow_caller_failure
+                       else watch(peer, local))
+            for running in watched:
                 if caller_budget_ms is not None and now() >= started + caller_budget_ms:
                     raise TimeoutError("Voice capture exceeded its profile deadline")
-                if caller and local not in running and (phase < phases or not running):
+                if caller and local not in running and (phase < phases or not running or allow_caller_failure and phase >= phases):
                     break
                 if anchor is None:
                     anchor = read_anchor(started)

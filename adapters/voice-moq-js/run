@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
 from adapters.chromium.room import echo_gain  # noqa: E402
-from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
+from evidence import FRAME, RATE, Hops, Peers, bound, receipt_lag  # noqa: E402
 from grader.audio import read_wav, write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
@@ -117,9 +117,12 @@ def agent(args, work):
     observed = json.loads(result.read_text())
     spoken = await_file(args.control_dir / "utterance_started")["monotonic_ms"]
     write_wav(args.output_dir / "audio.wav", np.frombuffer(pcm.read_bytes(), "<i2"))
-    (args.output_dir / "timestamps.json").write_text(
-        json.dumps({"origin_ms": spoken, "audio": playout(observed["arrivals"]),
-                    "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}))
+    timestamps = {"origin_ms": spoken,
+                  "received": [{"sample": i * FRAME, "received_ms": at} for i, at in enumerate(observed["arrivals"])]}
+    if args.epoch < 4:
+        from evidence import playout
+        timestamps["audio"] = playout(observed["arrivals"])
+    (args.output_dir / "timestamps.json").write_text(json.dumps(timestamps))
     versions = {"moq": (BUNDLE / "revision").read_text(), "bun": observed["bun"],
                 "web-transport": (BUNDLE / "web-transport.version").read_text()}
     if relay:
@@ -139,6 +142,7 @@ def agent(args, work):
         "sessions": len(observed["sessions"]), "subscriptions": observed["subscriptions"], "gaps": observed["gaps"],
         "reply": {key: observed["reply"][key] for key in ("frames", "delivered_ms")},
         "tts_handoff_ms": observed["reply"]["handoffs"], "versions": versions,
+        "rebind_detected_ms": None,
     }
     if relay:
         manifest["server_pid"] = relay.child.pid
@@ -214,6 +218,7 @@ def caller(args, work):
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
         "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
+        "rebind_detected_ms": None,
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
     return manifest, metadata

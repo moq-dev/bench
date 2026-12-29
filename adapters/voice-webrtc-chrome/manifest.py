@@ -77,6 +77,7 @@ def build(adapter, role, endpoint, interface, result):
         "clock_rtt_ms": result["clock_rtt_ms"],
         "settle_ms": result["settle_ms"],
         "presentation": result.get("presentation"),
+        "rebind_detected_ms": None,
     }
     if "room" in result:
         data["room"] = result["room"]

@@ -79,6 +79,8 @@ struct Args {
     manifest_out: PathBuf,
     #[arg(long)]
     events_out: PathBuf,
+    #[arg(long, default_value_t = 3)]
+    epoch: u32,
 }
 
 impl Args {

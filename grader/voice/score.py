@@ -43,7 +43,12 @@ def _clock(path, samples):
     data = json.loads(Path(path).read_text())
     origin = data.get("origin_ms")
     blocks = data.get("audio")
-    if type(origin) not in (int, float) or not math.isfinite(origin) or not isinstance(blocks, list):
+    if type(origin) not in (int, float) or not math.isfinite(origin):
+        raise ValueError("invalid voice timestamps")
+    if blocks is None and "received" in data:
+        paced, _, _ = _receipt_clocks(data, samples)
+        return paced, float(origin)
+    if not isinstance(blocks, list):
         raise ValueError("invalid voice timestamps")
     clock = np.empty(samples)
     if not samples:
@@ -70,6 +75,43 @@ def _clock(path, samples):
     if not np.isfinite(clock).all() or np.any(np.diff(clock) <= 0):
         raise ValueError("voice audio clock is not strictly increasing")
     return clock, float(origin)
+
+
+def _receipt_clocks(data_or_path, samples):
+    """Project raw agent chunk receipts onto arrival and one-times playback clocks.
+
+    Agent adapters in Voice Epoch 4 only report when each decoded chunk reached the
+    agent. This shared projection preserves the receiver's reorder/drop decision and
+    applies the same real-time pacing formula to every non-device agent.
+    """
+    data = json.loads(Path(data_or_path).read_text()) if isinstance(data_or_path, (str, Path)) else data_or_path
+    origin = data.get("origin_ms")
+    chunks = data.get("received")
+    if type(origin) not in (int, float) or not math.isfinite(origin) or not isinstance(chunks, list):
+        raise ValueError("invalid voice receipts")
+    if not samples:
+        if chunks:
+            raise ValueError("timestamps contain receipts for an empty capture")
+        return np.empty(0), np.empty(0), float(origin)
+    starts = [chunk.get("sample") for chunk in chunks]
+    times = [chunk.get("received_ms") for chunk in chunks]
+    if (not starts or starts[0] != 0 or any(type(start) is not int for start in starts)
+            or any(start >= end for start, end in zip(starts, [*starts[1:], samples]))
+            or starts[-1] >= samples
+            or any(type(time) not in (int, float) or not math.isfinite(time) for time in times)):
+        raise ValueError("invalid voice receipts")
+    arrival_starts = np.maximum.accumulate(np.asarray(times, dtype=float)) - float(origin)
+    widths = np.diff([*starts, samples])
+    arrival = np.repeat(arrival_starts, widths)
+    paced_starts = np.empty(len(starts), dtype=float)
+    end = float("-inf")
+    for index, (start, received) in enumerate(zip(starts, arrival_starts, strict=True)):
+        paced_starts[index] = max(received, end)
+        end = paced_starts[index] + widths[index] / 48
+    paced = np.repeat(paced_starts, widths) + np.concatenate(
+        [np.arange(width, dtype=float) / 48 for width in widths]
+    )
+    return paced, arrival, float(origin)
 
 
 def _received(path, clock):
@@ -436,7 +478,8 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         scores["rebind_wer"] = float(rebind_wer)
     return scores, {
         "latency_ms": latency, "matches": matches, "transcript": result, "clean": clean,
-        "clock": caller_clock, "heard_ms": clock, "origin_ms": origin_ms, "words": words, "token_ticks": token_ticks,
+        "clock": caller_clock, "heard_ms": clock, "arrival_clock": received, "origin_ms": origin_ms,
+        "words": words, "token_ticks": token_ticks,
     }
 
 
@@ -480,6 +523,31 @@ def score_downlink(reference, capture, clock, temp, *, burst_origin_ms=None, bar
     else:
         result.update({"post_interrupt_wire_bytes": None, "barge_in_stop_ms": None, "barge_in_post_stop_leak_ms": None, "post_interrupt_tail_wire_bytes": None})
     return result, latency
+
+
+def empty_downlink_scores():
+    """Return paired outage metrics for a Voice path that never recovered after NAT rotation."""
+    return {
+        "latency_ms": None,
+        "visqol_mos": None,
+        "speech_coverage_pct": 0.0,
+        "audio_coverage_pct": 0.0,
+        "silence_pct": 100.0,
+        "underruns": 0,
+        "ttfa_ms": None,
+        "clicks": 0,
+        "buzz_ms": 0.0,
+        "true_peak_dbtp": None,
+        "clipped_samples": 0,
+        "loudness_lufs": None,
+        "dnsmos_sig": None,
+        "dnsmos_bak": None,
+        "dnsmos_ovr": None,
+        "post_interrupt_wire_bytes": None,
+        "barge_in_stop_ms": None,
+        "barge_in_post_stop_leak_ms": None,
+        "post_interrupt_tail_wire_bytes": None,
+    }
 
 
 def _write_clip(reference, capture, clock, output):
@@ -602,9 +670,10 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
         scenario = metadata.get("scenario", "clean")
         down = None
         downlink_path = capture_dir / "downlink.wav"
+        nonrecovered_rebind = scenario == "nat-rebind" and metadata.get("rebinds") == 0
         if scenario in ("aec", "barge-in") and not downlink_path.exists():
             raise ValueError(f"{scenario} capture requires downlink.wav")
-        if downlink_path.exists():
+        if downlink_path.exists() and not (nonrecovered_rebind and downlink_path.stat().st_size <= 44):
             asset = _select_asset(corpus, metadata, "downlink_reply", "downlink_asset_id")
             down_corpus = {**corpus, **asset}
             down_ref = audio.read_wav(reference_dir / asset.get("path", asset.get("stamped_path", "")))
@@ -621,6 +690,12 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
                 wire_series=wire if wire.exists() else None, scenario=scenario, corpus=down_corpus,
                 barge_in_onset_ms=metadata.get("barge_in_onset_ms"), leak_ticks=leaks, cache=cache,
             )
+        elif nonrecovered_rebind:
+            down = lambda: (empty_downlink_scores(), [])
+            down_ref = np.empty(0, dtype=np.int16)
+            speaker = np.empty(0, dtype=np.int16)
+            down_clock = np.empty(0, dtype=np.float64)
+            down_origin = float(metadata.get("rebind_ms", 0))
         if down and parallel:
             with ThreadPoolExecutor(1) as pool:
                 future = pool.submit(up)

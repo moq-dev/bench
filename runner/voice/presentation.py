@@ -11,27 +11,34 @@ from .matrix import VoiceRow
 SPEAKER = {key: DEVICE[key] for key in ("audio_output_ms", "audio_tolerance_ms")}
 
 
-def _log(work: Path, capture: str, stamps: str, window: tuple[float, float]) -> tuple[dict, float]:
+def _log(work: Path, capture: str, stamps: str, window: tuple[float, float], *, allow_empty: bool = False) -> tuple[dict, float]:
     """Read one endpoint's own capture times, rejecting a bad clock before a delay could hide it."""
     for name in (capture, stamps):
         if not (work / name).is_file():
             raise ValueError(f"missing Voice capture {name}")
-    clock, origin = _clock(work / stamps, len(read_wav(work / capture)))
+    samples = len(read_wav(work / capture))
+    if not samples and not allow_empty:
+        raise ValueError(f"{capture} is empty")
+    clock, origin = _clock(work / stamps, samples)
     log = json.loads((work / stamps).read_text())
-    times = [origin, *(block["capture_ms"] for block in log["audio"]), *(chunk["received_ms"] for chunk in log.get("received", ()))]
+    times = [origin, *(block["capture_ms"] for block in log.get("audio", ())), *(chunk["received_ms"] for chunk in log.get("received", ()))]
     if any(not window[0] <= time <= window[1] for time in times):
         raise ValueError(f"{stamps} is not on the capture's monotonic clock")
     return log, origin + clock[-1] if len(clock) else origin
 
 
-def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
+def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, allow_empty_downlink: bool = False) -> None:
     """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
     first, *_, last = (work / "wire_bytes_series.jsonl").read_text().splitlines()
     window = json.loads(first)["timestamp_ms"], json.loads(last)["timestamp_ms"]
     caller, heard = _log(work, "audio.wav", "timestamps.json", window)
-    reply, played = _log(work, "downlink.wav", "downlink_timestamps.json", window)
+    reply, played = _log(work, "downlink.wav", "downlink_timestamps.json", window,
+                         allow_empty=allow_empty_downlink)
     metadata = json.loads((work / "metadata.json").read_text())
-    handoff = manifest["agent"]["tts_handoff_ms"][0]
+    handoffs = manifest["agent"].get("tts_handoff_ms", [])
+    if not handoffs and not allow_empty_downlink:
+        raise ValueError("the agent must report its first synthesized chunk")
+    handoff = handoffs[0] if handoffs else reply["origin_ms"]
     if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
         raise ValueError("the reply must be timed from the agent's first hand-off")
     # The agent feeds a recognizer. It has no speaker to wait for.

@@ -25,6 +25,8 @@ class ImpairmentReport:
     rebinds: int = 0
     raw: dict | None = None
     unsent_share: float | None = None
+    rebind_ms: float | None = None
+    rebind_detected_ms: float | None = None
 
     def as_dict(self) -> dict:
         result = {
@@ -33,6 +35,10 @@ class ImpairmentReport:
             "media_bytes": self.media_bytes, "impaired_bytes": self.impaired_bytes,
             "byte_floor": self.byte_floor, "rebinds": self.rebinds,
         }
+        if self.rebind_ms is not None:
+            result["rebind_ms"] = self.rebind_ms
+        if self.rebind_detected_ms is not None or (self.raw and "rebind_detected_ms" in self.raw):
+            result["rebind_detected_ms"] = self.rebind_detected_ms
         if self.unsent_share is not None:
             result["unsent_share"] = self.unsent_share
         if self.raw is not None:
@@ -73,7 +79,8 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
 
 
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,
-                      seed: int, require_rebind: bool = False, require_live_reply: bool = False) -> ImpairmentReport:
+                      seed: int, require_rebind: bool = False, require_live_reply: bool = False,
+                      allow_nonrecovery: bool = False) -> ImpairmentReport:
     """Verify netem counters and enforce the directional byte floor."""
     report = json.loads(Path(path).read_text())
     backend = report.get("backend")
@@ -132,10 +139,20 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if 2 * impaired < encoded_bytes:
         raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
-    if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
+    nonrecovery = require_rebind and allow_nonrecovery and rebinds == 0
+    if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1 and not nonrecovery):
         raise mismatch("rebinds", f">= {int(require_rebind)}", rebinds, "missing live rebind transition")
+    rebind_ms = report.get("rebind_ms")
+    if allow_nonrecovery and require_rebind and report.get("rebind_verified") is not True:
+        raise mismatch("rebind_verified", True, report.get("rebind_verified"), "kernel veth address rotation was not verified")
+    if allow_nonrecovery and require_rebind and (type(rebind_ms) not in (int, float) or rebind_ms < 0):
+        raise mismatch("rebind_ms", "non-negative timestamp", rebind_ms, "missing kernel NAT rebind timing")
+    detected = report.get("rebind_detected_ms")
+    if detected is not None and (type(detected) not in (int, float) or detected < 0):
+        raise mismatch("rebind_detected_ms", "null or non-negative timestamp", detected, "invalid adapter rebind detection timing")
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
-    return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
+    return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share,
+                            rebind_ms, detected)
 
 
 def write_impairment_report(path: Path, report: ImpairmentReport) -> None:

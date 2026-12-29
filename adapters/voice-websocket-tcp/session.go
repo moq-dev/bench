@@ -134,6 +134,7 @@ type options struct {
 	uplink, downlink       string
 	minLatency, latency    int
 	speed                  float64
+	epoch                  int
 }
 
 func (o options) event(name string, at float64) error {

@@ -33,6 +33,7 @@ type config struct {
 	OutputDir    string         `json:"output_dir"`
 	ManifestOut  string         `json:"manifest_out"`
 	EventsOut    string         `json:"events_out"`
+	Epoch        int            `json:"epoch"`
 	ControlDir   string         `json:"control_dir"`
 	Uplink       string         `json:"uplink"`
 	Downlink     string         `json:"downlink"`
@@ -126,6 +127,11 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	stamps := map[string]any{"origin_ms": origin, "audio": p.speaker.blocks}
 	if name == "audio" {
 		stamps["received"] = p.speaker.receipts
+		if c.Epoch >= 4 {
+			delete(stamps, "audio")
+		}
+	} else {
+		stamps["audio"] = p.speaker.blocks
 	}
 	if err := writeJSON(filepath.Join(c.OutputDir, clock+".json"), stamps); err != nil {
 		return err
@@ -294,6 +300,7 @@ func (c *config) agent(ctx context.Context) error {
 		if err := c.report(p, "audio", origin, map[string]any{
 			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
 			"encoded_bytes": map[string]int{"down": sent}, "tts_handoff_ms": handoffs,
+			"rebind_detected_ms": nil,
 		}); err != nil {
 			return nil, err
 		}
@@ -500,6 +507,9 @@ func (c *config) caller(ctx context.Context) error {
 	// Restart ICE immediately on OS address change (parity with browser NetworkChangeNotifier),
 	// keeping the stock ICE disconnect handler as a fallback.
 	p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
+		if c.Epoch >= 4 {
+			return
+		}
 		if s != webrtc.ICEConnectionStateDisconnected {
 			return
 		}
@@ -554,27 +564,29 @@ func (c *config) caller(ctx context.Context) error {
 		return errors.New("WebRTC startup timed out")
 	}
 	connect := float64(time.Since(dialed)) / float64(time.Millisecond)
-	moved := make(chan struct{}, 1)
-	stopWatch, err := watchAddr(moved)
-	if err != nil {
-		return err
-	}
-	defer stopWatch()
-	go func() {
-		currentIP := c.BindIP
-		for {
-			select {
-			case <-live.Done():
-				return
-			case <-moved:
-				ip, err := ipv4Of(ifaceName)
-				if err == nil && ip != "" && ip != currentIP {
-					currentIP = ip
-					restartICE()
+	if c.Epoch < 4 {
+		moved := make(chan struct{}, 1)
+		stopWatch, err := watchAddr(moved)
+		if err != nil {
+			return err
+		}
+		defer stopWatch()
+		go func() {
+			currentIP := c.BindIP
+			for {
+				select {
+				case <-live.Done():
+					return
+				case <-moved:
+					ip, err := ipv4Of(ifaceName)
+					if err == nil && ip != "" && ip != currentIP {
+						currentIP = ip
+						restartICE()
+					}
 				}
 			}
-		}
-	}()
+		}()
+	}
 	if !cold {
 		if err := talk(time.Now()); err != nil {
 			return err
@@ -609,7 +621,8 @@ func (c *config) caller(ctx context.Context) error {
 	workers.Wait()
 	return c.report(p, "downlink", began, map[string]any{
 		"mode": "sender", "aec_mode": "none", "connect_ms": connect,
-		"encoded_bytes": map[string]int{"up": p.sent, "down": p.received},
+		"encoded_bytes":      map[string]int{"up": p.sent, "down": p.received},
+		"rebind_detected_ms": nil,
 	})
 }
 

@@ -136,6 +136,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         &args.output_dir.join("audio.wav"),
         &args.output_dir.join("timestamps.json"),
         json!({"origin_ms": origin_ms, "received": capture.received()}),
+        args.epoch >= 4,
     )?;
     args.signaled("done").await?;
 
@@ -159,6 +160,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "tts_handoff_ms": tts_handoff_ms,
         "received_bytes": heard.stats().bytes,
         "versions": {"moq": crate::moq_revision()?},
+        "rebind_detected_ms": if args.epoch >= 4 { Value::Null } else { Value::Null },
     });
     if let Hop::Relay(relay, _, _) = &hop {
         manifest["versions"]["moq-relay"] = relay.version.clone().into();
