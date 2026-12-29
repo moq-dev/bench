@@ -484,6 +484,7 @@ def verify(cache, work):
             clean[name] = dict(uplink=report["uplink"], downlink=report["downlink"], failures=missed)
             failures += [f"{name}: {item}" for item in missed]
         if condition == "clean":
+            # The capture is the reference itself on a perfect clock, so any delay here is the grader's own. No run is gated on this.
             if (added := report["downlink"].get("added_delay_ms", 0)) != 0:
                 failures.append(f"{name}: an unbroken reply added {added} ms")
             changed = evidence_differences(work / "grades" / name / "result", work / "grades/again" / caller / "result")

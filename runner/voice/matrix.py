@@ -11,6 +11,7 @@ import tomli_w
 from grader.stamp import VOICE_ROLES
 from grader.voice import registry
 from ..common import ROOT, Presentation
+from ..netns import duration
 
 POLICY = registry.policy()
 VOICE_EPOCH = POLICY["epoch"]
@@ -120,10 +121,6 @@ def impairment_steps(policy: dict, seed: int) -> list[dict]:
         start = policy["start_ms"] if "start_ms" in policy else policy["after_ttfa_ms"]
         if "start_offsets_ms" in policy:
             start += policy["start_offsets_ms"][VOICE_SEEDS.index(seed)]
-        if start < 0:
-            raise ValueError(f"Voice blackout starts before its anchor: {start} ms")
-        if policy["blackout_ms"] <= 0:
-            raise ValueError("Voice blackout_ms must be positive")
         rate = link["rate"]["bits_per_second"]
         derived = [{"at": f"{at / 1000:g}s", "bits_per_second": rate, "loss": loss}
                    for at, loss in ((start, 1.0), (start + policy["blackout_ms"], 0.0))]
@@ -204,7 +201,11 @@ def validate_profiles() -> None:
     tests = []
     for name in voice_profiles():
         policy = scenario_policy(name)
+        if policy.get("blackout_ms", 1) <= 0:
+            raise ValueError(f"Voice scenario blackout_ms must be positive: {name}")
         steps = [impairment_steps(policy, seed) for seed in VOICE_SEEDS]
+        if any(duration(step["at"]) < 0 for each in steps for step in each):
+            raise ValueError(f"Voice scenario starts before its anchor: {name}")
         test = (policy["up"], policy["down"], steps, policy["direction"], policy["kind"] == "aec", latency_budget(policy))
         if test in tests:
             raise ValueError(f"Voice scenario repeats another: {name}")

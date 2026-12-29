@@ -1,7 +1,7 @@
 {
   "groups": {
     "dropout": {"kind": "uplink-blackout", "label": "The network drops while the caller talks", "about": "Every packet is lost for a moment, then the network returns. A stack can wait for the missing speech, or skip it."},
-    "reply": {"kind": "downlink-blackout", "label": "The network drops while the agent talks", "about": "Every packet is lost for a moment, at the start of the agent's reply or partway through it. Where a stack sends ahead, the caller may already hold some of the rest by then, so this is not the same test for every row."},
+    "reply": {"kind": "downlink-blackout", "label": "The network drops while the agent talks", "about": "Every packet is lost for a moment during the agent's reply. Where a stack sends ahead, the caller may already hold some of the rest by then, so this is not the same test for every row."},
     "connect": {"kind": "cold-connect", "label": "The caller talks before the call connects", "about": "They speak right away, while the call is still being set up."},
     "rebind": {"kind": "nat-rebind", "label": "The caller changes networks mid-sentence", "about": "Their address changes 5 seconds in, as it does when a phone leaves Wi-Fi."},
     "echo": {"kind": "aec", "label": "The caller talks over the agent on a loudspeaker", "about": "The microphone hears both voices, so the agent's own has to be cancelled out."},

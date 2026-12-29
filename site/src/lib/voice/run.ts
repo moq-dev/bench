@@ -52,7 +52,7 @@ export interface VoiceScenario {
 	links: { up: VoiceLink; down: VoiceLink };
 	/** The link each way for every seed, in a run whose seeds start their dropouts at different moments. */
 	seed_links?: Record<string, { up: VoiceLink; down: VoiceLink }>;
-	/** How far each seed moves the start of a dropout, from `start_ms` or from half a second into the reply. */
+	/** How far each seed moves the start of a dropout, from `start_ms`, or in a reply from its first speech (`start`) or half a second in. `seed_links` has the times. */
 	seed_start_offsets_ms?: number[];
 	seed_after_ttfa_offsets_ms?: number[];
 }

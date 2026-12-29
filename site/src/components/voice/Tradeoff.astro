@@ -584,6 +584,11 @@ const capped = panels.some(({ groups }) => groups.some(({ stacks }) => stacks.so
 			grid-column: 1 / 3;
 		}
 
+		/* Without a start there is nothing added either, so a long value may use its room. */
+		.both.reply .late.value.some > :last-child {
+			grid-column: 1 / -1;
+		}
+
 		.both.reply .heads .value {
 			grid-row: 2;
 		}
