@@ -36,13 +36,15 @@ def configure():
     parser.add_argument("--max-latency-ms", type=int, required=True)
     # A WebRTC track takes the reply as it plays, slower than the synthesizer hands it over.
     parser.add_argument("--tts-speed", type=float, required=True)
+    parser.add_argument("--recovery-timeout-ms", type=int,
+                        default=int(os.environ.get("BENCH_VOICE_RECOVERY_TIMEOUT_MS", "5000")))
     args = parse_call(parser)
     config = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
     assets = {asset["id"]: asset for asset in json.loads((args.input_dir / "corpus.json").read_text())["assets"]}
     for key in ("uplink", "downlink"):
         config[key] = str(args.input_dir / assets[config[f"{key}_asset"]]["path"])
     config["metadata"] = {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
-    config["recovery_timeout_ms"] = int(os.environ.get("BENCH_VOICE_RECOVERY_TIMEOUT_MS", "5000"))
+    config["recovery_timeout_ms"] = args.recovery_timeout_ms
     if args.role == "caller" and args.call_mode == "aec":
         aec = args.aec_params
         config["metadata"].update(aec)

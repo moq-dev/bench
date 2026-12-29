@@ -189,6 +189,12 @@ async function listen(subscribed: () => void) {
 	const arrivals: number[] = [];
 	const timestamps: number[] = [];
 	const gaps: { after: number; ms: number }[] = [];
+	const expired = Symbol('recovery timeout');
+	const timeout = received('utterance_started').then(({ monotonic_ms }) => new Promise((resolve) => {
+		const delay = Math.max(0, monotonic_ms + config.prompt_ms + config.recovery_timeout_ms - monotonic());
+		setTimeout(() => resolve(expired), delay);
+	}));
+	let timedOut = false;
 	let uplinkBytes = 0;
 	let failure: unknown;
 	const decoder = new AudioDecoder({
@@ -241,7 +247,12 @@ async function listen(subscribed: () => void) {
 			signal("budget", { max_latency_ms: delay.max?.asMillis() });
 			const consumer = new Container.Consumer(track, { format: new Container.Legacy.Format(rendition), delay });
 			for (;;) {
-				const next = await consumer.next();
+				const next = await Promise.race([consumer.next(), timeout]);
+				if (next === expired) {
+					timedOut = true;
+					finished = true;
+					break;
+				}
 				if (!next) break;
 				if (failure) throw failure;
 				if (next.kind === "gap") gaps.push({ after: timestamps.length, ms: next.duration.asMillis() });
@@ -286,6 +297,7 @@ async function listen(subscribed: () => void) {
 		subscriptions,
 		rendition: config_,
 		max_latency_ms: delay.max?.asMillis(),
+		timed_out: timedOut,
 	};
 }
 
@@ -294,6 +306,21 @@ let speaking: ReturnType<typeof reply> | undefined;
 const heard = await listen(() => {
 	if (config.overlap) speaking ??= received("recording").then(reply);
 });
+
+if (heard.timed_out) {
+	const origin = (await received("utterance_started")).monotonic_ms;
+	signal("abort", { event: "abort", monotonic_ms: origin });
+	await received("done");
+	writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
+	writeFileSync(config.result, JSON.stringify({
+		arrivals: heard.arrivals, timestamps: heard.timestamps, uplink_bytes: heard.uplinkBytes,
+		gaps: heard.gaps, subscriptions: heard.subscriptions, rendition: heard.rendition,
+		max_latency_ms: heard.max_latency_ms, timed_out: true,
+		reply: { origin, delivered_ms: 0, handoffs: [], bytes: 0, frames: 0 }, sessions,
+		encoder_backend: encoding(), decoder_backend: decoding(), bun: Bun.version,
+	}));
+	process.exit(0);
+}
 const spoken = await (speaking ?? reply());
 await received("done");
 writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));

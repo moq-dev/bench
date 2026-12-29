@@ -130,6 +130,12 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 				return nil
 			default:
 			}
+			if a.epoch >= 4 && a.origin != 0 && timer != nil {
+				// A moved caller closes the old leg. Keep the agent alive only
+				// through the same post-utterance recovery window, then flush.
+				<-deadline
+				return nil
+			}
 			if a.tcp != nil && websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 				return nil
 			}
@@ -274,6 +280,6 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 		"mode": "agent", "local": local.String(), "peer_history": a.peers,
 		"encoded_bytes": map[string]int{"down": a.sent}, "received_payload_bytes": a.received,
 		"payload_bitrate_bps": observed(a.sent, a.frames), "end_receipt_lag_ms": a.receiptLag, "tcp": a.tcp,
-		"tts_handoff_ms": a.handoffs,
+		"tts_handoff_ms": a.handoffs, "rebind_detected_ms": nil,
 	}, map[string]any{"burst_origin_ms": a.burst})
 }

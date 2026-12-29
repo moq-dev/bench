@@ -29,6 +29,7 @@ from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION
+from grader.voice import registry
 
 # How a browser caller reports the device that played the reply.
 SPEAKER = {"audio_output_ms": 30}
@@ -191,8 +192,8 @@ class VoiceRunner(Isolated):
             self.assertEqual(VoiceCell("moq-js-direct", name).profile_text(1), VoiceCell("moq-js-direct", default).profile_text(1).replace(default, name))
 
     def test_profiles_time_their_steps_from_the_policy(self):
-        def steps(name, way="up"):
-            return tomllib.loads(VoiceCell("ws-opus", name).profile_text(2))[way].get("steps", [])
+        def steps(name, way="up", seed=2):
+            return tomllib.loads(VoiceCell("ws-opus", name).profile_text(seed))[way].get("steps", [])
 
         dropout = lambda start, end: [dict(at=start, bits_per_second=1_000_000, loss=1.0), dict(at=end, bits_per_second=1_000_000, loss=0.0)]
         self.assertEqual(steps("blackout-500-end"), dropout("5.5s", "6s"))
@@ -205,6 +206,12 @@ class VoiceRunner(Isolated):
                                                         for step in steps(name, policy["direction"])])
         self.assertEqual(steps("nat-rebind"), [dict(at="5s", rebind=True)])
         self.assertEqual(steps("nat-rebind", "down"), [])
+        staged = registry.policy(registry.EPOCHS[4])
+        with patch.object(matrix, "POLICY", staged), patch.object(matrix, "VOICE_SEEDS", (1, 2, 3)):
+            for seed, offset in zip((1, 2, 3), (0, 150, 350), strict=True):
+                self.assertEqual(steps("blackout-500-mid", seed=seed)[0]["at"], f"{(2500 + offset) / 1000:g}s")
+            for seed, offset in zip((1, 2, 3), (-150, 0, 100), strict=True):
+                self.assertEqual(steps("tts-blackout-500", "down", seed)[0]["at"], f"{(500 + offset) / 1000:g}s")
         self.assertEqual(tomllib.loads(VoiceCell("ws-opus", "clean").profile_text(2)),
                          dict(name="clean", seed=2, shared=True, up=dict(delay="1ms"), down=dict(delay="1ms")))
         both = {**scenario_policy("nat-rebind"), "up": dict(delay="30ms", steps=[dict(at="1s", rebind=True)])}
@@ -767,6 +774,22 @@ class VoiceRunner(Isolated):
         for bad in (dict(rebinds=0), dict(exit_code=-15)):
             with self.assertRaises(ValueError):
                 self.verify_rebind(**bad)
+
+    def test_epoch4_allows_kernel_verified_nonrecovery(self):
+        report = {"backend": "linux-netem", "profile": "nat-rebind", "seed": 2,
+                  "pids": {"caller": 2, "agent": 3}, "veth": {"up_bytes": 250, "down_bytes": 250},
+                  "rebinds": 0, "rebind_verified": True, "rebind_ms": 5000,
+                  "rebind_detected_ms": None, "verify": True, "exit_code": 0,
+                  "anchor_ms": 0, "phase_evidence": [dict(phase=0, counter=250, scheduled_ms=5000,
+                                                            timestamp_ms=5000, requested_ms=5000, rebind=True)],
+                  "raw": {way: {"tx_bytes": 250, "qdisc": {"kind": "netem", "bytes": 250,
+                                                               "options": {"seed": 2}}}
+                          for way in ("up", "down")}}
+        path = self.root / "nonrecovery.json"
+        path.write_text(json.dumps(report))
+        verdict = verify_impairment(path, direction="up", encoded_bytes=500, profile="nat-rebind", seed=2,
+                                    require_rebind=True, allow_nonrecovery=True, epoch=4)
+        self.assertEqual((verdict.rebinds, verdict.rebind_ms, verdict.rebind_detected_ms), (0, 5000, None))
         # Early, never scheduled, and as late as the limit.
         for scheduled in (1.5, None, -999):
             with self.subTest(scheduled=scheduled), self.assertRaisesRegex(ValueError, "off schedule"):

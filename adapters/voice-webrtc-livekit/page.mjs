@@ -101,10 +101,12 @@ Object.assign(globalThis, {
 			capture_settings: settings,
 		};
 	},
-	async record(origin_ms) {
+	async record(value, empty = false) {
+		const origin_ms = typeof value === 'object' ? value.origin_ms : value;
+		empty ||= typeof value === 'object' && value.empty;
 		if (!recorders.length) throw Error('no remote audio track');
 		const blocks = await Promise.all(recorders.map((recorder) => recorder.stop()));
-		const upload = await uploadVoiceCapture(blocks.flat(), origin_ms - shift, shift, output);
+		const upload = await uploadVoiceCapture(empty ? [] : blocks.flat(), origin_ms - shift, shift, output);
 		presentation = upload.presentation;
 		return upload.audio;
 	},

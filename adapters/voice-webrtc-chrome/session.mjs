@@ -81,12 +81,13 @@ async function run({ page, call, fail, config, caller, room, clip, wav, rtt, off
 		min_latency_ms: config.min_latency_ms, endpoint: config.impairment_endpoint,
 		cold: config.call_mode === 'cold-connect', aec: Boolean(room),
 		clip_ms: durationOf(clip), peer_clip_ms: durationOf(caller ? config.downlink : config.uplink), offset,
+		recovery_timeout_ms: config.recovery_timeout_ms,
 	});
 	publish(observed, {
 		...result, signaling, clock_rtt_ms: rtt, chromium: version,
 		...(room && { presentation: { device: 'room' }, room: { gain: config.gain, render_tap_ms: durationOf(wav) } }),
 	});
-	return { origin_ms, audio };
+	return { origin_ms, audio, recovered: result.recovered ?? true };
 }
 
 try {

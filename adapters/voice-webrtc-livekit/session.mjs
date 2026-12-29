@@ -34,7 +34,7 @@ async function report(page, extra) {
 			media_interface: interfaceOf(seen.hop.local.split(':')[0]),
 			clock_error_ms: page.rtt / 2,
 			...seen,
-			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: received_bytes },
+			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: extra.recovered === false ? 0 : received_bytes },
 			...extra,
 			rebind_detected_ms: detected,
 		}),
@@ -49,9 +49,10 @@ async function agent(page) {
 	const url = `ws://${HOST}:${PORT}`;
 	const joined = page.call('join', { url, token: token('agent') });
 	const listening = Promise.withResolvers();
+	const cancelled = Promise.withResolvers();
 	const replied = (async () => {
 		await joined;
-		await listening.promise;
+		if (await Promise.race([listening.promise.then(() => true), cancelled.promise.then(() => false)]) === false) return null;
 		const { handoff } = await page.call('speak');
 		await emit('first_audio', handoff);
 		return page.call('spoken');
@@ -64,6 +65,20 @@ async function agent(page) {
 		'/heard': () => page.call('heard'),
 		'/route': () => peerHistory(server.logs).at(-1).split(':')[0],
 		'/reply': () => listening.resolve(),
+		'/abort': async (origin) => {
+			cancelled.resolve();
+			const began = origin.origin_ms;
+			timestamps = { origin_ms: began, audio: await page.call('record', { origin_ms: began, empty: true }) };
+			saveTimestamps(timestamps);
+			await replied;
+			await report(page, {
+				local: `${config.bind_ip}:${server.udp}`,
+				server_pid: server.pid,
+				peer_history: peerHistory(server.logs),
+				tts_handoff_ms: [], recovered: false,
+				versions: { livekit: server.version, chromium: page.version },
+			});
+		},
 		'/drain': async () => {
 			const [began] = await replied;
 			await sleep(QUEUE_TAIL_MS + config.max_latency_ms);
@@ -88,7 +103,7 @@ async function agent(page) {
 		try {
 			const body = Buffer.concat(await request.toArray()).toString();
 			response.end(JSON.stringify((await routes[request.url](JSON.parse(body))) ?? null));
-			if (request.url === '/finish') response.on('close', finished.resolve);
+		if (['/finish', '/abort'].includes(request.url)) response.on('close', finished.resolve);
 		} catch (error) {
 			fail(error);
 			response.writeHead(500).end();
@@ -123,6 +138,7 @@ async function caller(page) {
 	});
 	const speak = async () => (await page.call('speak')).origin;
 	let origin;
+	let recovered = true;
 	let connect_ms;
 	if (config.call_mode === 'cold-connect') {
 		// The caller is already talking when it dials.
@@ -145,7 +161,20 @@ async function caller(page) {
 	await sleep(Math.max(0, origin + turn - monotonic()));
 	// The agent answers once the turn ends, over whatever address the call recovered on.
 	// Chromium can select a pair on the new address that never reaches the SFU, so ask the SFU.
-	while (!interfaceOf(await post('/route'))) await sleep(50);
+	const deadline = monotonic() + config.recovery_timeout_ms;
+	while (!interfaceOf(await post('/route'))) {
+		if (!room && monotonic() >= deadline) {
+			recovered = false;
+			break;
+		}
+		await sleep(Math.min(50, Math.max(1, deadline - monotonic())));
+	}
+	if (!room && !recovered) {
+		await post('/abort', { origin_ms: origin });
+		const audio = await page.call('record', { origin_ms: origin, empty: true });
+		await report(page, { connect_ms, signaling, recovered: false, versions: { chromium: page.version } });
+		return { origin_ms: origin, audio };
+	}
 	if (!room) await post('/reply');
 	const began = await post('/drain');
 	let audio;
@@ -155,7 +184,7 @@ async function caller(page) {
 		// The agent must hear the room's last reflection of the recorded speaker.
 		await sleep(statSync(config.impulse).size / 192 + config.max_latency_ms);
 	} else {
-		audio = await page.call('record', began);
+		audio = await page.call('record', { origin_ms: began, empty: !recovered });
 	}
 	// The agent takes the SFU down once it finishes, so observe the session first.
 	await report(page, {

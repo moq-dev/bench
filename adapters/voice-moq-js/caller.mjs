@@ -1,5 +1,5 @@
 // Drive the caller's Chromium and place what it reports on the host's clock.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calibrate, open, publish } from "../chromium/driver.mjs";
 
@@ -10,7 +10,16 @@ try {
 	await page.exposeFunction("report", (event, at) =>
 		publish(join(config.control, event), { event, monotonic_ms: toHost(at) }),
 	);
-	const { speaker, ...result } = await call("call", config.call);
+	const abort = setInterval(() => {
+		if (existsSync(join(config.control, "abort"))) page.evaluate(() => globalThis.abort?.());
+	}, 20);
+	let value;
+	try {
+		value = await call("call", config.call);
+	} finally {
+		clearInterval(abort);
+	}
+	const { speaker, ...result } = value;
 	writeFileSync(config.pcm, Buffer.from(speaker.pcm, "base64"));
 	publish(config.result, {
 		...result,

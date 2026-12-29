@@ -304,6 +304,33 @@ func (c *config) agent(ctx context.Context) error {
 		close(finished)
 		return handoffs[0], nil
 	})
+	handle(controlRoutes, "/abort", func([]byte) (any, error) {
+		go func() {
+			silence()
+			if err := <-listening; err != nil {
+				p.fail(err)
+				return
+			}
+			history := []string{}
+			p.Lock()
+			for _, r := range p.routes {
+				if len(history) == 0 || history[len(history)-1] != r.Remote {
+					history = append(history, r.Remote)
+				}
+			}
+			p.Unlock()
+			if err := c.report(p, "audio", 0, map[string]any{
+				"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
+				"encoded_bytes": map[string]int{"down": 0}, "tts_handoff_ms": []float64{},
+				"rebind_detected_ms": nil,
+			}); err != nil {
+				p.fail(err)
+				return
+			}
+			close(finished)
+		}()
+		return nil, nil
+	})
 	// Resolve through the directory descriptor because Unix socket paths are limited to 108 bytes.
 	controlDir, err := os.Open(c.ControlDir)
 	if err != nil {
@@ -513,25 +540,27 @@ func (c *config) caller(ctx context.Context) error {
 			p.fail(fmt.Errorf("ICE restart: %w", err))
 		}
 	}
-	// Restart ICE immediately on OS address change (parity with browser NetworkChangeNotifier),
-	// keeping the stock ICE disconnect handler as a fallback.
-	p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
-		if s != webrtc.ICEConnectionStateDisconnected {
-			return
-		}
-		p.Lock()
-		p.rebindDetected = monotonicMS(time.Now())
-		p.Unlock()
-		go func() {
-			host, _, _ := net.SplitHostPort(p.selected().Local)
-			if host != "" {
-				if _, err := interfaceOf(host); err == nil {
-					return
-				}
+	// Epoch 3 retained its adapter-side ICE restart. Epoch 4 observes only the
+	// shipped Pion state and lets the shared harness score a non-recovered path.
+	if c.Epoch < 4 {
+		p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
+			if s != webrtc.ICEConnectionStateDisconnected {
+				return
 			}
-			restartICE()
-		}()
-	})
+			p.Lock()
+			p.rebindDetected = monotonicMS(time.Now())
+			p.Unlock()
+			go func() {
+				host, _, _ := net.SplitHostPort(p.selected().Local)
+				if host != "" {
+					if _, err := interfaceOf(host); err == nil {
+						return
+					}
+				}
+				restartICE()
+			}()
+		})
+	}
 	failures := make(chan error, 3)
 	var workers sync.WaitGroup
 	live, hangup := context.WithCancel(ctx)
@@ -614,9 +643,11 @@ func (c *config) caller(ctx context.Context) error {
 			}
 			select {
 			case <-deadline.C:
+				_ = c.postControl("/abort", nil, nil)
 				failures <- c.report(p, "downlink", 0, map[string]any{
 					"mode": "sender", "aec_mode": "none", "connect_ms": connect,
-					"encoded_bytes": map[string]int{"up": p.sent, "down": p.received},
+					"encoded_bytes":      map[string]int{"up": p.sent, "down": p.received},
+					"rebind_detected_ms": nil,
 				})
 				return
 			case <-time.After(50 * time.Millisecond):
