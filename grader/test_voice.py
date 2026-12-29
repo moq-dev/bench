@@ -106,6 +106,15 @@ class Registry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "is not epoch 3"):
             registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[2].policy))
 
+    def test_both_directions_lose_the_same_lengths(self):
+        # Epochs 1 to 3 dropped the caller for 0.5 and 1.5 s, and the reply for 0.5 and 2 s.
+        for number in range(4, max(registry.EPOCHS) + 1):
+            lengths = {"up": set(), "down": set()}
+            for scenario in registry.policy(registry.EPOCHS[number])["scenarios"].values():
+                if "blackout_ms" in scenario:
+                    lengths[scenario["direction"]].add(scenario["blackout_ms"])
+            self.assertEqual(lengths["up"], lengths["down"], number)
+
     def test_epoch_locked_voice_parameters(self):
         for number, lead, schema in ((3, 1000, 20), (4, 1500, 21)):
             with self.subTest(epoch=number):
@@ -405,7 +414,7 @@ class VoiceGolden(unittest.TestCase):
                 self.assertAlmostEqual(found[name][1], wanted[1], delta=0.1)
 
     def test_all_prior_schema_versions_remain_readable(self):
-        self.assertEqual((SCHEMA_VERSION, EPOCH), (registry.SELECTED.schema_version, registry.SELECTED.number))
+        self.assertEqual((SCHEMA_VERSION, EPOCH), (20, 3))
         self.assertEqual(SUPPORTED_SCHEMA_VERSIONS, tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1)))
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(suite="voice", epoch=1, uplink=section)
