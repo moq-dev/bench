@@ -95,7 +95,6 @@ async function converse(options, watch) {
 	if (options.room) {
 		const stream = await navigator.mediaDevices.getUserMedia({
 			audio: {
-				sampleRate: { exact: RATE }, channelCount: { exact: 1 },
 				echoCancellation: false, noiseSuppression: false, autoGainControl: false,
 			},
 		});
