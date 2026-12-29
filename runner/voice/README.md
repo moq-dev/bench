@@ -69,12 +69,14 @@ Neither role receives a scenario name or reads `profile.toml`; the runner stamps
 4. **Observations.** Each role writes `--manifest-out`, `--events-out`, and
    `<role>.metadata.json` alongside uplink (`audio.wav`, `timestamps.json`) and
    downlink (`downlink.wav`, `downlink_timestamps.json`) captures. Shared fields
-   must agree; [`contract.py`](contract.py) merges and validates both roles:
-   - Both report adapter, transport, negotiated codec, sample rate, channels,
-     bitrate, encoder/decoder backends, `opus_mode`, latency bounds, and
-     component version pins (matching `flake.lock` for MoQ in full runs).
+   must agree. [`contract.py`](contract.py) merges and validates both roles.
+   - Both report adapter, transport, topology, codec, negotiated codec, sample
+     rate, channels, bitrate, software encoder and decoder backends, `opus_mode`,
+     latency bounds, and exactly the component pins for their role in
+     [`matrix.py`](matrix.py). Full runs require the MoQ revision in `flake.lock`.
+     Live roles must omit the `synthetic` marker.
    - Agent reports `local` socket, `encoded_bytes.down`, `tts_handoff_ms`,
-     ordered `peer_history` on NAT rebind, and `server_pid` when hosting a relay
+     ordered `peer_history` on every call, and `server_pid` when hosting a relay
      or SFU.
    - Caller reports `encoded_bytes.up`, `hop` (or `ice_pair`), `media_interface`
      (`veth-c`), `aec_mode`, and playout settings. Epoch 4 browser `aec` rows
@@ -85,6 +87,9 @@ Neither role receives a scenario name or reads `profile.toml`; the runner stamps
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
      P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
+     Both roles report matching `sdp_features`. Each tuned Chrome endpoint
+     provides `red_media` showing redundancy on at least half the media packets,
+     excluding padding.
    - Anchor events (`utterance_started`/`speech_started` for uplink profiles,
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.
