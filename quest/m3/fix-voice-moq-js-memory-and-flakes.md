@@ -80,4 +80,5 @@ Implementation steps:
 
 - [Scale live capture slots to host capacity and split browser vs. native pools](/quest/m3/scale-live-slots-and-split-pools.md) - unlocks higher concurrent browser test throughput once per-run memory is bounded
 - [Narrow quest.toml cache scopes, serialize Cargo builds, and tier live suites](/quest/m3/narrow-test-cache-and-tier-live-suites.md) - coordinates `voice-moq-js` test tiering and cache scopes
-- [Retire MoQ adapter log-regex scrapers and JS monkey-patches](/quest/m3/retire-moq-adapter-hacks.md) - upstream-gated cleanup of `voice-moq-js` monkey-patches
+- [Retire MoQ JS voice flush workaround and WebCodecs prototype monkey-patches](/quest/m3/retire-moq-js-flush-and-prototype-patches.md) - unblocked cleanup of `voice-moq-js` `hush()` and `.prototype` monkey-patches
+- [Retire Symbol.for("@moq/watch/rendered") onto @moq/watch public PCM tap](/quest/m3/retire-moq-watch-rendered-symbol.md) - upstream-gated cleanup of `voice-moq-js` private-symbol reach-in

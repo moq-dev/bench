@@ -68,7 +68,9 @@ Implementation steps:
 ## Required
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
-- [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - `nat-rebind`, per-seed blackout offsets, and centralized clocks must land before rehearsal
+- [Voice Epoch 4: add deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - per-seed blackout offsets must land before rehearsal
+- [Voice Epoch 4: enforce shipped-only nat-rebind and score non-recovery](/quest/m3/voice-epoch-4-nat-rebind.md) - shipped-only `nat-rebind` and non-recovery scoring must land before rehearsal
+- [Voice Epoch 4: centralize agent-side uplink arrival and playout clocks](/quest/m3/voice-epoch-4-agent-clocks.md) - centralized agent clocks must land before rehearsal
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - unified AEC room and `#250` calibration must land before rehearsal
 
 ## Hosts

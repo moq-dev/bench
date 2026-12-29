@@ -23,17 +23,20 @@ Decided 2026-12-24 (maintainer, `/quest-plan`):
 
 Implementation steps:
 
+- Already landed on `moq-dev/moq` `main` (verified 2026-12-28):
+  [moq-dev/moq#13803](https://github.com/moq-dev/moq/issues/13803) (`#13826`,
+  `#14000`, `#14779`),
+  [moq-dev/moq#13806](https://github.com/moq-dev/moq/issues/13806),
+  [moq-dev/moq#13807](https://github.com/moq-dev/moq/issues/13807) (`#14005`),
+  and [moq-dev/moq#14046](https://github.com/moq-dev/moq/issues/14046)
+  (`#14479`).
 - Bump the `moq` flake input to a revision carrying
-  [moq-dev/moq#13803](https://github.com/moq-dev/moq/issues/13803),
-  [moq-dev/moq#13806](https://github.com/moq-dev/moq/issues/13806) (already on
-  `main`),
-  [moq-dev/moq#13807](https://github.com/moq-dev/moq/issues/13807) (already on
-  `main` via [moq-dev/moq#14005](https://github.com/moq-dev/moq/pull/14005)),
-  [moq-dev/moq#14046](https://github.com/moq-dev/moq/issues/14046) (live
-  post-migration remote addresses on server sessions and `moq-relay`
-  `/sessions`), and stock `moq` CLI support for calling `Client::rebind` on
-  interface address changes so retirement does not regress QUIC connection
-  migration.
+  [moq-dev/moq#14912](https://github.com/moq-dev/moq/issues/14912)
+  (faster-than-real-time WAV synthesis pacing and per-chunk audio
+  arrival/handoff timestamps) and upstream
+  [`quest/0.23.x/cli-quic-rebind.md`](https://github.com/moq-dev/moq/blob/main/quest/0.23.x/cli-quic-rebind.md)
+  (automatic `Client::rebind` in stock `moq` CLI on Linux interface address
+  changes so retirement preserves single-session QUIC connection migration).
 - Add a Voice mode to `adapters/moq-native/adapter.py` (sharing `moq-relay`
   spawning, log/metrics reading, and `BENCH_MOQ_NATIVE` version pinning)
   covering both `moq-native-direct` and `moq-native-relay` with `--lookahead`,
@@ -50,7 +53,7 @@ Implementation steps:
 
 ## Waiting
 
-- moq-dev/moq: wait until [moq-dev/moq#13803](https://github.com/moq-dev/moq/issues/13803) (`moq play --lookahead` and auto-delay bounds), [moq-dev/moq#14046](https://github.com/moq-dev/moq/issues/14046) (live post-migration remote addresses on accepted server sessions and `moq-relay` `/sessions`), and stock `moq` CLI support for calling `Client::rebind` on address changes (so retirement does not regress single-session QUIC connection migration; [moq-dev/moq#13806](https://github.com/moq-dev/moq/issues/13806) and [moq-dev/moq#13807](https://github.com/moq-dev/moq/issues/13807) have already landed on `main`) are all on `moq-dev/moq` `main` and pinned in `flake.lock`. Check: `#13803` and `#14046` are closed, `moq play --help` exposes `--lookahead`, and stock `moq` CLI migrates live sessions on address changes instead of redialing.
+- moq-dev/moq: wait until [moq-dev/moq#14912](https://github.com/moq-dev/moq/issues/14912) (faster-than-real-time WAV synthesis pacing and per-chunk audio arrival/handoff timing telemetry in `moq` CLI or `moq-agent`) and upstream [`quest/0.23.x/cli-quic-rebind.md`](https://github.com/moq-dev/moq/blob/main/quest/0.23.x/cli-quic-rebind.md) (automatic Linux `NETLINK_ROUTE` `Client::rebind` in stock `moq` CLI so retirement preserves single-session QUIC connection migration) have both landed on `moq-dev/moq` `main`. Check: `#14912` is closed, `quest/0.23.x/cli-quic-rebind.md` is retired on upstream `main`, and stock `moq` CLI migrates live sessions on address changes while supporting faster-than-real-time audio pacing and chunk timing (bumping `flake.lock` is this quest's first implementation step).
 
 ## Hosts
 
@@ -58,4 +61,5 @@ Implementation steps:
 
 ## Related
 
-- [moq-dev/moq#13805](https://github.com/moq-dev/moq/issues/13805) - related upstream JS headless audio API that can later simplify `adapters/voice-moq-js/`
+- [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m3/retire-moq-rust-log-scraping.md) - sibling upstream-gated native CLI/relay cleanup
+- [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m3/simplify-voice-moq-js-agent-headless.md) - sibling upstream-gated Voice JS simplification

@@ -1,17 +1,19 @@
-# [M] Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks
+# [M] Voice Epoch 4: enforce shipped-only nat-rebind and score non-recovery
 
 ## Goal
 
-Fix `nat-rebind` adapter asymmetry (`#248`) by deleting bespoke watchers and
-scoring non-recovery honestly, eliminate TCP RTO backoff phase-locking across
-seeds (`#249`), and move agent-side uplink arrival-vs-playout clock projection
-into the shared Voice harness for staged Voice Epoch 4
-(`profiles/voice-epoch-4/`), keeping active Voice Epoch 3 behavior unchanged
-until cutover.
+Fix `nat-rebind` adapter asymmetry (`#248`) in staged Voice Epoch 4
+(`profiles/voice-epoch-4/`) by deleting bespoke caller network-change watchers,
+adding a uniform post-utterance recovery timeout and `rebind_detected_ms`
+telemetry across all Voice caller adapters, and scoring non-recovery
+(`rebinds == 0`) honestly instead of voiding the Voice matrix—keeping active
+Voice Epoch 3 unchanged until cutover.
 
 ## Plan
 
-Decided 2026-12-28 (maintainer, `/quest-plan` and Round 1 review):
+Decided 2026-12-28 (maintainer, `/quest-plan` in PR `#258`; split from
+`voice-epoch-4-rebind-and-clocks.md` during `/quest-plan` parallel-unblocking
+audit):
 
 - ✅ Enforce **strictly no adapter-authored network-change watchers** for
   `nat-rebind` (`#248`): delete bespoke netlink/interface polling loops from
@@ -28,31 +30,25 @@ Decided 2026-12-28 (maintainer, `/quest-plan` and Round 1 review):
   kernel-verified address rotation on `veth-c` (rejected: switch to a
   harness-owned OS `network_changed` signal; exclude non-migrating rows from
   `nat-rebind`).
-- ✅ Deterministically offset blackout timing per seed in staged Voice Epoch 4
-  (`#249`) using identical per-seed offsets across every adapter without
-  multiplying matrix size: `start_ms` offsets `[0, +150, +350]` ms for uplink
-  blackouts, and `after_ttfa_ms` offsets `[-150, 0, +100]` ms (350 / 500 /
-  600 ms) for downlink `tts-blackout-*` so 6× TTS synthesis still leaves
-  ~74% / 63% / 56% of the 8.09 s reply unsent when the blackout begins—safely
-  above the `unsent_share >= 0.5` anti-bypass gate (rejected: apply `+350` ms
-  to downlink `tts-blackout-*`, which leaves only ~37% unsent and voids the
-  run; add a multi-length sweep; keep fixed timing).
-- ✅ Move **agent-side** uplink arrival-vs-playout clock projection into the
-  shared Voice runner/grader so non-device agents log raw `(sample,
-  received_ms)` receipts only, while keeping receive reordering,
-  `min_latency_ms` floors, WAV helpers, and every caller's downlink clock
-  intact.
+- ✅ Split `#248` (`nat-rebind`) from `#249` (blackout offsets) and agent-clock
+  centralization so all three run in parallel once
+  `/quest/m3/voice-metric-registry.md` merges (rejected: keep three orthogonal
+  changes bundled in one quest).
 
 Implementation steps:
 
-- **Gate Epoch 4 adapter behavior changes so active Voice Epoch 3 stays
-  immutable until cutover**:
-  - Pass `--epoch` (or an explicit Epoch 4 behavior flag) from
-    `runner/voice/network.py` to Voice adapters so active Voice Epoch 3
-    continues running with its existing watchers and agent pacing for the
-    monthly cron until [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)
-    flips `active = 4` and deletes the temporary Epoch 3 compatibility
-    branches.
+- **Stage `profiles/voice-epoch-4/policy.toml` and `--epoch` adapter forwarding
+  if not yet created by a sibling Epoch 4 quest**:
+  - If `profiles/voice-epoch-4/policy.toml` and `staged = 4` (`[epochs.4]`,
+    `schema_version = 21`) in `profiles/voice/epochs.toml` are not yet on
+    `main`, copy `profiles/voice-epoch-3/policy.toml` with `epoch = 4` and
+    register `staged = 4` (leaving `active = 3` and `profiles/voice-epoch-3/`
+    untouched).
+  - Ensure `runner/voice/network.py` forwards `--epoch` (or an explicit Epoch 4
+    behavior flag) to Voice adapters so active Voice Epoch 3 continues running
+    with its existing watchers for the monthly cron until
+    [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md)
+    cuts over and removes temporary Epoch 3 compatibility branches.
 - **Remove adapter-authored `nat-rebind` watchers and score non-recovery
   (`#248`)**:
   - For Voice Epoch 4, disable/remove the bespoke `watchAddr` / netlink
@@ -98,44 +94,10 @@ Implementation steps:
       non-recovery) in `nat-rebind` evidence and site readouts, and update
       `runner/README.md` to drop the requirement that the caller always
       recovers before the agent replies.
-- **Add deterministic per-seed blackout offsets (`#249`)**:
-  - In staged `profiles/voice-epoch-4/policy.toml` and `runner/voice/matrix.py`
-    (`_steps` / `VoiceCell.profile_text(seed)`):
-    - Apply locked per-seed `start_ms` offsets (`[0, 150, 350]` ms) to
-      uplink blackout scenarios (`blackout-*`).
-    - Apply locked per-seed `after_ttfa_ms` offsets (`[-150, 0, 100]` ms,
-      yielding 350 / 500 / 600 ms) to downlink blackout scenarios
-      (`tts-blackout-*`) so `unsent_share >= 0.5` remains comfortably satisfied
-      for 6× TTS synthesis on all three seeds.
-  - Verify each seed's shifted step schedule in `runner/voice/impairment.py`
-    and update `publish/voice.py` and `site/` so per-seed blackout offsets are
-    rendered accurately rather than assuming one `start_ms`/`after_ttfa_ms`
-    across all seeds.
-- **Centralize agent-side uplink arrival-vs-playout clock projection**:
-  - For Voice Epoch 4, have non-device agents (`voice-moq-js`,
-    `voice-moq-native`, `voice-websocket-tcp`, `voice-webrtc-pion`) emit raw
-    monotonic chunk receipts `(sample, received_ms)` instead of computing 1×
-    real-time agent `audio` playout blocks themselves.
-  - Derive both the streaming-ASR arrival clock (`uplink.speech_arrived_ms`)
-    and the 1× paced clock (`uplink.end_of_turn_ms`) in one shared place
-    (`runner/voice/presentation.py` / `grader/voice/score.py`), keeping browser
-    rows (where Chromium only exposes played audio) equal as established in PR
-    `#257`.
-  - Remove **only** the agent-side 1× pacing loops (`playout()` in
-    `adapters/voice-moq-js/evidence.py`, and the agent `audio` timestamp
-    pacing in `adapters/voice-moq-native/src/media.rs`,
-    `adapters/voice-websocket-tcp/media.go`, and
-    `adapters/voice-webrtc-pion/playout.go`), explicitly keeping Pion's receive
-    reorder/drop queue, `min_latency_ms` floor, WAV helpers, and every caller's
-    `downlink_timestamps.json` clock intact.
 - **Validation**:
   - Add unit and live Linux netem tests covering Voice Epoch 4 `nat-rebind`
     scored non-recovery (`rebinds == 0`, `rebind_detected_ms == null`) vs.
-    migrating rows, uplink `start_ms` and downlink `after_ttfa_ms` per-seed
-    offsets (including `unsent_share >= 0.5` on all 3 seeds), centralized
-    agent clock equivalence with PR `#257`, Pion `min_latency_ms` floor +
-    caller downlink clock preservation, and unchanged active Voice Epoch 3
-    behavior.
+    migrating rows, and unchanged active Voice Epoch 3 behavior.
   - Run `just check` and `just ci`.
 
 ## Required
@@ -149,9 +111,10 @@ Implementation steps:
 ## Closes
 
 - [moq-dev/bench#248](https://github.com/moq-dev/bench/issues/248)
-- [moq-dev/bench#249](https://github.com/moq-dev/bench/issues/249)
 
 ## Related
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - rehearses and cuts over all staged Voice Epoch 4 changes together and removes temporary Epoch 3 adapter branches
+- [Voice Epoch 4: add deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - sibling Voice Epoch 4 quest
+- [Voice Epoch 4: centralize agent-side uplink arrival and playout clocks](/quest/m3/voice-epoch-4-agent-clocks.md) - sibling Voice Epoch 4 quest
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - exercises upstream shipped `Client::rebind` once available

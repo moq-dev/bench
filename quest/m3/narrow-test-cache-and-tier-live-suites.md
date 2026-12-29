@@ -44,6 +44,16 @@ telemetry (`v_host_gate_runs`, 2026-12-28 audit):
 
 Settled decisions (2026-12-28, agent audit & review round 1):
 
+- ✅ Move the 5 heavy multi-scenario live netem suites (`voice-moq-js`,
+  `voice-moq-native-netem`, `voice-websocket-tcp-netem`,
+  `voice-webrtc-chrome`, `moq-native` live) to `gate` tier, keep fast unit
+  tests in `pr` tier, and drop `--all` from `just check` so `just check`
+  becomes a `<30 s` diff-scoped inner loop matching `voice-webrtc-livekit-live`,
+  `voice-webrtc-pion-live`, and `build-live` in `gate` while `just ci` and
+  `.githooks/pre-push` still enforce the complete gate suite (decided
+  2026-12-28, maintainer, `/quest-plan`; rejected: keep `--all` on `just
+  check`; keep one live smoke cell per adapter in `pr`; keep all 5 live netem
+  suites in `pr`; defer tiering).
 - ✅ Keep `--release` for both `[tests.voice-moq-native]` and
   `[tests.voice-moq-native-netem]` so Cargo reuses one compiled MoQ/Tokio
   dependency tree in the shared `mbx` target dir, and serialize
@@ -93,7 +103,7 @@ Implementation steps:
 - **Narrow `quest.toml` `paths`, `dev_shell`, and serialize Cargo release**:
   - Narrow A/V-only tasks (`build-live`, `moq-native`) from `"profiles/**"` to
     `"profiles/epoch-*/**"`, and narrow Voice tasks from `"profiles/**"` to
-    `["profiles/voice-*/**", "profiles/epoch-1/policy.toml"]`.
+    `["profiles/voice/**", "profiles/voice-*/**", "profiles/epoch-1/policy.toml"]`.
   - Scope `[tests.build-live]` to A/V adapter paths (`adapters/moq-js-*`,
     `adapters/moq-native*`, `adapters/moq_relay.py`, `adapters/webrtc-*`,
     `adapters/chromium/**`, `adapters/live_slots.py`, `adapters/test_build.py`,
@@ -112,14 +122,33 @@ Implementation steps:
     shell for `BENCH_LIVEKIT_CLIENT` / `BENCH_MEDIASOUP_SFU`).
   - Add `after = ["voice-moq-native"]` to `[tests.voice-moq-native-netem]` in
     `quest.toml` (keeping `--release` on both).
-- **Apply the maintainer's chosen PR-vs-gate tiering (`## Waiting`)**:
-  - Implement whichever option the maintainer selects below for the 5 heavy
-    live netem suites (`voice-moq-js`, `voice-moq-native-netem`,
-    `voice-websocket-tcp-netem`, `voice-webrtc-chrome`, `moq-native` live) and
-    `justfile`'s `just check` `--all` flag, splitting fast unit classes
-    (`test_evidence.py`, `Manifest`, non-`Live` `moq-native` tests) into `pr`
-    tier if live matrices move to `gate`, and updating `test_cache.py`
-    accordingly.
+- **Move the 5 heavy multi-scenario live netem suites to `gate` tier and drop
+  `--all` from `just check`**:
+  - Move the live netem suites to `tier = "gate"` in `quest.toml` while keeping
+    every fast unit test in `tier = "pr"`:
+    - `voice-moq-js`: split `adapters/voice-moq-js/test_evidence.py`
+      (`Playout`, `ReceiptLag`, `Sockets`) into a `pr` unit task and move
+      `adapters/voice-moq-js/test_live.py` (`MoqJs`) to `tier = "gate"`
+      (`phase = "fast"`).
+    - `voice-moq-native-netem`: move `adapters/voice-moq-native/test_live.py`
+      (`Live`) to `tier = "gate"` (keeping `after = ["voice-moq-native"]` and
+      keeping `[tests.voice-moq-native]` Cargo unit tests in `tier = "pr"`).
+    - `voice-websocket-tcp-netem`: move
+      `adapters/voice-websocket-tcp/test_live.py` (`WebSocket`) to
+      `tier = "gate"` (`phase = "fast"`, keeping `[tests.voice-websocket-tcp]`
+      Go unit tests in `tier = "pr"`).
+    - `voice-webrtc-chrome`: split `Manifest` unit tests in
+      `adapters/voice-webrtc-chrome/test_adapter.py` into a `pr` unit task and
+      move `Chrome` (`Live`) to `tier = "gate"` (`phase = "fast"`).
+    - `moq-native`: split non-`Live` unit classes (`RelayDiagnostics`, `Clock`,
+      `Hop`, `Ladder`, `Metrics`, `PlaybackStart`, `Decoded`) in
+      `adapters/moq-native/test_adapter.py` into a `pr` unit task and move
+      `Live` (with `ShortCell`) into a `tier = "gate"` (`phase = "fast"`) live
+      task so `test_cache.py` tracks unit vs. live inputs cleanly.
+  - Drop `--all` from `just check` in `justfile` (`quest test --tier pr
+    {{args}}`), keeping `just ci` on `quest test --tier gate --all {{args}}`
+    and `.githooks/pre-push` enforcing the complete gate suite.
+  - Update `test_cache.py` and the `quest.toml` header comment accordingly.
 - **Validation**:
   - Verify `python3 -m unittest -v test_cache` and `quest check` pass.
   - Probe `test_cache.covers` on `grader/voice/score.py`,
@@ -127,14 +156,6 @@ Implementation steps:
     and `adapters/voice-moq-js/page.js` to confirm cross-suite invalidation
     drops as expected.
   - Run `just check` and `just ci` on Linux.
-
-## Waiting
-
-- Maintainer: How should PR-tier `just check` handle the 5 heavy multi-scenario live netem suites (`voice-moq-js`, `voice-moq-native-netem`, `voice-websocket-tcp-netem`, `voice-webrtc-chrome`, `moq-native` live)? Today `pr` holds 33 of 37 tasks and `just check` passes `--all`, making `just check` take 151.5 s p50 / 547.1 s p95 with a 36.5% fail rate, while `just ci` (gate tier, `--all`) still runs before every push via `.githooks/pre-push`.
-  - Move full live netem suites to `gate` tier, keep unit tests in `pr`, and drop `--all` from `just check` (Recommended) - makes `just check` a <30 s diff-scoped inner loop matching `voice-webrtc-livekit-live`, `voice-webrtc-pion-live`, and `build-live` in `gate`, while `just ci` / pre-push still runs the full gate suite
-  - Move full live netem suites to `gate` tier, keep unit tests in `pr`, and keep `--all` on `just check` - preserves full-repo `just check` caching checks while still taking the 5 heavy live matrices out of PR tier
-  - Keep one live smoke cell per adapter in `pr` tier and move the full multi-scenario matrices to `gate` (keeping `--all` on `just check`) - keeps real netns smoke coverage in `just check` at modest extra wall-clock and slot cost
-  - Keep all 5 live netem suites in `pr` tier and keep `--all` on `just check` - land only the zero-tradeoff cache-scope narrowing, `dev_shell = "publish"`, and Cargo serialization
 
 ## Hosts
 

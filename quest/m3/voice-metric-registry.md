@@ -76,5 +76,7 @@ Implementation steps:
 
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - applies the same registry architecture to A/V once Epoch 1 launches
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - first consumer of the staged Voice Epoch 4 registry
-- [Voice Epoch 4: enforce shipped-only nat-rebind, per-seed blackout offsets, and harness-owned clocks](/quest/m3/voice-epoch-4-rebind-and-clocks.md) - staged Voice Epoch 4 consumer
+- [Voice Epoch 4: add deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - staged Voice Epoch 4 consumer
+- [Voice Epoch 4: enforce shipped-only nat-rebind and score non-recovery](/quest/m3/voice-epoch-4-nat-rebind.md) - staged Voice Epoch 4 consumer
+- [Voice Epoch 4: centralize agent-side uplink arrival and playout clocks](/quest/m3/voice-epoch-4-agent-clocks.md) - staged Voice Epoch 4 consumer
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - staged Voice Epoch 4 consumer

@@ -38,9 +38,9 @@ Settled decisions (2026-12-28, agent audit & review round 1):
   `voice-websocket-tcp`, `voice-moq-native`, `webrtc-mediasoup-sfu.js`) under
   `$BENCH_CACHE_DIR/builds/<adapter>-<hash>` with atomic rename + per-hash
   `flock`, linking/copying into `.tmp/` so concurrent worktrees reuse compiled
-  artifacts instead of rebuilding ~125 MiB per worktree (coordinating cleanly
-  with `/quest/m3/moq-override-and-js-build.md` for `moq-js-relay` and
-  `voice-moq-js`).
+  artifacts instead of rebuilding ~125 MiB per worktree (matching the
+  content-hashed `adapters/moq-js-build` cache already landed in PR `#261` for
+  `moq-js-relay` and `voice-moq-js`).
 - ✅ Remove the 2 redundant second failure-only `astro build` subprocesses in
   `site/test/data.test.ts` (keeping 1 end-to-end `astro build` non-zero-exit
   check for unknown schema and 1 for `BENCH_PUBLIC=1` synthetic rejection,
