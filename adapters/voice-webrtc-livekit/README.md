@@ -49,5 +49,10 @@ uses the first audible sample in the room's downlink timeline. The SFU hand-off 
 separately and is not used as the acoustic onset. The Epoch 4 diagnostic capture measured the caller
 with `aec_mode: browser-default`, `echoCancellation: true`, `noiseSuppression: true`,
 `autoGainControl: true`, 48 kHz mono, 34.8 dB ERLE, 41.2% WER, and 88.9% entity accuracy.
-Those measurements show the row is no longer the historical 107% WER / zero-entity result, while
-the capture settings and room timing needed to investigate issue #250 remain in the evidence.
+Issue [#250](https://github.com/moq-dev/bench/issues/250) was a calibration failure, not a
+transport or codec fallback. Its Epoch 1 comparison had the same browser AEC3 family on Chrome and
+LiveKit, while LiveKit used a 0 dB echo-to-near ratio and a 1000 ms lead. LiveKit then produced 107%
+WER and 0% key-entity accuracy despite 56 dB ERLE. Replaying the row with a -6 dB ratio, a 1500 ms
+lead, and the actual room onset reduced WER to 41.2% and raised entity accuracy to 88.9%, with the
+full capture settings recorded above. The remaining error is visible in the evidence and is not
+presented as a clean-pass claim.

@@ -289,7 +289,11 @@ async function converse(options, watch) {
 		const far = speaker.clock.heard(await speaking.promise);
 		const impulse = await decode(options.echo.rir, rate);
 		const nearEnd = far + options.echo.lead_ms + near.duration * 1000;
-		await wait(nearEnd + options.echo.delay_ms + impulse.duration * 1000 + 100 - performance.now());
+		// The reply can outlast the near-end clip. Keep the device track live through whichever
+		// side ends later, then through the complete acoustic tail.
+		const replyEnd = speaker.end ? speaker.clock.heard(speaker.end) : far;
+		const roomEnd = Math.max(nearEnd, replyEnd) + options.echo.delay_ms + impulse.duration * 1000 + 100;
+		await wait(roomEnd - performance.now());
 		await window.stopRoom();
 		roomTrack.stop();
 		broadcast.close();
