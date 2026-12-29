@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::media::{self, Capture, Negotiated, Speech, TICK, Traffic};
 use crate::relay::Relay;
-use crate::{Adapter, Args};
+use crate::{Adapter, Args, OUTAGE_EPOCH, Outcome};
 
 /// Each distinct address the caller's sessions arrived from, in order.
 #[derive(Clone, Default)]
@@ -110,7 +110,22 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     ))?;
 
     let mut capture = Capture::default();
-    while let Some(read) = heard.read().await? {
+    let abandoned = loop {
+        let read = tokio::select! {
+            read = heard.read() => read,
+            () = args.abandoned() => break true,
+        };
+        let read = match read {
+            Ok(Some(read)) => read,
+            // The caller's turn is over.
+            Ok(None) => break !args.settle(Outcome::Reply)?,
+            Err(err) if args.epoch >= OUTAGE_EPOCH => {
+                eprintln!("lost the caller: {err}");
+                args.abandoned().await;
+                break true;
+            }
+            Err(err) => return Err(err.into()),
+        };
         let decode::Read::Frame(frame) = read else {
             continue;
         };
@@ -122,13 +137,15 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             .map(|pcm| i16::from_ne_bytes(*pcm))
             .collect();
         capture.push(media::monotonic_ms(), &samples);
-    }
+    };
 
-    // The caller's turn is over.
-    let burst_origin_ms = args.emit("first_audio")?;
-    args.signal("reply", &json!({"origin_ms": burst_origin_ms}))?;
-    let mut tts_handoff_ms = vec![burst_origin_ms];
-    tts_handoff_ms.extend(synthesize(&mut speech, &reply, args.tts_speed).await?);
+    let mut tts_handoff_ms = Vec::new();
+    if !abandoned {
+        let burst_origin_ms = args.emit("first_audio")?;
+        args.signal("reply", &json!({"origin_ms": burst_origin_ms}))?;
+        tts_handoff_ms.push(burst_origin_ms);
+        tts_handoff_ms.extend(synthesize(&mut speech, &reply, args.tts_speed).await?);
+    }
     let origin_ms = args.signaled("utterance").await?["origin_ms"]
         .as_f64()
         .context("utterance origin")?;
@@ -140,6 +157,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     args.signaled("done").await?;
 
     let transport = transport.wait_for(Option::is_some).await?.clone();
+    // Without a reply no encoder ever opened, so there is no backend to name.
+    let encoder_backend = if tts_handoff_ms.is_empty() {
+        None
+    } else {
+        Some(media::encoder_backend()?)
+    };
     let mut manifest = json!({
         "adapter": args.adapter.name(),
         "mode": "agent",
@@ -155,7 +178,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "opus_mode": null,
         "min_latency_ms": Value::Null,
         "max_latency_ms": max_latency_ms,
-        "encoder_backend": media::encoder_backend()?,
+        "encoder_backend": encoder_backend,
         "decoder_backend": heard.name(),
         "encoded_bytes": {"down": traffic.sent()},
         "tts_handoff_ms": tts_handoff_ms,
@@ -166,7 +189,11 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         manifest["versions"]["moq-relay"] = relay.version.clone().into();
         manifest["server_pid"] = relay.child.id().context("relay exited")?.into();
     }
-    args.report(&manifest, &json!({"burst_origin_ms": burst_origin_ms}))?;
+    let metadata = match tts_handoff_ms.first() {
+        Some(burst_origin_ms) => json!({"burst_origin_ms": burst_origin_ms}),
+        None => json!({}),
+    };
+    args.report(&manifest, &metadata)?;
     // The caller hung up. Draining the relay would wait on its reader at an address that is gone.
     Ok(())
 }

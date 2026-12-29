@@ -51,7 +51,7 @@ type agent struct {
 
 type leg struct {
 	ws       *websocket.Conn
-	replaced bool
+	replaced bool // Whoever closed this leg speaks for the call.
 	finished chan struct{}
 }
 
@@ -86,6 +86,24 @@ func (a *agent) take(l *leg) {
 	}
 }
 
+// abandon drops the call once its caller has given up on it.
+func (a *agent) abandon(ctx context.Context) {
+	if !a.awaitAbandoned(ctx) {
+		return
+	}
+	a.mu.Lock()
+	l := a.active
+	if l != nil {
+		l.replaced = true
+	}
+	a.mu.Unlock()
+	if l != nil {
+		l.ws.CloseNow()
+		<-l.finished
+	}
+	a.done <- errOutage
+}
+
 func (a *agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if latency, err := strconv.Atoi(r.URL.Query().Get("max_latency_ms")); err != nil || latency != a.latency {
 		http.Error(w, "unsupported max_latency_ms", http.StatusBadRequest)
@@ -112,6 +130,11 @@ func (a *agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	replaced := l.replaced
 	a.mu.Unlock()
+	if a.epoch >= outageEpoch && a.burst == 0 && !replaced {
+		// The caller gives up on a call that died before its answer.
+		log.Print(err)
+		return
+	}
 	if !replaced {
 		a.done <- err
 	}
@@ -137,6 +160,9 @@ func (a *agent) serve(ctx context.Context, ws *websocket.Conn, conn *tls.Conn) e
 		case m.Type == "start" && a.origin == 0:
 			a.origin = m.At
 		case m.Type == "end" && a.origin != 0 && a.burst == 0:
+			if mine, err := a.settle(replied); err != nil || !mine {
+				return errors.Join(errOutage, err)
+			}
 			a.receiptLag = now() - m.At
 			if err := a.speak(ctx, ws); err != nil {
 				return err
@@ -202,7 +228,7 @@ func (a *agent) speak(ctx context.Context, ws *websocket.Conn) error {
 
 // runAgent answers one caller, announcing its bound address on ready.
 func runAgent(ctx context.Context, o options, ready io.Writer) error {
-	a := &agent{options: o, done: make(chan error, 1)}
+	a := &agent{options: o, done: make(chan error, 2), handoffs: []float64{}}
 	var err error
 	if a.reply, err = readWAV(o.inputAudio); err != nil {
 		return err
@@ -230,6 +256,9 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 		},
 	}
 	defer server.Close()
+	if o.epoch >= outageEpoch {
+		go a.abandon(ctx)
+	}
 	served := make(chan error, 1)
 	go func() { served <- server.ServeTLS(listener, "", "") }()
 	if err := json.NewEncoder(ready).Encode(map[string]string{"ready": local.String()}); err != nil {
@@ -241,14 +270,22 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
-	if err != nil {
+	outage := errors.Is(err, errOutage)
+	if err != nil && !outage {
 		return err
+	}
+	if len(a.speaker.pcm) == 0 {
+		return errors.New("no audio received")
 	}
 	clock := map[string]any{"origin_ms": a.origin, "received": a.speaker.receipts}
 	if err := a.speaker.write(filepath.Join(o.output, "audio.wav"), filepath.Join(o.output, "timestamps.json"), clock); err != nil {
 		return err
 	}
-	if a.sent == 0 {
+	metadata := map[string]any{}
+	if a.burst != 0 {
+		metadata["burst_origin_ms"] = a.burst
+	}
+	if (a.sent == 0) != outage {
 		return errors.New("no reply sent")
 	}
 	return o.report(a.protocol, a.latency, a.codec.describe(), map[string]any{
@@ -256,5 +293,5 @@ func runAgent(ctx context.Context, o options, ready io.Writer) error {
 		"encoded_bytes": map[string]int{"down": a.sent}, "received_payload_bytes": a.received,
 		"payload_bitrate_bps": observed(a.sent, a.frames), "end_receipt_lag_ms": a.receiptLag, "tcp": a.tcp,
 		"tts_handoff_ms": a.handoffs,
-	}, map[string]any{"burst_origin_ms": a.burst})
+	}, metadata)
 }

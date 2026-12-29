@@ -31,6 +31,7 @@ func execute() error {
 	flag.IntVar(&o.minLatency, "min-latency-ms", 0, "playout latency floor")
 	flag.IntVar(&o.latency, "max-latency-ms", 0, "latency budget")
 	flag.IntVar(&o.epoch, "epoch", 3, "Voice profile epoch")
+	flag.IntVar(&o.recoveryMS, "recovery-timeout-ms", 0, "how long after its turn a caller waits for the call to recover")
 	flag.Float64Var(&o.speed, "tts-speed", 0, "how many times faster than it plays the reply is synthesized")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -44,6 +45,9 @@ func execute() error {
 	}
 	if !(o.speed > 0) {
 		return errors.New("--tts-speed must be positive")
+	}
+	if o.epoch >= outageEpoch && o.recoveryMS <= 0 {
+		return errors.New("--recovery-timeout-ms must be positive")
 	}
 	if !validCallMode(o.kind) {
 		return fmt.Errorf("unsupported call mode %q", o.kind)

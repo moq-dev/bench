@@ -10,6 +10,8 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
+from grader.audio import read_wav
+from grader.voice.recovery import graded_outages
 from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from ..common import PIN
@@ -74,6 +76,18 @@ def _red_media(role, value):
         raise mismatch(f"{role}.red_media", "redundancy on half the media packets", value, "insufficient RED media")
 
 
+# What each endpoint does with the reply, and so can't observe on a call that never got one.
+REPLY_CODEC = {"caller": "decoder_backend", "agent": "encoder_backend"}
+
+
+def _verify_backends(role, data, nonrecovery):
+    """Require software codecs. One that never ran has no backend to name, and has to say so."""
+    for key in ("encoder_backend", "decoder_backend"):
+        idle = nonrecovery and key == REPLY_CODEC[role] and key in data and data[key] is None
+        if not idle:
+            verify_backend(f"{role}.{key}", data.get(key))
+
+
 def _signaling(data, media, p2p, rebind_at_ms):
     # P2P serves HTTP and UDP on the same port. LiveKit has a separate WebSocket port.
     target = media if p2p else f"{PEER_IP}:7880"
@@ -111,8 +125,13 @@ def _signaling(data, media, p2p, rebind_at_ms):
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
                    expected_interface: str | None = None, require_rebind: bool = False,
-                   rebind_at_ms: float | None = None, diagnostic: bool = False) -> VoiceManifest:
-    """Validate runtime observations against the selected row and scenario."""
+                   rebind_at_ms: float | None = None, diagnostic: bool = False,
+                   nonrecovery: bool = False) -> VoiceManifest:
+    """Validate runtime observations against the selected row and scenario.
+
+    `nonrecovery` is what `grader.voice.recovery.unrecovered` says of the same evidence. The reply then never
+    ran, so only what it would have shown may be absent.
+    """
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict):
         raise mismatch("adapter.json", "object", type(data).__name__, "invalid adapter manifest")
@@ -146,8 +165,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
             raise mismatch("opus_mode", None, opus_mode, "PCM must report null opus_mode")
         if expected.name in ("ws-opus", "webrtc-pion-p2p") and opus_mode is None:
             raise mismatch("opus_mode", "voip or audio", opus_mode, "libopus application readback required")
-        for key in ("encoder_backend", "decoder_backend"):
-            verify_backend(f"{name}.{key}", role.get(key))
+        _verify_backends(name, role, nonrecovery)
         for key in ("topology", "codec"):
             if role.get(key) != required[key]:
                 raise mismatch(f"{name}.{key}", required[key], role.get(key), "endpoint disagreement")
@@ -167,14 +185,17 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
         if "max_latency_ms" not in data or observed_latency is not None:
             raise mismatch("max_latency_ms", None, data.get("max_latency_ms", "missing"), "uncapped row requires null")
         if expected.transport == "webrtc-udp" and expected.presentation == "browser":
-            for _, role in endpoints:
+            for name, role in endpoints:
                 waits = role.get("buffer_wait_ms")
-                if not isinstance(waits, list) or not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
+                needed = not (nonrecovery and name == "caller")
+                if not isinstance(waits, list) or needed and not waits or any(type(v) not in (int, float) or not 0 <= v < math.inf for v in waits):
                     raise mismatch("buffer_wait_ms", "non-negative waits", waits, "uncapped WebRTC needs both endpoints")
     elif type(observed_latency) is not int or observed_latency != max_latency_ms or observed_latency < 0:
         raise mismatch("max_latency_ms", max_latency_ms, observed_latency, "max_latency_ms was not observed")
     encoded = data.get("encoded_bytes")
-    if not isinstance(encoded, dict) or any(type(encoded.get(direction)) is not int or encoded[direction] <= 0 for direction in ("up", "down")):
+    if not isinstance(encoded, dict) or any(
+            type(encoded.get(direction)) is not int or encoded[direction] < (0 if nonrecovery and direction == "down" else 1)
+            for direction in ("up", "down")):
         raise mismatch("encoded_bytes", "positive up and down", encoded, "runtime encoded byte counters are required")
     bitrate = data.get("bitrate_bps")
     if type(bitrate) is not int or bitrate <= 0:
@@ -229,7 +250,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     if expected.transport == "webrtc-udp":
         if require_rebind and (type(rebind_at_ms) not in (int, float) or not 0 <= rebind_at_ms < math.inf):
             raise mismatch("phase_evidence.rebound_ms", "finite non-negative timestamp", rebind_at_ms, "invalid rebind time")
-        _signaling(data, hop["remote"], expected.topology == "p2p", rebind_at_ms if require_rebind else None)
+        _signaling(data, hop["remote"], expected.topology == "p2p", rebind_at_ms if require_rebind and not nonrecovery else None)
     if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
         raise mismatch("fallback/renegotiated", (False, False), (data.get("fallback"), data.get("renegotiated")),
                        "Voice adapter fallback or renegotiation invalidates the run")
@@ -278,7 +299,29 @@ def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: floa
                        "synthesis fell behind the shared schedule")
 
 
-def merge_roles(work: Path, target: str) -> dict:
+def verify_silence(work: Path) -> None:
+    """Require a call without a reply to show none: no announced speech, and an empty capture."""
+    log = work / "agent/agent.events.jsonl"
+    # An agent that never spoke may have had nothing to log.
+    events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    if any(event.get("event") == "first_audio" for event in events):
+        raise mismatch("first_audio", "absent", "present", "the agent announced a reply that it never synthesized")
+    if len(read_wav(work / "caller/downlink.wav")):
+        raise mismatch("downlink.wav", "empty", "samples", "the caller captured a reply that the agent never sent")
+
+
+def verify_detection(backend: dict, adapter: dict) -> None:
+    """Require the published detection to be the caller's own observation on the utterance's clock."""
+    if not graded_outages(backend.get("profile")):
+        return
+    if "rebind_detected_monotonic_ms" not in adapter:
+        raise mismatch("rebind_detected_monotonic_ms", "time or null", "missing", "the caller did not say what it noticed")
+    at, detected = adapter["rebind_detected_monotonic_ms"], backend.get("rebind_detected_ms")
+    if (at is None) != (detected is None) or at is not None and abs(at - backend["anchor_ms"] - detected) > 1e-3:
+        raise mismatch("rebind_detected_ms", at, detected, "rebind_detected_ms does not match the caller's observation")
+
+
+def merge_roles(work: Path, target: str, *, nonrecovery: bool = False) -> dict:
     """Combine observations at the senders, rejecting conflicting session data."""
     caller = json.loads((work / "caller/caller.json").read_text())
     agent = json.loads((work / "agent/agent.json").read_text())
@@ -296,7 +339,7 @@ def merge_roles(work: Path, target: str) -> dict:
                 raise mismatch(f"{role}.{key}", caller[key], data[key], "endpoint disagreement")
         counters = data.get("encoded_bytes")
         count = counters.get(direction) if isinstance(counters, dict) else None
-        if type(count) is not int or count <= 0:
+        if type(count) is not int or count < (0 if nonrecovery and direction == "down" else 1):
             raise mismatch(f"{role}.encoded_bytes.{direction}", "> 0", count, "missing encoded byte count")
         encoded[direction] = count
         if data.get("fallback", False) is not False or data.get("renegotiated", False) is not False:
@@ -304,8 +347,7 @@ def merge_roles(work: Path, target: str) -> dict:
                            (data.get("fallback"), data.get("renegotiated")), "fallback or renegotiation invalidates the run")
         if type(data.get("bitrate_bps")) is not int or data["bitrate_bps"] <= 0:
             raise mismatch(f"{role}.bitrate_bps", "> 0", data.get("bitrate_bps"), "runtime negotiated bitrate is required")
-        for key in ("encoder_backend", "decoder_backend"):
-            verify_backend(f"{role}.{key}", data.get(key))
+        _verify_backends(role, data, nonrecovery)
     caller_versions = caller.get("versions")
     agent_versions = agent.get("versions")
     if not all(isinstance(pins, dict) and pins for pins in (caller_versions, agent_versions)):

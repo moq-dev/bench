@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from grader.voice.recovery import graded_outages
 from .. import netns
 from ..netns import mismatch
-from .matrix import scenario_policy
+from .matrix import VOICE_EPOCH, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -72,8 +74,34 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
     return share
 
 
+def verify_rebind(report: dict) -> None:
+    """Require the kernel's own proof of the address change, whether or not the stack followed it.
+
+    Published times count from the start of the utterance. The host clock appears only in the phase evidence.
+    """
+    def number(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    if report.get("rebind_verified") is not True:
+        raise mismatch("rebind_verified", True, report.get("rebind_verified"), "the kernel did not confirm the address change")
+    steps = [phase for phase in report["phase_evidence"] if phase.get("rebind") is True]
+    anchor, at = report.get("anchor_ms"), report.get("rebind_ms")
+    if len(steps) != 1 or not all(map(number, (anchor, at, steps[0].get("rebound_ms"), steps[0].get("requested_ms")))):
+        raise mismatch("rebind_ms", "one timed address change", (anchor, at, steps), "missing NAT rebind timing")
+    if at < 0 or abs(steps[0]["rebound_ms"] - anchor - at) > 1e-3:
+        raise mismatch("rebind_ms", steps[0]["rebound_ms"] - anchor, at, "rebind_ms does not match the address change")
+    if "rebind_detected_ms" not in report:
+        raise mismatch("rebind_detected_ms", "time or null", "missing", "missing the stack's own detection")
+    detected = report["rebind_detected_ms"]
+    # The address is gone from the moment the change is requested. Losing the call sooner is another fault.
+    if detected is not None and (not number(detected) or detected < steps[0]["requested_ms"] - anchor):
+        raise mismatch("rebind_detected_ms", f">= {steps[0]['requested_ms'] - anchor}", detected,
+                       "the stack cannot detect a rebind before it happens")
+
+
 def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile: str,
-                      seed: int, require_rebind: bool = False, require_live_reply: bool = False) -> ImpairmentReport:
+                      seed: int, require_rebind: bool = False, require_live_reply: bool = False,
+                      epoch: int = VOICE_EPOCH) -> ImpairmentReport:
     """Verify netem counters and enforce the directional byte floor."""
     report = json.loads(Path(path).read_text())
     backend = report.get("backend")
@@ -132,8 +160,12 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if 2 * impaired < encoded_bytes:
         raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
-    if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
-        raise mismatch("rebinds", f">= {int(require_rebind)}", rebinds, "missing live rebind transition")
+    graded = graded_outages(profile, epoch)
+    least = int(require_rebind and not graded)
+    if type(rebinds) is not int or rebinds < least:
+        raise mismatch("rebinds", f">= {least}", rebinds, "missing live rebind transition")
+    if require_rebind and graded:
+        verify_rebind(report)
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
     return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
 

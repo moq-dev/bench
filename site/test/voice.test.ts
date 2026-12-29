@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
-import { canceller, cell as cellOf, middle, notes, page, settings, shown, tests, time } from "@/lib/voice/run";
+import { addressChange, canceller, cell as cellOf, middle, notes, page, settings, shown, tests, time } from "@/lib/voice/run";
 import { read, voice as run, site, texts, voices } from "./fixture";
 
 const dist = join(site, "dist");
@@ -35,6 +35,23 @@ test("the Voice matrix drops cellular scenarios and blackouts cover both directi
 		}
 		expect(at(page(name))).toContain("Both directions");
 	}
+});
+
+test("a call says what became of its address, if its epoch asked", () => {
+	const moved = { rebinds: 1, rebind_ms: 5001.63, rebind_detected_ms: 5027.3 };
+	expect(addressChange(moved)).toEqual([
+		["Address changed", "5,002 ms into the turn"],
+		["Stack noticed", "5,027 ms into the turn"],
+		["Agent saw the new address", "Yes"],
+	]);
+	// Noticing is not following.
+	expect(addressChange({ ...moved, rebinds: 0 }).map(([, says]) => says).slice(1)).toEqual(["5,027 ms into the turn", "Never"]);
+	expect(addressChange({ ...moved, rebinds: 0, rebind_detected_ms: null }).map(([, says]) => says).slice(1)).toEqual(["Not detected", "Never"]);
+	expect(addressChange({})).toEqual([]);
+	// Epoch 3 never recorded it.
+	const [cell] = measured.filter(({ scenario }) => scenario === "nat-rebind");
+	const recorded = "rebinds" in Object.values(cell.cell.seeds)[0];
+	expect(at(cell.href).includes("Agent saw the new address")).toBe(recorded);
 });
 
 test("words, lateness and quality always come with what they cost or do not cover", () => {

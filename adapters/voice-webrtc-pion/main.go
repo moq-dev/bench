@@ -38,6 +38,7 @@ type config struct {
 	PeerAudioMS  float64        `json:"peer_audio_ms"`
 	CallMode     string         `json:"call_mode"`
 	Epoch        int            `json:"epoch"`
+	RecoveryMS   int            `json:"recovery_timeout_ms"`
 	Metadata     map[string]any `json:"metadata"`
 }
 
@@ -112,6 +113,10 @@ type signal struct {
 	MonotonicMS float64 `json:"monotonic_ms"`
 }
 
+// From this epoch on, Pion has to notice an address change by itself, and a call that it does not
+// carry over is graded as an outage.
+const outageEpoch = 4
+
 func (p *peer) observeSignal(local net.Addr, remote string) {
 	p.Lock()
 	defer p.Unlock()
@@ -120,11 +125,13 @@ func (p *peer) observeSignal(local net.Addr, remote string) {
 
 // report writes the capture and everything this role observed.
 func (c *config) report(p *peer, name string, origin float64, extra map[string]any) error {
+	silent := extra["outage"] == true
+	delete(extra, "outage")
 	clock := map[string]string{"audio": "timestamps", "downlink": "downlink_timestamps"}[name]
 	if err := writeWAV(filepath.Join(c.OutputDir, name+".wav"), p.speaker.pcm); err != nil {
 		return err
 	}
-	stamps := map[string]any{"origin_ms": origin, "audio": p.speaker.blocks}
+	stamps := map[string]any{"origin_ms": origin, "audio": append([]block{}, p.speaker.blocks...)}
 	if name == "audio" {
 		stamps["received"] = p.speaker.receipts
 	}
@@ -141,8 +148,18 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	}
 	p.Lock()
 	defer p.Unlock()
-	kind, name, _ := strings.Cut(p.mime, "/")
-	if kind != "audio" || p.received == 0 || len(p.routes) == 0 {
+	mime, channels := p.mime, p.codec.channels
+	var decoder any = opusVersion()
+	if silent && p.received == 0 {
+		// No reply ever ran, so only the negotiation and the outgoing speech can name its format.
+		var err error
+		if mime, err = p.negotiatedMime(); err != nil {
+			return err
+		}
+		channels, decoder = p.codec.sent, nil
+	}
+	kind, name, _ := strings.Cut(mime, "/")
+	if kind != "audio" || channels == 0 || len(p.routes) == 0 {
 		return errors.New("no media observed")
 	}
 	last := p.routes[len(p.routes)-1]
@@ -151,15 +168,19 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 		return err
 	}
 	media, err := interfaceOf(host)
+	if err != nil && silent {
+		// Nothing holds the old address anymore, only the interface that did.
+		media, err = p.interfaceName, nil
+	}
 	if err != nil {
 		return err
 	}
 	manifest := map[string]any{
 		"adapter": c.Adapter, "transport": "webrtc-udp", "topology": "p2p",
-		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": p.codec.channels,
+		"negotiated_codec": name, "codec": name, "sample_rate_hz": hz, "channels": channels,
 		"bitrate_bps": bps, "opus_mode": mode, "min_latency_ms": p.speaker.floor.Milliseconds(),
 		"max_latency_ms":  nil,
-		"encoder_backend": opusVersion(), "decoder_backend": opusVersion(),
+		"encoder_backend": opusVersion(), "decoder_backend": decoder,
 		"sdp_features": negotiated(p.CurrentLocalDescription().SDP, p.CurrentRemoteDescription().SDP),
 		"versions":     map[string]string{"pion": version}, "media_interface": media,
 		"signaling": p.signaling, "hop": last, "ice_pairs": p.routes, "ice_restarts": p.restarts,
@@ -172,6 +193,16 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 		return err
 	}
 	return writeJSON(filepath.Join(c.OutputDir, c.Role+".metadata.json"), c.Metadata)
+}
+
+// negotiatedMime names the codec both ends agreed to receive with.
+func (p *peer) negotiatedMime() (string, error) {
+	for _, receiver := range p.GetReceivers() {
+		for _, codec := range receiver.GetParameters().Codecs {
+			return strings.ToLower(codec.MimeType), nil
+		}
+	}
+	return "", errors.New("no codec was negotiated")
 }
 
 func (c *config) agent(ctx context.Context) error {
@@ -268,6 +299,36 @@ func (c *config) agent(ctx context.Context) error {
 		}()
 		return nil, nil
 	})
+	history := func() []string {
+		p.Lock()
+		defer p.Unlock()
+		peers := []string{}
+		for _, r := range p.routes {
+			if len(peers) == 0 || peers[len(peers)-1] != r.Remote {
+				peers = append(peers, r.Remote)
+			}
+		}
+		return peers
+	}
+	// The caller asks for either a reply or this, never both.
+	handle(controlRoutes, "/abort", func(body []byte) (any, error) {
+		var origin float64
+		if err := json.Unmarshal(body, &origin); err != nil {
+			return nil, err
+		}
+		silence()
+		if err := <-listening; err != nil {
+			return nil, err
+		}
+		if err := c.report(p, "audio", origin, map[string]any{
+			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history(),
+			"encoded_bytes": map[string]int{"down": p.sent}, "tts_handoff_ms": []float64{},
+		}); err != nil {
+			return nil, err
+		}
+		close(finished)
+		return nil, nil
+	})
 	handle(controlRoutes, "/finish", func(body []byte) (any, error) {
 		var origin float64
 		if err := json.Unmarshal(body, &origin); err != nil {
@@ -281,19 +342,13 @@ func (c *config) agent(ctx context.Context) error {
 		if err := <-listening; err != nil {
 			return nil, err
 		}
-		history := []string{}
 		p.Lock()
-		for _, r := range p.routes {
-			if len(history) == 0 || history[len(history)-1] != r.Remote {
-				history = append(history, r.Remote)
-			}
-		}
 		sent := p.sent
 		p.Unlock()
 		// Reply latency counts from the first synthesized chunk.
 		c.Metadata["burst_origin_ms"] = handoffs[0]
 		if err := c.report(p, "audio", origin, map[string]any{
-			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history,
+			"mode": "agent", "local": conn.LocalAddr().String(), "peer_history": history(),
 			"encoded_bytes": map[string]int{"down": sent}, "tts_handoff_ms": handoffs,
 		}); err != nil {
 			return nil, err
@@ -483,9 +538,13 @@ func (c *config) caller(ctx context.Context) error {
 	}
 	defer p.Close()
 	var restartMu sync.Mutex
+	var gaveUp bool
 	restartICE := func() {
 		restartMu.Lock()
 		defer restartMu.Unlock()
+		if gaveUp {
+			return
+		}
 		p.Lock()
 		p.restarts++
 		p.Unlock()
@@ -498,10 +557,27 @@ func (c *config) caller(ctx context.Context) error {
 			p.fail(fmt.Errorf("ICE restart: %w", err))
 		}
 	}
-	// Restart ICE immediately on OS address change (parity with browser NetworkChangeNotifier),
-	// keeping the stock ICE disconnect handler as a fallback.
+	// The path is live while an interface still holds the selected address.
+	reachable := func() bool {
+		host, _, _ := net.SplitHostPort(p.selected().Local)
+		_, err := interfaceOf(host)
+		return err == nil
+	}
+	var detected any
+	// Epoch 3 restarts ICE immediately on OS address change (parity with browser NetworkChangeNotifier),
+	// keeping the stock ICE disconnect handler as a fallback. Later epochs have only what Pion reports,
+	// answered with the ICE restart that WebRTC prescribes, as the Chromium rows do.
 	p.OnICEConnectionStateChange(func(s webrtc.ICEConnectionState) {
 		if s != webrtc.ICEConnectionStateDisconnected {
+			return
+		}
+		if c.Epoch >= outageEpoch {
+			p.Lock()
+			if detected == nil {
+				detected = monotonicMS(time.Now())
+			}
+			p.Unlock()
+			go restartICE()
 			return
 		}
 		go func() {
@@ -556,11 +632,13 @@ func (c *config) caller(ctx context.Context) error {
 	}
 	connect := float64(time.Since(dialed)) / float64(time.Millisecond)
 	moved := make(chan struct{}, 1)
-	stopWatch, err := watchAddr(moved)
-	if err != nil {
-		return err
+	if c.Epoch < outageEpoch {
+		stopWatch, err := watchAddr(moved)
+		if err != nil {
+			return err
+		}
+		defer stopWatch()
 	}
-	defer stopWatch()
 	go func() {
 		currentIP := c.BindIP
 		for {
@@ -582,13 +660,23 @@ func (c *config) caller(ctx context.Context) error {
 		}
 	}
 	var began float64
+	outage := false
 	go func() {
-		time.Sleep(time.Until(origin.Add(time.Duration(len(turn)) * time.Second / rate)))
+		ended := origin.Add(time.Duration(len(turn)) * time.Second / rate)
+		time.Sleep(time.Until(ended))
 		// The agent answers once the turn ends, over whatever address the call recovered on.
-		for {
-			host, _, _ := net.SplitHostPort(p.selected().Local)
-			if _, err := interfaceOf(host); err == nil {
-				break
+		for !reachable() {
+			if c.Epoch >= outageEpoch && time.Since(ended) >= time.Duration(c.RecoveryMS)*time.Millisecond {
+				// Let a restart that is under way finish, so it can't fail the call that just ended.
+				restartMu.Lock()
+				gaveUp = !reachable()
+				restartMu.Unlock()
+				if gaveUp {
+					outage = true
+					began = monotonicMS(origin)
+					failures <- c.postControl("/abort", began, nil)
+					return
+				}
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
@@ -608,10 +696,16 @@ func (c *config) caller(ctx context.Context) error {
 	}
 	hangup()
 	workers.Wait()
-	return c.report(p, "downlink", began, map[string]any{
+	extra := map[string]any{
 		"mode": "sender", "aec_mode": "none", "connect_ms": connect,
-		"encoded_bytes": map[string]int{"up": p.sent, "down": p.received},
-	})
+		"encoded_bytes": map[string]int{"up": p.sent, "down": p.received}, "outage": outage,
+	}
+	if c.Epoch >= outageEpoch {
+		p.Lock()
+		extra["rebind_detected_monotonic_ms"] = detected
+		p.Unlock()
+	}
+	return c.report(p, "downlink", began, extra)
 }
 
 func execute() error {

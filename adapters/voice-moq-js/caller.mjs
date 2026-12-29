@@ -1,5 +1,5 @@
 // Drive the caller's Chromium and place what it reports on the host's clock.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { calibrate, open, publish } from "../chromium/driver.mjs";
 
@@ -10,6 +10,16 @@ try {
 	await page.exposeFunction("report", (event, at) =>
 		publish(join(config.control, event), { event, monotonic_ms: toHost(at) }),
 	);
+	// Settle that nobody answers, unless the agent already does. It settles the same link.
+	await page.exposeFunction("giveUp", () => {
+		try {
+			symlinkSync("abort", join(config.control, "turn"));
+			return true;
+		} catch (error) {
+			if (error.code === "EEXIST") return false;
+			throw error;
+		}
+	});
 	const { speaker, ...result } = await call("call", config.call);
 	writeFileSync(config.pcm, Buffer.from(speaker.pcm, "base64"));
 	publish(config.result, {
@@ -17,6 +27,7 @@ try {
 		origin: toHost(result.origin),
 		dialed: toHost(result.dialed),
 		sessions: result.sessions.map(toHost),
+		interrupted: result.interrupted === undefined ? null : toHost(result.interrupted),
 		speaker: { marks: speaker.marks.map(({ sample, at }) => ({ sample, at: toHost(at) })), rate: speaker.rate },
 		clock_error_ms: rtt / 2,
 		remote: dials.remote,

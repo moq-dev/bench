@@ -57,9 +57,8 @@ Decided 2026-12-29 (afk, /quest-afk):
   defaults in production `grade()` for test convenience).
 - ✅ Require `downlink.wav` to exist in `grade()` (supporting an explicit empty
   `downlink.wav` only when Voice Epoch 4 non-recovered `nat-rebind` explicitly
-  opts in through the persisted non-recovery evidence contract defined by
-  [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md),
-  without relying on unpublished `metadata.json`) and
+  opts in through the persisted non-recovery evidence contract in
+  `grader/voice/recovery.py`, without relying on unpublished `metadata.json`) and
   require `uplink` + `downlink` in `grader/voice/report.py:validate()` for
   current schema versions (rejected: allow missing `downlink` silently; depend
   on reverted `#278`'s unpublished `metadata.rebind_outage` flag).
@@ -142,4 +141,3 @@ Implementation steps:
 ## Related
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - relies on explicit pilot metadata from `corpus.json` so Epoch 4 never falls back to Epoch 1's 8-sample pilot
-- [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - defines the persisted non-recovery evidence contract for empty `downlink.wav`

@@ -103,8 +103,28 @@ passed to each role. The roles still share the host filesystem.
      (convert browser `performance.now()` first) and must fall within the run.
 5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
    mid-turn. Transports with connection migration rebind their live session;
-   others reconnect from the new address. The caller finishes its turn (after
-   recovering) before the agent replies.
+   others reconnect from the new address. The caller finishes its turn before the
+   agent replies.
+   - **Epoch 3** requires a positive live-flow transition count (`rebinds >= 1`),
+     so a stack that never reaches the agent from the new address voids its run.
+     The caller waits for recovery however long it takes.
+   - **Epoch 4** grades what the shipped stack does by itself. Adapters neither
+     watch the interface nor reconnect. The runner passes the policy's
+     `recovery_timeout_ms` as `--recovery-timeout-ms`, counted from the end of the
+     caller's turn. If the turn has not reached the agent by then, the caller gives
+     up, the agent never replies (`tts_handoff_ms: []`), and `downlink.wav` is
+     empty. The grader scores that reply as 0% covered and 100% silent.
+     - `rebinds` may be `0` when the agent never sees the new address. A stack can
+       also move (`rebinds >= 1`) but get there too late.
+     - `caller.json` reports `rebind_detected_monotonic_ms`, when the stack itself
+       noticed the change, or `null`. `backend.json` publishes it as
+       `rebind_detected_ms` from the start of the turn, whether or not the call
+       recovered.
+     - `rebind_verified` and `rebind_ms` hold the kernel's own proof of the change,
+       and every run needs them.
+     - Only what the reply would have shown may be missing: the caller's decoder
+       backend, the agent's encoder backend and `encoded_bytes.down`. An empty reply
+       without this evidence still voids the run.
 
 ## Synthesis and blackouts
 

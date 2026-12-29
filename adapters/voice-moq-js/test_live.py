@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from adapters.voice_live import ROOM, Live
+from adapters.voice_live import ROOM, Live, StagedRebind
 from grader.audio import read_wav
 from grader.stamp import VOICE_ROLES
 from grader.voice.rir import convolve_rir
@@ -121,6 +121,33 @@ class MoqJs(Live):
             self.assertGreaterEqual(spoke_at + heard[-1], origin + played[-1] + room_ms)
 
         self.each("aec", check)
+
+
+class MoqJsStagedRebind(StagedRebind):
+    CELLS = tuple(VoiceCell(row, "nat-rebind") for row in ROWS)
+    RUNTIMES = ("bun",)
+
+    def test_the_library_reconnects(self):
+        def check(manifest, backend):
+            self.assertGreaterEqual(manifest["sessions"], 2)
+            self.assertIsNotNone(backend["rebind_detected_ms"])
+
+        self.judge_each(True, check)
+
+
+class MoqJsStagedRebindGivesUp(MoqJsStagedRebind):
+    """The library reconnects, but the caller hangs up before the reply can cross the link."""
+
+    RECOVERY_MS = 1
+
+    def test_the_library_reconnects(self):
+        def check(manifest, backend):
+            # Reaching the agent from the new address is not enough, and what was noticed still counts.
+            self.assertGreaterEqual(backend["rebinds"], 1)
+            self.assertIsNotNone(backend["rebind_detected_ms"])
+            self.assertIsNone(manifest["agent"]["encoder_backend"])
+
+        self.judge_each(False, check)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,28 @@ use clap::{Parser, ValueEnum};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+/// From this epoch on, moq has to survive an address change by itself, and a call that it does not
+/// carry over is graded as an outage.
+const OUTAGE_EPOCH: u32 = 4;
+
+/// How the caller's turn ends. Whichever endpoint settles it first decides.
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    /// The agent heard it all and answers.
+    Reply,
+    /// The caller gave up on reaching the agent.
+    Abort,
+}
+
+impl Outcome {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Reply => "reply",
+            Self::Abort => "abort",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum Role {
     Agent,
@@ -79,6 +101,9 @@ struct Args {
     events_out: PathBuf,
     #[arg(long, default_value_t = 3)]
     epoch: u32,
+    /// How long after its turn a caller waits for the call to recover.
+    #[arg(long, required_if_eq("epoch", "4"))]
+    recovery_timeout_ms: Option<u64>,
 }
 
 impl Args {
@@ -108,6 +133,24 @@ impl Args {
             tokio::time::sleep(media::TICK).await;
         }
         read_json(&path)
+    }
+
+    /// Settle how the turn ends, unless the other endpoint already did. A link is created whole,
+    /// so a late answer can never cross a hang-up.
+    fn settle(&self, outcome: Outcome) -> anyhow::Result<bool> {
+        settle(&self.control_dir, self.epoch, outcome)
+    }
+
+    /// Wait until the caller gives up, which may be never.
+    async fn abandoned(&self) {
+        loop {
+            if let Ok(outcome) = std::fs::read_link(self.control_dir.join("turn"))
+                && outcome.as_os_str() == Outcome::Abort.name()
+            {
+                return;
+            }
+            tokio::time::sleep(media::TICK).await;
+        }
     }
 
     /// Write this role's manifest and capture metadata.
@@ -151,6 +194,17 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+fn settle(control: &std::path::Path, epoch: u32, outcome: Outcome) -> anyhow::Result<bool> {
+    if epoch < OUTAGE_EPOCH {
+        return Ok(outcome == Outcome::Reply);
+    }
+    match std::os::unix::fs::symlink(outcome.name(), control.join("turn")) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -161,5 +215,23 @@ mod tests {
             super::moq_revision().unwrap(),
             flake["nodes"]["moq"]["locked"]["rev"]
         );
+    }
+
+    #[test]
+    fn the_first_to_settle_decides() {
+        use super::{OUTAGE_EPOCH, Outcome, settle};
+        let folder = std::env::temp_dir().join(format!("bench-settle-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        // Epoch 3 waits for the agent however long that takes.
+        for _ in 0..2 {
+            assert!(settle(&folder, OUTAGE_EPOCH - 1, Outcome::Reply).unwrap());
+            assert!(!settle(&folder, OUTAGE_EPOCH - 1, Outcome::Abort).unwrap());
+        }
+        assert!(settle(&folder, OUTAGE_EPOCH, Outcome::Abort).unwrap());
+        for late in [Outcome::Reply, Outcome::Abort] {
+            assert!(!settle(&folder, OUTAGE_EPOCH, late).unwrap());
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(settle(&folder, OUTAGE_EPOCH, Outcome::Abort).is_err());
     }
 }

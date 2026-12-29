@@ -13,6 +13,8 @@ def parse_call(adapters=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--adapter", choices=adapters, required=True)
     parser.add_argument("--epoch", type=int, default=3)
+    # How long after its turn a caller waits for its stack to recover, from epoch 4 on.
+    parser.add_argument("--recovery-timeout-ms", type=int)
     for flag in ("bind-ip", "impairment-endpoint"):
         parser.add_argument(f"--{flag}", required=True)
     for flag in ("input-audio", "output-dir", "control-dir", "manifest-out", "events-out"):
@@ -26,6 +28,8 @@ def parse_call(adapters=None):
     parser.add_argument("--call-mode", choices=("normal", "cold-connect", "aec"), required=True)
     parser.add_argument("--aec-params", type=json.loads)
     args = parser.parse_args()
+    if (args.epoch >= 4) != (args.recovery_timeout_ms is not None and args.recovery_timeout_ms > 0):
+        parser.error("--recovery-timeout-ms goes with epoch 4 and later")
     keys = {"acoustic_delay_ms", "far_lead_ms", "enr_db", "echo_gain"}
     if args.call_mode == "aec" and args.role == "caller":
         if args.aec_rir_wav is None:

@@ -42,6 +42,13 @@ def record(folder, capture, stamps, at, **log):
     (folder / stamps).write_text(json.dumps({"origin_ms": at, "audio": [{"sample": 0, "capture_ms": at + 7}], **log}))
 
 
+def silence(folder, at):
+    """Write what a caller captured of a reply that never came."""
+    with wave.open(str(folder / "downlink.wav"), "wb") as wav:
+        wav.setparams((1, 2, 48000, 0, "NONE", ""))
+    (folder / "downlink_timestamps.json").write_text(json.dumps({"origin_ms": at, "audio": []}))
+
+
 def synthesize(start, chunks, speed, handoffs):
     """Stamp each 20 ms reply chunk on the runner's schedule."""
     handoffs.append(start)
@@ -51,8 +58,8 @@ def synthesize(start, chunks, speed, handoffs):
         handoffs.append(now())
 
 
-def echo(sock, tcp, done, events, synthesis, burst):
-    """Echo until the caller signals completion, following it across addresses."""
+def echo(sock, tcp, done, events, synthesis, burst, heard):
+    """Echo until the caller signals completion, following it across addresses. Without a synthesis, never reply."""
     peers, sent, conn = [], 0, None
     if tcp:
         sock.listen()
@@ -73,7 +80,9 @@ def echo(sock, tcp, done, events, synthesis, burst):
                 continue
             if peer and peers[-1:] != [address(peer)]:
                 peers.append(address(peer))
-            if not sent:
+            if not heard:
+                heard.append(now())
+            if not sent and synthesis:
                 at = emit(events, "first_audio")
                 (done.parent / "first_audio").write_text(json.dumps({"monotonic_ms": at}))
                 threading.Thread(target=synthesis, args=(at,)).start()
@@ -97,23 +106,37 @@ def connect(host, target, tcp):
     return sock
 
 
-def stream(host, target, tcp, seconds, events):
-    """Send paced payloads, reconnecting once the runner rotates the address."""
+def held(host):
+    """Say whether this namespace has the address, without sending anything from it."""
+    with socket.socket(type=socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind((host, 0))
+        except OSError:
+            return False
+        return True
+
+
+def stream(host, target, tcp, seconds, events, stuck):
+    """Send paced payloads, reconnecting once the runner rotates the address unless `stuck` on the old one."""
     sock = connect(host, target, tcp)
-    emit(events, "utterance_started")
+    began, noticed = emit(events, "utterance_started"), None
     sent = received = position = 0
     tick = time.monotonic()
     heard = tick
-    end = tick + seconds
+    end = full = tick + seconds
     # A stalled host may restore the link late, so finish only on live traffic.
-    while tick < end or tick - heard > 0.5:
-        if host != ROTATED:
+    while tick < end or tick - heard > 0.5 and not stuck:
+        if stuck and end == full and held(ROTATED):
+            # Most of what was sent still has to have crossed the link.
+            end = min(end, tick + 0.2)
+        if host != ROTATED and not stuck:
             try:
                 rotated = connect(ROTATED, target, tcp)
             except OSError:
                 pass
             else:
                 sock.close()
+                noticed = now()
                 sock, position, host = rotated, 0, ROTATED
         try:
             sock.sendall(PAYLOAD)
@@ -130,9 +153,11 @@ def stream(host, target, tcp, seconds, events):
             # The old source address disappears just before its replacement binds.
             if host == ROTATED:
                 raise
+            if stuck:
+                noticed = noticed or now()
         tick += 0.02
         time.sleep(max(0, tick - time.monotonic()))
-    return sock, sent, received
+    return sock, sent, received, began, noticed
 
 
 def main():
@@ -140,6 +165,7 @@ def main():
     for flag in ("role", "bind-ip", "adapter", "impairment-endpoint"):
         parser.add_argument(f"--{flag}", required=True)
     parser.add_argument("--epoch", type=int, default=3)
+    parser.add_argument("--recovery-timeout-ms", type=int)
     for flag in ("input-audio", "control-dir", "output-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--peer-audio-ms", type=float, required=True)
@@ -154,6 +180,8 @@ def main():
     room = args.call_mode == "aec" and args.role == "caller"
     if room != (args.aec_params is not None) or room != (args.aec_rir_wav is not None):
         parser.error("only the aec caller receives room parameters and impulse response")
+    if (args.epoch >= 4) != (args.recovery_timeout_ms is not None):
+        parser.error("only Epoch 4 and later bound the recovery from an address change")
     host, port = args.impairment_endpoint.split(":")
     target = host, int(port)
     transport = {"ws-opus": "websocket", "moq-native-direct": "quic",
@@ -176,6 +204,8 @@ def main():
               "max_latency_ms": None if tcp else args.max_latency_ms,
               "encoder_backend": "fixture-encoder", "decoder_backend": "fixture-decoder"}
     metadata = {}
+    # A stack that never leaves its old address, so the agent never replies.
+    stuck = fixture.get("stuck", False)
     (args.output_dir / args.role).write_text(os.readlink("/proc/self/ns/net"))
     if args.role == "agent":
         with socket.socket(type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
@@ -185,28 +215,37 @@ def main():
             with wave.open(str(args.input_audio)) as reply:
                 chunks = -(-reply.getnframes() // 960)
             speed = fixture.get("speed", args.tts_speed)
-            handoffs = []
-            peers, sent = echo(sock, tcp, done, args.events_out, lambda at: synthesize(at, chunks, speed, handoffs),
-                               fixture.get("burst", 0))
-        record(args.output_dir, "audio.wav", "timestamps.json", handoffs[0],
-               received=[{"sample": 0, "received_ms": handoffs[0] + 7}])
+            handoffs, heard = [], []
+            synthesis = None if stuck else lambda at: synthesize(at, chunks, speed, handoffs)
+            peers, sent = echo(sock, tcp, done, args.events_out, synthesis, fixture.get("burst", 0), heard)
+        record(args.output_dir, "audio.wav", "timestamps.json", heard[0],
+               received=[{"sample": 0, "received_ms": heard[0] + 7}])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}
+        if stuck:
+            manifest["encoder_backend"] = None
     else:
-        sock, sent, received = stream(args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out)
+        sock, sent, received, began, noticed = stream(args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out, stuck)
         with sock:
             hop = {"local": address(sock.getsockname()), "remote": address(sock.getpeername())}
-            if tcp:
+            if tcp and not stuck:
                 # Closing with unread echoes would reset the agent's connection.
                 sock.shutdown(socket.SHUT_WR)
                 while data := sock.recv(65535):
                     received += len(data)
         done.touch()
-        first = json.loads((args.control_dir / "first_audio").read_text())
-        record(args.output_dir, "downlink.wav", "downlink_timestamps.json", first["monotonic_ms"])
+        if stuck:
+            silence(args.output_dir, began)
+        else:
+            first = json.loads((args.control_dir / "first_audio").read_text())
+            record(args.output_dir, "downlink.wav", "downlink_timestamps.json", first["monotonic_ms"])
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}
+        if stuck:
+            manifest["decoder_backend"] = None
+        if args.epoch >= 4:
+            manifest["rebind_detected_monotonic_ms"] = noticed
         if transport == "webtransport":
             # What Chromium's fake speaker reports.
             manifest["presentation"] = {"audio_output_ms": 30}

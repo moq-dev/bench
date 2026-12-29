@@ -2,7 +2,7 @@
 
 import unittest
 
-from adapters.voice_live import Live
+from adapters.voice_live import Live, StagedRebind
 from runner.voice.matrix import VoiceCell
 
 SCENARIOS = ("clean", "cold-connect-200", "blackout-1500-mid", "tts-blackout-2000", "nat-rebind")
@@ -71,6 +71,18 @@ class WebSocket(Live):
             self.assertTrue(any(value is not None for value in self.track(folder, "uplink")[-50:]))
 
         self.each("nat-rebind", check)
+
+
+class WebSocketStagedRebind(StagedRebind):
+    SLOT_POOL = "native"
+    CELLS = tuple(VoiceCell(row, "nat-rebind") for row in ("ws-opus", "ws-pcm16"))
+
+    def test_tcp_stays_on_its_dead_connection(self):
+        def check(manifest, backend):
+            self.assertEqual((backend["rebinds"], backend["rebind_detected_ms"]), (0, None))
+            self.assertEqual((len(manifest["connections"]), len(manifest["agent"]["peer_history"])), (1, 1))
+
+        self.judge_each(False, check)
 
 
 if __name__ == "__main__":

@@ -10,10 +10,11 @@ from pathlib import Path
 
 from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
+from grader.voice.recovery import graded_outages, unrecovered
 from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
 from runner import host
 from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import rebound_ms, verify_adapter
+from runner.voice.contract import rebound_ms, verify_adapter, verify_detection
 from runner.voice.impairment import verify_impairment
 from runner.voice.matrix import (
     POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
@@ -99,7 +100,9 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c",
-                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
+                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None,
+                                  nonrecovery=unrecovered(backend, json.loads((path / "adapter.json").read_text())))
+        verify_detection(backend, manifest.raw)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
                                     require_live_reply=kind == "downlink-blackout")
@@ -127,7 +130,10 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
                 or abs(len(wrong) / len(caller["words"]) - values["uplink.wer"]) > 1e-9):
             raise ValueError("report.json's word error rate does not match transcript.json")
     raw = manifest.raw
+    # Older epochs void a call that never recovers, and did not ask when its stack noticed.
+    change = {key: backend[key] for key in ("rebinds", "rebind_ms", "rebind_detected_ms")} if graded_outages(cell.profile) else {}
     return hashes, dict(
+        **change,
         metrics=values, heard=transcript["hypothesis"], errors=wrong, hop=manifest.hop,
         codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"],
                    opus_mode=raw["opus_mode"]),

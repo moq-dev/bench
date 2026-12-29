@@ -23,6 +23,7 @@ from unittest.mock import patch
 from grader import perceptual
 from grader.voice import registry
 from grader.voice.normalize import word_errors
+from grader.voice.recovery import graded_outages
 from runner import bundle, host as monitor
 from runner.matrix import GROUPS, POLICY, ROWS
 from runner.voice import bundle as voice_bundle
@@ -964,6 +965,11 @@ class Voice(Cases, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no index.json"):
                 main.publish(run, self.root / "missing", None, RUN, COMMIT, HOST)
 
+    def test_older_epochs_say_nothing_of_the_address(self):
+        cell = next(c for c in self.cells if c.profile == "nat-rebind")
+        _, seed = voice.capture(self.good, cell, 1)
+        self.assertFalse({"rebinds", "rebind_ms", "rebind_detected_ms"} & seed.keys())
+
     def test_voice_capture_checks_both_roles_before_publication(self):
         root = self.copy()
         for name, field, change in (
@@ -1217,6 +1223,49 @@ class RunDiff(unittest.TestCase):
         self.assertEqual(result["objective"][0]["cell_reason"], {"old": None, "new": "No capture"})
         self.assertEqual(result["neutral"][0]["change"], "unmeasured")
         self.assertIn("No capture", diff.markdown(result))
+
+
+@unittest.skipUnless(graded_outages("nat-rebind"), "only Epoch 4 and later grade a call that never recovers")
+class StagedRebind(unittest.TestCase):
+    """The publisher asks of an outage what capture asked, from the same evidence."""
+
+    MOVED, STUCK = CELLS = [next(cell for cell in voice.matrix() if (cell.adapter, cell.profile) == (name, "nat-rebind"))
+                            for name in ("moq-js-direct", "ws-opus")]
+    rewrite = Cases.rewrite
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "bundle"
+        for module, name in Voice.modules:
+            self.enterContext(patch.object(module, name, return_value=self.CELLS))
+        synthetic_voice.bundle(self.root, marked=False)
+
+    def test_each_call_says_what_became_of_its_address(self):
+        for cell in self.CELLS:
+            _, seed = voice.capture(self.root, cell, 1)
+            backend = json.loads((self.root / cell.path / "1/backend.json").read_text())
+            stuck = cell is self.STUCK
+            with self.subTest(row=cell.adapter):
+                self.assertEqual({key: seed[key] for key in ("rebinds", "rebind_ms", "rebind_detected_ms")},
+                                 {key: backend[key] for key in ("rebinds", "rebind_ms", "rebind_detected_ms")})
+                self.assertEqual((seed["rebinds"] == 0, seed["rebind_detected_ms"] is None), (stuck, stuck))
+                self.assertEqual(seed["metrics"]["downlink.speech_coverage_pct"] == 0, stuck)
+
+    def test_an_outage_needs_its_evidence(self):
+        for file, field, change in (
+                ("backend", "rebind_verified", lambda v: v.pop("rebind_verified")),
+                ("backend", "rebind_ms", lambda v: v.update(rebind_ms=1)),
+                ("backend", "rebind_detected_ms", lambda v: v.update(rebind_detected_ms=9000)),
+                ("adapter", "rebind_detected_monotonic_ms", lambda v: v.pop("rebind_detected_monotonic_ms")),
+                ("adapter", "never saw", lambda v: v["agent"].update(tts_handoff_ms=[1])),
+                ("adapter", "encoder_backend", lambda v: v.update(encoder_backend=None))):
+            path = self.root / self.STUCK.path / f"1/{file}.json"
+            kept = path.read_text()
+            self.rewrite(path, change)
+            with self.subTest(file=file, field=field), self.assertRaisesRegex(ValueError, field):
+                voice.capture(self.root, self.STUCK, 1)
+            path.unlink()
+            path.write_text(kept)
+        voice.capture(self.root, self.STUCK, 1)
 
 
 if __name__ == "__main__":

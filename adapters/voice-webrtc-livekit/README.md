@@ -37,7 +37,8 @@ quest gate nix develop --command python3 -m runner.voice .tmp/livekit --adapter 
 - **Cold connect:** the caller speaks as it joins. The SDK sends nothing before its
   connection is up, so those words are lost.
 - **Rebind:** the SDK resumes its session with an ICE restart. The SFU's log supplies the
-  caller's address history.
+  caller's address history. The SDK notices about 15 s after the change, which is too late for
+  Epoch 4's `recovery_timeout_ms`, so that epoch grades an outage.
 
 ## Echo cancellation
 

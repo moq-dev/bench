@@ -85,6 +85,10 @@ def build(adapter, role, endpoint, interface, result):
             raise ValueError(f"ICE selected {pairs[0]} instead of {endpoint}")
         data["hop"] = data["ice_pair"] = pairs[0]
         data["connect_ms"] = result["connect_ms"]
+        if result["epoch"] >= 4:
+            # Chromium's own notice that the path died.
+            data["rebind_detected_monotonic_ms"] = next(
+                (item["monotonic_ms"] for item in result["states"] if item["state"] in ("disconnected", "failed")), None)
     else:
         # Every ICE restart binds a fresh agent socket. The first is the target.
         data["local"] = result["local"][0]

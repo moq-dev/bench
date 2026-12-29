@@ -29,6 +29,9 @@ function until(signal, accept) {
 function observe(type, method) {
 	const original = type.prototype[method];
 	const observed = {
+		get used() {
+			return Boolean(this.codec);
+		},
 		get name() {
 			if (!this.codec) throw Error(`no ${method} calls`);
 			return `WebCodecs ${this.codec.constructor.name}`;
@@ -79,8 +82,11 @@ async function converse(options, watch) {
 	});
 	watch(connection.error);
 	const sessions = [];
+	let interrupted;
 	connection.status.subscribe((status) => {
 		if (status === "connected") sessions.push(performance.now());
+		// The library's own notice that a live session broke.
+		else if (sessions.length) interrupted ??= performance.now();
 	});
 	const transports = new Set();
 	connection.transport.subscribe((transport) => transport && transports.add(transport));
@@ -155,6 +161,8 @@ async function converse(options, watch) {
 
 	const pts = (at) => Publish.MediaClock.now().asMicros() + (at - performance.now()) * 1000;
 	let last;
+	// Whether the turn never got through, so that nobody replies.
+	let outage = false;
 	const speak = (samples, timestamp) => {
 		last = timestamp;
 		microphone.enqueue(
@@ -178,6 +186,7 @@ async function converse(options, watch) {
 		let live = quiet;
 		for (let i = 1; ; i++) {
 			await wait(quiet + i * 20 - performance.now());
+			if (outage) break;
 			// Opus dates a packet up to its 6.5 ms look-ahead early.
 			if (packets.codec?.timestamp > word - 10000) break;
 			if (!encoder.out.active.peek()) live = performance.now();
@@ -195,6 +204,7 @@ async function converse(options, watch) {
 	}
 	let origin;
 	let hangup;
+	let hushed;
 	if (options.echo) {
 		// The live render tap feeds the room, and the room feeds the microphone.
 		const { root, heard } = await tapped;
@@ -251,12 +261,47 @@ async function converse(options, watch) {
 			near.copyFromChannel(block, 0, i * frame);
 			speak(block, base + i * 20000);
 		}
-		await hush();
+		hushed = hush();
 	}
 
-	await tapped;
+	const announced = player.audio.source.out.config.peek();
 	const { sync } = player;
-	await until(player.audio.out.stats, (stats) => stats?.frames > 0);
+	const answered = (async () => {
+		await hushed;
+		await tapped;
+		await until(player.audio.out.stats, (stats) => stats?.frames > 0);
+		return false;
+	})();
+	if (options.recovery_ms && !options.echo) {
+		const deadline = origin + near.duration * 1000 + options.recovery_ms;
+		const late = wait(deadline - performance.now()).then(() => window.giveUp());
+		// An agent that already answers is worth waiting for.
+		outage = await Promise.race([answered, late.then((gaveUp) => gaveUp || answered)]);
+	} else {
+		await answered;
+	}
+	if (outage) {
+		speaker.closed = true;
+		if (!speaker.output) throw Error("unknown audio output latency");
+		const rendition = player.audio.source.out.config.peek() ?? announced;
+		return {
+			outage,
+			interrupted,
+			origin,
+			dialed,
+			sessions,
+			transports: [...transports],
+			up: encoder.out.stats.peek(),
+			catalog: encoder.out.catalog.peek(),
+			rendition: { codec: rendition.codec, sampleRate: rendition.sampleRate, numberOfChannels: rendition.numberOfChannels },
+			lookahead_ms: null,
+			presentation: { audio_output_ms: speaker.output * 1000 },
+			playout: { bytes: player.audio.out.stats.peek()?.bytes ?? 0, speaker_withdrawn_ms: speaker.clock.withdrawn_ms },
+			speaker: { marks: [], rate: player.audio.out.sampleRate.peek(), pcm: "" },
+			encoder_backend: encoding.name,
+			decoder_backend: decoding.used ? decoding.name : null,
+		};
+	}
 	const lookahead_ms = sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis();
 	await until(player.audio.out.ended, Boolean);
 	await hangup?.();
@@ -266,6 +311,8 @@ async function converse(options, watch) {
 	const blob = new Blob(speaker.blocks);
 	if (!speaker.output) throw Error("unknown audio output latency");
 	return {
+		outage,
+		interrupted,
 		origin,
 		dialed,
 		sessions,

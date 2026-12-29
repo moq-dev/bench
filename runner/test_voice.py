@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import unittest
 from contextlib import contextmanager, nullcontext
 from functools import wraps
 from pathlib import Path
@@ -21,15 +22,16 @@ from .common import MOQ_REV
 from .testing import Folder, host_log, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
-from .voice.contract import merge_roles, verify_adapter, verify_synthesis
+from .voice.contract import merge_roles, verify_adapter, verify_detection, verify_silence, verify_synthesis
 from .voice.presentation import present
-from .voice.impairment import unsent_share, verify_impairment
+from .voice.impairment import unsent_share, verify_impairment, verify_rebind as verify_kernel_rebind
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
 from grader.audio import RATE, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice.model import ASR_MODEL_SHA256
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION
+from grader.voice.recovery import graded_outages, unrecovered
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION
 
 # How a browser caller reports the device that played the reply.
@@ -1000,6 +1002,38 @@ class VoiceRunner(Isolated):
             with self.subTest(playout), self.assertRaisesRegex(ValueError, reason) if reason else nullcontext():
                 verify_adapter(path, row, mode="sender", max_latency_ms=data["max_latency_ms"], diagnostic=True)
 
+    def test_only_epoch_4_grades_a_call_that_never_recovers(self):
+        phase = dict(rebind=True, rebound_ms=6000)
+        old, moved = ["10.231.0.1:1"], ["10.231.0.1:1", "10.231.0.3:1"]
+        for peers in ([], old, ["10.231.0.3:1"]):
+            with self.subTest(peers=peers), self.assertRaisesRegex(ValueError, "did not observe"):
+                network.rebind_evidence([phase], 1000, peers, None, 3)
+        self.assertEqual(network.rebind_evidence([phase], 1000, moved, None, 3), dict(rebinds=1, rebind_ms=5000))
+        timed = dict(anchor_ms=1000, rebind_ms=5000, rebind_verified=True)
+        # Noticing the change and following it are separate observations.
+        for peers, rebinds in ((old, 0), (moved, 1), ([*moved, "10.231.0.3:2"], 1)):
+            for at, detected in ((None, None), (6250.5, 5250.5)):
+                with self.subTest(peers=peers, at=at):
+                    self.assertEqual(network.rebind_evidence([phase], 1000, peers, at, 4),
+                                     dict(timed, rebinds=rebinds, rebind_detected_ms=detected))
+        for peers in ([], ["10.231.0.3:1"]):
+            with self.subTest(peers=peers), self.assertRaisesRegex(ValueError, "did not observe"):
+                network.rebind_evidence([phase], 1000, peers, None, 4)
+
+        silent, spoken = {"agent": {"tts_handoff_ms": []}}, {"agent": {"tts_handoff_ms": [1]}}
+        for rebinds in (0, 1):
+            backend = dict(profile="nat-rebind", rebinds=rebinds)
+            self.assertFalse(unrecovered(backend, silent, 3))
+            self.assertTrue(unrecovered(backend, silent, 4))
+        self.assertFalse(unrecovered(dict(profile="nat-rebind", rebinds=1), spoken, 4))
+        with self.assertRaisesRegex(ValueError, "never saw"):
+            unrecovered(dict(profile="nat-rebind", rebinds=0), spoken, 4)
+        # Silence is only a result where the epoch grades one.
+        for profile in ("clean", "aec"):
+            self.assertFalse(unrecovered(dict(profile=profile, rebinds=0), silent, 4))
+        for value in (None, {}, {"agent": {}}, {"agent": {"tts_handoff_ms": None}}):
+            self.assertFalse(unrecovered(dict(profile="nat-rebind", rebinds=1), value or {}, 4))
+
     def write_roles(self, **agent):
         """Write what a good call's two roles report, with these changes to the agent's."""
         caller = {
@@ -1111,3 +1145,83 @@ class VoiceRunner(Isolated):
             with self.assertRaises(subprocess.CalledProcessError):
                 run.run_voice(self.root / "output", adapter="ws-opus", profile="clean")
         self.assertEqual(list(self.root.iterdir()), [])
+
+
+@unittest.skipUnless(graded_outages("nat-rebind"), "only Epoch 4 and later grade a call that never recovers")
+class StagedRebind(Isolated):
+    adapter, verify, verify_rebind, write_roles = (
+        VoiceRunner.adapter, VoiceRunner.verify, VoiceRunner.verify_rebind, VoiceRunner.write_roles)
+    PHASE = dict(phase=0, counter=250, scheduled_ms=0.5, requested_ms=5999, timestamp_ms=1.0, rebind=True, rebound_ms=6000)
+    MOVED = dict(phase_evidence=[PHASE], anchor_ms=1000, rebind_ms=5000, rebind_verified=True)
+
+    def test_the_kernel_proves_every_address_change(self):
+        for rebinds in (0, 1):
+            for detected in (None, 4999, 5001.5):
+                with self.subTest(rebinds=rebinds, detected=detected):
+                    verdict = self.verify_rebind(**self.MOVED, rebinds=rebinds, rebind_detected_ms=detected)
+                    self.assertEqual((verdict.rebinds, verdict.raw["rebind_detected_ms"]), (rebinds, detected))
+        good = dict(self.MOVED, rebind_detected_ms=None)
+        for field, change in (("rebind_verified", dict(rebind_verified=False)), ("rebind_verified", dict(rebind_verified=1)),
+                              ("rebind_ms", dict(rebind_ms=4000)), ("rebind_ms", dict(rebind_ms=None)), ("rebind_ms", dict(anchor_ms=None)),
+                              ("rebind_ms", dict(phase_evidence=[dict(self.PHASE, rebind=False)])),
+                              ("rebind_detected_ms", dict(rebind_detected_ms=4998)), ("rebind_detected_ms", dict(rebind_detected_ms=float("nan"))),
+                              ("rebind_detected_ms", dict(rebind_detected_ms=True)), ("rebinds", dict(rebinds=-1)), ("rebinds", dict(rebinds=None))):
+            for rebinds in (0, 1):
+                with self.subTest(change=change, rebinds=rebinds), self.assertRaisesRegex(ValueError, f"field={field}"):
+                    self.verify_rebind(**{**good, "rebinds": rebinds, **change})
+        with self.assertRaisesRegex(ValueError, "field=rebind_detected_ms"):
+            self.verify_rebind(**self.MOVED)
+        with self.assertRaisesRegex(ValueError, "field=rebind_verified"):
+            verify_kernel_rebind(dict(phase_evidence=[]))
+
+    def test_the_published_detection_is_the_callers_own(self):
+        backend = dict(profile="nat-rebind", anchor_ms=1000, rebind_detected_ms=5250.5)
+        verify_detection(backend, dict(rebind_detected_monotonic_ms=6250.5))
+        verify_detection(dict(backend, rebind_detected_ms=None), dict(rebind_detected_monotonic_ms=None))
+        verify_detection(dict(profile="clean"), {})
+        # Losing or inventing one is what a careless report of a dead call would do.
+        for detected, manifest in ((5250.5, {}), (None, {}), (None, dict(rebind_detected_monotonic_ms=6250.5)),
+                                   (5250.5, dict(rebind_detected_monotonic_ms=None)), (5250.5, dict(rebind_detected_monotonic_ms=6251))):
+            with self.subTest(detected=detected, manifest=manifest), self.assertRaisesRegex(ValueError, "rebind_detected"):
+                verify_detection(dict(backend, rebind_detected_ms=detected), manifest)
+
+    def test_only_what_the_reply_would_show_may_be_missing(self):
+        for name in matrix.VOICE_ROWS:
+            data = self.adapter(name)
+            data["agent"]["tts_handoff_ms"] = []
+            data["encoded_bytes"]["down"] = 0
+            data["decoder_backend"] = data["agent"]["encoder_backend"] = None
+            with self.subTest(name=name):
+                self.verify(data, nonrecovery=True)
+                # Late bytes that a socket still held do not bring the reply back.
+                self.verify({**data, "encoded_bytes": dict(up=100, down=7), "decoder_backend": "fixture"}, nonrecovery=True)
+                with self.assertRaisesRegex(ValueError, "backend|encoded_bytes"):
+                    self.verify(data)
+                for role, key in ((data, "encoder_backend"), (data["agent"], "decoder_backend")):
+                    kept, role[key] = role[key], None
+                    with self.assertRaisesRegex(ValueError, key):
+                        self.verify(data, nonrecovery=True)
+                    role[key] = kept
+                missing = {key: value for key, value in data.items() if key != "decoder_backend"}
+                with self.assertRaisesRegex(ValueError, "decoder_backend"):
+                    self.verify(missing, nonrecovery=True)
+                with self.assertRaisesRegex(ValueError, "encoded_bytes"):
+                    self.verify({**data, "encoded_bytes": dict(up=0, down=0)}, nonrecovery=True)
+
+    def test_a_missing_reply_is_silent_on_both_ends(self):
+        self.write_roles(encoded_bytes={"down": 0}, encoder_backend=None)
+        with self.assertRaisesRegex(ValueError, "encoded_bytes.down"):
+            merge_roles(self.root, "10.231.0.2:1234")
+        merge_roles(self.root, "10.231.0.2:1234", nonrecovery=True)
+        write_wav(self.root / "caller/downlink.wav", np.zeros(0, "i2"))
+        # An agent that never spoke may not have logged anything.
+        verify_silence(self.root)
+        (self.root / "agent/agent.events.jsonl").write_text('{"event":"utterance_started","monotonic_ms":1}\n')
+        verify_silence(self.root)
+        (self.root / "agent/agent.events.jsonl").write_text('{"event":"first_audio","monotonic_ms":1}\n')
+        with self.assertRaisesRegex(ValueError, "first_audio"):
+            verify_silence(self.root)
+        (self.root / "agent/agent.events.jsonl").unlink()
+        write_wav(self.root / "caller/downlink.wav", np.zeros(960, "i2"))
+        with self.assertRaisesRegex(ValueError, "downlink.wav"):
+            verify_silence(self.root)

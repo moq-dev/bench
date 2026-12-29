@@ -77,7 +77,6 @@ Implementation steps:
 ## Required
 
 - [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - keeps the published A/V path frozen until launch
-- [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - preserves the stop and timeout evidence contract this cleanup consumes
 
 ## Hosts
 

@@ -15,7 +15,8 @@ export interface VoiceSeed {
 	hop: Seed["hop"];
 	codec: { name: string; sample_rate_hz: number; bits_per_second: number; opus_mode: Seed["opus_mode"] };
 	encoder: string;
-	decoder: string;
+	/** Null when no reply came, so nothing was ever decoded. */
+	decoder: string | null;
 	/** Minimum playout floor applied by the stack, or null when not enforced. */
 	min_latency_ms?: number | null;
 	/** The max latency: how long the stack may wait for late speech, or null when it has no such setting. */
@@ -27,6 +28,12 @@ export interface VoiceSeed {
 	presentation: Seed["presentation"] | "room";
 	encoded_bytes: { up: number; down: number };
 	impaired_bytes: number;
+	/** How many times the agent saw the caller move. Only `nat-rebind` calls from Voice epoch 4 on have this and the next two. */
+	rebinds?: number;
+	/** When the address changed, after the caller started to talk. */
+	rebind_ms?: number;
+	/** When the stack itself noticed, or null when it never did. */
+	rebind_detected_ms?: number | null;
 }
 
 type VoiceLink = Omit<Link, "steps"> & {
@@ -90,6 +97,17 @@ export function canceller(mode: string): string {
 
 /** Say a short time the way people do. */
 export const time = (ms: number) => (ms < 1000 ? `${ms} ms` : `${ms / 1000} s`);
+
+/** Say what became of a call whose address changed. Older runs did not record it, so they say nothing. */
+export function addressChange({ rebinds, rebind_ms, rebind_detected_ms }: Partial<VoiceSeed>): [string, string][] {
+	if (rebinds === undefined || rebind_ms === undefined || rebind_detected_ms === undefined) return [];
+	const at = (ms: number) => `${format(ms, { unit: "ms", better: "lower" })} into the turn`;
+	return [
+		["Address changed", at(rebind_ms)],
+		["Stack noticed", rebind_detected_ms === null ? "Not detected" : at(rebind_detected_ms)],
+		["Agent saw the new address", rebinds > 0 ? "Yes" : "Never"],
+	];
+}
 
 /** Say how long a test's dropout is and where in the sentence it falls, short enough for a phone. */
 export const dropout = ({ blackout_ms = 0, placement = "mid" }: VoiceScenario) =>

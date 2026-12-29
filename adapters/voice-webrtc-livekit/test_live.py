@@ -5,12 +5,12 @@ import unittest
 
 import numpy as np
 
-from adapters.voice_live import ROOM, Live
+from adapters.voice_live import ROOM, Live, StagedRebind
 from grader.audio import read_wav
 from grader.voice.rir import VAD_RMS, window_power
 from grader.voice.clock import _clock
 from runner.test_voice import judged
-from runner.voice.matrix import AEC, AEC_KEYS
+from runner.voice.matrix import AEC, AEC_KEYS, VoiceCell
 
 
 class LiveKit(Live):
@@ -62,6 +62,15 @@ class LiveKit(Live):
         room_ms = AEC["acoustic_delay_ms"] + len(read_wav(folder / "source" / ROOM)) / 48
         self.assertLess(heard[0], 10)
         self.assertGreater(origin_ms + heard[-1], reply_ms + played[-1] + room_ms)
+
+
+class LiveKitStagedRebind(StagedRebind):
+    CELLS = VoiceCell("webrtc-livekit-sfu", "nat-rebind"),
+
+    def test_the_sdk_notices_too_late(self):
+        # Left alone, it resumes its session 15 s after the change, as the Epoch 3 test above waits for.
+        self.judge_each(False, lambda manifest, backend: self.assertEqual(
+            (backend["rebinds"], backend["rebind_detected_ms"], manifest["reconnects"]), (0, None, 0)))
 
 
 if __name__ == "__main__":

@@ -16,9 +16,9 @@ const describe = () => ({
 	control: false,
 });
 
-async function report(page, extra) {
+async function report(page, extra, outage = false) {
 	const { config } = page;
-	const { sent_bytes, received_bytes, ...seen } = await page.call('observe');
+	const { sent_bytes, received_bytes, ...seen } = await page.call('observe', outage);
 	const backend = `chromium ${page.version} libwebrtc ${seen.negotiated_codec}`;
 	const mode = config.role === 'agent' ? 'agent' : 'sender';
 	writeFileSync(
@@ -30,7 +30,8 @@ async function report(page, extra) {
 			encoder_backend: backend,
 			opus_mode: null,
 			decoder_backend: backend,
-			media_interface: interfaceOf(seen.hop.local.split(':')[0]),
+			// On an outage nothing holds the old address anymore, only the interface that did.
+			media_interface: interfaceOf(seen.hop.local.split(':')[0]) ?? (outage ? page.bound : undefined),
 			clock_error_ms: page.rtt / 2,
 			...seen,
 			encoded_bytes: mode === 'agent' ? { down: sent_bytes } : { up: sent_bytes, down: received_bytes },
@@ -57,6 +58,19 @@ async function agent(page) {
 	replied.catch(fail);
 	const finished = Promise.withResolvers();
 	let timestamps;
+	const finish = async (origin, handoffs) => {
+		timestamps = { origin_ms: origin, audio: await page.call('record', { origin }) };
+		saveTimestamps(timestamps);
+		// Reply latency counts from the first synthesized chunk.
+		if (handoffs.length) config.metadata.burst_origin_ms = handoffs[0];
+		await report(page, {
+			local: `${config.bind_ip}:${server.udp}`,
+			server_pid: server.pid,
+			peer_history: peerHistory(server.logs),
+			tts_handoff_ms: handoffs,
+			versions: { livekit: server.version, chromium: page.version },
+		});
+	};
 	const routes = {
 		'/token': () => ({ port: PORT, token: token('caller') }),
 		'/heard': () => page.call('heard'),
@@ -68,25 +82,16 @@ async function agent(page) {
 			return began;
 		},
 		'/finish': async (origin) => {
-			timestamps = { origin_ms: origin, audio: await page.call('record', origin) };
-			saveTimestamps(timestamps);
-			const handoffs = await replied;
-			// Reply latency counts from the first synthesized chunk.
-			config.metadata.burst_origin_ms = handoffs[0];
-			await report(page, {
-				local: `${config.bind_ip}:${server.udp}`,
-				server_pid: server.pid,
-				peer_history: peerHistory(server.logs),
-				tts_handoff_ms: handoffs,
-				versions: { livekit: server.version, chromium: page.version },
-			});
+			await finish(origin, await replied);
 		},
+		// The caller gave up before it asked for a reply.
+		'/abort': (origin) => finish(origin, []),
 	};
 	const control = http.createServer(async (request, response) => {
 		try {
 			const body = Buffer.concat(await request.toArray()).toString();
 			response.end(JSON.stringify((await routes[request.url](JSON.parse(body))) ?? null));
-			if (request.url === '/finish') response.on('close', finished.resolve);
+			if (['/finish', '/abort'].includes(request.url)) response.on('close', finished.resolve);
 		} catch (error) {
 			fail(error);
 			response.writeHead(500).end();
@@ -143,7 +148,17 @@ async function caller(page) {
 	await sleep(Math.max(0, origin + turn - monotonic()));
 	// The agent answers once the turn ends, over whatever address the call recovered on.
 	// Chromium can select a pair on the new address that never reaches the SFU, so ask the SFU.
-	while (!interfaceOf(await post('/route'))) await sleep(50);
+	const deadline = origin + turn + config.recovery_timeout_ms;
+	while (!interfaceOf(await post('/route'))) {
+		if (config.epoch >= 4 && (monotonic() >= deadline || (await page.call('disconnected')) !== null)) {
+			const audio = await page.call('record', { origin, outage: true });
+			// The agent takes the SFU down once it finishes, so observe the session first.
+			await report(page, { connect_ms, signaling, versions: { chromium: page.version } }, true);
+			await post('/abort', origin);
+			return { origin_ms: origin, audio };
+		}
+		await sleep(50);
+	}
 	if (!room) await post('/reply');
 	const began = await post('/drain');
 	let audio;
@@ -153,7 +168,7 @@ async function caller(page) {
 		// The agent must hear the room's last reflection of the recorded speaker.
 		await sleep(statSync(config.impulse).size / 192 + config.max_latency_ms);
 	} else {
-		audio = await page.call('record', began);
+		audio = await page.call('record', { origin: began });
 	}
 	// The agent takes the SFU down once it finishes, so observe the session first.
 	await report(page, {
@@ -171,6 +186,7 @@ await using resources = new AsyncDisposableStack();
 await driveVoice(process.argv[2], describe, async (page) => {
 	// Unix socket paths are limited to 108 bytes, so both roles use relative names.
 	process.chdir(page.config.control_dir);
-	await page.call('prepare', { offset: page.offset, device: Boolean(page.room) });
+	page.bound = interfaceOf(page.config.bind_ip);
+	await page.call('prepare', { offset: page.offset, device: Boolean(page.room), epoch: page.config.epoch });
 	return page.caller ? caller(page) : agent(page);
 });

@@ -27,7 +27,7 @@ def _log(work: Path, role: str, capture: str, stamps: str, window: tuple[float, 
     return log, origin + clock[-1] if len(clock) else origin
 
 
-def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
+def present(row: VoiceRow, kind: str, manifest: dict, work: Path, *, nonrecovery: bool = False) -> None:
     """Leave the reply on the user's plane and write presentation.json, the evidence for how it got there."""
     if (work / "presentation.json").exists():
         raise FileExistsError(work / "presentation.json")
@@ -36,9 +36,13 @@ def present(row: VoiceRow, kind: str, manifest: dict, work: Path) -> None:
     caller, heard = _log(work, "agent", "audio.wav", "timestamps.json", window)
     reply, played = _log(work, "caller", "downlink.wav", "downlink_timestamps.json", window)
     metadata = json.loads((work / "metadata.json").read_text())
-    handoff = manifest["agent"]["tts_handoff_ms"][0]
-    if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
-        raise ValueError("the reply must be timed from the agent's first hand-off")
+    if nonrecovery:
+        if reply["audio"] or metadata.get("burst_origin_ms") is not None:
+            raise ValueError("a reply that never came has no times")
+    else:
+        handoff = manifest["agent"]["tts_handoff_ms"][0]
+        if any(abs(origin - handoff) > 1 for origin in (reply["origin_ms"], metadata.get("burst_origin_ms", handoff))):
+            raise ValueError("the reply must be timed from the agent's first hand-off")
     # The agent feeds a recognizer. It has no speaker to wait for.
     if manifest["agent"].get("presentation") is not None:
         raise ValueError("an agent must log hand-off times, because it has no output device")

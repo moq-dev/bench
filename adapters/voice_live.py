@@ -19,15 +19,19 @@ from unittest.mock import patch
 import numpy as np
 
 from adapters.live_slots import live_slot, pool_size
+from grader import audio
 from grader.audio import RATE, read_wav, write_wav
-from grader.stamp import VOICE_ROLES, pilot
+from grader import perceptual
+from grader.stamp import VOICE_MANIFEST, VOICE_ROLES, pilot
+from grader.voice import score
+from grader.voice.recovery import graded_outages, unrecovered
 from grader.voice.report import EVIDENCE
 from grader.voice.clock import _alignment, _clock
 from runner import netns
 from runner.build_test_helpers import built
 from runner.test_voice import Isolated, blame_host, fixture_inputs, good_report, graded_by, idle_sample
 from runner.voice import run
-from runner.voice.matrix import AEC, POLICY, VoiceCell, scenario_policy
+from runner.voice.matrix import AEC, POLICY, VoiceCell, latency_budget, min_latency_budget, scenario_policy
 
 # The utterance must outlast the 5 s address rotation.
 UTTERANCE_S = 6.5
@@ -44,11 +48,11 @@ def utterance_s(profile):
     return UTTERANCE_S
 
 
-def synthetic_corpus(cache, source, profile, reply_s):
+def synthetic_corpus(cache, source, profile, reply_s, speak_s=None):
     """Write syllable-like noise bursts under the pinned asset IDs."""
     source.mkdir()
     noise = np.random.default_rng(3)
-    for asset_id, seconds in ((POLICY["uplink_asset_id"], utterance_s(profile)), (POLICY["downlink_asset_id"], reply_s)):
+    for asset_id, seconds in ((POLICY["uplink_asset_id"], speak_s or utterance_s(profile)), (POLICY["downlink_asset_id"], reply_s)):
         count = int(seconds * RATE)
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
@@ -73,6 +77,19 @@ def keep_capture(source, work, destination):
         (destination / name).unlink()
 
 
+def grade_capture(source, work, destination):
+    """Grade for real, without the speech recognizer and the perceptual models. Keep the captures for assertions."""
+    assets = [dict(id=POLICY[key], role=role, path=VOICE_ROLES[POLICY[key]][1], transcript="hello")
+              for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply"))]
+    (source / "corpus.json").write_text(json.dumps(dict(manifest_sha256=VOICE_MANIFEST[1], assets=assets)))
+    score.grade(source, work, destination)
+    for name in ("audio.wav", "timestamps.json", "downlink.wav", "downlink_timestamps.json", "metadata.json"):
+        shutil.copy(work / name, destination / name)
+    for role in ("caller", "agent"):
+        shutil.copytree(work / role, destination / role)
+    shutil.copytree(source, destination / "source")
+
+
 @unittest.skipUnless(sys.platform == "linux", "requires Linux namespaces")
 class Live(Isolated):
     SLOT_POOL = "browser"
@@ -81,8 +98,11 @@ class Live(Isolated):
     CELLS = ()
     # At real-time WebRTC playout, 5.5 s remain after the 500 ms lead and 2 s blackout.
     REPLY_S = 8
+    # How long the caller talks. The profile decides if unset.
+    SPEAK_S = None
     # Build tools that the adapter also runs its shipped code with.
     RUNTIMES = ()
+    GRADE = staticmethod(keep_capture)
 
     @classmethod
     def setUpClass(cls):
@@ -91,7 +111,6 @@ class Live(Isolated):
             cls.folders = cls.capture(Path(cls.enterClassContext(tempfile.TemporaryDirectory())), cls.CELLS)
 
     @classmethod
-    @graded_by(keep_capture)
     # Unscored runs may share the host with each other and with real benchmarks.
     @patch.object(netns, "STEP_LATE_MS", 1000)
     @patch.multiple(run, VOICE_SEEDS=(1,), exclusive=nullcontext, sample=idle_sample)
@@ -112,9 +131,9 @@ class Live(Isolated):
             return output / cell.path / "1"
 
         def stamp(cache, source):
-            synthetic_corpus(cache, source, thread.cell.profile, cls.REPLY_S)
+            synthetic_corpus(cache, source, thread.cell.profile, cls.REPLY_S, cls.SPEAK_S)
 
-        with (built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
+        with (graded_by(cls.GRADE), built({run.VOICE_ROWS[cell.adapter].executable for cell in cells}, cls.RUNTIMES),
               patch.multiple(run, voice_matrix=lambda: [thread.cell],
                              voice_inputs=fixture_inputs(stamp)),
               ThreadPoolExecutor(min(len(cells), pool_size(cls.SLOT_POOL), cls.MAX_CAPTURE_CONCURRENCY)) as pool):
@@ -181,3 +200,64 @@ class Live(Isolated):
         self.assertEqual(manifest["hop"]["local"], last)
         # The reply starts after the call recovers.
         self.track(folder, "downlink")
+
+
+@unittest.skipUnless(graded_outages("nat-rebind"), "only Epoch 4 and later grade a call that never recovers")
+class StagedRebind(Live):
+    """Grade the address change on shipped stacks, whether or not they get over it."""
+
+    REPLY_S = 3
+    # Chromium takes 6 s to call a path dead and restarts ICE within another 0.5 s. The change comes at 5 s, and
+    # the policy allows 5 s after the turn, so ending the turn here leaves it 1.5 s to spare.
+    SPEAK_S = 8
+    # Hang up this long after the turn instead of what the policy says.
+    RECOVERY_MS = None
+    GRADE = staticmethod(grade_capture)
+
+    @classmethod
+    def setUpClass(cls):
+        if cls.RECOVERY_MS is not None:
+            cls.enterClassContext(patch.dict(POLICY, recovery_timeout_ms=cls.RECOVERY_MS))
+        for target, name, value in (
+                (score, "transcribe", dict(text="hello", tokens=[" hello"], timestamps=[0.5])),
+                (perceptual, "score_dnsmos", dict.fromkeys(perceptual.DNSMOS)), (audio, "visqol", None)):
+            cls.enterClassContext(patch.object(target, name, return_value=value))
+        super().setUpClass()
+
+    def judge_each(self, recovers, check=lambda manifest, backend: None):
+        """Judge every cell of the class, blaming the host for what it did."""
+        for cell in self.CELLS:
+            with self.subTest(row=cell.adapter), blame_host([self.folders[cell]]):
+                check(*self.judge(cell, recovers))
+
+    def judge(self, cell, recovers):
+        """Check one call's evidence and scores, and return its manifest and backend report."""
+        folder = self.folders[cell]
+        policy = scenario_policy(cell.profile)
+        # A resumed run asks exactly this of the evidence it kept.
+        run.verify_call(folder, cell, 1, min_latency_budget(policy), latency_budget(policy), diagnostic=True)
+        manifest, backend, report = (json.loads((folder / name).read_text())
+                                     for name in ("adapter.json", "backend.json", "report.json"))
+        outcome = {key: backend[key] for key in ("rebinds", "rebind_ms", "rebind_detected_ms")}
+        self.assertEqual(unrecovered(backend, manifest), not recovers, outcome)
+        self.assertIs(backend["rebind_verified"], True)
+        self.assertAlmostEqual(backend["rebind_ms"], 5000, delta=1000)
+        if backend["rebind_detected_ms"] is not None:
+            self.assertGreater(backend["rebind_detected_ms"], backend["rebind_ms"] - 100)
+        # The first 5 s always arrive.
+        self.assertGreater(report["uplink"]["speech_coverage_pct"], 0)
+        reply, heard = report["downlink"], len(read_wav(folder / "downlink.wav"))
+        timeline = [json.loads(line) for line in (folder / "reply-timeline.jsonl").read_text().splitlines()]
+        self.assertEqual(len(timeline), self.REPLY_S * 100)
+        if recovers:
+            self.assertGreaterEqual(backend["rebinds"], 1)
+            self.assertTrue(manifest["agent"]["tts_handoff_ms"])
+            self.assertGreater(heard, 0)
+            self.assertGreater(reply["speech_coverage_pct"], 0)
+            self.assertIsNotNone(manifest["decoder_backend"])
+        else:
+            self.assertEqual(heard, 0)
+            self.assertEqual((reply["speech_coverage_pct"], reply["audio_coverage_pct"], reply["silence_pct"]), (0, 0, 100))
+            self.assertIsNone(reply["ttfa_ms"])
+            self.assertFalse(any(row["matched"] for row in timeline))
+        return manifest, backend

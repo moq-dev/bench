@@ -59,7 +59,7 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   part of the `nat-rebind` score.
 - After an address change, the relay passes the last words on at once but holds the
   [end of the track](https://github.com/moq-dev/moq/issues/13385) until the old connection
-  idles out. The Relay agent answers about 9 s late, which no `nat-rebind` score shows.
+  idles out. In Epoch 3 the Relay agent answers about 9 s late, which no `nat-rebind` score shows.
 - Direct connects about two round trips later than Relay. At least part of that is
   [`@moq/web-transport`](https://github.com/moq-dev/web-transport/issues/706), whose
   server cannot select a subprotocol, so MoQ negotiates in SETUP.
