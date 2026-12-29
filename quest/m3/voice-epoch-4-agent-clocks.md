@@ -51,8 +51,8 @@ Implementation steps:
     exact published `"audio"` + `"received"` contract and `speech_arrived_ms`
     formula (`AGENTS.md` Rule 6).
 - **Retire Epoch 4 agent 1× pacing loops in non-browser adapters**:
-  - Using the canonical `--epoch` flag preserved by
-    `revert-voice-epoch-4-rebind-and-clocks.md`, on `--epoch 4` non-browser
+  - Using the canonical `--epoch` flag forwarded by
+    `runner/voice/network.py`, on `--epoch 4` non-browser
     Voice agents (`voice-moq-js`, `voice-moq-native`, `voice-websocket-tcp`,
     `voice-webrtc-pion`) emit raw ordered `received` receipts without running
     bespoke 1× playout-clock loops (preserving Pion's RTP receive reordering,
