@@ -106,6 +106,15 @@ class Registry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "is not epoch 3"):
             registry.policy(registry.EPOCHS[3]._replace(policy=registry.EPOCHS[2].policy))
 
+    def test_both_directions_lose_the_same_lengths(self):
+        # Epochs 1 to 3 dropped the caller for 0.5 and 1.5 s, and the reply for 0.5 and 2 s.
+        for number in range(4, max(registry.EPOCHS) + 1):
+            lengths = {"up": set(), "down": set()}
+            for scenario in registry.policy(registry.EPOCHS[number])["scenarios"].values():
+                if "blackout_ms" in scenario:
+                    lengths[scenario["direction"]].add(scenario["blackout_ms"])
+            self.assertEqual(lengths["up"], lengths["down"], number)
+
     def test_refuses_a_registry_that_consumers_would_misread(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
         epoch = dict(first_schema=1, schema_version=1, policy="policy.toml")
