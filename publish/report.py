@@ -132,7 +132,7 @@ def scatter(data, title, groups, columns):
     table_left, table_width = 272, 968
     step = table_width / len(columns)
     for j, label in enumerate(["Stack / seed range", *columns.values()]):
-        content.append(text(24 if not j else table_left + (j - 1) * step + step / 2, 469, label, "label", "middle"))
+        content.append(text(table_left + step * (j - .5), 469, label, "label", "middle") if j else text(24, 469, label, "label"))
     previous = {}
     labels = defaultdict(list)
     for i, (adapter, path, cell, points) in enumerate(rows, 1):
@@ -391,6 +391,8 @@ def generate(data_dir: Path, out_dir: Path, suites):
         if (data["suite"] != suite.SUITE or data["run_id"] != entry["run_id"] or data["kind"] != pointer["kind"]
                 or (data["epoch"], data["schema_version"]) != (epoch, schema)):
             raise ValueError("run does not match latest pointer")
+        if data["suite"] == "voice" and not registry.readable_epoch(epoch, data["kind"]):
+            raise ValueError(f"Voice epoch {epoch} is staged, so select it with --epoch and never as a published run")
         for name, body in build_report(data, root, prefix).items():
             path = out_dir / Path(suite.LATEST).stem / name
             path.parent.mkdir(parents=True, exist_ok=True)

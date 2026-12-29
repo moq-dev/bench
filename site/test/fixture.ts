@@ -26,8 +26,10 @@ export const accept = (value: unknown) => parse(value, "/runs/1/x/run.json", "av
 export const acceptVoice = (value: unknown) => parse(value, "/runs/voice-epoch-1/x/run.json", "voice");
 
 /** A run.json from before runs carried their own tables: epoch 1 as published, and 2 and 3 as made up by their own commits. */
-export const retained = (epoch: number): ReturnType<typeof rawVoice> =>
-	JSON.parse(gunzipSync(readFileSync(join(site, `../publish/fixtures/voice-epoch-${epoch}.json.gz`))).toString());
+export function retained(epoch: number): ReturnType<typeof rawVoice> {
+	const path = join(site, `../publish/fixtures/voice-epoch-${epoch}.json`);
+	return JSON.parse((existsSync(path) ? readFileSync(path) : gunzipSync(readFileSync(`${path}.gz`))).toString());
+}
 
 /** The same run, as if every cell had passed. */
 export function whole<R extends ReturnType<typeof raw> | ReturnType<typeof rawVoice>>(value: R): R {

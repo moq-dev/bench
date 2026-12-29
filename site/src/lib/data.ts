@@ -199,7 +199,9 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
 	if (suite === "voice" && !readableEpoch(run.epoch, run.kind)) {
-		throw new Error(`${path}: staged Voice epoch requires a rehearsal preview`);
+		throw new Error(
+			`${path}: Voice epoch ${run.epoch} is staged, so select it with BENCH_VOICE_EPOCH and never as a published run`,
+		);
 	}
 	if (run.suite === "av") {
 		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {

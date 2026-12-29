@@ -15,7 +15,7 @@ import tempfile
 import threading
 import unittest
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -117,16 +117,34 @@ class FullMatrix(unittest.TestCase):
                     (root / "aside").rename(path)
 
 
+def retained_voice(epoch: int) -> dict:
+    """Read a retained run.json. Only the published one is large enough to compress."""
+    path = Path(__file__).parent / f"fixtures/voice-epoch-{epoch}.json"
+    return json.loads(path.read_bytes() if path.exists() else gzip.decompress(path.with_suffix(".json.gz").read_bytes()))
+
+
 class Reports(unittest.TestCase):
     def test_voice_report_handles_partial_reply_and_spaces_caller_columns(self):
-        data = json.loads(gzip.decompress((Path(__file__).parent / "fixtures/voice-epoch-3.json.gz").read_bytes()))
-        data["groups"].pop("reply", None)
+        data = retained_voice(3)
+        del data["groups"]["reply"]
         files = dict(report.charts(data, Path(".")))
-        self.assertTrue(files)
+        self.assertNotIn("tts-blackout-2000", files)
         chart = ET.fromstring(files["budget-1500-1500"])
-        heads = [node for node in chart.iter("{http://www.w3.org/2000/svg}text") if node.get("y") == "469"]
-        self.assertEqual(len(heads), 8)
-        self.assertEqual(len({node.get("x") for node in heads[1:]}), 7)
+        width = float(chart.get("viewBox").split()[2])
+        rows = defaultdict(list)
+        for node in chart.iter("{http://www.w3.org/2000/svg}text"):
+            if float(node.get("y")) >= 469:
+                # Generous average advances: bold labels at 12px and regular values at 13px or less.
+                size = len(node.text) * (7.2 if node.get("class") == "label" else 6.5)
+                left = float(node.get("x")) - {None: 0, "start": 0, "middle": size / 2, "end": size}[node.get("text-anchor")]
+                rows[node.get("y")].append((left, left + size, node.text))
+        self.assertEqual(len(rows["469"]), 8)
+        for spans in rows.values():
+            spans.sort()
+            self.assertGreaterEqual(spans[0][0], 0)
+            self.assertLessEqual(spans[-1][1], width)
+            for before, after in zip(spans, spans[1:]):
+                self.assertLess(before[1], after[0], (before, after))
 
     def test_real_pairs_and_ties(self):
         # The independent medians (5, 5) do not describe any seed.
@@ -251,7 +269,7 @@ class Reports(unittest.TestCase):
         before = [label for label in now if label != "Speech arrived ms"]
         for epoch, columns in ((1, before), (2, before), (3, now)):
             with self.subTest(epoch=epoch), tempfile.TemporaryDirectory() as temp:
-                data = json.loads(gzip.decompress((Path(__file__).parent / f"fixtures/voice-epoch-{epoch}.json.gz").read_bytes()))
+                data = retained_voice(epoch)
                 self.assertNotIn("columns", data)
                 root, prefix = Path(temp), f"runs/voice-epoch-{epoch}/{data['run_id']}"
                 entry = {key: data[key] for key in ("run_id", "epoch", "schema_version")} | dict(run=f"{prefix}/run.json")
@@ -273,6 +291,29 @@ class Reports(unittest.TestCase):
                     main.write(root / voice.LATEST, dict(kind=data["kind"], runs=[entry | bad]))
                     with self.assertRaisesRegex(ValueError, "unknown epoch"):
                         report.generate(root, root / "out", [voice])
+
+    def test_only_a_selected_rehearsal_reports_a_staged_epoch(self):
+        staged = registry.STAGED or registry.ACTIVE
+        data = retained_voice(3) | dict(epoch=staged, schema_version=registry.EPOCHS[staged].schema_version)
+        with tempfile.TemporaryDirectory() as temp, patch.object(registry, "STAGED", staged):
+            root = Path(temp)
+            name = f"{voice.folder(staged)}/{data['run_id']}/run.json"
+            for kind, selected, shown in (("preview", registry.EPOCHS[1], False), ("preview", registry.EPOCHS[staged], True),
+                                          ("published", registry.EPOCHS[staged], False)):
+                with self.subTest(kind=kind, selected=selected.number), patch.object(registry, "SELECTED", selected):
+                    main.write(root / name, data | dict(kind=kind))
+                    entry = {key: data[key] for key in ("run_id", "epoch", "schema_version")} | dict(run=name)
+                    main.write(root / voice.LATEST, dict(kind=kind, runs=[entry]))
+                    with contextlib.nullcontext() if shown else self.assertRaisesRegex(ValueError, "is staged"):
+                        report.generate(root, root / "out", [voice])
+
+    def test_publish_takes_the_epoch_on_either_side_of_its_command(self):
+        number = str(registry.STAGED or registry.ACTIVE)
+        for place in (["--epoch", number, "check"], ["check", "--epoch", number]):
+            with self.subTest(place=place):
+                found = subprocess.run([sys.executable, "-m", "publish", *place, "--help"], cwd=registry.ROOT, capture_output=True, text=True)
+                self.assertEqual(found.returncode, 0, found.stderr)
+                self.assertIn(f"(default: {number})", found.stdout)
 
     def test_a_metric_added_to_the_registry_reaches_every_consumer(self):
         with tempfile.TemporaryDirectory() as temp:

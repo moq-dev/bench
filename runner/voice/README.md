@@ -33,9 +33,9 @@ publisher, static reports, synthetic data and the site all read it through
   [`schema.toml`](../../profiles/voice/schema.toml), whose header explains every setting. `since_schema` is the
   report schema that introduces it. Published epochs never gain one, so stage an epoch for it first.
 - **Stage an epoch:** add its policy folder and its entry in
-  [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice` and
+  [`epochs.toml`](../../profiles/voice/epochs.toml), and set `staged`. `--epoch <n>` on `runner.voice`, `publish` and
   `grader/voice-calibrate` then restarts the command in that epoch, and `BENCH_VOICE_EPOCH` carries it to every
-  child process. A staged epoch can't be published.
+  child process. A staged epoch can't be published, and `publish report` and the site show it only while it is selected.
 - **Cut over:** move `active` to it and remove `staged`. Retired epochs stay listed so that their runs stay readable.
 
 ## Adapter contract

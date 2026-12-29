@@ -150,9 +150,12 @@ def _since(entries: dict, schema: int) -> dict:
     return {key: entry for key, entry in entries.items() if entry.get("since_schema", 1) <= schema}
 
 
-def readable_epoch(number: int) -> bool:
-    """Keep the staged epoch private until the process explicitly selects it."""
-    return number in EPOCHS and (number != STAGED or SELECTED.number == STAGED)
+def readable_epoch(number: int, kind: str | None = None) -> bool:
+    """Keep the staged epoch private until the process explicitly selects it, and never read it as a published run.
+
+    `readableEpoch` in `site/src/lib/voice/registry.ts` is the same rule.
+    """
+    return number in EPOCHS and (number != STAGED or SELECTED.number == STAGED and kind != "published")
 
 
 def metrics(schema: int) -> dict[str, dict]:
