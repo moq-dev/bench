@@ -4,6 +4,7 @@
 # `--epoch <n>` while `active` stays as it is, then change `active` to cut over. An epoch's folder never changes once
 # it is published, so a retired one stays listed for its runs to be read.
 active = 3
+staged = 4
 
 # `first_schema` is the first report schema the epoch accepted. `schema_version` is the last, which its runs have.
 [epochs.1]
@@ -20,3 +21,8 @@ policy = "profiles/voice-epoch-2/policy.toml"
 first_schema = 20
 schema_version = 20
 policy = "profiles/voice-epoch-3/policy.toml"
+
+[epochs.4]
+first_schema = 21
+schema_version = 21
+policy = "profiles/voice-epoch-4/policy.toml"

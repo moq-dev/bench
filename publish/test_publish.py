@@ -623,7 +623,7 @@ class Cases:
             "missing file": ("missing (Voice )?evidence", lambda root: (root / cell / "adapter.json").unlink()),
             "missing adapter": ("missing (Voice )?evidence", lambda root: shutil.rmtree(root / self.impaired.adapter)),
             "unfinished matrix": ("no index.json", lambda root: (root / "index.json").unlink()),
-            "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update(extra="1.2.3"))),
+            "voided: changed version": ("changed versions", self.edit(cell / "adapter.json", lambda value: value["versions"].update({"agent.bun" if self.suite is voice else "extra": "1.2.3"}))),
             "other schema": ("schema", lambda root: self.rewrite(root / cell / "report.json", lambda value: value.update(schema_version=self.suite.SCHEMA_VERSION + 1))),
             "extra file": ("unexpected files", lambda root: (root / "notes.txt").write_text("hello")),
             "diagnostic receipt": ("unexpected files", lambda root: (root / cell / ".verified.json").write_text("{}")),
@@ -876,6 +876,24 @@ class Voice(Cases, unittest.TestCase):
             # The A/V suite has epochs of its own, so this gets as far as looking for the bundle.
             with self.assertRaisesRegex(ValueError, "no index.json"):
                 main.publish(run, self.root / "missing", None, RUN, COMMIT, HOST)
+
+    def test_voice_capture_checks_both_roles_before_publication(self):
+        root = self.copy()
+        for name, field, change in (
+                ("moq-js-relay", "versions", lambda v: v["versions"].pop("agent.moq-relay")),
+                ("moq-js-direct", "versions", lambda v: v["versions"].pop("caller.moq")),
+                ("webrtc-chrome-default", "sdp_features", lambda v: v["agent"].pop("sdp_features")),
+                ("ws-opus", "topology", lambda v: v["agent"].update(topology="relay")),
+                ("ws-opus", "codec", lambda v: v["agent"].update(codec="pcm16")),
+                ("ws-opus", "encoder_backend", lambda v: v.update(encoder_backend="unknown")),
+                ("ws-opus", "decoder_backend", lambda v: v["agent"].update(decoder_backend="NVDEC")),
+                ("ws-opus", "synthetic", lambda v: v["agent"].update(synthetic=False))):
+            cell = next(c for c in self.cells if c.adapter == name and c.profile == "clean")
+            path = root / cell.path / "1/adapter.json"
+            self.rewrite(path, change)
+            with self.subTest(name=name, field=field), self.assertRaisesRegex(ValueError, field):
+                voice.capture(root, cell, 1)
+            shutil.copyfile(self.good / cell.path / "1/adapter.json", path)
 
     def test_publish_rejects_missing_or_off_veth_webrtc_signaling(self):
         cell = next(c for c in voice.matrix() if c.adapter == "webrtc-chrome-default" and c.profile == "clean")
