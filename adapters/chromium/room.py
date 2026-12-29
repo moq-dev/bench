@@ -18,26 +18,12 @@ from pathlib import Path
 import numpy as np
 
 from grader.audio import read_wav, write_wav
-from grader.stamp import pilot
-from grader.voice.rir import VAD_RMS, convolve_rir, synthesize_echo
+from grader.voice.rir import VAD_RMS
 
 STEP = 480
 PERIOD_NS = 10_000_000
 # PulseAudio refills the pipe in uneven chunks, so keep 40 ms in hand.
 CUSHION = 4 * 2 * STEP
-
-
-def echo_gain(near, reply, rir, delay_ms, enr_db, corpus=None):
-    """Return the room gain that meets the profile's echo-to-near-end ratio on the reference reply.
-
-    The grader calibrates its reference echo from the unstamped speech, so the pinned clips give the
-    same gain before the call starts.
-    """
-    near, reply = (clip.astype(np.int32) - pilot(len(clip), corpus) for clip in (near, reply))
-    near = np.pad(near, (0, max(0, len(reply) - len(near))))
-    raw = convolve_rir(reply, rir, delay_ms)[:len(reply)]
-    peak = int(np.abs(raw).argmax())
-    return float(synthesize_echo(reply, rir, delay_ms, near, enr_db)[peak] / raw[peak])
 
 
 def impulse(rir, delay_ms, gain):
@@ -74,7 +60,7 @@ def pipe(path):
 
 def main():
     config = json.loads(Path(sys.argv[1]).read_text())
-    near = read_wav(config["uplink"])
+    near = read_wav(config["input_audio"])
     near = np.pad(near, (0, -len(near) % STEP)).reshape(-1, STEP)
     room = Room(np.fromfile(config["impulse"], "<f4"))
     # Pulse socket paths are limited to 108 bytes.
@@ -137,7 +123,7 @@ def run(config, near, room, speaker, microphone, daemon):
             playing = False
         if armed and spoken is None and np.sqrt(np.mean(block.astype(float) ** 2)) >= VAD_RMS:
             # The caller talks over the reply after the epoch's locked lead.
-            spoken = len(rendered) + config["metadata"]["far_lead_ms"] * 1_000_000 // PERIOD_NS
+            spoken = len(rendered) + config["aec_params"]["far_lead_ms"] * 1_000_000 // PERIOD_NS
             reply(origin=(start + spoken * PERIOD_NS) / 1e6)
         rendered.append(block)
         echo = room.render(block)

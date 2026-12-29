@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run one endpoint of a Voice AI call over MoQ JS, per the runner.voice contract."""
 
-import argparse
 import base64
 import hashlib
 import json
@@ -20,9 +19,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
-from adapters.chromium.room import echo_gain  # noqa: E402
 from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
-from grader.audio import read_wav, write_wav  # noqa: E402
+from grader.audio import write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
 
@@ -59,12 +57,6 @@ def record_event(path, name, stamp):
         print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
 
 
-def asset(args, name):
-    corpus = json.loads((args.input_dir / "corpus.json").read_text())
-    entry, = [item for item in corpus["assets"] if item["id"] == name]
-    return args.input_dir / entry["path"]
-
-
 def encode(path):
     return base64.b64encode(path.read_bytes()).decode()
 
@@ -83,7 +75,7 @@ def agent(args, work):
     peers = Peers(ip)
     result, pcm = work / "result.json", work / "uplink.pcm"
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
-                  reply=str(asset(args, args.downlink_asset)), max_latency_ms=args.max_latency_ms,
+                  reply=str(args.input_audio), max_latency_ms=args.max_latency_ms,
                   tts_speed=args.tts_speed, events_out=str(args.events_out),
                   overlap=args.call_mode == "aec")
     relay = None
@@ -149,19 +141,13 @@ def agent(args, work):
 def echo(args):
     """Describe the live room between the rendered reply and the microphone."""
     profile = args.aec_params
-    corpus = json.loads((args.input_dir / "corpus.json").read_text())
-    entries = {item["id"]: item for item in corpus["assets"]}
-    room = asset(args, profile["rir_asset_id"])
-    near, reply = (read_wav(asset(args, name)) for name in (args.uplink_asset, args.downlink_asset))
-    gain = echo_gain(near, reply, read_wav(room), profile["acoustic_delay_ms"], profile["enr_db"], entries[args.uplink_asset])
-    return ({"rir": encode(room), "gain": gain, "delay_ms": profile["acoustic_delay_ms"],
-             "lead_ms": profile["far_lead_ms"]},
-            profile | {"render_tap": True})
+    return ({"rir": encode(args.aec_rir_wav), "gain": profile["echo_gain"], "delay_ms": profile["acoustic_delay_ms"],
+             "lead_ms": profile["far_lead_ms"]}, {"render_tap": True})
 
 
 def caller(args, work):
     server = await_file(args.control_dir / "server")
-    call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(asset(args, args.uplink_asset)),
+    call = {"url": f"https://{args.impairment_endpoint}/", "pin": server["pin"], "near": encode(args.input_audio),
             "bitrate": BITRATE, "lookahead_ms": LOOKAHEAD_MS, "cold": args.call_mode == "cold-connect"}
     metadata = {}
     if args.call_mode == "aec":
@@ -222,23 +208,12 @@ def caller(args, work):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--adapter", choices=TOPOLOGY, required=True)
-    parser.add_argument("--role", choices=("agent", "caller"), required=True)
-    for name in ("bind-ip", "impairment-endpoint", "uplink-asset", "downlink-asset"):
-        parser.add_argument(f"--{name}", required=True)
-    for name in ("input-dir", "output-dir", "control-dir", "manifest-out", "events-out"):
-        parser.add_argument(f"--{name}", type=Path, required=True)
-    parser.add_argument("--min-latency-ms", type=int, default=0)
-    parser.add_argument("--max-latency-ms", type=int, required=True)
-    parser.add_argument("--tts-speed", type=float, required=True)
-    args = parse_call(parser)
+    args = parse_call(TOPOLOGY)
     with tempfile.TemporaryDirectory() as directory:
         manifest, metadata = (agent if args.role == "agent" else caller)(
             args, Path(directory))
     manifest |= {"adapter": args.adapter, "topology": TOPOLOGY[args.adapter], "codec": manifest["negotiated_codec"],
                  "opus_mode": None}
-    metadata |= {"uplink_asset_id": args.uplink_asset, "downlink_asset_id": args.downlink_asset}
     args.manifest_out.write_text(json.dumps(manifest))
     (args.output_dir / f"{args.role}.metadata.json").write_text(json.dumps(metadata))
 

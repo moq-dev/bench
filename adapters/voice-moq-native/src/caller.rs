@@ -99,7 +99,7 @@ async fn connected(
 
 pub async fn run(args: Args) -> anyhow::Result<()> {
     let args = Arc::new(args);
-    let prompt = args.wav(&args.uplink_asset)?;
+    let prompt = media::read_wav(&args.input_audio)?;
     let interface = interface(args.bind_ip)?;
     let traffic = Arc::new(Traffic::new());
     let (outgoing, incoming) = (moq_tokio::origin::spawn(), moq_tokio::origin::spawn());
@@ -190,11 +190,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "encoded_bytes": {"up": traffic.sent()},
         "versions": {"moq": crate::moq_revision()?},
     });
-    let metadata = json!({
-        "uplink_asset_id": args.uplink_asset,
-        "downlink_asset_id": args.downlink_asset,
-    });
-    args.report(&manifest, &metadata)
+    args.report(&manifest, &json!({}))
 }
 
 /// Speak the prompt in real time.
