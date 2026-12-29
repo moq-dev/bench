@@ -343,7 +343,7 @@ def score_uplink(reference, capture, corpus, *, hypothesis=None, timestamps=None
         raise ValueError("uplink reference is shorter than one 100 ms block")
     reference = stamped[: len(stamped) // audio.STEP * audio.STEP]
     capture = np.asarray(capture, dtype=np.int16)
-    clock, origin_ms = _clock(timestamps, len(capture), (metadata or {}).get("min_latency_ms", 0))
+    clock, origin_ms = _clock(timestamps, len(capture))
     matches, latency = _alignment(reference, capture, clock, corpus)
     active = _activity(reference, corpus)
     steps = _active_steps(active)

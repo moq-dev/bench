@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
 
 from adapters.chromium.room import impulse
@@ -13,9 +12,6 @@ def parse_call(adapters=None):
     """Both endpoints need turn ordering. Only the AEC caller needs a room."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--adapter", choices=adapters, required=True)
-    parser.add_argument("--epoch", type=int, default=3)
-    parser.add_argument("--recovery-timeout-ms", type=int,
-                        default=int(os.environ.get("BENCH_VOICE_RECOVERY_TIMEOUT_MS", "5000")))
     for flag in ("bind-ip", "impairment-endpoint"):
         parser.add_argument(f"--{flag}", required=True)
     for flag in ("input-audio", "output-dir", "control-dir", "manifest-out", "events-out"):
@@ -44,7 +40,6 @@ def configure():
     """Parse only the role's direct WAV and runner-owned control paths."""
     args = parse_call()
     config = dict(vars(args), metadata={})
-    config["recovery_timeout_ms"] = args.recovery_timeout_ms
     if args.aec_params:
         aec = args.aec_params
         config["gain"] = aec["echo_gain"]
