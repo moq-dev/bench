@@ -6,7 +6,7 @@ Collapse duplicated qdisc counter, wire-series sampling, and phase-step
 verification plumbing shared between A/V (`runner/transport.py`) and Voice
 (`runner/voice/{network,impairment,contract}.py`) behind shared `runner/netns.py`
 helpers—and standardize shared adapter ready/origin/event announcement helpers
-for Epoch 2+—without altering retained A/V Epoch 1 or Voice Epoch 1–3 evidence
+for Epoch 2+—without altering retained A/V Epoch 1 or any retained Voice epoch evidence
 schemas (`AGENTS.md` Rule 6).
 
 ## Plan
@@ -29,8 +29,8 @@ Implementation steps:
   - Extract shared qdisc counter snapshots, wire-series sampling, and
     phase-step verification helpers out of `runner/transport.py` and
     `runner/voice/{network,impairment,contract}.py` into `runner/netns.py` (or
-    a shared runner submodule), preserving read compatibility with retained A/V
-    Epoch 1 and Voice Epoch 1–3 evidence bundles (`AGENTS.md` Rule 6).
+    a shared runner submodule), preserving read compatibility with retained A/V Epoch 1 and every retained
+    Voice epoch evidence bundle (`AGENTS.md` Rule 6).
   - Standardize the shared adapter ready/origin/event announcement helpers
     across A/V and Voice so new Epoch 2+ adapters do not duplicate ad-hoc
     control-dir polling or Unix-socket HTTP boilerplate.

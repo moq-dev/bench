@@ -50,7 +50,8 @@ Implementation steps:
   - Extend `adapters/` unit tests to fail if any adapter reintroduces
     `RUST_LOG` scraping of internal `moq` tracing lines (`AGENTS.md` Rule 8).
 - **Validation**:
-  - Run live Linux tests for `moq-native`, `moq-js-direct`, and `moq-js-relay`.
+  - Run live Linux tests for `moq-native`, `moq-js-direct`, `moq-js-relay`,
+    and `voice-moq-js` (including its relay row).
   - Run `just check` and `just ci`.
 
 ## Required

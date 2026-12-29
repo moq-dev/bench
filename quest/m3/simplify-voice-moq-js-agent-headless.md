@@ -36,7 +36,10 @@ Implementation steps:
   `Container.Consumer`, `Json.Snapshot`, and `Libav.polyfill()` boilerplate.
 - Preserve exact runtime evidence (`arrivals`, `timestamps`, `uplink_bytes`,
   `gaps`, `subscriptions`, `rendition`, `max_latency_ms`, `reply`, `sessions`,
-  `encoder_backend`, `decoder_backend`, `bun`).
+  `encoder_backend`, `decoder_backend`, `bun`, `timed_out`) and the timeout /
+  abort behavior. A timed-out Epoch 4 call must retain `timed_out = true`,
+  `recovered = false`, and an empty reply manifest instead of being treated as
+  recovered.
 - Run `python3 -m unittest discover -v -s adapters/voice-moq-js`, `just check`,
   and `just ci` on Linux.
 

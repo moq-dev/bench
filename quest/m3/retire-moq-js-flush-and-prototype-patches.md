@@ -9,7 +9,7 @@ manual `hush()` silence-padding and `EncodedAudioChunk.prototype.copyTo`
 sniffing with `@moq/publish`'s already-pinned `Audio.Encoder.flush()`, delete
 all `VideoEncoder`/`VideoDecoder`/`AudioEncoder`/`AudioDecoder` `.prototype`
 monkey-patches in favor of runtime stats and constructor checks, and add an
-anti-regression lint test banning `.prototype[` patching under `adapters/`.
+anti-regression lint test for prototype method assignments under `adapters/`.
 
 ## Plan
 
@@ -33,13 +33,10 @@ Implementation steps:
 - **Replace `hush()` and `EncodedAudioChunk.prototype.copyTo` in
   `adapters/voice-moq-js/page.js`**:
   - Replace the manual silence-padding loop (`HUSH_MS`, `hush()`) and
-    `observe(EncodedAudioChunk, "copyTo")` with `@moq/publish`'s
-    `await encoder.flush()` before `broadcast.close()`.
-  - Preserve the existing cold-connect / outage invariant: when
-    `!encoder.out.active.peek()` (e.g., on `cold` connect or during a link
-    blackout/reconnect when no subscriber is attached yet), wait for the
-    subscriber to attach (`until(encoder.out.active, Boolean)`) before calling
-    `broadcast.close()` so a turn is never closed before the agent reads it.
+    `observe(EncodedAudioChunk, "copyTo")` with the ordered sequence
+    `await until(encoder.out.active, Boolean)`, `await encoder.flush()`, then
+    `broadcast.close()`. `flush()` must run after a subscriber is attached so
+    retained speech is encoded before the broadcast closes.
   - Verify the flush preserves the final word on connected and recovered
     calls. For Epoch 4 `nat-rebind` non-recovery, let the existing stop signal
     end the subscriber wait and preserve the measured outage, including a
@@ -47,30 +44,32 @@ Implementation steps:
 - **Delete all `.prototype` monkey-patches across MoQ JS adapters**:
   - `adapters/moq-js-relay/page.js`: remove `observe()` prototype wrappers on
     `VideoEncoder.prototype.encode`, `VideoDecoder.prototype.decode`, and
-    `AudioDecoder.prototype.decode`. Verify at runtime that native browser
-    WebCodecs constructors are present (unpolyfilled) and that
-    `Publish.{Video,Audio}.Encoder.out.stats.peek()` and
-    `player.{video,audio}.out.stats.peek()` report positive encoded/decoded
-    frame and byte counts, emitting the same `"WebCodecs VideoEncoder"`,
-    `"WebCodecs VideoDecoder"`, and `"WebCodecs AudioDecoder"` manifest values
-    with zero schema change.
-  - `adapters/voice-moq-js/page.js`: remove `observe()` prototype wrappers on
-    `AudioEncoder.prototype.encode` and `AudioDecoder.prototype.decode`,
-    verifying runtime execution via `encoder.out.stats.peek()` and
-    `player.audio.out.stats.peek()` (positive frame counts for media actually
-    sent or received) alongside native WebCodecs constructor checks, emitting `"WebCodecs AudioEncoder"` and
-    `"WebCodecs AudioDecoder"`.
-  - `adapters/voice-moq-js/agent.ts`: remove `backend()` prototype wrappers on
-    `globalThis.AudioEncoder.prototype.encode` and
-    `globalThis.AudioDecoder.prototype.decode`; `agent.ts` directly constructs
-    and drives the `libav.js`-polyfilled `AudioEncoder` and `AudioDecoder` and
-    already counts `spoken.frames > 0` and `heard.blocks.length > 0`, so verify
-    those live counts directly when reporting `"libav.js AudioEncoder"` and
-    `"libav.js AudioDecoder"`.
+    `AudioDecoder.prototype.decode`. Check native WebCodecs constructors.
+    Require encoder output on at least one video rung (others may be idle)
+    and decoded video frames from `player.video.out.stats.peek()`. Verify
+    audio decoding from captured PCM attributable to playout via
+    `output.listen(speaker)` and `output.stop()`. Exclude padding and
+    synthetic silence. Preserve the existing manifest values and schema.
+  - `adapters/voice-moq-js/page.js`: remove the audio prototype wrappers.
+    Check native WebCodecs constructors, sent frames from
+    `encoder.out.stats.peek()` and decoded PCM from the speaker tap with
+    playout timestamps. In both browser adapters, `player.audio.out.stats`
+    counts received encoded frames. Test that packet arrival alone cannot
+    establish decoding.
+  - `adapters/voice-moq-js/agent.ts`: replace `backend()` wrappers with
+    runtime checks of the libav.js constructors and actual codec output.
+    Verify `heard.blocks` for received audio and `spoken.frames` for a
+    completed reply. If `heard.timed_out`, preserve partial prompt PCM,
+    signal abort and write the result with an empty reply even if `reply()`
+    never ran. Skip decoder output checks only when nothing arrived.
+    On both ends, identify unused backends from the runtime implementation
+    selected for the call without claiming any frames were processed.
 - **Add an anti-regression lint check**:
-  - Extend `adapters/` unit tests (matching `adapters/test_shipping_chromium.py`)
-    to fail if any adapter source file reintroduces `.prototype[` or
-    `.prototype.` monkey-patching (`AGENTS.md` Rule 8).
+  - Extend adapter unit tests to fail on assignments to prototype methods,
+    including aliases such as `globalThis[name].prototype` followed by
+    `prototype[method] =`. Scan adapter implementation files while excluding
+    read-only prototype checks and test files. Cover `.prototype[` and
+    `.prototype.` forms (`AGENTS.md` Rule 8).
   - Register any new test file/task in `quest.toml` (`test_cache.py`).
 - **Validation**:
   - Run `python3 -m unittest discover -v -s adapters/moq-js-relay`,

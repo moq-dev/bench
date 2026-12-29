@@ -53,11 +53,13 @@ Implementation steps:
     poller) from `adapters/voice-moq-js/evidence.py`.
   - Delete `ss -Huan` socket scraping (`hop()`) and adapter-reported
     `accepted.json` IP-pair reliance from `adapters/moq-native/adapter.py` and
-    `adapters/moq-js-direct/run`—having `runner/netns.py`'s veth flow observer
+    `adapters/moq-js-direct/run`. Have the `runner/netns.py` veth flow observer
     supply the manifest `hop` that `runner/transport.py` validates and
-    `publish/run.py` publishes—and replace direct-row `peer_history`
-    migration enforcement in `runner/voice/network.py` with the runner-owned
-    veth flow observer's `10.231.0.1 -> 10.231.0.3` transition tracking.
+    `publish/run.py` publishes.
+  - Supply runner-observed `peer_history` for both `moq-js-direct` and
+    `moq-js-relay` when removing `Peers`. Preserve initial caller and port
+    checks in `runner/voice/contract.py` even on Clean. Verify migration in
+    `runner/voice/network.py` from the same impaired-leg flow history.
   - Verify the kernel address rotation separately from live flow migration.
     Epoch 3 requires a positive transition count. For Epoch 4, test a shipped
     stack that stays on the old address as well as one that migrates. Preserve

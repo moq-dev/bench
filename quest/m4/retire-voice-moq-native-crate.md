@@ -35,16 +35,21 @@ Implementation steps:
   (faster-than-real-time WAV synthesis pacing and per-chunk audio
   arrival/handoff timestamps) and upstream
   [`quest/0.23.x/cli-quic-rebind.md`](https://github.com/moq-dev/moq/blob/main/quest/0.23.x/cli-quic-rebind.md)
-  (automatic `Client::rebind` in stock `moq` CLI on Linux interface address
-  changes so retirement preserves single-session QUIC connection migration).
+  (automatic migration in the shipped CLI). Keep this capability prerequisite
+  after Epoch 4 cutover so the replacement CLI can handle address changes
+  without adapter intervention. It is separate from the outcome of a run.
+  Epoch 3 requires live migration. Epoch 4 disables the crate's manual
+  `Client::rebind` loop and measures whatever the shipped stack does.
 - Add a Voice mode to `adapters/moq-native/adapter.py` (sharing `moq-relay`
   spawning, log/metrics reading, and `BENCH_MOQ_NATIVE` version pinning)
   covering both `moq-native-direct` and `moq-native-relay` with `--lookahead`,
   `--max-latency`, `--audio-kind voice`, mono WAV output, `--tts-speed`
-  synthesis pacing, and QUIC connection migration on `nat-rebind`. Because
-  stock `moq` CLI omits peer remote IPs from `--metrics` and has no `/sessions`
-  endpoint on direct `--listen` mode, direct-row `nat-rebind` source-IP
-  transition verification (`10.231.0.1 -> 10.231.0.3`) relies on
+  synthesis pacing and the existing Epoch 4 recovery deadlines on both ends.
+  For non-recovery retain the partial prompt and empty reply evidence, record
+  `rebinds = 0` and `rebind_detected_ms = null`, and grade the outage.
+- Because stock `moq` CLI omits peer remote IPs from `--metrics` and
+  has no `/sessions` endpoint on direct `--listen` mode, direct-row `nat-rebind`
+  source-IP transition verification (`10.231.0.1 -> 10.231.0.3`) relies on
   [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md)'s
   runner-owned veth flow observer rather than `adapters/voice-moq-native/src/agent.rs`'s
   `remote_addr_handle()` `peer_history` polling.
@@ -55,7 +60,8 @@ Implementation steps:
 - `voice-moq-native` is the last Cargo crate. Verify zero remain in the repo and
   remove `cargo`, `rustc`, and `rustfmt` from `flake.nix` (plus the Cargo/Rust
   dev-shell note in `AGENTS.md`). Quest supplies the `mbx` shim hook.
-- Run `just check` and `just ci`.
+- Run `just check` and `just ci`, including Epoch 4 `nat-rebind` non-recovery
+  coverage for both direct and relay rows.
 
 ## Required
 
@@ -63,7 +69,7 @@ Implementation steps:
 
 ## Waiting
 
-- moq-dev/moq: wait until [moq-dev/moq#14912](https://github.com/moq-dev/moq/issues/14912) (faster-than-real-time WAV synthesis pacing and per-chunk audio arrival/handoff timing telemetry in `moq` CLI or `moq-agent`) and upstream [`quest/0.23.x/cli-quic-rebind.md`](https://github.com/moq-dev/moq/blob/main/quest/0.23.x/cli-quic-rebind.md) (automatic Linux `NETLINK_ROUTE` `Client::rebind` in stock `moq` CLI so retirement preserves single-session QUIC connection migration) have both landed on `moq-dev/moq` `main`. Check: `#14912` is closed, `quest/0.23.x/cli-quic-rebind.md` is retired on upstream `main`, and stock `moq` CLI migrates live sessions on address changes while supporting faster-than-real-time audio pacing and chunk timing (bumping `flake.lock` is this quest's first implementation step).
+- moq-dev/moq: wait until [moq-dev/moq#14912](https://github.com/moq-dev/moq/issues/14912) (faster-than-real-time WAV synthesis pacing and per-chunk audio arrival/handoff timing telemetry in `moq` CLI or `moq-agent`) and upstream [`quest/0.23.x/cli-quic-rebind.md`](https://github.com/moq-dev/moq/blob/main/quest/0.23.x/cli-quic-rebind.md) (automatic Linux `NETLINK_ROUTE` `Client::rebind` in stock `moq` CLI for rows whose epoch contract requires recovery) have both landed on `moq-dev/moq` `main`. Check: `#14912` is closed, `quest/0.23.x/cli-quic-rebind.md` is retired on upstream `main`, and stock `moq` CLI migrates live sessions on address changes while supporting faster-than-real-time audio pacing and chunk timing (bumping `flake.lock` is this quest's first implementation step).
 
 ## Hosts
 
