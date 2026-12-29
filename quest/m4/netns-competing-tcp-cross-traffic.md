@@ -40,7 +40,7 @@ Implementation steps:
     TCP sink on `PEER_IP:19231` (uplink) or `IMPAIRED_IP:19231` (downlink)
     before launching adapters so no adapter can bind that port.
   - Integrate with the runner-owned veth flow observer from
-    [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md):
+    [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md):
     account only the runner's own cross-traffic TCP 5-tuple(s) on port `19231`
     as cross-traffic, make the runner's TCP sink accept only connections from
     the runner's own sender socket(s), and fail closed if any adapter socket
@@ -120,7 +120,7 @@ Implementation steps:
 
 ## Required
 
-- [Move L3/L4 socket anti-bypass into runner/netns.py and unify A/V and Voice supervision](/quest/m4/runner-owned-netns-anti-bypass.md) - provides the runner-owned veth flow observer and unified supervision layer (and preserves the A/V Epoch 1 freeze)
+- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides the runner-owned veth flow observer and preserves the A/V Epoch 1 freeze
 
 ## Hosts
 
@@ -128,5 +128,6 @@ Implementation steps:
 
 ## Related
 
+- [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel cleanup of shared counter and sampling helpers
 - [Add A/V Epoch 2 competing-TCP bufferbloat scenario (tcp-bloat)](/quest/m4/av-epoch-2-tcp-bloat.md) - A/V Epoch 2 consumer
 - [Stage Voice Epoch 5 competing-TCP bufferbloat scenarios](/quest/m5/voice-epoch-5-bufferbloat.md) - Voice Epoch 5 consumer
