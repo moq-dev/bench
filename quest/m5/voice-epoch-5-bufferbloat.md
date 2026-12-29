@@ -47,10 +47,13 @@ Implementation steps:
       holds the 1.5 s FIFO queue bloated through the utterance, and stops after
       `utterance + 5.5s` (plus Voice's deterministic per-seed offsets
       `[0, 150, 350]` ms) so queued speech drains cleanly within
-      `recovery_timeout_ms`. Enforce `start_backlog_bytes >= 0.8 * queue_bytes`
-      at the `utterance` anchor and `peak_backlog_bytes >= 0.8 * queue_bytes`
-      in `impairment.report.json` so every published seed proves the full ~1.5 s
-      bloat was present across the utterance.
+      `recovery_timeout_ms`. Enforce `peak_backlog_bytes >= 0.8 * queue_bytes`
+      and `start_backlog_bytes >= min_start_backlog_ratio * queue_bytes` at the
+      `utterance` anchor (choosing `flows` or `min_start_backlog_ratio` — e.g.
+      `>= 0.6` — below the empirically measured post-loss Cubic sawtooth trough
+      from `netns-competing-tcp-cross-traffic.md`) in `impairment.report.json`
+      so every published seed proves the ~1.5 s bloat was present across the
+      utterance without voiding on a normal Cubic window reduction.
     - Automatically swept across Voice's 3 max-latency caps (`100 ms`, `1000 ms`,
       `5000 ms`) on MoQ rows (`18 cells`: `caller-bloat`,
       `caller-bloat-max-100`, `caller-bloat-max-5000`), placing 100 ms below
@@ -66,8 +69,9 @@ Implementation steps:
       with the empirically calibrated pre-fill lead-in / `flows` count from
       [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md),
       plus deterministic per-seed stop offsets `[-150, 0, 100]` ms after the
-      reply window) and enforces `start_backlog_bytes >= 0.8 * queue_bytes` at
-      `first-audio` and `peak_backlog_bytes >= 0.8 * queue_bytes` in
+      reply window) and enforces `peak_backlog_bytes >= 0.8 * queue_bytes` plus
+      `start_backlog_bytes >= min_start_backlog_ratio * queue_bytes` at
+      `first-audio` (calibrated below the measured Cubic post-loss trough) in
       `impairment.report.json`, proving via live kernel counters that the 1.5 s
       downlink queue reached target bloat before the agent's 6× Opus TTS burst
       (~24 KB) crossed the wire.
@@ -82,8 +86,9 @@ Implementation steps:
   - Compute Voice `>= 50%` directional byte floors strictly from media-only
     `clsact` port-filtered counters (excluding TCP port `19231`), and verify
     `cross_traffic.delivered_bytes > 0`,
-    `start_backlog_bytes >= 0.8 * queue_bytes` (at `utterance` for
-    `caller-bloat` and `first-audio` for `tts-bloat`), and
+    `start_backlog_bytes >= min_start_backlog_ratio * queue_bytes` (at
+    `utterance` for `caller-bloat` and `first-audio` for `tts-bloat`,
+    calibrated below the observed Cubic post-loss trough), and
     `peak_backlog_bytes >= 0.8 * queue_bytes`, recording all raw cross-traffic
     counters in `impairment.report.json`.
 - **Publish & Voice site presentation** (`publish/`, `site/`):

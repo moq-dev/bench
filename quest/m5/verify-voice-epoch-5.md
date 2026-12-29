@@ -26,7 +26,8 @@ Implementation steps:
     and `aec` scenarios.
   - Every `caller-bloat` (default, `-max-100`, `-max-5000`) and `tts-bloat`
     seed records positive competing-TCP `delivered_bytes`,
-    `start_backlog_bytes >= 0.8 * queue_bytes` (at `utterance` / `first-audio`)
+    `start_backlog_bytes >= min_start_backlog_ratio * queue_bytes` (at
+    `utterance` / `first-audio`, calibrated below the observed Cubic trough)
     and `peak_backlog_bytes >= 0.8 * queue_bytes`, and passes media-only
     `>= 50%` anti-bypass byte floors (`AGENTS.md` Rule 2).
 - **Verify site & report backward compatibility**:

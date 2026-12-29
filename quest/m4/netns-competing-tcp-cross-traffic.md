@@ -106,10 +106,10 @@ Implementation steps:
     proving:
     - Real Linux kernel TCP Cubic (with default HyStart enabled) saturates both
       a 4 Mbps / 1 s `tbf` queue and a 1 Mbps / 1.5 s `tbf` queue to `>= 80%`
-      of `queue_bytes` with negligible CPU overhead, empirically calibrating
-      the exact `(flows, pre_fill_s)` / ramp time needed for A/V `tcp-bloat`
-      and Voice `caller-bloat` / `tts-bloat` rather than guessing from analytic
-      models.
+      of `queue_bytes` with negligible CPU overhead, empirically measuring both
+      the ramp time and steady-state post-loss Cubic trough so `(flows,
+      pre_fill_s)` and `min_start_backlog_ratio` sit cleanly below the observed
+      trough rather than flaking on a sawtooth dip.
     - Media-only `clsact` counters accurately isolate a concurrent UDP or TCP
       media flow on `10.231.0.1 <-> 10.231.0.2` (on non-`19231` ports) within
       one Ethernet frame, and fail the anti-bypass byte floor when media sends
