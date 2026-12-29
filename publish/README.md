@@ -23,7 +23,8 @@ matrix with gaps. Its output, like `synthetic`'s, can never be uploaded, and the
 ## Static reports
 
 Run `report` on data from `pull`, `synthetic` or `preview`. It reads retained Voice epochs with the columns of their own
-schema, and refuses an epoch or schema version that it doesn't know. Each nonempty suite writes
+schema, and refuses an epoch or schema version that it doesn't know. A staged Voice epoch also needs `--epoch <n>`, and is never
+shown as published. Each nonempty suite writes
 `latest/` or `voice-latest/` in the output directory. Use a fresh directory for each export.
 The SVGs adapt to light and dark backgrounds. Dynamic timelines require adjacent seed evidence,
 which `pull` leaves in R2. The timeline uses each stack’s middle seed by p95 video delay,

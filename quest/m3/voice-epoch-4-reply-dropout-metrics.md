@@ -302,5 +302,4 @@ Implementation steps:
 
 ## Related
 
-- [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md) - owns the missing-`reply` guards in `publish/report.py` and `site/src/lib/llms.ts`
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - rehearses and cuts over all staged Voice Epoch 4 changes together

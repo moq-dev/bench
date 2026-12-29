@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EPOCHS, tables } from "@/lib/voice/registry";
+import { EPOCHS, readableEpoch, tables } from "@/lib/voice/registry";
 import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
@@ -198,6 +198,11 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		}
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
+	if (suite === "voice" && !readableEpoch(run.epoch, run.kind)) {
+		throw new Error(
+			`${path}: Voice epoch ${run.epoch} is staged, so select it with BENCH_VOICE_EPOCH and never as a published run`,
+		);
+	}
 	if (run.suite === "av") {
 		for (const key of ["video.vmaf.mean", "video.vmaf.p05"]) {
 			for (const rate of ["link.bitrate_bps", "link.offered_bitrate_bps"]) {
