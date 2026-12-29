@@ -15,6 +15,3 @@ The original audit recorded 224 failures in 528 runs. Some later failures coinci
 - x86_64 - verify the original azure-x64 failure mode
 - aarch64 - verify ARM64 RSS and reliability
 
-## Related
-
-- [/quest/m3/narrow-test-cache-and-tier-live-suites.md](/quest/m3/narrow-test-cache-and-tier-live-suites.md) - coordinates live-suite scheduling and cache scopes

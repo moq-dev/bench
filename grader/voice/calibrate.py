@@ -23,7 +23,8 @@ from .full_band import locate as full_band_locate
 from .model import ASR_MODEL_SHA256, model_dir
 from .report import EVIDENCE, validate
 from .rir import derive_masks, score_aec, synthesize_echo
-from .score import _activity, _active_steps, _alignment, _unstamp, manifests, score_uplink
+from .score import _activity, _active_steps, score_uplink
+from .clock import _alignment, _unstamp, manifests
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION = 2
