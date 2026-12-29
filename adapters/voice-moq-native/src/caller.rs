@@ -315,13 +315,15 @@ async fn play(
             .iter()
             .map(|sample| (sample * 32768.0).round() as i16)
             .collect();
+        if first.is_some() && samples.iter().any(|sample| sample.abs() > 32) {
+            if let Some(sender) = first.take() {
+                let _ = sender.send(());
+            }
+        }
         let at_ms = start + block.position as f64 * 1e3 / f64::from(media::RATE);
         capture.push(at_ms, &samples);
         match player.stats().audio {
             Some(audio) if playing.is_none() => {
-                if let Some(sender) = first.take() {
-                    let _ = sender.send(());
-                }
                 let catalog = player.catalog().context("playing without a catalog")?;
                 playing = Some((audio.decoder, Negotiated::read(&catalog)?));
             }

@@ -11,7 +11,7 @@ const states = [];
 const fail = (error) => reportError(error instanceof Error ? error : Error(String(error)));
 // The Voice namespace reaches no STUN server.
 const peers = liveKitPeers({ receiving: true, iceServers: [], observe: (peer) => {
-		const stamp = () => states.push({ monotonic_ms: performance.now() + shift, state: peer.connectionState });
+		const stamp = () => states.push({ monotonic_ms: performance.timeOrigin + performance.now() + shift, state: peer.connectionState });
 		peer.addEventListener('connectionstatechange', stamp);
 		stamp();
 		watch(peer).catch(fail);

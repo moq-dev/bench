@@ -26,6 +26,7 @@ try {
 		origin: toHost(result.origin),
 		dialed: toHost(result.dialed),
 		sessions: result.sessions.map(toHost),
+		rebindDetected: result.rebindDetected === undefined ? undefined : toHost(result.rebindDetected),
 		speaker: { marks: speaker.marks.map(({ sample, at }) => ({ sample, at: toHost(at) })), rate: speaker.rate },
 		clock_error_ms: rtt / 2,
 		remote: dials.remote,
