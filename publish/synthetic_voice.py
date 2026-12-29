@@ -123,6 +123,17 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
     if EPOCH >= 4:
         value["rebind_detected_ms"] = None
         value["agent"]["rebind_detected_ms"] = None
+    # Synthetic site fixtures use generated settings to satisfy the same schema. They are marked
+    # synthetic and are never accepted as runtime adapter evidence.
+    if EPOCH >= 4 and row.presentation == "browser" and policy["kind"] == "aec":
+        value["capture_settings"] = {
+            "echoCancellation": not cell.adapter.startswith("moq-js"),
+            "noiseSuppression": not cell.adapter.startswith("moq-js"),
+            "autoGainControl": not cell.adapter.startswith("moq-js"),
+            "voiceIsolation": False,
+            "channelCount": 1,
+            "sampleRate": 48000,
+        }
     if topology in ("relay", "sfu"):
         value["agent"]["server_pid"] = 4
     if uncapped and transport == "webrtc-udp":

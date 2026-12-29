@@ -410,6 +410,14 @@ def captures(stamped, rooms, corpus):
 
 
 # Impairment: its baseline, its capture, and how each paired metric must move.
+AEC_BASE_EXPECTED = {
+    "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up",
+    "aec.double_talk_wer": "up", "aec.entity_accuracy_pct": "down",
+}
+AEC_LEAD_EXPECTED = (AEC_BASE_EXPECTED if POLICY["scenarios"]["aec"]["enr_db"] >= 0 else {
+    "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up",
+})
+
 IMPAIRMENTS = {
     "entity blackout": ("clean/caller-turn-03", "blackout", {
         "uplink.entity_accuracy_pct": "down", "uplink.wer": "up", "uplink.speech_coverage_pct": "down",
@@ -421,9 +429,8 @@ IMPAIRMENTS = {
         "downlink.ttfa_ms": "up", "downlink.speech_coverage_pct": "down", "downlink.audio_coverage_pct": "down",
         "downlink.silence_pct": "up", "downlink.underruns": "up"}),
     "late barge-in stop": ("barge-in/base", "barge-in/late", {"downlink.barge_in_stop_ms": "up"}),
-    **{name: (f"{capture}/base", f"{capture}/echo", {
-        "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up"})
-       for name, capture in (("uncancelled echo", "aec"), ("uncancelled echo of an earlier reply", "aec-lead"))},
+    "uncancelled echo": ("aec/base", "aec/echo", AEC_BASE_EXPECTED),
+    "uncancelled echo of an earlier reply": ("aec-lead/base", "aec-lead/echo", AEC_LEAD_EXPECTED),
 }
 
 
