@@ -196,11 +196,14 @@ modes; `moq-js-direct` (`direct-browser-server`) runs both modes everywhere.
 
 ### Runtime manifest (`adapter.json`)
 
-Each role reports live session metrics or selected ICE stats. When `peer` hosts
-a relay or SFU, it reports the live server/worker PID in the capture namespace
-as `server_pid`. The runner merges both manifests into `adapter.json` (rejecting
-any disagreement) and retains the peer's report under `peer`. Example for a
-browser P2P run:
+Both roles report `adapter`, `mode`, `topology`, `transport`, and the versions of
+the components they run. Shared observations must agree. The sender reports
+encoder settings, quality limits, publisher reports and transmitted layers.
+The receiver reports the decoder, native sizes, presentation timing, playout
+bounds and relay catalog. Only `peer` reports the live relay or SFU process
+as `server_pid` and the SFU's `simulcast.sfu_rids`. The runner checks ownership
+before merging the observations into `adapter.json` and retaining the peer's
+report under `peer`. A browser P2P example follows with that copy omitted.
 
 ```json
 {
@@ -215,6 +218,7 @@ browser P2P run:
   "ice_pair": {"local": "10.231.0.1:43127", "remote": "10.231.0.2:48430"},
   "versions": {"chromium": "145.0.7632.6"},
   "encoded_bytes": {"up": 1593224},
+  "decoded_sizes": {"1280x720": 1200},
   "receiver": {"presentation": {
     "refresh_ms": 16.6, "playing_refresh_ms": 16.7, "display_feedback_ms": -0.2, "scanout_ms": 16.6, "audio_output_ms": 30,
     "decoded_frames": 1200, "presented_frames": 1180, "estimated_frames": 20
@@ -242,10 +246,12 @@ browser P2P run:
   The runner voids Clean on any CPU limitation (`> 0`) and impaired captures
   above 2%. Every browser A/V row drains for 10 s plus its requested playout
   floor, including on Clean.
-- **Native resolution histogram:** Chromium WebRTC adapters (and any other
-  adapter reporting it) must include `decoded_sizes` from
-  [the track writer](../adapters/chromium/), matching every frame in
-  `timestamps.json` (warmup included).
+- **Native resolution histogram:** Every receiver reports `decoded_sizes`
+  before scaling, matching every frame in `timestamps.json` including warmup.
+- **Playout bounds:** For any requested bound, report all four requested and
+  applied fields in `latency_budget`. Each supported bound must match exactly.
+  Chromium WebRTC reports a null ceiling. Fixed-delay MoQ players report both
+  applied bounds as null unless both requested bounds are equal.
 
 ### Presentation
 
@@ -316,7 +322,9 @@ requires 720p.
 
 Report `encoded_bytes` under `up` (sender mode) or `down` (receiver mode),
 counting encoded H.264 and Opus payload bytes offered to that leg before network
-loss across all transmitted layers.
+loss across all transmitted layers. The impaired sender reports `up`. In
+receiver mode `peer` reports `down`, except on LiveKit where the impaired
+receiver reads egress from RTCP sender reports.
 
 ### Link samples
 

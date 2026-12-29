@@ -119,6 +119,5 @@ Implementation steps:
 
 ## Related
 
-- [Enforce per-role ownership, decoded_sizes, and latency bounds in A/V adapter.json](/quest/m3/harden-av-manifest-contract.md) - sibling A/V `adapter.json` contract hardening
 - [Unify capture, resume, and publish seed verification across A/V and Voice](/quest/m3/unify-seed-bundle-verification.md) - ensures `publish/voice.py` and `--resume` enforce identical checks
 - [Retire adapters/voice-moq-native into stock moq CLI and drop Cargo from flake.nix](/quest/m3/retire-voice-moq-native-crate.md) - updates `moq-native-*` component pins when retired

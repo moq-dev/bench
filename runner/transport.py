@@ -29,22 +29,71 @@ def endpoint(address, ip):
         raise mismatch("endpoint", ip, address, "expected media endpoint on veth")
 
 
+SENDER_FIELDS = {"sender", "encoder", "audio_bitrate_bps", "opus_mode", "publisher_reports", "estimates",
+                 "quality_limitation_reason", "quality_limitation_durations", "cpu_limited_pct"}
+RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "latency_budget", "player", "received_bytes"}
+SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
+
+
 def merge(cell: Cell, impaired: dict, peer: dict):
-    """Combine what each role observed, keeping the hop seen from the impaired end."""
-    merged = dict(peer)
-    for key, value in impaired.items():
-        known = merged.get(key, value)
-        if key in ("ice_pair", "hop"):
-            merged[key] = value
-        elif isinstance(known, dict) and isinstance(value, dict):
-            if any(known.get(name, item) != item for name, item in value.items()):
-                raise mismatch(key, known, value, "roles disagree")
-            merged[key] = {**known, **value}
-        elif known != value:
-            raise mismatch(key, known, value, "roles disagree")
-        else:
-            merged[key] = value
-    if ROWS[cell.adapter].topology == "p2p":
+    """Check ownership before joining evidence, even when duplicate values agree."""
+    row = ROWS[cell.adapter]
+    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
+    bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
+    path = "ice_pair" if row.transport == "webrtc-udp" else "hop"
+    for role, observed, components in (("impaired", impaired, row.impaired_components), ("peer", peer, row.peer_components)):
+        if not isinstance(observed, dict):
+            raise ValueError(f"invalid {role} manifest")
+        for key, expected in shared.items():
+            if observed.get(key) != expected:
+                raise mismatch(f"{role}.{key}", expected, observed.get(key), "roles must match cell")
+        pins = simulcast.section(observed, "versions")
+        for component in components:
+            if not pins.get(component):
+                raise ValueError(f"missing {role} pin for {component}")
+        sending = (role == "impaired") == (cell.mode == "sender")
+        forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
+        if role != "peer" or row.topology not in ("relay", "sfu"):
+            forbidden.add("server_pid")
+        if role != bytes_role:
+            forbidden.add("encoded_bytes")
+        if wrong := forbidden.intersection(observed):
+            raise ValueError(f"{role} cannot report {sorted(wrong)}")
+        required = {"encoder", "audio_bitrate_bps", "opus_mode"} if sending else {"decoder", "decoded_sizes"}
+        if missing := required - observed.keys():
+            raise ValueError(f"missing {role} fields {sorted(missing)}")
+        layers = SIMULCAST_FIELDS if sending else set()
+        if role == "peer":
+            layers = layers | {"sfu_rids"}
+        if row.topology == "sfu" and layers:
+            if simulcast.section(observed, "simulcast").keys() != layers:
+                raise ValueError(f"expected {role} simulcast fields {sorted(layers)}")
+        elif "simulcast" in observed:
+            raise ValueError(f"unexpected {role} simulcast fields")
+        if row.topology == "relay":
+            rung = "active_renditions" if sending else "catalog_renditions"
+            if simulcast.section(observed, "ladder").keys() != {rung}:
+                raise ValueError(f"expected {role} ladder.{rung}")
+        elif "ladder" in observed:
+            raise ValueError(f"unexpected {role} ladder fields")
+        if role == bytes_role and simulcast.section(observed, "encoded_bytes").keys() != {cell.direction}:
+            raise ValueError(f"expected {role} encoded_bytes.{cell.direction}")
+    netns.verify_server(row.topology, peer)
+    if path not in impaired:
+        raise ValueError(f"missing impaired {path}")
+    merged = peer | impaired
+    # Only split sections may contribute distinct keys. In particular the two
+    # codec observations, when present, must agree as complete values.
+    for key in (peer.keys() & impaired.keys()) - {path}:
+        near, far = impaired[key], peer[key]
+        if key in ("versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"):
+            if not isinstance(near, dict) or not isinstance(far, dict) or any(
+                    near[name] != far[name] for name in near.keys() & far.keys()):
+                raise mismatch(key, far, near, "roles disagree")
+            merged[key] = far | near
+        elif near != far:
+            raise mismatch(key, far, near, "roles disagree")
+    if row.topology == "p2p":
         near, far = impaired.get("ice_pair"), peer.get("ice_pair")
         expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
         if not near or not far or near != expected:
@@ -117,11 +166,9 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         if manifest.get(key) != value:
             raise mismatch(key, value, manifest.get(key), f"expected {key}={value}")
     for key in ("encoder", "decoder"):
-        name = manifest.get(key)
-        if not isinstance(name, str) or name.strip().lower() in ("", "unknown", "n/a"):
-            raise mismatch(key, "observed backend", name, f"missing {key} backend")
-        if re.search(r"va[-_ ]?api|nvdec|nvenc|v4l2|videotoolbox|mediacodec|d3d11|cuda|qsv|dxva|hardware", name, re.I):
-            raise mismatch(key, "software backend", name, f"hardware {key} backend")
+        simulcast.software_backend(key, manifest.get(key))
+    if not isinstance(manifest.get("decoded_sizes"), dict):
+        raise ValueError("missing decoded_sizes")
     profile_id = manifest.get("h264_profile")
     if not isinstance(profile_id, str) or not re.fullmatch(r"[0-9a-f]{6}", profile_id):
         raise mismatch("h264_profile", "six lowercase hex digits", profile_id, "invalid profile-level-id")
@@ -160,22 +207,18 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
 
     min_req, max_req = cell.latency_budget
     budget = manifest.get("latency_budget")
-    if min_req is not None or max_req is not None or budget is not None:
+    if min_req is not None or max_req is not None or "latency_budget" in manifest:
         if not isinstance(budget, dict):
             raise mismatch("latency_budget", (min_req, max_req), budget, "missing latency_budget observations")
-        if budget.get("requested_min_ms") != min_req or budget.get("requested_max_ms") != max_req:
-            raise mismatch("latency_budget", (min_req, max_req), budget, "requested bounds do not match cell")
-        applied_min = budget.get("applied_min_ms")
-        applied_max = budget.get("applied_max_ms")
-        for label, value, allowed in (("applied_min_ms", applied_min, row.can_floor_min),
-                                      ("applied_max_ms", applied_max, row.can_cap_max)):
-            if value is not None:
-                if type(value) is not int or value < 0:
-                    raise mismatch(f"latency_budget.{label}", "non-negative integer", value, "invalid latency_budget")
-                if not allowed:
-                    raise mismatch(label, None, value, f"{cell.adapter} cannot enforce {label}")
-        if applied_min is not None and applied_max is not None and applied_min > applied_max:
-            raise mismatch("applied_min_ms", f"<= {applied_max}", applied_min, "floor exceeds ceiling")
+        floor, cap = row.applied_budget(min_req, max_req)
+        expected = dict(requested_min_ms=min_req, requested_max_ms=max_req, applied_min_ms=floor, applied_max_ms=cap)
+        for key, bound in expected.items():
+            value = budget.get(key, "missing")
+            if value != bound or (value is not None and (type(value) is not int or value < 0)):
+                reason = f"{cell.adapter} cannot enforce {key}" if bound is None else "latency bound does not match cell"
+                raise mismatch(f"latency_budget.{key}", bound, value, reason)
+        if floor is not None and cap is not None and floor > cap:
+            raise mismatch("applied_min_ms", f"<= {cap}", floor, "floor exceeds ceiling")
 
     profile = tomllib.loads(cell.profile(seed))
     if report.get("backend") != "linux-netem":

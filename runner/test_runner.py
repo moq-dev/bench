@@ -63,7 +63,7 @@ class Runner(Folder):
     def setUp(self):
         super().setUp()
         self.manifest = dict(adapter=SENDER.adapter, mode="sender", transport="webrtc-udp", topology="p2p",
-                             video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec",
+                             video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec", decoded_sizes={"1280x720": 300},
                              h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None,
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
                              quality_limitation_reason="none", cpu_limited_pct=0,
@@ -425,23 +425,86 @@ class Runner(Folder):
             return self.verify()
 
     def test_merge(self):
-        near = dict(mode="sender", encoder="x264", versions=dict(chromium="1.2.3"), ice_pair=PAIR)
-        far = dict(mode="sender", decoder="lavc", versions=dict(other="1.2.4"),
+        shared = dict(adapter=SENDER.adapter, mode="sender", topology="p2p", transport="webrtc-udp",
+                      versions=dict(chromium="1.2.3"), video_codec="h264", audio_codec="opus")
+        near = dict(shared, encoder="x264", audio_bitrate_bps=32000, opus_mode=None, encoded_bytes={"up": 201}, ice_pair=PAIR)
+        far = dict(shared, decoder="lavc", decoded_sizes={}, receiver={"presentation": BROWSER},
                    ice_pair=dict(local=PAIR["remote"], remote=PAIR["local"]))
         merged = transport.merge(SENDER, near, far)
         self.assertEqual((merged["ice_pair"], merged["encoder"], merged["decoder"]), (PAIR, "x264", "lavc"))
-        self.assertEqual(merged["versions"], dict(chromium="1.2.3", other="1.2.4"))
+        self.assertEqual(merged["versions"], shared["versions"])
         self.assertEqual(merged["peer"], far)
         with self.assertRaisesRegex(ValueError, "roles selected different ICE pairs") as wrong_pair:
             transport.merge(SENDER, near, {**far, "ice_pair": PAIR})
         self.assertIn(f"expected={far['ice_pair']} actual={PAIR}", str(wrong_pair.exception))
-        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", None)):
+        for key, value in (("mode", "receiver"), ("versions", dict(chromium="9.9.9")), ("ice_pair", None),
+                           ("video_codec", "vp8"), ("audio_codec", "aac")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "roles"):
                 transport.merge(SENDER, near, {**far, key: value})
-        # An SFU's own peer uses the clean loopback, so only the impaired hop counts.
-        relayed = Cell("webrtc-livekit-sfu", SENDER.group, SENDER.scenario, SENDER.mode)
-        lan = dict(local="127.0.0.1:1", remote="127.0.0.1:2")
-        self.assertEqual(transport.merge(relayed, near, {**far, "ice_pair": lan})["ice_pair"], PAIR)
+        for role in (near, far):
+            for key in ("adapter", "mode", "topology", "transport", "versions"):
+                with self.subTest(key=key), patch.dict(role), self.assertRaisesRegex(ValueError, key):
+                    del role[key]
+                    transport.merge(SENDER, near, far)
+            for bad in (dict(synthetic=False), dict(versions={}), dict(peer={})):
+                with self.subTest(bad=bad), patch.dict(role, bad), self.assertRaises(ValueError):
+                    transport.merge(SENDER, near, far)
+        for role, field in ((near, "encoder"), (near, "opus_mode"), (far, "decoded_sizes"), (far, "decoder")):
+            with patch.dict(role), self.assertRaisesRegex(ValueError, field):
+                del role[field]
+                transport.merge(SENDER, near, far)
+        # Identical duplicate observations are still from the wrong end.
+        for role, fields in ((near, ("decoder", "decoded_sizes", "receiver", "latency_budget")),
+                             (far, ("encoder", "audio_bitrate_bps", "opus_mode", "publisher_reports", "encoded_bytes",
+                                    "quality_limitation_durations", "quality_limitation_reason", "cpu_limited_pct"))):
+            for key in fields:
+                with self.subTest(key=key), patch.dict(role, {key: merged.get(key)}), self.assertRaisesRegex(ValueError, key):
+                    transport.merge(SENDER, near, far)
+
+    def test_sfu_ownership(self):
+        for adapter in ("webrtc-livekit-sfu", "webrtc-mediasoup-sfu"):
+            for mode in ("sender", "receiver"):
+                cell = replace(SENDER, adapter=adapter, mode=mode)
+                shared = dict(adapter=adapter, mode=mode, topology="sfu", transport="webrtc-udp")
+                versions = {"chromium": "1.2.3"}
+                if adapter == "webrtc-mediasoup-sfu":
+                    versions["mediasoup-client"] = "3.29.0"
+                near = dict(shared, versions=versions, ice_pair=PAIR)
+                server = "livekit" if adapter == "webrtc-livekit-sfu" else "mediasoup"
+                far = dict(shared, versions=versions | {server: "1.2.3"}, server_pid=4, simulcast={"sfu_rids": []},
+                           ice_pair=dict(local="127.0.0.1:1", remote="127.0.0.1:2"))
+                sender, receiver = (near, far) if mode == "sender" else (far, near)
+                sender.update(encoder="x264", audio_bitrate_bps=32000, opus_mode=None)
+                sender.setdefault("simulcast", {}).update(encodings=[], sdp_rids=[], sdp_video_codecs=[], layers=[])
+                receiver.update(decoder="lavc", decoded_sizes={})
+                owner, other = (near, far) if mode == "sender" or server == "livekit" else (far, near)
+                owner["encoded_bytes"] = {cell.direction: 201}
+                with self.subTest(cell=cell):
+                    self.assertEqual(transport.merge(cell, near, far)["ice_pair"], PAIR)
+                    for role, bad in ((near, dict(server_pid=4)), (far, dict(versions=versions)),
+                                      (other, dict(encoded_bytes=owner["encoded_bytes"])),
+                                      (near, dict(simulcast={"sfu_rids": []})), (receiver, dict(simulcast={"layers": []}))):
+                        with patch.dict(role, bad), self.assertRaises(ValueError):
+                            transport.merge(cell, near, far)
+                    # Moving the counter to the wrong end must also fail when no duplicate exists.
+                    other["encoded_bytes"] = owner.pop("encoded_bytes")
+                    with self.assertRaisesRegex(ValueError, "encoded_bytes"):
+                        transport.merge(cell, near, far)
+
+    def test_relay_ownership(self):
+        cell = replace(RECEIVER, adapter="moq-native-relay")
+        shared = dict(adapter=cell.adapter, mode="receiver", topology="relay", transport="quic")
+        near = dict(shared, versions={"moq": transport.MOQ_REV}, hop=PAIR, decoder="lavc", decoded_sizes={},
+                    ladder={"catalog_renditions": []})
+        far = dict(shared, versions={"moq": transport.MOQ_REV, "moq-relay": transport.MOQ_REV}, server_pid=4,
+                   encoder="x264", audio_bitrate_bps=32000, opus_mode=None, ladder={"active_renditions": []},
+                   encoded_bytes={"down": 201})
+        self.assertEqual(transport.merge(cell, near, far)["ladder"], near["ladder"] | far["ladder"])
+        for role, bad in ((near, dict(ladder=far["ladder"])), (far, dict(ladder=near["ladder"])),
+                          (near, dict(encoded_bytes={"down": 1})), (far, dict(versions=near["versions"])),
+                          (far, dict(encoded_bytes={"up": 201}))):
+            with self.subTest(bad=bad), patch.dict(role, bad), self.assertRaises(ValueError):
+                transport.merge(cell, near, far)
 
     def test_native_resolution(self):
         shown = [dict(capture_ms=i, width=640, height=360) for i in range(2)]
@@ -487,6 +550,12 @@ class Runner(Folder):
         self.manifest["latency_budget"] = dict(requested_min_ms=200, requested_max_ms=1000,
                                                applied_min_ms=200, applied_max_ms=None)
         self.verify(game)
+        for floor in (None, 201, 200.0, True):
+            with patch.dict(self.manifest["latency_budget"], applied_min_ms=floor), self.assertRaisesRegex(ValueError, "applied_min_ms"):
+                self.verify(game)
+        with patch.dict(self.manifest["latency_budget"]), self.assertRaisesRegex(ValueError, "applied_max_ms"):
+            del self.manifest["latency_budget"]["applied_max_ms"]
+            self.verify(game)
         # Claiming a max skip cap on a floor-only stack must be rejected.
         for bad in (
             dict(requested_min_ms=200, requested_max_ms=1000, applied_min_ms=200, applied_max_ms=1000),
@@ -504,16 +573,23 @@ class Runner(Folder):
                     bare[field] = val
                     with self.assertRaisesRegex(ValueError, f"cannot enforce {field}"):
                         self.verify(game)
-        # MoQ supports both bounds, but min cannot exceed max.
-        native = Cell(NATIVE["adapter"], "bufferbloat", "av-bloat", "sender", 200, 1000)
+        # Stock MoQ only enforces a fixed delay, including a fixed zero.
+        native = replace(game, adapter=NATIVE["adapter"])
         self.assertFalse(ROWS[native.adapter].supports_budget(200, 1000))
         self.assertTrue(ROWS[native.adapter].supports_budget(1000, 1000))
         self.manifest.update(NATIVE, hop=self.manifest.pop("ice_pair"))
-        self.manifest["latency_budget"]["applied_max_ms"] = 1000
-        self.verify(native)
-        self.manifest["latency_budget"]["applied_min_ms"] = 1200
-        with self.assertRaisesRegex(ValueError, "exceeds"):
-            self.verify(native)
+        for low, high in ((None, 500), (200, None), (200, 1000), (1000, 1000), (0, 0)):
+            cell = replace(native, min_latency_ms=low, max_latency_ms=high)
+            fixed = low if low == high else None
+            budget = dict(requested_min_ms=low, requested_max_ms=high, applied_min_ms=fixed, applied_max_ms=fixed)
+            self.manifest["latency_budget"] = budget
+            self.verify(cell)
+            for field in ("applied_min_ms", "applied_max_ms"):
+                for wrong in ((None, fixed + 1) if fixed is not None else (low or high,)):
+                    with self.subTest(cell=cell, field=field), patch.dict(budget, {field: wrong}), self.assertRaisesRegex(ValueError, field):
+                        self.verify(cell)
+            with patch.dict(budget, applied_min_ms=200, applied_max_ms=1000), self.assertRaises(ValueError):
+                self.verify(cell)
         # Diagnostic overrides with an inverted latency range are rejected up front.
         from . import __main__ as runner_main
         with self.assertRaisesRegex(ValueError, "must not exceed"):
@@ -1627,6 +1703,18 @@ class Netns(unittest.TestCase):
             for name in ("timeline.jsonl", "comparison.mp4"):
                 (graded / name).write_bytes(b"test-only")
             (graded / "report.json").write_text(json.dumps(report()))
+            adapter = work / "evidence/adapter.json"
+            manifest = json.loads(adapter.read_text())
+            for missing in (True, False):
+                broken = manifest.copy()
+                if missing:
+                    del broken["decoded_sizes"]
+                else:
+                    broken["decoded_sizes"] = {"1280x720": 2}
+                adapter.write_text(json.dumps(broken))
+                with self.assertRaisesRegex(ValueError, "decoded_sizes"):
+                    runner.accept(cell, work, graded)
+            adapter.write_text(json.dumps(manifest))
             hashes = runner.accept(cell, work, graded)
             diagnostic.save(graded, cell, 2, hashes)
             jobs = [(cell, 2)]
