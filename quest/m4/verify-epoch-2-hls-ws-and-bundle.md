@@ -82,12 +82,12 @@ Implementation steps:
     cron window), immediately dispatch `.github/workflows/bench.yml`
     (`rehearse` on `av`) to verify a complete Epoch 2 bundle on the benchmark
     host, reverting the `active = 2` flip before the next cron if `rehearse`
-    fails. Once `rehearse` is green (if
-    [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
-    has landed), confirm every cron-enabled suite (`av` and `voice`) has a
-    green default `rehearse` on that exact `main` commit per the shared-ref
-    promotion rule before fast-forwarding `release/bench` so the next scheduled
-    A/V cron publishes Epoch 2 without releasing unrehearsed Voice code.
+    fails. Once `rehearse` is green (following [Promoting a
+    release](/publish/README.md#promoting-a-release)), confirm every
+    cron-enabled suite (`av` and `voice`) has a green default `rehearse` on
+    that exact `main` commit per the shared-ref promotion rule before
+    fast-forwarding `release/bench` so the next scheduled A/V cron publishes
+    Epoch 2 without releasing unrehearsed Voice code.
 - Update top-level docs (`README.md`, `runner/README.md`, `publish/README.md`)
   for the Epoch 2 playback arms, latency-budget sweeps, `tcp-bloat`, Epoch 2
   cutover, and bundle-size report where needed.

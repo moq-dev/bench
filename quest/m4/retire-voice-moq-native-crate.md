@@ -56,7 +56,7 @@ Implementation steps:
   `remote_addr_handle()` `peer_history` polling.
 - Delete `adapters/voice-moq-native/{Cargo.toml,Cargo.lock,build,src/}`,
   migrate its live test onto `adapters/voice_live.py`, and remove its `cargo
-  build` / `cargo test` entries from `.github/workflows/bench.yml` and
+  build` / `cargo test` entries from `publish/ci/measure` and
   `quest.toml`.
 - `voice-moq-native` is the last Cargo crate. Verify zero remain in the repo and
   remove `cargo`, `rustc`, and `rustfmt` from `flake.nix` (plus the Cargo/Rust

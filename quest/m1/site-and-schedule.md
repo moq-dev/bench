@@ -82,12 +82,11 @@ Steps:
   `#266`, `#273`, `#274`, `#275`, and `#287` modified A/V code, so run one
   fresh `rehearse av` on current `main` before launching.) Its scores must not
   lead to a change in a gate, profile, formula or matrix.
-- Once `rehearse av` is green (if
-  [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
-  has landed), confirm every cron-enabled suite (`voice` as well as `av`) has a
-  green default `rehearse` on that exact `main` commit per the shared-ref
-  promotion rule, then fast-forward `release/bench` to that commit before
-  dispatching `run av`.
+- Once `rehearse av` is green (following [Promoting a
+  release](/publish/README.md#promoting-a-release)), confirm every cron-enabled
+  suite (`voice` as well as `av`) has a green default `rehearse` on that exact
+  `main` commit per the shared-ref promotion rule, then fast-forward
+  `release/bench` to that commit before dispatching `run av`.
 - Run the full matrix (92 cells × 3 seeds = 276 captures, about 4¾ hours including
   grading on 8 cores) by dispatching `.github/workflows/bench.yml` with `run` and
   `av`. It publishes only a complete run. This first publication locks epoch 1.

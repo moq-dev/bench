@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# The stages of bench.yml's `measure` job. A schedule runs bench.yml from main but this file from release/bench, so
+# whatever depends on the checkout belongs here. Renaming a stage or an input is a cutover (publish/README.md).
+#
+# Reads SUITE, RUN_ID, BUNDLE_RECIPIENT and RUNNER_TEMP, and runs from the root of the checkout.
+# Every contender's packages run on this machine, so it never gets a secret.
+set -eo pipefail
+
+environment() {
+	source "$RUNNER_TEMP/bench-env"
+}
+
+case ${1:-} in
+prepare)
+	nix print-dev-env > "$RUNNER_TEMP/bench-env"
+	environment
+	# Fail now if a finished run can't be sealed.
+	age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/nothing.age" /dev/null
+	;;
+# A capture has no route for downloads and no time to compile.
+build)
+	environment
+	[ "$SUITE" = voice ] || exit 0
+	go build -C adapters/voice-webrtc-pion -o /dev/null . &
+	pion=$!
+	go build -C adapters/voice-websocket-tcp -o /dev/null . &
+	websocket=$!
+	cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml &
+	native=$!
+	# A single wait with several PIDs returns only the last status.
+	status=0
+	for pid in "$pion" "$websocket" "$native"; do
+		wait "$pid" || status=$?
+	done
+	exit "$status"
+	;;
+netns)
+	environment
+	python3 -m unittest -v runner.test_runner.Netns
+	;;
+host)
+	environment
+	python3 -c 'import json; from publish import run; print(json.dumps(run.machine()))' > "$RUNNER_TEMP/host.json"
+	;;
+run)
+	environment
+	case $SUITE in
+	av) module=runner ;;
+	voice) module=runner.voice ;;
+	*) echo "unknown suite: $SUITE" >&2; exit 2 ;;
+	esac
+	python3 -m "$module" "$RUNNER_TEMP/$RUN_ID"
+	;;
+check)
+	environment
+	python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > /dev/null
+	;;
+seal)
+	environment
+	changes=$(git status --porcelain)
+	[ -z "$changes" ] || { echo "$changes"; exit 1; }
+	tar -c -C "$RUNNER_TEMP" host.json "$RUN_ID" |
+		age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/run.tar.age"
+	;;
+*)
+	echo "unknown stage: ${1:-}" >&2
+	exit 2
+	;;
+esac

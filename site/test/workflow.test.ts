@@ -26,6 +26,7 @@ interface Step {
 	run?: string;
 	if?: string;
 	with?: Record<string, unknown>;
+	env?: Record<string, string>;
 	"continue-on-error"?: boolean;
 }
 interface Job {
@@ -56,6 +57,9 @@ const workflows = await Promise.all(
 const found = workflows.find(({ name }) => name === "bench.yml");
 if (!found) throw new Error("no bench.yml");
 const { jobs, ...bench } = found.value;
+/** The scripts that measure and upload, which come from the checked-out commit instead of from main. */
+const ci = join(site, "../publish/ci");
+const stages = Object.fromEntries(["measure", "upload"].map((job) => [job, readFileSync(join(ci, job), "utf8")]));
 /** The suite that each cron measures. */
 const SCHEDULED: Record<string, string> = { "0 8 2 * *": "voice" };
 const secrets = (value: unknown) => [
@@ -90,6 +94,108 @@ test("everything runs for main of this repository only", () => {
 		["deploy", "build"],
 	]) {
 		expect(jobs[name]).toMatchObject({ needs, if: `!cancelled() && needs.${needs}.result == 'success'` });
+	}
+});
+
+test("only a rehearsed commit is measured and uploaded, and the site always comes from main", () => {
+	const checkout = (job: string) => {
+		const [first, ...rest] = jobs[job].steps;
+		expect(first.uses).toStartWith("actions/checkout@");
+		expect(rest.filter((each) => each.uses?.startsWith("actions/checkout@"))).toEqual([]);
+		return first.with ?? {};
+	};
+	/** The commit or branch that a job checks out. GitHub's operators mean the same in JavaScript here. */
+	const ref = (job: string, action: string | undefined, measured?: string) => {
+		const [, expression] = String(checkout(job).ref).match(/^\$\{\{ ([^{}]+) \}\}$/s) ?? [];
+		const evaluate = new Function("inputs", "github", "needs", `return ${expression}`);
+		return evaluate({ action }, { sha: "main" }, { measure: { outputs: { commit: measured } } });
+	};
+	const release = "refs/heads/release/bench";
+	// A schedule has no inputs.
+	for (const action of [undefined, "run"]) {
+		expect(ref("measure", action)).toBe(release);
+		expect(ref("upload", action, "measured")).toBe("measured");
+		// Running every job again skips `measure`, so it names no commit.
+		expect(ref("upload", action)).toBe(release);
+	}
+	expect(ref("measure", "rehearse")).toBe("main");
+	for (const action of ["publish", "deploy"]) expect(ref("upload", action)).toBe("main");
+	for (const job of ["build", "deploy"]) expect(checkout(job).ref).toBe("refs/heads/main");
+	expect(jobs.measure.outputs?.commit).toBe(`\${{ steps.name.outputs.commit }}`);
+});
+
+test("a commit outside main never runs", async () => {
+	const origin = join(temp, "origin");
+	const clone = join(temp, "clone");
+	mkdirSync(origin);
+	const git = (cwd: string, ...args: string[]) =>
+		Bun.$`git -c user.name=test -c user.email=test@example.com ${args}`
+			.cwd(cwd)
+			.env({ PATH: process.env.PATH })
+			.quiet()
+			.text();
+	const commit = (name: string) => git(origin, "commit", "--quiet", "--allow-empty", "-m", name);
+	await git(origin, "init", "--quiet", "-b", "main");
+	await commit("released");
+	await git(origin, "branch", "release/bench");
+	await commit("newer");
+	await git(origin, "checkout", "--quiet", "-b", "diverged", "release/bench");
+	await commit("diverged");
+	await git(temp, "clone", "--quiet", origin, clone);
+	const name = "Refuse a commit that main does not contain";
+	for (const job of ["measure", "upload"]) {
+		// Before anything of the checkout runs, and on its whole history.
+		expect(jobs[job].steps[1].name).toBe(name);
+		expect(jobs[job].steps[1].if).toBeUndefined();
+		expect(jobs[job].steps[0].with?.["fetch-depth"]).toBe(0);
+		for (const [branch, ok] of [
+			["main", true],
+			["release/bench", true],
+			["diverged", false],
+		] as const) {
+			await git(clone, "checkout", "--quiet", "--detach", `origin/${branch}`);
+			expect([job, branch, (await step(job, name, clone, {})).ok]).toEqual([job, branch, ok]);
+		}
+	}
+	await git(clone, "checkout", "--quiet", "--detach", "origin/release/bench");
+	const output = join(temp, "named");
+	expect(
+		(await step("measure", "Name the run after its start and commit", clone, { GITHUB_OUTPUT: output })).ok,
+	).toBeTrue();
+	const head = (await git(clone, "rev-parse", "HEAD")).trim();
+	expect(readFileSync(output, "utf8")).toMatch(
+		new RegExp(`^run_id=\\d{4}-\\d\\d-\\d\\dT\\d{4}Z-${head.slice(0, 7)}\\ncommit=${head}\\n$`),
+	);
+});
+
+test("main's workflow can drive an older release", async () => {
+	// Older commits have exactly these stages and inputs. Before changing any, read the cutover rule in publish/README.md.
+	const run = `\${{ steps.name.outputs.run_id }}`;
+	const r2 = ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"];
+	const contract = {
+		measure: [["prepare"], ["build"], ["netns"], ["host"], ["run", "RUN_ID"], ["check", "RUN_ID"], ["seal", "RUN_ID"]],
+		upload: [["prepare"], ["open", "BUNDLE_KEY"], ["publish", ...r2], ["pull", ...r2], ["summarize", "RUN_ID"]],
+	};
+	expect(Object.keys(bench.env)).toEqual(["SUITE"]);
+	expect((jobs.measure as { env?: object }).env).toEqual({ BUNDLE_RECIPIENT: `\${{ vars.BUNDLE_RECIPIENT }}` });
+	for (const each of jobs.measure.steps) expect(each.env?.RUN_ID ?? run).toBe(run);
+	// These need nothing from the checkout.
+	const inline = {
+		measure: ["Refuse a commit that main does not contain", "Name the run after its start and commit"],
+		upload: ["Refuse a commit that main does not contain", "Accept only what this workflow measured on main"],
+	};
+	for (const job of ["measure", "upload"] as const) {
+		const steps = jobs[job].steps.filter((each) => each.run);
+		const staged = steps.filter((each) => !inline[job].includes(each.name ?? ""));
+		expect(staged.map((each) => [each.run, ...Object.keys(each.env ?? {})])).toEqual(
+			contract[job].map(([stage, ...env]) => [`publish/ci/${job} ${stage}`, ...env]),
+		);
+		expect(steps.length - staged.length).toBe(inline[job].length);
+		const defined = [...stages[job].matchAll(/^([\w-]+)\)$/gm)].map(([, stage]) => stage);
+		expect(defined).toEqual(contract[job].map(([stage]) => stage));
+		for (const args of [[], ["other"]]) {
+			expect((await Bun.$`${join(ci, job)} ${args}`.quiet().nothrow()).exitCode).toBe(2);
+		}
 	}
 });
 
@@ -242,30 +348,26 @@ test("each job names only the secrets it needs, behind the publish environment",
 		expect([name, job.environment]).toEqual([name, secrets(job).length ? "publish" : undefined]);
 	}
 	// Packages from a registry never run beside the token that can write results.
-	expect(JSON.stringify(jobs.upload.steps)).not.toMatch(/\b(bun|npm|npx|go|cargo|pip|uv)\b/);
+	for (const script of [JSON.stringify(jobs.upload.steps), stages.upload]) {
+		expect(script).not.toMatch(/\b(bun|npm|npx|go|cargo|pip|uv)\b/);
+	}
 	const deploy = jobs.deploy.steps.find((each) => secrets(each).includes("CLOUDFLARE_API_TOKEN"));
 	expect(deploy?.run).toContain("wrangler deploy --env live");
 	expect(JSON.stringify(jobs.deploy.steps)).not.toMatch(/\b(bun|bunx|npm|npx)\b/);
 });
 
 test("each job evaluates its Nix shell once", () => {
-	for (const job of Object.values(jobs)) {
-		const script = job.steps.map((each) => each.run).join("\n");
+	const scripts = Object.entries(jobs).map(([name, job]) =>
+		[...job.steps.map((each) => each.run), stages[name]].join("\n"),
+	);
+	for (const script of scripts) {
 		expect(script.match(/\bnix (?:print-dev-env|develop)\b/g)).toEqual(["nix print-dev-env"]);
 	}
 	const flake = readFileSync(join(site, "../flake.nix"), "utf8");
-	const shells = new Set(
-		Object.values(jobs)
-			.flatMap((job) =>
-				Array.from(
-					job.steps
-						.map((each) => each.run)
-						.join("\n")
-						.matchAll(/\bnix print-dev-env \.#([\w-]+)/g),
-				),
-			)
-			.map(([, name]) => name),
+	const shells = scripts.flatMap((script) =>
+		[...script.matchAll(/\bnix print-dev-env \.#([\w-]+)/g)].map(([, name]) => name),
 	);
+	expect(shells).toEqual(["publish", "publish", "deploy"]);
 	for (const name of shells) expect(flake).toContain(`devShells.${name}`);
 });
 
@@ -283,7 +385,9 @@ async function step(job: string, name: string, cwd: string, env: Record<string, 
 	// GitHub's meaning of this setting. Without it, a pipe hides a failure.
 	expect(bench.defaults).toEqual({ run: { shell: "bash" } });
 	if (env.RUNNER_TEMP) writeFileSync(join(env.RUNNER_TEMP, "bench-env"), "");
-	const child = Bun.spawn(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+	// `cwd` stands in for the checkout, which has these scripts too.
+	const local = script.replace(/^publish\/ci\//, `${ci}/`);
+	const child = Bun.spawn(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", local], {
 		cwd,
 		env: { PATH: tools ? `${tools}:${process.env.PATH}` : process.env.PATH, ...env },
 		stdout: "pipe",
@@ -414,10 +518,10 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 		);
 	}
 	// The shell supplies JS dependencies for both suites. Only Voice warms native builds.
-	expect(JSON.stringify(jobs.measure.steps)).not.toMatch(/\b(?:npm ci|bun install)\b/);
-	const builds = jobs.measure.steps.filter((each) => each.if?.includes("env.SUITE"));
-	expect(builds.map((each) => each.if)).toEqual(["env.SUITE == 'voice'"]);
-	for (const [, name] of (builds[0].run ?? "").matchAll(/ adapters\/([\w-]+)/g)) {
+	expect(JSON.stringify(jobs.measure.steps) + stages.measure).not.toMatch(/\b(?:npm ci|bun install)\b/);
+	const builds = [...stages.measure.matchAll(/ adapters\/([\w-]+)/g)].map(([, name]) => name);
+	expect(builds).not.toBeEmpty();
+	for (const name of builds) {
 		expect(name).toStartWith("voice-");
 		expect(existsSync(join(site, "../adapters", name))).toBeTrue();
 	}
@@ -429,10 +533,13 @@ test("every native Voice build must succeed before measuring", async () => {
 	for (const tool of ["go", "cargo"]) {
 		writeFileSync(join(root, tool), '#!/usr/bin/env bash\n[[ "$*" != *"$FAIL"* ]]\n', { mode: 0o755 });
 	}
+	const builds = async (SUITE: string, FAIL: string) =>
+		(await step("measure", "Build the native adapters", root, { RUNNER_TEMP: root, SUITE, FAIL }, root)).ok;
 	for (const FAIL of ["none", "voice-webrtc-pion", "voice-websocket-tcp", "voice-moq-native"]) {
-		const result = await step("measure", "Build the native Voice adapters", root, { RUNNER_TEMP: root, FAIL }, root);
-		expect(result.ok).toBe(FAIL === "none");
+		expect(await builds("voice", FAIL)).toBe(FAIL === "none");
 	}
+	// The A/V suite has none, so nothing can fail.
+	expect(await builds("av", "adapters")).toBeTrue();
 });
 
 test("publish compares the uploaded run with its immediate predecessor in the same suite", async () => {
@@ -441,7 +548,7 @@ test("publish compares the uploaded run with its immediate predecessor in the sa
 	const index = steps.findIndex((each) => each.name === name);
 	expect(steps[index].if).toBe("inputs.action != 'deploy'");
 	expect(steps[index]).toMatchObject({ env: { RUN_ID: `\${{ steps.open.outputs.run_id }}` } });
-	expect(steps[index - 1].run).toContain("publish pull");
+	expect(steps[index - 1].run).toBe("publish/ci/upload pull");
 	expect(steps[index + 1].id).toBe("data");
 	for (const [suite, pointer] of Object.entries({ av: "latest.json", voice: "voice-latest.json" })) {
 		const root = join(temp, "diff", suite);
