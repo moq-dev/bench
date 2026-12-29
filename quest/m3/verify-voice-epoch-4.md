@@ -73,7 +73,9 @@ Implementation steps:
     uncancelled baseline (`#250`). Cutover requires the three-seed browser sweep
     to clearly separate every working canceller from the baseline by ERLE, with
     each canceller at least 10 dB above the uncancelled baseline in every seed.
-    Keep #250 open until that margin is measured.
+    ERLE alone would pass the `#250` failure (24.1 dB with 94.1% WER at 0 dB
+    ENR), so each canceller must also stay below 60% WER and beat the
+    baseline's WER in every seed. Keep #250 open until both are measured.
   - Finish the remaining three-seed browser sweep before cutover. Compare the
     staged runtime settings, room acoustic onset, SFU hand-off, and voice
     timelines, then publish the paired browser measurements. The current
@@ -140,11 +142,14 @@ Implementation steps:
 
 - linux - full Voice Epoch 4 two-netns netem rehearsal runs on Linux
 
+## Closes
+
+- [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room & calibration
+
 ## Related
 
 - [moq-dev/bench#248](https://github.com/moq-dev/bench/issues/248) - `nat-rebind` fairness
 - [moq-dev/bench#249](https://github.com/moq-dev/bench/issues/249) - per-seed blackout phase offsets
-- [moq-dev/bench#250](https://github.com/moq-dev/bench/issues/250) - unified AEC room & calibration
 - [moq-dev/bench#251](https://github.com/moq-dev/bench/issues/251) - pilot vs. `buzz_ms`
 - [moq-dev/bench#252](https://github.com/moq-dev/bench/issues/252) - month abbreviations
 - [moq-dev/bench#269](https://github.com/moq-dev/bench/issues/269) - reply dropout added-delay metric and start/mid placements
