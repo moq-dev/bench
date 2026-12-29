@@ -156,7 +156,7 @@ func (c *config) report(p *peer, name string, origin float64, extra map[string]a
 	}
 	last := p.routes[len(p.routes)-1]
 	media := p.mediaInterface
-	channels := p.codec.channels
+	channels := p.codec.observedChannels()
 	if channels <= 0 {
 		return errors.New("no runtime Opus channel count observed")
 	}
@@ -675,8 +675,8 @@ func (c *config) caller(ctx context.Context) error {
 			failures <- err
 			return
 		}
-		completed <- completion{began: began, recovered: true,
-			err: c.postControl("/finish", monotonicMS(origin), &began)}
+		err := c.postControl("/finish", monotonicMS(origin), &began)
+		completed <- completion{began: began, recovered: true, err: err}
 	}()
 	select {
 	case result := <-completed:

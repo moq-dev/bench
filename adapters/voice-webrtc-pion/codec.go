@@ -29,7 +29,10 @@ const (
 type codec struct {
 	enc      *C.OpusEncoder
 	dec      *C.OpusDecoder
-	channels int
+	// Encoding and decoding run in separate goroutines. Keep their observations
+	// separate so concurrent media cannot race on the manifest value.
+	encoderChannels int
+	channels        int
 }
 
 func newCodec() (*codec, error) {
@@ -50,8 +53,15 @@ func (c *codec) encode(pcm []int16) ([]byte, error) {
 	if n <= 0 {
 		return nil, fmt.Errorf("opus encode failed: %d", n)
 	}
-	c.channels = int(C.opus_packet_get_nb_channels((*C.uchar)(&out[0])) )
+	c.encoderChannels = int(C.opus_packet_get_nb_channels((*C.uchar)(&out[0])))
 	return out[:n], nil
+}
+
+func (c *codec) observedChannels() int {
+	if c.channels > 0 {
+		return c.channels
+	}
+	return c.encoderChannels
 }
 
 func (c *codec) decode(data []byte) ([]int16, error) {

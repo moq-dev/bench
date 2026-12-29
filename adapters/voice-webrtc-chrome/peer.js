@@ -133,7 +133,7 @@ globalThis.run = async ({ role, epoch, tuned, min_latency_ms, endpoint, cold, ae
 			if (caller && !aec && spoken !== undefined && now() >= spoken + clip_ms) {
 				const packets = trace.at(-1).received?.packetsReceived;
 				atEnd ??= packets;
-				if (packets > atEnd) canReply.resolve();
+				if (packets > atEnd) canReply.resolve(true);
 			}
 			await sleep(100);
 		}
