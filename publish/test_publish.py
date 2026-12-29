@@ -727,6 +727,9 @@ class Video(Cases, unittest.TestCase):
         self.reject_seed(browser, "report.json", lambda r: r["video"].update(resolution_histogram={"1280x720": 1}), "histogram")
         self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(capture_ms=rows[0]["capture_ms"]), "capture_ms")
         self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update(phase="steady"), "phase")
+        for key, invalid in (("fresh", 1), ("latency_ms", float("inf")), ("lip_sync_ms", "missing")):
+            self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].pop(key), key)
+            self.reject_seed(browser, "timeline.jsonl", lambda rows: rows[1].update({key: invalid}), key)
 
     def test_catalog_covers_the_matrix(self):
         self.assertEqual(list(run.CATALOG["metrics"]), sorted(run.KEYS, key=list(run.CATALOG["metrics"]).index))
@@ -943,6 +946,8 @@ class Voice(Cases, unittest.TestCase):
                 self.reject_seed(native, name, lambda rows: rows[0].update(bad), "tick 0")
             self.reject_seed(native, name, lambda rows: rows[0].update(matched=False, latency_ms=None), "coverage")
         self.reject_seed(native, "transcript.json", lambda t: t.update(hypothesis="other"), "word error")
+        self.reject_seed(native, "report.json", lambda r: r["downlink"].pop("ttfa_ms"), "missing downlink.ttfa_ms")
+        self.reject_seed(native, "report.json", lambda r: r["uplink"].update(unknown=20), "no label for uplink.unknown")
         echo = next(cell for cell in self.cells if cell.profile == "aec")
         self.reject_seed(echo, "voice-timeline.jsonl", lambda rows: rows[-1].update(matched=True, latency_ms=1), "after the caller")
         self.reject_seed(echo, "reply-timeline.jsonl", lambda rows: rows[0].update(latency_ms=1), "latency_ms")
@@ -1089,10 +1094,10 @@ class Voice(Cases, unittest.TestCase):
     def test_setup_ends_with_the_first_sound_to_arrive(self):
         rows = lambda *late: [dict(sample_10ms=at, latency_ms=value) for at, value in enumerate(late)]
         # Queued speech arrives in a burst, and dropped speech never does. Both got through 640 ms in.
-        self.assertEqual(voice.first_heard(rows(640, 630, 625)), 640)
-        self.assertEqual(voice.first_heard(rows(None, None, 620, 610.5)), 640)
-        self.assertEqual(voice.first_heard(rows(None, 640, 620)), 640)
-        self.assertIsNone(voice.first_heard(rows(None, None)))
+        self.assertEqual(voice_bundle.first_heard(rows(640, 630, 625)), 640)
+        self.assertEqual(voice_bundle.first_heard(rows(None, None, 620, 610.5)), 640)
+        self.assertEqual(voice_bundle.first_heard(rows(None, 640, 620)), 640)
+        self.assertIsNone(voice_bundle.first_heard(rows(None, None)))
         cold = next(cell for cell in self.cells if cell.profile == "cold-connect-200")
         metrics = voice.capture(self.good, cold, 1)[1]["metrics"]
         self.assertAlmostEqual(metrics["uplink.first_heard_ms"], 680)

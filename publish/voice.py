@@ -7,7 +7,7 @@ from pathlib import Path
 from grader.voice import registry
 from grader.voice.normalize import normalize
 from grader.voice.report import EPOCH, SCHEMA_VERSION
-from runner.voice.bundle import fingerprint, index, verify_seed
+from runner.voice.bundle import METRICS, fingerprint, index, metric_keys, verify_seed
 from runner.voice.matrix import (
     TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
     latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
@@ -17,7 +17,7 @@ from . import resources, run
 SUITE, LATEST, SEEDS = "voice", "voice-latest.json", list(VOICE_SEEDS)
 # The schema that each epoch's runs have.
 EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
-CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text()) | dict(metrics=registry.metrics(SCHEMA_VERSION))
+CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text()) | dict(metrics=METRICS)
 KINDS = {group["kind"]: name for name, group in CATALOG["groups"].items()}
 matrix = voice_matrix
 
@@ -28,43 +28,6 @@ def folder(epoch: int) -> str:
 
 
 FOLDER = folder(EPOCH)
-
-
-def keys(kind: str) -> list[str]:
-    """List the metrics that a kind of scenario is scored on."""
-    return [key for key, metric in CATALOG["metrics"].items()
-            if registry.applies(metric, kind)]
-
-
-def first_heard(rows: list[dict]) -> float | None:
-    """Return when any of the caller's sound first reached the agent, in ms after the caller started to talk.
-
-    A cold caller talks and dials at once, so this is the setup time, measured the same way for every stack.
-    """
-    return min((10 * row["sample_10ms"] + row["latency_ms"] for row in rows if row["latency_ms"] is not None), default=None)
-
-
-def scores(report: dict, kind: str, rows: list[dict]) -> dict:
-    """Read every metric of this kind of scenario, and refuse a score that no label explains."""
-    found = {"uplink.first_heard_ms": first_heard(rows)} if kind == "cold-connect" else {}
-    for section in ("uplink", "downlink", "aec"):
-        for name, value in report.get(section, {}).items():
-            nested = value if isinstance(value, dict) else {None: value}
-            found.update({".".join(filter(None, (section, name, inner))): each for inner, each in nested.items()})
-    wanted = [key for key in keys(kind) if not key.startswith("resources.")]
-    extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in registry.UNSHOWN]
-    if extra:
-        raise ValueError(f"no label for {', '.join(extra)}")
-    values = {}
-    for key in wanted:
-        # A distribution is null as a whole when nothing arrived.
-        value = found.get(key, found.get(key.rpartition(".")[0], KeyError))
-        if value is KeyError:
-            raise ValueError(f"missing {key}")
-        if value is not None and type(value) not in (int, float):
-            raise ValueError(f"invalid {key}")
-        values[key] = value
-    return values
 
 
 def script(transcript: dict) -> dict:
@@ -86,7 +49,7 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
     with run.judging(cell, seed):
         verified = verify_seed(path, cell, seed, preview=preview)
         manifest, verdict, presentation = verified.manifest, verified.impairment, verified.presentation
-        values = scores(verified.report, kind, verified.rows)
+        values = verified.values
         pids = verdict.raw["pids"]
         values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
                                         manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
@@ -101,7 +64,7 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         budget_ms=manifest.max_latency_ms if row.budgeted else None,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
-        caller=caller, seconds=None if kind in ("aec", "barge-in") else len(verified.rows) / 100,
+        caller=caller, seconds=None if kind in ("aec", "barge-in") else verified.caller_ticks / 100,
         reply_seconds=verified.reply_ticks / 100, synthetic="synthetic" in raw)
 
 
@@ -145,7 +108,7 @@ def scenario(name: str) -> dict:
     facts = {key: policy[key] for key in ("blackout_ms", "start_ms", "placement", "rtt_ms") if key in policy}
     return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
                 budget_ms=budget, **facts,
-                metrics=keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")})
+                metrics=metric_keys(kind), links={way: link(profile.get(way, {})) for way in ("up", "down")})
 
 
 def groups(scenarios: dict) -> dict:

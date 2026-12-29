@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUITE, validate
 from .. import bundle as evidence
@@ -19,6 +20,7 @@ from .presentation import verify_presentation
 
 REQUIRED = ("profile.toml", "adapter.json", "backend.json", "impairment.report.json", "presentation.json", "wire_bytes_series.jsonl", "host.jsonl",
             *EVIDENCE)
+METRICS = registry.metrics(SCHEMA_VERSION)
 # duration_ms from the corpus manifest pinned by grader.stamp.VOICE_MANIFEST.
 # Echo and barge-in extend the caller timeline beyond this scoring interval.
 CALLER_TICKS = {"caller-turn-01": 6460}[POLICY["uplink_asset_id"]] // 10
@@ -118,16 +120,51 @@ def verify_transcript(transcript, report):
     return errors
 
 
+def metric_keys(kind: str) -> list[str]:
+    """List the metrics of a scenario in publication order."""
+    return [key for key, metric in METRICS.items() if registry.applies(metric, kind)]
+
+
+def first_heard(rows: list[dict]) -> float | None:
+    """Return when any sound reached the agent, in ms after the cold caller started talking and dialing."""
+    return min((10 * row["sample_10ms"] + row["latency_ms"] for row in rows if row["latency_ms"] is not None), default=None)
+
+
+def scores(report: dict, kind: str, rows: list[dict]) -> dict:
+    """Require every applicable metric and refuse scores that no label explains."""
+    found = {}
+    for section in ("uplink", "downlink", "aec"):
+        for name, value in report.get(section, {}).items():
+            nested = value if isinstance(value, dict) else {None: value}
+            found.update({".".join(filter(None, (section, name, inner))): each for inner, each in nested.items()})
+    if kind == "cold-connect":
+        found["uplink.first_heard_ms"] = first_heard(rows)
+    wanted = [key for key in metric_keys(kind) if not key.startswith("resources.")]
+    extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in registry.UNSHOWN]
+    if extra:
+        raise ValueError(f"no label for {', '.join(extra)}")
+    values = {}
+    for key in wanted:
+        # A distribution is null as a whole when nothing arrived.
+        value = found.get(key, found.get(key.rpartition(".")[0], KeyError))
+        if value is KeyError:
+            raise ValueError(f"missing {key}")
+        if value is not None and type(value) not in (int, float):
+            raise ValueError(f"invalid {key}")
+        values[key] = value
+    return values
+
+
 @dataclass(frozen=True)
 class VerifiedSeed:
     hashes: dict[str, str]
     manifest: VoiceManifest
     impairment: ImpairmentReport
     presentation: dict
-    report: dict
+    values: dict
     transcript: dict
     errors: list[dict]
-    rows: list[dict]
+    caller_ticks: int
     reply_ticks: int
 
 
@@ -154,13 +191,14 @@ def verify_seed(path: Path, cell: VoiceCell, seed: int, *, min_latency_ms=None, 
         clean(report)
     rows = verify_timeline(path / "voice-timeline.jsonl", report["uplink"], padded=kind in ("aec", "barge-in"))
     reply = verify_timeline(path / "reply-timeline.jsonl", report["downlink"], untimed=kind == "aec")
+    values = scores(report, kind, rows)
     verify_handoffs(manifest.raw["agent"].get("tts_handoff_ms"), transport=manifest.transport,
                     reply_ms=10 * len(reply), speed=TTS_SPEED, window=window)
     shown = json.loads((path / "presentation.json").read_text())
     verify_presentation(VOICE_ROWS[cell.adapter], kind, manifest.raw, shown, window)
     transcript = json.loads((path / "transcript.json").read_text())
     errors = verify_transcript(transcript, report)
-    return VerifiedSeed(hashes, manifest, verdict, shown, report, transcript, errors, rows, len(reply))
+    return VerifiedSeed(hashes, manifest, verdict, shown, values, transcript, errors, len(rows), len(reply))
 
 
 def index(root: Path, completed: dict[tuple[VoiceCell, int], dict[str, str]], contention_reruns=()) -> dict:

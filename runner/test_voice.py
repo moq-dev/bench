@@ -82,7 +82,12 @@ def grade_evidence(source, work, destination):
     """Give unscored transport tests a complete grader fixture on the input's 10 ms grid."""
     destination.mkdir(parents=True)
     report = good_report(json.loads((work / "metadata.json").read_text())["scenario"])
-    report["uplink"]["hypothesis"] = "hello"
+    report["uplink"].update(hypothesis="hello", intelligible_turn_pct=100)
+    kind = scenario_policy(report["scenario"])["kind"]
+    if kind == "nat-rebind":
+        report["uplink"].update(rebind_wer=0, rebind_words_lost=0)
+    if kind != "aec":
+        report["downlink"].update(ttfa_ms=60, latency_ms=dict(p50=60, p95=60, p99=60))
     report["entities"] = []
     (destination / "report.json").write_text(json.dumps(report))
     transcript = {key: report[key] for key in ("entities", "text_normalizer_version", "asr_model_sha256", "corpus_manifest_sha256")}

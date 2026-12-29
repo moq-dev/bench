@@ -14,7 +14,7 @@ from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, duration
-from runner.voice.bundle import CALLER_TICKS, fingerprint, index
+from runner.voice.bundle import CALLER_TICKS, fingerprint, index, metric_keys
 from runner.voice.impairment import verify_impairment
 from runner.voice.presentation import SPEAKER
 from runner.voice.matrix import (
@@ -71,7 +71,7 @@ def report(cell: VoiceCell, seed: int, salt: str, dead: bool) -> dict:
 
 def invent(value: dict, kind: str, wobble) -> dict:
     """Make up any other metric that this kind of scenario is scored on, within the bounds that the registry gives it."""
-    for key in voice.keys(kind):
+    for key in metric_keys(kind):
         metric = voice.CATALOG["metrics"][key]
         if metric.get("derived"):
             continue

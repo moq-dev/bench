@@ -1642,8 +1642,10 @@ class Netns(unittest.TestCase):
             (graded / "report.json").write_text(json.dumps(scores))
             with (graded / "timeline.jsonl").open("w") as stream:
                 for index, frame in enumerate(self.timestamps["video"]):
+                    at = frame["capture_ms"] - self.timestamps["origin_ms"]
                     print(json.dumps(dict(frame, capture_index=index, phase="warmup", frame_id=index,
-                                          capture_ms=frame["capture_ms"] - self.timestamps["origin_ms"])), file=stream)
+                                          capture_ms=at, fresh=True, latency_ms=at - index * 1000 / 30,
+                                          lip_sync_ms=None)), file=stream)
             jobs = [(cell, 2)]
             # Recheck the network using the fixture's abbreviated capture clock.
             with patch.object(transport, "POLICY", dict(warmup_s=0.1, duration_s={cell.scenario: 0.1})):

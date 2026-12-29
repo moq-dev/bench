@@ -76,7 +76,7 @@ def verify_timeline(path, cell, manifest, video):
     """Count the grader's steady frames separately from all decoded frames."""
     sizes, steady = Counter(), Counter()
     frames = []
-    unreadable, previous = 0, -1
+    unreadable, previous, newest = 0, -1, -1
     warmup = POLICY["warmup_s"] * FPS
     end = warmup + POLICY["duration_s"][cell.scenario] * FPS
     seen_steady = False
@@ -97,6 +97,17 @@ def verify_timeline(path, cell, manifest, video):
                 seen_steady |= scored
             if row["phase"] != ("steady" if scored else "warmup"):
                 raise ValueError("invalid timeline.jsonl phase")
+            fresh = frame is not None and frame > newest
+            if row.get("fresh") is not fresh:
+                raise ValueError("invalid timeline.jsonl fresh flag")
+            if fresh:
+                newest = frame
+            for key in ("latency_ms", "lip_sync_ms"):
+                value = row.get(key, KeyError)
+                if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+                    raise ValueError(f"invalid timeline.jsonl {key}")
+            if (row["latency_ms"] is None) != (frame is None) or (frame is None and row["lip_sync_ms"] is not None):
+                raise ValueError("timeline.jsonl delays disagree with frame_id")
             width, height = row["width"], row["height"]
             if type(width) is not int or type(height) is not int or not (0 < width <= 1280 and 0 < height <= 720):
                 raise ValueError("invalid timeline.jsonl frame size")
