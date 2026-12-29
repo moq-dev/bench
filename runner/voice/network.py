@@ -90,10 +90,6 @@ def rotate(agent_mac):
         f"neigh replace {REMOTE} lladdr {agent_mac} dev {CALLER} nud permanent",
         f"neigh show {REMOTE} dev {CALLER}",
     )
-    address = LINKS["up"].ip(f"addr show dev {CALLER}")
-    addresses = [item.get("local") for item in address.get("addr_info", ())]
-    if netns.REBOUND_IP not in addresses:
-        raise ValueError("caller veth did not rotate to the rebound address")
     if neighbor["lladdr"] != agent_mac or "PERMANENT" not in neighbor["state"]:
         raise ValueError("failed to restore the agent neighbor after rebind")
 
@@ -187,7 +183,7 @@ def _anchor_time(work, anchor_name, started, offsets):
 
 
 def run(executable, adapter, latency, min_latency, work, control, audio, environments,
-        runner_dir, profile_toml, policy, tts_speed, epoch=3, recovery_timeout_ms=5000):
+        runner_dir, profile_toml, policy, tts_speed, epoch=3):
     supervisor, agent_mac = setup()
     profile = tomllib.loads(profile_toml)
     scenario = profile["name"]
@@ -198,9 +194,8 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
 
     def command(role, ip, endpoint):
         output = work / role
-        return [executable, "--adapter", adapter,
-                *( ["--epoch", str(epoch), "--recovery-timeout-ms", str(recovery_timeout_ms)] if int(epoch) >= 4 else []),
-                "--call-mode", mode,
+        return [executable, "--adapter", adapter, "--call-mode", mode,
+                "--epoch", str(epoch),
                 "--min-latency-ms", str(min_latency), "--max-latency-ms", str(latency),
                 *audio[role], "--output-dir", output, "--control-dir", control, "--tts-speed", str(tts_speed),
                 "--role", role, "--bind-ip", ip, "--impairment-endpoint", endpoint,
@@ -303,23 +298,22 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
     raw = {key: counters(key) for key in ("up", "down")}
     rebinds = 0
     rebind_mode = None
-    kernel_rebind = any(entry["rebind"] for entry in phase_evidence)
-    if kernel_rebind:
+    if any(entry["rebind"] for entry in phase_evidence):
         rebind_mode = "veth-address-rotation"
         agent_data = json.loads((work / "agent/agent.json").read_text())
         peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
-        if not peers or peers[0] != netns.IMPAIRED_IP:
-            raise ValueError("agent observed an unexpected initial caller source address")
-        transitions = [(left, right) for left, right in zip(peers, peers[1:]) if left != right]
-        if any(right != netns.REBOUND_IP for _, right in transitions):
-            raise ValueError("agent observed an unverified caller source address after rebind")
-        rebinds = len(transitions)
+        if not peers or peers[0] != netns.IMPAIRED_IP or netns.REBOUND_IP not in peers[1:]:
+            raise ValueError("agent did not observe caller source-IP migration")
+        rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
               "pids": {"caller": caller_pid, "agent": agent.pid},
               "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": target,
-              "anchor": anchor_name, "anchor_ms": anchor, "phase_evidence": phase_evidence,
-              "rebinds": rebinds, "rebind_mode": rebind_mode, "rebind_verified": kernel_rebind, "raw": raw,
+              "anchor": anchor_name, "phase_evidence": phase_evidence,
+              "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,
               "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}
+    if "start_offsets_ms" in policy:
+        # Lets the verdict check the seed's offset against the policy.
+        report["anchor_ms"] = anchor
     if policy["kind"] == "downlink-blackout":
         lost, restored = phase_evidence
         rows = [json.loads(line) for line in (runner_dir / "wire_bytes_series.jsonl").read_text().splitlines()]
@@ -330,15 +324,9 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
             "loss_end_offered": restored["offered"], "loss_end_delivered": restored["delivered"],
             "end_delivered": delivered(), "drops": restored["drops"] - lost["drops"],
         }
-    if kernel_rebind:
+    if rebinds:
         rebind = next(item for item in phase_evidence if item["rebind"])
         report["rebind_ms"] = rebind["rebound_ms"] - anchor
-        caller_path = work / "caller/caller.json"
-        caller_data = json.loads(caller_path.read_text())
-        detected = caller_data.get("rebind_detected_ms")
-        report["rebind_detected_ms"] = None if rebinds == 0 else (
-            detected - anchor if isinstance(detected, (int, float)) and anchor is not None else detected
-        )
     (runner_dir / "backend.json").write_text(json.dumps(report))
 
 

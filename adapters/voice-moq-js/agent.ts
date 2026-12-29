@@ -189,12 +189,6 @@ async function listen(subscribed: () => void) {
 	const arrivals: number[] = [];
 	const timestamps: number[] = [];
 	const gaps: { after: number; ms: number }[] = [];
-	const expired = Symbol('recovery timeout');
-	const timeout = config.epoch >= 4 ? received('utterance_started').then(({ monotonic_ms }) => new Promise((resolve) => {
-		const delay = Math.max(0, monotonic_ms + config.prompt_ms + config.recovery_timeout_ms - monotonic());
-		setTimeout(() => resolve(expired), delay);
-	})) : new Promise(() => {});
-	let timedOut = false;
 	let uplinkBytes = 0;
 	let failure: unknown;
 	const decoder = new AudioDecoder({
@@ -217,14 +211,9 @@ async function listen(subscribed: () => void) {
 	for (;;) {
 		let broadcast = following.active.peek();
 		while (!broadcast) {
-			const changed = await Promise.race([following.active.changed(), timeout]);
-			if (changed === expired) {
-				timedOut = true;
-				break;
-			}
+			await following.active.changed();
 			broadcast = following.active.peek();
 		}
-		if (timedOut) break;
 		let finished = false;
 		let root: Json.Snapshot.Consumer<Catalog.Root> | undefined;
 		let track: Moq.Track.Subscriber | undefined;
@@ -237,13 +226,7 @@ async function listen(subscribed: () => void) {
 			});
 			let entry: [string, Catalog.AudioConfig] | undefined;
 			while (!entry) {
-				const next = await Promise.race([root.latest(), timeout]);
-				if (next === expired) {
-					timedOut = true;
-					finished = true;
-					root.close();
-					break;
-				}
+				const next = await root.latest();
 				if (!next) throw new Error("caller catalog ended");
 				entry = Object.entries(next.value.audio?.renditions ?? {})[0];
 			}
@@ -264,12 +247,7 @@ async function listen(subscribed: () => void) {
 			// so a constructor failure can close the subscription that was created immediately before it.
 			track = undefined;
 			for (;;) {
-				const next = await Promise.race([consumer.next(), timeout]);
-				if (next === expired) {
-					timedOut = true;
-					finished = true;
-					break;
-				}
+				const next = await consumer.next();
 				if (!next) break;
 				if (failure) throw failure;
 				if (next.kind === "gap") gaps.push({ after: timestamps.length, ms: next.duration.asMillis() });
@@ -298,18 +276,12 @@ async function listen(subscribed: () => void) {
 		} finally {
 			// Close the reader and any subscription whose ownership was not transferred after an
 			// interrupted track or a constructor failure.
-			consumer?.close();
-			track?.close();
-			root?.close();
+			try { consumer?.close(); } catch (error) { console.error("failed to close consumer", error); }
+			try { track?.close(); } catch (error) { console.error("failed to close track", error); }
+			try { root?.close(); } catch (error) { console.error("failed to close root", error); }
 		}
 		if (finished) break;
-		if (following.active.peek() === broadcast) {
-			const changed = await Promise.race([following.active.changed(), timeout]);
-			if (changed === expired) {
-				timedOut = true;
-				break;
-			}
-		}
+		if (following.active.peek() === broadcast) await following.active.changed();
 	}
 	following.close();
 	await decoder.flush();
@@ -325,7 +297,6 @@ async function listen(subscribed: () => void) {
 		subscriptions,
 		rendition: config_,
 		max_latency_ms: delay.max?.asMillis(),
-		timed_out: timedOut,
 	};
 }
 
@@ -334,21 +305,6 @@ let speaking: ReturnType<typeof reply> | undefined;
 const heard = await listen(() => {
 	if (config.overlap) speaking ??= received("recording").then(reply);
 });
-
-if (heard.timed_out) {
-	const origin = (await received("utterance_started")).monotonic_ms;
-	signal("abort", { event: "abort", monotonic_ms: origin });
-	await received("done");
-	writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));
-	writeFileSync(config.result, JSON.stringify({
-		arrivals: heard.arrivals, timestamps: heard.timestamps, uplink_bytes: heard.uplinkBytes,
-		gaps: heard.gaps, subscriptions: heard.subscriptions, rendition: heard.rendition,
-		max_latency_ms: heard.max_latency_ms, timed_out: true,
-		reply: { origin, delivered_ms: 0, handoffs: [], bytes: 0, frames: 0 }, sessions,
-		encoder_backend: encoding(), decoder_backend: decoding(), bun: Bun.version,
-	}));
-	process.exit(0);
-}
 const spoken = await (speaking ?? reply());
 await received("done");
 writeFileSync(config.pcm, Buffer.concat(heard.blocks.map((block) => Buffer.from(block.buffer))));

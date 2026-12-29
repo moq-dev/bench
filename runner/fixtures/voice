@@ -139,6 +139,7 @@ def main():
     parser = argparse.ArgumentParser()
     for flag in ("role", "bind-ip", "adapter", "impairment-endpoint"):
         parser.add_argument(f"--{flag}", required=True)
+    parser.add_argument("--epoch", type=int, default=3)
     for flag in ("input-audio", "control-dir", "output-dir", "manifest-out", "events-out"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--peer-audio-ms", type=float, required=True)

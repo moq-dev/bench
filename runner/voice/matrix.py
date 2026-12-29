@@ -11,6 +11,7 @@ import tomli_w
 from grader.stamp import VOICE_ROLES
 from grader.voice import registry
 from ..common import ROOT, Presentation
+from ..netns import duration
 
 POLICY = registry.policy()
 VOICE_EPOCH = POLICY["epoch"]
@@ -21,7 +22,8 @@ VOICE_DEFAULT_MIN_LATENCY_MS = POLICY["default_min_latency_ms"]
 VOICE_DEFAULT_LATENCY_MS = POLICY["default_max_latency_ms"]
 VOICE_SWEPT_LATENCY_MS = tuple(POLICY["swept_max_latency_ms"])
 TTS_SPEED = POLICY["tts_speed"]
-RECOVERY_TIMEOUT_MS = POLICY.get("recovery_timeout_ms", 5000)
+# The policy's list of per-seed blackout offsets for each impaired direction. Epochs before 4 have none.
+BLACKOUT_OFFSETS = {"up": "uplink_blackout_start_offsets_ms", "down": "tts_blackout_after_ttfa_offsets_ms"}
 
 
 @dataclass(frozen=True)
@@ -100,7 +102,7 @@ class VoiceCell:
         policy = scenario_policy(self.profile)
         direction = policy["direction"]
         links = {way: policy[way] for way in ("up", "down")}
-        if steps := _steps(policy, seed):
+        if steps := impairment_steps(policy, seed):
             links[direction] = {**links[direction], "steps": steps}
             if "blackout_ms" in policy:
                 reverse = "down" if direction == "up" else "up"
@@ -110,22 +112,14 @@ class VoiceCell:
         return tomli_w.dumps({"name": self.profile, "seed": seed, "shared": True, **aec, **links})
 
 
-def _steps(policy: dict, seed: int | None = None) -> list[dict]:
+def impairment_steps(policy: dict, seed: int) -> list[dict]:
     """Time the impaired link's changes from the scenario's own keys, unless it lists them."""
     link = policy[policy["direction"]]
     derived = []
     if "blackout_ms" in policy:
-        if policy["direction"] == "up":
-            start = policy["start_ms"]
-            offsets = policy.get("uplink_blackout_start_offsets_ms", POLICY.get("uplink_blackout_start_offsets_ms", ()))
-        else:
-            start = policy["after_ttfa_ms"]
-            offsets = policy.get("tts_blackout_after_ttfa_offsets_ms", POLICY.get("tts_blackout_after_ttfa_offsets_ms", ()))
-        if seed is not None and offsets:
-            try:
-                start += offsets[VOICE_SEEDS.index(seed)]
-            except (ValueError, IndexError, TypeError) as error:
-                raise ValueError("Voice blackout offsets must cover every deterministic seed") from error
+        start = policy["start_ms"] if "start_ms" in policy else policy["after_ttfa_ms"]
+        if "start_offsets_ms" in policy:
+            start += policy["start_offsets_ms"][VOICE_SEEDS.index(seed)]
         rate = link["rate"]["bits_per_second"]
         derived = [{"at": f"{at / 1000:g}s", "bits_per_second": rate, "loss": loss}
                    for at, loss in ((start, 1.0), (start + policy["blackout_ms"], 0.0))]
@@ -140,6 +134,8 @@ def _scenarios() -> dict[str, dict]:
     """Repeat every caller test at each swept limit. A limit covers only what the caller says, and aec scores the canceller."""
     found = {}
     for name, policy in POLICY["scenarios"].items():
+        if "blackout_ms" in policy and (offsets := POLICY.get(BLACKOUT_OFFSETS[policy["direction"]])) is not None:
+            policy = {**policy, "start_offsets_ms": offsets}
         found[name] = policy
         if policy["direction"] == "up" and policy["kind"] != "aec":
             found.update({f"{name}-max-{limit}": {**policy, "max_latency_ms": limit} for limit in VOICE_SWEPT_LATENCY_MS})
@@ -185,10 +181,18 @@ def validate_profiles() -> None:
         raise ValueError("invalid locked Voice AEC parameters")
     if type(POLICY.get("tts_speed")) not in (int, float) or not POLICY["tts_speed"] > 1:
         raise ValueError("Voice tts_speed must outrun real time")
+    for key in BLACKOUT_OFFSETS.values():
+        offsets = POLICY.get(key)
+        if offsets is not None and (not isinstance(offsets, list) or any(type(offset) is not int for offset in offsets)
+                                    or not len(set(offsets)) == len(offsets) == len(VOICE_SEEDS)):
+            raise ValueError(f"Voice policy {key} must give every seed its own whole offset")
     tests = []
     for name in voice_profiles():
         policy = scenario_policy(name)
-        test = (policy["up"], policy["down"], _steps(policy), policy["direction"], policy["kind"] == "aec", latency_budget(policy))
+        steps = [impairment_steps(policy, seed) for seed in VOICE_SEEDS]
+        if any(duration(step["at"]) < 0 for each in steps for step in each):
+            raise ValueError(f"Voice scenario starts before its anchor: {name}")
+        test = (policy["up"], policy["down"], steps, policy["direction"], policy["kind"] == "aec", latency_budget(policy))
         if test in tests:
             raise ValueError(f"Voice scenario repeats another: {name}")
         tests.append(test)

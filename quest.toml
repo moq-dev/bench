@@ -155,6 +155,13 @@ tier = "pr"
 paths = ["adapters/**"]
 run = "python3 -m unittest -v adapters.test_shipping_chromium"
 
+# Finishing a quest that the allowlist names must rerun this.
+[tests.integrity-lint]
+tier = "pr"
+dev_shell = "publish"
+paths = ["adapters/**", "quest/**"]
+run = "python3 -m unittest -v adapters.test_integrity_lint"
+
 [tests.voice-webrtc-pion]
 tier = "pr"
 paths = ["adapters/voice-webrtc-pion/**/*.go", "adapters/voice-webrtc-pion/go.mod", "adapters/voice-webrtc-pion/go.sum"]

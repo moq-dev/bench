@@ -41,8 +41,7 @@ Implementation steps:
   - Add an optional `epoch` `workflow_dispatch` input honored **only** when
     `action == 'rehearse'`, forwarding `--epoch <N>` to **both**
     `python3 -m runner.voice` and `python3 -m publish check --suite voice`
-    (consuming the `publish/__main__.py` `--epoch` flag wired in
-    [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md)),
+    (consuming the `publish/__main__.py` `--epoch` flag),
     so staged Voice Epoch 4 can be measured and validated end-to-end on the
     `nixos` benchmark host **before** flipping `active = 4` on `main`.
 - **Rehearse the full staged Voice Epoch 4 matrix (`--epoch 4`)** on Linux /
@@ -123,11 +122,9 @@ Implementation steps:
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
 - [Voice Epoch 4: unify browser AEC room and recalibrate echo scenario](/quest/m3/voice-epoch-4-aec-room.md) - unified AEC room and `#250` calibration must land before rehearsal
-- [Voice Epoch 4: deterministic per-seed blackout offsets](/quest/m3/voice-epoch-4-blackout-offsets.md) - per-seed blackout offsets (`#249`) must land before rehearsal
 - [Voice Epoch 4: shared harness agent clocks, speech_arrived_ms fix, and Clean sweep gate](/quest/m3/voice-epoch-4-agent-clocks.md) - shared clocks, `speech_arrived_ms` fix, and Clean sweep gating must land before rehearsal
 - [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) must land before rehearsal
 - [Voice Epoch 4: add reply added-delay metric and start-of-reply dropouts](/quest/m3/voice-epoch-4-reply-dropout-metrics.md) - start + mid reply dropouts and `downlink.added_delay_ms` (`#269`) must land before Epoch 4 rehearsal
-- [Fix Voice registry validation, static report layout, synthetic blobs, and doc drift](/quest/m3/harden-voice-registry-and-reports.md) - provides `publish/__main__.py` `--epoch` wiring used by pre-cutover `bench.yml` rehearsals
 
 ## Hosts
 
