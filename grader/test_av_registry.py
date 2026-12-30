@@ -107,6 +107,16 @@ try:
     assert 'audio.underruns' not in {key for _, key in registry.quick(14)}
     assert 'audio.underruns' in {column['key'] for column in registry.columns(15)}
     assert 'audio.underruns' in {key for _, key in registry.quick(15)}
+    registry.SCHEMA['metrics']['audio.visqol_mos'] = {
+        **registry.SCHEMA['metrics']['audio.visqol_mos'],
+        'with': ['audio.underruns'],
+    }
+    try:
+        registry.metrics(14)
+    except ValueError as error:
+        assert 'audio.visqol_mos' in str(error)
+    else:
+        raise AssertionError('a visible column without its staged pair was accepted')
     registry.SCHEMA['metrics']['video.staged_coverage'] = {
         **registry.SCHEMA['metrics']['video.staged_coverage'], 'with': ['video.missing_metric']
     }

@@ -61,10 +61,13 @@ def metrics(schema):
             if pair.get("dynamic") and not entry.get("dynamic"):
                 raise ValueError(f"A/V metric {key} needs {other}")
             # Quick reads only grader reports. Link rates and resources are computed at publication.
-            if "quick" in entry and not pair.get("derived") and "quick" not in pair:
+            if ("quick" in entry and entry["quick"].get("since_schema", 1) <= schema
+                    and not pair.get("derived")
+                    and ("quick" not in pair or pair["quick"].get("since_schema", 1) > schema)):
                 raise ValueError(f"quick metric {key} needs {other}")
-            if "column" in entry and ("column" not in pair or
-                    set(entry["column"].get("chart", ())) - set(pair["column"].get("chart", ()))):
+            if ("column" in entry and entry["column"].get("since_schema", 1) <= schema
+                    and ("column" not in pair or pair["column"].get("since_schema", 1) > schema
+                         or set(entry["column"].get("chart", ())) - set(pair["column"].get("chart", ())))):
                 raise ValueError(f"report column {key} needs {other}")
     return found
 
