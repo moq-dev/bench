@@ -83,7 +83,7 @@ gets its own suffix. These directories may hold large raw media files.
 Use `runner.quick` (`just quick`) when iterating on a local MoQ checkout. It
 runs seed 1 for `moq-native-direct` on A/V (`clean`, `cellular-step`,
 `av-bloat`) and `moq-js-direct` on Voice (`clean`, `blackout-1500-mid`,
-`tts-blackout-2000`, `nat-rebind`).
+the selected epoch's long TTS blackout, `nat-rebind`).
 
 ```sh
 nix develop --override-input moq path:../moq --command just quick
@@ -122,8 +122,8 @@ Delta is new minus old. Missing values and unpaired deltas are null. Without
 
 The runners reuse read-only files under `$BENCH_CACHE_DIR/stamped/` (by
 default `~/.cache/moq-bench/stamped/`). The key covers pinned media, stamping
-code and durations. A hit checks every SHA-256 digest against the entry
-manifest. An invalid entry or a change during capture aborts the run and
+code, durations and the Voice pilot chip length. A hit checks every SHA-256
+digest against the entry manifest. An invalid entry or a change during capture aborts the run and
 evicts the entry. The next run stamps fresh inputs. Each distinct A/V duration
 set uses disk space for all its clips. You can remove unused entries between runs.
 
