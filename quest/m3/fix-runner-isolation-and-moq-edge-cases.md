@@ -11,11 +11,9 @@ adapters from
 runner_dir.rename(evidence)` from masking primary errors, match Voice's
 `is_symlink()` capture guards on A/V outputs and role manifests, harden
 `runner/supervisor.py` tool lookup and dead env vars, validate relay-accepted
-ALPN and JSON `null` metrics in `adapters/moq-native/adapter.py`, and add
-`moq-js-direct` `receiver`-mode test coverage, fix the `webrtc-livekit-sfu`
-receiver stats teardown race ([#310](https://github.com/moq-dev/bench/issues/310)),
-and resolve `moq-native` live test wire-gap contention flakes
-([#305](https://github.com/moq-dev/bench/issues/305)).
+ALPN and JSON `null` metrics in `adapters/moq-native/adapter.py`, add
+`moq-js-direct` `receiver`-mode test coverage, and fix the `webrtc-livekit-sfu`
+receiver stats teardown race ([#310](https://github.com/moq-dev/bench/issues/310)).
 
 ## Plan
 
@@ -26,7 +24,8 @@ Decided 2026-12-30 (maintainer, `/quest-plan` 24-hour PR audit):
   wire-gap contention flake) and
   [#310](https://github.com/moq-dev/bench/issues/310) (`webrtc-livekit-sfu`
   receiver `getStats()` teardown race) into this quest (rejected: create a
-  separate CI-flakiness quest).
+  separate CI-flakiness quest). [PR #322](https://github.com/moq-dev/bench/pull/322)
+  handles #305 separately.
 
 Grounded in direct code inspection of `HEAD` during the 2026-12-29 24-hour PR
 audit:
@@ -77,17 +76,6 @@ audit:
     before signaling `drained`, or synchronize per-role `observed` signals
     bidirectionally before `room.disconnect()`), keeping fail-closed behavior
     intact.
-- **Resolve `adapters/moq-native/test_adapter.py` wire-series gap flake under
-  shared-host contention (#305)**:
-  - `Live.setUpClass` already disables host-contention gating (`min_idle_pct=0`,
-    `MAX_WAIT_MS=inf`) for unscored smoke checks, yet `runner/transport.py`'s
-    `WIRE_GAP_MS` check still trips when the wire sampler is descheduled beside
-    competing live suites in `just ci`.
-  - Keep `WIRE_GAP_MS` strictly enforced for every real graded measurement, and
-    fix the live test flakiness cleanly at the root (either by isolating
-    `moq-native` live runs cleanly via `live_slots` / suite scheduling or by
-    handling unscored test-mode sampler starvation separately from real
-    captures without loosening real measurement checks).
 - **Validation**:
   - Add regression tests in `runner/test_runner.py`, `runner/test_voice.py`,
     `adapters/moq-native/test_adapter.py`, `adapters/webrtc-livekit-sfu/`, and
@@ -103,5 +91,4 @@ audit:
 
 ## Closes
 
-- [moq-dev/bench#305](https://github.com/moq-dev/bench/issues/305)
 - [moq-dev/bench#310](https://github.com/moq-dev/bench/issues/310)
