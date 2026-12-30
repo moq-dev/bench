@@ -294,7 +294,7 @@ test('a capture without both tracks fails', async () => {
 // Drive the canvas and speaker with separate clocks. The fake speaker starts
 // before origin, at 100 ms, and renders a 10 ms block on each reading.
 // Each paint supplies its time, the rAF frame start and the actual callback time.
-async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 720, 721]], origin = 105) {
+async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 720, 721]], origin = 105, levels) {
 	let refresh = 0;
 	globalThis.requestAnimationFrame = (callback) => callback(refresh += 16);
 	const output = await captureCanvas();
@@ -321,7 +321,7 @@ async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 
 	for (const [i, shift] of shifts.entries()) {
 		const time = i / 100;
 		stamp = { performanceTime: 100 + i * 10 + shift, contextTime: time };
-		tap.port.onmessage({ data: { time, samples: new Float32Array(480).fill(i / 8) } });
+		tap.port.onmessage({ data: { time, samples: new Float32Array(480).fill(levels?.[i] ?? i / 8) } });
 	}
 	const sizes = [[640, 360], [1280, 720], [320, 180]];
 	let closed = 0;
@@ -348,7 +348,8 @@ async function canvas(shifts, timing = [[660, 672, 673], [665, 672, 673], [710, 
 }
 
 test('canvas keeps native paints and scanout, speaker includes output delay exactly once', async () => {
-	const { timestamps, presentation, pcm } = await canvas([0, 0, 10, 15, 0, 0, 30, 30]);
+	const { timestamps, presentation, pcm, non_silent } = await canvas([0, 0, 10, 15, 0, 0, 30, 30]);
+	assert.equal(non_silent, true);
 	assert.deepEqual(timestamps.video, [
 		{ capture_ms: 688, width: 640, height: 360 },
 		{ capture_ms: 688.001, width: 1280, height: 720 },
@@ -361,6 +362,11 @@ test('canvas keeps native paints and scanout, speaker includes output delay exac
 	assert.deepEqual(timestamps.audio, [{ sample: 0, capture_ms: 105 }, { sample: 2640, capture_ms: 190 }]);
 	assert.equal(pcm.length, 8 * 480 - 240);
 	assert.deepEqual([pcm[239], pcm[240]], [0, 4096]);
+});
+
+test('canvas rejects silence and pre-origin sound as decoded audio', async () => {
+	assert.equal((await canvas([0, 0, 0], undefined, 105, [0, 0, 0])).non_silent, false);
+	assert.equal((await canvas([0, 0, 0], undefined, 200, [1, 1, 1])).non_silent, false);
 });
 
 test('canvas advances a paint after the refresh that was already open', async () => {
