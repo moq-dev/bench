@@ -162,12 +162,13 @@ class Registry(unittest.TestCase):
                     lengths[scenario["direction"]].add(scenario["blackout_ms"])
             self.assertEqual(lengths["up"], lengths["down"], number)
 
-    def test_epoch_locked_voice_parameters(self):
-        for number, lead, schema in ((3, 1000, 20), (4, 1500, 21)):
+    def test_epoch_locked_aec_parameters(self):
+        self.assertEqual(registry.EPOCHS[3].schema_version, 20)
+        for number, lead, enr in ((3, 1000, 0), (4, 1500, -6)):
             with self.subTest(epoch=number):
-                epoch = registry.EPOCHS[number]
-                policy = registry.policy(epoch)
-                self.assertEqual((policy["scenarios"]["aec"]["far_lead_ms"], epoch.schema_version), (lead, schema))
+                # policy() checks the registry's current schema, which can advance while staged.
+                aec = registry.policy(registry.EPOCHS[number])["scenarios"]["aec"]
+                self.assertEqual((aec["far_lead_ms"], aec["enr_db"]), (lead, enr))
 
     def test_refuses_a_registry_that_consumers_would_misread(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
