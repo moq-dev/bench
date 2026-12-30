@@ -406,14 +406,14 @@ def qdisc_sample(reading: dict, origin: float, directions=("up", "down")) -> dic
 
 
 def verify_wire_series(path: Path, boundaries: dict, directions=("up", "down"), gap_ms: int = WIRE_GAP_MS) -> None:
-    """Verify monotonic samples and exact readings at score boundaries."""
+    """Verify A/V qdisc samples and exact readings at score boundaries."""
     samples = [json.loads(line) for line in Path(path).read_text().splitlines()]
     if not samples:
         raise ValueError("wire series is empty")
     previous = None
     previous_at = None
     for sample in samples:
-        at = sample.get("time_ms", sample.get("timestamp_ms"))
+        at = sample.get("time_ms")
         if type(at) not in (int, float) or (previous is not None and at <= previous_at):
             raise ValueError("wire series is not monotonic")
         if previous is not None and at - previous_at > gap_ms:
@@ -437,17 +437,19 @@ def verify_wire_series(path: Path, boundaries: dict, directions=("up", "down"), 
 
 def verify_phase_schedule(phases: list[dict], *, timestamp_key: str = "timestamp_ms",
                           schedule_key: str = "scheduled_ms", counter_key: str | None = "counter",
+                          phase_key: str | None = "phase",
                           label: str = "impairment step") -> None:
     """Verify ordered phase evidence and its kernel-clock schedule."""
     previous = -1
-    for phase in phases:
-        if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
+    for index, phase in enumerate(phases):
+        number = phase.get(phase_key) if phase_key is not None and isinstance(phase, dict) else index
+        if not isinstance(phase, dict) or type(number) is not int or number <= previous:
             raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
         if counter_key is not None and type(phase.get(counter_key)) is not int:
             raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
-        check_schedule(f"{label} {phase['phase']}" if phase.get("phase") is not None else label,
-                       phase.get(schedule_key), phase.get(timestamp_key), STEP_LATE_MS)
-        previous = phase["phase"]
+        suffix = f" {number} requested_ms={phase.get('requested_ms')}" if phase_key is not None else f" {index}"
+        check_schedule(f"{label}{suffix}", phase.get(schedule_key), phase.get(timestamp_key), STEP_LATE_MS)
+        previous = number
 
 
 def interface_wire(interface: str) -> dict:

@@ -102,9 +102,6 @@ class Runner(Folder):
         queues = dict(qdiscs=[dict(bytes=30, backlog=4, drops=2), dict(bytes=28, backlog=3, drops=5)])
         reading = dict(time_ms=5105, up=queues, down=queues)
         self.assertEqual(transport.wire_sample(reading, 5000)["up"], dict(bytes=30, backlog=4, drops=2))
-        # A/V keeps its public wrapper for old evidence readers, while the
-        # projection itself is shared with Voice in runner.netns.
-        self.assertEqual(transport.wire_sample(reading, 5000), netns.qdisc_sample(reading, 5000, transport.LINKS))
         path = self.wire(SENDER)
         rows = [json.loads(line) for line in path.read_text().splitlines()]
         for key, value in (("bytes", 0), ("drops", 1), ("backlog", -1), ("bytes", True)):

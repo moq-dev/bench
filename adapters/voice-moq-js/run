@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
 from evidence import FRAME, RATE, Hops, Peers, bound, playout, receipt_lag  # noqa: E402
+from adapters.control import await_file, publish, record_event  # noqa: E402
 from grader.audio import write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
@@ -32,29 +33,6 @@ TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
 BITRATE = 32_000
 # Holds the pinned 8 s replies, which are synthesized faster than they play.
 LOOKAHEAD_MS = 10_000
-
-
-def publish(path, value):
-    """Write JSON whole, so a concurrent reader never sees half of it."""
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value))
-    temporary.replace(path)
-
-
-def await_file(path, process=None, deadline_s=20):
-    deadline = time.monotonic() + deadline_s
-    while not path.exists():
-        if process and process.poll() is not None:
-            raise RuntimeError(f"endpoint exited with {process.returncode}")
-        if time.monotonic() >= deadline:
-            raise TimeoutError(path)
-        time.sleep(0.005)
-    return json.loads(path.read_text())
-
-
-def record_event(path, name, stamp):
-    with path.open("a") as events:
-        print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
 
 
 def encode(path):

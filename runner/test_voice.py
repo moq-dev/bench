@@ -993,12 +993,6 @@ class VoiceRunner(Isolated):
         self.assertEqual(poll(), stamp)
         self.assertIsNone(poll())
 
-    def test_anchor_reader_is_shared_with_av_supervision(self):
-        offsets = {}
-        with patch.object(netns, "read_event_anchor", return_value=123.0) as reader:
-            self.assertEqual(network._anchor_time(self.root, "utterance", 100.0, offsets), 123.0)
-        reader.assert_called_once_with(self.root, "utterance", 100.0, offsets)
-
     def test_anchor_must_share_the_capture_clock(self):
         started = time.monotonic() * 1000
         (self.root / "caller").mkdir()

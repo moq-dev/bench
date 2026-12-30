@@ -1,8 +1,7 @@
 // Run one role's LiveKit client and exchange its signaling through the control directory.
-import { once } from 'node:events';
-import { createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
 import { drive } from '../chromium/driver.mjs';
+import { unixProxy } from '../control.mjs';
 import { HOST, PORT, mintToken, startLiveKit } from '../chromium/livekit.mjs';
 
 const here = import.meta.dirname;
@@ -20,14 +19,10 @@ await drive(describe, async ({ page, call, config, signal, signaled, fail }) => 
 	const peer = config.role === 'peer';
 	const server = peer && await startLiveKit({ resources, ip: config.local_ip, voice: false, fail });
 	const host = HOST + ':' + PORT;
-	const proxy = createServer((near) => {
-		const far = createConnection(peer ? { host: HOST, port: PORT } : { path: socket });
-		near.on('error', () => far.destroy()).pipe(far);
-		far.on('error', () => near.destroy()).pipe(near);
+	await unixProxy({
+		listen: peer ? { path: socket } : { host: HOST, port: PORT },
+		target: peer ? { host: HOST, port: PORT } : { path: socket }, resources,
 	});
-	resources.defer(() => proxy.close());
-	proxy.listen(peer ? { path: socket } : { host: HOST, port: PORT });
-	await once(proxy, 'listening');
 	if (peer) {
 		signal('session', {
 			sender: mintToken(server.key, 'sender', { roomJoin: true, canPublish: true, canSubscribe: false }, 600),

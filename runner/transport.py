@@ -113,7 +113,7 @@ def verify_wire(cell, report, path):
     end = begin + round(1000 * POLICY["duration_s"][cell.scenario])
     boundaries = {due: wire_sample(reading, report["origin_ms"])
                   for due, reading in zip((begin, end), report["scored"])}
-    netns.verify_wire_series(path, boundaries, LINKS)
+    netns.verify_wire_series(path, boundaries, LINKS, gap_ms=WIRE_GAP_MS)
 
 
 def _expected_moq_revision(diagnostic: bool) -> str:
@@ -215,8 +215,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     observed = [(step["direction"], step["at_ms"], step["bits_per_second"]) for step in report["steps"]]
     if observed != schedule:
         raise mismatch("steps", schedule, observed, "missing impairment steps")
-    for i, step in enumerate(report["steps"]):
-        netns.check_schedule(f"impairment step {i}", step.get("scheduled_ms"), step.get("applied_ms"), netns.STEP_LATE_MS)
+    netns.verify_phase_schedule(report["steps"], timestamp_key="applied_ms", counter_key=None, phase_key=None)
     encoded = manifest.get("encoded_bytes", {}).get(cell.direction)
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:

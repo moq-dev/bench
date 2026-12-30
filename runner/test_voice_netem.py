@@ -40,7 +40,7 @@ class Early(VoiceCell):
 
 class VoiceNetem(Isolated):
     def test_phase_schedule_uses_shared_netns_validation(self):
-        phases = [dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=11)]
+        phases = [dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=11, requested_ms=10)]
         netns.verify_phase_schedule(phases)
         with self.assertRaisesRegex(ValueError, "off schedule"):
             netns.verify_phase_schedule([dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=1011)])
