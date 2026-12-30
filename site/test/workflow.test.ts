@@ -177,7 +177,10 @@ test("main's workflow can drive an older release", async () => {
 		upload: [["prepare"], ["open", "BUNDLE_KEY"], ["publish", ...r2], ["pull", ...r2], ["summarize", "RUN_ID"]],
 	};
 	expect(Object.keys(bench.env)).toEqual(["SUITE"]);
-	expect((jobs.measure as { env?: object }).env).toEqual({ BUNDLE_RECIPIENT: `\${{ vars.BUNDLE_RECIPIENT }}` });
+	expect((jobs.measure as { env?: object }).env).toEqual({
+		REHEARSAL_EPOCH: `\${{ inputs.action == 'rehearse' && inputs.epoch || '' }}`,
+		BUNDLE_RECIPIENT: `\${{ vars.BUNDLE_RECIPIENT }}`,
+	});
 	for (const each of jobs.measure.steps) expect(each.env?.RUN_ID ?? run).toBe(run);
 	// These need nothing from the checkout.
 	const inline = {
@@ -496,7 +499,12 @@ test("a link in the built site stops the deploy", async () => {
 });
 
 test("each suite is measured, checked and uploaded as itself", async () => {
-	const { suite } = (bench.on.workflow_dispatch as { inputs: Record<string, { options: string[] }> }).inputs;
+	const { suite, epoch } = (bench.on.workflow_dispatch as { inputs: Record<string, { options: string[] }> }).inputs;
+	expect(epoch).toMatchObject({ type: "string" });
+	expect(epoch).not.toHaveProperty("default");
+	expect(bench["run-name"]).toEndWith(
+		`\${{ inputs.action == 'rehearse' && inputs.suite == 'voice' && inputs.epoch && format(' epoch {0}', inputs.epoch) || '' }}`,
+	);
 	expect(suite.options).toEqual(Object.keys(KNOWN));
 	expect(bench.env.SUITE).toStartWith(`\${{ inputs.suite || `);
 	for (const scheduled of Object.values(SCHEDULED)) expect(suite.options).toContain(scheduled);
@@ -504,18 +512,29 @@ test("each suite is measured, checked and uploaded as itself", async () => {
 	await Bun.write(join(root, "bin/python3"), '#!/usr/bin/env bash\necho "$@" >&2\n');
 	chmodSync(join(root, "bin/python3"), 0o755);
 	mkdirSync(join(root, "run/x"), { recursive: true });
-	const say = async (job: string, name: string, SUITE: string) => {
-		const env = { SUITE, RUN_ID: "x", RUNNER_TEMP: root };
+	const say = async (job: string, name: string, SUITE: string, REHEARSAL_EPOCH = "") => {
+		const env = { SUITE, REHEARSAL_EPOCH, RUN_ID: "x", RUNNER_TEMP: root };
 		const { ok, output } = await step(job, name, root, env, join(root, "bin"));
 		expect(ok).toBeTrue();
 		return output;
 	};
 	for (const [suite, module] of Object.entries({ av: "runner", voice: "runner.voice" })) {
-		expect(await say("measure", "Measure every cell", suite)).toBe(`-m ${module} ${root}/x\n`);
-		expect(await say("measure", "Validate the run", suite)).toBe(`-m publish check --suite ${suite} ${root}/x\n`);
+		for (const selected of ["", "4"]) {
+			const args = suite === "voice" && selected ? " --epoch 4" : "";
+			expect(await say("measure", "Measure every cell", suite, selected)).toBe(`-m ${module}${args} ${root}/x\n`);
+			expect(await say("measure", "Validate the run", suite, selected)).toBe(
+				`-m publish check --suite ${suite}${args} ${root}/x\n`,
+			);
+		}
 		expect(await say("upload", "Validate it again, upload it, then point its suite's latest at it", suite)).toBe(
 			`-m publish upload --suite ${suite} ${root}/run/x/ ${root}/run/host.json\n`,
 		);
+	}
+	for (const REHEARSAL_EPOCH of ["0", "4 --seed 1", "4.5"]) {
+		const env = { SUITE: "voice", RUN_ID: "x", RUNNER_TEMP: root, REHEARSAL_EPOCH };
+		for (const name of ["Measure every cell", "Validate the run"]) {
+			expect((await step("measure", name, root, env, join(root, "bin"))).ok).toBeFalse();
+		}
 	}
 	// The shell supplies JS dependencies for both suites. Only Voice warms native builds.
 	expect(JSON.stringify(jobs.measure.steps) + stages.measure).not.toMatch(/\b(?:npm ci|bun install)\b/);

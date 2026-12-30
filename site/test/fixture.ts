@@ -142,11 +142,12 @@ export async function build(environment: Record<string, string | undefined>) {
 	});
 	const text = (await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])).join("");
 	const code = await child.exited;
+	const llms = code ? "" : readFileSync(join(out, "llms.txt"), "utf8");
 	const html = code ? new Map<string, string>() : await read(out);
 	// The copied run is not where its evidence is, so only links between pages count.
 	const broken = dead(html, out).filter((link) => !/ to \/(runs\/|(voice-)?latest\.json$)/.test(link));
 	rmSync(out, { recursive: true });
 	rmSync(cache, { recursive: true });
 	rmSync(vite, { recursive: true });
-	return { code, text: code ? text : "", html, pages: [...html.keys()], home: html.get("/") ?? "", broken };
+	return { code, llms, text: code ? text : "", html, pages: [...html.keys()], home: html.get("/") ?? "", broken };
 }

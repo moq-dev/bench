@@ -1,5 +1,5 @@
 name: bench
-run-name: ${{ inputs.action || 'run' }} ${{ inputs.action != 'deploy' && (inputs.suite || github.event.schedule == '0 8 1 * *' && 'av' || github.event.schedule == '0 8 2 * *' && 'voice') || '' }}
+run-name: ${{ inputs.action || 'run' }} ${{ inputs.action != 'deploy' && (inputs.suite || github.event.schedule == '0 8 1 * *' && 'av' || github.event.schedule == '0 8 2 * *' && 'voice') || '' }}${{ inputs.action == 'rehearse' && inputs.suite == 'voice' && inputs.epoch && format(' epoch {0}', inputs.epoch) || '' }}
 
 # A schedule has no inputs, so it measures and publishes a `run`, and SUITE and run-name tell the suite from its cron.
 on:
@@ -18,6 +18,9 @@ on:
         type: choice
         options: [run, rehearse, publish, deploy]
         default: run
+      epoch:
+        description: Voice rehearsal only. Leave blank to test the active epoch for release promotion
+        type: string
       measured:
         description: For publish, the ID of the sealed artifact to publish
         type: string
@@ -62,6 +65,7 @@ jobs:
       commit: ${{ steps.name.outputs.commit }}
       artifact: ${{ steps.resealed.outputs.artifact-id || steps.sealed.outputs.artifact-id }}
     env:
+      REHEARSAL_EPOCH: ${{ inputs.action == 'rehearse' && inputs.epoch || '' }}
       # A public key. BUNDLE_KEY opens what it seals.
       BUNDLE_RECIPIENT: ${{ vars.BUNDLE_RECIPIENT }}
     steps:
