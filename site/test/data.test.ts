@@ -1,6 +1,13 @@
 import { beforeAll, expect, test } from "bun:test";
+import { KNOWN } from "@/lib/data";
 import { EPOCHS, STAGED } from "@/lib/voice/registry";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
+
+test("the site knows the epochs and schemas emitted by both graders", () => {
+	for (const run of [raw(), rawVoice()]) {
+		expect(KNOWN[run.suite][run.epoch]).toBe(run.schema_version);
+	}
+});
 
 test("reads a run it knows", () => {
 	expect(accept(raw()).base).toBe("/runs/1/x/");

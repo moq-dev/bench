@@ -129,7 +129,7 @@ def voice_inputs(cache):
     policy = registry.policy()
     settings = (policy.get("epoch"), policy.get("schema_version"), policy.get("uplink_asset_id"),
                 policy.get("downlink_asset_id"), policy.get("rir_asset_id"),
-                policy.get("pilot_chip_samples", 8), stamp.VOICE_PILOT_AMPLITUDE)
+                policy.get("pilot_chip_samples", 8), stamp.VOICE_PILOT["pilot_amplitude"])
     key = _key((stamp.VOICE_MANIFEST, stamp.VOICE_ASSETS, stamp.VOICE_ROLES), settings)
     names = ["corpus.json", *(name for _, name in stamp.VOICE_ROLES.values())]
     return _cached(cache, key, names, lambda path: stamp.stamp_voice_from_cache(cache, path))

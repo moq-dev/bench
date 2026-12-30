@@ -27,7 +27,7 @@ from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment, verify_rebind as verify_kernel_rebind
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
-from grader.audio import RATE, STEP, read_wav, write_wav
+from grader.audio import RATE, STEP, VOICE_PILOT, pilot, read_wav, write_wav
 from grader.stamp import VOICE_MANIFEST
 from grader.voice import registry
 from grader.voice.model import ASR_MODEL_SHA256
@@ -74,8 +74,9 @@ def stamp_reply(cache, source):
     """Give each role a distinct clip and the AEC caller a unit impulse."""
     stamp_reply.cache = cache
     source.mkdir()
-    write_wav(source / f"{matrix.POLICY['uplink_asset_id']}.wav", np.full(2 * RATE, 2000, "i2"))
-    write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", np.full(RATE, 1000, "i2"))
+    (source / "corpus.json").write_text(json.dumps(VOICE_PILOT))
+    write_wav(source / f"{matrix.POLICY['uplink_asset_id']}.wav", 2000 + pilot(2 * RATE, VOICE_PILOT))
+    write_wav(source / f"{matrix.POLICY['downlink_asset_id']}.wav", 1000 + pilot(RATE, VOICE_PILOT))
     rir = np.zeros(480, "i2")
     rir[0] = 32767
     write_wav(source / f"{matrix.AEC['rir_asset_id']}.wav", rir)
@@ -875,7 +876,7 @@ class VoiceRunner(Isolated):
                 raw[stamps]["received"] = [dict(sample=960 * i, received_ms=origin + at - lead) for i, at in enumerate(times)]
             (role / stamps).write_text(json.dumps(raw[stamps]))
         (work / "wire_bytes_series.jsonl").write_text("".join(json.dumps(dict(timestamp_ms=at)) + "\n" for at in (4000, 4500, 6000)))
-        (work / "metadata.json").write_text(json.dumps({} if burst is None else dict(burst_origin_ms=burst)))
+        (work / "metadata.json").write_text(json.dumps(dict(burst_origin_ms=origin if burst is None else burst)))
         manifest = dict(min_latency_ms=999, agent=dict(min_latency_ms=floor, tts_handoff_ms=[origin if handoff is None else handoff], presentation=agent), **(dict(presentation=observed) if observed else {}))
         present(row, kind, manifest, work)
         evidence, uplink, reply = (json.loads((work / item).read_text()) for item in ("presentation.json", "timestamps.json", "downlink_timestamps.json"))

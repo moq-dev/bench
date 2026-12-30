@@ -26,6 +26,11 @@ dev_shell = "publish"
 paths = ["quest/**", "quest.toml", ".agents/skills/**", ".claude/skills/**", "AGENTS.md", "CLAUDE.md", ".github/workflows/**", "flake.nix", "flake.lock", "publish/README.md", "README.md", "runner/README.md", "justfile"]
 run = "quest check"
 
+[tests.epochs]
+tier = "pr"
+paths = ["test_epochs.py", "profiles/**", "grader/**", "runner/__init__.py", "runner/matrix.py", "runner/common.py", "runner/host.py", "flake.lock", "site/src/lib/data.ts"]
+run = "python3 -m unittest -v test_epochs"
+
 [tests.grader]
 tier = "pr"
 paths = ["grader/*.py", "grader/av/**", "grader/voice/**", "runner/__init__.py", "runner/bundle.py", "runner/matrix.py", "profiles/epoch-1/**", "profiles/av/**", "profiles/epoch-2/**", "flake.lock", "profiles/voice/**", "profiles/voice-epoch-*/**", "grader/voice/__init__.py", "grader/voice/model.py", "grader/voice/normalize.py", "grader/voice/registry.py", "runner/common.py", "runner/netns.py", "profiles/epoch-*/**", "runner/host.py", "runner/presentation.py", "runner/simulcast.py", "runner/supervisor.py", "runner/transport.py", "grader/voice/recovery.py"]

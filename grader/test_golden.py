@@ -2,6 +2,7 @@
 
 import filecmp
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -20,8 +21,8 @@ from PIL import Image
 from . import audio, perceptual, video
 from .grade import clocks, grade
 from .report import percentiles, serialize
-from .stamp import USER_AGENT, fetch, stamp
-from .y4m import FRAME_MS, Video, decode
+from .stamp import USER_AGENT, fetch, main as stamp_main, stamp
+from .y4m import FRAME_MS, Stream, Video, decode
 from runner import bundle
 from runner.matrix import POLICY
 
@@ -60,7 +61,7 @@ def dropouts(seconds):
 
     _, loop = spoken(5)
     count = seconds * audio.RATE
-    stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count)
+    stamped = np.resize(loop, count).astype(np.int16) + audio.pilot(count, audio.AV_PILOT)
     stamped = np.clip(stamped, -32768, 32767).astype(np.int16)
     capture = np.concatenate((stamped[:480_000], np.zeros(48_000, dtype=stamped.dtype), stamped[480_000:]))
     for start in (17 * 48_000 + 120, 31 * 48_000 + 360):
@@ -185,7 +186,7 @@ class Perceptual(unittest.TestCase):
     def test_pilot_and_warmup_boundaries(self):
         size = 2 * audio.RATE
         tone = np.rint(8000 * np.sin(2 * np.pi * 440 * np.arange(size) / audio.RATE)).astype(np.int16)
-        stamped = (tone + audio.pilot(size)).astype(np.int16)
+        stamped = (tone + audio.pilot(size, audio.AV_PILOT)).astype(np.int16)
         raw = stamped.copy()
         raw[:audio.RATE] = -32768
         matches = {i: i for i in range(0, size, audio.STEP)}
@@ -284,6 +285,36 @@ class Golden(unittest.TestCase):
         frames = Video(short / "video.y4m")
         self.assertEqual(len(frames), 30)
         np.testing.assert_array_equal(frames.data, self.frames.data[:len(frames.data)])
+
+    def test_interrupted_stamp_never_publishes_partial_output(self):
+        output = self.temp / "fixture"
+        data = b"YUV4MPEG2 W1280 H720 F30:1 Ip C420jpeg\nFRAME\n" + self.frames[0].tobytes()
+        for durations in ((), (1, 2)):
+            with self.subTest(durations=durations), self.assertRaisesRegex(ValueError, "truncated"):
+                stamp(Stream(io.BytesIO(data + b"FRAME\n")), self.speech, output, durations)
+            self.assertEqual(list(self.temp.iterdir()), [])
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            stamp(Stream(io.BytesIO(data)), self.speech, output, duration=1)
+        with patch("grader.stamp.write_wav", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
+            stamp(Stream(io.BytesIO(data)), self.speech, output)
+        self.assertEqual(list(self.temp.iterdir()), [])
+        output.mkdir()
+        (output / "audio.wav").write_bytes(b"keep")
+        with self.assertRaises(FileExistsError):
+            stamp(Stream(io.BytesIO(data)), self.speech, output)
+        self.assertEqual((output / "audio.wav").read_bytes(), b"keep")
+
+    def test_decoder_failure_after_last_frame(self):
+        output = self.temp / "fixture"
+        with (patch("sys.argv", ["stamp", str(output)]),
+              patch("grader.stamp.fetch", return_value=self.ref / "audio.wav"),
+              patch("grader.stamp.subprocess.Popen") as popen):
+            decoder = popen.return_value.__enter__.return_value
+            decoder.stdout = io.BytesIO(b"YUV4MPEG2 W1280 H720 F30:1 Ip C420jpeg\nFRAME\n" + self.frames[0].tobytes())
+            decoder.wait.return_value = decoder.returncode = 1
+            with self.assertRaises(subprocess.CalledProcessError):
+                stamp_main()
+        self.assertEqual(list(self.temp.iterdir()), [])
 
     def test_warmup_ramp_passes_clean(self):
         sizes = [(320, 180)] * 10 + [(640, 360)] * 10 + [(1280, 720)] * 70
