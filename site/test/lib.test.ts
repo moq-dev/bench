@@ -9,7 +9,17 @@ import { command, hashes } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
-import { copies, PROTOCOLS, protocol, rows, tables as scenarioTables, short, TABLES, tablesFor, VIEWS } from "@/lib/views";
+import {
+	copies,
+	PROTOCOLS,
+	protocol,
+	rows,
+	tables as scenarioTables,
+	short,
+	TABLES,
+	tablesFor,
+	VIEWS,
+} from "@/lib/views";
 import { keep } from "@/scripts/load";
 import { run, runs } from "./fixture";
 
