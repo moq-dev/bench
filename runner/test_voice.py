@@ -1214,6 +1214,19 @@ class VoiceRunner(Isolated):
                 with self.assertRaisesRegex(ValueError, f"field={role}.{field} expected=.* actual="):
                     merge_roles(self.root, "10.231.0.2:1234")
 
+    def test_symlinked_role_manifest_and_metadata_are_rejected(self):
+        self.write_roles()
+        for relative, label in (("caller/caller.json", "caller manifest"),
+                                ("agent/agent.metadata.json", "agent metadata")):
+            path = self.root / relative
+            saved = path.with_suffix(path.suffix + ".saved")
+            path.rename(saved)
+            path.symlink_to(saved)
+            with self.subTest(relative=relative), self.assertRaisesRegex(ValueError, f"symlinked {label}"):
+                merge_roles(self.root, "10.231.0.2:1234")
+            path.unlink()
+            saved.rename(path)
+
     def test_live_roles_must_agree_and_have_no_synthetic_marker(self):
         for role in ("caller", "agent"):
             for key, bad in (("topology", "relay"), ("codec", "pcm16"), ("synthetic", False)):
@@ -1362,6 +1375,18 @@ class StagedRebind(Isolated):
         write_wav(self.root / "caller/downlink.wav", np.zeros(0, "i2"))
         # An agent that never spoke may not have logged anything.
         verify_silence(self.root)
+        log = self.root / "agent/agent.events.jsonl"
+        log.symlink_to("missing")
+        with self.assertRaisesRegex(ValueError, "symlinked agent events"):
+            verify_silence(self.root)
+        log.unlink()
+        reply = self.root / "caller/downlink.wav"
+        reply.rename(self.root / "empty.wav")
+        reply.symlink_to(self.root / "empty.wav")
+        with self.assertRaisesRegex(ValueError, "symlinked downlink.wav"):
+            verify_silence(self.root)
+        reply.unlink()
+        (self.root / "empty.wav").rename(reply)
         (self.root / "agent/agent.events.jsonl").write_text('{"event":"utterance_started","monotonic_ms":1}\n')
         verify_silence(self.root)
         (self.root / "agent/agent.events.jsonl").write_text('{"event":"first_audio","monotonic_ms":1}\n')

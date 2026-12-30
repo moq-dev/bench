@@ -12,6 +12,7 @@ from pathlib import Path
 from grader.voice.recovery import FIRST_EPOCH
 from .. import netns
 from ..netns import now
+from .contract import read_json
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -319,7 +320,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
     raw = {key: counters(key) for key in ("up", "down")}
     rebind = {}
     if any(entry["rebind"] for entry in phase_evidence):
-        observed = {role: json.loads((work / f"{role}/{role}.json").read_text()) for role in ("caller", "agent")}
+        observed = {role: read_json(work / f"{role}/{role}.json", f"{role} manifest") for role in ("caller", "agent")}
         rebind = rebind_evidence(phase_evidence, anchor, observed["agent"].get("peer_history", []),
                                  observed["caller"]["rebind_detected_monotonic_ms"] if epoch >= FIRST_EPOCH else None, epoch)
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,

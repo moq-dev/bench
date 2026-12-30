@@ -19,6 +19,20 @@ from ..netns import verify_backend
 from .matrix import AEC_KEYS, VOICE_EPOCH, VoiceRow
 
 
+def read_file(path: Path, label: str) -> str:
+    """Read endpoint evidence only when the adapter published a regular file."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"missing or symlinked {label}")
+    return path.read_text()
+
+
+def read_json(path: Path, label: str) -> dict:
+    value = json.loads(read_file(path, label))
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be an object")
+    return value
+
+
 @dataclass(frozen=True)
 class VoiceManifest:
     """Validated observations captured from the live media session."""
@@ -132,9 +146,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
     `nonrecovery` is what `grader.voice.recovery.unrecovered` says of the same evidence. The reply then never
     ran, so only what it would have shown may be absent.
     """
-    data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict):
-        raise mismatch("adapter.json", "object", type(data).__name__, "invalid adapter manifest")
+    data = read_json(Path(path), "adapter manifest")
     required = {
         "adapter": expected.name, "mode": mode, "transport": expected.transport,
         "codec": expected.codec, "topology": expected.topology,
@@ -284,13 +296,13 @@ TTS_STALL_MS = 500
 
 def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float) -> None:
     """Require the agent's observed chunk hand-offs to follow the shared synthesis schedule."""
-    handoffs = json.loads((work / "agent.json").read_text()).get("tts_handoff_ms")
+    handoffs = read_json(work / "agent.json", "agent manifest").get("tts_handoff_ms")
     if not isinstance(handoffs, list) or any(type(at) not in (int, float) or not math.isfinite(at) for at in handoffs):
         raise mismatch("tts_handoff_ms", "finite timestamps", handoffs, "agent did not observe its synthesis hand-offs")
     if len(handoffs) != math.ceil(reply_ms / TTS_CHUNK_MS):
         raise mismatch("tts_handoff_ms.length", math.ceil(reply_ms / TTS_CHUNK_MS), len(handoffs),
                        "agent did not synthesize the whole reply")
-    events = [json.loads(line) for line in (work / "agent.events.jsonl").read_text().splitlines()]
+    events = [json.loads(line) for line in read_file(work / "agent.events.jsonl", "agent events").splitlines()]
     first = [event["monotonic_ms"] for event in events if event.get("event") == "first_audio"]
     if len(first) != 1 or abs(first[0] - handoffs[0]) > 1:
         raise mismatch("first_audio", handoffs[0], first, "first_audio is not the first synthesized chunk's hand-off")
@@ -313,10 +325,14 @@ def verify_silence(work: Path) -> None:
     """Require a call without a reply to show none: no announced speech, and an empty capture."""
     log = work / "agent/agent.events.jsonl"
     # An agent that never spoke may have had nothing to log.
-    events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    lines = read_file(log, "agent events").splitlines() if log.is_symlink() or log.exists() else []
+    events = [json.loads(line) for line in lines]
     if any(event.get("event") == "first_audio" for event in events):
         raise mismatch("first_audio", "absent", "present", "the agent announced a reply that it never synthesized")
-    if len(read_wav(work / "caller/downlink.wav")):
+    reply = work / "caller/downlink.wav"
+    if reply.is_symlink() or not reply.is_file():
+        raise ValueError("missing or symlinked downlink.wav")
+    if len(read_wav(reply)):
         raise mismatch("downlink.wav", "empty", "samples", "the caller captured a reply that the agent never sent")
 
 
@@ -333,8 +349,8 @@ def verify_detection(backend: dict, adapter: dict) -> None:
 
 def merge_roles(work: Path, target: str, *, nonrecovery: bool = False) -> dict:
     """Combine observations at the senders, rejecting conflicting session data."""
-    caller = json.loads((work / "caller/caller.json").read_text())
-    agent = json.loads((work / "agent/agent.json").read_text())
+    caller = read_json(work / "caller/caller.json", "caller manifest")
+    agent = read_json(work / "agent/agent.json", "agent manifest")
     if caller.get("mode") != "sender" or agent.get("mode") not in ("agent", "receiver"):
         raise mismatch("mode", "sender and agent/receiver", (caller.get("mode"), agent.get("mode")), "invalid roles")
     shared = ("adapter", "transport", "topology", "codec", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms")
@@ -377,7 +393,7 @@ def merge_roles(work: Path, target: str, *, nonrecovery: bool = False) -> dict:
              "uplink_asset_id", "downlink_asset_id", "echo_gain", *AEC_KEYS}
     for role in ("caller", "agent"):
         path = work / role / f"{role}.metadata.json"
-        values = json.loads(path.read_text())
+        values = read_json(path, f"{role} metadata")
         if not isinstance(values, dict):
             raise ValueError(f"{role} metadata must be an object")
         forbidden = owned & values.keys()
