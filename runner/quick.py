@@ -206,7 +206,8 @@ def render_summary(root: Path, compare: Path | None = None, plan: QuickPlan | No
 
 
 def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (), baseline: bool = False,
-              resume: bool = False, keep_failed: bool = False, compare: Path | None = None) -> str:
+              resume: bool = False, keep_failed: bool = False, compare: Path | None = None,
+              cache: Path | None = None) -> str:
     """Run seed 1 for the selected cells, then return the terminal summary."""
     plan = select_plan(suite, adapters, baseline)
     _check_native_override(plan.voice)
@@ -214,11 +215,15 @@ def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (),
     if compare is not None and not compare.is_dir():
         raise FileNotFoundError(compare)
     if plan.av:
-        av_runner.run(output / "av", adapter=plan.av, scenario=AV_SCENARIOS, seeds=(1,),
-                      keep_failed=keep_failed, resume=resume)
+        options = dict(adapter=plan.av, scenario=AV_SCENARIOS, seeds=(1,), keep_failed=keep_failed, resume=resume)
+        if cache is not None:
+            options["cache"] = cache
+        av_runner.run(output / "av", **options)
     if plan.voice:
-        voice_runner.run_voice(output / "voice", adapter=plan.voice, profile=VOICE_PROFILES, seeds=(1,),
-                               keep_failed=keep_failed, resume=resume)
+        options = dict(adapter=plan.voice, profile=VOICE_PROFILES, seeds=(1,), keep_failed=keep_failed, resume=resume)
+        if cache is not None:
+            options["cache"] = cache
+        voice_runner.run_voice(output / "voice", **options)
     summary, result = _summary(output, compare, plan)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:

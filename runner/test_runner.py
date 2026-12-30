@@ -310,7 +310,7 @@ class Runner(Folder):
     def test_quick_av_does_not_unpack_voice_model(self):
         with (patch.object(sys, "argv", ["quick", "--suite", "av"]),
               patch.object(quick, "check_support"), patch.object(quick, "exclusive", return_value=nullcontext()),
-              patch.object(quick, "run_quick"), patch.object(quick.voice_runner, "model_dir") as model,
+              patch.object(quick, "run_quick", autospec=True), patch.object(quick.voice_runner, "model_dir") as model,
               patch.object(quick.perceptual, "prefetch") as prefetch):
             quick.main()
         model.assert_not_called()
