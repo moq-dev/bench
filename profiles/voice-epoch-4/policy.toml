@@ -19,6 +19,7 @@ swept_max_latency_ms = [100, 5000]
 tts_speed = 6
 # Each seed, in order, starts its dropouts this much later or earlier than the scenario says. Otherwise every seed
 # meets TCP's 200 ms retransmission timer at the same point of its backoff, and their spread says nothing.
+# A scenario may hold its own list.
 uplink_blackout_start_offsets_ms = [0, 150, 350]
 tts_blackout_after_ttfa_offsets_ms = [-150, 0, 100]
 uplink_asset_id = "caller-turn-01"
@@ -69,21 +70,44 @@ anchor = "utterance"
 up = { delay = "30ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
 down = { delay = "30ms" }
 
-[scenarios.tts-blackout-500]
+# Replies drop for as long as the caller does, so the two halves of a call can be compared.
+# A start dropout begins with the first synthesized speech, which no seed can move earlier.
+[scenarios.tts-blackout-500-start]
+anchor = "first-audio"
+kind = "downlink-blackout"
+direction = "down"
+blackout_ms = 500
+after_ttfa_ms = 0
+placement = "start"
+tts_blackout_after_ttfa_offsets_ms = [0, 0, 0]
+up = { delay = "20ms" }
+down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+[scenarios.tts-blackout-500-mid]
 anchor = "first-audio"
 kind = "downlink-blackout"
 direction = "down"
 blackout_ms = 500
 after_ttfa_ms = 500
+placement = "mid"
 up = { delay = "20ms" }
 down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
-# As long as the caller's long dropout, so the two halves of a call can be compared.
-[scenarios.tts-blackout-1500]
+[scenarios.tts-blackout-1500-start]
+anchor = "first-audio"
+kind = "downlink-blackout"
+direction = "down"
+blackout_ms = 1500
+after_ttfa_ms = 0
+placement = "start"
+tts_blackout_after_ttfa_offsets_ms = [0, 0, 0]
+up = { delay = "20ms" }
+down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
+[scenarios.tts-blackout-1500-mid]
 anchor = "first-audio"
 kind = "downlink-blackout"
 direction = "down"
 blackout_ms = 1500
 after_ttfa_ms = 500
+placement = "mid"
 up = { delay = "20ms" }
 down = { delay = "20ms", rate = { bits_per_second = 1000000, burst = 1500, queue = "500ms" } }
 [scenarios.nat-rebind]

@@ -50,10 +50,11 @@ Implementation steps:
     objective capture integrity gates (`AGENTS.md` Rule 4) AND scores
     `buzz_ms == 0` on clean rows (`#251`), with verified 16 kbps Opus and
     telephone-band ViSQOL rejection.
-  - `nat-rebind` verifies kernel `veth-c` rotation (`10.231.0.1 -> 10.231.0.3`),
-    preserves stack-observed `rebind_detected_ms` (even when `rebinds == 0`,
-    or `null` when undetected), and scores non-migrating stacks honestly
-    without voiding the run (`#248`).
+  - `nat-rebind` (`recovery_timeout_ms = 8000` per `#312`) verifies kernel `veth-c` rotation (`10.231.0.1 -> 10.231.0.3`),
+    gives Chrome ~3 s of headroom past its ~6.1 s disconnect + 0.3 s ICE restart
+    without coin-flipping on the deadline, preserves stack-observed
+    `rebind_detected_ms` (even when `rebinds == 0`, or `null` when undetected),
+    and scores non-migrating stacks honestly without voiding the run (`#248`).
   - Uplink `blackout-*` (`start_ms` offsets `[0, 150, 350]` ms, swept across
     `[100, 1000, 5000]`), mid-reply `tts-blackout-{500,1500}-mid`
     (`after_ttfa_ms = 500`, offsets `[-150, 0, 100]` ms), and start-of-reply
@@ -82,8 +83,11 @@ Implementation steps:
     evidence records the LiveKit single-factor controls and valid MoQ JS seeds
     1 through 3. WER failure is repeatable, but the entity ranking remains open
     until the browser sweep is incorporated in the cutover rehearsal.
-  - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`) and
-    `speech_arrived_ms` shows zero intra-chunk discount on zero-backlog speech.
+  - Month abbreviations (`Aug` / `August`) normalize cleanly (`#252`),
+    `speech_arrived_ms` shows zero intra-chunk discount on zero-backlog speech,
+    exact 2 ms playout waits use nanosecond-rounded `audio.unbroken()` (`#302`),
+    and `voice-moq-js` completes all seeds cleanly on dedicated `nixos`
+    following PR `#280`'s teardown and concurrency fixes.
   - Rows that can skip late speech run every caller test at 100 ms, 1 s (the
     default) and 5 s, and caller (`mid`/`end`) and reply (`start`/`mid`)
     dropouts both last 0.5 and 1.5 s (32 profiles / 207 cells total; `#269`,
@@ -133,8 +137,8 @@ Implementation steps:
 ## Required
 
 - [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
-- [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) must land before rehearsal
-- [Voice Epoch 4: add reply added-delay metric and start-of-reply dropouts](/quest/m3/voice-epoch-4-reply-dropout-metrics.md) - start + mid reply dropouts and `downlink.added_delay_ms` (`#269`) must land before Epoch 4 rehearsal
+- [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) and `recovery_timeout_ms = 8000` (`#312`) must land before rehearsal
+- [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - Epoch 4 exact-2 ms rounding fix (`#302`) must land before rehearsal
 
 ## Hosts
 
@@ -151,3 +155,5 @@ Implementation steps:
 - [moq-dev/bench#251](https://github.com/moq-dev/bench/issues/251) - pilot vs. `buzz_ms`
 - [moq-dev/bench#252](https://github.com/moq-dev/bench/issues/252) - month abbreviations
 - [moq-dev/bench#269](https://github.com/moq-dev/bench/issues/269) - reply dropout added-delay metric and start/mid placements
+- [moq-dev/bench#302](https://github.com/moq-dev/bench/issues/302) - exact 2 ms wait rounding in `grader/audio.py:unbroken()`
+- [moq-dev/bench#312](https://github.com/moq-dev/bench/issues/312) - raise Voice Epoch 4 `recovery_timeout_ms` to 8000 ms for Chrome headroom
