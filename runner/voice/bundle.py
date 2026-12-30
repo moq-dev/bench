@@ -12,7 +12,7 @@ from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUITE, validate
 from .. import common as evidence
-from .contract import VoiceManifest, rebound_ms, verify_adapter, verify_handoffs
+from .contract import VoiceManifest, read_json, rebound_ms, verify_adapter, verify_handoffs
 from .impairment import ImpairmentReport, verify_impairment, verify_wire_series
 from .matrix import (POLICY, TTS_SPEED, VOICE_DEFAULT_LATENCY_MS, VOICE_DEFAULT_MIN_LATENCY_MS, VOICE_ROWS,
                      VOICE_SEEDS, VoiceCell, gated, latency_budget, min_latency_budget, scenario_policy, voice_matrix)
@@ -68,7 +68,7 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     policy = scenario_policy(cell.profile)
     direction = policy["direction"]
     backend = path / "backend.json"
-    report = json.loads(backend.read_text())
+    report = read_json(backend, "Voice backend report")
     rebind = policy["kind"] == "nat-rebind"
     manifest = verify_adapter(
         path / "adapter.json", VOICE_ROWS[cell.adapter], mode=cell.mode, max_latency_ms=latency, min_latency_ms=floor,

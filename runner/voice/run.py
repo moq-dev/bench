@@ -22,7 +22,7 @@ from ..netns import UNSHARE, check_support, checked, mismatch
 from ..stamped import voice_inputs
 from ..supervisor import clean_env, ctimes, launch
 from .bundle import index, verify_call, verify_seed
-from .contract import merge_roles, verify_synthesis
+from .contract import merge_roles, read_json, verify_synthesis
 from .impairment import write_impairment_report
 from .inputs import role_inputs
 from .presentation import present
@@ -43,6 +43,7 @@ def capture(row, latency, source, work, *, policy, profile, min_latency=VOICE_DE
     if not program.is_file() or not os.access(program, os.X_OK):
         raise FileNotFoundError(program)
     runner_dir = Path(tempfile.mkdtemp(dir=work.parent))
+    failed = False
     try:
         (runner_dir / "profile.toml").write_text(profile)
         # Short, private scratch paths keep Chromium and PulseAudio within the Unix socket limit.
@@ -65,11 +66,23 @@ def capture(row, latency, source, work, *, policy, profile, min_latency=VOICE_DE
                    config=config, relay=work / "agent/relay.log")
             if ctimes(inputs) != before:
                 raise ValueError("adapter changed its staged Voice inputs")
+    except BaseException:
+        failed = True
+        raise
     finally:
         # Restore the diagnostic and grader layout only after the endpoints have exited.
-        runner_dir.rename(work / "evidence")
+        try:
+            runner_dir.rename(work / "evidence")
+        except OSError:
+            if not failed:
+                raise
+            import shutil
+            shutil.rmtree(runner_dir, ignore_errors=True)
     for name in ("wire_bytes_series.jsonl", "backend.json"):
-        (work / "evidence" / name).rename(work / name)
+        path = work / "evidence" / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"missing or symlinked Voice evidence {name}")
+        path.rename(work / name)
     return reply_ms
 
 
@@ -86,7 +99,7 @@ def record(cell, seed, source: Path, work: Path, max_latency_ms: int,
         raise ValueError(f"min_latency_ms ({floor}) must not exceed max_latency_ms ({latency})")
     reply_ms = capture(row, latency, source, work, policy=policy, profile=cell.profile_text(seed),
                        min_latency=floor, keep_failed=keep_failed)
-    report = json.loads((work / "backend.json").read_text())
+    report = read_json(work / "backend.json", "Voice backend report")
     if report["backend"] != "linux-netem":
         raise mismatch("backend", "linux-netem", report.get("backend"), "unexpected Voice impairment backend")
     metadata = merge_roles(work, report["target"])

@@ -17,6 +17,20 @@ from ..netns import verify_backend
 from .matrix import AEC_KEYS, VOICE_EPOCH, VoiceRow
 
 
+def read_file(path: Path, label: str) -> str:
+    """Read endpoint evidence only when the adapter published a regular file."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"missing or symlinked {label}")
+    return path.read_text()
+
+
+def read_json(path: Path, label: str) -> dict:
+    value = json.loads(read_file(path, label))
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be an object")
+    return value
+
+
 @dataclass(frozen=True)
 class VoiceManifest:
     """Validated observations captured from the live media session."""
@@ -113,9 +127,7 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
                    expected_interface: str | None = None, require_rebind: bool = False,
                    rebind_at_ms: float | None = None, diagnostic: bool = False) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
-    data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict):
-        raise mismatch("adapter.json", "object", type(data).__name__, "invalid adapter manifest")
+    data = read_json(Path(path), "adapter manifest")
     required = {
         "adapter": expected.name, "mode": mode, "transport": expected.transport,
         "codec": expected.codec, "topology": expected.topology,
@@ -260,9 +272,9 @@ TTS_STALL_MS = 500
 
 def verify_synthesis(work: Path, *, transport: str, reply_ms: float, speed: float) -> None:
     """Require the agent's observed chunk hand-offs to follow the shared synthesis schedule."""
-    handoffs = json.loads((work / "agent.json").read_text()).get("tts_handoff_ms")
+    handoffs = read_json(work / "agent.json", "agent manifest").get("tts_handoff_ms")
     verify_handoffs(handoffs, transport=transport, reply_ms=reply_ms, speed=speed)
-    events = [json.loads(line) for line in (work / "agent.events.jsonl").read_text().splitlines()]
+    events = [json.loads(line) for line in read_file(work / "agent.events.jsonl", "agent events").splitlines()]
     first = [event["monotonic_ms"] for event in events if event.get("event") == "first_audio"]
     if len(first) != 1 or type(first[0]) not in (int, float) or not abs(first[0] - handoffs[0]) <= 1:
         raise mismatch("first_audio", handoffs[0], first, "first_audio is not the first synthesized chunk's hand-off")
@@ -296,8 +308,8 @@ def verify_handoffs(handoffs, *, transport: str, reply_ms: float, speed: float, 
 
 def merge_roles(work: Path, target: str) -> dict:
     """Combine observations at the senders, rejecting conflicting session data."""
-    caller = json.loads((work / "caller/caller.json").read_text())
-    agent = json.loads((work / "agent/agent.json").read_text())
+    caller = read_json(work / "caller/caller.json", "caller manifest")
+    agent = read_json(work / "agent/agent.json", "agent manifest")
     if caller.get("mode") != "sender" or agent.get("mode") not in ("agent", "receiver"):
         raise mismatch("mode", "sender and agent/receiver", (caller.get("mode"), agent.get("mode")), "invalid roles")
     shared = ("adapter", "transport", "topology", "codec", "negotiated_codec", "sample_rate_hz", "channels", "max_latency_ms")
@@ -341,7 +353,7 @@ def merge_roles(work: Path, target: str) -> dict:
              "uplink_asset_id", "downlink_asset_id", "echo_gain", *AEC_KEYS}
     for role in ("caller", "agent"):
         path = work / role / f"{role}.metadata.json"
-        values = json.loads(path.read_text())
+        values = read_json(path, f"{role} metadata")
         if not isinstance(values, dict):
             raise ValueError(f"{role} metadata must be an object")
         forbidden = owned & values.keys()
