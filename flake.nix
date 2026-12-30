@@ -69,26 +69,9 @@
             withChromiumHeadlessShell = false;
           }}";
           # Enable moq's pure-Rust H.264 encoder on GPU-less hosts.
-          moq-cli = moq.packages.${system}.moq.overrideAttrs (
-            old:
-            let
-              feature = "kodecs-h264-encode";
-              buildFeatures = old.buildFeatures ++ [ feature ];
-              flags = features: "--features ${pkgs.lib.concatStringsSep "," features}";
-            in
-            {
-              inherit buildFeatures;
-              # Before moq#14524 the build phase embeds the original features. Delete this once the
-              # pin is newer. Only this attribute may read old.buildPhase, which newer revisions
-              # derive from the final buildFeatures.
-              buildPhase =
-                if pkgs.lib.hasInfix feature old.buildPhase then
-                  old.buildPhase
-                else
-                  assert pkgs.lib.hasInfix (flags old.buildFeatures) old.buildPhase;
-                  pkgs.lib.replaceString (flags old.buildFeatures) (flags buildFeatures) old.buildPhase;
-            }
-          );
+          moq-cli = moq.packages.${system}.moq.overrideAttrs (old: {
+            buildFeatures = old.buildFeatures ++ [ "kodecs-h264-encode" ];
+          });
           # The modules are fixed-output, so they only fit the lockfile they were hashed from. An
           # overridden moq with another lockfile supplies its own installed node_modules, which
           # adapters/moq-js-build requires.

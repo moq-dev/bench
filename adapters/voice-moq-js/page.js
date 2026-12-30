@@ -72,7 +72,7 @@ async function converse(options, watch) {
 	const dialed = performance.now();
 	const connection = new Publish.Net.Connection({
 		url: new URL(options.url),
-		websocket: { enabled: false },
+		websocket: false,
 		webtransport: {
 			serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(options.pin) }],
 		},

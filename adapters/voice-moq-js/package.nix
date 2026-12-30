@@ -7,7 +7,7 @@
 }:
 let
   # The moq lockfile that outputHash was computed from. Update both together.
-  lockHash = "b55ef4d97b7ced2239ac9e35c8ee1f8b28d8b7534db70b2a0ac82c28ec601220";
+  lockHash = "90680f3b9977ece34185fbdd3d1348256add3b53ebeba4cf8b657c7329177ebc";
 in
 stdenvNoCC.mkDerivation {
   name = "voice-moq-js-modules-${builtins.substring 0 8 lockHash}";

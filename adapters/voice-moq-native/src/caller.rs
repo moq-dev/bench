@@ -80,7 +80,7 @@ async fn connected(
             &incoming,
         )
         .await?;
-        eprintln!("connected from {:?}", connection.observed_address());
+        eprintln!("connected from {:?}", connection.monitor().observed_address());
         // The replaced connection is dropped only now, so the broadcasts never go offline between.
         current.send_replace(Some(connection));
         loop {
@@ -157,9 +157,17 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         .await?
         .clone()
         .context("never connected")?;
-    let local = connection
-        .observed_address()
+    let observation = connection.monitor().state();
+    let local = observation
+        .observed_address
         .context("the peer never reported our address")?;
+    let (transport, protocol) = match observation.phase {
+        moq_tokio::connection::Phase::Connected { transport, version, .. }
+        | moq_tokio::connection::Phase::Migrating { transport, version, .. } => {
+            (transport.as_str(), version.to_string())
+        }
+        _ => anyhow::bail!("connection is not serving"),
+    };
     let topology = match args.adapter {
         Adapter::MoqNativeDirect => "direct",
         Adapter::MoqNativeRelay => "relay",
@@ -167,7 +175,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let manifest = json!({
         "adapter": args.adapter.name(),
         "mode": "sender",
-        "transport": connection.transport().context("no transport")?.as_str(),
+        "transport": transport,
         "codec": played.negotiated.codec,
         "negotiated_codec": played.negotiated.codec,
         "topology": topology,
@@ -185,7 +193,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         "aec_mode": "none",
         "hop": {"local": local.to_string(), "remote": args.impairment_endpoint.to_string()},
         "media_interface": self::interface(local.ip())?,
-        "protocol": connection.version().map(|version| version.to_string()),
+        "protocol": protocol,
         "connects": connection.connects(),
         "encoded_bytes": {"up": traffic.sent()},
         "versions": {"moq": crate::moq_revision()?},

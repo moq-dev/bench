@@ -81,7 +81,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                     .await?;
             tokio::spawn(watch(
                 relay.clone(),
-                connection.observed_address(),
+                connection.monitor().observed_address(),
                 peers.clone(),
                 observed,
             ));

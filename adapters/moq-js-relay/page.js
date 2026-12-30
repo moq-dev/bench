@@ -43,7 +43,7 @@ window.connect = async ({ endpoint, pin }) => {
 	offset = await media.monotonic();
 	connection = new Publish.Net.Connection({
 		url: new URL(`https://${endpoint}/`),
-		websocket: { enabled: false },
+		websocket: false,
 		webtransport: { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(pin) }] },
 	});
 	failed(connection.error);
