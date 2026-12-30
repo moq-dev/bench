@@ -28,7 +28,7 @@ run = "quest check"
 
 [tests.epochs]
 tier = "pr"
-paths = ["test_epochs.py", "profiles/**", "grader/**", "runner/__init__.py", "runner/matrix.py", "runner/common.py", "flake.lock", "site/src/lib/data.ts"]
+paths = ["test_epochs.py", "profiles/**", "grader/**", "runner/__init__.py", "runner/matrix.py", "runner/common.py", "runner/host.py", "flake.lock", "site/src/lib/data.ts"]
 run = "python3 -m unittest -v test_epochs"
 
 [tests.grader]
