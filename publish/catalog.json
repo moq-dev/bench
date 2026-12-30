@@ -20,10 +20,7 @@
     "moq-js-relay": {"label": "MoQ JS Relay", "stack": "Chromium, moq-relay, Chromium"},
     "webrtc-chrome-p2p": {"label": "Chrome WebRTC P2P", "stack": "Chromium to Chromium"},
     "webrtc-livekit-sfu": {"label": "LiveKit SFU", "stack": "Chromium, LiveKit, Chromium"},
-    "webrtc-mediasoup-sfu": {"label": "mediasoup SFU", "stack": "Chromium, mediasoup, Chromium"},
-    "moq-js-ws": {"label": "MoQ JS QMux WebSocket", "stack": "Chromium, moq-relay, Chromium"},
-    "hls-classic": {"label": "Classic HLS", "stack": "moq-relay, moq export hls, hls.js"},
-    "hls-ll": {"label": "Low-Latency HLS", "stack": "moq-relay, moq export hls, hls.js"}
+    "webrtc-mediasoup-sfu": {"label": "mediasoup SFU", "stack": "Chromium, mediasoup, Chromium"}
   },
   "notes": [
     {"suites": ["livetok-parity", "bufferbloat"], "about": "For exact LiveTok parity, bw-drop adds 0 ms propagation delay (about 0 ms unloaded loopback RTT). Cellular step (cellular-step) adds 20 ms each way and A/V bloat (av-bloat) adds 10 ms each way."},

@@ -184,8 +184,9 @@ async function watchDials(context, page, endpoint, transport, fail) {
 	cdp.on('Network.webSocketHandshakeResponseReceived', ({ requestId }) => established.set(requestId, true));
 	cdp.on('Network.requestWillBeSent', ({ request }) => {
 		const url = new URL(request.url);
-		if (!["hls-tcp", "ll-hls-tcp"].includes(transport)
-			|| ["127.0.0.1", "localhost"].includes(url.hostname)) return;
+		if (!["http:", "https:"].includes(url.protocol)
+			|| !["hls-tcp", "ll-hls-tcp"].includes(transport)
+			|| !/\.(?:m3u8|m3u|m4s|mp4|ts)(?:$|[?#])/.test(url.pathname)) return;
 		if (url.host !== endpoint) fail(Error(`unexpected HLS request ${request.url}`));
 		dials.remote = url.host;
 	});

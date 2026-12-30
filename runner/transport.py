@@ -57,7 +57,8 @@ SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audi
 def verify_role(cell: Cell, role: str, observed: dict):
     """Apply the same ownership rules to a live role and its retained evidence."""
     row = ROWS[cell.adapter]
-    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
+    expected_transport = row.peer_transport if role == "peer" and row.peer_transport else row.transport
+    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=expected_transport)
     components = row.peer_components if role == "peer" else row.impaired_components
     bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
     if not isinstance(observed, dict):
@@ -121,7 +122,10 @@ def merge(cell: Cell, impaired: dict, peer: dict):
     merged = peer | impaired
     # Only split sections may contribute distinct keys. In particular the two
     # codec observations, when present, must agree as complete values.
-    for key in (peer.keys() & impaired.keys()) - {path}:
+    duplicate = (peer.keys() & impaired.keys()) - {path}
+    if row.topology == "playback-relay":
+        duplicate.discard("transport")
+    for key in duplicate:
         near, far = impaired[key], peer[key]
         if key in SPLIT:
             if not isinstance(near, dict) or not isinstance(far, dict) or any(
@@ -140,7 +144,10 @@ def verify_peer(cell: Cell, manifest: dict):
     peer = manifest.get("peer")
     verify_role(cell, "peer", peer)
     path = route_key(row)
-    for key in peer.keys() - {path}:
+    keys = peer.keys() - {path}
+    if row.topology == "playback-relay":
+        keys.discard("transport")
+    for key in keys:
         far, merged = peer[key], manifest.get(key)
         # merge() joins these by field, so the peer holds only its own share.
         if key in SPLIT and isinstance(far, dict) and isinstance(merged, dict):
@@ -154,6 +161,14 @@ def media_flow(cell, report):
     """Select the flow carrying the clip, not a parallel hedged QUIC dial."""
     paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
     return netns.primary_flow(paths, cell.direction)
+
+
+def media_flow_bytes(cell, report):
+    """Count all established TCP connections to one HLS endpoint."""
+    paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
+    if ROWS[cell.adapter].transport in {"hls-tcp", "ll-hls-tcp"}:
+        return sum(flow[cell.direction] for flow in paths)
+    return netns.primary_flow(paths, cell.direction)[cell.direction]
 
 
 def verify_tcp_hop(row, hop, flow):
@@ -291,7 +306,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     crossed = report[cell.direction]["bytes"]
     if type(encoded) is not int or encoded <= 0 or 2 * crossed < encoded:
         raise mismatch(f"encoded_bytes.{cell.direction}", f"0 < bytes <= {2 * crossed}", encoded, "invalid or bypassed media")
-    if 2 * flow[cell.direction] < encoded:
+    if 2 * media_flow_bytes(cell, report) < encoded:
         raise mismatch("flow bytes", f">= {encoded / 2}", flow, "media bypassed the selected flow")
     counts = scored(cell, report)
     if wire is not None:
@@ -450,7 +465,7 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             args += ["--min-latency-ms", str(min_latency_ms)]
         if max_latency_ms is not None:
             args += ["--max-latency-ms", str(max_latency_ms)]
-        if row.transport in {"websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
+        if role == "impaired" and row.transport in {"websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
             args += ["--transport", row.transport]
         if (role == "impaired") == (mode == "sender"):
             args += ["--input-video", source / "video.y4m", "--input-audio", source / "audio.wav"]

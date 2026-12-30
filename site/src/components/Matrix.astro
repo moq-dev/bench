@@ -88,8 +88,8 @@ function cells(adapter: string, scenario: string): (CellRef & { span: number })[
 								if (!found.length) {
 									return [
 										<td colspan={modes.length}>
-											<span class="unsupported" title="This stack does not enforce this workload's latency bounds">
-												No bound
+											<span class="unsupported" title="No measurement is available for this cell">
+												Not measured
 											</span>
 										</td>,
 									];

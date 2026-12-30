@@ -12,6 +12,7 @@
 	--webrtc: #f47230;
 	--moq: #257de0;
 	--websocket: #00b894;
+	--hls: #a855f7;
 	/* What a chart draws with. Inside `data-protocol` it is that protocol's color. */
 	--pen: #3c4f78;
 	--pen-2: var(--soft);
@@ -39,6 +40,7 @@
 		--webrtc: #e76624;
 		--moq: #338ced;
 		--websocket: #00a888;
+		--hls: #9333ea;
 		--pen: #b3c3e4;
 		--focus: #338ced;
 		--gap: #24304b;
@@ -59,6 +61,10 @@
 
 [data-protocol="websocket"] {
 	--pen: var(--websocket);
+}
+
+[data-protocol="hls"] {
+	--pen: var(--hls);
 }
 
 *,

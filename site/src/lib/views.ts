@@ -106,7 +106,7 @@ export const ONCE =
 const SERVED = ["sfu", "relay", "playback-relay"];
 
 /** What a stack speaks, in the order every page lists them. Each has one color, which global.css sets by `data-protocol`. */
-export const PROTOCOLS = { webrtc: "WebRTC", moq: "MoQ", websocket: "WebSocket" } as const;
+export const PROTOCOLS = { webrtc: "WebRTC", moq: "MoQ", websocket: "WebSocket", hls: "HLS" } as const;
 export type Protocol = keyof typeof PROTOCOLS;
 const CARRIERS: Record<string, Protocol> = {
 	"webrtc-udp": "webrtc",
@@ -114,8 +114,8 @@ const CARRIERS: Record<string, Protocol> = {
 	webtransport: "moq",
 	websocket: "websocket",
 	"websocket-tcp": "websocket",
-	"hls-tcp": "websocket",
-	"ll-hls-tcp": "websocket",
+	"hls-tcp": "hls",
+	"ll-hls-tcp": "hls",
 };
 
 export function protocol({ transport }: Pick<Adapter, "transport">): Protocol {

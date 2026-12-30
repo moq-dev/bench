@@ -59,7 +59,7 @@ class Row:
     can_cap_max: bool = True
     can_decoupled: bool = True
     supported_scenarios: tuple[str, ...] | None = None
-    min_epoch: int = 1
+    peer_transport: Transport | None = None
     # Transport and presentation are independent. Canvas capture is explicit.
     canvas: bool = False
 
@@ -112,21 +112,6 @@ ROWS = {
     "webrtc-mediasoup-sfu": Row("webrtc-udp", "sfu", ("chromium", "mediasoup-client"),
                                 ("chromium", "mediasoup-client", "mediasoup"), "browser", can_cap_max=False),
 }
-
-# Registered only when the staged Epoch 2 selector is active. Epoch 1's
-# published matrix remains unchanged until cutover.
-if registry.SELECTED.number >= 2:
-    ROWS.update({
-    "moq-js-ws": Row("websocket-tcp", "playback-relay", ("moq", "chromium"),
-                      ("moq", "moq-relay"), "browser", supported_scenarios=("clean", "av-bloat", "cellular-step"),
-                      min_epoch=2, canvas=True),
-    "hls-classic": Row("hls-tcp", "playback-relay", ("moq", "moq-relay", "hls.js", "chromium"),
-                        ("moq", "moq-relay"), "browser", can_floor_min=False, can_cap_max=False,
-                        supported_scenarios=("clean", "av-bloat", "cellular-step"), min_epoch=2),
-    "hls-ll": Row("ll-hls-tcp", "playback-relay", ("moq", "moq-relay", "hls.js", "chromium"),
-                  ("moq", "moq-relay"), "browser", can_floor_min=False, can_cap_max=False,
-                  supported_scenarios=("clean", "av-bloat", "cellular-step"), min_epoch=2),
-    })
 
 @dataclass(frozen=True)
 class Cell:
@@ -194,8 +179,7 @@ def matrix():
         for scenario in scenarios:
             budget = scenario_budget(scenario)
             for adapter, row in ROWS.items():
-                if (registry.SELECTED.number < row.min_epoch or not row.supports_scenario(scenario)
-                        or not row.supports_budget(*budget)):
+                if not row.supports_scenario(scenario) or not row.supports_budget(*budget):
                     continue
                 for mode in row.modes(scenario):
                     yield Cell(adapter, group, scenario, mode)
