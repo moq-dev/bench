@@ -88,8 +88,16 @@ down.count_egress(cross_traffic=True)
 traffic = netns.CrossTraffic("peer", "up", profile, links)
 start, stop = netns.now() + 100, netns.now() + 10100
 traffic.start(start, stop)
+queue = netns.cross_traffic_queue_bytes(profile)
+ramp_ms, trough = None, queue
 while netns.now() < stop:
-    traffic.sample({"up": up.counters(), "down": down.counters()})
+    reading = {"up": up.counters(), "down": down.counters()}
+    traffic.sample(reading)
+    backlog = netns.bottleneck_qdisc(reading["up"]["qdiscs"])["backlog"]
+    if ramp_ms is None and backlog >= .4 * queue:
+        ramp_ms = netns.now() - traffic.scheduled_start_ms
+    if ramp_ms is not None:
+        trough = min(trough, backlog)
     select.select([], [], [], .05)
 # Keep the observer live across the sender stop edge.  The sink's RST handling
 # must not turn a normal stop into a rejected-peer failure.
@@ -102,10 +110,13 @@ snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)
 offered = netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"]
 delivered = netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"]
 traffic.evidence(offered, delivered)
-print(traffic.peak_backlog_bytes, offered, delivered)
+print(traffic.peak_backlog_bytes, int(ramp_ms or -1), trough, offered, delivered)
 '''
-        peak, offered, delivered = map(int, in_netns("-c", script).strip().split())
+        peak, ramp_ms, trough, offered, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 400_000)
+        self.assertGreaterEqual(ramp_ms, 0)
+        self.assertLess(ramp_ms, 10_000)
+        self.assertGreaterEqual(trough, 200_000)
         self.assertGreater(offered, 0)
         self.assertGreater(delivered, 0)
 
@@ -196,9 +207,14 @@ media.bind((netns.IMPAIRED_IP, 50001))
 payload = bytes(1200)
 for _ in range(20):
     media.sendto(payload, (netns.PEER_IP, 50000))
-time.sleep(.2)
-with_media = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
-with_counts = netns.cross_traffic_counters(with_media, "up")
+expected = (len(payload) + 20 + 8 + netns.ETHERNET) * 20
+deadline = time.monotonic() + 1.5
+while True:
+    with_media = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
+    with_counts = netns.cross_traffic_counters(with_media, "up")
+    if with_counts["media_delivered"]["bytes"] >= expected or time.monotonic() >= deadline:
+        break
+    time.sleep(.05)
 for _ in range(20):
     traffic.sample({"up": up.counters(), "down": down.counters()})
     select.select([], [], [], .05)
