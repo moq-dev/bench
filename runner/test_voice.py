@@ -494,9 +494,11 @@ class VoiceRunner(Isolated):
 
     @on_linux
     @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
-    @patch.object(matrix.VoiceRow, "executable", FIXTURE)
     @graded_by(fixture_grade)
     def test_run_voice_media_paths(self):
+        # host.monitor takes one snapshot per second. Run two periods of real
+        # traffic so one snapshot falls inside both endpoints' lifetimes.
+        self.enterContext(patch.object(matrix.VoiceRow, "executable", self.fixture(seconds=2)))
         for name in ("ws-opus", "moq-native-direct", "moq-js-direct"):
             with self.subTest(name=name), blame_host():
                 output = self.root / name
