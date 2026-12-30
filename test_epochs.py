@@ -25,14 +25,14 @@ class Epochs(unittest.TestCase):
         for name, digest in LOCK.items():
             with self.subTest(path=name):
                 verify_digest(ROOT / name, digest)
-        # Staged epochs can still change. A/V joins the lock at first publication.
-        published = [epoch for number, epoch in registry.EPOCHS.items() if number <= registry.ACTIVE and epoch.published]
-        self.assertEqual({epoch.policy for epoch in published}, LOCK.keys())
-        for epoch in published:
+        # A staged epoch can still change, and one that was never published has nothing to protect.
+        voices = [epoch for number, epoch in registry.EPOCHS.items() if number <= registry.ACTIVE and epoch.published]
+        for epoch in voices:
             registry.policy(epoch)  # Checks both the epoch and its schema against epochs.toml.
-            for path in (ROOT / epoch.policy).parent.rglob("*"):
-                if path.is_file():
-                    self.assertIn(str(path.relative_to(ROOT)), LOCK)
+        folders = [(ROOT / epoch.policy).parent for epoch in voices]
+        folders += [ROOT / f"profiles/epoch-{number}" for number in range(1, av.EPOCH + 1)]
+        files = {str(path.relative_to(ROOT)) for folder in folders for path in folder.rglob("*") if path.is_file()}
+        self.assertEqual(files, LOCK.keys())
 
     def test_changed_historical_profile_fails(self):
         name = registry.EPOCHS[1].policy
