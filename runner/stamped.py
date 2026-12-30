@@ -90,7 +90,14 @@ def av_inputs(cache, program, durations):
     @contextmanager
     def inputs():
         cache.mkdir(parents=True, exist_ok=True)
-        with ExitStack() as stack, tempfile.TemporaryDirectory(dir=cache) as assembled:
+        stamped = cache / "stamped"
+        stamped.mkdir(parents=True, exist_ok=True)
+        for stale in stamped.glob(".assembled-*"):
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
+            else:
+                stale.unlink(missing_ok=True)
+        with ExitStack() as stack, tempfile.TemporaryDirectory(dir=stamped, prefix=".assembled-") as assembled:
             root = Path(assembled)
             for seconds in durations:
                 key = _key((stamp.VIDEO, stamp.SPEECH), (seconds,))
@@ -100,7 +107,10 @@ def av_inputs(cache, program, durations):
                     staged.mkdir()
                     try:
                         subprocess.run([program, staged, "--durations", str(seconds), "--cache", cache], check=True)
-                        (staged / str(seconds)).rename(path)
+                        source = staged / str(seconds)
+                        path.mkdir()
+                        source.joinpath("video.y4m").rename(path / "video.y4m")
+                        source.joinpath("audio.wav").rename(path / "audio.wav")
                     finally:
                         shutil.rmtree(staged, ignore_errors=True)
 

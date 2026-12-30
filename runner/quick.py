@@ -18,6 +18,7 @@ from .matrix import MOQ_REV, ROWS
 from .voice import run as voice_runner
 from .voice.matrix import VOICE_ROWS
 from .netns import check_support
+from .host import exclusive
 
 
 AV_DEFAULT = "moq-native-direct"
@@ -144,6 +145,8 @@ def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str
         report = json.loads(report_path.read_text())
         relative = report_path.relative_to(root).parts
         if report.get("suite") == "voice":
+            if "epoch" in report and report["epoch"] != registry.SELECTED.number:
+                raise ValueError(f"Voice quick report {report_path} belongs to epoch {report['epoch']}, expected {registry.SELECTED.number}")
             if len(relative) < 5:
                 raise ValueError(f"invalid Voice quick report path: {report_path}")
             adapter, profile, mode = relative[-5], relative[-4], relative[-3]
@@ -250,12 +253,15 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true", help="reuse accepted seed-1 evidence")
     parser.add_argument("--keep-failed", action="store_true", help="retain failed captures")
     args = parser.parse_args()
+    plan = select_plan(args.suite, args.adapter or (), args.baseline)
+    _check_native_override(plan.voice)
     check_support()
     if args.cache is not None:
         args.cache = args.cache.expanduser()
-    model_dir = voice_runner.model_dir
-    model_dir(args.cache)
-    perceptual.prefetch(args.cache)
+    with exclusive():
+        if plan.voice:
+            voice_runner.model_dir(args.cache)
+        perceptual.prefetch(args.cache)
     del args.epoch
     run_quick(output=args.output, suite=args.suite, adapters=args.adapter or (), baseline=args.baseline,
               resume=args.resume, keep_failed=args.keep_failed, compare=args.compare, cache=args.cache)

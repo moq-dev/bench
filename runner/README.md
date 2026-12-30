@@ -82,8 +82,8 @@ gets its own suffix. These directories may hold large raw media files.
 
 Use `runner.quick` (`just quick`) when iterating on a local MoQ checkout. It
 runs seed 1 for `moq-native-direct` on A/V (`clean`, `cellular-step`,
-`av-bloat`) and `moq-js-direct` on Voice (`clean`, `blackout-1500-mid`,
-`tts-blackout-2000`, `nat-rebind`).
+`av-bloat`) and `moq-js-direct` on the selected Voice epoch's clean,
+blackout, reply, and NAT-rebind profiles.
 
 ```sh
 nix develop --override-input moq path:../moq --command just quick
@@ -100,9 +100,9 @@ also set `BENCH_MOQ_MODULES`:
 nix develop --override-input moq git+file:///path/to/moq --command env BENCH_MOQ_MODULES=/path/to/moq just quick
 ```
 
-Flags: `--suite av|voice|all`, `--baseline` (adds `webrtc-chrome-p2p` /
-`webrtc-chrome-tuned`), repeatable `--adapter`, `--resume`, `--keep-failed`, and
-`--compare PATH`. The run is diagnostic only, never writes `index.json`, still
+Flags: `--suite av|voice|all`, `--epoch`, `--baseline` (adds `webrtc-chrome-p2p` /
+`webrtc-chrome-tuned`), repeatable `--adapter`, `--cache PATH`, `--resume`,
+`--keep-failed`, and `--compare PATH`. The run is diagnostic only, never writes `index.json`, still
 enforces netem and Clean gates, and prints paired quality, coverage,
 interruption, latency, and recovery metrics. A local flake override is accepted
 for diagnostic runs and recorded in each runtime manifest, except for Voice
@@ -122,10 +122,10 @@ Delta is new minus old. Missing values and unpaired deltas are null. Without
 
 The runners reuse read-only files under `$BENCH_CACHE_DIR/stamped/` (by
 default `~/.cache/moq-bench/stamped/`). The key covers pinned media, stamping
-code and durations. A hit checks every SHA-256 digest against the entry
+code and each duration. A hit checks every SHA-256 digest against the entry
 manifest. An invalid entry or a change during capture aborts the run and
 evicts the entry. The next run stamps fresh inputs. Each distinct A/V duration
-set uses disk space for all its clips. You can remove unused entries between runs.
+is shared by all runs that need it. You can remove unused entries between runs.
 
 ## Batches
 
@@ -133,9 +133,9 @@ Both suites [capture a batch](batch.py) before starting any graders. Each
 batch uses at most one worker per physical core and budgets 2 GB of available
 memory per worker. No grader competes with a live capture.
 
-- **A/V.** Each worker grades one capture. VMAF and x264 each get the number
+- **A/V.** Each worker grades one capture. VMAF and x264 share the number
   of available physical cores divided by the worker count, rounded down to at
-  least one. A single diagnostic worker gets the full core budget. Matched frames go straight to FFmpeg through pipes. Allow 4 GB per
+  least one, with the resulting budget split between them. Matched frames go straight to FFmpeg through pipes. Allow 4 GB per
   capture for raw media (2.9 GB at 70 s), temporary audio, and evidence. Eight
   workers need 32 GB free beyond the stamped inputs and past results.
 - **Voice.** Each batch holds up to 64 captures, allowing 10 MB each for audio,

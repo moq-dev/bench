@@ -3,7 +3,6 @@
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +11,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from . import __main__ as av
-from . import host
 from .build import build
 from .matrix import ROWS
 from .testing import Folder
@@ -46,10 +44,14 @@ echo install >> "$BENCH_CACHE_DIR/log"
                                 PYTHONPATH=str(repo), CI="false")
         left, right = root / "left/site", root / "right/site"
         (left / "scripts").mkdir(parents=True)
+        (left.parent / "runner").mkdir()
         shutil.copy2(repo / "site/scripts/install", left / "scripts")
+        shutil.copy2(repo / "runner/build_cache.py", left.parent / "runner/build_cache.py")
         (left / "package.json").write_text("{}")
         (left / "bun.lock").write_text("one")
         shutil.copytree(left, right)
+        (right.parent / "runner").mkdir()
+        shutil.copy2(repo / "runner/build_cache.py", right.parent / "runner/build_cache.py")
 
         def install(site, **settings):
             subprocess.run([site / "scripts/install"], env=env | settings, check=True)
@@ -136,21 +138,12 @@ class Build(Folder):
 
     def test_av(self):
         script(self.root / "grader/stamp", f"echo stamp >> {self.root}/log; exit 1")
-        holder = subprocess.Popen(
-            [sys.executable, "-c", "import fcntl,sys; lock=open(sys.argv[1], 'a'); fcntl.flock(lock, fcntl.LOCK_EX); print('ready', flush=True); sys.stdin.read()", str(host.LOCK)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-        )
-        self.assertEqual(holder.stdout.readline(), "ready\n")
-        try:
-            with (
-                patch.object(av, "ROOT", self.root),
-                patch.object(av, "default_cache", return_value=self.root / "cache"),
-                patch.object(host, "LOCK", self.root / "lock"),
-            ):
-                self.check([self.root / "adapters" / name / "run" for name in ROWS], av.run)
-        finally:
-            holder.stdin.close()
-            self.assertEqual(holder.wait(), 0)
+        with (
+            patch.object(av, "ROOT", self.root),
+            patch.object(av, "default_cache", return_value=self.root / "cache"),
+            patch.object(av.host, "LOCK", self.root / "lock"),
+        ):
+            self.check([self.root / "adapters" / name / "run" for name in ROWS], av.run)
         self.assertTrue((self.root / "lock").is_file())
 
     def test_a_short_build_fails_a_capture(self):

@@ -56,8 +56,7 @@ def cached(directory, identify, link, build):
                     raise RuntimeError(f"inputs changed while building {name}")
                 _permissions(staged, writable=False, files_writable=directory == "site-modules", root=False)
                 staged.rename(entry)
-                # Tighten the published path as well in case the rename crossed a mount.
-                _permissions(entry, writable=False, files_writable=directory == "site-modules")
+                os.chmod(entry, entry.stat().st_mode & ~0o222)
         elif identify() != name:
             raise RuntimeError(f"inputs changed while waiting for {name}")
         artifact.stat()
