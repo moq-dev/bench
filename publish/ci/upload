@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# The stages of bench.yml's `upload` job. A schedule runs bench.yml from main but this file from release/bench, so
+# whatever depends on the checkout belongs here. Renaming a stage or an input is a cutover (publish/README.md).
+#
+# Reads SUITE, RUN_ID and RUNNER_TEMP, and runs from the root of the checkout. `open` also reads BUNDLE_KEY, while
+# `publish` and `pull` read the R2 token. Packages from a registry never run beside them.
+set -eo pipefail
+
+environment() {
+	source "$RUNNER_TEMP/bench-env"
+}
+
+case ${1:-} in
+prepare)
+	nix print-dev-env .#publish > "$RUNNER_TEMP/bench-env"
+	;;
+open)
+	environment
+	# Validate the entire immutable artifact before writing any member. Stream it
+	# again to avoid keeping a second, unencrypted copy of the run.
+	open_run() {
+		age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
+			python3 -I publish/unpack.py "$@"
+	}
+	open_run
+	open_run --extract "$RUNNER_TEMP/run"
+	unexpected=$(find "$RUNNER_TEMP/run" ! -type f ! -type d -print -quit)
+	[ -z "$unexpected" ]
+	run_dirs=("$RUNNER_TEMP"/run/*/)
+	run_id=$(basename "${run_dirs[0]}")
+	[[ "$run_id" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z-[0-9a-f]{7}$ ]]
+	echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+	;;
+# Its only folder is the run, named after its ID.
+publish)
+	environment
+	python3 -m publish upload --suite "$SUITE" "$RUNNER_TEMP"/run/*/ "$RUNNER_TEMP/run/host.json"
+	;;
+pull)
+	environment
+	python3 -m publish pull "$RUNNER_TEMP/data"
+	;;
+summarize)
+	environment
+	data="$RUNNER_TEMP/data"
+	python3 - "$data" "$SUITE" "$RUN_ID" > "$RUNNER_TEMP/pair" <<'PYTHON'
+import json, sys
+from pathlib import Path
+root, suite, run_id = sys.argv[1:]
+pointer = {"av": "latest.json", "voice": "voice-latest.json"}[suite]
+runs = json.loads((Path(root) / pointer).read_text())["runs"]
+i = next(i for i, entry in enumerate(runs) if entry["run_id"] == run_id)
+if i + 1 < len(runs):
+    current, previous = runs[i:i+2]
+    if all(current[key] == previous[key] for key in ("epoch", "schema_version")):
+        print(previous["run"], current["run"], sep="\n")
+PYTHON
+	mapfile -t pair < "$RUNNER_TEMP/pair"
+	if [ "${#pair[@]}" -eq 0 ]; then
+		echo "No previous run in this epoch and schema." >> "$GITHUB_STEP_SUMMARY"
+		exit 0
+	fi
+	python3 -m publish diff "$data/${pair[0]}" "$data/${pair[1]}" \
+		--out-json "$data/diff.json" --out-md "$data/diff.md"
+	# GitHub limits each step summary to 1 MiB. Both complete reports travel in the data artifact.
+	if [ "$(wc -c < "$data/diff.md")" -le 1048576 ]; then
+		cat "$data/diff.md" >> "$GITHUB_STEP_SUMMARY"
+	else
+		echo "The diff exceeds 1 MiB. See diff.md and diff.json in the data artifact." >> "$GITHUB_STEP_SUMMARY"
+	fi
+	;;
+*)
+	echo "unknown stage: ${1:-}" >&2
+	exit 2
+	;;
+esac

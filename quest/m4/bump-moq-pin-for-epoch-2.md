@@ -38,13 +38,13 @@ Implementation steps:
   pin checks (`MOQ_REV`) pass unchanged.
 - Run live Linux tests for `moq-native`, `moq-js-direct`, `moq-js-relay`, and
   `voice-moq-js`, then run `just check` and `just ci`.
-- **Promote `release/bench` as a pin-bump cutover** (if
-  [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md)
-  has landed): publish or close out any kept sealed run before merging the pin
-  bump, then after merge run green default `rehearse` sweeps on that exact
-  `main` commit for every cron-enabled suite (`av` and `voice`) and
-  fast-forward `release/bench` before the next scheduled cron so `action ==
-  'publish'` recovery on `main` never mismatches a sealed run's `moq` pin.
+- **Promote `release/bench` as a pin-bump cutover** (following [Promoting a
+  release](/publish/README.md#promoting-a-release)): publish or close out any
+  kept sealed run before merging the pin bump, then after merge run green
+  default `rehearse` sweeps on that exact `main` commit for every cron-enabled
+  suite (`av` and `voice`) and fast-forward `release/bench` before the next
+  scheduled cron so `action == 'publish'` recovery on `main` never mismatches a
+  sealed run's `moq` pin.
 
 ## Hosts
 
@@ -53,4 +53,3 @@ Implementation steps:
 ## Related
 
 - [Wire MoQ bounded auto delay and add A/V Epoch 2 latency-budget sweeps](/quest/m4/av-epoch-2-latency-budget-sweeps.md) - consumes the bumped `moq` pin to wire `--delay-min`/`--delay-max` and `@moq/watch` `{ min, max }`
-- [Publish scheduled runs from a fast-forwarded release/bench ref](/quest/m3/decouple-cron-release-ref.md) - requires rehearsing every cron-enabled suite and promoting `release/bench` after any `flake.lock` `moq` pin bump
