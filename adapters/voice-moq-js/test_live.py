@@ -138,6 +138,8 @@ class MoqJsStagedRebind(StagedRebind):
 class MoqJsStagedRebindGivesUp(MoqJsStagedRebind):
     """The library reconnects, but the caller hangs up before the reply can cross the link."""
 
+    # Allow the ~1.5 s reconnect after rotation at 5 s before testing an immediate hang-up.
+    SPEAK_S = 8
     RECOVERY_MS = 1
 
     def test_the_library_reconnects(self):

@@ -64,7 +64,7 @@ Decided 2026-12-29 (afk, /quest-afk):
   on reverted `#278`'s unpublished `metadata.rebind_outage` flag).
 - ✅ Lock only **actually published** historical epoch files via a checked-in
   `profiles/LOCK.json` verified in PR-tier tests (`voice-epoch-1`,
-  `voice-epoch-3`, and `epoch-1` once `m1/site-and-schedule.md` launches —
+  `voice-epoch-3`, and `epoch-1`, now published on `bench.moq.dev` —
   explicitly **excluding** unpublished `voice-epoch-2`, whose workflow runs
   `52381624459` and `52406811075` were cancelled before publication) and
   cross-check active epoch/schema constants against `profiles/`, `grader/`, and
@@ -129,10 +129,6 @@ Implementation steps:
     `ValueError`, verifying interrupted `stamp()` leaves no partial output, and
     verifying mutating a locked historical epoch file fails the lock test.
   - Run `just check` and `just ci`.
-
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - freezes A/V stamper/policy edits until launch and lets `profiles/LOCK.json` lock `profiles/epoch-1/` in the same PR
 
 ## Hosts
 

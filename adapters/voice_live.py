@@ -212,9 +212,6 @@ class StagedRebind(Live):
     """Grade the address change on shipped stacks, whether or not they get over it."""
 
     REPLY_S = 3
-    # Chromium takes 6 s to call a path dead and restarts ICE within another 0.5 s. The change comes at 5 s, and
-    # the policy allows 5 s after the turn, so ending the turn here leaves it 1.5 s to spare.
-    SPEAK_S = 8
     # Hang up this long after the turn instead of what the policy says.
     RECOVERY_MS = None
     GRADE = staticmethod(grade_capture)

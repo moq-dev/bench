@@ -320,6 +320,11 @@ class VoiceRunner(Isolated):
         with patch.dict(matrix.POLICY["scenarios"], {"nat-rebind": both}), self.assertRaisesRegex(ValueError, "both lists and derives"):
             steps("nat-rebind")
 
+    def test_nat_rebind_recovery_window(self):
+        for number in (1, 2, 3):
+            self.assertNotIn("recovery_timeout_ms", registry.policy(registry.EPOCHS[number]))
+        self.assertEqual(registry.policy(registry.EPOCHS[4])["recovery_timeout_ms"], 8000)
+
     def test_only_epoch_4_moves_each_seed(self):
         def starts(name, way):
             return [[step["at"] for step in tomllib.loads(VoiceCell("ws-opus", name).profile_text(seed))[way]["steps"]] for seed in VOICE_SEEDS]

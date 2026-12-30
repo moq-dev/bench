@@ -14,8 +14,8 @@ source of truth without altering immutable Epoch 1 outputs.
 
 Decided 2026-12-28 (maintainer, `/quest-plan`):
 
-- ✅ Gate the A/V registry on `/quest/m1/site-and-schedule.md` to respect the
-  Epoch 1 pre-launch freeze while landing the Voice registry first in
+- ✅ Gate the A/V registry on the A/V Epoch 1 launch (now published) to respect
+  the Epoch 1 pre-launch freeze while landing the Voice registry first in
   `quest/m3/` (rejected: touch A/V Epoch 1 schemas before launch; keep A/V
   metric definitions duplicated across 10 files).
 
@@ -49,10 +49,6 @@ Implementation steps:
   - Add a unit test proving a staged Epoch 2 metric addition propagates through
     validation, `publish`, and `site` without editing consumer table arrays.
   - Run `just check` and `just ci`.
-
-## Required
-
-- [Publish the first A/V run and launch bench.moq.dev](/quest/m1/site-and-schedule.md) - respects the A/V Epoch 1 pre-launch freeze
 
 ## Hosts
 
