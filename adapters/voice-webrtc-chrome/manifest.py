@@ -71,6 +71,7 @@ def build(adapter, role, endpoint, interface, result):
         "ice_restarts": result["restarts"],
         "renegotiated": result["renegotiated"],
         "aec_mode": aec_mode(result.get("settings")),
+        "capture_settings": result.get("settings"),
         "signaling": result["signaling"],
         "states": result["states"],
         "trace": result["trace"],

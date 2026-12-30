@@ -91,7 +91,11 @@ passed to each role. The roles still share the host filesystem.
      ordered `peer_history` on every call, and `server_pid` when hosting a relay
      or SFU.
    - Caller reports `encoded_bytes.up`, `hop` (or `ice_pair`), `media_interface`
-     (`veth-c`), `aec_mode`, and playout settings.
+     (`veth-c`), `aec_mode`, and playout settings. Epoch 4 browser `aec` rows
+     also report the complete `capture_settings` object from
+     `MediaStreamTrack.getSettings()`, including boolean
+     `echoCancellation`, `noiseSuppression`, `autoGainControl`, and
+     `voiceIsolation`, plus positive integer `sampleRate` and `channelCount`.
    - The runner checks each selected tuple against the observed veth flows.
      For MoQ JS, Chromium reports the dial target and the supervisor supplies
      the local socket, interface and both histories, including on Clean. TCP
@@ -167,8 +171,11 @@ bytes must still be sent after loss begins (`unsent_share` and `raw.blackout` in
 `impairment.report.json`).
 
 `aec` runs only on browser rows (`VoiceRow.aec`, where `presentation == "browser"`).
-Chrome and LiveKit use libwebrtc's AEC3; MoQ JS runs uncancelled as the
-`aec_mode: "browser-baseline"` reference. Non-browser rows reject `aec`.
+Chrome and LiveKit use libwebrtc's AEC3. MoQ JS runs uncancelled as the
+`aec_mode: "off"` reference in staged Epoch 4, with its complete
+`MediaStreamTrack.getSettings()` object recorded in `capture_settings`.
+Active Epoch 3 bundles retain `aec_mode: "browser-baseline"`. Non-browser rows
+reject `aec`.
 
 Each profile step records due and applied times and is voided if `>= 1 s` late.
 

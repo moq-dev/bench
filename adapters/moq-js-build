@@ -40,7 +40,7 @@ identity() {
 }
 key() {
   echo "$1 $BENCH_MOQ_REVISION $(bun --revision)"
-  identity "$BENCH_MOQ_SRC" "${sources[@]}"
+  identity "$BENCH_MOQ_SRC" --exclude='*/node_modules' "${sources[@]}"
   identity "$BENCH_MOQ_MODULES" --null -T <(modules)
   identity "$BENCH_MOQ_LIBAV" .
   content -C "$root/adapters" --exclude=__pycache__ "$1" chromium/speaker.mjs moq-js-build
@@ -55,8 +55,11 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Mirror the workspace layout so Bun resolves the pinned modules' relative symlinks.
 mkdir "$tmp/out"
-(cd "$BENCH_MOQ_SRC" && cp -r --no-preserve=mode --parents -t "$tmp" "${sources[@]}")
-(cd "$BENCH_MOQ_MODULES" && modules | xargs -0 cp -r --no-preserve=mode --parents -t "$tmp")
+(cd "$BENCH_MOQ_SRC" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+  --exclude='*/node_modules' -cf - "${sources[@]}") | tar -xf - -C "$tmp"
+find "$tmp" -type d -exec chmod u+rwx {} +
+find "$tmp" -type f -exec chmod u+rw {} +
+(cd "$BENCH_MOQ_MODULES" && modules | xargs -0 cp -r --remove-destination --no-preserve=mode --parents -t "$tmp")
 cd "$tmp"
 rm -rf js/libav/dist  # A `path:` override carries its checkout's own build.
 ln -s "$BENCH_MOQ_LIBAV" js/libav/dist

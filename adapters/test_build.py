@@ -132,6 +132,15 @@ esac
         self.write(self.modules / "bun.lock", "one")
         self.assertEqual(self.build(), 1)
 
+    def test_path_override_with_workspace_node_modules_symlinks(self):
+        override = self.root / "override"
+        shutil.copytree(self.src, override, symlinks=True)
+        shutil.copytree(self.modules / "node_modules", override / "node_modules", symlinks=True)
+        (override / "js/workspace/node_modules").parent.mkdir(parents=True)
+        (override / "js/workspace/node_modules").symlink_to(override / "node_modules")
+        settings = dict(BENCH_MOQ_SRC=str(override), BENCH_MOQ_MODULES=str(override))
+        self.assertEqual((self.build(**settings), self.build(**settings)), (1, 0))
+
 
 class Live(unittest.TestCase):
     def test_livekit_stats_barrier_precedes_disconnect(self):
