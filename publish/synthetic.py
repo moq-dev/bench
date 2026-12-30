@@ -81,12 +81,13 @@ def manifest(cell: Cell, marked: bool, sizes) -> dict:
     row = ROWS[cell.adapter]
     hop = dict(local=f"{IMPAIRED_IP}:40000", remote=f"{PEER_IP}:50000")
 
-    def role(components):
-        return dict(adapter=cell.adapter, mode=cell.mode, transport=row.transport, topology=row.topology,
+    def role(components, transport):
+        return dict(adapter=cell.adapter, mode=cell.mode, transport=transport, topology=row.topology,
                     video_codec="h264", audio_codec="opus",
                     versions={name: MOQ_REV if name.startswith("moq") else "0.0.0" for name in components})
 
-    impaired, peer = role(row.impaired_components), role(row.peer_components)
+    impaired = role(row.impaired_components, row.transport)
+    peer = role(row.peer_components, row.peer_transport or row.transport)
     impaired["ice_pair" if row.transport == "webrtc-udp" else "hop"] = hop
     if row.topology == "p2p":
         peer["ice_pair"] = dict(local=hop["remote"], remote=hop["local"])

@@ -141,7 +141,8 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 			if (['warning', 'error'].includes(message.type()))
 				console.error(role, Math.round(monotonic()), message.text().replace(/access_token=[^&\s]+/g, 'redacted'));
 		});
-		const dials = endpoint && (await watchDials(context, page, endpoint, transport, fail));
+		const pageOrigin = `http://127.0.0.1:${server.address().port}`;
+		const dials = endpoint && (await watchDials(context, page, endpoint, transport, pageOrigin, fail));
 		await page.goto(`http://127.0.0.1:${server.address().port}${root}`);
 		if (sdk) await page.addScriptTag({ url: 'sdk.js' });
 		await page.addScriptTag({ url: 'page.js', type: 'module' });
@@ -159,7 +160,7 @@ export async function open({ role, page: script, sdk, files = {}, uploads = {}, 
 }
 
 // Record every WebTransport session the page dials, and whether it was established.
-async function watchDials(context, page, endpoint, transport, fail) {
+async function watchDials(context, page, endpoint, transport, pageOrigin, fail) {
 	const cdp = await context.newCDPSession(page);
 	// Keep uploaded media out of DevTools' network events.
 	await cdp.send('Network.enable', { maxPostDataSize: 1 });
@@ -184,9 +185,9 @@ async function watchDials(context, page, endpoint, transport, fail) {
 	cdp.on('Network.webSocketHandshakeResponseReceived', ({ requestId }) => established.set(requestId, true));
 	cdp.on('Network.requestWillBeSent', ({ request }) => {
 		const url = new URL(request.url);
-		if (!["http:", "https:"].includes(url.protocol)
-			|| !["hls-tcp", "ll-hls-tcp"].includes(transport)
-			|| !/\.(?:m3u8|m3u|m4s|mp4|ts)(?:$|[?#])/.test(url.pathname)) return;
+		if (!["hls-tcp", "ll-hls-tcp"].includes(transport)
+			|| !["http:", "https:"].includes(url.protocol)
+			|| url.origin === pageOrigin) return;
 		if (url.host !== endpoint) fail(Error(`unexpected HLS request ${request.url}`));
 		dials.remote = url.host;
 	});
