@@ -51,8 +51,8 @@ Fields match the relay and native rows where they report the same thing.
 - `ends` names what ran in each role: the version Chromium reported, and the
   server binary's own `--version`.
 - `topology` is `direct-browser-server`.
-- `hop` is Chromium's socket. The run fails unless the server accepted that same
-  address over HTTP/3, so no relay or raw QUIC client can sit in between.
+- `hop` is the runner's observed veth flow to Chromium's dial target.
+  The server independently reports the negotiated HTTP/3 transport.
 - `estimates` are Chromium's `WebTransport.getStats()` rates when it sends. When
   the server sends, they are the rates its media report lists. The run fails
   without any.
@@ -60,5 +60,5 @@ Fields match the relay and native rows where they report the same thing.
 - `player` holds the counters of whichever player ran.
 
 The control directory carries `server.json` (port and certificate hash),
-`accepted.json` (the address the server saw) and `left` (Chromium has exited),
+and `left` (Chromium has exited),
 besides the [relay row's files](../moq-js-relay/README.md).

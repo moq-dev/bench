@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +18,7 @@ from grader.stamp import VOICE_ROLES
 from grader.voice import registry
 from .testing import in_netns, on_linux
 from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, fixture_inputs, graded_by, stamp_reply
+from . import netns
 from .voice import matrix, run
 from .voice.impairment import verify_impairment
 from .voice.matrix import POLICY, VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
@@ -38,6 +40,12 @@ class Early(VoiceCell):
 
 
 class VoiceNetem(Isolated):
+    def test_phase_schedule_uses_shared_netns_validation(self):
+        phases = [dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=11, requested_ms=10)]
+        netns.verify_phase_schedule(phases)
+        with self.assertRaisesRegex(ValueError, "off schedule"):
+            netns.verify_phase_schedule([dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=1011)])
+
     @on_linux
     @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     @patch.object(VoiceRow, "executable", FIXTURE)
@@ -182,9 +190,49 @@ class VoiceNetem(Isolated):
                 folder = result.result()
                 self.assertEqual(json.loads((folder / "impairment.report.json").read_text())["rebinds"], 1)
                 first, second = json.loads((folder / "adapter.json").read_text())["agent"]["peer_history"]
+                backend = json.loads((folder / "backend.json").read_text())
+                self.assertEqual(backend["phase_evidence"][0]["addresses"], ["10.231.0.3"])
+                self.assertEqual([flow["local"] for flow in backend["flows"]], [first, second])
+                for flow in backend["flows"]:
+                    self.assertEqual(flow["remote"], backend["target"])
+                    self.assertEqual(flow["interface"], "veth-c")
+                    if cell.adapter == "ws-opus":
+                        self.assertEqual(flow["protocol"], "tcp")
+                        self.assertIs(flow["established"], True)
                 self.assertNotEqual(first, second)
                 self.assertTrue(first.startswith("10.231.0.1:"))
                 self.assertTrue(second.startswith("10.231.0.3:"))
+
+    @on_linux
+    def test_rotation_without_a_new_media_flow(self):
+        # Epoch 3 voids a real rotation without migration. Run the identical link in Epoch 4.
+        cell = Early("moq-native-direct", "nat-rebind")
+        if POLICY["epoch"] < 4:
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.calls([(cell, dict(stay=True))], seconds=1.5)[0].result()
+            subprocess.run([sys.executable, "-m", "unittest", self.id()], check=True,
+                           env=os.environ | {registry.VARIABLE: "4"})
+            return
+        cases = [(cell, dict(stay=True)), (cell, dict(stay=True, detect=True)), (cell, {})]
+        for (_, options), result in zip(cases, self.calls(cases, seconds=1.5), strict=True):
+            with self.subTest(options=options):
+                folder = result.result()
+                backend = json.loads((folder / "backend.json").read_text())
+                raw = json.loads((folder / "adapter.json").read_text())
+                self.assertEqual(backend["rebinds"], int(not options.get("stay")))
+                self.assertIs(backend["rebind_verified"], True)
+                self.assertEqual(backend["phase_evidence"][0]["addresses"], ["10.231.0.3"])
+                if options.get("stay") and not options.get("detect"):
+                    self.assertIsNone(backend["rebind_detected_ms"])
+                else:
+                    self.assertGreater(backend["rebind_detected_ms"], 0)
+                    self.assertEqual(backend["rebind_detected_ms"],
+                                     raw["rebind_detected_monotonic_ms"] - backend["anchor_ms"])
+                # A manifest claiming a migration cannot make the kernel observe one or vice versa.
+                backend["rebinds"] = 1 - backend["rebinds"]
+                (folder / "backend.json").write_text(json.dumps(backend))
+                with self.assertRaisesRegex(ValueError, "rebinds"):
+                    run.verify_call(folder, cell, 1, 0, latency_budget(scenario_policy(cell.profile)))
 
     @on_linux
     def test_blackouts_drop_every_packet(self):

@@ -27,8 +27,8 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 
 Decided 2026-12-28 (maintainer, `/quest-plan`):
 
-- ✅ Reuse `/quest/m4/runner-owned-netns-anti-bypass.md` for kernel-verified
-  TCP socket/hop anti-bypass inside `runner/netns.py` instead of adding
+- ✅ Reuse `PhaseSupervisor.observer()` and `media_flows()` in `runner/netns.py`
+  for kernel-verified TCP tuples instead of adding
   adapter-side `/proc/net/tcp` parsing to `adapters/chromium/driver.mjs`,
   keeping only CDP `watchDials` transport-fallback checks in the browser driver
   (rejected: keep `/proc/net/tcp` parsing inside `driver.mjs`).
@@ -93,8 +93,7 @@ Implementation steps:
   - In `runner/transport.py` (`verify()`), require runner-observed TCP tuples
     (`hop.local` on `10.231.0.1:<port>` → `hop.remote` on `10.231.0.2:<port>`)
     from `runner/netns.py` for all TCP transports (`websocket-tcp`, `hls-tcp`,
-    `ll-hls-tcp`), rejecting missing local ports (unlike the `webtransport`
-    exception) and enforcing the existing `2 * crossed >= encoded_bytes.down`
+    `ll-hls-tcp`), rejecting missing local ports on every transport and enforcing the existing `2 * crossed >= encoded_bytes.down`
     byte floor and bidirectional veth traffic checks.
   - Extend `adapters/chromium/driver.mjs` with transport-aware CDP network
     watching (`watchDials`)—without adding adapter-side `/proc/net/tcp`
@@ -118,7 +117,6 @@ Implementation steps:
 ## Required
 
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
-- [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
 
 ## Hosts
 
@@ -127,6 +125,6 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions
-- [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel `runner/netns.py` supervision deduplication split off the Epoch 2 critical path
+- Shared A/V and Voice `runner/netns.py` supervision helpers are landed in the parallel cleanup that was split off the Epoch 2 critical path.
 - [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - downstream consumer of `websocket-tcp` and receiver-only playback plumbing
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - downstream consumer of `hls-tcp` / `ll-hls-tcp` and receiver-only playback plumbing

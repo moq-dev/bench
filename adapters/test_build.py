@@ -143,6 +143,11 @@ esac
 
 
 class Live(unittest.TestCase):
+    def test_livekit_stats_barrier_precedes_disconnect(self):
+        source = (ROOT / "adapters/webrtc-livekit-sfu/room.js").read_text()
+        self.assertIn("observed-' + (sending ? 'sender' : 'receiver')", source)
+        self.assertLess(source.index("observed-' +"), source.index("room.disconnect()"))
+
     def test_captures_build_nothing(self):
         names = {path.parent.name for path in ROOT.glob("adapters/*/build")
                  if not path.parent.name.startswith("voice-")}
@@ -159,17 +164,19 @@ class Live(unittest.TestCase):
                             f"testsrc2=size=1280x720:rate=30:duration={SECONDS}", raw], check=True)
             stamp(Video(raw), 10000 * np.sin(np.arange(48000 * SECONDS) * 0.1), root / "source")
 
-            def record(name):
-                work = root / name
+            def record(name, mode):
+                work = root / f"{name}-{mode}"
                 work.mkdir()
                 with live_slot("browser"):
-                    transport.capture(Cell(name, "livetok-parity", "low-bw", "sender"), 1, root / "source", work)
+                    transport.capture(Cell(name, "livetok-parity", "low-bw", mode), 1, root / "source", work)
 
             with (built(ROOT / "adapters" / name / "run" for name in names),
                   ThreadPoolExecutor(min(len(names), pool_size("browser"), 8)) as pool):
-                captures = {name: pool.submit(record, name) for name in names}
-            for name, result in captures.items():
-                with self.subTest(name):
+                cases = [(name, mode) for name in names for mode in
+                         (("sender", "receiver") if name == "moq-js-direct" else ("sender",))]
+                captures = {case: pool.submit(record, *case) for case in cases}
+            for case, result in captures.items():
+                with self.subTest(adapter=case[0], mode=case[1]):
                     result.result()
 
 
