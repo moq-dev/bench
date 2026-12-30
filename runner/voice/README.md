@@ -203,6 +203,8 @@ because they have no skip ceiling to set. The runner refuses duplicate
   is `0` for an unbroken reply, and `null` when no speech arrives and on `aec`.
   A stack that skips late speech adds little and loses more, so it is never
   shown without reply coverage and gaps, and it gates nothing.
+- Voice schema 22 (staged epoch 4) rounds each step’s total wait to nanoseconds
+  so an exact 2 ms wait always breaks that step during alignment.
 
 Clean gates apply to the `clean` scenario in Epochs 2 and 3. From Epoch 4 they also
 apply to `clean-max-*`, and every Clean cell of a run passes before an impaired one starts.

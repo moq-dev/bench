@@ -16,6 +16,7 @@ import threading
 import unittest
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -97,25 +98,99 @@ def tag(body):
     return f'"{hashlib.md5(body).hexdigest()}"'
 
 
+MADE_UP = {suite.SUITE: made_up for suite, made_up in ((run, synthetic), (voice, synthetic_voice))}
+
+
+def setUpModule():
+    # Building, checking and uploading bundles holds the GIL, so run independent cases in a few processes.
+    global POOL
+    POOL = unittest.enterModuleContext(ProcessPoolExecutor(min(4, os.cpu_count() or 1)))
+
+
+@contextlib.contextmanager
+def storage():
+    """Serve an empty store. Yield the server and a client for it."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), S3)
+    server.objects, server.log, server.lock, server.outage, server.locked = {}, [], threading.Lock(), None, False
+    # The default poll makes every shutdown wait half a second.
+    thread = threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=0.01))
+    thread.start()
+    try:
+        with patch.dict(os.environ, R2_ACCESS_KEY_ID="id", R2_SECRET_ACCESS_KEY="secret"):
+            bucket = Bucket(f"http://127.0.0.1:{server.server_port}", "test")
+        yield server, bucket
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def interrupted(case, root, outage):
+    """Publish while one file is refused, then again. Return whether each step went as it should."""
+    with contextlib.ExitStack() as stack:
+        for module, name in case.modules:
+            stack.enter_context(patch.object(module, name, return_value=case.cells))
+        server, bucket = stack.enter_context(storage())
+        server.locked, server.outage = True, outage
+        latest, refused = f"/test/{case.suite.LATEST}", False
+        try:
+            publish(case.suite, root, bucket, RUN, COMMIT, HOST)
+        except Exception:
+            refused = True
+        early = latest in server.objects
+        # The same bundle finishes the job.
+        server.outage = None
+        publish(case.suite, root, bucket, RUN, COMMIT, HOST)
+        return refused, early, json.loads(server.objects[latest])["runs"][0]["run_id"]
+
+
+def build(name, root, marked):
+    """Make up a suite's full bundle and check it."""
+    MADE_UP[name].bundle(root, marked=marked)
+    return SUITES[name].check(root)
+
+
+def refusals(name, root):
+    """Build an unmarked bundle, then hide one seed of each row's first cell. Return what the check found and said."""
+    suite = SUITES[name]
+    captures, hashes = build(name, root, marked=False)
+    cells, said = list(suite.matrix()), {}
+    rows = {cell.adapter: cell for cell in reversed(cells)}
+    for cell in {cells[0], cells[-1], *rows.values()}:
+        path = root / cell.path / str(suite.SEEDS[-1])
+        path.rename(root / "aside")
+        try:
+            suite.check(root)
+            said[cell] = "accepted"
+        except ValueError as error:
+            said[cell] = str(error)
+        (root / "aside").rename(path)
+    return captures, len(hashes), said
+
+
+def render(root, dest):
+    """Generate the static reports, and return every file."""
+    with patch("sys.argv", ["publish", "report", str(root), str(dest)]):
+        main.main()
+    return {str(file.relative_to(dest)): file.read_bytes() for file in dest.rglob("*") if file.is_file()}
+
+
 class FullMatrix(unittest.TestCase):
     """The real matrices, checked without uploading."""
 
     def test_every_cell_is_required(self):
-        for suite, made_up, files in ((run, synthetic, 9), (voice, synthetic_voice, 13)):
-            cells = list(suite.matrix())
-            with self.subTest(suite=suite.SUITE), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                made_up.bundle(root, marked=False)
-                captures, hashes = suite.check(root)
-                self.assertEqual((list(captures), len(hashes)), (cells, len(cells) * len(suite.SEEDS) * files))
-                self.assertEqual(len(suite.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(cells))
-                rows = {cell.adapter: cell for cell in reversed(cells)}
-                for cell in {cells[0], cells[-1], *rows.values()}:
-                    path = root / cell.path / str(suite.SEEDS[-1])
-                    path.rename(root / "aside")
-                    with self.subTest(cell=cell), self.assertRaisesRegex(ValueError, f"{cell.path}/3: missing"):
-                        suite.check(root)
-                    (root / "aside").rename(path)
+        with tempfile.TemporaryDirectory() as temp:
+            jobs = {name: POOL.submit(refusals, name, Path(temp) / name) for name in SUITES}
+            for (name, suite), files in zip(SUITES.items(), (9, 13), strict=True):
+                with self.subTest(suite=name):
+                    cells = list(suite.matrix())
+                    captures, hashes, said = jobs[name].result()
+                    self.assertEqual((list(captures), hashes), (cells, len(cells) * len(suite.SEEDS) * files))
+                    self.assertEqual(len(suite.describe(captures, {}, RUN, COMMIT, "published", HOST)["cells"]), len(cells))
+                    self.assertEqual({cell.adapter for cell in said}, {cell.adapter for cell in cells})
+                    for cell, message in said.items():
+                        with self.subTest(cell=cell):
+                            self.assertRegex(message, f"{cell.path}/3: missing")
 
 
 def retained_voice(epoch: int) -> dict:
@@ -449,10 +524,10 @@ quick = { label = "made up" }
     def test_both_suites(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for suite, source in [(run, synthetic), (voice, synthetic_voice)]:
-                bundle = root / "bundles" / suite.SUITE
-                source.bundle(bundle)
-                captures, _ = suite.check(bundle)
+            built = {name: POOL.submit(build, name, root / "bundles" / name, marked=True) for name in SUITES}
+            for name, suite in SUITES.items():
+                bundle = root / "bundles" / name
+                captures, _ = built[name].result()
                 data = suite.describe(captures, {}, RUN, COMMIT, "synthetic", HOST)
                 if suite is voice:
                     cell = data["cells"]["ws-opus/blackout-500-mid/sender"]
@@ -461,14 +536,8 @@ quick = { label = "made up" }
                         cell["summary"][key] = None
                 lay_out(suite, root, data, {cell: bundle / cell.path for cell in captures})
 
-            def render(name):
-                dest = root / name
-                with patch("sys.argv", ["publish", "report", str(root), str(dest)]):
-                    main.main()
-                return {str(file.relative_to(dest)): file.read_bytes() for file in dest.rglob("*") if file.is_file()}
-
-            files = render("first")
-            self.assertEqual(files, render("again"))
+            files, again = POOL.map(render, (root, root), (root / "first", root / "again"))
+            self.assertEqual(files, again)
             for suite, media in [(run, "comparison.mp4"), (voice, "conversation.wav")]:
                 alias = Path(suite.LATEST).stem
                 base = f"https://bench.moq.dev/{suite.FOLDER}/{RUN}"
@@ -535,14 +604,7 @@ class Cases:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root, self.prefix = Path(temp.name), f"{self.suite.FOLDER}/{RUN}"
-        server = ThreadingHTTPServer(("127.0.0.1", 0), S3)
-        server.objects, server.log, server.lock, server.outage, server.locked = {}, [], threading.Lock(), None, False
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
-        self.server = server
-        with patch.dict(os.environ, R2_ACCESS_KEY_ID="id", R2_SECRET_ACCESS_KEY="secret"):
-            self.bucket = Bucket(f"http://127.0.0.1:{server.server_port}", "test")
+        self.server, self.bucket = self.enterContext(storage())
 
     def copy(self):
         root = Path(tempfile.mkdtemp(dir=self.root)) / "bundle"
@@ -670,18 +732,14 @@ class Cases:
             self.assertEqual(self.server.objects, before)
 
     def test_an_interrupted_upload_is_not_a_run(self):
-        self.server.locked = True
-        for outage in ("adapter.json", "summary.json", "index.json", "run.json", self.suite.LATEST):
+        outages = ("adapter.json", "summary.json", "index.json", "run.json", self.suite.LATEST)
+        jobs = {outage: POOL.submit(interrupted, type(self), self.good, outage) for outage in outages}
+        for outage, job in jobs.items():
             with self.subTest(outage=outage):
-                self.server.objects.clear()
-                self.server.outage = outage
-                with self.assertRaises(Exception):
-                    self.publish()
-                self.assertNotIn(f"/test/{self.suite.LATEST}", self.server.objects)
-                # The same bundle finishes the job.
-                self.server.outage = None
-                self.publish()
-                self.assertEqual(self.held(self.suite.LATEST)["runs"][0]["run_id"], RUN)
+                refused, early, published = job.result()
+                self.assertTrue(refused)
+                self.assertFalse(early)
+                self.assertEqual(published, RUN)
 
     def test_check_refuses_what_upload_would(self):
         printed = io.StringIO()
