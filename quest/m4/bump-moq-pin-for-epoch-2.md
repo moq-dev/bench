@@ -57,4 +57,4 @@ Implementation steps:
 
 ## Waiting
 
-- Maintainer (action): After the release-ref cutover lands in [PR #299](https://github.com/moq-dev/bench/pull/299), close or publish any kept sealed run, rehearse both cron-enabled suites on this exact main commit, and fast-forward `release/bench` before the next scheduled cron. Verify the promoted ref has this `moq` revision and matches the measured commit.
+- Maintainer (action): Before merging this pin bump, close or publish any kept sealed run. After the release-ref cutover lands in [PR #299](https://github.com/moq-dev/bench/pull/299), rehearse both cron-enabled suites on the resulting main commit and fast-forward `release/bench` before the next scheduled cron. Verify the promoted ref has this `moq` revision and matches the measured commit.
