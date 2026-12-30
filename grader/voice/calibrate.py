@@ -514,8 +514,9 @@ def _prepare(reference, work, name, capture):
     source.mkdir(parents=True)
     audio.write_wav(source / "audio.wav", capture.mic)
     audio.write_wav(source / "downlink.wav", capture.speaker)
-    metadata = dict(uplink_asset_id=capture.caller, downlink_asset_id=capture.reply, scenario="clean",
-                    burst_origin_ms=0, **capture.metadata)
+    metadata = dict(uplink_asset_id=capture.caller, downlink_asset_id=capture.reply,
+                    scenario="clean", burst_origin_ms=0)
+    metadata.update(capture.metadata)
     (source / "metadata.json").write_text(json.dumps(metadata))
     (source / "timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)])))
     (source / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=-capture.lead_ms)])))
