@@ -90,7 +90,7 @@ def manifest(cell: Cell, marked: bool, sizes) -> dict:
     impaired["ice_pair" if row.transport == "webrtc-udp" else "hop"] = hop
     if row.topology == "p2p":
         peer["ice_pair"] = dict(local=hop["remote"], remote=hop["local"])
-    if row.topology in ("relay", "sfu"):
+    if row.topology in ("relay", "sfu", "playback-relay"):
         peer["server_pid"] = 4
     sender, receiver = (impaired, peer) if cell.mode == "sender" else (peer, impaired)
     sender.update(encoder="synthetic encoder", audio_bitrate_bps=32000, opus_mode=None)
@@ -113,7 +113,7 @@ def manifest(cell: Cell, marked: bool, sizes) -> dict:
                          bytes_sent=90000 << i, frame_width=width, frame_height=height, **limits)
                     for i, (rid, (width, height)) in enumerate(zip(rids, SIZES))])
         peer.setdefault("simulcast", {})["sfu_rids"] = rids
-    if row.topology == "relay":
+    if row.topology in ("relay", "playback-relay"):
         receiver["ladder"] = dict(
             catalog_renditions=[dict(name=f"{height}p", codec="avc1.42c01f", width=width, height=height) for width, height in SIZES])
         sender["ladder"] = dict(
@@ -156,7 +156,8 @@ def impairment(cell: Cell, seed: int, observed: dict, wire: Path) -> dict:
     value = dict(backend="linux-netem", profile=profile["name"], seed=seed, warmup_s=POLICY["warmup_s"], origin_ms=5000,
                  pids=dict(impaired=2, peer=3),
                  flows=[dict(observed.get("ice_pair") or observed["hop"], interface="veth-a",
-                             protocol=netns.protocol(observed["transport"]), up=crossed["bytes"], down=crossed["bytes"])],
+                             protocol=netns.protocol(observed["transport"]), up=crossed["bytes"], down=crossed["bytes"],
+                             **({"established": True} if netns.protocol(observed["transport"]) == "tcp" else {}))],
                  up=crossed, down=crossed, snapshots=[reading(whole)], scored=[reading(warmup), reading(whole)],
                  steps=[dict(direction=way, at_ms=round(at), bits_per_second=rate, scheduled_ms=scheduled + at,
                              applied_ms=scheduled + at + 1) for at, way, rate in transitions(profile)])
@@ -210,7 +211,7 @@ def device(cell, seed, observed, raw):
     delays = dict(audio_output_ms=presentation.DEVICE["audio_output_ms"], decoded_frames=count,
                   refresh_ms=refresh, playing_refresh_ms=refresh, scanout_ms=refresh if count else 0,
                   display_feedback_ms=0 if count else None)
-    if observed["transport"] == "webtransport":
+    if ROWS[cell.adapter].canvas:
         delays.update(speaker_withdrawn_ms=0, display_feedback_ms=None)
     observed["receiver"] = dict(presentation=delays)
     return dict(evidence, observed=delays)
@@ -228,7 +229,7 @@ def clip(seconds: int) -> bytes:
 def host_log(cell, seed, topology, start, seconds):
     """Exercise the real PID join and aggregation with made-up process trees."""
     rng = draw(cell, seed, "resources")
-    roles = [2, 3, 4] if topology in ("relay", "sfu") else [2, 3]
+    roles = [2, 3, 4] if topology in ("relay", "sfu", "playback-relay") else [2, 3]
     cores = {pid: rng.random() for pid in roles}
     rows = []
     for at in (0, seconds):

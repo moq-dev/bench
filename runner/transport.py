@@ -70,7 +70,7 @@ def verify_role(cell: Cell, role: str, observed: dict):
         raise mismatch(f"{role}.versions", sorted(components), pins, "wrong set of component pins")
     sending = (role == "impaired") == (cell.mode == "sender")
     forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
-    if role != "peer" or row.topology not in ("relay", "sfu"):
+    if role != "peer" or row.topology not in ("relay", "sfu", "playback-relay"):
         forbidden.add("server_pid")
     if role != bytes_role:
         forbidden.add("encoded_bytes")
@@ -87,7 +87,7 @@ def verify_role(cell: Cell, role: str, observed: dict):
             raise ValueError(f"expected {role} simulcast fields {sorted(layers)}")
     elif "simulcast" in observed:
         raise ValueError(f"unexpected {role} simulcast fields")
-    if row.topology == "relay":
+    if row.topology in ("relay", "playback-relay"):
         rung = "active_renditions" if sending else "catalog_renditions"
         if simulcast.section(observed, "ladder").keys() != {rung}:
             raise ValueError(f"expected {role} ladder.{rung}")
@@ -154,6 +154,19 @@ def media_flow(cell, report):
     """Select the flow carrying the clip, not a parallel hedged QUIC dial."""
     paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
     return netns.primary_flow(paths, cell.direction)
+
+
+def verify_tcp_hop(row, hop, flow):
+    """Require the runner's established TCP tuple for every TCP playback arm."""
+    if row.transport not in {"websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
+        return
+    if not isinstance(flow, dict) or flow.get("protocol") != "tcp" or flow.get("established") is not True:
+        raise mismatch("hop", "an established TCP tuple", flow, "TCP media did not cross both namespaces")
+    expected = {"local": flow.get("local"), "remote": flow.get("remote")}
+    endpoint(expected["local"], netns.IMPAIRED_IP)
+    endpoint(expected["remote"], netns.PEER_IP)
+    if not isinstance(hop, dict) or hop.get("local") != expected["local"] or hop.get("remote") != expected["remote"]:
+        raise mismatch("hop", expected, hop, "stack and runner disagree on the TCP media tuple")
 
 
 def wire_sample(reading, origin):
@@ -233,6 +246,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
     endpoint(hop.get("local"), netns.IMPAIRED_IP)
     flow = media_flow(cell, report)
     netns.check_pair(hop, netns.flow_pair(flow))
+    verify_tcp_hop(row, hop, flow)
     check_ice_pair(row, hop, manifest.get("peer", {}))
 
     min_req, max_req = cell.latency_budget
@@ -436,6 +450,8 @@ def supervise(executable: str, mode: str, warmup_s: float, scored_s: float, sour
             args += ["--min-latency-ms", str(min_latency_ms)]
         if max_latency_ms is not None:
             args += ["--max-latency-ms", str(max_latency_ms)]
+        if row.transport in {"websocket-tcp", "hls-tcp", "ll-hls-tcp"}:
+            args += ["--transport", row.transport]
         if (role == "impaired") == (mode == "sender"):
             args += ["--input-video", source / "video.y4m", "--input-audio", source / "audio.wav"]
         else:

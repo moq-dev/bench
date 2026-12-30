@@ -103,7 +103,7 @@ export const MODES = {
 export const ONCE =
 	"The limited direction always carries the media, and both ends run the same program, so swapping them would repeat the test.";
 
-const SERVED = ["sfu", "relay"];
+const SERVED = ["sfu", "relay", "playback-relay"];
 
 /** What a stack speaks, in the order every page lists them. Each has one color, which global.css sets by `data-protocol`. */
 export const PROTOCOLS = { webrtc: "WebRTC", moq: "MoQ", websocket: "WebSocket" } as const;
@@ -113,6 +113,9 @@ const CARRIERS: Record<string, Protocol> = {
 	quic: "moq",
 	webtransport: "moq",
 	websocket: "websocket",
+	"websocket-tcp": "websocket",
+	"hls-tcp": "websocket",
+	"ll-hls-tcp": "websocket",
 };
 
 export function protocol({ transport }: Pick<Adapter, "transport">): Protocol {

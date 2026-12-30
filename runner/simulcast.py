@@ -13,7 +13,7 @@ def verify(cell: Cell, manifest: dict) -> float | None:
         return simulcast(cell, section(manifest, "simulcast"))
     elif topology == "p2p":
         return cpu_percent(cell, manifest)
-    elif topology == "relay":
+    elif topology in ("relay", "playback-relay"):
         ladder(cell, manifest)
 
 

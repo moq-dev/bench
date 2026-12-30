@@ -54,6 +54,15 @@ test('a page tied to an endpoint cannot leave it', { timeout: 60_000 }, async (t
 	await assert.rejects((await start(t, source, { endpoint })).call('stray'), /unexpected transport/);
 });
 
+test('transport-aware dial guards reject fallback and accept the selected TCP arm', { timeout: 60_000 }, async (t) => {
+	const endpoint = '127.0.0.1:9';
+	const ws = `globalThis.run = () => { new WebTransport('https://${endpoint}/').ready.catch(() => {}); return new Promise(() => {}); };`;
+	await assert.rejects((await start(t, ws, { endpoint, transport: 'websocket-tcp' })).call('run'), /unexpected WebTransport/);
+	const hls = `globalThis.run = () => { fetch('http://${endpoint}/playlist.m3u8'); return new Promise(() => {}); };`;
+	const session = await start(t, hls, { endpoint, transport: 'hls-tcp' });
+	await assert.rejects(session.call('run'), /Failed to fetch|unexpected HLS request/);
+});
+
 test("the page's clock lands on the host's", { timeout: 60_000 }, async (t) => {
 	const { page, call } = await start(t, 'globalThis.now = () => performance.now();');
 	const { rtt, toHost, toPage } = await calibrate(page);

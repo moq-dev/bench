@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import audio, perceptual, video
+from .av import registry
 from .evidence import render
 from .report import serialize
 from .y4m import FPS, Video, decode
@@ -104,7 +105,9 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threa
         # VMAF and the comparison encoder run at the same time. Share the
         # caller's budget between them instead of starting two full pools.
         threads = max(1, threads // 2) if threads is not None else None
-        matches, latency = audio.align(speech, pcm, clock)
+        # Epoch 2 uses the nanosecond-rounded wait comparison. Retained Epoch 1
+        # runs keep the original fail-safe float comparison forever.
+        matches, latency = audio.align(speech, pcm, clock, round_wait=registry.SELECTED.number >= 2)
         # The renderer needs the timeline, but not the perceptual scores.
         with ThreadPoolExecutor() as pool:
             sound = pool.submit(audio.score, speech, pcm, clock, matches, latency, temp, warmup_s)

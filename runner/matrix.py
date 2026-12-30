@@ -34,6 +34,8 @@ def scenario_budget(scenario: str) -> tuple[int | None, int | None]:
 # Who adds the display and speaker delay to timestamps.json.
 Presentation = Literal["runner", "browser"]
 Mode = Literal["sender", "receiver"]
+Transport = Literal["quic", "webtransport", "websocket-tcp", "hls-tcp", "ll-hls-tcp", "webrtc-udp"]
+Topology = Literal["direct", "direct-browser-server", "relay", "playback-relay", "p2p", "sfu"]
 
 
 class ByMode(NamedTuple):
@@ -47,8 +49,8 @@ class ByMode(NamedTuple):
 class Row:
     """Expected runtime observations for one adapter executable."""
 
-    transport: Literal["quic", "webtransport", "webrtc-udp"]
-    topology: Literal["direct", "direct-browser-server", "relay", "p2p", "sfu"]
+    transport: Transport
+    topology: Topology
     impaired_components: tuple[str, ...]
     peer_components: tuple[str, ...]
     presentation: Presentation | ByMode
@@ -56,10 +58,17 @@ class Row:
     can_floor_min: bool = True
     can_cap_max: bool = True
     can_decoupled: bool = True
+    supported_scenarios: tuple[str, ...] | None = None
+    min_epoch: int = 1
+    # Transport and presentation are independent. Canvas capture is explicit.
+    canvas: bool = False
 
     @property
     def components(self):
         return tuple(dict.fromkeys(self.impaired_components + self.peer_components))
+
+    def supports_scenario(self, scenario: str) -> bool:
+        return self.supported_scenarios is None or scenario in self.supported_scenarios
 
     def applied_budget(self, min_ms: int | None, max_ms: int | None):
         """Fixed-delay players can enforce only a pair of equal bounds."""
@@ -82,6 +91,8 @@ class Row:
                 return ("sender",)
             case "relay" | "sfu":
                 return ("sender",) if scenario == "clean" else ("sender", "receiver")
+            case "playback-relay":
+                return ("receiver",)
             case "direct-browser-server":
                 return ("sender", "receiver")
         raise ValueError(f"unknown topology: {self.topology}")
@@ -91,9 +102,9 @@ ROWS = {
     "moq-native-direct": Row("quic", "direct", ("moq",), ("moq",), "runner", can_decoupled=False),
     "moq-native-relay": Row("quic", "relay", ("moq",), ("moq", "moq-relay"), "runner", can_decoupled=False),
     "moq-js-direct": Row("webtransport", "direct-browser-server", ("moq", "chromium"), ("moq",),
-                         ByMode(sender="runner", receiver="browser"), can_decoupled=False),
+                         ByMode(sender="runner", receiver="browser"), canvas=True, can_decoupled=False),
     "moq-js-relay": Row("webtransport", "relay", ("moq", "chromium"), ("moq", "chromium", "moq-relay"),
-                        "browser", can_decoupled=False),
+                        "browser", canvas=True, can_decoupled=False),
     "webrtc-chrome-p2p": Row("webrtc-udp", "p2p", ("chromium",), ("chromium",), "browser", can_cap_max=False),
     # LiveKit exposes egress through the impaired subscriber's RTCP sender reports.
     "webrtc-livekit-sfu": Row("webrtc-udp", "sfu", ("chromium",), ("chromium", "livekit"), "browser",
@@ -102,6 +113,20 @@ ROWS = {
                                 ("chromium", "mediasoup-client", "mediasoup"), "browser", can_cap_max=False),
 }
 
+# Registered only when the staged Epoch 2 selector is active. Epoch 1's
+# published matrix remains unchanged until cutover.
+if registry.SELECTED.number >= 2:
+    ROWS.update({
+    "moq-js-ws": Row("websocket-tcp", "playback-relay", ("moq", "chromium"),
+                      ("moq", "moq-relay"), "browser", supported_scenarios=("clean", "av-bloat", "cellular-step"),
+                      min_epoch=2, canvas=True),
+    "hls-classic": Row("hls-tcp", "playback-relay", ("moq", "moq-relay", "hls.js", "chromium"),
+                        ("moq", "moq-relay"), "browser", can_floor_min=False, can_cap_max=False,
+                        supported_scenarios=("clean", "av-bloat", "cellular-step"), min_epoch=2),
+    "hls-ll": Row("ll-hls-tcp", "playback-relay", ("moq", "moq-relay", "hls.js", "chromium"),
+                  ("moq", "moq-relay"), "browser", can_floor_min=False, can_cap_max=False,
+                  supported_scenarios=("clean", "av-bloat", "cellular-step"), min_epoch=2),
+    })
 
 @dataclass(frozen=True)
 class Cell:
@@ -169,7 +194,8 @@ def matrix():
         for scenario in scenarios:
             budget = scenario_budget(scenario)
             for adapter, row in ROWS.items():
-                if not row.supports_budget(*budget):
+                if (registry.SELECTED.number < row.min_epoch or not row.supports_scenario(scenario)
+                        or not row.supports_budget(*budget)):
                     continue
                 for mode in row.modes(scenario):
                     yield Cell(adapter, group, scenario, mode)

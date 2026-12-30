@@ -1673,6 +1673,15 @@ with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 netns.media_flows([flow | bad], "websocket", "veth-c")
 
+    def test_tcp_playback_hop_requires_runner_tuple_and_ports(self):
+        row = replace(ROWS["moq-js-relay"], transport="hls-tcp", topology="playback-relay")
+        flow = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444", protocol="tcp", established=True)
+        transport.verify_tcp_hop(row, dict(local=flow["local"], remote=flow["remote"]), flow)
+        for bad in ({**flow, "local": "10.231.0.1"}, {**flow, "remote": "10.231.0.3:4444"},
+                    {**flow, "established": False}, {**flow, "protocol": "udp"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                transport.verify_tcp_hop(row, {"local": bad["local"], "remote": bad["remote"]}, bad)
+
     @on_linux
     def test_raw_udp_peers_and_namespace_isolation(self):
         """No connect(), adapter or socket table. Even an extra local send must invalidate the capture."""
