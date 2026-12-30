@@ -55,9 +55,9 @@ globalThis.run = async ({ mode, sending, url, token, min_latency_ms, max_latency
   }
   manifest[sending ? 'sender' : 'receiver'] = { ...raw, presentation }
   if (registered) manifest.simulcast = { ...manifest.simulcast, ...registered }
-  // The peer hosts the SFU, so it must outlive the other client.
-  if (sending) await signal('observed')
-  else await signaled('observed')
+  // Stay connected until both clients have read their stats.
+  await signal('observed-' + (sending ? 'sender' : 'receiver'))
+  await signaled('observed-' + (sending ? 'receiver' : 'sender'))
   closing = true
   await room.disconnect()
   return { manifest, timestamps }

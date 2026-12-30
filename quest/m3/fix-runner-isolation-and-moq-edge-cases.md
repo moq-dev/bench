@@ -11,21 +11,20 @@ adapters from
 runner_dir.rename(evidence)` from masking primary errors, match Voice's
 `is_symlink()` capture guards on A/V outputs and role manifests, harden
 `runner/supervisor.py` tool lookup and dead env vars, validate relay-accepted
-ALPN and JSON `null` metrics in `adapters/moq-native/adapter.py`, add
-`moq-js-direct` `receiver`-mode test coverage, and fix the `webrtc-livekit-sfu`
-receiver stats teardown race ([#310](https://github.com/moq-dev/bench/issues/310)).
+ALPN and JSON `null` metrics in `adapters/moq-native/adapter.py`, and add
+`moq-js-direct` `receiver`-mode test coverage.
 
 ## Plan
 
 Decided 2026-12-30 (maintainer, `/quest-plan` 24-hour PR audit):
 
-- ✅ Fold live test reliability bugs
-  [#305](https://github.com/moq-dev/bench/issues/305) (`moq-native` live
-  wire-gap contention flake) and
-  [#310](https://github.com/moq-dev/bench/issues/310) (`webrtc-livekit-sfu`
-  receiver `getStats()` teardown race) into this quest (rejected: create a
-  separate CI-flakiness quest). [PR #322](https://github.com/moq-dev/bench/pull/322)
-  handles #305 separately.
+- ✅ The maintainer originally grouped two live test fixes here instead of
+  creating a separate CI reliability quest.
+  [PR #322](https://github.com/moq-dev/bench/pull/322) fixed the `moq-native`
+  wire gap under contention ([#305](https://github.com/moq-dev/bench/issues/305)).
+  [PR #321](https://github.com/moq-dev/bench/pull/321) handles the LiveKit
+  stats teardown race ([#310](https://github.com/moq-dev/bench/issues/310)).
+  Keep the LiveKit regression test below.
 
 Grounded in direct code inspection of `HEAD` during the 2026-12-29 24-hour PR
 audit:
@@ -63,19 +62,6 @@ audit:
     `adapters/test_build.py` or a focused unit/live test) so `moq-js-direct`'s
     server-sender branch (`estimates(manifest["publisher_reports"])` and
     role-owned manifest fields) actually executes in `just ci`.
-- **Fix `adapters/webrtc-livekit-sfu/room.js` receiver `getStats()` teardown
-  race (#310)**:
-  - Currently in `adapters/webrtc-livekit-sfu/room.js`, `receive()` signals
-    `drained` (line 109) before `run()` calls `getStats()` (line 31), while the
-    sender reads its stats on `drained`, signals `observed`, and immediately
-    calls `room.disconnect()` (lines 59–62). If the sender disconnects first,
-    the SFU removes its tracks and the receiver throws
-    `unexpected RTP streams []`.
-  - Fix the teardown handshake so the sender never disconnects before the
-    receiver finishes reading `getStats()` (e.g., have the receiver read stats
-    before signaling `drained`, or synchronize per-role `observed` signals
-    bidirectionally before `room.disconnect()`), keeping fail-closed behavior
-    intact.
 - **Validation**:
   - Add regression tests in `runner/test_runner.py`, `runner/test_voice.py`,
     `adapters/moq-native/test_adapter.py`, `adapters/webrtc-livekit-sfu/`, and
@@ -88,7 +74,3 @@ audit:
 ## Hosts
 
 - linux - A/V and Voice runner isolation and MoQ adapter tests run on Linux
-
-## Closes
-
-- [moq-dev/bench#310](https://github.com/moq-dev/bench/issues/310)
