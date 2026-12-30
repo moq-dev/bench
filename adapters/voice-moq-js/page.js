@@ -197,9 +197,12 @@ async function converse(options, watch) {
 	};
 
 	// A cold call speaks as it dials. Otherwise wait until the agent listens and the speaker records.
+	let announced;
 	if (!options.cold) {
 		await until(encoder.out.active, Boolean);
 		await recording.promise;
+		// The player clears its catalog on disconnect. Keep what this session negotiated.
+		if (options.recovery_ms && !options.echo) announced = await until(player.audio.source.out.config, Boolean);
 		window.report("recording", performance.now());
 	}
 	let origin;
@@ -264,7 +267,6 @@ async function converse(options, watch) {
 		hushed = hush();
 	}
 
-	const announced = player.audio.source.out.config.peek();
 	const { sync } = player;
 	const answered = (async () => {
 		await hushed;

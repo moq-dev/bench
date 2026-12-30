@@ -2,6 +2,7 @@
 
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { cards } from "@/lib/method";
 import { beside, between, GAPS, readout } from "@/lib/readout";
 import { history, lanes } from "@/lib/trend";
 import { type Band, made, parse, parts, spans } from "@/lib/voice/delay";
@@ -47,6 +48,19 @@ test("the Voice matrix drops cellular scenarios and blackouts cover both directi
 		}
 		expect(at(page(name))).toContain("Both directions");
 	}
+});
+
+test("a Voice card names an idle decoder on an unanswered call", () => {
+	const local = structuredClone(run);
+	const { adapter, scenario } = measured.find(({ scenario }) => scenario === "nat-rebind")!;
+	const cell = local.cells[`${adapter}/${scenario}/sender`];
+	if (cell.status !== "ok") throw Error("missing call");
+	const seed = cell.seeds[local.seeds[0]];
+	seed.decoder = null;
+	expect(cards(local, scenario).find(({ id }) => id === adapter)?.facts).toContainEqual([
+		"Audio encoder / decoder",
+		`${seed.encoder} / Never ran`,
+	]);
 });
 
 test("a call says what became of its address, if its epoch asked", () => {

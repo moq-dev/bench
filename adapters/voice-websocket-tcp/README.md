@@ -35,9 +35,11 @@ travels through `--control-dir`. Turns are framed by small JSON text messages.
   chunks as they are synthesized. Each is written as soon as it is
   ready and TCP accepts it. `ws-pcm16` synthesizes faster than the `tts-blackout-*`
   link carries, so its queue grows.
-- **Address change.** The caller watches netlink, as browsers do, and
-  reconnects from the new address. Frames TCP accepted but never delivered are
-  lost. Frames spoken while reconnecting are sent afterwards.
+- **Address change.** In Epoch 3 the caller watches netlink and reconnects from
+  the new address. Frames TCP accepted but never delivered are lost. Frames
+  spoken while reconnecting are sent afterwards. From Epoch 4 the caller leaves
+  recovery to the library. The connection stays on the old address and the
+  grader records an outage.
 - **Playout.** Both ends log when each frame is handed to a 48 kHz output: on arrival,
   or once everything before it has played. Nothing is buffered first and nothing speeds
   up, so a stall delays the rest of the turn. The agent's `received` keeps the arrivals. From Epoch 4 the agent logs only those, and the

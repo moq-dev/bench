@@ -114,8 +114,10 @@ passed to each role. The roles still share the host filesystem.
    - **Epoch 3** requires a positive live-flow transition count (`rebinds >= 1`),
      so a stack that never reaches the agent from the new address voids its run.
      The caller waits for recovery however long it takes.
-   - **Epoch 4** grades what the shipped stack does by itself. Adapters neither
-     watch the interface nor reconnect. The runner passes the policy's
+   - **Epoch 4** grades the shipped stack's recovery. Adapters do not watch the
+     interface or run reconnect loops. When Pion or Chromium reports an ICE
+     disconnect, the P2P adapter invokes WebRTC's standard ICE restart.
+     The runner passes the policy's
      `recovery_timeout_ms` as `--recovery-timeout-ms`, counted from the end of the
      caller's turn. If the turn has not reached the agent by then, the caller gives
      up, the agent never replies (`tts_handoff_ms: []`), and `downlink.wav` is

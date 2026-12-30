@@ -1,9 +1,11 @@
 """Drive both MoQ JS rows across two real network namespaces."""
 
 import json
+import tomllib
 import unittest
 
 import numpy as np
+import tomli_w
 
 from adapters.voice_live import ROOM, Live, StagedRebind
 from grader.audio import read_wav
@@ -148,6 +150,31 @@ class MoqJsStagedRebindGivesUp(MoqJsStagedRebind):
             self.assertGreaterEqual(backend["rebinds"], 1)
             self.assertIsNotNone(backend["rebind_detected_ms"])
             self.assertIsNone(manifest["agent"]["encoder_backend"])
+
+        self.judge_each(False, check)
+
+
+class Offline(VoiceCell):
+    def profile_text(self, seed):
+        """Force a never-reconnected test call by blacking out the new path at rotation."""
+        profile = tomllib.loads(super().profile_text(seed))
+        rotation, = profile["up"]["steps"]
+        rotation["loss"] = 1.0
+        profile["down"]["steps"] = [dict(at=rotation["at"], loss=1.0)]
+        return tomli_w.dumps(profile)
+
+
+class MoqJsStagedRebindOffline(StagedRebind):
+    CELLS = tuple(Offline(row, "nat-rebind") for row in ROWS)
+    RUNTIMES = ("bun",)
+
+    def test_the_initial_catalog_survives_disconnect(self):
+        def check(manifest, backend):
+            self.assertEqual(backend["phase_evidence"][0]["loss_by_direction"], dict(up=1, down=1))
+            self.assertEqual(backend["rebinds"], 0)
+            self.assertEqual(manifest["sessions"], 1)
+            self.assertIsNone(manifest["agent"]["encoder_backend"])
+            self.assertEqual(manifest["negotiated_codec"], "opus")
 
         self.judge_each(False, check)
 

@@ -9,7 +9,7 @@
   },
   "scenarios": {
     "clean": {"label": "Clean", "about": "No impairment."},
-    "nat-rebind": {"label": "New address", "about": "The caller's address changes mid-sentence. Transports either migrate their live connection or reconnect from the new address."},
+    "nat-rebind": {"label": "New address", "about": "The caller's address changes mid-sentence. A transport can migrate its live connection, reconnect from the new address, or fail to recover."},
     "aec": {"label": "Echo", "about": "The reply comes out of a loudspeaker in a small room, as loud as the caller, who talks over it."}
   },
   "adapters": {
