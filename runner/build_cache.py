@@ -38,8 +38,15 @@ def cached(directory, identify, link, build):
     artifact = entry / link.name
     with (cache / f".{name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # Drop malformed entries before publishing a replacement.
-        if os.path.lexists(entry) and not artifact.exists():
+        # Drop malformed or half-published entries before publishing a replacement.
+        valid = False
+        if os.path.lexists(entry):
+            try:
+                valid = (entry.is_dir() and not entry.is_symlink() and artifact.exists()
+                         and not (entry.stat().st_mode & 0o222))
+            except OSError:
+                pass
+        if os.path.lexists(entry) and not valid:
             if entry.is_dir() and not entry.is_symlink():
                 _permissions(entry, writable=True)
                 shutil.rmtree(entry)
@@ -54,8 +61,9 @@ def cached(directory, identify, link, build):
                 # A checkout can change while we wait for the lock or the compiler.
                 if identify() != name:
                     raise RuntimeError(f"inputs changed while building {name}")
-                _permissions(staged, writable=False, files_writable=directory == "site-modules")
+                _permissions(staged, writable=False, files_writable=directory == "site-modules", root=False)
                 staged.rename(entry)
+                os.chmod(entry, entry.stat().st_mode & ~0o222)
         elif identify() != name:
             raise RuntimeError(f"inputs changed while waiting for {name}")
         artifact.stat()
