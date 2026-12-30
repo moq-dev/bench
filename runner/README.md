@@ -122,7 +122,8 @@ Delta is new minus old. Missing values and unpaired deltas are null. Without
 
 The runners reuse read-only files under `$BENCH_CACHE_DIR/stamped/` (by
 default `~/.cache/moq-bench/stamped/`). The key covers pinned media, stamping
-code and each duration. A hit checks every SHA-256 digest against the entry
+code, durations and the Voice pilot chip length. A hit checks every SHA-256
+digest against the entry
 manifest. An invalid entry or a change during capture aborts the run and
 evicts the entry. The next run stamps fresh inputs. Each distinct A/V duration
 is shared by all runs that need it. You can remove unused entries between runs.
