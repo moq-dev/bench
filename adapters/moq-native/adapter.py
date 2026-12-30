@@ -188,15 +188,24 @@ def metric(line):
                 for key, value in record.items()}
     if record["type"] != "summary" or "media" not in schema:
         return record
+    if record.get("status") not in ("ok", "aborted"):
+        return record
     # The manifest keeps one shape across both, so published evidence does not depend on the pin.
-    media, transport = schema["media"], schema.get("transport", {})
+    media = schema["media"]
+    if not isinstance(media, dict):
+        raise ValueError("metrics summary media must be an object")
+    transport = schema.get("transport")
+    if transport is None:
+        transport = {}
+    if not isinstance(transport, dict):
+        raise ValueError("metrics summary transport must be an object or null")
     manifest = media | dict(type="manifest", start=micros(media["start"]))
-    if "clock" in media:
+    if media.get("clock") is not None:
         manifest["clock"] = micros(media["clock"])
     for name, key in (("transport", "kind"), ("version", "version"), ("peer_implementation", "peerImplementation")):
         if key in transport:
             manifest[name] = transport[key]
-    if "audio" in media:
+    if isinstance(media.get("audio"), dict):
         audio = manifest["audio"] = dict(media["audio"])
         if "sampleRate" in audio:
             audio["sample_rate"] = audio.pop("sampleRate")
@@ -420,6 +429,8 @@ def run(args, stack, work):
         link = session(endpoint)
         if args.role == "impaired":
             manifest["hop"] = dict(remote=link["address"])
+        if args.relay and args.role == "peer":
+            verify_relay_transport(transport, link["transport"])
         manifest.update(transport=link["transport"], moq_version=link["version"])
         # Only a relay forwards, and it says what it is in its SETUP.
         peer = endpoint.find(r'received peer setup .*implementation: Some\("([^"/]+)')[1]
@@ -456,6 +467,12 @@ def run(args, stack, work):
         if direction == "down":
             manifest["encoded_bytes"] = {direction: relay.metrics_bytes()}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
+
+
+def verify_relay_transport(accepted: str, negotiated: str) -> None:
+    """Require the relay's accepted ALPN and client's negotiated transport to agree."""
+    if accepted != negotiated:
+        raise ValueError(f"relay accepted {accepted}, but the client negotiated {negotiated}")
 
 
 def main():
