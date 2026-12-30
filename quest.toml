@@ -166,6 +166,11 @@ phase = "fast"
 paths = ["runner/__init__.py", "runner/netns.py", "runner/testing.py", "runner/test_netem_oracle.py", "flake.lock"]
 run = "python3 -m unittest -v runner.test_netem_oracle"
 
+[tests.cross-traffic]
+tier = "pr"
+paths = ["runner/__init__.py", "runner/netns.py", "runner/testing.py", "runner/test_cross_traffic.py"]
+run = "python3 -m unittest -v runner.test_cross_traffic"
+
 [tests.shipping-chromium]
 tier = "pr"
 paths = ["adapters/**"]
