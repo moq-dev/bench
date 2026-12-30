@@ -18,7 +18,7 @@ Never game, weaken, or silently alter benchmarks to make any transport (includin
 ## Engineering & Verification Discipline
 
 - **Prove it mechanically, don't rely on prose**: back integrity rules, epoch immutability, and Rule 8 adapter bans with executable PR-tier tests/lints. Verify graders, alignment, and netem shapers with property-based, metamorphic, and synthetic ground-truth oracle tests, and keep capture, `--resume`, and `publish` verification fail-closed and consistent.
-- **Keep blast radius small**: stage and rehearse new epochs before cutover, never publish unverified changes straight into immutable R2, and never waive `just ci` on host contention before merge.
+- **Keep blast radius small**: stage and rehearse new epochs before cutover, never publish unverified changes straight into immutable R2 (crons and `run` publish `release/bench`, which only fast-forwards to a `main` commit with green `just ci` and a green `rehearse` of every cron-enabled suite, per `publish/README.md`), and never waive `just ci` on host contention before merge.
 - **Prune and rewrite ruthlessly**: unify shared A/V and Voice primitives (runner, registry, verifier, publisher) instead of duplicating suites. Delete dead epochs, unused speculative scorers, temporary compat branches, and bespoke crates once replaced.
 - **Unblock launches fast**: respect active launch freezes by shipping the launch ASAP rather than stacking more work behind it, then iterate cleanly in new epochs.
 
