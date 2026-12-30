@@ -24,18 +24,25 @@ compatibility branches through the cutover commit so rollback remains atomic.
 - Finish the three-seed browser AEC sweep through the unified room. Verify
   `echoCancellation: false` for MoQ JS, paired WER/entity/ERLE/AECMOS results,
   and that every working canceller beats the uncancelled baseline by at least
-  10 dB ERLE and stays below 60% WER in every seed. Keep #250 open until this
-  evidence is complete.
+  10 dB ERLE, stays below 60% WER, and beats the uncancelled baseline WER in
+  every seed. Keep #250 open until this evidence is complete.
 - Verify retained Voice Epochs 1 and 3 together with staged Epoch 4 through
   the site and report compatibility build. Check every page, chart, player,
   timeline, `llms.txt`, and `publish report` output, including older receipts
   without embedded table metadata or `downlink.added_delay_ms`.
 - In the cutover commit, rename active-epoch profile and chart names to the
-  `tts-blackout-{500,1500}-{start,mid}` and `-max-{100,5000}` forms across the
-  runner, adapters, grader, publish, README, and site tests. Flip
+  `tts-blackout-{500,1500}-{start,mid}` and `-max-{100,5000}` forms in
+  `runner/quick.py`, the Voice adapter live tests, `runner/test_voice*.py`,
+  `publish/test_publish.py`, `site/test/voice.test.ts`, `runner/fixtures/tc.json`,
+  and the README, runner, voice, grader, and publish documentation. Flip
   `active = 4` in `profiles/voice/epochs.toml` only after the pre-cutover
   rehearsal is green. Keep the Epoch 3 compatibility branches until the
   post-merge default rehearsal is green, then remove them in a follow-up.
+- After merge, stay clear of the monthly `0 8 2 * *` cron and dispatch the
+  default Voice `rehearse`. Revert the whole cutover commit immediately if it
+  fails. Confirm every cron-enabled suite has a green default rehearsal on the
+  exact same `main` commit before fast-forwarding `release/bench`, following
+  [Promoting a release](/publish/README.md#promoting-a-release).
 - Run `just check` and `just ci`.
 
 ## Hosts
