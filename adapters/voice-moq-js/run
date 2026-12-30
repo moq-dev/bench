@@ -6,11 +6,11 @@ import hashlib
 import json
 import os
 import ssl
+import time
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -19,9 +19,10 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
+from adapters.chromium.room import impulse  # noqa: E402
 from evidence import FRAME, RATE, playout, receipt_lag  # noqa: E402
 from adapters.control import await_file, publish, record_event  # noqa: E402
-from grader.audio import write_wav  # noqa: E402
+from grader.audio import read_wav, write_wav  # noqa: E402
 from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
 
@@ -133,41 +134,68 @@ def caller(args, work):
     if args.call_mode == "aec":
         call["echo"], metadata = echo(args)
     result, pcm = work / "result.json", work / "downlink.pcm"
+    room = args.epoch >= 4 and args.call_mode == "aec"
     # argv cannot hold the audio.
     config = work / "caller.json"
+    room_config = None
+    if room:
+        # The shared room owns both the PulseAudio sink and source. Its impulse response and
+        # parameters are runner-owned inputs, while page.js only sees the live microphone track.
+        impulse_path = work / "impulse.f32"
+        profile = args.aec_params
+        impulse(read_wav(args.aec_rir_wav), profile["acoustic_delay_ms"], profile["echo_gain"]).tofile(impulse_path)
+        room_path = work / "room.json"
+        room_path.write_text(json.dumps({
+            "input_audio": str(args.input_audio), "impulse": str(impulse_path),
+            "output_dir": str(args.output_dir), "aec_params": profile,
+        }))
+        room_config = str(room_path)
     config.write_text(json.dumps(dict(control=str(args.control_dir), result=str(result), pcm=str(pcm),
-                                      page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint, call=call)))
+                                      page=str(BUNDLE / "page.js"), endpoint=args.impairment_endpoint,
+                                      epoch=args.epoch, room=room_config, call=call)))
     with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
         try:
-            record_event(args.events_out, "utterance_started",
-                         await_file(args.control_dir / "utterance_started", browser, deadline_s=20))
+            stamp = await_file(args.control_dir / "utterance_started", browser, deadline_s=20)
+            delay = stamp["monotonic_ms"] - time.monotonic() * 1000
+            if delay > 0:
+                time.sleep(delay / 1000)
+            record_event(args.events_out, "utterance_started", stamp)
             if browser.wait() != 0:
                 raise subprocess.CalledProcessError(browser.returncode, "caller.mjs")
         finally:
             browser.kill()
     # The render tap dates when the reply became audible, which only the caller knows.
-    record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout", deadline_s=20))
+    stamp = await_file(args.control_dir / "first_playout", deadline_s=20)
+    delay = stamp["monotonic_ms"] - time.monotonic() * 1000
+    if delay > 0:
+        time.sleep(delay / 1000)
+    record_event(args.events_out, "first_playout", stamp)
     observed = json.loads(result.read_text())
     transport, = observed["transports"]
     # A slow dial is hedged with a second one, and either may win.
     if not any(observed["dials"]):
         raise ValueError("Chromium never established WebTransport")
     burst = await_file(args.control_dir / "reply", deadline_s=20)["monotonic_ms"]
-    speaker = observed["speaker"]
-    captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
-                               "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
-    write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
+    if room:
+        # room.py owns the played sink capture and its clock in the Epoch 4 browser baseline.
+        audio = observed["room"]["audio"]
+    else:
+        speaker = observed["speaker"]
+        captured = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(speaker["rate"]), "-ac", "1",
+                                   "-i", pcm, "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE)
+        write_wav(args.output_dir / "downlink.wav", np.frombuffer(captured.stdout, "<i2"))
+        audio = [{"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
+                 for mark in speaker["marks"]]
     (args.output_dir / "downlink_timestamps.json").write_text(
-        json.dumps({"origin_ms": burst, "audio": [
-            {"sample": round(mark["sample"] * RATE / speaker["rate"]), "capture_ms": mark["at"]}
-            for mark in speaker["marks"]]}))
+        json.dumps({"origin_ms": burst, "audio": audio}))
     # The agent is the source of truth for the budget it subscribed with.
     publish(args.control_dir / "done", {})
     heard = await_file(args.control_dir / "budget", deadline_s=20)
     rendition = observed["rendition"]
     manifest = {
         "mode": "sender", "transport": transport, "hop": {"remote": observed["remote"]},
-        "aec_mode": "browser-baseline",
+        "aec_mode": observed.get("aec_mode", "browser-baseline"),
+        "capture_settings": observed.get("capture_settings"),
         "negotiated_codec": rendition["codec"], "sample_rate_hz": rendition["sampleRate"],
         "channels": rendition["numberOfChannels"], "bitrate_bps": observed["up"]["bitrate"],
         "min_latency_ms": None, "max_latency_ms": heard["max_latency_ms"], "lookahead_ms": observed["lookahead_ms"],
@@ -175,7 +203,8 @@ def caller(args, work):
         "encoder_backend": observed["encoder_backend"], "decoder_backend": observed["decoder_backend"],
         "connect_ms": observed["sessions"][0] - observed["dialed"], "sessions": len(observed["sessions"]),
         "dials": observed["dials"], "catalog": observed["catalog"], "playout": observed["playout"],
-        "clock_error_ms": observed["clock_error_ms"], "presentation": observed["presentation"],
+        "clock_error_ms": observed["clock_error_ms"],
+        "presentation": {"device": "room"} if room else observed["presentation"],
         "versions": {"moq": (BUNDLE / "revision").read_text(), "chromium": observed["chromium"]},
     }
     return manifest, metadata

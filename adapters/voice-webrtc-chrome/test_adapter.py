@@ -189,6 +189,9 @@ class Chrome(Live):
     def test_room_feeds_the_live_canceller(self):
         folder, data = self.result(self.ROOM)
         self.assertEqual(data["aec_mode"], "libwebrtc-aec3 echoCancellation")
+        settings = data["capture_settings"]
+        self.assertIsInstance(settings, dict)
+        self.assertTrue({"echoCancellation", "noiseSuppression", "autoGainControl", "voiceIsolation", "sampleRate", "channelCount"} <= settings.keys())
         self.assertEqual(data["agent"]["aec_mode"], "none")
         self.assertGreater(data["room"]["gain"], 0)
         self.assertEqual(data["presentation"], {"device": "room"})

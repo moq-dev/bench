@@ -16,7 +16,7 @@ from .host import monitor, sample
 
 def runtime_env():
     """Only paths needed by the shipped runtimes and their Nix dependencies."""
-    keys = ("PATH", "BENCH_MOQ_NATIVE", "BENCH_PLAYWRIGHT", "BENCH_LIVEKIT_CLIENT", "BENCH_MEDIASOUP_SFU",
+    keys = ("PATH", "BENCH_VOICE_EPOCH", "BENCH_MOQ_NATIVE", "BENCH_PLAYWRIGHT", "BENCH_LIVEKIT_CLIENT", "BENCH_MEDIASOUP_SFU",
             "BENCH_PULSE_LIB", "PLAYWRIGHT_BROWSERS_PATH", "MEDIASOUP_WORKER_BIN", "LD_LIBRARY_PATH",
             "SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "FONTCONFIG_FILE", "LOCALE_ARCHIVE")
     paths = {key: os.environ[key] for key in keys if key in os.environ}

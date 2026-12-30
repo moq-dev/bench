@@ -11,7 +11,6 @@ from functools import cache
 from pathlib import Path
 
 from grader.perceptual import AECMOS_MODEL, DNSMOS_MODEL
-from grader.voice import registry
 from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
 from grader.voice.report import EPOCH, SCHEMA_VERSION, TURN_LOSS_MS
 from runner.matrix import MOQ_REV
@@ -95,7 +94,7 @@ def aec_mode(cell: VoiceCell) -> str:
     if scenario_policy(cell.profile)["kind"] != "aec":
         return "none"
     if cell.adapter.startswith("moq-js"):
-        return "browser-baseline"
+        return "off" if EPOCH >= 4 else "browser-baseline"
     return "browser-default" if cell.adapter == "webrtc-livekit-sfu" else "libwebrtc-aec3 echoCancellation"
 
 
@@ -128,6 +127,17 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
         encoded_bytes=dict(up=ENCODED, down=ENCODED), versions=versions, aec_mode=aec_mode(cell), media_interface="veth-c",
         hop=dict(local=peers[0], remote=f"{PEER_IP}:50000"),
         agent=dict(**endpoint, peer_history=peers, tts_handoff_ms=[20 * i / pace(cell, "down") for i in range(50 * LASTS["down"])]))
+    # Synthetic site fixtures use generated settings to satisfy the same schema. They are marked
+    # synthetic and are never accepted as runtime adapter evidence.
+    if EPOCH >= 4 and row.presentation == "browser" and policy["kind"] == "aec":
+        value["capture_settings"] = {
+            "echoCancellation": not cell.adapter.startswith("moq-js"),
+            "noiseSuppression": not cell.adapter.startswith("moq-js"),
+            "autoGainControl": not cell.adapter.startswith("moq-js"),
+            "voiceIsolation": False,
+            "channelCount": 1,
+            "sampleRate": 48000,
+        }
     if topology in ("relay", "sfu"):
         value["agent"]["server_pid"] = 4
     if row.presentation == "browser":

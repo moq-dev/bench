@@ -210,7 +210,8 @@ def verify_flows(manifest, backend, row, policy):
 def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms: int,
                    min_latency_ms: int = 0, expected_remote: str | None = None,
                    expected_interface: str | None = None, require_rebind: bool = False,
-                   rebind_at_ms: float | None = None, diagnostic: bool = False) -> VoiceManifest:
+                   rebind_at_ms: float | None = None, epoch: int = 3,
+                   diagnostic: bool = False, scenario_kind: str | None = None) -> VoiceManifest:
     """Validate runtime observations against the selected row and scenario."""
     data = read_json(Path(path), "adapter manifest")
     required = {
@@ -296,6 +297,38 @@ def verify_adapter(path: Path, expected: VoiceRow, *, mode: str, max_latency_ms:
             raise mismatch("speaker_withdrawn_ms", 0, withdrawn, f"the caller's audio thread fell {withdrawn:.0f} ms behind its speaker")
     if "aec_mode" not in data or not isinstance(data["aec_mode"], str) or not data["aec_mode"]:
         raise mismatch("aec_mode", "observed mode", data.get("aec_mode"), "runtime AEC mode is required")
+    # Epoch 4's browser AEC rows must carry the complete getSettings object that produced the
+    # reported mode. Keep the Epoch 3 browser-baseline contract readable for old bundles.
+    if epoch >= 4 and expected.presentation == "browser" and scenario_kind == "aec":
+        settings = data.get("capture_settings")
+        if not isinstance(settings, dict) or not settings:
+            raise mismatch("capture_settings", "non-empty MediaStreamTrack.getSettings() object", settings,
+                           "browser AEC mode has no live capture settings")
+        setting_types = {
+            "echoCancellation": bool,
+            "noiseSuppression": bool,
+            "autoGainControl": bool,
+            "voiceIsolation": bool,
+            "sampleRate": int,
+            "channelCount": int,
+        }
+        for key, expected_type in setting_types.items():
+            value = settings.get(key)
+            if type(value) is not expected_type or (expected_type is int and value <= 0):
+                shown = "positive integer" if expected_type is int else "boolean"
+                raise mismatch(f"capture_settings.{key}", shown, value,
+                               "complete live MediaStreamTrack.getSettings() is required")
+        if expected.name.startswith("moq-js"):
+            if data["aec_mode"] != "off":
+                raise mismatch("aec_mode", "off", data["aec_mode"], "MoQ JS Epoch 4 AEC must use the uncancelled room track")
+            for key in ("echoCancellation", "noiseSuppression", "autoGainControl"):
+                if settings.get(key) is not False:
+                    raise mismatch(f"capture_settings.{key}", False, settings.get(key),
+                                   "MoQ JS Epoch 4 AEC must disable browser processing")
+        else:
+            if settings["echoCancellation"] is not True or data["aec_mode"] in ("off", "none"):
+                raise mismatch("capture_settings.echoCancellation", True, settings["echoCancellation"],
+                               "Epoch 4 browser AEC rows must retain a live browser canceller")
     versions = data.get("versions")
     expected_moq = _expected_moq_revision(diagnostic)
     pins = {f"caller.{key}" for key in expected.caller_components} | {f"agent.{key}" for key in expected.agent_components}

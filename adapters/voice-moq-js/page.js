@@ -66,7 +66,7 @@ async function converse(options, watch) {
 	const packets = observe(EncodedAudioChunk, "copyTo");
 	const decoding = observe(AudioDecoder, "decode");
 	// A real echo comes back through the sound card, which may not run at 48 kHz.
-	const rate = options.echo ? new AudioContext().sampleRate : RATE;
+	const rate = options.room || options.echo ? new AudioContext().sampleRate : RATE;
 	const near = await decode(options.near, rate);
 	const frame = rate / 50;
 	const dialed = performance.now();
@@ -85,17 +85,39 @@ async function converse(options, watch) {
 	const transports = new Set();
 	connection.transport.subscribe((transport) => transport && transports.add(transport));
 
-	// Microphone.
+	// Microphone. Epoch 4 uses the same PulseAudio room as the other browser rows. The track is
+	// intentionally uncancelled so this remains a measured baseline until an upstream Wasm AEC is
+	// available. Epoch 3 keeps its synthetic Web Audio room below unchanged.
 	let microphone;
-	const capture = new Publish.Audio.Capture({
-		source: {
+	let roomTrack;
+	let captureSettings;
+	let source;
+	if (options.room) {
+		const stream = await navigator.mediaDevices.getUserMedia({
+			audio: {
+				sampleRate: RATE, channelCount: 1,
+				echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+			},
+		});
+		[roomTrack] = stream.getAudioTracks();
+		if (!roomTrack) throw Error("the Epoch 4 room did not provide a microphone track");
+		captureSettings = roomTrack.getSettings();
+		source = {
+			track: roomTrack,
+			kind: "voice",
+		};
+	} else {
+		source = {
 			samples: new ReadableStream({ start: (controller) => (microphone = controller) }),
 			sampleRate: rate,
 			channelCount: 1,
 			// What `Publish.Source.Microphone` says about a real one.
 			kind: "voice",
-		},
-	});
+		};
+	}
+	// Keep the complete device settings above, while asking the shipped capture path to preserve the
+	// mono Voice contract if a browser reports a wider source despite the exact room constraints.
+	const capture = new Publish.Audio.Capture({ source, channelCount: 1 });
 	const broadcast = new Publish.Broadcast({
 		origin: connection.origin,
 		name: Publish.Net.Path.from("caller.hang"),
@@ -195,7 +217,11 @@ async function converse(options, watch) {
 	}
 	let origin;
 	let hangup;
-	if (options.echo) {
+	if (options.room) {
+		// room.py injects the pinned near-end clip after it observes the reply. The browser only
+		// forwards that real device track, then closes it after the remote reply has drained.
+		origin = options.cold ? dialed : performance.now();
+	} else if (options.echo) {
 		// The live render tap feeds the room, and the room feeds the microphone.
 		const { root, heard } = await tapped;
 		const { context } = root;
@@ -259,7 +285,24 @@ async function converse(options, watch) {
 	await until(player.audio.out.stats, (stats) => stats?.frames > 0);
 	const lookahead_ms = sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis();
 	await until(player.audio.out.ended, Boolean);
-	await hangup?.();
+	if (options.room) {
+		// Keep the track live through the far-end lead, the near-end clip, and the complete room
+		// impulse response. stopRoom() writes the room capture before the track is stopped, so the
+		// PulseAudio source never reports a short read while the browser is still unwinding.
+		const far = speaker.clock.heard(await speaking.promise);
+		const impulse = await decode(options.echo.rir, rate);
+		const nearEnd = far + options.echo.lead_ms + near.duration * 1000;
+		// The reply can outlast the near-end clip. Keep the device track live through whichever
+		// side ends later, then through the complete acoustic tail.
+		const replyEnd = speaker.end ? speaker.clock.heard(speaker.end) : far;
+		const roomEnd = Math.max(nearEnd, replyEnd) + options.echo.delay_ms + impulse.duration * 1000 + 100;
+		await wait(roomEnd - performance.now());
+		await window.stopRoom();
+		roomTrack.stop();
+		broadcast.close();
+	} else {
+		await hangup?.();
+	}
 	await wait(100);
 	const stats = player.audio.out.stats.peek();
 	const rendition = player.audio.source.out.config.peek();
@@ -292,5 +335,9 @@ async function converse(options, watch) {
 		speaker: { marks: speaker.clock.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
 		encoder_backend: encoding.name,
 		decoder_backend: decoding.name,
+		capture_settings: captureSettings,
+		aec_mode: options.room
+			? (captureSettings?.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
+			: (options.epoch >= 4 ? "none" : "browser-baseline"),
 	};
 }
