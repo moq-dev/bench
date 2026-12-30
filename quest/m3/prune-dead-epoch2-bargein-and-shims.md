@@ -79,4 +79,3 @@ Implementation steps:
 ## Related
 
 - [Verify and cut over to Voice Epoch 4](/quest/m3/verify-voice-epoch-4.md) - Epoch 4 omits placeholder `None` barge-in keys
-- [Bump moq flake pin for Epoch 2 bounded auto delay](/quest/m4/bump-moq-pin-for-epoch-2.md) - advances `moq` past `#14524` if still needed
