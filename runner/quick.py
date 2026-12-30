@@ -235,8 +235,14 @@ def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (),
 
 
 def main() -> None:
+    suite_parser = argparse.ArgumentParser(add_help=False)
+    suite_parser.add_argument("--suite", choices=("av", "voice", "all"), default="all")
+    suite = suite_parser.parse_known_args()[0].suite
     parser = argparse.ArgumentParser(description=__doc__)
-    registry.choose(parser)
+    # A/V and Voice keep independent epoch numbers.  Select the registry for the
+    # requested suite before adding --epoch so staged rehearsals reach the right
+    # runner.  The all-suite command retains the historical Voice --epoch flag.
+    (av_registry if suite == "av" else registry).choose(parser)
     parser.add_argument("output", nargs="?", type=Path, default=Path(".tmp/quick"))
     parser.add_argument("--suite", choices=("av", "voice", "all"), default="all")
     parser.add_argument("--baseline", action="store_true", help="include the paired Chrome baseline")

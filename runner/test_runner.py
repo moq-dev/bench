@@ -316,6 +316,16 @@ class Runner(Folder):
         model.assert_not_called()
         prefetch.assert_called_once_with(None)
 
+    def test_quick_av_epoch_uses_av_registry(self):
+        with (patch.object(sys, "argv", ["quick", "--suite", "av", "--epoch", "2"]),
+              patch.object(os, "execve") as execve, patch.object(quick.registry, "choose") as voice_choose,
+              patch.object(quick, "check_support"), patch.object(quick, "exclusive", return_value=nullcontext()),
+              patch.object(quick, "run_quick", autospec=True), patch.object(quick.perceptual, "prefetch")):
+            quick.main()
+        voice_choose.assert_not_called()
+        execve.assert_called_once()
+        self.assertEqual(execve.call_args.args[2]["BENCH_AV_EPOCH"], "2")
+
     def test_diagnostic_receipt_binds_moq_source_identity(self):
         with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-a", "BENCH_MOQ_REVISION": "unpinned"}):
             first = bundle.Diagnostic(self.root / "first", False, None, None, bundle.diagnostic_source_identity())
