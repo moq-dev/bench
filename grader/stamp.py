@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -91,9 +92,11 @@ def validate_voice_manifest(manifest: dict) -> None:
         raise ValueError("voice corpus asset set is incomplete")
 
 
-def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
+def stamp_voice(manifest: dict, files: dict[str, Path], output: Path, pilot_chip_samples: int = 8) -> None:
     """Write pilot-stamped speech and untouched room responses."""
     validate_voice_manifest(manifest)
+    if type(pilot_chip_samples) is not int or pilot_chip_samples <= 0 or (math.gcd(pilot_chip_samples, 128) != 1 and pilot_chip_samples != 8):
+        raise ValueError("invalid pilot chip length")
     if output.exists():
         raise FileExistsError(f"voice fixture already exists: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -104,13 +107,17 @@ def stamp_voice(manifest: dict, files: dict[str, Path], output: Path) -> None:
             source = files[asset["id"]]
             samples = read_wav(source)
             if asset["role"] in {"caller_prompt", "downlink_reply", "barge_in"}:
-                samples = np.clip(samples.astype(np.int32) + pilot(len(samples), VOICE_PILOT), -32768, 32767).astype("<i2")
+                config = {**VOICE_PILOT, "pilot_chip_samples": pilot_chip_samples,
+                          "pilot_chip_rate_hz": RATE / pilot_chip_samples}
+                samples = np.clip(samples.astype(np.int32) + pilot(len(samples), config), -32768, 32767).astype("<i2")
             name = asset["path"]
             write_wav(staged / name, samples)
-            written.append(dict(asset))
+            written.append(dict(asset, pilot_chip_samples=pilot_chip_samples,
+                                pilot_amplitude=VOICE_PILOT["pilot_amplitude"], pilot_seed=VOICE_PILOT["pilot_seed"]))
         corpus = dict(manifest)
         corpus["manifest_sha256"] = VOICE_MANIFEST[1]
-        corpus.update(VOICE_PILOT)
+        corpus.update(VOICE_PILOT, pilot_chip_samples=pilot_chip_samples,
+                      pilot_chip_rate_hz=RATE / pilot_chip_samples)
         corpus["assets"] = written
         (staged / "corpus.json").write_text(json.dumps(corpus, indent=2, sort_keys=True) + "\n")
         result = staged / "result"
@@ -130,7 +137,8 @@ def stamp_voice_from_cache(cache: Path, output: Path) -> None:
         raise ValueError("invalid voice corpus manifest JSON") from error
     validate_voice_manifest(manifest)
     files = {asset_id: fetch(cache, (url, digest)) for asset_id, url, digest in VOICE_ASSETS}
-    stamp_voice(manifest, files, output)
+    from .voice import registry
+    stamp_voice(manifest, files, output, int(registry.policy().get("pilot_chip_samples", 8)))
 
 
 def fetch(cache: Path, asset: tuple[str, str]) -> Path:

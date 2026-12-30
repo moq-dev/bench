@@ -26,7 +26,7 @@ from .voice.model import ASR_MODEL_SHA256
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, to_caller_ms, word_error_rate
-from .voice.clock import _clock, agent_clock, manifests, playout_floor
+from .voice.clock import _alignment, _clock, agent_clock, manifests, playout_floor
 
 
 def setUpModule():

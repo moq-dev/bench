@@ -14,6 +14,7 @@ import numpy as np
 from .. import audio, perceptual
 from ..report import percentiles
 from ..stamp import VOICE_MANIFEST
+from . import registry
 from .clock import _alignment, _clock, _unstamp, agent_clock, playout_floor
 from .model import ASR_MODEL_SHA256, transcribe
 from .normalize import TEXT_NORMALIZER_VERSION, normalize as normalize_text, normalize_aligned, word_errors
@@ -503,9 +504,13 @@ def grade(reference_dir, capture_dir, output, *, cache=None, parallel=True):
     corpus = json.loads((reference_dir / "corpus.json").read_text())
     if not isinstance(corpus, dict) or corpus.get("manifest_sha256") != VOICE_MANIFEST[1]:
         raise ValueError("voice fixture was not stamped from the pinned corpus manifest, so stamp it again")
-    for key, expected in audio.VOICE_PILOT.items():
-        if type(corpus.get(key)) is not int or corpus[key] != expected:
+    expected_chip = registry.policy().get("pilot_chip_samples", 8)
+    for key in audio.VOICE_PILOT:
+        if key not in corpus:
             raise ValueError(f"missing or invalid {key} in corpus.json")
+    if corpus["pilot_chip_samples"] != expected_chip:
+        raise ValueError("missing or invalid pilot_chip_samples in corpus.json")
+    audio.pilot(0, corpus)
     metadata = json.loads((capture_dir / "metadata.json").read_text())
     if not isinstance(metadata, dict):
         raise ValueError("capture metadata must be an object")

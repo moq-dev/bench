@@ -136,7 +136,7 @@ def _alignment(reference, capture, clock, corpus):
     """Return the alignment shared by every voice scoring path."""
     reference = np.asarray(reference, dtype=np.int16)
     capture = np.asarray(capture, dtype=np.int16)
-    matches = locate(reference, _unstamp(reference, corpus), capture, clock) if len(capture) else {}
+    matches = locate(reference, _unstamp(reference, corpus), capture, clock, round_wait=EPOCH >= 4) if len(capture) else {}
     latency = [None] * (len(reference) // audio.STEP)
     for sample, position in matches.items():
         latency[sample // audio.STEP] = float(clock[position] - sample / 48)

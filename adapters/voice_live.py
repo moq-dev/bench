@@ -49,19 +49,21 @@ def synthetic_corpus(cache, source, profile, reply_s):
     source.mkdir()
     noise = np.random.default_rng(3)
     assets = []
+    pilot_config = {**VOICE_PILOT, "pilot_chip_samples": POLICY.get("pilot_chip_samples", 8)}
+    pilot_config["pilot_chip_rate_hz"] = RATE / pilot_config["pilot_chip_samples"]
     for asset_id, seconds in ((POLICY["uplink_asset_id"], utterance_s(profile)), (POLICY["downlink_asset_id"], reply_s)):
         count = int(seconds * RATE)
         syllables = np.abs(np.sin(np.arange(count) * np.pi * 3 / RATE))
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
         path = VOICE_ROLES[asset_id][1]
-        write_wav(source / path, np.clip(speech + pilot(count, VOICE_PILOT), -32768, 32767))
+        write_wav(source / path, np.clip(speech + pilot(count, pilot_config), -32768, 32767))
         assets.append({"id": asset_id, "path": path})
     # It ends on its last reflection, like the pinned rooms. A voice codec would not send silence after it.
     rir = np.zeros(2401)
     rir[[24, 900, 2400]] = 16000, 5000, 2000
     write_wav(source / ROOM, rir)
     assets.append({"id": AEC["rir_asset_id"], "path": ROOM})
-    (source / "corpus.json").write_text(json.dumps({"assets": assets, **VOICE_PILOT}))
+    (source / "corpus.json").write_text(json.dumps({"assets": assets, **pilot_config}))
 
 
 def keep_capture(source, work, destination):

@@ -1,6 +1,7 @@
 """Locate speech in captured PCM independently of the video clock."""
 
 import csv
+import math
 import subprocess
 import wave
 from pathlib import Path
@@ -18,7 +19,7 @@ STEP = RATE // 100
 # strict end of the shortest silence that listeners notice in noise, 2 to 3 ms (Moore 1993,
 # https://doi.org/10.1111/j.1749-6632.1993.tb22964.x).
 MAX_WAIT_MS = 2
-AV_PILOT = dict(pilot_seed=1, pilot_amplitude=400, pilot_chip_rate_hz=6000)
+AV_PILOT = dict(pilot_seed=1, pilot_amplitude=400, pilot_chip_samples=8, pilot_chip_rate_hz=6000)
 VOICE_PILOT = AV_PILOT.copy()
 
 
@@ -41,9 +42,12 @@ def write_wav(path: Path, samples: np.ndarray):
         file.writeframes(samples.astype("<i2").tobytes())
 
 
-def unbroken(clock, position):
+def unbroken(clock, position, *, round_wait: bool = False):
     """Return whether the 10 ms step at each position plays without a stall. Both suites use this rule."""
-    return clock[position + STEP - 1] - clock[position] - (STEP - 1) * 1000 / RATE < MAX_WAIT_MS
+    wait = clock[position + STEP - 1] - clock[position] - (STEP - 1) * 1000 / RATE
+    if round_wait:
+        wait = np.round(wait, 6)
+    return wait < MAX_WAIT_MS
 
 
 def similarity(reference, chunk):
@@ -58,13 +62,27 @@ def pilot(samples, corpus):
     """Generate only the pilot specified by the stamped fixture."""
     if not isinstance(corpus, dict):
         raise ValueError("missing pilot configuration")
-    for key in AV_PILOT:
-        if type(corpus.get(key)) is not int:
-            raise ValueError(f"missing or invalid {key}")
-    seed, amplitude, rate = corpus["pilot_seed"], corpus["pilot_amplitude"], corpus["pilot_chip_rate_hz"]
-    if seed < 0 or not 0 < amplitude <= 32767 or rate != 6000:
+    seed, amplitude = corpus.get("pilot_seed"), corpus.get("pilot_amplitude")
+    if type(seed) is not int or type(amplitude) is not int:
+        raise ValueError("missing or invalid pilot seed or amplitude")
+    if seed < 0 or not 0 < amplitude <= 32767:
         raise ValueError("unsupported pilot configuration")
-    chip = RATE // rate
+    chip_value, rate = corpus.get("pilot_chip_samples"), corpus.get("pilot_chip_rate_hz")
+    if chip_value is None and rate is None:
+        raise ValueError("missing pilot chip configuration")
+    if chip_value is not None:
+        if type(chip_value) is not int or chip_value <= 0 or (math.gcd(chip_value, 128) != 1 and chip_value != 8):
+            raise ValueError("invalid pilot chip length")
+        chip = chip_value
+    else:
+        if type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0:
+            raise ValueError("invalid pilot chip rate")
+        chip = round(RATE / rate)
+        if chip <= 0 or not math.isclose(RATE / chip, rate, rel_tol=0, abs_tol=1e-9):
+            raise ValueError("unsupported pilot chip rate")
+    if rate is not None and (type(rate) not in (int, float) or not math.isfinite(rate) or rate <= 0
+                               or not math.isclose(RATE / chip, rate, rel_tol=0, abs_tol=1e-9)):
+        raise ValueError("pilot chip length and rate disagree")
     return np.random.default_rng(seed).choice([-amplitude, amplitude], (samples + chip - 1) // chip).repeat(chip)[:samples]
 
 
