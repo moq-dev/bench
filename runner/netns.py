@@ -406,6 +406,8 @@ def established(namespace=None):
 
 def packet_flow(packet):
     """Decode only the network and transport headers of one cooked IPv4 packet."""
+    if len(packet) < 20:
+        raise ValueError("truncated IPv4 header")
     header = (packet[0] & 15) * 4
     if packet[0] >> 4 != 4 or header < 20 or len(packet) < header + 8:
         raise ValueError("invalid IPv4 header")
@@ -422,6 +424,9 @@ def packet_flow(packet):
             return None  # A SYN, ACK or refused connection carries no stream data.
         proto = "tcp"
     elif packet[9] == socket.IPPROTO_UDP:
+        size, = struct.unpack_from("!H", packet, header + 4)
+        if size < 8 or size + header != length:
+            raise ValueError("invalid UDP length")
         proto = "udp"
     elif packet[9] in {socket.IPPROTO_ICMP, socket.IPPROTO_IGMP}:
         return None  # port unreachable during teardown or multicast membership

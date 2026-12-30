@@ -127,6 +127,7 @@ def verify_flows(manifest, backend, row, policy):
         raise mismatch("hop/peer_history", pairs, (manifest.hop, history), "stack and kernel disagree")
     if row.transport == "webtransport" and history != peers:
         raise mismatch("agent.peer_history", peers, history, "incomplete WebTransport peer history")
+    targets = {backend["endpoint"]}
     for side, reverse in ((data, False), (data["agent"], True)):
         if reverse and row.topology != "p2p":
             continue  # An SFU's other leg is local to its namespace.
@@ -141,12 +142,15 @@ def verify_flows(manifest, backend, row, policy):
             candidate = dict(local=remote, remote=local) if reverse else dict(local=local, remote=remote)
             if candidate not in pairs:
                 raise mismatch("selected pair", pairs, pair, "unobserved stack media route")
+            targets.add(candidate["remote"])
+    if any(flow["remote"] not in targets for flow in backend["flows"]):
+        raise ValueError("traffic outside the selected media endpoints")
     direction = policy["direction"]
     crossed = sum(flow[direction] for flow in paths if flow["local"] in history)
     if 2 * crossed < manifest.encoded_bytes[direction]:
-        raise ValueError("media bypassed the selected Voice flows")
+        raise ValueError("byte floor failed for selected Voice flows")
     moved = any(peer.startswith(REBOUND_IP + ":") for peer in peers)
-    if backend.get("rebinds") != int(moved):
+    if backend.get("rebinds") != int(moved) or moved != any(peer.startswith(REBOUND_IP + ":") for peer in history):
         raise ValueError("rebinds disagree with observed caller addresses")
     if rebind:
         step, = [step for step in backend["phase_evidence"] if step.get("rebind") is True]

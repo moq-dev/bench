@@ -124,11 +124,11 @@ def verify_call(path, cell, seed, floor, latency, *, diagnostic: bool = False):
     # The publisher also reads marked preview bundles. Live calls and resumes cannot be previews.
     if "synthetic" in manifest.raw:
         raise mismatch("synthetic", "absent", manifest.raw["synthetic"], "synthetic live observation")
-    verify_flows(manifest, report, VOICE_ROWS[cell.adapter], policy)
     verified = verify_impairment(
         backend, direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
         profile=cell.profile, seed=seed, require_rebind=rebind,
         require_live_reply=policy["kind"] == "downlink-blackout")
+    verify_flows(manifest, report, VOICE_ROWS[cell.adapter], policy)
     return manifest, verified
 
 

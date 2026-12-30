@@ -356,7 +356,6 @@ print(queue["qlen"], queue["backlog"] / queue["qlen"])
     def test_rebind_needs_no_arp(self):
         script = """
 import subprocess
-import sys
 from unittest.mock import patch
 from runner.voice import network
 _, agent_mac = network.setup()

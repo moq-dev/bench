@@ -100,10 +100,10 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
                                   min_latency_ms=min_latency_budget(policy),
                                   expected_remote=backend["endpoint"], expected_interface="veth-c",
                                   require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None)
-        verify_flows(manifest, backend, row, policy)
         verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
                                     profile=cell.profile, seed=seed, require_rebind=rebind,
                                     require_live_reply=kind == "downlink-blackout")
+        verify_flows(manifest, backend, row, policy)
         if verdict.as_dict() != impairment:
             raise ValueError("impairment.report.json does not support its verdict")
         # In `aec` a browser may play into the simulated room, whose sound its microphone hears.

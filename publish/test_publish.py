@@ -997,6 +997,7 @@ class Video(Cases, unittest.TestCase):
 
         return {
             "voided: media bypassed the link": ("bypassed", self.edit(cell / "adapter.json", bypassed)),
+            "voided: wrong media socket": ("stack and kernel disagree", self.edit(cell / "impairment.report.json", lambda value: value["flows"][0].update(local="10.231.0.1:40001"))),
             "voided: fallback transport": ("expected transport", self.edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
             "voided: wrong seed": ("wrong impairment", self.edit(cell / "impairment.report.json", lambda value: value.update(seed=1))),
             "voided: wrong presentation": ("wrong plane", self.edit(cell / "presentation.json", lambda value: value.update(plane="decoder"))),
@@ -1176,6 +1177,9 @@ class Voice(Cases, unittest.TestCase):
         reply = next(cell for cell in self.cells if cell.profile == "tts-blackout-500").path / "2"
         return {
             "voided: speech bypassed the link": ("byte floor", edit(cell / "adapter.json", lambda value: value["encoded_bytes"].update(up=3_000_000))),
+            "voided: wrong protocol": ("wrong media protocol", edit(cell / "backend.json", lambda value: value["flows"][0].update(protocol="tcp"))),
+            "voided: decoy socket": ("selected Voice flows", edit(cell / "backend.json", lambda value: value["flows"][0].update(up=1))),
+            "voided: no rotation": ("address rotation", edit(rebind / "backend.json", lambda value: value["phase_evidence"][0].update(addresses=["10.231.0.1"]))),
             "voided: fallback transport": ("expected runtime transport", edit(cell / "adapter.json", lambda value: value.update(transport="websocket"))),
             "voided: missing agent": ("field=agent", edit(cell / "adapter.json", lambda value: value.pop("agent"))),
             "voided: fell back": ("fallback", edit(cell / "adapter.json", lambda value: value.update(fallback=True))),
