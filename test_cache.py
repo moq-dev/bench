@@ -189,10 +189,14 @@ class CacheScopes(unittest.TestCase):
                         todo.update(p / "__init__.py" for p in path.parents
                                     if p / "__init__.py" in FILES and p / "__init__.py" not in seen)
                 if Path("runner/matrix.py") in seen:
-                    seen.update(map(Path, ("profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "flake.lock")))
+                    seen.update(map(Path, ("profiles/epoch-1/policy.toml", "profiles/epoch-1/scenarios.toml", "profiles/av/schema.toml", "profiles/av/epochs.toml", "profiles/epoch-2/policy.toml", "profiles/epoch-2/scenarios.toml", "flake.lock")))
                 if Path("grader/voice/registry.py") in seen:
                     # Epoch 99 stands for the next one, which must need no edit to quest.toml.
                     seen.update(map(Path, ("profiles/voice/schema.toml", "profiles/voice/epochs.toml", "profiles/voice-epoch-99/policy.toml")))
+                if Path("grader/av/registry.py") in seen:
+                    # Keep every A/V epoch profile in the cache key, including the next staged epoch.
+                    seen.update(p for p in FILES if p == Path("profiles/av/schema.toml") or p == Path("profiles/av/epochs.toml")
+                                or len(p.parts) > 1 and p.parts[0] == "profiles" and p.parts[1].startswith("epoch-"))
                 self.assertEqual(sorted(str(p) for p in seen if not covers(task, p)), [])
 
     def test_scans(self):

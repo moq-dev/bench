@@ -10,6 +10,7 @@ from itertools import product
 from pathlib import Path
 
 from grader import perceptual
+from grader.av import registry
 from grader.stamp import default_cache
 from grader.y4m import FPS, Video
 from . import host
@@ -100,7 +101,9 @@ def select(adapter, suite, scenario, mode):
 
 
 def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None,
-        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False, cache=None):
+        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False, cache=None, epoch=None):
+    if epoch is not None and epoch != registry.SELECTED.number:
+        raise ValueError(f"runner epoch {epoch} does not match selected A/V epoch {registry.SELECTED.number}")
     if preset is not None:
         bound = PRESETS[preset]
         if min_latency_ms is None:
@@ -188,7 +191,8 @@ def main():
         module = __import__(f"runner.{command}", fromlist=["main"])
         return module.main()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
+    registry.choose(parser)
+    parser.add_argument("output", type=Path, nargs="?", default=Path(f"runs/{registry.SELECTED.number}/new-run"))
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--adapter", action="append", choices=ROWS, help="diagnostic only, repeatable, omits index.json")
     parser.add_argument("--scenario", action="append", choices=sum(GROUPS.values(), ()),

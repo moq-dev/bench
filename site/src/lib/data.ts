@@ -3,12 +3,13 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { EPOCHS as AV_EPOCHS, tables as avTables, readableEpoch as readableAvEpoch } from "@/lib/av/registry";
 import { EPOCHS, readableEpoch, tables } from "@/lib/voice/registry";
 import type { VoiceRun } from "@/lib/voice/run";
 
 export type Suite = "av" | "voice";
 /** The schema version of each epoch this site can read, by suite. Voice lists its own in `profiles/voice/epochs.toml`. */
-export const KNOWN: Record<Suite, Record<number, number>> = { av: { 1: 14 }, voice: EPOCHS };
+export const KNOWN: Record<Suite, Record<number, number>> = { av: AV_EPOCHS, voice: EPOCHS };
 const LATEST = { av: "latest.json", voice: "voice-latest.json" };
 const FORMAT = 1;
 
@@ -49,6 +50,12 @@ export interface Metric {
 export interface Table {
 	label: string;
 	keys: string[];
+}
+export interface Column {
+	key: string;
+	label: string;
+	scale?: number;
+	chart?: string | string[];
 }
 
 export interface Link {
@@ -146,6 +153,8 @@ export interface AnyRun<S extends { metrics: Seed["metrics"] } = Pick<Seed, "met
 	contention_reruns?: ContentionRerun[];
 	host: { cpu: string; arch: string; cores: number; kernel: string };
 	metrics: Record<string, Metric>;
+	tables?: Table[];
+	columns?: Column[];
 	adapters: Record<string, Adapter>;
 	cells: Record<string, Cell<S>>;
 	/** Where the evidence lives, with a trailing slash. */
@@ -198,6 +207,11 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 		}
 	}
 	if (!["published", "preview", "synthetic"].includes(run.kind)) throw new Error(`${path}: unknown kind ${run.kind}`);
+	if (suite === "av" && !readableAvEpoch(run.epoch, run.kind)) {
+		throw new Error(
+			`${path}: A/V epoch ${run.epoch} is staged, so select it with BENCH_AV_EPOCH and never as a published run`,
+		);
+	}
 	if (suite === "voice" && !readableEpoch(run.epoch, run.kind)) {
 		throw new Error(
 			`${path}: Voice epoch ${run.epoch} is staged, so select it with BENCH_VOICE_EPOCH and never as a published run`,
@@ -210,8 +224,12 @@ export function parse<S extends Suite>(value: unknown, path: string, suite: S): 
 			}
 		}
 	}
-	if ("groups" in run) {
-		run.tables ??= tables(run);
+	if ("groups" in run || "suites" in run) {
+		// Epoch 1 A/V bundles never carried tables. Rebuild them even when a
+		// caller previously parsed the same object and attached derived tables,
+		// so retained bundles can omit metrics added by later schemas.
+		if (suite === "av" && run.epoch === 1) run.tables = avTables(run);
+		else run.tables ??= suite === "av" ? avTables(run) : tables(run);
 		const placed = run.tables.flatMap((table) => table.keys).sort();
 		if (placed.join() !== Object.keys(run.metrics).sort().join())
 			throw new Error(`${path}: the tables do not hold every metric once`);
