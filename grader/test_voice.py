@@ -1369,6 +1369,13 @@ class VoiceCorpus(CorpusFixture):
             grade(self.stamped, self.capture, output)
         write_wav(self.capture / "downlink.wav", self.render)
         self.clock("downlink_timestamps.json", 990, [(0, 990)])
+        for key in ("scenario", "burst_origin_ms", "render_tap", "far_lead_ms", "acoustic_delay_ms", "enr_db"):
+            metadata.write_text(json.dumps({k: v for k, v in self.meta.items() if k != key}))
+            if output.exists():
+                shutil.rmtree(output)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "missing or invalid|render_tap"):
+                grade(self.stamped, self.capture, output)
+        metadata.write_text(json.dumps(self.meta))
         for key in ("uplink_asset_id", "downlink_asset_id"):
             metadata.write_text(json.dumps({k: v for k, v in self.meta.items() if k != key}))
             if output.exists():
@@ -1379,19 +1386,25 @@ class VoiceCorpus(CorpusFixture):
 
     def test_requires_stamped_pilot(self):
         self.conversation()
-        for key in ("pilot_seed", "pilot_amplitude", "pilot_chip_samples"):
-            config = {k: v for k, v in VOICE_PILOT.items() if k != key}
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                pilot(480, config)
+        path = self.stamped / "corpus.json"
+        corpus = json.loads(path.read_text())
+        for key in VOICE_PILOT:
+            path.write_text(json.dumps({k: v for k, v in corpus.items() if k != key}))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                self.run_grade(self.mic)
+            path.write_text(json.dumps(corpus))
         for config in (None, {}, dict(VOICE_PILOT, pilot_chip_rate_hz=6001)):
             with self.subTest(config=config), self.assertRaises(ValueError):
                 pilot(480, config)
 
     def test_rebind_requires_observed_time_and_word_onsets(self):
         self.conversation()
-        self.meta.update(scenario="nat-rebind", rebind_ms=250)
-        report, _ = self.run_grade(self.mic)
-        self.assertEqual(report["scenario"], "nat-rebind")
+        self.meta.update(rebind_ms=250)
+        for scenario in ("nat-rebind", "nat-rebind-max-150", "nat-rebind-max-3000"):
+            self.meta["scenario"] = scenario
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, "word_timestamps_ms"):
+                self.run_grade(self.mic)
+        self.assertFalse((self.root / "result").exists())
 
     def test_unrecovered_rebind_still_needs_a_reply(self):
         self.conversation(timed=True)
@@ -1725,7 +1738,8 @@ class Unanswered(CorpusFixture):
         (capture / "timestamps.json").write_text(json.dumps(dict(origin_ms=1000, audio=[dict(sample=0, capture_ms=1000)])))
         (capture / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=1000, audio=clock)))
         (capture / "metadata.json").write_text(json.dumps(dict(
-            scenario="nat-rebind", uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")))
+            scenario="nat-rebind", rebind_ms=250, burst_origin_ms=1000,
+            uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")))
         if backend:
             (capture / "backend.json").write_text(json.dumps(backend))
             (capture / "adapter.json").write_text(json.dumps(dict(agent=dict(tts_handoff_ms=list(handoffs), min_latency_ms=None))))

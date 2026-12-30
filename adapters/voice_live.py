@@ -64,8 +64,10 @@ def synthetic_corpus(cache, source, profile, reply_s, speak_s=None):
         speech = np.convolve(noise.normal(0, 9000, count), np.hanning(24) / 12, "same") * syllables
         path = VOICE_ROLES[asset_id][1]
         write_wav(source / path, np.clip(speech + pilot(count, config), -32768, 32767))
-    assets = [dict(id=POLICY[key], role=role, path=VOICE_ROLES[POLICY[key]][1], transcript="hello")
-              for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply"))]
+    assets = [dict(id=POLICY[key], role=role, path=VOICE_ROLES[POLICY[key]][1], transcript="hello",
+                   word_timestamps_ms=[500 * seconds] if role == "caller_prompt" else None, **config)
+              for (key, role), seconds in zip((("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply")),
+                                              (speak_s or utterance_s(profile), reply_s), strict=True)]
     (source / "corpus.json").write_text(json.dumps(dict(manifest_sha256=VOICE_MANIFEST[1], assets=assets, **config)))
     # It ends on its last reflection, like the pinned rooms. A voice codec would not send silence after it.
     rir = np.zeros(2401)
@@ -75,9 +77,11 @@ def synthetic_corpus(cache, source, profile, reply_s, speak_s=None):
 
 def grade_capture(source, work, destination):
     """Grade for real, without the speech recognizer and the perceptual models. Keep the captures for assertions."""
-    assets = [dict(id=POLICY[key], role=role, path=VOICE_ROLES[POLICY[key]][1], transcript="hello")
-              for key, role in (("uplink_asset_id", "caller_prompt"), ("downlink_asset_id", "downlink_reply"))]
-    corpus = dict(manifest_sha256=VOICE_MANIFEST[1], assets=assets, **pilot_config())
+    config = pilot_config()
+    corpus = json.loads((source / "corpus.json").read_text())
+    corpus.update(manifest_sha256=VOICE_MANIFEST[1], **config)
+    for asset in corpus.get("assets", ()):
+        asset.update(config)
     (source / "corpus.json").write_text(json.dumps(corpus))
     score.grade(source, work, destination)
 
