@@ -110,10 +110,10 @@ async fn connected(
         // The replaced connection is dropped only now, so the broadcasts never go offline between.
         current.send_replace(Some(connection.clone()));
         if args.epoch >= OUTAGE_EPOCH {
-            let status = connection.monitor();
-            let mut seen = status.state();
-            while seen.observed_address.is_none() {
-                seen = status.state_changed(seen.revision).await?;
+            let monitor = connection.monitor();
+            let mut watch = monitor.watch();
+            while watch.current().observed_address.is_none() {
+                watch.changed().await?;
             }
             let _ = link.set(Link::read(&connection)?);
             // Hold the client. The connection redials on its own.
