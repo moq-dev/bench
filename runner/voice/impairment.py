@@ -104,16 +104,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     phases = report.get("phase_evidence")
     if not isinstance(phases, list):
         raise mismatch("phase_evidence", "list", phases, "missing impairment phase evidence")
-    previous = -1
-    for phase in phases:
-        if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
-            raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
-        if type(phase.get("counter")) is not int:
-            raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
-        # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
-        label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
-        netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
-        previous = phase["phase"]
+    netns.verify_phase_schedule(phases, label=f"impairment step for {profile}")
     policy = scenario_policy(profile)
     if "blackout_ms" in policy:
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:

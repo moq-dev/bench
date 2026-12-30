@@ -18,6 +18,7 @@ from grader.stamp import VOICE_ROLES
 from grader.voice import registry
 from .testing import in_netns, on_linux
 from .test_voice import FIXTURE, Isolated, blame_host, fixture_grade, fixture_inputs, graded_by, stamp_reply
+from . import netns
 from .voice import matrix, run
 from .voice.impairment import verify_impairment
 from .voice.matrix import POLICY, VOICE_ROWS, VoiceCell, VoiceRow, latency_budget, scenario_policy
@@ -39,6 +40,12 @@ class Early(VoiceCell):
 
 
 class VoiceNetem(Isolated):
+    def test_phase_schedule_uses_shared_netns_validation(self):
+        phases = [dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=11, requested_ms=10)]
+        netns.verify_phase_schedule(phases)
+        with self.assertRaisesRegex(ValueError, "off schedule"):
+            netns.verify_phase_schedule([dict(phase=0, counter=1, scheduled_ms=10, timestamp_ms=1011)])
+
     @on_linux
     @patch.object(run, "voice_inputs", fixture_inputs(stamp_reply))
     @patch.object(VoiceRow, "executable", FIXTURE)

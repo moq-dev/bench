@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from grader.audio import RATE, STEP, write_wav  # noqa: E402
 from grader.y4m import FPS, Video  # noqa: E402
 from adapters.moq_relay import Process, Relay  # noqa: E402
+from adapters.control import await_file, publish  # noqa: E402
 
 TOOLS = Path(os.environ["BENCH_MOQ_NATIVE"])
 BROADCAST = "bench.hang"
@@ -29,20 +30,6 @@ LADDER = ("--rendition", "low=0.0625", "--rendition", "mid=0.25")
 LINGER = "15s"
 LOG = ("info,moq_net::lite::publisher=debug,moq_net::lite::subscriber=debug,"
        "moq_tokio::failover=debug,moq_tokio::quic::backend=debug")
-
-
-def publish(path, value):
-    """Rename into place so the other role never reads a partial file."""
-    partial = path.with_suffix(".tmp")
-    partial.write_text(json.dumps(value))
-    partial.rename(path)
-
-
-def await_file(path):
-    """Block until the other role publishes the file, or the runner stops this one."""
-    while not path.exists():
-        time.sleep(0.005)
-    return json.loads(path.read_text())
 
 
 def monotonic(wall_ms, clocks):
