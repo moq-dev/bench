@@ -197,6 +197,7 @@ class Runner(Folder):
             transport.verify(SENDER, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
 
     def test_quick_plan_and_paired_summary(self):
+        self.assertTrue(set(quick.VOICE_PROFILES) <= set(voice_profiles()))
         self.assertEqual(select_plan("av", baseline=True).av, ("moq-native-direct", "webrtc-chrome-p2p"))
         self.assertEqual(select_plan("voice", baseline=True).voice, ("moq-js-direct", "webrtc-chrome-tuned"))
         av = self.root / "quick/av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
@@ -1710,6 +1711,45 @@ class Launch(Folder):
               supervisor.clean_env(self.root / "role") as env):
             host_tmp.rename(self.root / "hidden")
             subprocess.run(["go", "version"], env=env, check=False)
+
+    def test_compiler_trap_reports_missing_runtime(self):
+        with patch.object(supervisor.shutil, "which", return_value=None), \
+             self.assertRaisesRegex(RuntimeError, "cannot find runtime bun"), \
+             supervisor.clean_env(self.root / "role", runtimes=("bun",)):
+            pass
+
+    def test_early_child_exit_is_reported_as_called_process_error(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        command = [sys.executable, "-c", "import os; os._exit(7)"]
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            supervisor.launch(command, source, evidence, 0, config={"payload": "x" * 131072})
+        self.assertEqual(failure.exception.returncode, 7)
+
+    def test_capture_outputs_reject_symlinks(self):
+        output = self.root / "output"
+        saved = self.root / "saved"
+        saved.write_text("capture")
+        output.symlink_to(saved)
+        with self.assertRaisesRegex(ValueError, "symlinked"):
+            transport.move_regular(output, self.root / "moved", "video.y4m")
+
+    def test_failed_capture_preserves_adapter_error_when_evidence_exists(self):
+        source, work = self.root / "source", self.root / "work"
+        source.mkdir()
+        work.mkdir()
+
+        def failed(*args, **kwargs):
+            evidence = Path(kwargs["config"]["work"], "evidence")
+            evidence.mkdir()
+            (evidence / "adapter.log").write_text("adapter started")
+            raise RuntimeError("adapter primary error")
+
+        cell = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
+        with patch.object(transport, "launch", failed), self.assertRaisesRegex(RuntimeError, "adapter primary error"):
+            transport.capture(cell, 1, source, work)
 
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"

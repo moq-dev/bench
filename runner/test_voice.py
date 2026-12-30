@@ -264,6 +264,13 @@ class VoiceRunner(Isolated):
                 with run.voice_inputs(self.root) as fresh:
                     self.assertEqual((fresh / name).read_bytes(), original)
             self.assertEqual(stamp.call_count, 4)
+            # Rehearsing another pilot must leave the active fixture reusable.
+            other = 9 if matrix.POLICY.get("pilot_chip_samples", 8) == 8 else 8
+            with patch.object(stamped.registry, "policy", return_value={"pilot_chip_samples": other}), run.voice_inputs(self.root) as rehearsal:
+                self.assertNotEqual(rehearsal, entry)
+            with run.voice_inputs(self.root) as hit:
+                self.assertEqual(hit, entry)
+            self.assertEqual(stamp.call_count, 5)
 
     def test_voice_row_capabilities(self):
         rows = matrix.VOICE_ROWS
@@ -1167,6 +1174,19 @@ class VoiceRunner(Isolated):
                 path.write_text(json.dumps(data))
                 with self.assertRaisesRegex(ValueError, f"field={role}.{field} expected=.* actual="):
                     merge_roles(self.root, "10.231.0.2:1234")
+
+    def test_symlinked_role_manifest_and_metadata_are_rejected(self):
+        self.write_roles()
+        for relative, label in (("caller/caller.json", "caller manifest"),
+                                ("agent/agent.metadata.json", "agent metadata")):
+            path = self.root / relative
+            saved = path.with_suffix(path.suffix + ".saved")
+            path.rename(saved)
+            path.symlink_to(saved)
+            with self.subTest(relative=relative), self.assertRaisesRegex(ValueError, f"symlinked {label}"):
+                merge_roles(self.root, "10.231.0.2:1234")
+            path.unlink()
+            saved.rename(path)
 
     def test_live_roles_must_agree_and_have_no_synthetic_marker(self):
         for role in ("caller", "agent"):

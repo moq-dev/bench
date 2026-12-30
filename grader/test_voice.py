@@ -1,5 +1,6 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
+import itertools
 import json
 import math
 import os
@@ -25,10 +26,11 @@ from .voice import align, calibrate, clock as voice_clock, model, registry, scor
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
+from .voice import normalize as normalizer
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
 from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
-from .voice.clock import _clock, agent_clock, manifests, playout_floor
+from .voice.clock import _alignment, _clock, agent_clock, manifests, playout_floor
 
 
 def offline():
@@ -307,6 +309,18 @@ class VoiceGolden(unittest.TestCase):
 
     def test_spoken_normalization_context_and_negatives(self):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
+        abbreviations = (("Jan", "January"), ("Feb.", "February"), ("Mar", "March"), ("Apr.", "April"),
+                         ("May", "May"), ("Jun", "June"), ("Jul.", "July"), ("Aug", "August"),
+                         ("Sep.", "September"), ("Oct", "October"), ("Nov.", "November"), ("Dec", "December"))
+        for version, (abbreviation, full) in itertools.product((1, 2), abbreviations):
+            with self.subTest(version=version, abbreviation=abbreviation), patch.object(normalizer, "TEXT_NORMALIZER_VERSION", version):
+                if version >= 2 or abbreviation.casefold() == "may":
+                    expected = normalize(f"{full} 14")
+                else:
+                    expected = [abbreviation.casefold().rstrip("."), "fourteen"]
+                self.assertEqual(normalize(f"{abbreviation} 14"), expected)
+                self.assertEqual(normalize("may be a modal verb"), ["may", "be", "a", "modal", "verb"])
+                self.assertEqual(normalize("Mar is a name"), ["mar", "is", "a", "name"])
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
         for raw, spoken in (
@@ -959,6 +973,15 @@ class VoiceTracking(unittest.TestCase):
                 self.assertLess(full_band, 98)
         self.assertGreaterEqual(next(pcm)[0], 98)
 
+    def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
+        # Voice calibration repeats this on every pinned speech clip.
+        speech, _ = spoken(1)
+        corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400}
+        stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
+        capture = calibrate.opus(stamped, 48)
+        matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
+        self.assertEqual(perceptual.artifacts(audio.cancel_matches(capture, stamped, matches, corpus)), (0, 0.0))
+
     def test_time_stretch_is_heard_once(self):
         captures = list(POOL.map(calibrate.time_stretch, repeat(self.stamped), calibrate.STRETCHES))
         for rate, capture, (heard, matches) in zip(calibrate.STRETCHES, captures, self.each(coverage, captures), strict=True):
@@ -1095,6 +1118,10 @@ class VoiceTracking(unittest.TestCase):
 
 
 class CorpusFixture(unittest.TestCase):
+    @staticmethod
+    def pilot_chip_samples():
+        return registry.policy().get("pilot_chip_samples", 8)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -1127,8 +1154,8 @@ class VoiceCorpus(CorpusFixture):
     def test_schema_and_deterministic_pilot(self):
         validate_voice_manifest(self.manifest)
         first, second = self.root / "first", self.root / "second"
-        stamp_voice(self.manifest, self.files, first)
-        stamp_voice(self.manifest, self.files, second)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, second, self.pilot_chip_samples())
         self.assertEqual((first / "corpus.json").read_bytes(), (second / "corpus.json").read_bytes())
         for asset_id, _, _ in VOICE_ASSETS:
             self.assertEqual((first / f"{asset_id}.wav").read_bytes(), (second / f"{asset_id}.wav").read_bytes())
@@ -1154,7 +1181,7 @@ class VoiceCorpus(CorpusFixture):
 
     def test_stamped_fixture_grades_end_to_end(self):
         first = self.root / "fixture"
-        stamp_voice(self.manifest, self.files, first)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
         capture = self.root / "capture"
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
@@ -1207,7 +1234,7 @@ class VoiceCorpus(CorpusFixture):
         write_wav(self.files["caller-turn-01"], near)
         write_wav(self.files["downlink-reply-01"], render)
         write_wav(self.files["rir-small-room"], np.array([16384]))
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         self.render = read_wav(self.stamped / "downlink-reply-01.wav")
         self.echo = np.roll(render, 20 * 48)
@@ -1381,7 +1408,7 @@ class VoiceCorpus(CorpusFixture):
             if asset["id"] == "caller-turn-01":
                 asset["speech_windows_ms"] = [[40, 240]]
         self.stamped = self.root / "early"
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         write_wav(self.capture / "downlink.wav", read_wav(self.stamped / "downlink-reply-01.wav"))
         self.clock("downlink_timestamps.json", 0, [(0, 0)])
@@ -1520,11 +1547,11 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(decode, "ffmpeg -v error -i x.opus out.wav".split())
 
     def test_pilot_checks_catch_residue_and_fabricated_tails(self):
-        stamp_voice(self.manifest, self.files, self.root / "ref")
+        stamp_voice(self.manifest, self.files, self.root / "ref", self.pilot_chip_samples())
         names = calibrate.CALLERS + calibrate.REPLIES
         raw = {name: read_wav(self.files[name]) for name in names}
         stamped = {name: read_wav(self.root / f"ref/{name}.wav") for name in names}
-        assets = {asset["id"]: asset for asset in self.manifest["assets"]}
+        assets = {asset["id"]: asset for asset in json.loads((self.root / "ref/corpus.json").read_text())["assets"]}
         rows, failures = calibrate.pilot_checks(raw, stamped, assets)
         self.assertEqual(failures, [])
         self.assertEqual({(row["tail_ms"], row["zeroed_tail_coverage_pct"], row["truncated_tail_coverage_pct"]) for row in rows}, {(60, 62.5, 62.5)})
@@ -1534,6 +1561,19 @@ class VoiceCalibration(CorpusFixture):
         # A scorer that credits audio it never received must be caught.
         with patch.object(calibrate, "score_uplink", lambda reference, _, asset, **options: score_uplink(reference, reference, asset, **options)):
             self.assertEqual(len(calibrate.pilot_checks(raw, stamped, assets)[1]), 2 * len(names))
+
+    def test_rejection_checks_need_every_degraded_reply_below_the_floor(self):
+        scores = {"opus-16": 4.4, "voip-16": 4.5, "telephone": None}
+        degraded = {name: lambda samples, name=name: np.array([name]) for name in scores}
+        def scored(reference, capture, *_, **__):
+            return dict(visqol_mos=scores[str(capture[0])], speech_coverage_pct=99), {}
+        stamped = dict.fromkeys(calibrate.REPLIES)
+        with patch.object(calibrate, "REJECTED", degraded), patch.object(calibrate, "score_downlink", scored), \
+                patch.dict(calibrate.POLICY, min_visqol_mos=4.5):
+            rows, failures = calibrate.rejection_checks(stamped, stamped)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([failure.split(" ViSQOL")[0] for failure in failures],
+                         [f"{name}: {condition}" for name in calibrate.REPLIES for condition in ("voip-16", "telephone")])
 
     def test_verification_detects_failures(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
