@@ -70,10 +70,12 @@ export const TABLES = AV_TABLES;
 
 /** A stationary link has no recovery to measure. */
 export function tables(scenario: Scenario, available: typeof TABLES | undefined = TABLES) {
-	return available.map((table) => ({
-		...table,
-		keys: table.keys.filter((key) => scenario.metrics.includes(key)),
-	})).filter((table) => table.keys.length);
+	return available
+		.map((table) => ({
+			...table,
+			keys: table.keys.filter((key) => scenario.metrics.includes(key)),
+		}))
+		.filter((table) => table.keys.length);
 }
 
 /** Retained runs can predate a table or individual metrics in it. */
