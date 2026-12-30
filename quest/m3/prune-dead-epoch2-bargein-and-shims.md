@@ -31,7 +31,7 @@ Implementation steps:
     fixture expanded in PR `#293`), remove `[epochs.2]` from
     `profiles/voice/epochs.toml`, drop epoch `2` from
     `publish/test_publish.py:test_retained_voice_epochs` and drop `2` /
-    `retained(2)` from `site/test/data.test.ts:92` and `:129`, and simplify any
+    `retained(2)` from `site/test/data.test.ts` (lines 108 and 146), and simplify any
     `published = false` workaround added solely for `[epochs.2]` in
     `test_epochs.py` / `profiles/LOCK.json` (also confirming
     `site/test/data.test.ts:10`'s A/V unknown-epoch-2 test stays green and

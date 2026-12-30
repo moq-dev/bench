@@ -66,11 +66,12 @@ audit:
     role-owned manifest fields) actually executes in `just ci`.
 - **Fix `adapters/webrtc-livekit-sfu/room.js` receiver `getStats()` teardown
   race (#310)**:
-  - Currently (`adapters/webrtc-livekit-sfu/room.js:63`), the receiver signals
-    `drained` before calling `getStats()`, while the sender reads its stats on
-    `drained`, signals `observed`, and immediately calls `room.disconnect()`. If
-    the sender disconnects first, the SFU removes its tracks and the receiver
-    throws `unexpected RTP streams []`.
+  - Currently in `adapters/webrtc-livekit-sfu/room.js`, `receive()` signals
+    `drained` (line 109) before `run()` calls `getStats()` (line 31), while the
+    sender reads its stats on `drained`, signals `observed`, and immediately
+    calls `room.disconnect()` (lines 59–62). If the sender disconnects first,
+    the SFU removes its tracks and the receiver throws
+    `unexpected RTP streams []`.
   - Fix the teardown handshake so the sender never disconnects before the
     receiver finishes reading `getStats()` (e.g., have the receiver read stats
     before signaling `drained`, or synchronize per-role `observed` signals

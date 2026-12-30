@@ -116,13 +116,15 @@ Implementation steps:
     `site/test/voice.test.ts` covering migrated, non-recovered, and `--resume`
     Epoch 4 `nat-rebind` cells plus unchanged Epoch 3 behavior.
   - Add **live Linux `tc netem` Epoch 4 `nat-rebind` tests** exercising both a
-    stack whose shipped SDK migrates (`voice-webrtc-livekit` /
-    `voice-webrtc-chrome`) and non-migrating shipped stacks
-    (`voice-websocket-tcp`, `voice-moq-js`, and `voice-moq-native` — since
-    `voice-moq-native`'s `Client::rebind` currently lives in its adapter
-    address-polling loop, it is non-migrating on Epoch 4 until upstream
-    `moq-dev/moq` ships built-in migration) end-to-end, including clean
-    empty-downlink grading and contract validation.
+    stack whose shipped SDK migrates within the `8000 ms` recovery timeout
+    (`voice-webrtc-chrome`) and stacks expected not to recover within the
+    Epoch 4 deadline (`voice-webrtc-livekit`, whose ~15.3 s SDK reconnect
+    exceeds `8000 ms`, plus non-migrating `voice-websocket-tcp`,
+    `voice-moq-js`, and `voice-moq-native` — since `voice-moq-native`'s
+    `Client::rebind` currently lives in its adapter address-polling loop, it is
+    non-migrating on Epoch 4 until upstream `moq-dev/moq` ships built-in
+    migration) end-to-end, including clean empty-downlink grading and contract
+    validation.
   - Run `just check` and full `just ci` cleanly on Linux.
 
 
