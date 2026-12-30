@@ -80,7 +80,7 @@ up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 4_000_000, "burst": 1500, "queue": "1s"},
-           "cross_traffic": {"start": "0s", "stop": "10s", "min_peak_backlog_ratio": 0}}
+           "cross_traffic": {"start": "0s", "stop": "10s"}}
 netns.impair(up, profile, 1)
 netns.impair(down, {}, 1)
 up.count_egress(cross_traffic=True)
@@ -94,8 +94,10 @@ while netns.now() < stop:
 traffic.stop()
 traffic.sample({"up": up.counters(), "down": down.counters()})
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
-print(traffic.peak_backlog_bytes, netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"],
-      netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"])
+offered = netns.cross_traffic_counter(snapshot["up"]["egress_filters"])["bytes"]
+delivered = netns.cross_traffic_counter(snapshot["down"]["ingress_filters"])["bytes"]
+traffic.evidence(offered, delivered)
+print(traffic.peak_backlog_bytes, offered, delivered)
 '''
         peak, offered, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 400_000)
@@ -111,7 +113,7 @@ up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "1.5s"},
-           "cross_traffic": {"start": "0s", "stop": "10s", "min_peak_backlog_ratio": 0}}
+           "cross_traffic": {"start": "0s", "stop": "10s"}}
 netns.impair(up, {}, 1)
 netns.impair(down, profile, 1)
 up.count_egress(cross_traffic=True)
@@ -124,9 +126,11 @@ while netns.now() < stop:
     select.select([], [], [], .05)
 traffic.stop()
 snapshot = {"up": up.counters(filters=True), "down": down.counters(filters=True)}
-print(traffic.peak_backlog_bytes, traffic._sender_report["offered_bytes"],
-      netns.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"],
-      netns.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"])
+offered = traffic._sender_report["offered_bytes"]
+sent = netns.cross_traffic_counter(snapshot["down"]["egress_filters"])["bytes"]
+delivered = netns.cross_traffic_counter(snapshot["up"]["ingress_filters"])["bytes"]
+traffic.evidence(sent, delivered)
+print(traffic.peak_backlog_bytes, offered, sent, delivered)
 '''
         peak, offered, sent, delivered = map(int, in_netns("-c", script).strip().split())
         self.assertGreaterEqual(peak, 150_000)
