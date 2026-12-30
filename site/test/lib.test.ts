@@ -9,7 +9,7 @@ import { command, hashes } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
-import { copies, PROTOCOLS, protocol, rows, short, TABLES, VIEWS } from "@/lib/views";
+import { copies, PROTOCOLS, protocol, rows, short, tables as scenarioTables, tablesFor, TABLES, VIEWS } from "@/lib/views";
 import { keep } from "@/scripts/load";
 import { run, runs } from "./fixture";
 
@@ -118,6 +118,17 @@ test("every metric is in a table, heat is restricted to objective completeness, 
 			}
 		}
 	}
+});
+
+test("scenario and cell tables use the run's embedded A/V layout", () => {
+	const key = "video.staged_probe_ms";
+	const found = structuredClone(run);
+	found.metrics[key] = { label: "Staged probe", unit: "ms", better: "none", about: "test-only staged metric" };
+	const scenario = Object.values(found.scenarios)[0];
+	scenario.metrics.push(key);
+	found.tables = found.tables?.map((table) => (table.label === "Video" ? { ...table, keys: [...table.keys, key] } : table));
+	expect(tablesFor(found).flatMap((table) => table.keys)).toContain(key);
+	expect(scenarioTables(scenario, found.tables).flatMap((table) => table.keys)).toContain(key);
 });
 
 test("a client that sends several sizes says how many, and which one was watched", () => {

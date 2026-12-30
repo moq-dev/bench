@@ -47,13 +47,34 @@ class AVRegistry(unittest.TestCase):
 
     def test_staged_registry_propagates_to_publish_and_validation(self):
         child = subprocess.run(
-            [sys.executable, "-c", "from grader.av import registry; from publish import run; print(len(registry.metrics(15)), len(run.CATALOG['metrics']), len(registry.columns(15)))"],
+            [sys.executable, "-c", """
+from grader.av import registry
+probe = 'video.staged_probe_ms'
+registry.SCHEMA['metrics'][probe] = {
+    'label': 'Staged probe', 'unit': 'ms', 'better': 'none', 'about': 'test-only staged metric',
+    'table': 'video', 'order': 99, 'since_schema': 15, 'type': 'number', 'min': 0, 'max': 1000,
+    'column': {'label': 'Staged probe', 'order': 99, 'chart': ['quality']},
+}
+assert probe not in registry.metrics(14)
+selected = registry.metrics(15)
+assert probe in selected
+registry.METRICS = selected
+original_scores = registry.SCORES
+registry.SCORES = {probe: selected[probe]}
+assert registry.validate({'video': {probe.rsplit('.', 1)[1]: 1}}, False)[probe] == 1
+registry.SCORES = original_scores | {probe: selected[probe]}
+from publish import run
+assert probe in run.CATALOG['metrics']
+assert probe in {key for table in registry.tables() for key in table['keys']}
+assert probe in {column['key'] for column in registry.columns(15)}
+print('staged registry propagated')
+"""],
             env={**os.environ, "BENCH_AV_EPOCH": "2"},
             check=True,
             capture_output=True,
             text=True,
         )
-        self.assertEqual(child.stdout.strip(), "46 46 13")
+        self.assertEqual(child.stdout.strip(), "staged registry propagated")
 
 
 if __name__ == "__main__":
