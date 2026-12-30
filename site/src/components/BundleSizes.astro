@@ -12,7 +12,7 @@ type Report = {
 };
 const path = process.env.BENCH_DATA ? join(process.env.BENCH_DATA, "bundle-sizes.json") : resolve(process.cwd(), "public/bundle-sizes.json");
 const report: Report | undefined = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
-if (import.meta.env.BENCH_BUNDLE_REQUIRED === "1" && !report) throw new Error("public build is missing bundle-sizes.json")
+if (process.env.BENCH_BUNDLE_REQUIRED === "1" && !report) throw new Error("public build is missing bundle-sizes.json")
 const kb = (value: number) => `${(value / 1024).toFixed(1)} KiB`;
 ---
 
