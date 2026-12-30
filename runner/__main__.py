@@ -101,7 +101,9 @@ def select(adapter, suite, scenario, mode):
 
 
 def run(output: Path, adapter=None, scenario=None, preset=None, min_latency_ms=None, max_latency_ms=None,
-        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False, cache=None):
+        *, suite=None, mode=None, seeds=None, keep_failed=False, resume=False, cache=None, epoch=None):
+    if epoch is not None and epoch != registry.SELECTED.number:
+        raise ValueError(f"runner epoch {epoch} does not match selected A/V epoch {registry.SELECTED.number}")
     if preset is not None:
         bound = PRESETS[preset]
         if min_latency_ms is None:
