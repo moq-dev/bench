@@ -44,7 +44,6 @@ Implementation steps:
     cannot publish or lock an incomplete `runs/2/...` run before the new
     playback arms land).
   - Use the `--epoch 2` staged selector from
-    [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md)
     for unit tests, live adapter tests, and local rehearsals until
     [Verify Epoch 2 HLS, QMux WebSocket, and JS bundle-size reports](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md)
     flips `active = 2` in `profiles/av/epochs.toml`.
@@ -118,7 +117,6 @@ Implementation steps:
 
 ## Required
 
-- [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
 - [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
 - [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - introduces the `round_wait` option enabled here on `audio.align()` for staged A/V Epoch 2
 
