@@ -787,8 +787,10 @@ class VoiceRunner(Isolated):
                           min_latency_ms=800, max_latency_ms=750)
 
     def test_far_lead_is_locked(self):
-        self.assertEqual(matrix.AEC["far_lead_ms"], 1000)
-        for bad in (-1, 1000.0, None):
+        lead = matrix.AEC["far_lead_ms"]
+        self.assertEqual(lead, {3: 1000, 4: 1500}[registry.SELECTED.number])
+        self.assertIsInstance(lead, int)
+        for bad in (-1, float(lead), None):
             with self.subTest(bad=bad), patch.dict(matrix.AEC, far_lead_ms=bad), self.assertRaisesRegex(ValueError, "AEC parameters"):
                 matrix.validate_profiles()
 
@@ -806,9 +808,38 @@ class VoiceRunner(Isolated):
 
         with graded_by(record):
             run.run_voice(self.root / "locked", adapter="moq-js-direct", profile="aec")
-            self.assertEqual(graded[-1]["far_lead_ms"], 1000)
-            with patch.object(run, "AEC", {**run.AEC, "far_lead_ms": 900}), self.assertRaisesRegex(ValueError, "AEC metadata"):
+            self.assertEqual(graded[-1]["far_lead_ms"], run.AEC["far_lead_ms"])
+            with patch.object(run, "AEC", {**run.AEC, "far_lead_ms": run.AEC["far_lead_ms"] - 100}), self.assertRaisesRegex(ValueError, "AEC metadata"):
                 run.run_voice(self.root / "unlocked", adapter="moq-js-direct", profile="aec")
+
+    def test_epoch_four_browser_aec_contract(self):
+        def verify(data):
+            self.verify(data, expected_interface="veth-c", scenario_kind="aec", epoch=4)
+
+        legacy = self.adapter("moq-js-direct", aec_mode="browser-baseline")
+        self.verify(legacy, scenario_kind="aec", epoch=3)
+        with self.assertRaisesRegex(ValueError, "capture_settings"):
+            verify(legacy)
+        settings = dict(echoCancellation=False, noiseSuppression=False, autoGainControl=False,
+                        voiceIsolation=False, channelCount=2, sampleRate=44100)
+        data = self.adapter("moq-js-direct", aec_mode="off", capture_settings=settings)
+        verify(data)
+        for key in ("echoCancellation", "noiseSuppression", "autoGainControl"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
+                verify(data | {"capture_settings": settings | {key: True}})
+        for key in settings:
+            missing = settings.copy()
+            del missing[key]
+            with self.subTest(missing=key), self.assertRaisesRegex(ValueError, f"capture_settings.{key}"):
+                verify(data | {"capture_settings": missing})
+        for name, mode in (("webrtc-chrome-default", "libwebrtc-aec3 echoCancellation"),
+                           ("webrtc-livekit-sfu", "browser-default")):
+            enabled = dict(echoCancellation=True, noiseSuppression=True, autoGainControl=True,
+                           voiceIsolation=False, sampleRate=48000, channelCount=1)
+            browser = self.adapter(name, aec_mode=mode, capture_settings=enabled)
+            verify(browser)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "echoCancellation"):
+                verify(browser | {"aec_mode": "off", "capture_settings": enabled | {"echoCancellation": False}})
 
     def present(self, name, observed=None, kind="clean", agent=None, up=(5,), down=(-40, 7), origin=5000.0, handoff=None, burst=None, received=None, lead=0, floor=None, playout=False):
         """Present a capture whose times count from the origin. Return its evidence and the reply's graded times."""
@@ -1114,7 +1145,8 @@ class VoiceRunner(Isolated):
             shown = ask(*options)
             self.assertEqual(shown.returncode, 0, shown.stderr)
             self.assertIn(f"(default: runs/voice-epoch-{EPOCH}/new-run)", " ".join(shown.stdout.split()))
-        self.assertIn("invalid choice", ask("--epoch", str(EPOCH - 1)).stderr)
+        invalid = next(number for number in range(1, EPOCH + 2) if number not in registry.SELECTABLE)
+        self.assertIn("invalid choice", ask("--epoch", str(invalid)).stderr)
 
     def test_publication_requires_unchanged_complete_evidence(self):
         cells = [VoiceCell("ws-opus", "clean"), VoiceCell("ws-pcm16", "clean")]

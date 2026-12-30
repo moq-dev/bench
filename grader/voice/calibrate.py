@@ -478,7 +478,7 @@ def captures(stamped, rooms, corpus):
     ):
         lead = lead_ms * MS
         near, mic = (np.pad(samples, (lead, len(speaker) - lead - len(samples))) for samples in (_unstamp(stamped[caller], corpus), stamped[caller]))
-        echo = synthesize_echo(_unstamp(speaker, corpus), rooms[metadata["rir_asset_id"]], metadata.get("acoustic_delay_ms", 0), near, 0)
+        echo = synthesize_echo(_unstamp(speaker, corpus), rooms[metadata["rir_asset_id"]], metadata.get("acoustic_delay_ms", 0), near, metadata.get("enr_db", 0))
         metadata |= dict(scenario="aec", render_tap=True)
         result[f"{name}/base"] = Capture(caller, reply, mic[lead:], speaker, metadata, lead_ms)
         result[f"{name}/echo"] = Capture(caller, reply, np.clip(mic + echo, -32768, 32767).astype(np.int16)[lead:], speaker, metadata, lead_ms)
@@ -486,6 +486,14 @@ def captures(stamped, rooms, corpus):
 
 
 # Impairment: its baseline, its capture, and how each paired metric must move.
+AEC_BASE_EXPECTED = {
+    "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up",
+    "aec.double_talk_wer": "up", "aec.entity_accuracy_pct": "down",
+}
+AEC_LEAD_EXPECTED = (AEC_BASE_EXPECTED if POLICY["scenarios"]["aec"]["enr_db"] >= 0 else {
+    "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up",
+})
+
 IMPAIRMENTS = {
     "entity blackout": ("clean/caller-turn-03", "blackout", {
         "uplink.entity_accuracy_pct": "down", "uplink.wer": "up", "uplink.speech_coverage_pct": "down",
@@ -499,9 +507,8 @@ IMPAIRMENTS = {
     **({"mid-reply delay": ("clean/caller-turn-03", "delay", {
         "downlink.added_delay_ms": "up", "downlink.silence_pct": "up", "downlink.underruns": "up"})} if registry.SELECTED.number >= 4 else {}),
     "late barge-in stop": ("barge-in/base", "barge-in/late", {"downlink.barge_in_stop_ms": "up"}),
-    **{name: (f"{capture}/base", f"{capture}/echo", {
-        "aec.erle_db": "down", "aec.false_barge_in_rate_pct": "up", "aec.double_talk_wer": "up", "aec.entity_accuracy_pct": "down"})
-       for name, capture in (("uncancelled echo", "aec"), ("uncancelled echo of an earlier reply", "aec-lead"))},
+    "uncancelled echo": ("aec/base", "aec/echo", AEC_BASE_EXPECTED),
+    "uncancelled echo of an earlier reply": ("aec-lead/base", "aec-lead/echo", AEC_LEAD_EXPECTED),
 }
 
 
