@@ -25,8 +25,8 @@ from grader import perceptual
 from grader.voice import registry
 from grader.voice.normalize import word_errors
 from grader.voice.recovery import graded_outages
-from runner import __main__ as av_runner, bundle, host as monitor
-from runner.matrix import GROUPS, POLICY, ROWS
+from runner import __main__ as av_runner, bundle, host as monitor, transport
+from runner.matrix import GROUPS, POLICY, ROWS, Cell, Row
 from runner.voice import bundle as voice_bundle, matrix, run as voice_runner
 from runner.voice.matrix import VOICE_ROWS, voice_profiles
 from . import __main__ as main
@@ -191,6 +191,20 @@ class FullMatrix(unittest.TestCase):
                     for cell, message in said.items():
                         with self.subTest(cell=cell):
                             self.assertRegex(message, f"{cell.path}/3: missing")
+
+
+class SyntheticManifests(unittest.TestCase):
+    def test_playback_peer_transport_and_ladder(self):
+        row = Row("hls-tcp", "playback-relay", ("moq",), ("moq",), "runner",
+                  peer_transport="websocket-tcp", supported_scenarios=("clean",))
+        cell = Cell("playback-test", "bufferbloat", "clean", "receiver")
+        with patch.dict(ROWS, {cell.adapter: row}):
+            manifest = synthetic.manifest(cell, marked=True, sizes=synthetic.SIZES)
+            self.assertEqual(manifest["peer"]["transport"], "websocket-tcp")
+            transport.verify_peer(cell, manifest)
+            self.assertEqual(tuple(tuple(rung[field] for field in ("width", "height"))
+                                 for rung in manifest["ladder"]["catalog_renditions"]), synthetic.SIZES)
+            self.assertEqual(len(manifest["peer"]["ladder"]["active_renditions"]), len(synthetic.SIZES))
 
 
 def retained_voice(epoch: int) -> dict:

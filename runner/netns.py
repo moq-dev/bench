@@ -1056,7 +1056,7 @@ def verify_server(topology, role):
     if not isinstance(role, dict):
         raise mismatch("server host", "object", role, "invalid endpoint manifest")
     pid = role.get("server_pid")
-    if topology in ("relay", "sfu"):
+    if topology in ("relay", "sfu", "playback-relay"):
         if type(pid) is not int or pid <= 0:
             raise mismatch("server_pid", "positive integer", pid, "missing or invalid server_pid")
     elif pid is not None:

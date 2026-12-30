@@ -78,7 +78,6 @@ Implementation steps:
 
 ## Required
 
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - stages `profiles/epoch-2/` and Epoch 2 runner/site support
 - [Add shared runner-owned competing-TCP cross-traffic to runner/netns.py](/quest/m4/netns-competing-tcp-cross-traffic.md) - provides the TCP Cubic generator and media-only `clsact` counters
 
 ## Hosts

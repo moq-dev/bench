@@ -27,6 +27,7 @@ def parse(description):
         parser.add_argument(f"--{name}", type=Path)
     parser.add_argument("--min-latency-ms", type=int)
     parser.add_argument("--max-latency-ms", type=int)
+    parser.add_argument("--transport", default="webtransport")
     args = parser.parse_args()
     # The runner hands the media files to the role that sends or receives them.
     args.sending = (args.role == "impaired") == (args.mode == "sender")

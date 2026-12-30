@@ -96,10 +96,6 @@ Implementation steps:
     checks pass.
   - Run `just check` and `just ci`.
 
-## Required
-
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - stages `profiles/epoch-2/` and `--epoch 2` selection without altering Epoch 1
-
 ## Hosts
 
 - linux - live two-netns netem captures and adapter latency-budget verification run on Linux

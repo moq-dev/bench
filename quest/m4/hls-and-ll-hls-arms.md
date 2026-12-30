@@ -14,8 +14,7 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228)):
 
 - ✅ Split the LL-HLS and classic HLS playback arms into one focused `[M]`
-  quest in `quest/m4/` gated on
-  [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md),
+  quest in `quest/m4/`, gated on the staged Epoch 2 playback plumbing,
   sharing one `hls.js` + `moq export hls` adapter core parameterized only by
   stock LL-HLS vs. classic HLS mode (rejected: add to Epoch 1; build bespoke
   HLS packaging or separate duplicate adapters).
@@ -92,10 +91,6 @@ Implementation steps:
     both `hls-ll` and `hls-classic`.
   - Register adapter files and tests in `quest.toml` (`test_cache.py`) and run
     `just check` and `just ci`.
-
-## Required
-
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - provides Epoch 2 profiles, `hls-tcp` / `ll-hls-tcp` transports, receiver-only playback topology, and runner-owned TCP anti-bypass verification
 
 ## Hosts
 

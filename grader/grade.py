@@ -11,9 +11,15 @@ from pathlib import Path
 import numpy as np
 
 from . import audio, perceptual, video
+from .av import registry
 from .evidence import render
 from .report import serialize
 from .y4m import FPS, Video, decode
+
+
+def _round_wait(epoch: int | None) -> bool:
+    """Select alignment rules from the capture's declared epoch."""
+    return type(epoch) is int and epoch >= 2
 
 
 def clocks(path: Path, frames: int, samples: int):
@@ -70,7 +76,7 @@ def startup(rows, latency, warmup_s):
 
 
 def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threads: int | None = None,
-          *, drop_ms=None, recovery_ms=None):
+          *, drop_ms=None, recovery_ms=None, epoch: int | None = None):
     """Score media after the warmup, emitting evidence only after all backends succeed."""
     if threads is not None and (type(threads) is not int or threads < 1):
         raise ValueError("threads must be a positive integer")
@@ -104,7 +110,9 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threa
         # VMAF and the comparison encoder run at the same time. Share the
         # caller's budget between them instead of starting two full pools.
         threads = max(1, threads // 2) if threads is not None else None
-        matches, latency = audio.align(speech, pcm, clock)
+        # Epoch 2 uses the nanosecond-rounded wait comparison. Retained Epoch 1
+        # runs keep the original fail-safe float comparison forever.
+        matches, latency = audio.align(speech, pcm, clock, round_wait=_round_wait(epoch))
         # The renderer needs the timeline, but not the perceptual scores.
         with ThreadPoolExecutor() as pool:
             sound = pool.submit(audio.score, speech, pcm, clock, matches, latency, temp, warmup_s)
@@ -125,6 +133,7 @@ def grade(reference: Path, capture: Path, output: Path, warmup_s: int = 0, threa
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    registry.choose(parser)
     parser.add_argument("reference", type=Path)
     parser.add_argument("capture", type=Path)
     parser.add_argument("output", type=Path)
@@ -134,7 +143,7 @@ def main():
     parser.add_argument("--threads", type=int, help="threads per VMAF filter and video encoder")
     args = parser.parse_args()
     grade(args.reference, args.capture, args.output, args.warmup, args.threads,
-          drop_ms=args.drop_ms, recovery_ms=args.recovery_ms)
+          drop_ms=args.drop_ms, recovery_ms=args.recovery_ms, epoch=args.epoch)
 
 
 if __name__ == "__main__":

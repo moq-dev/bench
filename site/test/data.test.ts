@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
+import { EPOCHS as AV_EPOCHS, STAGED as AV_STAGED } from "@/lib/av/registry";
 import { KNOWN } from "@/lib/data";
 import { EPOCHS, STAGED } from "@/lib/voice/registry";
 import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, texts, voice, whole } from "./fixture";
@@ -6,6 +7,22 @@ import { accept, acceptVoice, build, data, folder, raw, rawVoice, retained, text
 test("the site knows the epochs and schemas emitted by both graders", () => {
 	for (const run of [raw(), rawVoice()]) {
 		expect(KNOWN[run.suite][run.epoch]).toBe(run.schema_version);
+	}
+});
+
+test("the staged A/V schema is readable only when selected", () => {
+	if (AV_STAGED === undefined) return;
+	const staged = { ...raw(), epoch: AV_STAGED, schema_version: AV_EPOCHS[AV_STAGED], kind: "preview" as const };
+	const held = process.env.BENCH_AV_EPOCH;
+	try {
+		delete process.env.BENCH_AV_EPOCH;
+		expect(() => accept(staged)).toThrow("is staged");
+		process.env.BENCH_AV_EPOCH = String(AV_STAGED);
+		expect(accept(staged).epoch).toBe(AV_STAGED);
+		expect(() => accept({ ...staged, kind: "published" })).toThrow("is staged");
+	} finally {
+		if (held === undefined) delete process.env.BENCH_AV_EPOCH;
+		else process.env.BENCH_AV_EPOCH = held;
 	}
 });
 
