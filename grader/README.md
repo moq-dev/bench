@@ -157,7 +157,10 @@ audio and A/V sync cover only the frame IDs and source samples after it.
   requiring each 10 ms step to have normalized correlation at least 0.5,
   RMS at least 32 and unbroken playout. A late packet breaks playback
   only if the clock waits at least 2 ms in total inside a step. Later
-  steps carry a shorter wait in their latency. The alignment penalizes
+  steps carry a shorter wait in their latency. Voice Epoch 4 (schema 22)
+  rounds the total wait to nanoseconds before comparing, as playout does.
+  A/V Epoch 1 and Voice Epochs 1–3 compare the raw floating-point value,
+  which can fall just below 2 ms for an exact 2 ms wait. The alignment penalizes
   jumps to later repetitions, so repeating a lost packet's preceding
   pitch period is less likely to earn credit. A time-compressed crossfade
   can share playout only when speech without the pilot repeats at the

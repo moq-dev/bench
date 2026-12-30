@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import itertools
 import json
 import platform
 import subprocess
@@ -258,34 +259,45 @@ def perceptual_checks(raw, room, cache):
     return dict(audio=scores, aec=aec), failures
 
 
-def alignment_row(job):
-    """Track one clip through every clean time stretch and every faked loss."""
+def _track(reference, asset, capture):
+    """Return a capture's matches, and which 10 ms steps were found."""
+    matches, latency = _alignment(reference, capture, np.arange(len(capture)) / MS, asset)
+    return matches, np.array([value is not None for value in latency])
+
+
+def _loss_rows(reference, asset, length_ms):
+    """Track one clip through every way to fake lost packets of one length."""
+    speech, rows = _active_steps(_activity(reference, asset)), []
+    for kind, (capture, replaced) in damaged(reference, length_ms).items():
+        found, fake = _track(reference, asset, capture)[1], speech & replaced
+        row = dict(kind=kind, length_ms=length_ms, coverage_pct=100 * found[speech].mean(), replaced=int(fake.sum()),
+                   credited=int(found[fake].sum()), limit=0)
+        if kind in ("opus PLC", "repeat"):
+            # Concealment extends real voicing, so any waveform matcher credits some of it.
+            baseline = full_band_locate(reference, capture, np.arange(len(capture)) / MS,
+                                        round_wait=registry.SELECTED.number >= 4)
+            row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in baseline)
+        rows.append(row)
+    return rows
+
+
+def alignment_row(job, include_stretch: bool = True, run=map):
+    """Track one clip through every clean time stretch and every faked loss.
+
+    Pass a process pool's `map` as `run` to track the loss lengths at once.
+    """
     name, reference, asset = job
-    speech = _active_steps(_activity(reference, asset))
-
-    def track(capture):
-        matches, latency = _alignment(reference, capture, np.arange(len(capture)) / MS, asset)
-        return matches, np.array([value is not None for value in latency])
-
-    voip = opus(reference, 32, "voip")
     stretched, quality = {}, {}
-    for condition, source in (("raw", reference), ("voip-32", voip)):
-        for rate in STRETCHES:
-            capture = time_stretch(source, rate)
-            matches, found = track(capture)
-            stretched[f"{condition} {rate:+.0%}"] = 100 * found[speech].mean()
-            with tempfile.TemporaryDirectory() as temp:
-                quality[f"{condition} {rate:+.0%}"] = audio.visqol(reference, capture, matches, Path(temp), speech=True)
-    losses = []
-    for length_ms in LOSSES_MS:
-        for kind, (capture, replaced) in damaged(reference, length_ms).items():
-            found, fake = track(capture)[1], speech & replaced
-            row = dict(kind=kind, length_ms=length_ms, coverage_pct=100 * found[speech].mean(), replaced=int(fake.sum()),
-                       credited=int(found[fake].sum()), limit=0)
-            if kind in ("opus PLC", "repeat"):
-                # Concealment extends real voicing, so any waveform matcher credits some of it.
-                row["limit"] = sum(bool(fake[sample // audio.STEP]) for sample in full_band_locate(reference, capture, np.arange(len(capture)) / MS))
-            losses.append(row)
+    if include_stretch:
+        speech = _active_steps(_activity(reference, asset))
+        for condition, source in (("raw", reference), ("voip-32", opus(reference, 32, "voip"))):
+            for rate in STRETCHES:
+                capture = time_stretch(source, rate)
+                matches, found = _track(reference, asset, capture)
+                stretched[f"{condition} {rate:+.0%}"] = 100 * found[speech].mean()
+                with tempfile.TemporaryDirectory() as temp:
+                    quality[f"{condition} {rate:+.0%}"] = audio.visqol(reference, capture, matches, Path(temp), speech=True)
+    losses = [row for rows in run(_loss_rows, itertools.repeat(reference), itertools.repeat(asset), LOSSES_MS) for row in rows]
     return dict(asset=name, stretched=stretched, quality=quality, losses=losses)
 
 

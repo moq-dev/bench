@@ -30,7 +30,7 @@ def tail_shifts(reference, padded, tail, bases):
     return found
 
 
-def locate(reference, captured, clock):
+def locate(reference, captured, clock, *, round_wait: bool = False):
     """Use correlation peaks to map complete 10 ms intervals in playback order."""
     # Zero padding lets a clipped first or last anchor establish timing.
     padded = np.pad(captured.astype(float), (BLOCK, BLOCK + (-len(captured) % 8)))
@@ -97,7 +97,7 @@ def locate(reference, captured, clock):
         ref = reference[sample : sample + STEP].astype(float)
         pos = sample + np.array(sorted(shifts[sample]), dtype=np.int64)
         pos = pos[(pos >= 0) & (pos + STEP <= len(captured))]
-        pos = pos[unbroken(clock, pos)]
+        pos = pos[unbroken(clock, pos, round_wait=round_wait)]
         norm = np.sqrt(energy[pos + STEP] - energy[pos])
         loud = norm >= 32 * np.sqrt(STEP)
         pos, norm = pos[loud], norm[loud]
