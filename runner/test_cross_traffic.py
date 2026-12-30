@@ -113,14 +113,19 @@ up, down = netns.Link("veth-a"), netns.Link("veth-b", "peer")
 links = {"up": up, "down": down}
 netns.setup("peer", "veth-a", "veth-b")
 profile = {"delay": "0ms", "rate": {"bits_per_second": 1_000_000, "burst": 1500, "queue": "1.5s"},
-           "cross_traffic": {"start": "0s", "stop": "10s"}}
+           "cross_traffic": {"start": "0s", "stop": "10s", "pre_fill": True, "min_start_backlog_ratio": 0.1}}
 netns.impair(up, {}, 1)
 netns.impair(down, profile, 1)
 up.count_egress(cross_traffic=True)
 down.count_egress(cross_traffic=True)
 traffic = netns.CrossTraffic("peer", "down", profile, links)
 start, stop = netns.now() + 100, netns.now() + 10100
-traffic.start(start, stop)
+traffic.prefill(stop)
+anchor = netns.now() + 2000
+while netns.now() < anchor:
+    traffic.sample({"up": up.counters(), "down": down.counters()})
+    select.select([], [], [], .05)
+traffic.mark_anchor({"up": up.counters(), "down": down.counters()}, anchor)
 while netns.now() < stop:
     traffic.sample({"up": up.counters(), "down": down.counters()})
     select.select([], [], [], .05)
