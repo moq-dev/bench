@@ -48,4 +48,3 @@ Implementation steps:
 - [Retire MoQ JS voice flush workaround and WebCodecs prototype monkey-patches](/quest/m3/retire-moq-js-flush-and-prototype-patches.md) - sibling unblocked JS adapter cleanup
 - [Simplify adapters/voice-moq-js/agent.ts onto headless Node/Bun @moq audio API](/quest/m3/simplify-voice-moq-js-agent-headless.md) - sibling `0.23.x` headless JS agent simplification
 - [Retire MoQ RUST_LOG regex scrapers onto structured CLI and relay telemetry](/quest/m4/retire-moq-rust-log-scraping.md) - sibling `#14879`-gated Rust telemetry cleanup
-- [Verify voice-moq-js reliability after memory fixes](/quest/m3/fix-voice-moq-js-memory-and-flakes.md) - touches `adapters/voice-moq-js/`
