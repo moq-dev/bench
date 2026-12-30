@@ -55,6 +55,11 @@ Implementation steps:
     gates objective capture integrity only (`AGENTS.md` Rule 4); any Epoch 2
     window adjustment must apply uniformly across all Epoch 2 rows, never as an
     HLS-only exception.
+  - Wire `round_wait = epoch >= 2` into `grader/grade.py:104` when invoking
+    `grader/audio.py:align()` (consuming
+    [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md))
+    so staged A/V Epoch 2 adopts nanosecond-rounded `unbroken()` while active
+    immutable A/V Epoch 1 stays on the fail-safe `round_wait=False` default.
   - Update `site/src/lib/data.ts` (`KNOWN.av`) to accept both retained Epoch 1
     runs (`1: [14]`) and the planned Epoch 2 schema version without breaking
     Epoch 1 parsing (`contention_reruns` and metric pairing checks). Update
@@ -115,6 +120,7 @@ Implementation steps:
 
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
 - [Move L3/L4 socket anti-bypass into runner/netns.py](/quest/m4/runner-owned-netns-anti-bypass.md) - provides runner-owned TCP/UDP namespace socket anti-bypass so `driver.mjs` needs no `/proc/net/tcp` parser
+- [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - introduces the `round_wait` option enabled here on `audio.align()` for staged A/V Epoch 2
 
 ## Hosts
 
