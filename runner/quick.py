@@ -11,11 +11,13 @@ from pathlib import Path
 from typing import Iterable
 
 from grader.voice import registry
+from grader import perceptual
 
 from . import __main__ as av_runner
 from .matrix import MOQ_REV, ROWS
 from .voice import run as voice_runner
 from .voice.matrix import VOICE_ROWS
+from .netns import check_support
 
 
 AV_DEFAULT = "moq-native-direct"
@@ -23,8 +25,25 @@ AV_BASELINE = "webrtc-chrome-p2p"
 AV_SCENARIOS = ("clean", "cellular-step", "av-bloat")
 VOICE_DEFAULT = "moq-js-direct"
 VOICE_BASELINE = "webrtc-chrome-tuned"
-VOICE_PROFILES = ("clean", "blackout-1500-mid", "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000",
-                  "nat-rebind")
+
+
+def _profile(policy, kind, placement="mid"):
+    candidates = [(name, scenario) for name, scenario in policy["scenarios"].items()
+                  if scenario.get("kind") == kind and (placement is None or scenario.get("placement") == placement)]
+    if not candidates:
+        candidates = [(name, scenario) for name, scenario in policy["scenarios"].items()
+                      if scenario.get("kind") == kind]
+    if not candidates:
+        raise ValueError(f"Voice policy has no {kind} scenario")
+    return max(candidates, key=lambda item: item[1].get("blackout_ms", 0))[0]
+
+
+def voice_profiles():
+    policy = registry.policy()
+    return ("clean", _profile(policy, "uplink-blackout"), _profile(policy, "downlink-blackout"), "nat-rebind")
+
+
+VOICE_PROFILES = voice_profiles()
 
 AV_METRICS = (
     ("vmaf", "video.vmaf.mean"),
@@ -191,7 +210,8 @@ def render_summary(root: Path, compare: Path | None = None, plan: QuickPlan | No
 
 
 def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (), baseline: bool = False,
-              resume: bool = False, keep_failed: bool = False, compare: Path | None = None) -> str:
+              resume: bool = False, keep_failed: bool = False, compare: Path | None = None,
+              cache: Path | None = None) -> str:
     """Run seed 1 for the selected cells, then return the terminal summary."""
     plan = select_plan(suite, adapters, baseline)
     _check_native_override(plan.voice)
@@ -199,11 +219,15 @@ def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (),
     if compare is not None and not compare.is_dir():
         raise FileNotFoundError(compare)
     if plan.av:
-        av_runner.run(output / "av", adapter=plan.av, scenario=AV_SCENARIOS, seeds=(1,),
-                      keep_failed=keep_failed, resume=resume)
+        options = dict(adapter=plan.av, scenario=AV_SCENARIOS, seeds=(1,), keep_failed=keep_failed, resume=resume)
+        if cache is not None:
+            options["cache"] = cache
+        av_runner.run(output / "av", **options)
     if plan.voice:
-        voice_runner.run_voice(output / "voice", adapter=plan.voice, profile=VOICE_PROFILES, seeds=(1,),
-                               keep_failed=keep_failed, resume=resume)
+        options = dict(adapter=plan.voice, profile=voice_profiles(), seeds=(1,), keep_failed=keep_failed, resume=resume)
+        if cache is not None:
+            options["cache"] = cache
+        voice_runner.run_voice(output / "voice", **options)
     summary, result = _summary(output, compare, plan)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
@@ -216,16 +240,25 @@ def run_quick(output: Path, *, suite: str = "all", adapters: Iterable[str] = (),
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    registry.choose(parser)
     parser.add_argument("output", nargs="?", type=Path, default=Path(".tmp/quick"))
     parser.add_argument("--suite", choices=("av", "voice", "all"), default="all")
     parser.add_argument("--baseline", action="store_true", help="include the paired Chrome baseline")
     parser.add_argument("--adapter", action="append", choices=tuple(dict.fromkeys((*ROWS, *VOICE_ROWS))))
     parser.add_argument("--compare", type=Path, help="show deltas against another quick output")
+    parser.add_argument("--cache", type=Path, help="cache for stamped media, models and perceptual assets")
     parser.add_argument("--resume", action="store_true", help="reuse accepted seed-1 evidence")
     parser.add_argument("--keep-failed", action="store_true", help="retain failed captures")
     args = parser.parse_args()
+    check_support()
+    if args.cache is not None:
+        args.cache = args.cache.expanduser()
+    model_dir = voice_runner.model_dir
+    model_dir(args.cache)
+    perceptual.prefetch(args.cache)
+    del args.epoch
     run_quick(output=args.output, suite=args.suite, adapters=args.adapter or (), baseline=args.baseline,
-              resume=args.resume, keep_failed=args.keep_failed, compare=args.compare)
+              resume=args.resume, keep_failed=args.keep_failed, compare=args.compare, cache=args.cache)
 
 
 if __name__ == "__main__":

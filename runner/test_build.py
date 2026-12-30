@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -135,12 +136,21 @@ class Build(Folder):
 
     def test_av(self):
         script(self.root / "grader/stamp", f"echo stamp >> {self.root}/log; exit 1")
-        with (
-            patch.object(av, "ROOT", self.root),
-            patch.object(av, "default_cache", return_value=self.root / "cache"),
-            patch.object(host, "LOCK", self.root / "lock"),
-        ):
-            self.check([self.root / "adapters" / name / "run" for name in ROWS], av.run)
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import fcntl,sys; lock=open(sys.argv[1], 'a'); fcntl.flock(lock, fcntl.LOCK_EX); print('ready', flush=True); sys.stdin.read()", str(host.LOCK)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        self.assertEqual(holder.stdout.readline(), "ready\n")
+        try:
+            with (
+                patch.object(av, "ROOT", self.root),
+                patch.object(av, "default_cache", return_value=self.root / "cache"),
+                patch.object(host, "LOCK", self.root / "lock"),
+            ):
+                self.check([self.root / "adapters" / name / "run" for name in ROWS], av.run)
+        finally:
+            holder.stdin.close()
+            self.assertEqual(holder.wait(), 0)
         self.assertTrue((self.root / "lock").is_file())
 
     def test_a_short_build_fails_a_capture(self):

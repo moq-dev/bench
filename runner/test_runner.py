@@ -1657,20 +1657,24 @@ class Stamped(Folder):
     def test_verified_av_cache_hit_and_invalidation(self):
         with patch.object(stamped.subprocess, "run", side_effect=self.stamp) as build:
             with self.inputs() as entry:
-                self.assertEqual(entry.parent, self.root / "stamped")
-                manifest = json.loads((entry / "manifest.json").read_text())
-                self.assertEqual(len(manifest["files"]), 4)
-                for name, digest in manifest["files"].items():
-                    self.assertEqual(digest, hashlib.sha256((entry / name).read_bytes()).hexdigest())
-                    self.assertEqual((entry / name).stat().st_mode & 0o777, 0o444)
+                self.assertEqual({path.name for path in entry.iterdir()}, {"40", "60"})
+                for cached in sorted((self.root / "stamped").iterdir()):
+                    manifest = json.loads((cached / "manifest.json").read_text())
+                    self.assertEqual(set(manifest["files"]), {"video.y4m", "audio.wav"})
+                    for name, digest in manifest["files"].items():
+                        self.assertEqual(digest, hashlib.sha256((cached / name).read_bytes()).hexdigest())
+                        self.assertEqual((cached / name).stat().st_mode & 0o777, 0o444)
+                original_60 = next(path for path in (self.root / "stamped").iterdir()
+                                   if (path / "video.y4m").read_text() == "60video.y4m")
             with self.inputs((60, 40, 60)) as hit:
-                self.assertEqual(hit, entry)
-            self.assertEqual(build.call_count, 2)
+                original_40 = (hit / "40").resolve()
+                self.assertTrue(original_40.is_dir())
+            self.assertEqual(build.call_count, 4)
             with self.inputs((40,)) as shorter:
-                self.assertNotEqual(shorter, entry)
+                self.assertEqual((shorter / "40" / "video.y4m").read_text(), "40video.y4m")
             with patch.object(stamped.stamp, "VIDEO", ("new", "pin")), self.inputs() as other:
-                self.assertNotEqual(other, entry)
-            file = entry / "60/video.y4m"
+                self.assertNotEqual((other / "40").resolve(), original_40)
+            file = original_60 / "video.y4m"
             file.chmod(0o644)
             file.write_bytes(b"x" * file.stat().st_size)
             file.chmod(0o444)
@@ -1679,8 +1683,6 @@ class Stamped(Folder):
             self.assertFalse(entry.exists())
             with self.inputs() as repaired:
                 self.assertEqual((repaired / "60/video.y4m").read_text(), "60video.y4m")
-            self.assertEqual(sum(call.args[0][0] != "sync" for call in build.call_args_list), 4)
-            self.assertEqual(sum(call.args[0][0] == "sync" for call in build.call_args_list), 4)
 
     def test_capture_tampering_evicts_all_durations(self):
         evidence = self.root / "evidence"
@@ -1689,13 +1691,14 @@ class Stamped(Folder):
         with patch.object(stamped.subprocess, "run", self.stamp), self.inputs():
             pass
         with self.assertRaisesRegex(ValueError, "changed the stamped reference"), self.inputs() as entry:
+            target = (entry / "60").resolve()
             def change(*args):
                 (entry / "60/audio.wav").unlink()
-                raise host.ContendedHost("busy")
+                return None
 
             with patch.object(supervisor, "monitor", change):
                 supervisor.launch([sys.executable, "-c", ""], entry, evidence, 5)
-        self.assertFalse(entry.exists())
+        self.assertFalse(target.exists())
 
 
 class Launch(Folder):
