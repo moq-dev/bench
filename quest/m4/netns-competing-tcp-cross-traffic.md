@@ -1,13 +1,5 @@
 # [M] Add shared runner-owned competing-TCP cross-traffic to runner/netns.py
 
-## Status
-
-The shared runner-owned TCP Cubic implementation is complete in PR #330. This
-quest remains as the dependency anchor for the active A/V and Voice consumer
-quests, which will consume the landed helpers and retire this reference when
-their integration work is complete. No additional implementation belongs in
-this quest.
-
 ## Goal
 
 Build a single deterministic, runner-owned competing bulk TCP Cubic
@@ -21,6 +13,12 @@ flows share the exact same FIFO bottleneck queue without adding extra veth IP
 addresses.
 
 ## Plan
+
+The shared runner-owned TCP Cubic implementation is complete in PR #330. This
+quest remains as the dependency anchor for the active A/V and Voice consumer
+quests, which will consume the landed helpers and retire this reference when
+their integration work is complete. No additional implementation belongs in
+this quest.
 
 Decided 2026-12-29 (maintainer, `/quest-plan`):
 
