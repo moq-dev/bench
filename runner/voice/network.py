@@ -1,17 +1,13 @@
 """Run one pair of voice endpoints inside an unprivileged Linux user namespace."""
 
 import json
-import re
-import select
 import sys
-import time
-import threading
 import tomllib
 from pathlib import Path
 
 from .. import netns
-from ..netns import now
 from ..common import DEVICE
+from ..netns import now
 from .matrix import VOICE_ROWS
 
 CALLER = "veth-c"
@@ -42,8 +38,7 @@ def offered(filters, queues):
 
 def netem(queues):
     """Pick the impaired queue out of an interface's."""
-    queue, = [item for item in queues if item["kind"] == "netem"]
-    return queue
+    return netns.netem_qdisc(queues)
 
 
 def apply_step(profile, direction, phase, transition):
@@ -72,8 +67,7 @@ def apply_step(profile, direction, phase, transition):
 
 
 def counters(direction):
-    raw = LINKS[direction].counters()
-    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": netem(raw["qdiscs"])}
+    return netns.qdisc_counters(LINKS[direction])
 
 
 def delivered():
@@ -102,62 +96,10 @@ def rotate(agent_mac):
 
 
 def wire():
-    stats = Path("/sys/class/net") / CALLER / "statistics"
-    return {"timestamp_ms": now(),
-            "up_bytes": int((stats / "tx_bytes").read_text()),
-            "down_bytes": int((stats / "rx_bytes").read_text())}
+    return netns.interface_wire(CALLER)
 
 
-class WireSeries(threading.Thread):
-    """Record cumulative media-interface counters every 10 ms.
-
-    A dedicated thread on absolute deadlines keeps the cadence while the
-    supervisor changes the link.
-    """
-
-    PERIOD_S = 0.01
-
-    def __init__(self, path, drain_ms):
-        super().__init__(daemon=True)
-        self.row = wire()
-        self.error = None
-        self._path = path
-        self._drain_ms = drain_ms
-        self._end_ms = None
-        self._done = threading.Event()
-
-    def run(self):
-        try:
-            with self._path.open("x") as stream:
-                print(json.dumps(self.row), file=stream)
-                deadline = time.monotonic()
-                while self._end_ms is None or self.row["timestamp_ms"] < self._end_ms:
-                    # Skip missed ticks instead of bunching late samples.
-                    deadline = max(deadline + self.PERIOD_S, time.monotonic())
-                    self._done.wait(deadline - time.monotonic())
-                    row = wire()
-                    if row["timestamp_ms"] <= self.row["timestamp_ms"] or any(row[key] < self.row[key] for key in row):
-                        raise ValueError("wire counters regressed")
-                    print(json.dumps(row), file=stream)
-                    self.row = row
-        except Exception as error:
-            self.error = error
-
-    def check(self):
-        if self.error is not None:
-            raise self.error
-
-    def __enter__(self):
-        self.start()
-        return self
-
-    def __exit__(self, error, *_):
-        # Native callers can exit as soon as their last buffer leaves the player.
-        # Keep measuring the veth while the reference speaker drains that buffer.
-        self._end_ms = now() + (self._drain_ms if error is None else 0)
-        if error is not None or not self._drain_ms:
-            self._done.set()
-        self.join()
+WireSeries = netns.WireSeries
 
 
 def _anchor_time(work, anchor_name, started, offsets):
@@ -166,33 +108,7 @@ def _anchor_time(work, anchor_name, started, offsets):
     Adapters must report an explicit monotonic timestamp for anchored profiles.
     Profiles without an anchor use the first observed media byte instead.
     """
-    event_names = {
-        "utterance": {"utterance_started", "speech_started"},
-        "first-audio": {"first_audio", "tts_first_audio"},
-    }.get(anchor_name, {"utterance_started", "speech_started", "first_audio", "tts_first_audio"})
-    roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
-    for role in roles:
-        path = work / role / f"{role}.events.jsonl"
-        try:
-            events = path.open("rb")
-        except FileNotFoundError:
-            continue
-        with events:
-            events.seek(offsets.get(role, 0))
-            for line in events:
-                # An append may still be in progress, even inside a UTF-8 character.
-                if not line.endswith(b"\n"):
-                    break
-                offsets[role] = events.tell()
-                event = json.loads(line)
-                if event.get("event") not in event_names:
-                    continue
-                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-                if not netns.on_clock(stamp, started):
-                    # Another clock would silently move the impairment off its target.
-                    raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
-                return stamp
-    return None
+    return netns.read_event_anchor(work, anchor_name, started, offsets)
 
 
 def run(executable, adapter, latency, min_latency, work, control, audio, environments,
@@ -222,35 +138,18 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
     observer = supervisor.observer(row.transport, browser="chromium" in row.caller_components)
     with observer.observe(), supervisor.peer(agent_command, announce=True, env=environments["agent"]) as agent:
         # Use MoQ audio-quality's 20 s bind allowance.
-        deadline = now() + netns.BIND_MS
-        line = bytearray()
-        while len(line) <= len('{"ready": "10.231.0.2:65535"}'):
-            if not select.select([agent.stdout], [], [], max(0, deadline - now()) / 1000)[0]:
-                raise TimeoutError("Voice agent did not bind")
-            byte = agent.stdout.read(1)
-            if byte == b"\n":
-                break
-            if not byte:
-                raise ValueError("agent exited before binding")
-            line.extend(byte)
-        else:
-            raise ValueError("oversized Voice agent announcement")
-        target = json.loads(line)["ready"]
-        if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
-            raise ValueError(f"agent failed to bind: {target}")
+        target = netns.read_ready(agent, bind, netns.BIND_MS)
         if row.transport == "webrtc-udp":
             observer.signaling = target if row.topology == "p2p" else f"{REMOTE}:7880"
-        # Keep draining after the ready line so verbose adapters cannot block
-        # on the supervisor's stdout pipe.
-        threading.Thread(target=agent.stdout.read, daemon=True).start()
         for way, link in LINKS.items():
             netns.impair_packets(link, profile[way], profile["seed"])
         offsets = {}
         phase_evidence = []
         times = [netns.duration(step["at"]) * 1000 for step in steps]
         key = f"{direction}_bytes"
-        drain_ms = DEVICE["audio_output_ms"] if VOICE_ROWS[adapter].presentation == "runner" else 0
-        with WireSeries(runner_dir / "wire_bytes_series.jsonl", drain_ms) as series:
+        # The native caller can exit while its last buffer drains through the reference speaker.
+        drain_ms = DEVICE["audio_output_ms"] if row.presentation == "runner" else 0
+        with WireSeries(runner_dir / "wire_bytes_series.jsonl", wire, drain_ms=drain_ms) as series:
             initial = series.row[key]
 
             def read_anchor(started):
