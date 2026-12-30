@@ -17,14 +17,17 @@ def key(files, *settings):
     return hashlib.sha256(json.dumps([os.uname().sysname, os.uname().machine, settings, inputs]).encode()).hexdigest()
 
 
-def _permissions(path, writable, files_writable=False):
+def _permissions(path, writable, files_writable=False, *, root=True):
     """Set permissions on a cache entry without following its eventual link."""
     for child in path.rglob("*"):
+        if child.is_symlink():
+            continue
         if child.is_dir():
             os.chmod(child, child.stat().st_mode | 0o700 if writable else child.stat().st_mode & ~0o222)
         elif not writable and not files_writable:
             os.chmod(child, child.stat().st_mode & ~0o222)
-    os.chmod(path, path.stat().st_mode | 0o700 if writable else path.stat().st_mode & ~0o222)
+    if root:
+        os.chmod(path, path.stat().st_mode | 0o700 if writable else path.stat().st_mode & ~0o222)
 
 
 def cached(directory, identify, link, build):
@@ -35,11 +38,21 @@ def cached(directory, identify, link, build):
     artifact = entry / link.name
     with (cache / f".{name}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # Drop malformed entries before publishing a replacement.
-        if entry.exists() and not artifact.exists():
-            _permissions(entry, writable=True)
-            shutil.rmtree(entry)
-        if not entry.exists():
+        # Drop malformed or half-published entries before publishing a replacement.
+        valid = False
+        if os.path.lexists(entry):
+            try:
+                valid = (entry.is_dir() and not entry.is_symlink() and artifact.exists()
+                         and not (entry.stat().st_mode & 0o222))
+            except OSError:
+                pass
+        if os.path.lexists(entry) and not valid:
+            if entry.is_dir() and not entry.is_symlink():
+                _permissions(entry, writable=True)
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        if not os.path.lexists(entry):
             with tempfile.TemporaryDirectory(dir=cache) as temp:
                 staged = Path(temp) / name
                 staged.mkdir()
@@ -48,8 +61,9 @@ def cached(directory, identify, link, build):
                 # A checkout can change while we wait for the lock or the compiler.
                 if identify() != name:
                     raise RuntimeError(f"inputs changed while building {name}")
+                _permissions(staged, writable=False, files_writable=directory == "site-modules", root=False)
                 staged.rename(entry)
-                _permissions(entry, writable=False, files_writable=directory == "site-modules")
+                os.chmod(entry, entry.stat().st_mode & ~0o222)
         elif identify() != name:
             raise RuntimeError(f"inputs changed while waiting for {name}")
         artifact.stat()

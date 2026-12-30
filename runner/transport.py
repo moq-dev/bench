@@ -50,6 +50,51 @@ SENDER_FIELDS = {"sender", "encoder", "audio_bitrate_bps", "opus_mode", "publish
                  "quality_limitation_reason", "quality_limitation_durations", "cpu_limited_pct"}
 RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "latency_budget", "player", "received_bytes"}
 SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
+# Each role can report its own share of these.
+SPLIT = {"versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"}
+
+
+def verify_role(cell: Cell, role: str, observed: dict):
+    """Apply the same ownership rules to a live role and its retained evidence."""
+    row = ROWS[cell.adapter]
+    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
+    components = row.peer_components if role == "peer" else row.impaired_components
+    bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
+    if not isinstance(observed, dict):
+        raise mismatch(role, "object", observed, f"invalid {role} manifest")
+    for key, expected in shared.items():
+        if observed.get(key) != expected:
+            raise mismatch(f"{role}.{key}", expected, observed.get(key), "roles must match cell")
+    pins = observed.get("versions")
+    if not isinstance(pins, dict) or pins.keys() != set(components) or not all(pins.values()):
+        raise mismatch(f"{role}.versions", sorted(components), pins, "wrong set of component pins")
+    sending = (role == "impaired") == (cell.mode == "sender")
+    forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
+    if role != "peer" or row.topology not in ("relay", "sfu"):
+        forbidden.add("server_pid")
+    if role != bytes_role:
+        forbidden.add("encoded_bytes")
+    if wrong := forbidden.intersection(observed):
+        raise mismatch(role, "owned fields", sorted(wrong), f"{role} cannot report these fields")
+    required = {"encoder", "audio_bitrate_bps", "opus_mode"} if sending else {"decoder", "decoded_sizes"}
+    if missing := required - observed.keys():
+        raise ValueError(f"missing {role} fields {sorted(missing)}")
+    layers = SIMULCAST_FIELDS if sending else set()
+    if role == "peer":
+        layers = layers | {"sfu_rids"}
+    if row.topology == "sfu" and layers:
+        if simulcast.section(observed, "simulcast").keys() != layers:
+            raise ValueError(f"expected {role} simulcast fields {sorted(layers)}")
+    elif "simulcast" in observed:
+        raise ValueError(f"unexpected {role} simulcast fields")
+    if row.topology == "relay":
+        rung = "active_renditions" if sending else "catalog_renditions"
+        if simulcast.section(observed, "ladder").keys() != {rung}:
+            raise ValueError(f"expected {role} ladder.{rung}")
+    elif "ladder" in observed:
+        raise ValueError(f"unexpected {role} ladder fields")
+    if role == bytes_role and simulcast.section(observed, "encoded_bytes").keys() != {cell.direction}:
+        raise ValueError(f"expected {role} encoded_bytes.{cell.direction}")
 
 
 def route_key(row):
@@ -67,46 +112,9 @@ def check_ice_pair(row, near, peer):
 def merge(cell: Cell, impaired: dict, peer: dict):
     """Check ownership before joining evidence, even when duplicate values agree."""
     row = ROWS[cell.adapter]
-    shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
-    bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
     path = route_key(row)
-    for role, observed, components in (("impaired", impaired, row.impaired_components), ("peer", peer, row.peer_components)):
-        if not isinstance(observed, dict):
-            raise ValueError(f"invalid {role} manifest")
-        for key, expected in shared.items():
-            if observed.get(key) != expected:
-                raise mismatch(f"{role}.{key}", expected, observed.get(key), "roles must match cell")
-        pins = simulcast.section(observed, "versions")
-        for component in components:
-            if not pins.get(component):
-                raise ValueError(f"missing {role} pin for {component}")
-        sending = (role == "impaired") == (cell.mode == "sender")
-        forbidden = {"synthetic", "peer"} | (RECEIVER_FIELDS if sending else SENDER_FIELDS)
-        if role != "peer" or row.topology not in ("relay", "sfu"):
-            forbidden.add("server_pid")
-        if role != bytes_role:
-            forbidden.add("encoded_bytes")
-        if wrong := forbidden.intersection(observed):
-            raise ValueError(f"{role} cannot report {sorted(wrong)}")
-        required = {"encoder", "audio_bitrate_bps", "opus_mode"} if sending else {"decoder", "decoded_sizes"}
-        if missing := required - observed.keys():
-            raise ValueError(f"missing {role} fields {sorted(missing)}")
-        layers = SIMULCAST_FIELDS if sending else set()
-        if role == "peer":
-            layers = layers | {"sfu_rids"}
-        if row.topology == "sfu" and layers:
-            if simulcast.section(observed, "simulcast").keys() != layers:
-                raise ValueError(f"expected {role} simulcast fields {sorted(layers)}")
-        elif "simulcast" in observed:
-            raise ValueError(f"unexpected {role} simulcast fields")
-        if row.topology == "relay":
-            rung = "active_renditions" if sending else "catalog_renditions"
-            if simulcast.section(observed, "ladder").keys() != {rung}:
-                raise ValueError(f"expected {role} ladder.{rung}")
-        elif "ladder" in observed:
-            raise ValueError(f"unexpected {role} ladder fields")
-        if role == bytes_role and simulcast.section(observed, "encoded_bytes").keys() != {cell.direction}:
-            raise ValueError(f"expected {role} encoded_bytes.{cell.direction}")
+    verify_role(cell, "impaired", impaired)
+    verify_role(cell, "peer", peer)
     netns.verify_server(row.topology, peer)
     if path not in impaired:
         raise ValueError(f"missing impaired {path}")
@@ -115,7 +123,7 @@ def merge(cell: Cell, impaired: dict, peer: dict):
     # codec observations, when present, must agree as complete values.
     for key in (peer.keys() & impaired.keys()) - {path}:
         near, far = impaired[key], peer[key]
-        if key in ("versions", "simulcast", "ladder", "connection", "ends", "audio", "audio_energy"):
+        if key in SPLIT:
             if not isinstance(near, dict) or not isinstance(far, dict) or any(
                     near[name] != far[name] for name in near.keys() & far.keys()):
                 raise mismatch(key, far, near, "roles disagree")
@@ -124,6 +132,22 @@ def merge(cell: Cell, impaired: dict, peer: dict):
             raise mismatch(key, far, near, "roles disagree")
     check_ice_pair(row, impaired[path], peer)
     return {**merged, "peer": peer}
+
+
+def verify_peer(cell: Cell, manifest: dict):
+    """Require the peer's retained observations to be the ones merged into the shared manifest."""
+    row = ROWS[cell.adapter]
+    peer = manifest.get("peer")
+    verify_role(cell, "peer", peer)
+    path = route_key(row)
+    for key in peer.keys() - {path}:
+        far, merged = peer[key], manifest.get(key)
+        # merge() joins these by field, so the peer holds only its own share.
+        if key in SPLIT and isinstance(far, dict) and isinstance(merged, dict):
+            merged = {name: merged.get(name) for name in far}
+        if far != merged:
+            raise mismatch(f"peer.{key}", merged, far, "roles disagree")
+    netns.verify_server(row.topology, peer)
 
 
 def media_flow(cell, report):
@@ -182,8 +206,9 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
         raise mismatch("opus_mode", "null, voip or audio", manifest.get("opus_mode", "missing"), "invalid Opus mode")
     versions = manifest.get("versions")
     expected_moq = _expected_moq_revision(diagnostic)
-    for component in row.components:
-        pin = versions.get(component) if isinstance(versions, dict) else None
+    if not isinstance(versions, dict) or versions.keys() != set(row.components):
+        raise mismatch("versions", sorted(row.components), versions, "wrong set of component pins")
+    for component, pin in versions.items():
         valid_pin = isinstance(pin, str) and (
             PIN.fullmatch(pin)
             or (diagnostic and pin == "unpinned" and component in ("moq", "moq-relay"))
@@ -199,7 +224,7 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch("cpu_limited_pct", cpu, reported, "CPU limitation does not match observed durations")
         if cpu > 2:
             raise mismatch("cpu_limited_pct", "<= 2", cpu, "CPU limitation exceeds 2%")
-    netns.verify_server(row.topology, manifest.get("peer", {}))
+    verify_peer(cell, manifest)
 
     hop = manifest.get(route_key(row))
     if not isinstance(hop, dict):
