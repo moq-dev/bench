@@ -23,7 +23,7 @@ from .full_band import locate as full_band_locate
 from .model import ASR_MODEL_SHA256, model_dir
 from .report import EVIDENCE, validate
 from .rir import derive_masks, score_aec, synthesize_echo
-from .score import _activity, _active_steps, score_uplink
+from .score import _activity, _active_steps, score_downlink, score_uplink
 from .clock import _alignment, _unstamp, manifests
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +34,8 @@ VOIP_KBPS = (24, 32, 48, 64)
 FRAME = 20 * MS
 CALLERS = tuple(f"caller-turn-{i:02}" for i in range(1, 5))
 REPLIES = tuple(f"downlink-reply-{i:02}" for i in range(1, 3))
+BARGE_INS = tuple(f"barge-in-{i:02}" for i in range(1, 3))
+PILOT_ROUND_TRIP_ASSETS = CALLERS + REPLIES + BARGE_INS
 PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))
 # Each grade holds about 1-3 GB, so bound them by memory, not cores.
 GRADE_JOBS = 6
@@ -42,8 +44,8 @@ POLICY = registry.policy()
 
 
 def raw_corpus(cache):
-    """Return the hash-verified, unstamped callers and replies."""
-    return {name: audio.read_wav(fetch(cache, (url, digest))) for name, url, digest in VOICE_ASSETS if name in CALLERS + REPLIES}
+    """Return the hash-verified, unstamped speech assets."""
+    return {name: audio.read_wav(fetch(cache, (url, digest))) for name, url, digest in VOICE_ASSETS if name in PILOT_ROUND_TRIP_ASSETS}
 
 
 def opus_commands(source, encoded, decoded, kbps, application="audio"):
@@ -58,6 +60,12 @@ def pcm24_commands(source, encoded, decoded):
     """Return the neutral conversions to and from 24 kHz mono PCM16."""
     return tuple(["ffmpeg", "-v", "error", "-i", str(before), "-af", f"aresample={rate}:resampler=soxr", "-c:a", "pcm_s16le", str(after)]
                  for before, rate, after in ((source, 24_000, encoded), (encoded, audio.RATE, decoded)))
+
+
+def telephone_commands(source, encoded, decoded):
+    """Return the band limit and a plain copy, so it shares the codecs' round trip."""
+    return tuple(["ffmpeg", "-v", "error", "-i", str(before), *options, "-c:a", "pcm_s16le", str(after)]
+                 for before, options, after in ((source, ("-af", "highpass=f=300,lowpass=f=3400"), encoded), (encoded, (), decoded)))
 
 
 def _transcode(samples, commands, suffix, *options):
@@ -77,6 +85,11 @@ def opus(samples, kbps, application="audio"):
 def pcm24(samples):
     """Round-trip samples through 24 kHz mono PCM16."""
     return _transcode(samples, pcm24_commands, "wav")
+
+
+def telephone(samples):
+    """Limit samples to the 300-3400 Hz telephone band, with gentle slopes that are hard to reject."""
+    return _transcode(samples, telephone_commands, "wav")
 
 
 def concealed_opus(samples, lost, kbps=32):
@@ -167,6 +180,53 @@ def pilot_checks(raw, stamped, assets, cache=None):
             if any(value is not None for value in details["latency_ms"][tail // audio.STEP:]) or scores["audio_coverage_pct"] >= 100 or details["clean"][tail:].any():
                 failures.append(f"{name}: {damage} tail was fabricated")
     return rows, failures
+
+
+def pilot_round_trip_checks(stamped, assets):
+    """Verify pilot cancellation and alignment after an Opus round trip for every speech asset."""
+    rows, failures = [], []
+    for name in PILOT_ROUND_TRIP_ASSETS:
+        reference = stamped[name]
+        capture = opus(reference, 48)
+        matches, _ = _alignment(reference, capture, np.arange(len(capture)) / MS, assets[name])
+        clean = audio.cancel_matches(capture, reference, matches, assets[name])
+        clicks, buzz_ms = perceptual.artifacts(clean)
+        pairs = np.array(sorted(matches.items()), dtype=np.int64)
+        alignment_ms = 1000 * (pairs[:, 1] - pairs[:, 0]) / audio.RATE if len(pairs) else np.array([])
+        max_alignment_ms = float(np.max(np.abs(alignment_ms))) if len(alignment_ms) else None
+        row = dict(asset=name, matched_steps=len(matches), clicks=clicks, buzz_ms=buzz_ms,
+                   max_alignment_ms=max_alignment_ms)
+        rows.append(row)
+        if clicks or buzz_ms:
+            failures.append(f"{name}: Opus pilot cancellation left {clicks} clicks and {buzz_ms:g} ms buzz")
+        if max_alignment_ms is None or max_alignment_ms > 10:
+            failures.append(f"{name}: Opus alignment moved {max_alignment_ms} ms")
+    return rows, failures
+
+
+# Degraded speech whose reply quality must miss the Clean floor.
+REJECTED = {
+    "opus-16": lambda samples: opus(samples, 16),
+    "voip-16": lambda samples: opus(samples, 16, "voip"),
+    "telephone": telephone,
+}
+
+
+def rejection_checks(stamped, assets, cache=None):
+    """Require the production scorer to put degraded replies below the Clean ViSQOL floor."""
+    def quality(job):
+        name, condition = job
+        capture = REJECTED[condition](stamped[name])
+        with tempfile.TemporaryDirectory() as temp:
+            scores, _ = score_downlink(stamped[name], capture, np.arange(len(capture)) / MS, Path(temp), corpus=assets[name], cache=cache)
+        return dict(asset=name, condition=condition, visqol_mos=scores["visqol_mos"], speech_coverage_pct=scores["speech_coverage_pct"])
+
+    with ThreadPoolExecutor(GRADE_JOBS) as pool:
+        rows = list(pool.map(quality, ((name, condition) for name in REPLIES for condition in REJECTED)))
+    floor = POLICY["min_visqol_mos"]
+    # No score is no proof of rejection.
+    return rows, [f"{row['asset']}: {row['condition']} ViSQOL {row['visqol_mos']} does not miss the Clean floor of {floor}"
+                  for row in rows if row["visqol_mos"] is None or row["visqol_mos"] >= floor]
 
 
 LOSSES_MS = (20, 40, 100, 500)
@@ -470,12 +530,17 @@ def verify(cache, work):
     stamp_voice_from_cache(cache, reference)
     corpus = json.loads((reference / "corpus.json").read_text())
     assets = {asset["id"]: asset for asset in corpus["assets"]}
-    stamped = {name: audio.read_wav(reference / f"{name}.wav") for name in CALLERS + REPLIES}
+    stamped = {name: audio.read_wav(reference / f"{name}.wav") for name in PILOT_ROUND_TRIP_ASSETS}
     raw = raw_corpus(cache)
     rooms = {name: audio.read_wav(reference / f"{name}.wav") for name in ("rir-small-room", "rir-large-room")}
     perceptual.prefetch(cache, aec=True)
     meters, failures = perceptual_checks(raw, rooms["rir-small-room"], cache)
     pilot, missed = pilot_checks(raw, stamped, assets, cache)
+    failures += missed
+    pilot_round_trip, missed = (pilot_round_trip_checks(stamped, assets)
+                                if registry.SELECTED.number >= 4 else ([], []))
+    failures += missed
+    rejected, missed = rejection_checks(stamped, assets, cache)
     failures += missed
     # Unpack once before parallel graders share the model cache.
     model_dir(cache)
@@ -521,7 +586,8 @@ def verify(cache, work):
             metric: [report[metric.split(".")[0]][metric.split(".")[1]] for report in (reports[before], reports[after])] for metric in expected})
     return dict(asr_model_sha256=ASR_MODEL_SHA256, corpus_manifest_sha256=VOICE_MANIFEST[1],
                 dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1], aecmos_model_sha256=perceptual.AECMOS_MODEL[1],
-                perceptual=meters, pilot=pilot, alignment=alignment, clean=clean, controls=controls, failures=failures)
+                perceptual=meters, pilot=pilot, pilot_round_trip=pilot_round_trip, rejected=rejected,
+                alignment=alignment, clean=clean, controls=controls, failures=failures)
 
 
 def _number(value):
@@ -549,6 +615,8 @@ def verify_table(report):
                 "underruns up / down", "ViSQOL", "repeat identical", "floors"], clean),
         _table(["asset", "tail ms", "wrong samples", "wrong tail samples", "coverage, tail truncated", "coverage, tail zeroed"], pilot),
         _table(["speech coverage % / ViSQOL by time stretch", *report["alignment"][0]["stretched"]], stretched),
+        _table(["degraded reply", *REJECTED], [[f"{name} ViSQOL", *(_number(row["visqol_mos"]) for row in report["rejected"] if row["asset"] == name)]
+                                               for name in REPLIES]),
         _table(["faked speech", "loss ms", "credited", "limit"], fakes),
         *(_table([group, *next(iter(rows.values()))], [[name, *map(_number, row.values())] for name, row in rows.items()])
           for group in ("audio", "aec") for rows in [report["perceptual"][group]]),

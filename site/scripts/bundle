@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${BENCH_DATA:?set BENCH_DATA}"
+python3 -m publish.bundle "$BENCH_DATA/bundle-sizes.json"

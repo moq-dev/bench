@@ -95,7 +95,7 @@ const CAPTURE = { browser: "Stock browser, on screen", runner: "Decoded frames, 
 				<h2 id="numbers">Every seed</h2>
 				<p><Bitrates /></p>
 				{copies(cell, at.mode).length > 0 && <p>{copies(cell, at.mode).join(", ")}. The bitrate covers every size.</p>}
-				<Seeds run={run} cell={cell} tables={tablesFor(run, tables(scenario))} />
+				<Seeds run={run} cell={cell} tables={tablesFor(run, tables(scenario, run.tables))} />
 				<Notes run={run} notes={avNotes(run, suite, Object.keys(run.metrics), at.adapter)} bare />
 			</section>
 

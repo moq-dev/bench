@@ -96,9 +96,15 @@ passed to each role. The roles still share the host filesystem.
      `MediaStreamTrack.getSettings()`, including boolean
      `echoCancellation`, `noiseSuppression`, `autoGainControl`, and
      `voiceIsolation`, plus positive integer `sampleRate` and `channelCount`.
+   - The runner checks each selected tuple against the observed veth flows.
+     For MoQ JS, Chromium reports the dial target and the supervisor supplies
+     the local socket, interface and both histories, including on Clean. TCP
+     media must also be established at both ends. WebRTC signaling carries
+     no weight toward the media byte floor.
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
-     P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
+     P2P). Only Epoch 3 requires a post-rebind entry at or after `rebound_ms`
+     on `nat-rebind`. An Epoch 4 stack may never reconnect.
      Both roles report matching `sdp_features`. Each tuned Chrome endpoint
      provides `red_media` showing redundancy on at least half the media packets,
      excluding padding.
@@ -106,9 +112,11 @@ passed to each role. The roles still share the host filesystem.
      `first_audio` for every row) carry host `CLOCK_MONOTONIC` timestamps in ms
      (convert browser `performance.now()` first) and must fall within the run.
 5. **NAT rebind.** On `nat-rebind`, the supervisor rotates the caller's veth IP
-   mid-turn. Transports with connection migration rebind their live session;
-   others reconnect from the new address. The caller finishes its turn (after
-   recovering) before the agent replies.
+   mid-turn. It reads back the assigned address and counts migration only
+   when a bidirectional media flow moves to the new caller IP. Epoch 3
+   requires migration. Epoch 4 can record zero transitions and still preserve
+   the time the caller noticed the loss, in milliseconds after utterance start,
+   or `null` when it did not notice.
 
 ## Synthesis and blackouts
 
@@ -143,7 +151,7 @@ bytes must still be sent after loss begins (`unsent_share` and `raw.blackout` in
 `impairment.report.json`).
 
 `aec` runs only on browser rows (`VoiceRow.aec`, where `presentation == "browser"`).
-Chrome and LiveKit use libwebrtc's AEC3; MoQ JS runs uncancelled as the
+Chrome and LiveKit use libwebrtc's AEC3. MoQ JS runs uncancelled as the
 `aec_mode: "off"` reference in staged Epoch 4, with its complete
 `MediaStreamTrack.getSettings()` object recorded in `capture_settings`.
 Active Epoch 3 bundles retain `aec_mode: "browser-baseline"`. Non-browser rows

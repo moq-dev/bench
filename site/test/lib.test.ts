@@ -9,7 +9,17 @@ import { command, hashes } from "@/lib/reproduce";
 import { finish, holds, parse, seconds, sizes, wire } from "@/lib/timeline";
 import { observations } from "@/lib/tradeoff";
 import { history, lanes, type Point, segments, strokes, versionTransitions } from "@/lib/trend";
-import { copies, PROTOCOLS, protocol, rows, short, TABLES, VIEWS } from "@/lib/views";
+import {
+	copies,
+	PROTOCOLS,
+	protocol,
+	rows,
+	tables as scenarioTables,
+	short,
+	TABLES,
+	tablesFor,
+	VIEWS,
+} from "@/lib/views";
 import { keep } from "@/scripts/load";
 import { run, runs } from "./fixture";
 
@@ -118,6 +128,19 @@ test("every metric is in a table, heat is restricted to objective completeness, 
 			}
 		}
 	}
+});
+
+test("scenario and cell tables use the run's embedded A/V layout", () => {
+	const key = "video.staged_probe_ms";
+	const found = structuredClone(run);
+	found.metrics[key] = { label: "Staged probe", unit: "ms", better: "none", about: "test-only staged metric" };
+	const scenario = Object.values(found.scenarios)[0];
+	scenario.metrics.push(key);
+	found.tables = found.tables?.map((table) =>
+		table.label === "Video" ? { ...table, keys: [...table.keys, key] } : table,
+	);
+	expect(tablesFor(found).flatMap((table) => table.keys)).toContain(key);
+	expect(scenarioTables(scenario, found.tables).flatMap((table) => table.keys)).toContain(key);
 });
 
 test("a client that sends several sizes says how many, and which one was watched", () => {
@@ -373,8 +396,8 @@ test("cards keep receiver evidence and CPU maxima within the requested scenario"
 	const key = "livetok-parity/bw-drop";
 	const id = "webrtc-livekit-sfu";
 	const prefix = `${id}/${key}/`;
-	local.cells[prefix + "sender"] = { status: "void", reason: "preview" };
-	const receiver = local.cells[prefix + "receiver"];
+	local.cells[`${prefix}sender`] = { status: "void", reason: "preview" };
+	const receiver = local.cells[`${prefix}receiver`];
 	if (receiver.status !== "ok") throw new Error("missing receiver");
 	receiver.seeds[1].latency_budget = {
 		requested_min_ms: 200,
@@ -385,14 +408,14 @@ test("cards keep receiver evidence and CPU maxima within the requested scenario"
 	receiver.seeds[3].cpu_limited_pct = 1.9;
 	local.scenarios[key].links.receiver.down.delay_ms = 37;
 	const example = () => cards(local, key).find((card) => card.id === id);
-	expect(example()?.source?.url).toContain(prefix + "receiver/1/adapter.json");
+	expect(example()?.source?.url).toContain(`${prefix}receiver/1/adapter.json`);
 	expect(example()?.facts).toContainEqual([
 		"Latency budget",
 		"Requested min 200 ms, max 1000 ms. Applied min 200 ms, max not enforced.",
 	]);
 	expect(example()?.facts).toContainEqual(["Propagation delay", "37 ms on the impaired downlink"]);
 	expect(example()?.cpu).toBe(1.9);
-	local.cells[prefix + "receiver"] = { status: "missing", reason: "preview" };
+	local.cells[`${prefix}receiver`] = { status: "missing", reason: "preview" };
 	expect(example()?.source).toBeNull();
 });
 

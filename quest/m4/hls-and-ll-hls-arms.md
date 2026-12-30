@@ -27,7 +27,7 @@ Implementation steps:
     `adapters/webrtc-livekit-sfu/client.nix` with `package.json` + `bun.lock` +
     `outputHash`) and expose it in `flake.nix` (e.g. `BENCH_HLS_JS`; reuse the
     same Nix package if
-    [Add static consumer JS bundle-size comparison](/quest/m4/js-bundle-size-comparison.md)
+    Add static consumer JS bundle-size comparison
     already added it). Add its lock/Nix files to `[repo].shell` in `quest.toml`.
 - **Register `hls-ll` and `hls-classic` rows in the staged Epoch 2 matrix** in
   `runner/matrix.py`, `publish/catalog.json`, and `publish/synthetic.py`,
@@ -104,5 +104,4 @@ Implementation steps:
 ## Related
 
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions
-- [Add static consumer JS bundle-size comparison](/quest/m4/js-bundle-size-comparison.md) - shares the Nix-pinned `hls.js` input
 - [Verify Epoch 2 HLS, QMux WebSocket, and JS bundle-size reports](/quest/m4/verify-epoch-2-hls-ws-and-bundle.md) - end-to-end Epoch 2 rehearsal closing `#228`

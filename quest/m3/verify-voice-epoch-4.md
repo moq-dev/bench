@@ -136,7 +136,6 @@ Implementation steps:
 
 ## Required
 
-- [Voice Epoch 4: fix timing pilot collision and month abbreviations](/quest/m3/voice-epoch-4-pilot-and-normalizer.md) - pilot and normalizer fixes must land before Epoch 4 rehearsal
 - [Voice Epoch 4: shipped-stack nat-rebind non-recovery with live netem coverage](/quest/m3/voice-epoch-4-nat-rebind.md) - fair `nat-rebind` handling (`#248`) and `recovery_timeout_ms = 8000` (`#312`) must land before rehearsal
 
 ## Hosts

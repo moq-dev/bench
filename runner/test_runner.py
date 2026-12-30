@@ -43,6 +43,23 @@ PAIR = dict(local="10.231.0.1:4567", remote="10.231.0.2:4444")
 NATIVE = dict(adapter="moq-native-direct", transport="quic", topology="direct", versions=dict(moq=transport.MOQ_REV))
 
 
+def peer(manifest):
+    """What the unimpaired role of a merged fixture reported itself."""
+    row = transport.ROWS[manifest["adapter"]]
+    value = {key: manifest[key] for key in ("adapter", "mode", "topology", "transport", "video_codec", "audio_codec")}
+    value["versions"] = {name: manifest["versions"].get(name) for name in row.peer_components}
+    sending = manifest["mode"] == "receiver"
+    fields = {"encoder", "audio_bitrate_bps", "opus_mode"} if sending else {"decoder", "decoded_sizes"}
+    if sending and row.receiver_bytes_role == "peer":
+        fields.add("encoded_bytes")
+    value.update({key: manifest[key] for key in fields if key in manifest})
+    if row.topology == "p2p":
+        value["ice_pair"] = dict(local=manifest["ice_pair"]["remote"], remote=manifest["ice_pair"].get("local"))
+    if row.topology in ("relay", "sfu"):
+        value["server_pid"] = 4
+    return value
+
+
 def report():
     return dict(
         epoch=EPOCH, schema_version=SCHEMA_VERSION, dnsmos_model_sha256=DNSMOS_MODEL[1],
@@ -71,6 +88,7 @@ class Runner(Folder):
         queues = dict(qdiscs=[dict(bytes=0, backlog=0, drops=0), dict(options=dict(seed=1), drops=0)])
         self.impaired = dict(backend="linux-netem", profile="low-bw", seed=1, origin_ms=5000, steps=[],
                              pids=dict(impaired=2, peer=3),
+                             flows=[dict(PAIR, interface="veth-a", protocol="udp", up=101, down=9999)],
                              snapshots=[dict(up=queues, down=queues)], up=dict(bytes=101), down=dict(bytes=9999),
                              scored=self.scored("low-bw"))
 
@@ -96,7 +114,8 @@ class Runner(Folder):
         return path
 
     def verify(self, cell=SENDER, origin=5000):
-        return transport.verify(cell, 1, self.manifest, self.impaired, dict(origin_ms=origin))
+        manifest = self.manifest if "peer" in self.manifest else dict(self.manifest, peer=peer(self.manifest))
+        return transport.verify(cell, 1, manifest, self.impaired, dict(origin_ms=origin))
 
     def test_wire_series(self):
         queues = dict(qdiscs=[dict(bytes=30, backlog=4, drops=2), dict(bytes=28, backlog=3, drops=5)])
@@ -182,11 +201,30 @@ class Runner(Folder):
         with self.assertRaisesRegex(ValueError, "decoder"):
             self.verify()
 
+    def test_peer_evidence_matches_the_merged_manifest(self):
+        peer_seen = peer(self.manifest)
+        self.manifest["peer"] = peer_seen
+        self.verify()
+        for bad, field in ((None, "peer"), ({}, "peer.adapter"), (dict(peer_seen, transport="quic"), "peer.transport"),
+                           (dict(peer_seen, mode="receiver"), "peer.mode"), (dict(peer_seen, topology="sfu"), "peer.topology"),
+                           (dict(peer_seen, synthetic=False), "peer"), (dict(peer_seen, peer={}), "peer"),
+                           (dict(peer_seen, versions=None), "peer.versions"), (dict(peer_seen, versions={}), "peer.versions"),
+                           (dict(peer_seen, versions=peer_seen["versions"] | {"extra": "1.2.3"}), "peer.versions"),
+                           (dict(peer_seen, versions={"chromium": "9.9.9"}), "peer.versions"),
+                           (dict(peer_seen, video_codec="vp8"), "peer.video_codec"), (dict(peer_seen, unmerged=1), "peer.unmerged"),
+                           (dict(peer_seen, ice_pair=PAIR), "ice_pair"), (dict(peer_seen, ice_pair=None), "ice_pair")):
+            with self.subTest(bad=bad), patch.dict(self.manifest, peer=bad), self.assertRaisesRegex(ValueError, f"field={field} "):
+                self.verify()
+        for pins in (None, {}, self.manifest["versions"] | {"extra": "1.2.3"}):
+            with self.subTest(pins=pins), patch.dict(self.manifest, versions=pins), self.assertRaisesRegex(ValueError, "field=versions "):
+                self.verify()
+
     def test_diagnostic_accepts_active_local_moq_revision_only(self):
         cell = Cell("moq-native-direct", "livetok-parity", "low-bw", "sender")
         self.manifest.update(adapter=cell.adapter, transport="quic", topology="direct", versions={"moq": "unpinned"},
-                             hop={"local": "10.231.0.1:1", "remote": "10.231.0.2:2"})
+                             hop=PAIR)
         with patch.dict(os.environ, {"BENCH_MOQ_REVISION": "unpinned"}):
+            self.manifest["peer"] = peer(self.manifest)
             with self.assertRaisesRegex(ValueError, "moq|pin"):
                 transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000})
             transport.verify(cell, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
@@ -197,6 +235,7 @@ class Runner(Folder):
             transport.verify(SENDER, 1, self.manifest, self.impaired, {"origin_ms": 5000}, diagnostic=True)
 
     def test_quick_plan_and_paired_summary(self):
+        self.assertTrue(set(quick.VOICE_PROFILES) <= set(voice_profiles()))
         self.assertEqual(select_plan("av", baseline=True).av, ("moq-native-direct", "webrtc-chrome-p2p"))
         self.assertEqual(select_plan("voice", baseline=True).voice, ("moq-js-direct", "webrtc-chrome-tuned"))
         av = self.root / "quick/av/moq-native-direct/bufferbloat/cellular-step/sender/1/report.json"
@@ -260,6 +299,33 @@ class Runner(Folder):
         self.assertNotIn("reply coverage", summary)
         self.assertNotIn("moq-js-direct", summary)
 
+    def test_quick_rejects_voice_reports_from_another_epoch(self):
+        report_path = self.root / "quick/voice/moq-js-direct/clean/sender/1/report.json"
+        report_path.parent.mkdir(parents=True)
+        other = 3 if quick.registry.SELECTED.number != 3 else 4
+        report_path.write_text(json.dumps({"suite": "voice", "epoch": other, "uplink": {}, "downlink": {}}))
+        with self.assertRaisesRegex(ValueError, "belongs to epoch"):
+            collect_metrics(self.root / "quick")
+
+    def test_quick_av_does_not_unpack_voice_model(self):
+        with (patch.object(sys, "argv", ["quick", "--suite", "av"]),
+              patch.object(quick, "check_support"), patch.object(quick, "exclusive", return_value=nullcontext()),
+              patch.object(quick, "run_quick", autospec=True), patch.object(quick.voice_runner, "model_dir") as model,
+              patch.object(quick.perceptual, "prefetch") as prefetch):
+            quick.main()
+        model.assert_not_called()
+        prefetch.assert_called_once_with(None)
+
+    def test_quick_av_epoch_uses_av_registry(self):
+        with (patch.object(sys, "argv", ["quick", "--suite", "av", "--epoch", "2"]),
+              patch.object(os, "execve") as execve, patch.object(quick.registry, "choose") as voice_choose,
+              patch.object(quick, "check_support"), patch.object(quick, "exclusive", return_value=nullcontext()),
+              patch.object(quick, "run_quick", autospec=True), patch.object(quick.perceptual, "prefetch")):
+            quick.main()
+        voice_choose.assert_not_called()
+        execve.assert_called_once()
+        self.assertEqual(execve.call_args.args[2]["BENCH_AV_EPOCH"], "2")
+
     def test_diagnostic_receipt_binds_moq_source_identity(self):
         with patch.dict(os.environ, {"BENCH_MOQ_SRC": "/nix/store/moq-a", "BENCH_MOQ_REVISION": "unpinned"}):
             first = bundle.Diagnostic(self.root / "first", False, None, None, bundle.diagnostic_source_identity())
@@ -287,6 +353,16 @@ class Runner(Folder):
                         self.verify()
             with patch.dict(self.manifest), self.assertRaisesRegex(ValueError, key):
                 del self.manifest[key]
+                self.verify()
+
+    def test_selected_ice_pair_requires_media_on_the_exact_flow(self):
+        flow, = self.impaired["flows"]
+        self.manifest["peer"] = peer(self.manifest)
+        with patch.dict(self.manifest["peer"], ice_pair=PAIR), self.assertRaisesRegex(ValueError, "different ICE pairs"):
+            self.verify()
+        for flows in (None, [], [dict(flow, local="10.231.0.1:1")], [dict(flow, remote="10.231.0.2:2")],
+                      [dict(flow, up=100)], [dict(flow, up=1), dict(flow, local="10.231.0.1:2")]):
+            with self.subTest(flows=flows), patch.dict(self.impaired, flows=flows), self.assertRaises(ValueError):
                 self.verify()
 
     def test_bad_impairment(self):
@@ -453,7 +529,7 @@ class Runner(Folder):
                 with self.subTest(key=key), patch.dict(role), self.assertRaisesRegex(ValueError, key):
                     del role[key]
                     transport.merge(SENDER, near, far)
-            for bad in (dict(synthetic=False), dict(versions={}), dict(peer={})):
+            for bad in (dict(synthetic=False), dict(versions={}), dict(versions=dict(chromium="1.2.3", extra="1.2.3")), dict(peer={})):
                 with self.subTest(bad=bad), patch.dict(role, bad), self.assertRaises(ValueError):
                     transport.merge(SENDER, near, far)
         for role, field in ((near, "encoder"), (near, "opus_mode"), (far, "decoded_sizes"), (far, "decoder")):
@@ -514,15 +590,14 @@ class Runner(Folder):
                 transport.merge(cell, near, far)
 
     def test_native_resolution(self):
-        shown = [dict(capture_ms=i, width=640, height=360) for i in range(2)]
-        shown += [dict(capture_ms=i, width=1280, height=720) for i in range(2, 300)]
-        bundle.native_resolution(dict(video=shown), {"1280x720": 298, "640x360": 2})
-        bundle.native_resolution(dict(video=[]), {})
+        shown = {"1280x720": 298, "640x360": 2}
+        bundle.native_resolution(shown, dict(shown))
+        bundle.native_resolution({}, {})
         # The third entry has the right total but moves a frame to another layer.
         for sizes in ({}, None, {"640x360": 1, "1280x720": 299}, {"640x360": 2, "1280x720": 297},
                       {"640x360": -1, "1280x720": 301}, {"bad": 300}):
             with self.subTest(sizes=sizes), self.assertRaisesRegex(ValueError, "decoded_sizes"):
-                bundle.native_resolution(dict(video=shown), sizes)
+                bundle.native_resolution(shown, sizes)
 
     def test_bad_baseline(self):
         good = report()
@@ -547,7 +622,7 @@ class Runner(Folder):
             if key == "audio_coverage_pct":
                 self.assertIn("got 97.99", str(raised.exception))
 
-        # accept() attaches cell, seed, summary metrics, and player stats on Clean failure.
+    def test_rejected_seeds_say_what_they_scored(self):
         from . import __main__ as runner
         cell = Cell("moq-js-direct", "bufferbloat", "clean", "sender")
         with tempfile.TemporaryDirectory() as directory:
@@ -558,18 +633,20 @@ class Runner(Folder):
             bad = report()
             bad["audio"]["audio_coverage_pct"] = 96.5
             (destination / "report.json").write_text(json.dumps(bad))
-            (work / "evidence/adapter.json").write_text(json.dumps({
-                "decoded_sizes": {"1280x720": 1},
-                "player": {"audio": {"underruns": 2, "skips": 1}},
-            }))
-            (work / "evidence/impairment.report.json").write_text(json.dumps({"seed": 2}))
-            (work / "timestamps.json").write_text(json.dumps({"video": [{"width": 1280, "height": 720}]}))
-            with self.assertRaisesRegex(ValueError, r"audio\.audio_coverage_pct >= 98 \(got 96\.5\)") as raised:
-                runner.accept(cell, work, destination)
-            note = "\n".join(getattr(raised.exception, "__notes__", ()))
+            for name in bundle.TRANSPORT:
+                (work / "evidence" / name).write_text("{}")
+            (work / "evidence/adapter.json").write_text(json.dumps({"player": {"audio": {"underruns": 2, "skips": 1}}}))
+            with (patch.object(runner, "verify_seed", side_effect=ValueError("void")),
+                  self.assertRaisesRegex(ValueError, "void") as raised):
+                runner.accept(cell, 2, work, destination)
+            note, = raised.exception.__notes__
             self.assertIn("cell=moq-js-direct/bufferbloat/clean/sender seed=2", note)
             self.assertIn("'audio.audio_coverage_pct': 96.5", note)
             self.assertIn("'skips': 1", note)
+            # Broken evidence must not replace the reason for the rejection.
+            (destination / "report.json").write_text("{}")
+            (destination / "adapter.json").write_text("[]")
+            self.assertIn("summary={} player=None", runner.rejection(cell, 2, destination))
 
     def test_latency_budget_contract(self):
         game = Cell("webrtc-chrome-p2p", "bufferbloat", "av-bloat", "sender", 200, 1000)
@@ -870,6 +947,9 @@ class Runner(Folder):
         self.manifest.update(adapter=cell.adapter, topology="direct-browser-server", transport="webtransport",
                              hop={"remote": PAIR["remote"]}, versions={"moq": transport.MOQ_REV, "chromium": "1.2.3"})
         del self.manifest["ice_pair"]
+        with self.assertRaisesRegex(ValueError, "expected media endpoint"):
+            self.verify(cell)
+        self.manifest["hop"]["local"] = PAIR["local"]
         self.verify(cell)
         self.manifest["hop"]["local"] = "192.0.2.1:1234"
         with self.assertRaisesRegex(ValueError, "expected media endpoint"):
@@ -942,6 +1022,19 @@ class Runner(Folder):
         for bad in (dict(video=(-1, 40)), dict(video=(40, 40)), dict(audio=(-1,)), dict(audio=(7, 8))):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.present(cell, **bad)
+
+    def test_seed_replays_browser_observations_and_native_phase(self):
+        native = replace(SENDER, adapter=NATIVE["adapter"])
+        shown, _ = self.present(native, seed=2)
+        presentation.verify_presentation(native, 2, {}, self.impaired, shown, 2)
+        with self.assertRaisesRegex(ValueError, "delays"):
+            presentation.verify_presentation(native, 1, {}, self.impaired, shown, 2)
+        shown, _ = self.present(SENDER, observed=dict(BROWSER))
+        for bad in (dict(audio_output_ms=10), dict(playing_refresh_ms=33), dict(decoded_frames=1)):
+            observed = dict(BROWSER, **bad)
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                presentation.verify_presentation(SENDER, 1, dict(receiver=dict(presentation=observed)),
+                                                 self.impaired, dict(shown, observed=observed), 2)
 
     def test_browser_on_another_device(self):
         self.present(SENDER, observed={**BROWSER, "display_feedback_ms": 16.4, "scanout_ms": 0})
@@ -1547,6 +1640,90 @@ while os.read(0, 1):
         self.assertEqual(self.longest((ready, 12), *[(ready, 12)] * 9, (ready, 24)), 12)
 
 
+class FlowEvidence(unittest.TestCase):
+    @on_linux
+    def test_browser_upload_is_excluded_before_queueing(self):
+        in_netns("-c", """
+import socket, struct
+from runner import netns, transport
+netns.PhaseSupervisor(transport.LINKS)
+with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
+    netns.exclude_page_socket(tap, 8000)
+    def post(port):
+        with socket.socket() as server, socket.socket() as client:
+            server.bind(("127.0.0.1", port))
+            server.listen()
+            client.connect(server.getsockname())
+            with server.accept()[0] as other:
+                for sender, receiver in [(client, other), (other, client)]:
+                    sender.sendall(b"post")
+                    assert receiver.recv(4) == b"post"
+    post(8000)
+    assert struct.unpack("=II", tap.getsockopt(263, 6, 8)) == (0, 0)
+    post(8001)
+    assert struct.unpack("=II", tap.getsockopt(263, 6, 8))[0] > 0
+""")
+
+    def test_tcp_requires_the_same_established_tuple_in_both_namespaces(self):
+        flow = dict(PAIR, interface="veth-c", protocol="tcp", up=20, down=10, established=True)
+        for name in ("websocket", "websocket-tcp", "hls-tcp", "ll-hls-tcp"):
+            self.assertEqual(netns.media_flows([flow], name, "veth-c"), [flow])
+        for bad in (dict(protocol="udp"), dict(interface="lo"), dict(local="10.231.0.3:1"),
+                    dict(remote="127.0.0.1:1"), dict(up=0), dict(down=True), dict(established=1)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                netns.media_flows([flow | bad], "websocket", "veth-c")
+
+    @on_linux
+    def test_raw_udp_peers_and_namespace_isolation(self):
+        """No connect(), adapter or socket table. Even an extra local send must invalidate the capture."""
+        rows = json.loads(in_netns("-c", """
+import json, os, socket
+from runner import netns, transport
+supervisor = netns.PhaseSupervisor(transport.LINKS)
+observer = supervisor.observer("quic")
+def udp(ip):
+    sock = socket.socket(type=socket.SOCK_DGRAM)
+    sock.bind((ip, 0))
+    return sock
+def exchange(caller, peer):
+    caller.sendto(b"hello", peer.getsockname())
+    message, addr = peer.recvfrom(10)
+    peer.sendto(message, addr)
+    assert caller.recvfrom(10) == (b"hello", peer.getsockname())
+with open("/proc/thread-self/ns/net") as here, open("/run/netns/peer") as there:
+    os.setns(there.fileno(), os.CLONE_NEWNET)
+    peer, relay = udp(netns.PEER_IP), udp("127.0.0.1")
+    os.setns(here.fileno(), os.CLONE_NEWNET)
+caller, loopback = udp(netns.IMPAIRED_IP), udp("127.0.0.1")
+with observer.observe():
+    try:
+        socket.getaddrinfo("no-resolver.invalid", 443)
+    except socket.gaierror:
+        pass  # A lookup must fail locally without sending a loopback DNS packet.
+    else:
+        raise AssertionError("unexpected DNS resolution")
+    exchange(relay, relay)
+    exchange(caller, peer)
+rows = [observer.evidence(), [caller.getsockname(), peer.getsockname()]]
+for transport, target in (("quic", loopback), ("websocket", peer)):
+    observer = supervisor.observer(transport)
+    try:
+        with observer.observe():
+            exchange(caller, peer)
+            if target is loopback:
+                exchange(loopback, loopback)
+    except ValueError as error:
+        rows.append(str(error))
+print(json.dumps(rows))
+"""))
+        flows, sockets, bypass, fallback = rows
+        self.assertEqual(netns.flow_pair(flows[0]), dict(zip(("local", "remote"), ("%s:%d" % tuple(s) for s in sockets))))
+        self.assertEqual(netns.media_flows(flows, "quic", "veth-a"), flows)
+        self.assertEqual(flows[0]["up"], 14 + 20 + 8 + len(b"hello"))
+        self.assertIn("off-veth udp on lo", bypass)
+        self.assertIn("unexpected media protocol", fallback)
+
+
 class Phases(unittest.TestCase):
     """Advance a capture clock independently of the host scheduler."""
 
@@ -1657,20 +1834,26 @@ class Stamped(Folder):
     def test_verified_av_cache_hit_and_invalidation(self):
         with patch.object(stamped.subprocess, "run", side_effect=self.stamp) as build:
             with self.inputs() as entry:
-                self.assertEqual(entry.parent, self.root / "stamped")
-                manifest = json.loads((entry / "manifest.json").read_text())
-                self.assertEqual(len(manifest["files"]), 4)
-                for name, digest in manifest["files"].items():
-                    self.assertEqual(digest, hashlib.sha256((entry / name).read_bytes()).hexdigest())
-                    self.assertEqual((entry / name).stat().st_mode & 0o777, 0o444)
+                self.assertEqual({path.name for path in entry.iterdir()}, {"40", "60"})
+                for cached in sorted(path for path in (self.root / "stamped").iterdir()
+                                     if (path / "manifest.json").is_file()):
+                    manifest = json.loads((cached / "manifest.json").read_text())
+                    self.assertEqual(set(manifest["files"]), {"video.y4m", "audio.wav"})
+                    for name, digest in manifest["files"].items():
+                        self.assertEqual(digest, hashlib.sha256((cached / name).read_bytes()).hexdigest())
+                        self.assertEqual((cached / name).stat().st_mode & 0o777, 0o444)
+                original_60 = next(path for path in (self.root / "stamped").iterdir()
+                                   if (path / "manifest.json").is_file()
+                                   if (path / "video.y4m").read_text() == "60video.y4m")
             with self.inputs((60, 40, 60)) as hit:
-                self.assertEqual(hit, entry)
-            self.assertEqual(build.call_count, 2)
+                original_40 = (hit / "40").resolve()
+                self.assertTrue(original_40.is_dir())
+            self.assertEqual(build.call_count, 4)
             with self.inputs((40,)) as shorter:
-                self.assertNotEqual(shorter, entry)
+                self.assertEqual((shorter / "40" / "video.y4m").read_text(), "40video.y4m")
             with patch.object(stamped.stamp, "VIDEO", ("new", "pin")), self.inputs() as other:
-                self.assertNotEqual(other, entry)
-            file = entry / "60/video.y4m"
+                self.assertNotEqual((other / "40").resolve(), original_40)
+            file = original_60 / "video.y4m"
             file.chmod(0o644)
             file.write_bytes(b"x" * file.stat().st_size)
             file.chmod(0o444)
@@ -1679,8 +1862,6 @@ class Stamped(Folder):
             self.assertFalse(entry.exists())
             with self.inputs() as repaired:
                 self.assertEqual((repaired / "60/video.y4m").read_text(), "60video.y4m")
-            self.assertEqual(sum(call.args[0][0] != "sync" for call in build.call_args_list), 4)
-            self.assertEqual(sum(call.args[0][0] == "sync" for call in build.call_args_list), 4)
 
     def test_capture_tampering_evicts_all_durations(self):
         evidence = self.root / "evidence"
@@ -1688,6 +1869,12 @@ class Stamped(Folder):
         (evidence / "profile.toml").touch()
         with patch.object(stamped.subprocess, "run", self.stamp), self.inputs():
             pass
+        cached = {
+            seconds: next(path for path in (self.root / "stamped").iterdir()
+                          if (path / "manifest.json").is_file()
+                          if (path / "video.y4m").read_text() == f"{seconds}video.y4m")
+            for seconds in (40, 60)
+        }
         with self.assertRaisesRegex(ValueError, "changed the stamped reference"), self.inputs() as entry:
             def change(*args):
                 (entry / "60/audio.wav").unlink()
@@ -1695,7 +1882,17 @@ class Stamped(Folder):
 
             with patch.object(supervisor, "monitor", change):
                 supervisor.launch([sys.executable, "-c", ""], entry, evidence, 5)
-        self.assertFalse(entry.exists())
+        self.assertFalse(cached[60].exists())
+        self.assertFalse(cached[40].exists())
+
+    def test_stale_assembled_inputs_are_removed(self):
+        stamped_root = self.root / "stamped"
+        stale = stamped_root / ".assembled-stale"
+        stale.mkdir(parents=True)
+        (stale / "video.y4m").write_text("orphan")
+        with patch.object(stamped.subprocess, "run", self.stamp), self.inputs() as entry:
+            self.assertTrue(entry.is_dir())
+        self.assertFalse(stale.exists())
 
 
 class Launch(Folder):
@@ -1710,6 +1907,45 @@ class Launch(Folder):
               supervisor.clean_env(self.root / "role") as env):
             host_tmp.rename(self.root / "hidden")
             subprocess.run(["go", "version"], env=env, check=False)
+
+    def test_compiler_trap_reports_missing_runtime(self):
+        with patch.object(supervisor.shutil, "which", return_value=None), \
+             self.assertRaisesRegex(RuntimeError, "cannot find runtime bun"), \
+             supervisor.clean_env(self.root / "role", runtimes=("bun",)):
+            pass
+
+    def test_early_child_exit_is_reported_as_called_process_error(self):
+        source, evidence = self.root / "source", self.root / "evidence"
+        source.mkdir()
+        evidence.mkdir()
+        (evidence / "profile.toml").touch()
+        command = [sys.executable, "-c", "import os; os._exit(7)"]
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            supervisor.launch(command, source, evidence, 0, config={"payload": "x" * 131072})
+        self.assertEqual(failure.exception.returncode, 7)
+
+    def test_capture_outputs_reject_symlinks(self):
+        output = self.root / "output"
+        saved = self.root / "saved"
+        saved.write_text("capture")
+        output.symlink_to(saved)
+        with self.assertRaisesRegex(ValueError, "symlinked"):
+            transport.move_regular(output, self.root / "moved", "video.y4m")
+
+    def test_failed_capture_preserves_adapter_error_when_evidence_exists(self):
+        source, work = self.root / "source", self.root / "work"
+        source.mkdir()
+        work.mkdir()
+
+        def failed(*args, **kwargs):
+            evidence = Path(kwargs["config"]["work"], "evidence")
+            evidence.mkdir()
+            (evidence / "adapter.log").write_text("adapter started")
+            raise RuntimeError("adapter primary error")
+
+        cell = Cell("webrtc-chrome-p2p", "livetok-parity", "low-bw", "sender")
+        with patch.object(transport, "launch", failed), self.assertRaisesRegex(RuntimeError, "adapter primary error"):
+            transport.capture(cell, 1, source, work)
 
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"
@@ -1822,27 +2058,22 @@ class Netns(unittest.TestCase):
             diagnostic = bundle.Diagnostic(root / "out", False, None, None)
             graded = root / "graded"
             graded.mkdir()
-            for name in ("timeline.jsonl", "comparison.mp4"):
-                (graded / name).write_bytes(b"test-only")
-            (graded / "report.json").write_text(json.dumps(report()))
+            (graded / "comparison.mp4").write_bytes(b"test-only")
+            scores = report()
+            scores["video"]["resolution_histogram"] = {}
+            (graded / "report.json").write_text(json.dumps(scores))
+            with (graded / "timeline.jsonl").open("w") as stream:
+                for index, frame in enumerate(self.timestamps["video"]):
+                    at = frame["capture_ms"] - self.timestamps["origin_ms"]
+                    print(json.dumps(dict(frame, capture_index=index, phase="warmup", frame_id=index,
+                                          capture_ms=at, fresh=True, latency_ms=at - index * 1000 / 30,
+                                          lip_sync_ms=None)), file=stream)
             (work / "evidence/host.jsonl").write_text(host_log())
-            adapter = work / "evidence/adapter.json"
-            manifest = json.loads(adapter.read_text())
-            for missing in (True, False):
-                broken = manifest.copy()
-                if missing:
-                    del broken["decoded_sizes"]
-                else:
-                    broken["decoded_sizes"] = {"1280x720": 2}
-                adapter.write_text(json.dumps(broken))
-                with self.assertRaisesRegex(ValueError, "decoded_sizes"):
-                    runner.accept(cell, work, graded)
-            adapter.write_text(json.dumps(manifest))
-            hashes = runner.accept(cell, work, graded)
-            diagnostic.save(graded, cell, 2, hashes)
             jobs = [(cell, 2)]
             # Recheck the network using the fixture's abbreviated capture clock.
             with patch.object(transport, "POLICY", dict(warmup_s=0.1, duration_s={cell.scenario: 0.1})):
+                hashes = runner.accept(cell, 2, work, graded, diagnostic=True)
+                diagnostic.save(graded, cell, 2, hashes)
                 self.assertEqual(list(diagnostic.pending(jobs, runner.recheck)), [])
                 path = diagnostic.output / cell.path / "2"
                 for log in (host_log(idle=0), host_log(wait=host.MAX_WAIT_MS + 1)):
@@ -2037,13 +2268,15 @@ with patch.object(subprocess, "Popen", side_effect=AssertionError("fork during s
                     yield children
                 yield []
 
-            with (patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
+            observer = Mock(environment={}, evidence=lambda: [], observe=nullcontext)
+            with (patch.object(netns.PhaseSupervisor, "observer", return_value=observer),
+                  patch.object(transport, "LINKS", links), patch.object(transport, "now", return_value=0) as now,
                   patch.object(netns, "now", now),
                   patch.object(transport, "read_origin", return_value=0), patch.object(netns, "watch", watch),
                   patch.object(netns, "check_support"), patch.object(netns, "setup"), patch.object(netns, "impair"),
                   patch.object(netns, "process", side_effect=[nullcontext(Mock(pid=2)), nullcontext(Mock(pid=3))])):
                 transport.supervise("fixture", "sender", 0, 1, work, work, work, work / "evidence",
-                                    profile, {"impaired": {}, "peer": {}})
+                                    profile, {"impaired": {}, "peer": {}}, SENDER.adapter)
             report = json.loads((work / "evidence/impairment.json").read_text())
             self.assertEqual(report["pids"], {"peer": 2, "impaired": 3})
             self.assertEqual([step["applied_ms"] for step in report["steps"]], [1000, 1000])

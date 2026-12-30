@@ -27,7 +27,7 @@ quick *args:
 # Run the complete A/V matrix. Set BENCH_OUTPUT to choose the output directory.
 [positional-arguments]
 av *args:
-	python3 -m runner "${BENCH_OUTPUT:-runs/1/new-run}" "$@"
+	python3 -m runner ${BENCH_OUTPUT:+"$BENCH_OUTPUT"} "$@"
 
 # Run the complete Voice matrix. Set BENCH_OUTPUT to choose the output directory, or pass --epoch to rehearse a staged epoch.
 [positional-arguments]
@@ -38,7 +38,6 @@ voice *args:
 site:
 	#!/usr/bin/env bash
 	set -euo pipefail
-	site/scripts/install
 	if [[ -z ${BENCH_DATA:-} ]]; then
 	    work=$(mktemp -d)
 	    trap 'rm -rf "$work"' EXIT
@@ -47,8 +46,11 @@ site:
 	else
 	    BENCH_DATA=$(realpath "$BENCH_DATA")
 	fi
+	site/scripts/install
+	site/scripts/bundle
 	rm -rf site/dist
 	bun run --cwd site build
+	cp "$BENCH_DATA/bundle-sizes.json" site/dist/bundle-sizes.json
 
 # Run PR-tier checks via quest test.
 check *args:

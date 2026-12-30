@@ -1,30 +1,23 @@
-"""Re-verify a Voice bundle from its own evidence and describe it in one JSON file.
-
-The Voice twin of run.py. It checks every seed again with the Voice runner's own functions, except for two things
-whose inputs are not published: the capture clocks, and the synthesizer's own events.
-"""
+"""Describe a Voice bundle using the same seed checks as capture and resume."""
 
 import json
 import tomllib
 from pathlib import Path
 
 from grader.voice import registry
-from grader.voice.normalize import TEXT_NORMALIZER_VERSION, normalize, word_errors
-from grader.voice.report import EPOCH, SCHEMA_VERSION, validate
-from runner import host
-from runner.voice.bundle import clean, fingerprint, index
-from runner.voice.contract import rebound_ms, verify_adapter
-from runner.voice.impairment import verify_impairment
+from grader.voice.normalize import normalize
+from grader.voice.report import EPOCH, SCHEMA_VERSION
+from runner.voice.bundle import METRICS, fingerprint, index, metric_keys, verify_seed
 from runner.voice.matrix import (
-    POLICY as VOICE_POLICY, TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
-    gated, latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
+    TTS_SPEED, VOICE_ROWS, VOICE_SEEDS, VoiceCell,
+    latency_budget, min_latency_budget, scenario_policy, voice_matrix, voice_profiles,
 )
 from . import resources, run
 
 SUITE, LATEST, SEEDS = "voice", "voice-latest.json", list(VOICE_SEEDS)
 # The schema that each epoch's runs have.
 EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
-CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text()) | dict(metrics=registry.metrics(SCHEMA_VERSION))
+CATALOG = json.loads((Path(__file__).parent / "voice.json").read_text()) | dict(metrics=METRICS)
 KINDS = {group["kind"]: name for name, group in CATALOG["groups"].items()}
 matrix = voice_matrix
 
@@ -35,43 +28,6 @@ def folder(epoch: int) -> str:
 
 
 FOLDER = folder(EPOCH)
-
-
-def keys(kind: str) -> list[str]:
-    """List the metrics that a kind of scenario is scored on."""
-    return [key for key, metric in CATALOG["metrics"].items()
-            if registry.applies(metric, kind)]
-
-
-def first_heard(rows: list[dict]) -> float | None:
-    """Return when any of the caller's sound first reached the agent, in ms after the caller started to talk.
-
-    A cold caller talks and dials at once, so this is the setup time, measured the same way for every stack.
-    """
-    return min((10 * row["sample_10ms"] + row["latency_ms"] for row in rows if row["latency_ms"] is not None), default=None)
-
-
-def scores(report: dict, kind: str, rows: list[dict]) -> dict:
-    """Read every metric of this kind of scenario, and refuse a score that no label explains."""
-    found = {"uplink.first_heard_ms": first_heard(rows)} if kind == "cold-connect" else {}
-    for section in ("uplink", "downlink", "aec"):
-        for name, value in report.get(section, {}).items():
-            nested = value if isinstance(value, dict) else {None: value}
-            found.update({".".join(filter(None, (section, name, inner))): each for inner, each in nested.items()})
-    wanted = [key for key in keys(kind) if not key.startswith("resources.")]
-    extra = [key for key, value in found.items() if value is not None and key not in wanted and key not in registry.UNSHOWN]
-    if extra:
-        raise ValueError(f"no label for {', '.join(extra)}")
-    values = {}
-    for key in wanted:
-        # A distribution is null as a whole when nothing arrived.
-        value = found.get(key, found.get(key.rpartition(".")[0], KeyError))
-        if value is KeyError:
-            raise ValueError(f"missing {key}")
-        if value is not None and type(value) not in (int, float):
-            raise ValueError(f"invalid {key}")
-        values[key] = value
-    return values
 
 
 def script(transcript: dict) -> dict:
@@ -89,47 +45,18 @@ def script(transcript: dict) -> dict:
 def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[dict, dict]:
     """Check one seed's evidence again. Return its file hashes and what to say about it."""
     path, policy, row = root / cell.path / str(seed), scenario_policy(cell.profile), VOICE_ROWS[cell.adapter]
-    kind, direction = policy["kind"], policy["direction"]
+    kind = policy["kind"]
     with run.judging(cell, seed):
-        hashes, (backend, impairment, presentation, report, transcript) = run.evidence(
-            root, path, fingerprint, cell.profile_text(seed),
-            "backend.json", "impairment.report.json", "presentation.json", "report.json", "transcript.json", preview=preview)
-        host.verify_log(path / "host.jsonl", VOICE_POLICY["min_idle_pct"])
-        rebind = kind == "nat-rebind"
-        manifest = verify_adapter(path / "adapter.json", row, mode=cell.mode, max_latency_ms=latency_budget(policy),
-                                  min_latency_ms=min_latency_budget(policy),
-                                  expected_remote=backend["endpoint"], expected_interface="veth-c",
-                                  require_rebind=rebind, rebind_at_ms=rebound_ms(backend) if rebind else None,
-                                  epoch=EPOCH, scenario_kind=kind)
-        verdict = verify_impairment(path / "backend.json", direction=direction, encoded_bytes=manifest.encoded_bytes[direction],
-                                    profile=cell.profile, seed=seed, require_rebind=rebind,
-                                    require_live_reply=kind == "downlink-blackout")
-        if verdict.as_dict() != impairment:
-            raise ValueError("impairment.report.json does not support its verdict")
-        # In `aec` a browser may play into the simulated room, whose sound its microphone hears.
-        allowed = [("user", row.presentation), *([("room", "room")] if kind == "aec" else [])]
-        if (presentation["uplink"]["plane"] != "agent"
-                or (presentation["downlink"]["plane"], presentation["downlink"]["source"]) not in allowed):
-            raise ValueError("presentation.json names the wrong plane or source")
-        validate(report)
-        if (report["epoch"], report["schema_version"], report["scenario"]) != (EPOCH, SCHEMA_VERSION, cell.profile):
-            raise ValueError("report.json has another epoch, schema_version or scenario")
-        rows = [json.loads(line) for line in (path / "voice-timeline.jsonl").read_text().splitlines()]
-        reply = (path / "reply-timeline.jsonl").read_text().splitlines()
-        values = scores(report, kind, rows)
-        pids = backend["pids"]
+        verified = verify_seed(path, cell, seed, root=root, preview=preview)
+        manifest, verdict, presentation = verified.manifest, verified.impairment, verified.presentation
+        values = verified.values
+        pids = verdict.raw["pids"]
         values.update(resources.measure(path, dict(caller=pids["caller"], agent=pids["agent"]), "agent",
                                         manifest.raw["agent"].get("server_pid"), presentation["active_ms"]))
-        if gated(cell.profile):
-            clean(report)
-        caller, heard = script(transcript), normalize(transcript["hypothesis"])
-        wrong = word_errors(caller["words"], heard)
-        if (transcript["text_normalizer_version"] != TEXT_NORMALIZER_VERSION or transcript["hypothesis"] != report["uplink"]["hypothesis"]
-                or abs(len(wrong) / len(caller["words"]) - values["uplink.wer"]) > 1e-9):
-            raise ValueError("report.json's word error rate does not match transcript.json")
+        caller = script(verified.transcript)
     raw = manifest.raw
-    return hashes, dict(
-        metrics=values, heard=transcript["hypothesis"], errors=wrong, hop=manifest.hop,
+    return verified.hashes, dict(
+        metrics=values, heard=verified.transcript["hypothesis"], errors=verified.errors, hop=manifest.hop,
         codec=dict(name=manifest.codec, sample_rate_hz=manifest.sample_rate_hz, bits_per_second=raw["bitrate_bps"],
                    opus_mode=raw["opus_mode"]),
         encoder=raw["encoder_backend"], decoder=raw["decoder_backend"],
@@ -137,8 +64,8 @@ def capture(root: Path, cell: VoiceCell, seed: int, *, preview=False) -> tuple[d
         budget_ms=manifest.max_latency_ms if row.budgeted else None,
         webrtc=raw.get("sdp_features"), canceller=raw["aec_mode"], presentation=presentation["downlink"]["source"],
         encoded_bytes=manifest.encoded_bytes, impaired_bytes=verdict.impaired_bytes, versions=manifest.versions,
-        caller=caller, seconds=None if kind in ("aec", "barge-in") else len(rows) / 100,
-        reply_seconds=len(reply) / 100, synthetic="synthetic" in raw)
+        caller=caller, seconds=None if kind in ("aec", "barge-in") else verified.caller_ticks / 100,
+        reply_seconds=verified.reply_ticks / 100, synthetic="synthetic" in raw)
 
 
 def check(root: Path) -> tuple[dict[VoiceCell, dict[int, dict]], dict[str, str]]:
@@ -196,7 +123,7 @@ def scenario(name: str) -> dict:
         facts["seed_links"] = links
     return dict(text, kind=kind, direction=policy["direction"], min_latency_ms=min_latency_budget(policy),
                 budget_ms=budget, **facts,
-                metrics=keys(kind), links=links[str(SEEDS[0])])
+                metrics=metric_keys(kind), links=links[str(SEEDS[0])])
 
 
 def groups(scenarios: dict) -> dict:

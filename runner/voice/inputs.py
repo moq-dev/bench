@@ -17,7 +17,7 @@ def echo_gain(near, reply, rir, delay_ms, enr_db):
     The grader calibrates its reference echo from the unstamped speech, so the pinned clips give the
     same gain before the call starts.
     """
-    near, reply = (clip.astype(np.int32) - pilot(len(clip)) for clip in (near, reply))
+    near, reply = (clip.astype(np.int32) - pilot(len(clip), POLICY) for clip in (near, reply))
     near = np.pad(near, (0, max(0, len(reply) - len(near))))
     raw = convolve_rir(reply, rir, delay_ms)[:len(reply)]
     peak = int(np.abs(raw).argmax())

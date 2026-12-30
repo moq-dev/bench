@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import netns
 from ..netns import mismatch
-from .matrix import impairment_steps, scenario_policy
+from .matrix import VOICE_EPOCH, impairment_steps, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,28 @@ def unsent_share(blackout: dict, encoded_bytes: int) -> float:
     return share
 
 
+def verify_wire_series(path: Path, report: dict) -> tuple[float, float]:
+    """Recover the capture clock window from cumulative veth samples."""
+    first, last = None, -1
+    totals = dict(up_bytes=0, down_bytes=0)
+    with path.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            at = row.get("timestamp_ms") if isinstance(row, dict) else None
+            if type(at) not in (int, float) or not 0 <= at < math.inf or at <= last:
+                raise ValueError("invalid wire_bytes_series.jsonl timestamp_ms")
+            if first is None:
+                first = at
+            last = at
+            for key, previous in totals.items():
+                if type(row.get(key)) is not int or row[key] < previous:
+                    raise ValueError(f"invalid or decreasing wire_bytes_series.jsonl {key}")
+                totals[key] = row[key]
+    if first is None or totals != report["veth"]:
+        raise ValueError("wire_bytes_series.jsonl does not match backend.json veth totals")
+    return first, last
+
+
 def verify_offset_schedule(report: dict, phases: list[dict], policy: dict, seed: int) -> None:
     """Require the seed's own blackout from the locked policy, whatever profile the capture was given."""
     anchor = report.get("anchor_ms")
@@ -104,16 +127,7 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     phases = report.get("phase_evidence")
     if not isinstance(phases, list):
         raise mismatch("phase_evidence", "list", phases, "missing impairment phase evidence")
-    previous = -1
-    for phase in phases:
-        if not isinstance(phase, dict) or type(phase.get("phase")) is not int or phase["phase"] <= previous:
-            raise mismatch("phase", f"> {previous}", phase, "invalid Linux netem phase evidence")
-        if type(phase.get("counter")) is not int:
-            raise mismatch("phase", "counter and timestamp", phase, "incomplete Linux netem phase evidence")
-        # A blackout ends on its own schedule from its start, so this also bounds how long it lasts.
-        label = f"impairment step {phase['phase']} for {profile} requested_ms={phase.get('requested_ms')}"
-        netns.check_schedule(label, phase.get("scheduled_ms"), phase.get("timestamp_ms"), netns.STEP_LATE_MS)
-        previous = phase["phase"]
+    netns.verify_phase_schedule(phases, label=f"impairment step for {profile}")
     policy = scenario_policy(profile)
     if "blackout_ms" in policy:
         if [phase.get("loss_by_direction") for phase in phases] != [dict(up=loss, down=loss) for loss in (1, 0)]:
@@ -148,8 +162,9 @@ def verify_impairment(path: Path, *, direction: str, encoded_bytes: int, profile
     if 2 * impaired < encoded_bytes:
         raise mismatch(f"{direction}.bytes", f">= {encoded_bytes / 2}", impaired, "impaired netem byte floor failed")
     rebinds = report.get("rebinds", 0)
-    if type(rebinds) is not int or rebinds < 0 or (require_rebind and rebinds < 1):
-        raise mismatch("rebinds", f">= {int(require_rebind)}", rebinds, "missing live rebind transition")
+    minimum = int(require_rebind and VOICE_EPOCH < 4)
+    if type(rebinds) is not int or rebinds < minimum:
+        raise mismatch("rebinds", f">= {minimum}", rebinds, "missing live rebind transition")
     share = unsent_share(report.get("blackout"), encoded_bytes) if require_live_reply else None
     return ImpairmentReport(backend, profile, seed, direction, encoded_bytes, impaired, True, rebinds, report, share)
 

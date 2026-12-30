@@ -1,16 +1,14 @@
 """Run one pair of voice endpoints inside an unprivileged Linux user namespace."""
 
 import json
-import re
-import select
 import sys
-import time
-import threading
 import tomllib
 from pathlib import Path
 
 from .. import netns
+from ..common import DEVICE
 from ..netns import now
+from .matrix import VOICE_ROWS
 
 CALLER = "veth-c"
 AGENT = "veth-a"
@@ -40,8 +38,7 @@ def offered(filters, queues):
 
 def netem(queues):
     """Pick the impaired queue out of an interface's."""
-    queue, = [item for item in queues if item["kind"] == "netem"]
-    return queue
+    return netns.netem_qdisc(queues)
 
 
 def apply_step(profile, direction, phase, transition):
@@ -70,8 +67,7 @@ def apply_step(profile, direction, phase, transition):
 
 
 def counters(direction):
-    raw = LINKS[direction].counters()
-    return {"tx_bytes": raw["link"]["stats64"]["tx"]["bytes"], "qdisc": netem(raw["qdiscs"])}
+    return netns.qdisc_counters(LINKS[direction])
 
 
 def delivered():
@@ -93,58 +89,17 @@ def rotate(agent_mac):
     if neighbor["lladdr"] != agent_mac or "PERMANENT" not in neighbor["state"]:
         raise ValueError("failed to restore the agent neighbor after rebind")
 
+    held = [each["local"] for each in LINKS["up"].ip(f"addr show dev {CALLER}")["addr_info"] if each["family"] == "inet"]
+    if held != [netns.REBOUND_IP]:
+        raise ValueError(f"the caller holds {held} after rebind")
+    return held
+
 
 def wire():
-    stats = Path("/sys/class/net") / CALLER / "statistics"
-    return {"timestamp_ms": now(),
-            "up_bytes": int((stats / "tx_bytes").read_text()),
-            "down_bytes": int((stats / "rx_bytes").read_text())}
+    return netns.interface_wire(CALLER)
 
 
-class WireSeries(threading.Thread):
-    """Record cumulative media-interface counters every 10 ms.
-
-    A dedicated thread on absolute deadlines keeps the cadence while the
-    supervisor changes the link.
-    """
-
-    PERIOD_S = 0.01
-
-    def __init__(self, path):
-        super().__init__(daemon=True)
-        self.row = wire()
-        self.error = None
-        self._path = path
-        self._done = threading.Event()
-
-    def run(self):
-        try:
-            with self._path.open("x") as stream:
-                print(json.dumps(self.row), file=stream)
-                deadline = time.monotonic()
-                while not self._done.is_set():
-                    # Skip missed ticks instead of bunching late samples.
-                    deadline = max(deadline + self.PERIOD_S, time.monotonic())
-                    self._done.wait(deadline - time.monotonic())
-                    row = wire()
-                    if row["timestamp_ms"] <= self.row["timestamp_ms"] or any(row[key] < self.row[key] for key in row):
-                        raise ValueError("wire counters regressed")
-                    print(json.dumps(row), file=stream)
-                    self.row = row
-        except Exception as error:
-            self.error = error
-
-    def check(self):
-        if self.error is not None:
-            raise self.error
-
-    def __enter__(self):
-        self.start()
-        return self
-
-    def __exit__(self, *_):
-        self._done.set()
-        self.join()
+WireSeries = netns.WireSeries
 
 
 def _anchor_time(work, anchor_name, started, offsets):
@@ -153,33 +108,7 @@ def _anchor_time(work, anchor_name, started, offsets):
     Adapters must report an explicit monotonic timestamp for anchored profiles.
     Profiles without an anchor use the first observed media byte instead.
     """
-    event_names = {
-        "utterance": {"utterance_started", "speech_started"},
-        "first-audio": {"first_audio", "tts_first_audio"},
-    }.get(anchor_name, {"utterance_started", "speech_started", "first_audio", "tts_first_audio"})
-    roles = ("agent",) if anchor_name == "first-audio" else ("caller", "agent")
-    for role in roles:
-        path = work / role / f"{role}.events.jsonl"
-        try:
-            events = path.open("rb")
-        except FileNotFoundError:
-            continue
-        with events:
-            events.seek(offsets.get(role, 0))
-            for line in events:
-                # An append may still be in progress, even inside a UTF-8 character.
-                if not line.endswith(b"\n"):
-                    break
-                offsets[role] = events.tell()
-                event = json.loads(line)
-                if event.get("event") not in event_names:
-                    continue
-                stamp = event.get("monotonic_ms", event.get("timestamp_ms"))
-                if not netns.on_clock(stamp, started):
-                    # Another clock would silently move the impairment off its target.
-                    raise ValueError(f"{event['event']} is not on the capture's monotonic clock")
-                return stamp
-    return None
+    return netns.read_event_anchor(work, anchor_name, started, offsets)
 
 
 def run(executable, adapter, latency, min_latency, work, control, audio, environments,
@@ -205,34 +134,22 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
     # WebTransport on the same isolated L3 path with identical accounting.
     bind = REMOTE
     agent_command = command("agent", bind, f"{bind}:0")
-    with supervisor.peer(agent_command, announce=True, env=environments["agent"]) as agent:
+    row = VOICE_ROWS[adapter]
+    observer = supervisor.observer(row.transport, browser="chromium" in row.caller_components)
+    with observer.observe(), supervisor.peer(agent_command, announce=True, env=environments["agent"]) as agent:
         # Use MoQ audio-quality's 20 s bind allowance.
-        deadline = now() + netns.BIND_MS
-        line = bytearray()
-        while len(line) <= len('{"ready": "10.231.0.2:65535"}'):
-            if not select.select([agent.stdout], [], [], max(0, deadline - now()) / 1000)[0]:
-                raise TimeoutError("Voice agent did not bind")
-            byte = agent.stdout.read(1)
-            if byte == b"\n":
-                break
-            if not byte:
-                raise ValueError("agent exited before binding")
-            line.extend(byte)
-        else:
-            raise ValueError("oversized Voice agent announcement")
-        target = json.loads(line)["ready"]
-        if not re.fullmatch(rf"{re.escape(bind)}:[1-9][0-9]{{0,4}}", target) or int(target.split(":")[1]) > 65535:
-            raise ValueError(f"agent failed to bind: {target}")
-        # Keep draining after the ready line so verbose adapters cannot block
-        # on the supervisor's stdout pipe.
-        threading.Thread(target=agent.stdout.read, daemon=True).start()
+        target = netns.read_ready(agent, bind, netns.BIND_MS)
+        if row.transport == "webrtc-udp":
+            observer.signaling = target if row.topology == "p2p" else f"{REMOTE}:7880"
         for way, link in LINKS.items():
             netns.impair_packets(link, profile[way], profile["seed"])
         offsets = {}
         phase_evidence = []
         times = [netns.duration(step["at"]) * 1000 for step in steps]
         key = f"{direction}_bytes"
-        with WireSeries(runner_dir / "wire_bytes_series.jsonl") as series:
+        # The native caller can exit while its last buffer drains through the reference speaker.
+        drain_ms = DEVICE["audio_output_ms"] if row.presentation == "runner" else 0
+        with WireSeries(runner_dir / "wire_bytes_series.jsonl", wire, drain_ms=drain_ms) as series:
             initial = series.row[key]
 
             def read_anchor(started):
@@ -270,21 +187,23 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
                 apply_step(profile, direction, phase, transition)
                 transition["timestamp_ms"] = wire()["timestamp_ms"]
                 if step.get("rebind"):
-                    rotate(agent_mac)
+                    observer.rotating = True
+                    transition["addresses"] = rotate(agent_mac)
                     transition["rebound_ms"] = wire()["timestamp_ms"]
                 phase_evidence.append(transition)
                 return True
 
             anchor, phase, caller_pid = supervisor.run(
-                agent, command("caller", netns.IMPAIRED_IP, target), env=environments["caller"], read_anchor=read_anchor,
+                agent, command("caller", netns.IMPAIRED_IP, target), env=environments["caller"] | observer.environment,
+                read_anchor=read_anchor,
                 phases=len(steps), scheduled=scheduled, apply=apply, sample=lambda _: series.check(),
                 caller_budget_ms=max(times, default=0) + netns.STARTUP_MS)
         series.check()
-        row = series.row
+        final = series.row
         if anchor_name and anchor is None:
             raise ValueError(f"missing required Voice {anchor_name} event")
-        if phase != len(steps) or row[f"{direction}_bytes"] <= initial:
-            raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={row[f'{direction}_bytes']}/{initial}")
+        if phase != len(steps) or final[f"{direction}_bytes"] <= initial:
+            raise ValueError(f"missing live traffic across netem phases: phase={phase}/{len(steps)} bytes={final[f'{direction}_bytes']}/{initial}")
         if policy["kind"] in {"uplink-blackout", "downlink-blackout"}:
             restored = [
                 (left, right) for left, right in zip(phase_evidence, phase_evidence[1:])
@@ -296,21 +215,21 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
             ):
                 raise ValueError("netem blackout was shortened by scheduling delay")
     raw = {key: counters(key) for key in ("up", "down")}
-    rebinds = 0
-    rebind_mode = None
-    if any(entry["rebind"] for entry in phase_evidence):
-        rebind_mode = "veth-address-rotation"
-        agent_data = json.loads((work / "agent/agent.json").read_text())
-        peers = [address.rpartition(":")[0] for address in agent_data.get("peer_history", [])]
-        if not peers or peers[0] != netns.IMPAIRED_IP or netns.REBOUND_IP not in peers[1:]:
-            raise ValueError("agent did not observe caller source-IP migration")
-        rebinds = sum(left != right for left, right in zip(peers, peers[1:]))
+    flows = observer.evidence()
+    rotated = any(entry["rebind"] for entry in phase_evidence)
+    paths = netns.media_flows(flows, row.transport, CALLER, rebind=rotated, restart=rotated and row.topology == "p2p")
+    if paths[0]["remote"] != target:
+        raise ValueError("initial media flow missed the announced agent socket")
+    rebinds = int(any(path["local"].startswith(netns.REBOUND_IP + ":") for path in paths))
+    if rotated and epoch < 4 and not rebinds:
+        raise ValueError("missing live rebind transition")
     report = {"backend": "linux-netem", "verify": True, "exit_code": 0,
               "pids": {"caller": caller_pid, "agent": agent.pid},
               "seed": profile["seed"], "profile": scenario, "target": target, "endpoint": target,
               "anchor": anchor_name, "phase_evidence": phase_evidence,
-              "rebinds": rebinds, "rebind_mode": rebind_mode, "raw": raw,
-              "veth": {key: row[key] for key in ("up_bytes", "down_bytes")}}
+              "flows": flows, "rebinds": rebinds, "raw": raw,
+              "rebind_mode": "veth-address-rotation" if rotated else None,
+              "veth": {key: final[key] for key in ("up_bytes", "down_bytes")}}
     if "start_offsets_ms" in policy:
         # Lets the verdict check the seed's offset against the policy.
         report["anchor_ms"] = anchor
@@ -324,9 +243,15 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
             "loss_end_offered": restored["offered"], "loss_end_delivered": restored["delivered"],
             "end_delivered": delivered(), "drops": restored["drops"] - lost["drops"],
         }
-    if rebinds:
+    if rotated:
         rebind = next(item for item in phase_evidence if item["rebind"])
-        report["rebind_ms"] = rebind["rebound_ms"] - anchor
+        report.update(anchor_ms=anchor, rebind_ms=rebind["rebound_ms"] - anchor)
+        if epoch >= 4:
+            caller = json.loads((work / "caller/caller.json").read_text())
+            detected = caller.get("rebind_detected_monotonic_ms")
+            if detected is not None and not netns.on_clock(detected, anchor):
+                raise ValueError("invalid caller disconnect timestamp")
+            report.update(rebind_verified=True, rebind_detected_ms=None if detected is None else detected - anchor)
     (runner_dir / "backend.json").write_text(json.dumps(report))
 
 
