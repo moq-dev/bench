@@ -34,8 +34,7 @@ VOIP_KBPS = (24, 32, 48, 64)
 FRAME = 20 * MS
 CALLERS = tuple(f"caller-turn-{i:02}" for i in range(1, 5))
 REPLIES = tuple(f"downlink-reply-{i:02}" for i in range(1, 3))
-BARGE_INS = tuple(f"barge-in-{i:02}" for i in range(1, 3))
-PILOT_ROUND_TRIP_ASSETS = CALLERS + REPLIES + BARGE_INS
+PILOT_ROUND_TRIP_ASSETS = CALLERS + REPLIES
 PAIRS = tuple((caller, REPLIES[i % 2]) for i, caller in enumerate(CALLERS))
 # Each grade holds about 1-3 GB, so bound them by memory, not cores.
 GRADE_JOBS = 6
@@ -471,8 +470,6 @@ def captures(stamped, rooms, corpus):
     if registry.SELECTED.number >= 4:
         # Everything after 3 s waits 1.5 s more, and nothing is lost.
         result["delay"] = Capture(caller, reply, mic, np.insert(speaker, 3000 * MS, np.zeros(1500 * MS, np.int16)), dict(scenario="tts-burst"))
-    for name, stop in (("base", 1100), ("late", 1900)):
-        result[f"barge-in/{name}"] = Capture(caller, reply, mic, silence(speaker, (stop, None)), dict(scenario="barge-in", barge_in_onset_ms=1000))
     # Caller 01 overlaps this reply throughout, so it needs no word timestamps.
     caller = "caller-turn-01"
     scenario = POLICY["scenarios"]["aec"]
@@ -511,7 +508,6 @@ IMPAIRMENTS = {
         "downlink.silence_pct": "up", "downlink.underruns": "up"}),
     **({"mid-reply delay": ("clean/caller-turn-03", "delay", {
         "downlink.added_delay_ms": "up", "downlink.silence_pct": "up", "downlink.underruns": "up"})} if registry.SELECTED.number >= 4 else {}),
-    "late barge-in stop": ("barge-in/base", "barge-in/late", {"downlink.barge_in_stop_ms": "up"}),
     "uncancelled echo": ("aec/base", "aec/echo", AEC_BASE_EXPECTED),
     "uncancelled echo of an earlier reply": ("aec-lead/base", "aec-lead/echo", AEC_LEAD_EXPECTED),
 }

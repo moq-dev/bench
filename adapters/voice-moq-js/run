@@ -55,7 +55,9 @@ def agent(args, work):
     config = dict(control=str(args.control_dir), result=str(result), pcm=str(pcm), bitrate=BITRATE,
                   reply=str(args.input_audio), max_latency_ms=args.max_latency_ms,
                   tts_speed=args.tts_speed, events_out=str(args.events_out),
-                  overlap=args.call_mode == "aec", epoch=args.epoch)
+                  overlap=args.call_mode == "aec", epoch=args.epoch,
+                  prompt_ms=args.peer_audio_ms,
+                  recovery_timeout_ms=args.recovery_timeout_ms)
     relay = None
     with ExitStack() as stack:
         if args.adapter == "moq-js-relay":

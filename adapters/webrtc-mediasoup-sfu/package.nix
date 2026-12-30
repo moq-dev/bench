@@ -18,9 +18,9 @@ runCommand "mediasoup-sfu-${pin}"
     # npm installs the host's optional esbuild binary.
     outputHash =
       {
-        aarch64-linux = "sha256-kWTJZCf8e9tvv/CT1bQzuRhEz6oorsi04i5XKoKzXzw=";
-        x86_64-linux = "sha256-cS6ZHHxrZzhHtGECsJSb+g0hWcAaZtFMKxqxQIq+1H0=";
-        aarch64-darwin = "sha256-/EKZio5RKI7UQ69aFRYafaw1txl24T+Nj3Ljyew1sgk=";
+        aarch64-linux = "sha256-yHE9o2a5nrB31QqufS3S184z2XTMzypI5ZTmP8D9lcY=";
+        x86_64-linux = "sha256-E2Yk6JLDp+0rchTW6zIZAYN2QJUUB+R1oqims+2LdW0=";
+        aarch64-darwin = "sha256-sSZeuqHwfa3NoxGOxfRQXFd6o+0QovnOn46n50KWXW4=";
       }
       .${stdenvNoCC.hostPlatform.system};
   }
