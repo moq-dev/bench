@@ -13,7 +13,13 @@ from . import audio, perceptual
 from .audio import STEP, VOICE_PILOT, pilot
 from .voice.rir import VAD_RMS, derive_masks, score_aec, synthesize_echo
 from .voice.report import TURN_LOSS_MS
-from .voice.score import score_uplink
+from .voice.score import score_uplink as _score_uplink
+
+def score_uplink(reference, capture, corpus=None, *, timestamps=None, **options):
+    if timestamps is None:
+        timestamps = dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)] if len(capture) else [])
+    return _score_uplink(reference, capture, {**VOICE_PILOT, **(corpus or {})}, timestamps=timestamps, **options)
+
 
 # Every adapter hands audio over in 20 ms chunks, each two steps long.
 CHUNK = 2 * STEP
