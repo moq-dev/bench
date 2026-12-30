@@ -54,9 +54,8 @@ def cached(directory, identify, link, build):
                 # A checkout can change while we wait for the lock or the compiler.
                 if identify() != name:
                     raise RuntimeError(f"inputs changed while building {name}")
-                _permissions(staged, writable=False, files_writable=directory == "site-modules", root=False)
+                _permissions(staged, writable=False, files_writable=directory == "site-modules")
                 staged.rename(entry)
-                os.chmod(entry, entry.stat().st_mode & ~0o222)
         elif identify() != name:
             raise RuntimeError(f"inputs changed while waiting for {name}")
         artifact.stat()
