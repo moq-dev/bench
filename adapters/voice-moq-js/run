@@ -27,25 +27,6 @@ from adapters.voice_session import parse_call  # noqa: E402
 from adapters.moq_relay import Relay  # noqa: E402
 
 
-def record_event(path, name, stamp):
-    # Keep browser event timestamps on the caller's host clock even when the
-    # browser reports an event slightly in the future.
-    delay = stamp["monotonic_ms"] - time.monotonic() * 1000
-    if delay > 0:
-        time.sleep(delay / 1000)
-    with Path(path).open("a") as events:
-        print(json.dumps({"event": name, "monotonic_ms": stamp["monotonic_ms"]}), file=events, flush=True)
-
-HERE = Path(__file__).resolve().parent
-BUNDLE = ROOT / ".tmp/voice-moq-js"
-NATIVE = Path(os.environ["BENCH_MOQ_NATIVE"])
-TOPOLOGY = {"moq-js-direct": "direct-browser-server", "moq-js-relay": "relay"}
-# The epoch's equal-bitrate Opus rows all run at 32 kbps.
-BITRATE = 32_000
-# Holds the pinned 8 s replies, which are synthesized faster than they play.
-LOOKAHEAD_MS = 10_000
-
-
 def encode(path):
     return base64.b64encode(path.read_bytes()).decode()
 
@@ -165,14 +146,21 @@ def caller(args, work):
                                       epoch=args.epoch, room=room_config, call=call)))
     with subprocess.Popen(["node", HERE / "caller.mjs", config], stdout=sys.stderr) as browser:
         try:
-            record_event(args.events_out, "utterance_started",
-                         await_file(args.control_dir / "utterance_started", browser))
+            stamp = await_file(args.control_dir / "utterance_started", browser, deadline_s=20)
+            delay = stamp["monotonic_ms"] - time.monotonic() * 1000
+            if delay > 0:
+                time.sleep(delay / 1000)
+            record_event(args.events_out, "utterance_started", stamp)
             if browser.wait() != 0:
                 raise subprocess.CalledProcessError(browser.returncode, "caller.mjs")
         finally:
             browser.kill()
     # The render tap dates when the reply became audible, which only the caller knows.
-    record_event(args.events_out, "first_playout", await_file(args.control_dir / "first_playout"))
+    stamp = await_file(args.control_dir / "first_playout", deadline_s=20)
+    delay = stamp["monotonic_ms"] - time.monotonic() * 1000
+    if delay > 0:
+        time.sleep(delay / 1000)
+    record_event(args.events_out, "first_playout", stamp)
     observed = json.loads(result.read_text())
     transport, = observed["transports"]
     # A slow dial is hedged with a second one, and either may win.
