@@ -109,7 +109,7 @@ const speech = route.broadcast.createTrack("audio", Container.trackInfo({ priori
 if (!catalog || !speech) throw new Error("tracks already exist");
 new Json.Snapshot.Producer<Catalog.Root>({ track: catalog, deltas: false }).update(
 	Catalog.encode({ audio: { renditions: { audio: voice } } } as Catalog.Root),
-	Moq.Time.Timestamp.now(),
+	Moq.Time.Timestamp.fromInstant(Moq.Clock.now()),
 );
 route.announce();
 
@@ -138,7 +138,7 @@ if (config.listen) {
 			url: new URL(config.connect),
 			publish: downlink.consume(),
 			consume: uplink,
-			websocket: { enabled: false },
+			websocket: false,
 			webtransport: { serverCertificateHashes: [{ algorithm: "sha-256", value: Buffer.from(config.pin, "hex") }] },
 		}),
 	);

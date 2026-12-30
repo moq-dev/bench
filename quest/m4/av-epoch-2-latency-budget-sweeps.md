@@ -98,7 +98,6 @@ Implementation steps:
 
 ## Required
 
-- [Bump moq flake pin for Epoch 2 bounded auto delay](/quest/m4/bump-moq-pin-for-epoch-2.md) - pins `@moq/watch` bounded `{ min, max }` delay from `moq#14779`
 - [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - stages `profiles/epoch-2/` and `--epoch 2` selection without altering Epoch 1
 
 ## Hosts
