@@ -121,6 +121,9 @@ def held(host):
 def stream(host, target, tcp, seconds, events, stuck):
     """Send paced payloads, reconnecting once the runner rotates the address unless `stuck` on the old one."""
     sock = connect(host, target, tcp)
+    if stuck and tcp:
+        # After rotation the old connection can fill its send buffer and never drain.
+        sock.setblocking(False)
     began, noticed = emit(events, "utterance_started"), None
     sent = received = position = 0
     tick = time.monotonic()
@@ -141,8 +144,15 @@ def stream(host, target, tcp, seconds, events, stuck):
                 noticed = now()
                 sock, position, host = rotated, 0, ROTATED
         try:
-            sock.sendall(PAYLOAD)
-            sent += len(PAYLOAD)
+            if stuck and tcp:
+                try:
+                    sent += sock.send(PAYLOAD[sent % len(PAYLOAD):])
+                except BlockingIOError:
+                    # Backpressure alone says nothing about whether TCP noticed the move.
+                    pass
+            else:
+                sock.sendall(PAYLOAD)
+                sent += len(PAYLOAD)
             while select.select([sock], [], [], 0)[0]:
                 data = sock.recv(65535)
                 expected = (PAYLOAD * (len(data) // len(PAYLOAD) + 2))[position:][:len(data)]
