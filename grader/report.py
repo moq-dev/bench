@@ -6,10 +6,10 @@ import math
 import numpy as np
 
 from . import perceptual
+from .av import registry
 
-SCHEMA_VERSION = 14
-EPOCH = 1
-SUPPORTED_SCHEMA_VERSIONS = tuple(range(1, SCHEMA_VERSION + 1))
+EPOCH, SCHEMA_VERSION = registry.SELECTED.number, registry.SELECTED.schema_version
+SUPPORTED_SCHEMA_VERSIONS = tuple(range(1, max(epoch.schema_version for epoch in registry.EPOCHS.values()) + 1))
 STARTUP = ("time_to_first_frame_ms", "time_to_720p_ms", "time_to_first_audio_ms")
 
 

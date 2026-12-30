@@ -1,13 +1,12 @@
 """Summaries are computed only over complete, validated three-seed cells."""
 
 import json
-import math
 import re
 from collections import Counter
 from pathlib import Path
 
-from grader import perceptual
 from grader.report import EPOCH, SCHEMA_VERSION, STARTUP, serialize
+from grader.av import registry
 from .common import Diagnostic, POLICY, SEEDS, diagnostic_flags, diagnostic_source_identity, fingerprint, regular, reports, selected_seeds, selectors, staged, summarize
 from .matrix import Cell, matrix
 
@@ -16,16 +15,12 @@ EVIDENCE = (*TRANSPORT, "report.json", "timeline.jsonl", "comparison.mp4")
 # The rows of either suite when no media arrived.
 MAY_BE_EMPTY = ("timeline.jsonl", "voice-timeline.jsonl")
 
-METRICS = {
-    "startup": STARTUP,
-    "video": ("frames_received_pct", "freeze_pct", "max_freeze_ms", "cadence_jitter_ms", "unreadable_frames", "effective_fps",
-              "latency_ms.p50", "latency_ms.p95", "latency_ms.p99", "recovery.time_to_720p_ms",
-              "recovery.time_to_latency_ms", "vmaf.mean", "vmaf.p05"),
-    "audio": ("audio_coverage_pct", "silence_pct", "underruns", "latency_ms.p50",
-              "latency_ms.p95", "latency_ms.p99", "visqol_mos", *perceptual.METRICS),
-    "av_sync": ("lip_sync_ms.p05", "lip_sync_ms.p50", "lip_sync_ms.p95", "lip_sync_ms.p99", "lip_sync_ms.abs_p95",
-                "within_10ms_pct", "within_45ms_pct"),
-}
+METRICS = {}
+for _key in registry.SCORES:
+    _section, *_path = _key.split(".")
+    if _section in ("startup", "video", "audio", "av_sync"):
+        METRICS.setdefault(_section, []).append(".".join(_path))
+METRICS = {section: tuple(METRICS[section]) for section in ("startup", "video", "audio", "av_sync")}
 
 
 def metrics(report, dynamic=False):
@@ -37,18 +32,7 @@ def metrics(report, dynamic=False):
               dnsmos_model_sha256=report.get("dnsmos_model_sha256"))
     if report["startup"].get("warmup_s") != POLICY["warmup_s"]:
         raise ValueError("incompatible warmup_s")
-    result = {}
-    for section, paths in METRICS.items():
-        for path in paths:
-            if path.startswith("recovery.") and not dynamic:
-                continue
-            value = report[section]
-            for field in path.split("."):
-                if value is not None:
-                    value = value[field]
-            if value is not None and (type(value) not in (float, int) or not math.isfinite(value)):
-                raise ValueError(f"invalid {path}")
-            result[f"{section}.{path}"] = value
+    result = registry.validate(report, dynamic)
     if ("recovery" in report["video"]) != dynamic:
         raise ValueError("recovery metrics required only on dynamic profiles")
     return result

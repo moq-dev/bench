@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from grader.voice import registry
+from grader.av import registry as av_registry
 from runner.bundle import regular
 
 from . import diff, report, run, synthetic, synthetic_voice, voice
@@ -14,6 +15,21 @@ from .store import Bucket, encode
 
 # Each suite has its own matrix, folder and pointer, so neither can hold up or change the other's results.
 SUITES = {suite.SUITE: suite for suite in (run, voice)}
+
+
+def selected_registry():
+    """Select the epoch registry named by the command's suite before importing epoch data."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--suite", choices=SUITES)
+    parser.add_argument("--epoch", type=int)
+    args, _ = parser.parse_known_args()
+    if args.suite == "voice":
+        return registry
+    if args.suite == "av":
+        return av_registry
+    if args.epoch in registry.SELECTABLE and args.epoch not in av_registry.SELECTABLE:
+        return registry
+    return av_registry
 
 
 def pointer(suite, description: dict, held: dict | None) -> dict | None:
@@ -46,6 +62,8 @@ def verify(suite, root: Path, run_id: str, commit: str, host: dict) -> tuple[dic
 
 def publish(suite, root: Path, bucket: Bucket, run_id: str, commit: str, host: dict):
     """Upload a run that passes every check, then point its suite's latest at it. Safe to repeat."""
+    if suite is run and av_registry.SELECTED.number != av_registry.ACTIVE:
+        raise ValueError("a staged A/V epoch is a rehearsal, so it cannot be published")
     if suite is voice and registry.SELECTED.number != registry.ACTIVE:
         raise ValueError("a staged Voice epoch is a rehearsal, so it cannot be published")
     description, hashes = verify(suite, root, run_id, commit, host)
@@ -155,13 +173,14 @@ def measured(run_id: str) -> str:
 
 
 def main():
+    selected = selected_registry()
     parser = argparse.ArgumentParser(prog="python3 -m publish", description=__doc__)
-    registry.choose(parser)
+    selected.choose(parser)
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add(name, text, *, suite=True):
         command = commands.add_parser(name, help=text)
-        registry.choose(command)
+        selected.choose(command)
         if suite:
             command.add_argument("--suite", choices=SUITES, default="av", help="what the bundle measured (default: %(default)s)")
         return command

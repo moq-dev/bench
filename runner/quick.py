@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Iterable
 
 from grader.voice import registry
+from grader.av import registry as av_registry
 
 from . import __main__ as av_runner
 from .matrix import MOQ_REV, ROWS
@@ -26,13 +27,7 @@ VOICE_BASELINE = "webrtc-chrome-tuned"
 VOICE_PROFILES = ("clean", "blackout-1500-mid", "tts-blackout-1500-mid" if registry.SELECTED.number >= 4 else "tts-blackout-2000",
                   "nat-rebind")
 
-AV_METRICS = (
-    ("vmaf", "video.vmaf.mean"),
-    ("frames", "video.frames_received_pct"),
-    ("freeze", "video.freeze_pct"),
-    ("p95 delay (ms)", "video.latency_ms.p95"),
-    ("recovery (ms)", "video.recovery.time_to_latency_ms"),
-)
+AV_METRICS = av_registry.quick()
 VOICE_METRICS = registry.quick(registry.SELECTED.schema_version)
 
 
