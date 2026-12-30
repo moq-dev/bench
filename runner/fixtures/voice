@@ -102,6 +102,7 @@ def connect(host, target, tcp):
 def stream(host, target, tcp, seconds, events, fixture):
     """Send paced payloads, reconnecting once the runner rotates the address."""
     sock = connect(host, target, tcp)
+    connections = [dict(local=address(sock.getsockname()))]
     emit(events, "utterance_started")
     sent = received = position = 0
     tick = time.monotonic()
@@ -123,6 +124,7 @@ def stream(host, target, tcp, seconds, events, fixture):
                 else:
                     sock.close()
                     sock, position, host = rotated, 0, ROTATED
+                    connections.append(dict(local=address(sock.getsockname())))
         try:
             sock.sendall(PAYLOAD)
             sent += len(PAYLOAD)
@@ -140,7 +142,7 @@ def stream(host, target, tcp, seconds, events, fixture):
                 raise
         tick += 0.02
         time.sleep(max(0, tick - time.monotonic()))
-    return sock, sent, received, detected
+    return sock, sent, received, detected, connections
 
 
 def main():
@@ -200,8 +202,11 @@ def main():
                received=[{"sample": 0, "received_ms": handoffs[0] + 7}])
         manifest = {**common, "mode": "agent", "local": local, "peer_history": peers, "encoded_bytes": {"down": sent},
                     "tts_handoff_ms": handoffs}
+        if tcp:
+            manifest["tcp"] = dict(local=local, remote=peers[-1])
     else:
-        sock, sent, received, detected = stream(args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out, fixture)
+        sock, sent, received, detected, connections = stream(
+            args.bind_ip, target, tcp, fixture.get("seconds", 1), args.events_out, fixture)
         with sock:
             hop = {"local": address(sock.getsockname()), "remote": address(sock.getpeername())}
             if tcp:
@@ -215,6 +220,8 @@ def main():
         interface, = [name for _, name in socket.if_nameindex() if name != "lo"]
         manifest = {**common, "mode": "sender", "hop": hop, "aec_mode": "fixture", "media_interface": interface,
                     "encoded_bytes": {"up": sent, "down": received}}
+        if tcp:
+            manifest.update(tcp=hop, connections=connections)
         if args.epoch >= 4:
             manifest["rebind_detected_monotonic_ms"] = detected
         if transport == "webtransport":

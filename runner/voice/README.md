@@ -99,7 +99,8 @@ passed to each role. The roles still share the host filesystem.
      no weight toward the media byte floor.
    - WebRTC-UDP roles report a non-empty `signaling` list of
      `{local, remote, monotonic_ms}` live-socket observations (both roles for
-     P2P; including a post-rebind entry at or after `rebound_ms` on `nat-rebind`).
+     P2P). Only Epoch 3 requires a post-rebind entry at or after `rebound_ms`
+     on `nat-rebind`. An Epoch 4 stack may never reconnect.
      Both roles report matching `sdp_features`. Each tuned Chrome endpoint
      provides `red_media` showing redundancy on at least half the media packets,
      excluding padding.

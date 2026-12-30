@@ -213,6 +213,7 @@ class VoiceNetem(Isolated):
                 backend = json.loads((folder / "backend.json").read_text())
                 raw = json.loads((folder / "adapter.json").read_text())
                 self.assertEqual(backend["rebinds"], int(not options.get("stay")))
+                self.assertIs(backend["rebind_verified"], True)
                 self.assertEqual(backend["phase_evidence"][0]["addresses"], ["10.231.0.3"])
                 if options.get("stay") and not options.get("detect"):
                     self.assertIsNone(backend["rebind_detected_ms"])

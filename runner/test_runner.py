@@ -66,6 +66,7 @@ class Runner(Folder):
                              video_codec="h264", audio_codec="opus", encoder="OpenH264", decoder="libavcodec", decoded_sizes={"1280x720": 300},
                              h264_profile="42e01f", audio_bitrate_bps=32000, opus_mode=None,
                              versions={"chromium": "145.0.0.1"}, encoded_bytes={"up": 201}, ice_pair=PAIR,
+                             peer=dict(ice_pair=dict(local=PAIR["remote"], remote=PAIR["local"])),
                              quality_limitation_reason="none", cpu_limited_pct=0,
                              quality_limitation_durations=dict(bandwidth=0, cpu=0, none=1, other=0))
         queues = dict(qdiscs=[dict(bytes=0, backlog=0, drops=0), dict(options=dict(seed=1), drops=0)])
@@ -292,6 +293,8 @@ class Runner(Folder):
 
     def test_selected_ice_pair_requires_media_on_the_exact_flow(self):
         flow, = self.impaired["flows"]
+        with patch.dict(self.manifest["peer"], ice_pair=PAIR), self.assertRaisesRegex(ValueError, "different ICE pairs"):
+            self.verify()
         for flows in (None, [], [dict(flow, local="10.231.0.1:1")], [dict(flow, remote="10.231.0.2:2")],
                       [dict(flow, up=100)], [dict(flow, up=1), dict(flow, local="10.231.0.1:2")]):
             with self.subTest(flows=flows), patch.dict(self.impaired, flows=flows), self.assertRaises(ValueError):
@@ -1559,6 +1562,29 @@ while os.read(0, 1):
 
 
 class FlowEvidence(unittest.TestCase):
+    @on_linux
+    def test_browser_upload_is_excluded_before_queueing(self):
+        in_netns("-c", """
+import socket, struct
+from runner import netns, transport
+netns.PhaseSupervisor(transport.LINKS)
+with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap:
+    netns.exclude_page_socket(tap, 8000)
+    def post(port):
+        with socket.socket() as server, socket.socket() as client:
+            server.bind(("127.0.0.1", port))
+            server.listen()
+            client.connect(server.getsockname())
+            with server.accept()[0] as other:
+                for sender, receiver in [(client, other), (other, client)]:
+                    sender.sendall(b"post")
+                    assert receiver.recv(4) == b"post"
+    post(8000)
+    assert struct.unpack("=II", tap.getsockopt(263, 6, 8)) == (0, 0)
+    post(8001)
+    assert struct.unpack("=II", tap.getsockopt(263, 6, 8))[0] > 0
+""")
+
     def test_tcp_requires_the_same_established_tuple_in_both_namespaces(self):
         flow = dict(PAIR, interface="veth-c", protocol="tcp", up=20, down=10, established=True)
         for name in ("websocket", "websocket-tcp", "hls-tcp", "ll-hls-tcp"):

@@ -1,5 +1,6 @@
 """Unprivileged Linux namespace pair joined by one veth, with tc netem impairment."""
 
+import ctypes
 import json
 import platform
 import re
@@ -441,6 +442,34 @@ def packet_flow(packet):
     return (proto, socket.inet_ntoa(packet[12:16]), src, socket.inet_ntoa(packet[16:20]), dst, length + ETHERNET)
 
 
+def exclude_page_socket(tap, port):
+    """Keep the two loopback copies of every raw Chromium frame out of the receive queue."""
+    # Linux classic socket filter, linux/filter.h. The cooked tap starts at IPv4.
+    # Any failed comparison accepts the packet for full validation by record().
+    absolute_word, absolute_half, absolute_byte = 0x20, 0x28, 0x30
+    equal, any_bits, ret = 0x15, 0x45, 0x06
+    tests = [
+        (absolute_word, 0xfffff008, socket.if_nametoindex("lo")),  # SKF_AD_IFINDEX
+        (absolute_word, 0xfffff000, 0x0800),  # SKF_AD_PROTOCOL
+        (absolute_byte, 0, 0x45),  # IPv4 without options
+        (absolute_byte, 9, socket.IPPROTO_TCP),
+        (absolute_word, 12, 0x7f000001),
+        (absolute_word, 16, 0x7f000001),
+    ]
+    instructions = []
+    for op, offset, expected in tests:
+        instructions.append((op, 0, 0, offset))
+        instructions.append((equal, 0, 2 * len(tests) + 6 - len(instructions), expected))
+    instructions.extend([
+        (absolute_half, 0, 0, 6), (any_bits, 5, 0, 0x3fff),  # fragments must fail validation
+        (absolute_half, 0, 0, 20), (equal, 2, 0, port),
+        (absolute_half, 0, 0, 22), (equal, 0, 1, port),
+        (ret, 0, 0, 0), (ret, 0, 0, 120),
+    ])
+    code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *row) for row in instructions))
+    tap.setsockopt(socket.SOL_SOCKET, 26, struct.pack("@HP", len(instructions), ctypes.addressof(code)))  # SO_ATTACH_FILTER
+
+
 class FlowObserver:
     """Observe traffic in the impaired namespace only, after egress netem and on arrival.
 
@@ -516,7 +545,8 @@ class FlowObserver:
     def observe(self):
         with (socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as tap,
               ExitStack() as stack):
-            # A single browser frame can traverse the local page server in one burst.
+            if "BENCH_PAGE_PORT" in self.environment:
+                exclude_page_socket(tap, int(self.environment["BENCH_PAGE_PORT"]))
             tap.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, int(Path("/proc/sys/net/core/rmem_max").read_text()))
             stop, wake = socket.socketpair()
             stack.callback(stop.close)
@@ -565,6 +595,15 @@ def media_flows(flows, transport, interface, *, rebind=False, restart=False):
     if not restart and any(flow["remote"] != paths[0]["remote"] for flow in flows):
         raise ValueError("traffic outside the media endpoint")
     return paths
+
+
+def primary_flow(paths, direction):
+    """A parallel QUIC dial can exchange handshakes without carrying the media."""
+    largest = max(path[direction] for path in paths)
+    selected = [path for path in paths if path[direction] == largest]
+    if len(selected) != 1:
+        raise ValueError("ambiguous media flow")
+    return selected[0]
 
 
 def flow_pair(flow):

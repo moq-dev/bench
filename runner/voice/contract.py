@@ -15,7 +15,7 @@ from ..common import MOQ_REV
 from ..netns import IMPAIRED_IP, PEER_IP, REBOUND_IP, mismatch, verify_server
 from ..common import PIN
 from ..netns import verify_backend
-from .matrix import AEC_KEYS, VOICE_EPOCH, VOICE_ROWS, VoiceRow
+from .matrix import AEC_KEYS, VOICE_EPOCH, VOICE_ROWS, VoiceRow, scenario_policy
 
 
 @dataclass(frozen=True)
@@ -109,15 +109,40 @@ def _signaling(data, media, p2p, rebind_at_ms):
             raise mismatch(field, f"rebind at {rebind_at_ms} ms", entries, "missing post-rebind signaling")
 
 
-def media_paths(backend, row, rebind):
-    return netns.media_flows(backend.get("flows"), row.transport, "veth-c", rebind=rebind,
-                             restart=rebind and row.topology == "p2p")
+def media_paths(backend, row, policy):
+    rebind = policy["kind"] == "nat-rebind"
+    paths = netns.media_flows(backend.get("flows"), row.transport, "veth-c", rebind=rebind,
+                              restart=rebind and row.topology == "p2p")
+    if row.transport != "webtransport":
+        return paths
+    # Keep all dials in backend.json. Only one carries the call per caller IP.
+    by_ip = {}
+    for path in paths:
+        by_ip.setdefault(path["local"].split(":")[0], []).append(path)
+    return [netns.primary_flow(group, policy["direction"]) for group in by_ip.values()]
+
+
+def check_tcp(data, pairs):
+    peers = [pair["local"] for pair in pairs]
+    connections = data.get("connections")
+    if (not isinstance(connections, list) or any(not isinstance(conn, dict) for conn in connections)
+            or [conn.get("local") for conn in connections] != peers or data["agent"]["peer_history"] != peers):
+        raise mismatch("connections", peers, connections, "WebSocket history disagrees with kernel")
+    last = pairs[-1]
+    for role, observed, expected in (("caller", data.get("tcp"), last),
+                                     ("agent", data["agent"].get("tcp"), dict(local=last["remote"], remote=last["local"]))):
+        # The agent takes its TCP sample when the caller acknowledges the reply.
+        if role == "agent" and observed is None and data["encoded_bytes"]["down"] == 0:
+            continue
+        if not isinstance(observed, dict) or any(observed.get(k) != v for k, v in expected.items()):
+            raise mismatch(f"{role}.tcp", expected, observed, "WebSocket tuple disagrees with kernel")
+    netns.check_pair(data["hop"], last)
 
 
 def verify_flows(manifest, backend, row, policy):
     """Bind the merged stack observations to the same kernel receipts on every read."""
     rebind = policy["kind"] == "nat-rebind"
-    paths = media_paths(backend, row, rebind)
+    paths = media_paths(backend, row, policy)
     pairs = [netns.flow_pair(flow) for flow in paths]
     peers = [pair["local"] for pair in pairs]
     data = manifest.raw
@@ -127,6 +152,8 @@ def verify_flows(manifest, backend, row, policy):
         raise mismatch("hop/peer_history", pairs, (manifest.hop, history), "stack and kernel disagree")
     if row.transport == "webtransport" and history != peers:
         raise mismatch("agent.peer_history", peers, history, "incomplete WebTransport peer history")
+    if row.transport == "websocket":
+        check_tcp(data, pairs)
     targets = {backend["endpoint"]}
     for side, reverse in ((data, False), (data["agent"], True)):
         if reverse and row.topology != "p2p":
@@ -158,6 +185,8 @@ def verify_flows(manifest, backend, row, policy):
                 or not step["timestamp_ms"] <= step["rebound_ms"] or backend.get("rebind_ms") != step["rebound_ms"] - backend["anchor_ms"]):
             raise ValueError("missing kernel evidence of caller address rotation")
         if VOICE_EPOCH >= 4:
+            if backend.get("rebind_verified") is not True:
+                raise ValueError("unverified caller address rotation")
             detected = data.get("rebind_detected_monotonic_ms")
             elapsed = None if detected is None else detected - backend["anchor_ms"]
             if backend["rebind_detected_ms"] != elapsed or elapsed is not None and not 0 <= elapsed < math.inf:
@@ -384,7 +413,7 @@ def merge_roles(work: Path, backend: dict) -> dict:
     if agent.get("local") != target:
         raise mismatch("agent.local", target, agent.get("local", "missing"), "agent did not use the negotiated socket")
     if caller["transport"] == "webtransport":
-        paths = media_paths(backend, VOICE_ROWS[caller["adapter"]], backend.get("rebind_mode") is not None)
+        paths = media_paths(backend, VOICE_ROWS[caller["adapter"]], scenario_policy(backend["profile"]))
         pair = netns.flow_pair(paths[0])
         netns.check_pair(caller.get("hop"), pair)
         caller.update(hop=pair, media_interface=paths[0]["interface"],

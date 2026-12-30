@@ -149,6 +149,11 @@ def manifest(cell: VoiceCell, marked: bool) -> dict:
             value["agent"]["red_media"] = red.copy()
     if transport == "webtransport":
         value["playout"] = dict(speaker_withdrawn_ms=0)
+    if transport == "websocket":
+        remote = value["hop"]["remote"]
+        value["hop"]["local"] = peers[-1]
+        value.update(tcp=value["hop"], connections=[dict(local=peer) for peer in peers])
+        value["agent"]["tcp"] = dict(local=remote, remote=peers[-1])
     return value | ({"synthetic": NOTE} if marked else {})
 
 
@@ -171,7 +176,7 @@ def backend(cell: VoiceCell, seed: int) -> dict:
             phase.update(rebind=True, addresses=[REBOUND_IP], rebound_ms=phase["timestamp_ms"] + 1)
             value.update(anchor_ms=0, rebind_ms=phase["rebound_ms"], rebind_mode="veth-address-rotation")
             if EPOCH >= 4:
-                value["rebind_detected_ms"] = None
+                value.update(rebind_verified=True, rebind_detected_ms=None)
     proto = protocol(VOICE_ROWS[cell.adapter].transport)
     value["flows"] = [dict(local=ip + ":40000", remote=value["endpoint"], interface="veth-c", protocol=proto,
                            up=ENCODED, down=ENCODED, **({"established": True} if proto == "tcp" else {}))

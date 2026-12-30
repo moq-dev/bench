@@ -18,7 +18,7 @@ from runner import host
 from runner.bundle import METRICS, clean, fingerprint, index, metrics, regular, summarize
 from runner.matrix import GROUPS, POLICY, ROWS, SCENARIO_PRESET, SEEDS, Cell, matrix, scenario_budget
 from runner.netns import duration
-from runner.transport import verify
+from runner.transport import route_key, verify
 from . import resources
 
 FORMAT = 1
@@ -142,7 +142,7 @@ def capture(root: Path, cell: Cell, seed: int, *, preview=False) -> tuple[dict, 
         encoder=manifest["encoder"], decoder=manifest["decoder"],
         h264_profile=manifest["h264_profile"], audio_bitrate_bps=manifest["audio_bitrate_bps"],
         opus_mode=manifest["opus_mode"],
-        hop=manifest.get("ice_pair") or manifest.get("hop"), presentation=presentation["source"],
+        hop=manifest[route_key(ROWS[cell.adapter])], presentation=presentation["source"],
         encoded_bytes=verdict["encoded_bytes"], impaired_bytes=verdict["impaired_bytes"],
         layers=layers(manifest), latency_budget=manifest.get("latency_budget"),
         cpu_limited_pct=manifest["cpu_limited_pct"] if ROWS[cell.adapter].transport == "webrtc-udp" else None,

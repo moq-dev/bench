@@ -344,7 +344,7 @@ def run(executable, adapter, latency, min_latency, work, control, audio, environ
             detected = caller.get("rebind_detected_monotonic_ms")
             if detected is not None and not netns.on_clock(detected, anchor):
                 raise ValueError("invalid caller disconnect timestamp")
-            report["rebind_detected_ms"] = None if detected is None else detected - anchor
+            report.update(rebind_verified=True, rebind_detected_ms=None if detected is None else detected - anchor)
     (runner_dir / "backend.json").write_text(json.dumps(report))
 
 

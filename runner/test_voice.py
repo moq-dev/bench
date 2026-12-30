@@ -21,7 +21,7 @@ from .common import MOQ_REV
 from .testing import Folder, host_log, on_linux, receipts
 from .voice import bundle, matrix, network, run
 from .voice.bundle import clean, index
-from .voice.contract import merge_roles, verify_adapter, verify_synthesis, verify_uplink_log
+from .voice.contract import merge_roles, verify_adapter, verify_flows, verify_synthesis, verify_uplink_log
 from .voice.presentation import present
 from .voice.impairment import unsent_share, verify_impairment
 from .voice.matrix import VOICE_SEEDS, VoiceCell, latency_budget, scenario_policy, voice_matrix
@@ -503,6 +503,23 @@ class VoiceRunner(Isolated):
         path = self.root / "adapter.json"
         path.write_text(json.dumps(data))
         return verify_adapter(path, matrix.VOICE_ROWS[data["adapter"]], mode="sender", max_latency_ms=750, **kwargs)
+
+    def test_webtransport_hedge_cannot_supply_the_hop_or_byte_floor(self):
+        data = self.adapter("moq-js-direct")
+        row = matrix.VOICE_ROWS[data["adapter"]]
+        selected = dict(data["hop"], protocol="udp", interface="veth-c", up=50, down=5)
+        lost = dict(selected, local="10.231.0.1:9", up=20, down=10)
+        backend = dict(endpoint=selected["remote"], flows=[lost, selected], rebinds=0)
+        def check():
+            verify_flows(self.verify(data), backend, row, scenario_policy("clean"))
+        check()
+        with patch.dict(selected, up=49), self.assertRaisesRegex(ValueError, "byte floor"):
+            check()
+        with patch.dict(selected, up=20), self.assertRaisesRegex(ValueError, "ambiguous"):
+            check()
+        with patch.dict(data["hop"], local=lost["local"]), patch.dict(data["agent"], peer_history=[lost["local"]]):
+            with self.assertRaisesRegex(ValueError, "stack and kernel disagree"):
+                check()
 
     def test_webrtc_signaling_sockets(self):
         data = self.adapter("webrtc-chrome-default")

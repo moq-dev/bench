@@ -36,12 +36,24 @@ RECEIVER_FIELDS = {"receiver", "decoder", "audio_decoder", "decoded_sizes", "lat
 SIMULCAST_FIELDS = {"encodings", "sdp_rids", "sdp_video_codecs", "layers"}
 
 
+def route_key(row):
+    return "ice_pair" if row.transport == "webrtc-udp" else "hop"
+
+
+def check_ice_pair(row, near, peer):
+    if row.topology == "p2p":
+        far = peer.get("ice_pair")
+        expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
+        if not near or not far or near != expected:
+            raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
+
+
 def merge(cell: Cell, impaired: dict, peer: dict):
     """Check ownership before joining evidence, even when duplicate values agree."""
     row = ROWS[cell.adapter]
     shared = dict(adapter=cell.adapter, mode=cell.mode, topology=row.topology, transport=row.transport)
     bytes_role = "impaired" if cell.mode == "sender" else row.receiver_bytes_role
-    path = "ice_pair" if row.transport == "webrtc-udp" else "hop"
+    path = route_key(row)
     for role, observed, components in (("impaired", impaired, row.impaired_components), ("peer", peer, row.peer_components)):
         if not isinstance(observed, dict):
             raise ValueError(f"invalid {role} manifest")
@@ -94,20 +106,14 @@ def merge(cell: Cell, impaired: dict, peer: dict):
             merged[key] = far | near
         elif near != far:
             raise mismatch(key, far, near, "roles disagree")
-    if row.topology == "p2p":
-        near, far = impaired.get("ice_pair"), peer.get("ice_pair")
-        expected = {"local": far.get("remote"), "remote": far.get("local")} if isinstance(far, dict) else None
-        if not near or not far or near != expected:
-            raise mismatch("ice_pair", expected, near, "roles selected different ICE pairs")
+    check_ice_pair(row, impaired[path], peer)
     return {**merged, "peer": peer}
 
 
 def media_flow(cell, report):
     """Select the flow carrying the clip, not a parallel hedged QUIC dial."""
     paths = netns.media_flows(report.get("flows"), ROWS[cell.adapter].transport, LINKS["up"].interface)
-    largest = max(path[cell.direction] for path in paths)
-    selected, = [path for path in paths if path[cell.direction] == largest]
-    return selected
+    return netns.primary_flow(paths, cell.direction)
 
 
 def wire_sample(reading, origin):
@@ -207,13 +213,14 @@ def verify(cell: Cell, seed: int, manifest: dict, report: dict, timestamps: dict
             raise mismatch("cpu_limited_pct", "<= 2", cpu, "CPU limitation exceeds 2%")
     netns.verify_server(row.topology, manifest.get("peer", {}))
 
-    hop = manifest.get("ice_pair" if row.transport == "webrtc-udp" else "hop")
+    hop = manifest.get(route_key(row))
     if not isinstance(hop, dict):
         raise mismatch("hop", "selected address pair", hop, "missing selected media hop")
     endpoint(hop.get("remote"), netns.PEER_IP)
     endpoint(hop.get("local"), netns.IMPAIRED_IP)
     flow = media_flow(cell, report)
     netns.check_pair(hop, netns.flow_pair(flow))
+    check_ice_pair(row, hop, manifest.get("peer", {}))
 
     min_req, max_req = cell.latency_budget
     budget = manifest.get("latency_budget")
