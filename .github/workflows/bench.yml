@@ -43,6 +43,10 @@ defaults:
 # - It gets no secret, and every later job gets a fresh machine from GitHub.
 # - GitHub sends a job only the secrets it names, and anything the job runs can read them. So the jobs with
 #   the R2 token and the site's packages are apart, and so are the site's build and the Cloudflare token.
+#
+# This file always comes from main, which a schedule and the publish environment require. The commit that `run` and a
+# schedule measure and upload comes from release/bench, which only moves to a rehearsed commit of main
+# (publish/README.md). So what depends on that checkout is in publish/ci/, not here.
 jobs:
   # The runner's labels go here and nowhere else (publish/README.md).
   measure:
@@ -55,6 +59,7 @@ jobs:
     timeout-minutes: 7200
     outputs:
       run_id: ${{ steps.name.outputs.run_id }}
+      commit: ${{ steps.name.outputs.commit }}
       artifact: ${{ steps.resealed.outputs.artifact-id || steps.sealed.outputs.artifact-id }}
     env:
       # A public key. BUNDLE_KEY opens what it seals.
@@ -63,58 +68,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Only a rehearsal tests main. The full ref can't match a tag, and a missing branch fails.
+          ref: ${{ inputs.action == 'rehearse' && github.sha || 'refs/heads/release/bench' }}
+          fetch-depth: 0
+      - name: Refuse a commit that main does not contain
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - name: Name the run after its start and commit
         id: name
-        run: echo "run_id=$(date -u +%Y-%m-%dT%H%MZ)-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "run_id=$(date -u +%Y-%m-%dT%H%MZ)-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Prepare the Nix environment
-        run: nix print-dev-env > "$RUNNER_TEMP/bench-env"
-      - name: Check that a finished run can be sealed
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/nothing.age" /dev/null
-      # A capture has no route for downloads and no time to compile.
-      - name: Build the native Voice adapters
-        if: env.SUITE == 'voice'
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          go build -C adapters/voice-webrtc-pion -o /dev/null . &
-          pion=$!
-          go build -C adapters/voice-websocket-tcp -o /dev/null . &
-          websocket=$!
-          cargo build --locked --release --manifest-path adapters/voice-moq-native/Cargo.toml &
-          native=$!
-          # A single wait with several PIDs returns only the last status.
-          status=0
-          for pid in "$pion" "$websocket" "$native"; do
-            wait "$pid" || status=$?
-          done
-          exit "$status"
+        run: publish/ci/measure prepare
+      - name: Build the native adapters
+        run: publish/ci/measure build
       - name: Check that this host can shape traffic
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          python3 -m unittest -v runner.test_runner.Netns
+        run: publish/ci/measure netns
       # Make sure the host can be described before a capture is at stake.
       - name: Describe this host
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          python3 -c 'import json; from publish import run; print(json.dumps(run.machine()))' > "$RUNNER_TEMP/host.json"
+        run: publish/ci/measure host
       - name: Measure every cell
         id: measured
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          case $SUITE in
-            av) module=runner ;;
-            voice) module=runner.voice ;;
-          esac
-          python3 -m "$module" "$RUNNER_TEMP/$RUN_ID"
+        run: publish/ci/measure run
       - name: Validate the run
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          python3 -m publish check --suite "$SUITE" "$RUNNER_TEMP/$RUN_ID" > /dev/null
+        run: publish/ci/measure check
       # Anyone can download the artifacts of a public repository, and nothing is published yet.
       # This machine is wiped after the job, so a run that fails the check is kept too. `publish` can still take it.
       # But a later checkout is always clean, so only this one can refuse a run that didn't measure its commit.
@@ -123,12 +104,7 @@ jobs:
         if: "!cancelled() && steps.measured.outcome == 'success'"
         env:
           RUN_ID: ${{ steps.name.outputs.run_id }}
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          changes=$(git status --porcelain)
-          [ -z "$changes" ] || { echo "$changes"; exit 1; }
-          tar -c -C "$RUNNER_TEMP" host.json "$RUN_ID" |
-            age --recipient "$BUNDLE_RECIPIENT" --output "$RUNNER_TEMP/run.tar.age"
+        run: publish/ci/measure seal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: sealed
         if: "!cancelled() && steps.seal.outcome == 'success'"
@@ -176,8 +152,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The publisher checks that main contains the commit that was measured, which may be an older one.
+          # The very commit that was measured. A re-run that skipped `measure` has only the branch.
+          ref: >-
+            ${{ (inputs.action == 'publish' || inputs.action == 'deploy') && github.sha
+            || needs.measure.outputs.commit || 'refs/heads/release/bench' }}
+          # The publisher checks that its checkout contains the commit that was measured, which may be an older one.
           fetch-depth: 0
+      # The machine that measured is hostile and names the commit, so check it before running any of it beside a secret.
+      - name: Refuse a commit that main does not contain
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # By ID, which no later artifact can take over.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -215,76 +198,29 @@ jobs:
           path: ${{ runner.temp }}
       # Create the script after all downloads into RUNNER_TEMP.
       - name: Prepare the Nix environment
-        run: nix print-dev-env .#publish > "$RUNNER_TEMP/bench-env"
+        run: publish/ci/upload prepare
       - name: Open the run
         id: open
         if: inputs.action != 'deploy'
         env:
           BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          # Validate the entire immutable artifact before writing any member. Stream it
-          # again to avoid keeping a second, unencrypted copy of the run.
-          open_run() {
-            age --decrypt --identity - "$RUNNER_TEMP/run.tar.age" <<< "$BUNDLE_KEY" |
-              python3 -I publish/unpack.py "$@"
-          }
-          open_run
-          open_run --extract "$RUNNER_TEMP/run"
-          unexpected=$(find "$RUNNER_TEMP/run" ! -type f ! -type d -print -quit)
-          [ -z "$unexpected" ]
-          run_dirs=("$RUNNER_TEMP"/run/*/)
-          run_id=$(basename "${run_dirs[0]}")
-          [[ "$run_id" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}Z-[0-9a-f]{7}$ ]]
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+        run: publish/ci/upload open
       - name: Validate it again, upload it, then point its suite's latest at it
         if: inputs.action != 'deploy'
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        # Its only folder is the run, named after its ID.
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          python3 -m publish upload --suite "$SUITE" "$RUNNER_TEMP"/run/*/ "$RUNNER_TEMP/run/host.json"
+        run: publish/ci/upload publish
       - name: Fetch every published run for the site
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          python3 -m publish pull "$RUNNER_TEMP/data"
+        run: publish/ci/upload pull
       - name: Summarize changes since the previous run
         if: inputs.action != 'deploy'
         env:
           RUN_ID: ${{ steps.open.outputs.run_id }}
-        run: |
-          source "$RUNNER_TEMP/bench-env"
-          data="$RUNNER_TEMP/data"
-          python3 - "$data" "$SUITE" "$RUN_ID" > "$RUNNER_TEMP/pair" <<'PYTHON'
-          import json, sys
-          from pathlib import Path
-          root, suite, run_id = sys.argv[1:]
-          pointer = {"av": "latest.json", "voice": "voice-latest.json"}[suite]
-          runs = json.loads((Path(root) / pointer).read_text())["runs"]
-          i = next(i for i, entry in enumerate(runs) if entry["run_id"] == run_id)
-          if i + 1 < len(runs):
-              current, previous = runs[i:i+2]
-              if all(current[key] == previous[key] for key in ("epoch", "schema_version")):
-                  print(previous["run"], current["run"], sep="\n")
-          PYTHON
-          mapfile -t pair < "$RUNNER_TEMP/pair"
-          if [ "${#pair[@]}" -eq 0 ]; then
-            echo "No previous run in this epoch and schema." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          python3 -m publish diff "$data/${pair[0]}" "$data/${pair[1]}" \
-            --out-json "$data/diff.json" --out-md "$data/diff.md"
-          # GitHub limits each step summary to 1 MiB. Both complete reports travel in the data artifact.
-          if [ "$(wc -c < "$data/diff.md")" -le 1048576 ]; then
-            cat "$data/diff.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "The diff exceeds 1 MiB. See diff.md and diff.json in the data artifact." >> "$GITHUB_STEP_SUMMARY"
-          fi
+        run: publish/ci/upload summarize
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: data
         with:
@@ -305,6 +241,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The newest site, even if an old run is uploaded again.
+          ref: refs/heads/main
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Prepare the Nix environment
         run: nix print-dev-env .#publish > "$RUNNER_TEMP/bench-env"
@@ -315,10 +253,13 @@ jobs:
       - name: Build the site, refusing anything unpublished
         env:
           BENCH_PUBLIC: "1"
+          BENCH_BUNDLE_REQUIRED: "1"
         run: |
           source "$RUNNER_TEMP/bench-env"
           bun install --cwd site --frozen-lockfile
+          BENCH_DATA="$RUNNER_TEMP/data" site/scripts/bundle
           BENCH_DATA="$RUNNER_TEMP/data" bun run --cwd site build
+          cp "$RUNNER_TEMP/data/bundle-sizes.json" site/dist/bundle-sizes.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: site
         with:
@@ -339,6 +280,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The newest site, even if an old run is uploaded again.
+          ref: refs/heads/main
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Prepare the Nix environment
         run: nix print-dev-env .#deploy > "$RUNNER_TEMP/bench-env"

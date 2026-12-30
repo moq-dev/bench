@@ -3,8 +3,9 @@
 import subprocess
 import unittest
 
-from adapters.voice_live import Live
+from adapters.voice_live import Live, StagedRebind
 from runner.test_voice import judged
+from runner.voice.matrix import VoiceCell
 
 
 class Pion(Live):
@@ -33,6 +34,25 @@ class Pion(Live):
     def test_aec_is_rejected(self):
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_cells("webrtc-pion-p2p", "aec")
+
+
+class PionStagedRebind(StagedRebind):
+    SLOT_POOL = "native"
+    CELLS = VoiceCell("webrtc-pion-p2p", "nat-rebind"),
+
+    def test_a_disconnect_restarts_ice(self):
+        def check(manifest, backend):
+            self.assertGreaterEqual(manifest["ice_restarts"], 1)
+            self.assertIsNotNone(backend["rebind_detected_ms"])
+
+        self.judge_each(True, check)
+
+
+class PionStagedRebindGivesUp(PionStagedRebind):
+    RECOVERY_MS = 1
+
+    def test_a_disconnect_restarts_ice(self):
+        self.judge_each(False, lambda manifest, backend: self.assertEqual((backend["rebinds"], manifest["ice_restarts"]), (0, 0)))
 
 
 if __name__ == "__main__":

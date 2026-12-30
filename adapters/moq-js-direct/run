@@ -30,9 +30,6 @@ def browser(args, work):
     server = native.await_file(args.control_dir / "server.json")
     observed, decoded = browse(args, args.peer_ip, server, work, ladder=False)
     native.publish(args.control_dir / "left", {})
-    seen = native.await_file(args.control_dir / "accepted.json")
-    if seen != {"remote": observed["hop"]["local"], "local": observed["hop"]["remote"]}:
-        raise ValueError(f"Chromium dialed {observed['hop']}, but the server saw {seen}")
     manifest = sent(args, observed) if args.sending else received(args, observed, decoded, work)
     return manifest | {
         "topology": "direct-browser-server", "transport": observed["transport"], "hop": observed["hop"],
@@ -63,7 +60,7 @@ def server(args, work, stack):
                else native.play(args, stack, work, connection))
     process.find(rf"listening addr=\S+:{PORT}\b")
     native.publish(args.control_dir / "server.json", {"port": PORT, "pin": pin(process, args.local_ip)})
-    _, transport = native.accept(args, process, PORT)
+    transport = native.accept(process)
     if args.sending:
         native.start(args, process)
         reader = native.report(stack, work, process)

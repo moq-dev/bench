@@ -89,6 +89,7 @@
             BENCH_MOQ_NATIVE = moq-native;
             BENCH_PLAYWRIGHT = pkgs.playwright-driver;
             BENCH_LIVEKIT_CLIENT = pkgs.callPackage ./adapters/webrtc-livekit-sfu/client.nix { };
+            BENCH_HLS_JS = pkgs.callPackage ./adapters/hls-js.nix { };
             BENCH_MEDIASOUP_SFU = pkgs.callPackage ./adapters/webrtc-mediasoup-sfu/package.nix { };
             # The Voice AEC room runs a private daemon, and Chromium and Python load its client library.
             BENCH_PULSE_LIB = "${pkgs.libpulseaudio}/lib";
@@ -118,6 +119,8 @@
                 bun
                 go
                 nodejs_24
+                esbuild
+                brotli
                 openssl
                 util-linux
                 (python3.withPackages (ps: [
@@ -148,10 +151,18 @@
 
           # Upload, site build and their tests.
           devShells.publish = pkgs.mkShellNoCC {
+            BENCH_MOQ_SRC = moq.outPath;
+            BENCH_MOQ_MODULES = moq-modules;
+            BENCH_MOQ_LIBAV = moq.packages.${system}.moq-libav;
+            BENCH_MOQ_REVISION = moq.rev or "unpinned";
+            BENCH_LIVEKIT_CLIENT = pkgs.callPackage ./adapters/webrtc-livekit-sfu/client.nix { };
+            BENCH_HLS_JS = pkgs.callPackage ./adapters/hls-js.nix { };
             packages = with pkgs; [
               age
               bun
               nodejs_24
+              esbuild
+              brotli
               jq
               # Both publish and site tests render synthetic clips with drawtext and libx264.
               ffmpeg-headless

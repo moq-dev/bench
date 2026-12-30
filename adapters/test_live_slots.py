@@ -28,7 +28,8 @@ class Slots(unittest.TestCase):
     def test_host_budget(self):
         for cores, gib, expected in ((None, 1, (1, 1)), (4, 8, (1, 1)), (8, 16, (2, 2)),
                                      (16, 32, (4, 4)), (64, 12, (2, 6)), (128, 502, (16, 32))):
-            with (self.subTest(cores=cores, gib=gib), patch.object(os, "cpu_count", return_value=cores),
+            affinity = {0} if cores is None else set(range(cores))
+            with (self.subTest(cores=cores, gib=gib), patch.object(os, "sched_getaffinity", return_value=affinity),
                   patch.object(live_slots.psutil, "virtual_memory", return_value=SimpleNamespace(total=gib << 30))):
                 self.assertEqual((live_slots.pool_size(), live_slots.pool_size("native")), expected)
 
@@ -38,7 +39,7 @@ class Slots(unittest.TestCase):
         self.assertEqual(live_slots.pool_size("native"), 7)
         for pool in ("browser", "native"):
             name = f"BENCH_LIVE_SLOTS_{pool.upper()}"
-            for value in ("", "0", "-1", "1.5", "nope"):
+            for value in ("", "0", "-1", "1.5", "nope", "１２"):
                 with self.subTest(pool=pool, value=value), patch.dict(os.environ, {name: value}):
                     with self.assertRaisesRegex(ValueError, name):
                         live_slots.pool_size(pool)

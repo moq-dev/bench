@@ -1,5 +1,6 @@
 """Offline deterministic tests for the voice epoch-1 contract and corpus fixture."""
 
+import itertools
 import json
 import math
 import os
@@ -19,20 +20,21 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from . import audio, perceptual
-from .audio import STEP, read_wav, visqol, write_wav
-from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, pilot, stamp_voice, validate_voice_manifest
+from .audio import STEP, VOICE_PILOT, pilot, read_wav, visqol, write_wav
+from .stamp import VOICE_ASSETS, VOICE_MANIFEST, fetch, stamp_voice, validate_voice_manifest
 from .voice import align, calibrate, clock as voice_clock, model, registry, score
 from .voice.full_band import locate as full_band_locate
 from .voice.report import EPOCH, EVIDENCE, SCHEMA_VERSION, SUPPORTED_SCHEMA_VERSIONS, validate
 from .voice.model import ASR_MODEL_SHA256
+from .voice.recovery import graded_outages
+from .voice import normalize as normalizer
 from .voice.normalize import TEXT_NORMALIZER_VERSION, normalize, normalize_aligned
 from .voice.rir import convolve_rir, derive_masks, score_aec, synthesize_echo
-from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, score_uplink, to_caller_ms, word_error_rate
-from .voice.clock import _clock, agent_clock, manifests, playout_floor
+from .voice.score import _active_steps, _activity, _barge_in_metrics, _check_capture_span, _double_talk_text, _entity_accuracy, _interruptions, _project_caller_grid, _rebind_scores, _transcript_words, _word_times, grade, score_downlink, to_caller_ms, word_error_rate
+from .voice.clock import _alignment, _clock, agent_clock, manifests, playout_floor
 
 
 def offline():
-    """Replace both real models, which only the corpus verifier runs. Return the started patches."""
     patches = (patch.object(perceptual, "score_dnsmos", return_value=dict.fromkeys(perceptual.DNSMOS)),
                patch.object(perceptual, "score_aecmos", return_value=dict(aecmos_echo=3.5, aecmos_deg=4.1)))
     for item in patches:
@@ -41,7 +43,6 @@ def offline():
 
 
 def workers():
-    """Alignment holds the GIL, so run independent cases in a few offline processes."""
     return ProcessPoolExecutor(min(4, os.cpu_count() or 1), initializer=offline)
 
 
@@ -50,6 +51,13 @@ def setUpModule():
     for item in offline():
         unittest.addModuleCleanup(item.stop)
     POOL = unittest.enterModuleContext(workers())
+
+
+def score_uplink(reference, capture, asset, *, timestamps=None, **options):
+    """Synthetic captures play on a uniform clock unless the test records its own."""
+    if timestamps is None:
+        timestamps = dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)] if len(capture) else [])
+    return score.score_uplink(reference, capture, {**VOICE_PILOT, **asset}, timestamps=timestamps, **options)
 
 
 @contextmanager
@@ -77,6 +85,41 @@ def fixture(length=96_000):
 def uplink(stamped, capture, corpus=None, metadata=None):
     return score_uplink(stamped, capture, corpus or {"transcript": "hello"}, metadata=metadata or {},
                         hypothesis=dict(text="hello", tokens=["▁hello"], timestamps=[0]))
+
+
+def coverage(stamped, speech, steps, capture, locate=None):
+    """Return the percentage of active steps a capture earns, and its matches."""
+    clock = np.arange(len(capture)) / 48
+    matches = locate(stamped, capture, clock) if locate else align.locate(stamped, speech, capture, clock)
+    heard = np.zeros(len(steps), dtype=bool)
+    heard[[sample // STEP for sample in matches]] = True
+    return 100 * heard[steps].mean(), matches
+
+
+def waiting(stamped, speech, steps, capture, waits):
+    """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
+    clock = np.arange(len(capture)) / 48
+    for sample, ms in waits.items():
+        clock[sample:] += ms
+    matches = align.locate(stamped, speech, capture, clock)
+    lost = {step for step in np.flatnonzero(steps) if step * STEP not in matches}
+    return lost, {sample // STEP: clock[position] - sample / 48 for sample, position in matches.items()}
+
+
+def downlink_mos(stamped, capture):
+    with tempfile.TemporaryDirectory() as directory:
+        return score_downlink(stamped, capture, np.arange(len(capture)) / 48, Path(directory), corpus=VOICE_PILOT, burst_origin_ms=0)[0]["visqol_mos"]
+
+
+def waiting_case(args):
+    """Match a capture whose clock waits by {sample: ms}."""
+    stamped, speech, steps, waits = args
+    clock = np.arange(len(stamped)) / 48
+    for sample, ms in waits.items():
+        clock[sample:] += ms
+    matches = align.locate(stamped, speech, stamped, clock)
+    lost = {step for step in np.flatnonzero(steps) if step * STEP not in matches}
+    return lost, {sample // STEP: clock[position] - sample / 48 for sample, position in matches.items()}
 
 
 class Registry(unittest.TestCase):
@@ -162,6 +205,7 @@ class Registry(unittest.TestCase):
                     lengths[scenario["direction"]].add(scenario["blackout_ms"])
             self.assertEqual(lengths["up"], lengths["down"], number)
 
+
     def test_refuses_a_registry_that_consumers_would_misread(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
         epoch = dict(first_schema=1, schema_version=1, policy="policy.toml")
@@ -176,6 +220,9 @@ class Registry(unittest.TestCase):
         for bad in (dict(active=2), dict(active=1, staged=1), dict(active=1, stage=2)):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "epoch"):
                 registry._epochs(dict(epochs={"1": epoch}, **bad))
+        for published in (False, "false"):
+            with self.subTest(published=published), self.assertRaisesRegex(ValueError, "unpublished"):
+                registry._epochs(dict(epochs={"1": dict(epoch, published=published)}, active=1))
 
     def test_refuses_a_score_shown_without_its_pair(self):
         metric = dict(label="New", about="New.", unit="ms", better="lower", table="caller", type="number")
@@ -223,14 +270,22 @@ class Registry(unittest.TestCase):
             shown = {column["key"] for column in registry.columns(21) if chart in column.get("chart", [])}
             self.assertLessEqual({"downlink.added_delay_ms", *registry.METRICS["downlink.added_delay_ms"]["with"]}, shown)
 
+    def test_epoch_locked_aec_parameters(self):
+        self.assertEqual(registry.EPOCHS[3].schema_version, 20)
+        for number, lead, enr in ((3, 1000, 0), (4, 1500, -6)):
+            with self.subTest(epoch=number):
+                aec = registry.policy(registry.EPOCHS[number])["scenarios"]["aec"]
+                self.assertEqual((aec["far_lead_ms"], aec["enr_db"]), (lead, enr))
+
     def test_added_delay_is_null_only_with_ttfa(self):
         down = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
         report = dict(schema_version=21, epoch=4, scenario="tts-blackout-500-mid")
         meters = dict.fromkeys(perceptual.DNSMOS)
+        up = dict(down, **meters, trailing_lost_ms=0, end_of_turn_ms=20, speech_arrived_ms=20)
         with patch.object(registry, "validate"):
             for added, first, good in ((0, 90, True), (None, None, True), (None, 90, False), (0, None, False)):
                 with self.subTest(added=added, first=first), self.assertRaisesRegex(ValueError, "normalizer" if good else "added_delay_ms does not match"):
-                    validate(dict(report, suite="voice", downlink=dict(down, **meters, added_delay_ms=added, ttfa_ms=first)))
+                    validate(dict(report, suite="voice", uplink=up, downlink=dict(down, **meters, added_delay_ms=added, ttfa_ms=first)))
         kinds = registry._kinds(4)
         self.assertFalse(registry.applies(registry.METRICS["downlink.added_delay_ms"], kinds["aec"]))
         for bad, message in ((dict(ttfa_ms=1), "missing voice metric"), (dict(added_delay_ms=-1), "invalid voice metric")):
@@ -264,25 +319,24 @@ class Registry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid voice metric downlink.latency_ms"):
             validate({**report, "downlink": {"latency_ms": 7}})
 
-
 class VoiceGolden(unittest.TestCase):
     def test_caller_and_reply_meters_ignore_recording_slack(self):
         stamped = fixture(48000 + 123)
-        speech = stamped - pilot(len(stamped))
+        speech = stamped - pilot(len(stamped), VOICE_PILOT)
         with tempfile.TemporaryDirectory() as temp, patch.object(audio, "visqol", return_value=None):
             for capture in (stamped, np.pad(stamped, (4800, 18 * 48000))):
                 clock = np.arange(len(capture)) / 48
                 with patch.object(perceptual, "score_dnsmos", return_value={}) as dns:
                     score_uplink(stamped, capture, {"transcript": "hi"}, hypothesis="hi")
                     for scenario in ("clean", "aec"):
-                        score_downlink(stamped, capture, clock, Path(temp), scenario=scenario)
+                        score_downlink(stamped, capture, clock, Path(temp), scenario=scenario, corpus=VOICE_PILOT, burst_origin_ms=0)
                 self.assertEqual(dns.call_count, 3)
                 for call in dns.call_args_list:
                     np.testing.assert_array_equal(call.args[0], speech)
 
     def test_playout_ignores_jitter_but_preserves_stalls(self):
         samples = np.rint(6000 * np.cos(2 * np.pi * 400 * np.arange(48000) / 48000)).astype(np.int16)
-        stamped = (samples + pilot(len(samples))).astype(np.int16)
+        stamped = (samples + pilot(len(samples), VOICE_PILOT)).astype(np.int16)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "timestamps.json"
             for wait in (0.3, 1.5, 2, 2.5, 20):
@@ -307,6 +361,18 @@ class VoiceGolden(unittest.TestCase):
 
     def test_spoken_normalization_context_and_negatives(self):
         self.assertEqual(normalize("August 15, 1882"), normalize("August fifteenth eighteen eighty two"))
+        abbreviations = (("Jan", "January"), ("Feb.", "February"), ("Mar", "March"), ("Apr.", "April"),
+                         ("May", "May"), ("Jun", "June"), ("Jul.", "July"), ("Aug", "August"),
+                         ("Sep.", "September"), ("Oct", "October"), ("Nov.", "November"), ("Dec", "December"))
+        for version, (abbreviation, full) in itertools.product((1, 2), abbreviations):
+            with self.subTest(version=version, abbreviation=abbreviation), patch.object(normalizer, "TEXT_NORMALIZER_VERSION", version):
+                if version >= 2 or abbreviation.casefold() == "may":
+                    expected = normalize(f"{full} 14")
+                else:
+                    expected = [abbreviation.casefold().rstrip("."), "fourteen"]
+                self.assertEqual(normalize(f"{abbreviation} 14"), expected)
+                self.assertEqual(normalize("may be a modal verb"), ["may", "be", "a", "modal", "verb"])
+                self.assertEqual(normalize("Mar is a name"), ["mar", "is", "a", "name"])
         self.assertEqual(normalize("fourth 21st 1905 2026"), ["fourth", "twenty", "first", "nineteen", "oh", "five", "twenty", "twenty", "six"])
         self.assertEqual(normalize("15 weeks 1,882 Pearl St. St. Paul's"), ["fifteen", "weeks", "one", "thousand", "eight", "hundred", "eighty", "two", "pearl", "street", "saint", "paul's"])
         for raw, spoken in (
@@ -442,7 +508,10 @@ class VoiceGolden(unittest.TestCase):
         self.assertEqual(result["wer"], 0)
         self.assertEqual(result["entity_accuracy_pct"], 100)
         self.assertEqual(result["speech_coverage_pct"], 100)
-        report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result}
+        with tempfile.TemporaryDirectory() as temp:
+            down, _ = score_downlink(reference, reference, np.arange(len(reference)) / 48, Path(temp),
+                                     corpus=VOICE_PILOT, burst_origin_ms=0)
+        report = {"schema_version": SCHEMA_VERSION, "suite": "voice", "epoch": EPOCH, "uplink": result, "downlink": down}
         self.assertNotIn("text_normalizer_version", result)
         self.assertNotIn("asr_model_sha256", result)
         report.update(text_normalizer_version=TEXT_NORMALIZER_VERSION, asr_model_sha256=ASR_MODEL_SHA256,
@@ -629,7 +698,8 @@ class VoiceGolden(unittest.TestCase):
         validate(dict(report, schema_version=15, scenario="clean", uplink=perceptual_section,
                       corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                       dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1]))
-        current = dict(report, schema_version=19, scenario="clean", uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
+        current = dict(report, schema_version=19, scenario="clean", downlink=perceptual_section,
+                       uplink={**perceptual_section, "trailing_lost_ms": 0, "end_of_turn_ms": 20},
                        corpus_manifest_sha256=VOICE_MANIFEST[1], **provenance,
                        dnsmos_model_sha256=perceptual.DNSMOS_MODEL[1])
         for version in (16, 17, 18, 19):
@@ -642,6 +712,10 @@ class VoiceGolden(unittest.TestCase):
         # Epoch 3 began at schema 20, which says when the last speech arrived.
         arrived = lambda value, **turn: dict(current, epoch=3, schema_version=20, uplink={**current["uplink"], **turn, "speech_arrived_ms": value})
         validate(arrived(20))
+        for example in (current, arrived(20)):
+            for side in ("uplink", "downlink"):
+                with self.subTest(side=side), self.assertRaisesRegex(ValueError, "both uplink and downlink"):
+                    validate({k: v for k, v in example.items() if k != side})
         validate(arrived(-1))
         validate(arrived(None, end_of_turn_ms=None, trailing_lost_ms=200))
         for bad in (dict(current, epoch=3, schema_version=20), arrived(21), arrived(None), arrived(math.nan), arrived(True),
@@ -672,7 +746,7 @@ class VoiceGolden(unittest.TestCase):
         captured = reference.copy()
         captured[19_200:28_800] = 0
         with tempfile.TemporaryDirectory() as directory:
-            result, _ = score_downlink(reference, captured, 70 + np.arange(len(captured)) / 48, Path(directory))
+            result, _ = score_downlink(reference, captured, 70 + np.arange(len(captured)) / 48, Path(directory), corpus=VOICE_PILOT, burst_origin_ms=0)
         self.assertGreaterEqual(result["underruns"], 1)
         self.assertGreater(result["silence_pct"], 0)
 
@@ -682,7 +756,7 @@ class VoiceGolden(unittest.TestCase):
 
         def grade(capture, times, schema=21, **options):
             with tempfile.TemporaryDirectory() as directory, patch.object(score, "SCHEMA_VERSION", schema), patch.object(audio, "visqol", return_value=None):
-                return score_downlink(reference, capture, times, Path(directory), **options)[0]
+                return score_downlink(reference, capture, times, Path(directory), burst_origin_ms=0, corpus=VOICE_PILOT, **options)[0]
 
         for base in (0, 70, 4000):
             for origin in (0, 12_345):
@@ -713,7 +787,7 @@ class VoiceGolden(unittest.TestCase):
             captured,
             corpus,
             hypothesis={"text": "alpha charlie delta", "tokens": ["▁alpha", "▁charlie", "▁delta"], "timestamps": [0.2, 1.2, 1.7]},
-            metadata={"ip_rebind_ms": 750, "rebind_window_ms": 500},
+            metadata={"rebind_ms": 750, "rebind_window_ms": 500},
         )
         self.assertGreaterEqual(result["rebind_words_lost"], 1)
         self.assertGreater(result["rebind_wer"], 0)
@@ -736,7 +810,7 @@ class VoiceGolden(unittest.TestCase):
             reference,
             {"transcript": "alpha bravo", "word_timestamps_ms": [250, 750]},
             hypothesis={"text": "alpha bravo", "tokens": ["▁alpha", "▁bra", "vo"], "timestamps": [0.2, 0.7, 0.71]},
-            metadata={"ip_rebind_ms": 750, "rebind_window_ms": 500},
+            metadata={"rebind_ms": 750, "rebind_window_ms": 500},
         )
         self.assertEqual(result["rebind_words_lost"], 0)
         self.assertEqual(result["rebind_wer"], 0)
@@ -752,7 +826,8 @@ class VoiceGolden(unittest.TestCase):
         return speech, pilot, (speech + pilot).astype(np.int16)
 
     def uplink(self, stamped, capture, corpus=None, **metadata):
-        return uplink(stamped, capture, corpus, metadata)
+        return score_uplink(stamped, capture, corpus or {"transcript": "hello"}, metadata=metadata,
+                            hypothesis=dict(text="hello", tokens=["▁hello"], timestamps=[0]))
 
     def test_partial_block_cancels_exactly(self):
         cases = [*((ms, 0) for ms in self.TAILS), (6460, 1), (6460, 479), (6400, 240), (110, 3)]
@@ -796,7 +871,7 @@ class VoiceGolden(unittest.TestCase):
                 _, _, stamped = self.tail_fixture(ms, 5)
                 with patch("grader.audio.subprocess.run"), patch("grader.audio.csv.DictReader", return_value=[{"moslqo": "5"}]):
                     Path(directory, "scores.csv").touch()
-                    scores, latency = score_downlink(stamped, stamped, np.arange(len(stamped)) / 48, Path(directory))
+                    scores, latency = score_downlink(stamped, stamped, np.arange(len(stamped)) / 48, Path(directory), corpus=VOICE_PILOT, burst_origin_ms=0)
                 self.assertEqual(latency, [0.0] * (ms // 10))
                 self.assertEqual(scores["audio_coverage_pct"], 100)
 
@@ -882,44 +957,25 @@ def spoken(seconds=3):
     fricative = (place >= 640 * 48) & (place < 840 * 48)
     speech = np.rint(2000 * voiced * edges * (place < 840 * 48) + 250 * hiss * fricative).astype(np.int16)
     speech[place >= 840 * 48] = 0
-    return speech, np.clip(speech + pilot(count), -32768, 32767).astype(np.int16)
-
-
-def coverage(stamped, speech, steps, capture, locate=None):
-    """Return the percentage of active steps a capture earns, and its matches."""
-    clock = np.arange(len(capture)) / 48
-    matches = locate(stamped, capture, clock) if locate else align.locate(stamped, speech, capture, clock)
-    heard = np.zeros(len(steps), dtype=bool)
-    heard[[sample // STEP for sample in matches]] = True
-    return 100 * heard[steps].mean(), matches
-
-
-def waiting(stamped, speech, steps, capture, waits):
-    """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
-    clock = np.arange(len(capture)) / 48
-    for sample, ms in waits.items():
-        clock[sample:] += ms
-    matches = align.locate(stamped, speech, capture, clock)
-    lost = {step for step in np.flatnonzero(steps) if step * STEP not in matches}
-    return lost, {sample // STEP: clock[position] - sample / 48 for sample, position in matches.items()}
-
-
-def downlink_mos(stamped, capture):
-    with tempfile.TemporaryDirectory() as directory:
-        return score_downlink(stamped, capture, np.arange(len(capture)) / 48, Path(directory))[0]["visqol_mos"]
-
-
+    return speech, np.clip(speech + pilot(count, VOICE_PILOT), -32768, 32767).astype(np.int16)
 class VoiceTracking(unittest.TestCase):
     """Check that only speech that arrived earns coverage."""
 
     @classmethod
     def setUpClass(cls):
         cls.speech, cls.stamped = spoken()
-        cls.steps = _active_steps(_activity(cls.stamped, {}))
+        cls.steps = _active_steps(_activity(cls.stamped, VOICE_PILOT))
 
     def each(self, function, *columns):
-        """Run a module function on this clip once per case, several at a time."""
+        """Run a module function once per case in a small process pool."""
         return POOL.map(function, repeat(self.stamped), repeat(self.speech), repeat(self.steps), *columns)
+
+    def coverage(self, capture, locate=None):
+        clock = np.arange(len(capture)) / 48
+        matches = locate(self.stamped, capture, clock) if locate else align.locate(self.stamped, self.speech, capture, clock)
+        heard = np.zeros(len(self.steps), dtype=bool)
+        heard[[sample // STEP for sample in matches]] = True
+        return 100 * heard[self.steps].mean(), matches
 
     def test_locate_frontier_matches_quadratic_reference(self):
         rng = np.random.default_rng(19)
@@ -950,21 +1006,29 @@ class VoiceTracking(unittest.TestCase):
 
     def test_voip_mode_is_heard(self):
         captures = list(POOL.map(calibrate.opus, repeat(self.stamped), calibrate.VOIP_KBPS, repeat("voip")))
-        pcm = self.each(coverage, [calibrate.pcm24(self.stamped)])
-        results = zip(calibrate.VOIP_KBPS, self.each(coverage, captures), self.each(coverage, captures, repeat(full_band_locate)), strict=True)
-        for kbps, (heard, _), (full_band, _) in results:
+        for kbps, capture in zip(calibrate.VOIP_KBPS, captures, strict=True):
             with self.subTest(kbps=kbps):
-                self.assertGreaterEqual(heard, 98)
+                self.assertGreaterEqual(self.coverage(capture)[0], 98)
                 # Full-band correlation loses the same audio, which voided every WebRTC row.
-                self.assertLess(full_band, 98)
-        self.assertGreaterEqual(next(pcm)[0], 98)
+                self.assertLess(self.coverage(capture, full_band_locate)[0], 98)
+        self.assertGreaterEqual(self.coverage(calibrate.pcm24(self.stamped))[0], 98)
+
+    def test_epoch_four_opus_pilot_round_trip_has_no_buzz(self):
+        # Voice calibration repeats this on every pinned speech clip.
+        speech, _ = spoken(1)
+        corpus = {"pilot_chip_samples": 9, "pilot_seed": 1, "pilot_amplitude": 400}
+        stamped = np.clip(speech.astype(np.int32) + audio.pilot(len(speech), corpus), -32768, 32767).astype(np.int16)
+        capture = calibrate.opus(stamped, 48)
+        matches, _ = _alignment(stamped, capture, np.arange(len(capture)) / 48, corpus)
+        self.assertEqual(perceptual.artifacts(audio.cancel_matches(capture, stamped, matches, corpus)), (0, 0.0))
 
     def test_time_stretch_is_heard_once(self):
         captures = list(POOL.map(calibrate.time_stretch, repeat(self.stamped), calibrate.STRETCHES))
-        for rate, capture, (heard, matches) in zip(calibrate.STRETCHES, captures, self.each(coverage, captures), strict=True):
+        for rate, capture in zip(calibrate.STRETCHES, captures, strict=True):
             with self.subTest(rate=rate):
                 self.assertGreater(abs(1 - len(capture) / len(self.stamped)), abs(rate) / 4)
-                self.assertGreaterEqual(heard, 98)
+                coverage, matches = self.coverage(capture)
+                self.assertGreaterEqual(coverage, 98)
                 samples, positions = np.array(sorted(matches.items())).T
                 self.assertTrue((np.diff(positions) > 0).all())
                 # Playout may be shared around splices only, at most one per 50 ms.
@@ -973,7 +1037,7 @@ class VoiceTracking(unittest.TestCase):
                 self.assertEqual(rate < 0, not len(shared))
 
     def test_faked_speech_is_not_credited(self):
-        row = calibrate.alignment_row(("synthetic", self.stamped, {}), include_stretch=False, run=POOL.map)
+        row = calibrate.alignment_row(("synthetic", self.stamped, VOICE_PILOT), include_stretch=False, run=POOL.map)
         self.assertEqual({(item["kind"], item["length_ms"]) for item in row["losses"]},
                          {(kind, ms) for kind in ("opus PLC", "repeat", "comfort noise", "zeroed", "spliced out") for ms in (20, 40, 100, 500)})
         self.assertEqual(calibrate.credit_failures([row]), [])
@@ -982,11 +1046,20 @@ class VoiceTracking(unittest.TestCase):
                 self.assertGreater(item["replaced"], 0)
                 self.assertLess(item["coverage_pct"], 98)
 
+    def waiting(self, capture, waits):
+        """Match a capture whose clock waits by {sample: ms}. Return the lost steps and each step's latency."""
+        clock = np.arange(len(capture)) / 48
+        for sample, ms in waits.items():
+            clock[sample:] += ms
+        matches = align.locate(self.stamped, self.speech, capture, clock)
+        lost = {step for step in np.flatnonzero(self.steps) if step * STEP not in matches}
+        return lost, {sample // STEP: clock[position] - sample / 48 for sample, position in matches.items()}
+
     def test_late_packet_loses_nothing_it_carried(self):
         # Inside a spoken step, as Opus lookahead puts every packet boundary.
         spoken = [int(step) for step in np.flatnonzero(self.steps)[20:-20:25]]
         waits = (0.03, 0.5, 1.9)
-        results = self.each(waiting, repeat(self.stamped), [{step * STEP + 200: ms for step in spoken} for ms in waits])
+        results = POOL.map(waiting_case, ((self.stamped, self.speech, self.steps, {step * STEP + 200: ms for step in spoken}) for ms in waits))
         for ms, (lost, latency) in zip(waits, results, strict=True):
             with self.subTest(ms=ms):
                 self.assertEqual(lost, set())
@@ -994,14 +1067,14 @@ class VoiceTracking(unittest.TestCase):
                 for count, step in enumerate(spoken, 1):
                     self.assertAlmostEqual(latency[step + 1], count * ms, delta=0.2)
 
+
     def test_exact_wait_breaks_a_step_from_epoch_four(self):
         pcm = fixture(audio.BLOCK)
-        # The first step starts at 21 ms and resumes after 5 ms of sound and a 2 ms wait.
         blocks = [dict(sample=0, capture_ms=21), dict(sample=240, capture_ms=28)]
         clock, _ = voice_clock._handoffs(dict(origin_ms=0, audio=blocks), len(pcm))
         for epoch in (1, 2, 3, 4):
             with self.subTest(epoch=epoch), voice_epoch(epoch):
-                matches, latency = voice_clock._alignment(pcm, pcm, clock, {})
+                matches, latency = voice_clock._alignment(pcm, pcm, clock, VOICE_PILOT)
                 self.assertEqual(latency, [21 if epoch < 4 else None] + [23] * 9)
                 self.assertEqual(full_band_locate(pcm, pcm, clock, round_wait=epoch >= 4), matches)
 
@@ -1047,10 +1120,10 @@ class VoiceTracking(unittest.TestCase):
     def test_shared_playout_is_used_once(self):
         matches = {0: 0, 480: 300, 960: 780}
         reference = np.zeros(1440, dtype=np.int16)
-        clean = audio.cancel_matches(np.zeros(1260, dtype=np.int16), reference, matches, {})
+        clean = audio.cancel_matches(np.zeros(1260, dtype=np.int16), reference, matches, VOICE_PILOT)
         np.testing.assert_array_equal(np.abs(clean), 400)
         # The fitted gain also skips playout another step already cleaned.
-        fitted = audio.cancel_matches(pilot(1260), pilot(1440), {0: 0, 480: 300}, {}, fit_gain=True)
+        fitted = audio.cancel_matches(pilot(1260, VOICE_PILOT), pilot(1440, VOICE_PILOT), {0: 0, 480: 300}, VOICE_PILOT, fit_gain=True)
         self.assertFalse(fitted[:480].any())
 
         reference, capture = np.arange(96_000, dtype=np.int16), np.arange(96_000, dtype=np.int16)[::-1]
@@ -1095,6 +1168,10 @@ class VoiceTracking(unittest.TestCase):
 
 
 class CorpusFixture(unittest.TestCase):
+    @staticmethod
+    def pilot_chip_samples():
+        return registry.policy().get("pilot_chip_samples", 8)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -1122,13 +1199,12 @@ class CorpusFixture(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-
 class VoiceCorpus(CorpusFixture):
     def test_schema_and_deterministic_pilot(self):
         validate_voice_manifest(self.manifest)
         first, second = self.root / "first", self.root / "second"
-        stamp_voice(self.manifest, self.files, first)
-        stamp_voice(self.manifest, self.files, second)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, second, self.pilot_chip_samples())
         self.assertEqual((first / "corpus.json").read_bytes(), (second / "corpus.json").read_bytes())
         for asset_id, _, _ in VOICE_ASSETS:
             self.assertEqual((first / f"{asset_id}.wav").read_bytes(), (second / f"{asset_id}.wav").read_bytes())
@@ -1154,11 +1230,15 @@ class VoiceCorpus(CorpusFixture):
 
     def test_stamped_fixture_grades_end_to_end(self):
         first = self.root / "fixture"
-        stamp_voice(self.manifest, self.files, first)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
         capture = self.root / "capture"
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
-        (capture / "metadata.json").write_text('{"uplink_asset_id": "caller-turn-01"}')
+        write_wav(capture / "downlink.wav", read_wav(first / "downlink-reply-01.wav"))
+        for name in ("timestamps.json", "downlink_timestamps.json"):
+            (capture / name).write_text(json.dumps(dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)])))
+        (capture / "metadata.json").write_text(json.dumps(dict(scenario="clean", burst_origin_ms=0,
+            uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")))
         corpus = json.loads((first / "corpus.json").read_text())
         prompt = next(asset for asset in corpus["assets"] if asset["id"] == "caller-turn-01")
         prompt.update(transcript="Hello!", normalized_transcript="hello")
@@ -1179,13 +1259,13 @@ class VoiceCorpus(CorpusFixture):
         (first / "corpus.json").write_text(json.dumps(dict(corpus, manifest_sha256="0" * 64)))
         with self.assertRaisesRegex(ValueError, "stamp it again"):
             grade(first, capture, self.root / "stale")
-        self.assertEqual({path.name for path in output.iterdir()}, {name for name in EVIDENCE if not name.startswith("reply")})
+        self.assertEqual({path.name for path in output.iterdir()}, set(EVIDENCE))
 
     def conversation(self, *, partial=False, timed=False, overlap_only=False):
         self.capture = self.root / "capture"
         self.capture.mkdir()
         self.stamped = self.root / "stamped"
-        self.meta = dict(scenario="aec", render_tap=True, acoustic_delay_ms=20,
+        self.meta = dict(scenario="aec", render_tap=True, acoustic_delay_ms=20, far_lead_ms=0, burst_origin_ms=990,
                          enr_db=10 * np.log10(0.25).item(), rir_asset_id="rir-small-room",
                          uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")
         prompt = next(asset for asset in self.manifest["assets"] if asset["id"] == "caller-turn-01")
@@ -1203,11 +1283,12 @@ class VoiceCorpus(CorpusFixture):
         if partial:
             render[280 * 48:330 * 48] = 0
         if overlap_only:
-            render[:180 * 48] = render[380 * 48:] = 0
+            render[200 * 48:] = 0
+            self.meta["acoustic_delay_ms"] = 200
         write_wav(self.files["caller-turn-01"], near)
         write_wav(self.files["downlink-reply-01"], render)
         write_wav(self.files["rir-small-room"], np.array([16384]))
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         self.render = read_wav(self.stamped / "downlink-reply-01.wav")
         self.echo = np.roll(render, 20 * 48)
@@ -1265,6 +1346,74 @@ class VoiceCorpus(CorpusFixture):
                 score.main()
         self.assertTrue(before.exists())
         self.assertFalse(after.exists())
+
+    def test_missing_voice_inputs(self):
+        self.conversation()
+        write_wav(self.capture / "audio.wav", self.mic)
+        metadata = self.capture / "metadata.json"
+        metadata.write_text(json.dumps({**self.meta, "scenario": "clean"}))
+        output = self.root / "result"
+        for name in ("metadata.json", "audio.wav", "timestamps.json", "downlink.wav", "downlink_timestamps.json"):
+            path = self.capture / name
+            saved = path.read_bytes()
+            path.unlink()
+            if output.exists():
+                shutil.rmtree(output)
+            expected = (ValueError, FileNotFoundError) if name == "audio.wav" else ValueError
+            with self.subTest(name=name), self.assertRaises(expected):
+                grade(self.stamped, self.capture, output)
+            path.write_bytes(saved)
+        write_wav(self.capture / "downlink.wav", np.empty(0))
+        self.clock("downlink_timestamps.json", 990, [])
+        with patch.object(score, "transcribe", return_value=self.asr), self.assertRaisesRegex(ValueError, "empty downlink"):
+            grade(self.stamped, self.capture, output)
+        write_wav(self.capture / "downlink.wav", self.render)
+        self.clock("downlink_timestamps.json", 990, [(0, 990)])
+        for key in ("scenario", "burst_origin_ms", "render_tap", "far_lead_ms", "acoustic_delay_ms", "enr_db"):
+            metadata.write_text(json.dumps({k: v for k, v in self.meta.items() if k != key}))
+            if output.exists():
+                shutil.rmtree(output)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "missing or invalid|render_tap"):
+                grade(self.stamped, self.capture, output)
+        metadata.write_text(json.dumps(self.meta))
+        for key in ("uplink_asset_id", "downlink_asset_id"):
+            metadata.write_text(json.dumps({k: v for k, v in self.meta.items() if k != key}))
+            if output.exists():
+                shutil.rmtree(output)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                grade(self.stamped, self.capture, output)
+        self.assertFalse(output.exists())
+
+    def test_requires_stamped_pilot(self):
+        self.conversation()
+        path = self.stamped / "corpus.json"
+        corpus = json.loads(path.read_text())
+        for key in VOICE_PILOT:
+            path.write_text(json.dumps({k: v for k, v in corpus.items() if k != key}))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                self.run_grade(self.mic)
+            path.write_text(json.dumps(corpus))
+        for config in (None, {}, dict(VOICE_PILOT, pilot_chip_rate_hz=6001)):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                pilot(480, config)
+
+    def test_rebind_requires_observed_time_and_word_onsets(self):
+        self.conversation()
+        self.meta.update(rebind_ms=250)
+        for scenario in ("nat-rebind", "nat-rebind-max-150", "nat-rebind-max-3000"):
+            self.meta["scenario"] = scenario
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, "word_timestamps_ms"):
+                self.run_grade(self.mic)
+        self.assertFalse((self.root / "result").exists())
+
+    def test_unrecovered_rebind_still_needs_a_reply(self):
+        self.conversation(timed=True)
+        self.meta.update(scenario="nat-rebind", rebind_ms=250, rebind_outage=True)
+        write_wav(self.capture / "downlink.wav", np.empty(0))
+        self.clock("downlink_timestamps.json", 990, [])
+        for epoch in (3, 4):
+            with self.subTest(epoch=epoch), voice_epoch(epoch), self.assertRaisesRegex(ValueError, "empty downlink"):
+                self.run_grade(self.mic)
 
     def test_clips_keep_the_waits_and_both_turns(self):
         self.conversation()
@@ -1358,7 +1507,7 @@ class VoiceCorpus(CorpusFixture):
         self.asr["tokens"].insert(0, "▁echo")
         self.asr["timestamps"].insert(0, 0.23)
         self.asr["text"] = "echo new bay new york wrong"
-        self.meta.update(ip_rebind_ms=240, rebind_window_ms=20)
+        self.meta.update(rebind_ms=240, rebind_window_ms=20)
         mic = self.mic.copy()
         mic[:200 * 48] = 0  # ASR echo precedes the first pilot match.
         report, rows = self.run_grade(mic)
@@ -1381,7 +1530,7 @@ class VoiceCorpus(CorpusFixture):
             if asset["id"] == "caller-turn-01":
                 asset["speech_windows_ms"] = [[40, 240]]
         self.stamped = self.root / "early"
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         write_wav(self.capture / "downlink.wav", read_wav(self.stamped / "downlink-reply-01.wav"))
         self.clock("downlink_timestamps.json", 0, [(0, 0)])
@@ -1483,7 +1632,7 @@ class VoiceCorpus(CorpusFixture):
         self.asr["timestamps"] = [0.34, 0.37, 0.38, 0.40, 0.45]
         self.asr["tokens"].pop(3)
         self.asr["text"] = "new bay york york"
-        self.meta.update(ip_rebind_ms=350, rebind_window_ms=80)
+        self.meta.update(rebind_ms=350, rebind_window_ms=80)
         report, rows = self.run_grade(mic)
         self.assertEqual(report["uplink"]["rebind_wer"], 0)
         self.assertEqual(report["aec"]["speech_coverage_pct"], 75)
@@ -1520,11 +1669,12 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(decode, "ffmpeg -v error -i x.opus out.wav".split())
 
     def test_pilot_checks_catch_residue_and_fabricated_tails(self):
-        stamp_voice(self.manifest, self.files, self.root / "ref")
+        stamp_voice(self.manifest, self.files, self.root / "ref", self.pilot_chip_samples())
         names = calibrate.CALLERS + calibrate.REPLIES
         raw = {name: read_wav(self.files[name]) for name in names}
         stamped = {name: read_wav(self.root / f"ref/{name}.wav") for name in names}
-        assets = {asset["id"]: asset for asset in self.manifest["assets"]}
+        stamped_corpus = json.loads((self.root / "ref/corpus.json").read_text())
+        assets = {asset["id"]: asset for asset in stamped_corpus["assets"]}
         rows, failures = calibrate.pilot_checks(raw, stamped, assets)
         self.assertEqual(failures, [])
         self.assertEqual({(row["tail_ms"], row["zeroed_tail_coverage_pct"], row["truncated_tail_coverage_pct"]) for row in rows}, {(60, 62.5, 62.5)})
@@ -1534,6 +1684,19 @@ class VoiceCalibration(CorpusFixture):
         # A scorer that credits audio it never received must be caught.
         with patch.object(calibrate, "score_uplink", lambda reference, _, asset, **options: score_uplink(reference, reference, asset, **options)):
             self.assertEqual(len(calibrate.pilot_checks(raw, stamped, assets)[1]), 2 * len(names))
+
+    def test_rejection_checks_need_every_degraded_reply_below_the_floor(self):
+        scores = {"opus-16": 4.4, "voip-16": 4.5, "telephone": None}
+        degraded = {name: lambda samples, name=name: np.array([name]) for name in scores}
+        def scored(reference, capture, *_, **__):
+            return dict(visqol_mos=scores[str(capture[0])], speech_coverage_pct=99), {}
+        stamped = dict.fromkeys(calibrate.REPLIES)
+        with patch.object(calibrate, "REJECTED", degraded), patch.object(calibrate, "score_downlink", scored), \
+                patch.dict(calibrate.POLICY, min_visqol_mos=4.5):
+            rows, failures = calibrate.rejection_checks(stamped, stamped)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([failure.split(" ViSQOL")[0] for failure in failures],
+                         [f"{name}: {condition}" for name in calibrate.REPLIES for condition in ("voip-16", "telephone")])
 
     def test_verification_detects_failures(self):
         section = dict(speech_coverage_pct=100, audio_coverage_pct=100, silence_pct=0, underruns=0)
@@ -1560,6 +1723,63 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(calibrate.evidence_differences(first, second), [])
         (second / "reply.wav").write_text("diff")
         self.assertEqual(calibrate.evidence_differences(first, second), ["reply.wav"])
+
+
+class Unanswered(CorpusFixture):
+    """A call whose reply never came, as every adapter captures it."""
+
+    def grade(self, backend=dict(profile="nat-rebind", rebinds=0), handoffs=(), samples=0):
+        stamped, capture = self.root / "stamped", self.root / "capture"
+        stamp_voice(self.manifest, self.files, stamped, self.pilot_chip_samples())
+        capture.mkdir()
+        shutil.copy(stamped / "caller-turn-01.wav", capture / "audio.wav")
+        write_wav(capture / "downlink.wav", np.zeros(samples, "i2"))
+        clock = [dict(sample=0, capture_ms=1000)] if samples else []
+        (capture / "timestamps.json").write_text(json.dumps(dict(origin_ms=1000, audio=[dict(sample=0, capture_ms=1000)])))
+        (capture / "downlink_timestamps.json").write_text(json.dumps(dict(origin_ms=1000, audio=clock)))
+        (capture / "metadata.json").write_text(json.dumps(dict(
+            scenario="nat-rebind", rebind_ms=250, burst_origin_ms=1000,
+            uplink_asset_id="caller-turn-01", downlink_asset_id="downlink-reply-01")))
+        if backend:
+            (capture / "backend.json").write_text(json.dumps(backend))
+            (capture / "adapter.json").write_text(json.dumps(dict(agent=dict(tts_handoff_ms=list(handoffs), min_latency_ms=None))))
+        with patch("grader.voice.score.transcribe", return_value=dict(text="", tokens=[], timestamps=[])):
+            grade(stamped, capture, self.root / "result")
+        return json.loads((self.root / "result/report.json").read_text())
+
+    def test_an_empty_reply_is_a_broken_capture_unless_the_evidence_explains_it(self):
+        for change in (dict(backend=None), dict(backend=dict(profile="clean", rebinds=0)),
+                       dict(backend=dict(profile="nat-rebind", rebinds=1), handoffs=[1])):
+            with self.subTest(change), self.assertRaisesRegex(ValueError, "empty downlink"):
+                self.grade(**change)
+            shutil.rmtree(self.root / "stamped")
+            shutil.rmtree(self.root / "capture")
+
+    @unittest.skipIf(graded_outages("nat-rebind"), "this epoch grades it")
+    def test_epoch_3_voids_a_call_that_never_recovers(self):
+        with self.assertRaisesRegex(ValueError, "empty downlink"):
+            self.grade()
+
+
+@unittest.skipUnless(graded_outages("nat-rebind"), "only Epoch 4 and later grade a call that never recovers")
+class StagedRebind(Unanswered):
+    def test_an_unanswered_call_scores_as_total_silence(self):
+        # The last 5 ms are no whole step, in the score or in the timeline.
+        write_wav(self.files["downlink-reply-01"], np.resize(np.arange(4800, dtype="<i2"), 5040))
+        report = self.grade()
+        validate(report)
+        down = report["downlink"]
+        self.assertEqual([down[key] for key in ("speech_coverage_pct", "audio_coverage_pct", "silence_pct", "underruns", "clicks")],
+                         [0, 0, 100, 0, 0])
+        for key in ("ttfa_ms", "added_delay_ms", "visqol_mos", "loudness_lufs", "true_peak_dbtp", *perceptual.DNSMOS):
+            self.assertIsNone(down[key], key)
+        rows = [json.loads(line) for line in (self.root / "result/reply-timeline.jsonl").read_text().splitlines()]
+        self.assertEqual([(row["sample_10ms"], row["matched"], row["latency_ms"]) for row in rows], [(i, False, None) for i in range(10)])
+        with wave.open(str(self.root / "result/reply.wav")) as clip:
+            pcm = np.frombuffer(clip.readframes(clip.getnframes()), "<i2").reshape(-1, 2)
+        # The reply that was due is on the left. Nothing was heard on the right.
+        self.assertTrue(pcm[:, 0].any())
+        self.assertFalse(pcm[:, 1].any())
 
 
 if __name__ == "__main__":

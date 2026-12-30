@@ -10,10 +10,16 @@ from unittest.mock import patch
 import numpy as np
 
 from . import audio, perceptual
-from .audio import STEP, pilot
+from .audio import STEP, VOICE_PILOT, pilot
 from .voice.rir import VAD_RMS, derive_masks, score_aec, synthesize_echo
 from .voice.report import TURN_LOSS_MS
-from .voice.score import score_uplink
+from .voice.score import score_uplink as _score_uplink
+
+def score_uplink(reference, capture, corpus=None, *, timestamps=None, **options):
+    if timestamps is None:
+        timestamps = dict(origin_ms=0, audio=[dict(sample=0, capture_ms=0)] if len(capture) else [])
+    return _score_uplink(reference, capture, {**VOICE_PILOT, **(corpus or {})}, timestamps=timestamps, **options)
+
 
 # Every adapter hands audio over in 20 ms chunks, each two steps long.
 CHUNK = 2 * STEP
@@ -36,7 +42,7 @@ class Turn(unittest.TestCase):
     def setUpClass(cls):
         cls.enterClassContext(patch.object(perceptual, "score_dnsmos", return_value={}))
         speech = np.random.default_rng(7).normal(0, 2500, CHUNKS * CHUNK)
-        cls.reference = (speech + pilot(len(speech))).astype("<i2")
+        cls.reference = (speech + pilot(len(speech), VOICE_PILOT)).astype("<i2")
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -68,7 +74,7 @@ class Turn(unittest.TestCase):
             blocks.append(dict(sample=CHUNK * index, capture_ms=origin + start))
         self.path.write_text(json.dumps(dict(origin_ms=origin, audio=blocks, received=[
             dict(sample=CHUNK * index, received_ms=origin + at) for index, at in enumerate(chunks)])))
-        return score_uplink(self.reference, capture, {"transcript": "hi", "speech_windows_ms": windows},
+        return score_uplink(self.reference, capture, {**VOICE_PILOT, "transcript": "hi", "speech_windows_ms": windows},
                             hypothesis="hi", timestamps=self.path)
 
     def test_arrival_and_playout(self):
@@ -214,12 +220,12 @@ class Meters(unittest.TestCase):
         for seed in range(50):
             random = rng(6, seed)
             speech = np.rint(random.uniform(3000, 20_000) * self.voiced(random)).astype(np.int16)
-            stamped = (speech + pilot(len(speech))).astype(np.int16)
+            stamped = (speech + pilot(len(speech), VOICE_PILOT)).astype(np.int16)
             lead = int(random.integers(0, 9600))
             capture = np.pad(stamped, (lead, 0))
             matches = {sample: sample + lead for sample in range(0, len(stamped), STEP)}
             with self.subTest(seed=seed, lead=lead):
-                clean = audio.cancel_matches(capture, stamped, matches)
+                clean = audio.cancel_matches(capture, stamped, matches, VOICE_PILOT)
                 np.testing.assert_array_equal(clean[lead:], speech)
                 self.assertEqual(perceptual.artifacts(clean[lead:])[0], 0)
                 # The meter does hear the pilot's own chips, so a miss above would show.

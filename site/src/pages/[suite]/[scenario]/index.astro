@@ -16,7 +16,7 @@ export function getStaticPaths() {
 const run = latest();
 const { suite, scenario: name } = Astro.params;
 const scenario = run.scenarios[`${suite}/${name}`];
-const tables = scenarioTables(scenario);
+const tables = scenarioTables(scenario, run.tables);
 const link = media(scenario);
 const paths = Object.keys(run.cells).filter((path) => path.includes(`/${suite}/${name}/`));
 const once = Object.keys(run.adapters).some((id) => !paths.includes(`${id}/${suite}/${name}/receiver`));

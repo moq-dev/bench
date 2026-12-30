@@ -238,7 +238,7 @@ class Picture(Oracle):
         """Nothing about a capture may depend on when its host booted."""
         reference = Strips(range(60))
         speech = np.random.default_rng(7).normal(0, 2500, audio.RATE)
-        speech = (speech + audio.pilot(len(speech))).astype("<i2")
+        speech = (speech + audio.pilot(len(speech), audio.AV_PILOT)).astype("<i2")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "timestamps.json"
             for seed in range(50):
@@ -385,7 +385,7 @@ class Sound(Oracle):
     def setUpClass(cls):
         cls.steps = 100
         noise = np.random.default_rng(42).normal(0, 2500, cls.steps * audio.STEP)
-        cls.speech = (noise + audio.pilot(len(noise))).astype("<i2")
+        cls.speech = (noise + audio.pilot(len(noise), audio.AV_PILOT)).astype("<i2")
 
     def test_materialized_waits(self):
         """Only a wait of 2 ms or more becomes silence. Shorter ones never add up to one."""

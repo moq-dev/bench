@@ -72,10 +72,6 @@ Implementation steps:
     `grader/voice-calibrate --verify` (active & `--epoch 4`), `just check`, and
     `just ci`.
 
-## Required
-
-- [Make Voice grading fail-closed, stamp A/V atomically, and lock published epochs](/quest/m3/fail-closed-grader-and-epoch-locks.md) - settles `grader/voice/score.py` and `profiles/LOCK.json` cleanly first
-
 ## Hosts
 
 - linux - Voice grader, calibration, publish, and site test suites run on Linux

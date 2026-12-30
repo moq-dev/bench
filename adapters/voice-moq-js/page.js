@@ -29,6 +29,9 @@ function until(signal, accept) {
 function observe(type, method) {
 	const original = type.prototype[method];
 	const observed = {
+		get used() {
+			return Boolean(this.codec);
+		},
 		get name() {
 			if (!this.codec) throw Error(`no ${method} calls`);
 			return `WebCodecs ${this.codec.constructor.name}`;
@@ -66,7 +69,7 @@ async function converse(options, watch) {
 	const packets = observe(EncodedAudioChunk, "copyTo");
 	const decoding = observe(AudioDecoder, "decode");
 	// A real echo comes back through the sound card, which may not run at 48 kHz.
-	const rate = options.echo ? new AudioContext().sampleRate : RATE;
+	const rate = options.room || options.echo ? new AudioContext().sampleRate : RATE;
 	const near = await decode(options.near, rate);
 	const frame = rate / 50;
 	const dialed = performance.now();
@@ -79,23 +82,48 @@ async function converse(options, watch) {
 	});
 	watch(connection.error);
 	const sessions = [];
+	let interrupted;
 	connection.status.subscribe((status) => {
 		if (status === "connected") sessions.push(performance.now());
+		// The library's own notice that a live session broke.
+		else if (sessions.length) interrupted ??= performance.now();
 	});
 	const transports = new Set();
 	connection.transport.subscribe((transport) => transport && transports.add(transport));
 
-	// Microphone.
+	// Microphone. Epoch 4 uses the same PulseAudio room as the other browser rows. The track is
+	// intentionally uncancelled so this remains a measured baseline until an upstream Wasm AEC is
+	// available. Epoch 3 keeps its synthetic Web Audio room below unchanged.
 	let microphone;
-	const capture = new Publish.Audio.Capture({
-		source: {
+	let roomTrack;
+	let captureSettings;
+	let source;
+	if (options.room) {
+		const stream = await navigator.mediaDevices.getUserMedia({
+			audio: {
+				sampleRate: RATE, channelCount: 1,
+				echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+			},
+		});
+		[roomTrack] = stream.getAudioTracks();
+		if (!roomTrack) throw Error("the Epoch 4 room did not provide a microphone track");
+		captureSettings = roomTrack.getSettings();
+		source = {
+			track: roomTrack,
+			kind: "voice",
+		};
+	} else {
+		source = {
 			samples: new ReadableStream({ start: (controller) => (microphone = controller) }),
 			sampleRate: rate,
 			channelCount: 1,
 			// What `Publish.Source.Microphone` says about a real one.
 			kind: "voice",
-		},
-	});
+		};
+	}
+	// Keep the complete device settings above, while asking the shipped capture path to preserve the
+	// mono Voice contract if a browser reports a wider source despite the exact room constraints.
+	const capture = new Publish.Audio.Capture({ source, channelCount: 1 });
 	const broadcast = new Publish.Broadcast({
 		origin: connection.origin,
 		name: Publish.Net.Path.from("caller.hang"),
@@ -154,6 +182,8 @@ async function converse(options, watch) {
 
 	const pts = (at) => Publish.MediaClock.now().asMicros() + (at - performance.now()) * 1000;
 	let last;
+	// Whether the turn never got through, so that nobody replies.
+	let outage = false;
 	const speak = (samples, timestamp) => {
 		last = timestamp;
 		microphone.enqueue(
@@ -177,6 +207,7 @@ async function converse(options, watch) {
 		let live = quiet;
 		for (let i = 1; ; i++) {
 			await wait(quiet + i * 20 - performance.now());
+			if (outage) break;
 			// Opus dates a packet up to its 6.5 ms look-ahead early.
 			if (packets.codec?.timestamp > word - 10000) break;
 			if (!encoder.out.active.peek()) live = performance.now();
@@ -187,14 +218,22 @@ async function converse(options, watch) {
 	};
 
 	// A cold call speaks as it dials. Otherwise wait until the agent listens and the speaker records.
+	let announced;
 	if (!options.cold) {
 		await until(encoder.out.active, Boolean);
 		await recording.promise;
+		// The player clears its catalog on disconnect. Keep what this session negotiated.
+		if (options.recovery_ms && !options.echo) announced = await until(player.audio.source.out.config, Boolean);
 		window.report("recording", performance.now());
 	}
 	let origin;
 	let hangup;
-	if (options.echo) {
+	let hushed;
+	if (options.room) {
+		// room.py injects the pinned near-end clip after it observes the reply. The browser only
+		// forwards that real device track, then closes it after the remote reply has drained.
+		origin = options.cold ? dialed : performance.now();
+	} else if (options.echo) {
 		// The live render tap feeds the room, and the room feeds the microphone.
 		const { root, heard } = await tapped;
 		const { context } = root;
@@ -250,21 +289,78 @@ async function converse(options, watch) {
 			near.copyFromChannel(block, 0, i * frame);
 			speak(block, base + i * 20000);
 		}
-		await hush();
+		hushed = hush();
 	}
 
-	await tapped;
+	const aec_mode = options.room
+		? (captureSettings.echoCancellation ? "libwebrtc-aec3 echoCancellation" : "off")
+		: (options.epoch >= 4 ? "none" : "browser-baseline");
 	const { sync } = player;
-	await until(player.audio.out.stats, (stats) => stats?.frames > 0);
+	const answered = (async () => {
+		await hushed;
+		await tapped;
+		await until(player.audio.out.stats, (stats) => stats?.frames > 0);
+		return false;
+	})();
+	if (options.recovery_ms && !options.echo) {
+		const deadline = origin + near.duration * 1000 + options.recovery_ms;
+		const late = wait(deadline - performance.now()).then(() => window.giveUp());
+		// An agent that already answers is worth waiting for.
+		outage = await Promise.race([answered, late.then((gaveUp) => gaveUp || answered)]);
+	} else {
+		await answered;
+	}
+	if (outage) {
+		speaker.closed = true;
+		if (!speaker.output) throw Error("unknown audio output latency");
+		const rendition = player.audio.source.out.config.peek() ?? announced;
+		return {
+			outage,
+			interrupted,
+			origin,
+			dialed,
+			sessions,
+			transports: [...transports],
+			up: encoder.out.stats.peek(),
+			catalog: encoder.out.catalog.peek(),
+			rendition: { codec: rendition.codec, sampleRate: rendition.sampleRate, numberOfChannels: rendition.numberOfChannels },
+			lookahead_ms: null,
+			presentation: { audio_output_ms: speaker.output * 1000 },
+			playout: { bytes: player.audio.out.stats.peek()?.bytes ?? 0, speaker_withdrawn_ms: speaker.clock.withdrawn_ms },
+			speaker: { marks: [], rate: player.audio.out.sampleRate.peek(), pcm: "" },
+			encoder_backend: encoding.name,
+			decoder_backend: decoding.used ? decoding.name : null,
+			aec_mode,
+		};
+	}
 	const lookahead_ms = sync.out.maxDelay.peek().sub(sync.out.delay.peek()).asMillis();
 	await until(player.audio.out.ended, Boolean);
-	await hangup?.();
+	if (options.room) {
+		// Keep the track live through the far-end lead, the near-end clip, and the complete room
+		// impulse response. stopRoom() writes the room capture before the track is stopped, so the
+		// PulseAudio source never reports a short read while the browser is still unwinding.
+		const far = speaker.clock.heard(await speaking.promise);
+		const impulse = await decode(options.echo.rir, rate);
+		const nearEnd = far + options.echo.lead_ms + near.duration * 1000;
+		// The reply can outlast the near-end clip. Keep the device track live through whichever
+		// side ends later, then through the complete acoustic tail.
+		const replyEnd = speaker.end ? speaker.clock.heard(speaker.end) : far;
+		const roomEnd = Math.max(nearEnd, replyEnd) + options.echo.delay_ms + impulse.duration * 1000 + 100;
+		await wait(roomEnd - performance.now());
+		await window.stopRoom();
+		roomTrack.stop();
+		broadcast.close();
+	} else {
+		await hangup?.();
+	}
 	await wait(100);
 	const stats = player.audio.out.stats.peek();
 	const rendition = player.audio.source.out.config.peek();
 	const blob = new Blob(speaker.blocks);
 	if (!speaker.output) throw Error("unknown audio output latency");
 	return {
+		outage,
+		interrupted,
 		origin,
 		dialed,
 		sessions,
@@ -291,5 +387,7 @@ async function converse(options, watch) {
 		speaker: { marks: speaker.clock.marks, rate: player.audio.out.sampleRate.peek(), pcm: new Uint8Array(await blob.arrayBuffer()).toBase64() },
 		encoder_backend: encoding.name,
 		decoder_backend: decoding.name,
+		capture_settings: captureSettings,
+		aec_mode,
 	};
 }

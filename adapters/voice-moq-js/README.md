@@ -49,9 +49,12 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   arrival, or once everything before it has played at 48 kHz. `received` keeps the arrivals. From Epoch 4 the agent logs only those, and the
   [harness](../../runner/voice/README.md#voice-timing) works out its playout. `agent.end_receipt_lag_ms`
   shows how much longer the last packet took than the promptest one.
-- **Echo.** In `aec` the caller interrupts the reply after the policy's `far_lead_ms`. The live render tap
-  feeds the pinned room response and the 80 ms delay back into the microphone.
-  Nothing cancels it, so these rows score as the uncancelled baseline, which `aec_mode: "browser-baseline"` records.
+- **Echo.** Voice Epoch 3 keeps the synthetic Web Audio room for its active rows. Staged Epoch 4
+  uses the shared PulseAudio room from `adapters/chromium/room.py`, with the browser track requesting
+  `echoCancellation: false`, `noiseSuppression: false`, and `autoGainControl: false`. The complete
+  `getSettings()` object is carried in `adapter.json`, and `aec_mode: "off"` records the live
+  uncancelled baseline. The room echoes the reply throughout the call with the pinned response
+  and 80 ms acoustic delay. The caller's clip starts `far_lead_ms` after the reply becomes audible.
 
 ## Known limits
 
@@ -60,7 +63,10 @@ driver voids the capture if Chromium opens a WebSocket or dials another host.
   part of the `nat-rebind` score.
 - After an address change, the relay passes the last words on at once but holds the
   [end of the track](https://github.com/moq-dev/moq/issues/13385) until the old connection
-  idles out. The Relay agent answers about 9 s late, which no `nat-rebind` score shows.
+  idles out. In Epoch 3 the Relay agent answers about 9 s late. In the Epoch 4
+  live tests, both Direct and Relay reconnect and answer within the 8 s recovery
+  window. If the new path stays offline, the caller retains the codec announced
+  before the address change and the missing reply scores as silence.
 - Direct connects about two round trips later than Relay. At least part of that is
   [`@moq/web-transport`](https://github.com/moq-dev/web-transport/issues/706), whose
   server cannot select a subprotocol, so MoQ negotiates in SETUP.

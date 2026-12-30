@@ -92,12 +92,15 @@ stamper loops the raw clip before assigning unique frame IDs and generates
 one continuous pilot for the requested number of whole seconds.
 `grader/stamp .tmp/sources --durations 40 60 65 70` decodes once and writes
 the same fixtures under `.tmp/sources/40`, `.tmp/sources/60` and so on.
+Use a new or empty output directory. The stamper publishes all requested
+lengths together after FFmpeg succeeds and the frame and sample counts match.
 
 `grader/grade` also accepts `--drop-ms <ms>` and `--recovery-ms <ms>` (both
 relative to source start, inside the scored clip) to compute sustained recovery
-metrics on dynamic scenarios, and `--threads 1` to limit VMAF, FFmpeg filters,
-and x264 to one thread each for parallel grading (omitting it uses four VMAF
-threads and automatic encoder threading; thread count can change encoded bytes
+metrics on dynamic scenarios, and `--threads 1` to set the shared VMAF, FFmpeg
+filter, and x264 budget for parallel grading (the budget is split between the
+concurrent tools, and omitting it uses four VMAF threads and automatic encoder
+threading; thread count can change encoded bytes
 of `comparison.mp4` while preserving its frame count, report, and timeline).
 
 ## Output and formulas
@@ -258,7 +261,9 @@ Voice shares the tracking and late-packet rules above.
   later one until it arrives and the one before it ends. The agents of Epoch 3 log that clock themselves.
 - **Downlink ViSQOL** uses Google's 16 kHz speech mode for every row. The 48 kHz audio mode
   scored lossless 24 kHz PCM16 below 32 kbps Opus: about 4.65 without the pilot and 2.5 with
-  it, although the replies hold under 0.001% of their energy above 12 kHz.
+  it, although the replies hold under 0.001% of their energy above 12 kHz. Both sides keep the
+  pilot. Cancelling it left a codec residue: on the first reply, 16 kbps Opus then scored 3.56 and clean
+  32 kbps VOIP, played 10% faster, only 3.44.
 - **AEC** builds the echo from everything the speaker played, including before the caller
   speaks. The reply must lead the caller by the policy's `far_lead_ms`, within 100 ms, and
   the microphone recording must span every scored step.
@@ -275,6 +280,15 @@ the whole batch before publishing.
 `grader/stamp --voice` fetches the manifest and audio pinned in [stamp.py](stamp.py). Published
 objects never change: a new prompt or manifest gets a new URL, pin and `schema_version`.
 `report.json` and `transcript.json` record `corpus_manifest_sha256`. Grading rejects a fixture stamped from another manifest.
+The stamped `corpus.json` must specify `pilot_seed`, `pilot_amplitude`,
+`pilot_chip_samples` and `pilot_chip_rate_hz` for the epoch.
+
+Each capture needs `audio.wav`, `timestamps.json`, `downlink.wav`, `downlink_timestamps.json`
+and `metadata.json`. Metadata names the `scenario`, `uplink_asset_id`, `downlink_asset_id`
+and `burst_origin_ms`. For `aec`, include `rir_asset_id`, `far_lead_ms`, `acoustic_delay_ms`,
+`enr_db` and `render_tap: true`. For `nat-rebind`, supply the measured `rebind_ms` and use
+a caller asset with `word_timestamps_ms`. An empty
+reply is refused.
 
 `conversation.wav` places what the agent received on the caller's clock, so late speech sounds
 late for every stack. `reply.wav` and `reply-timeline.jsonl` do the same for the reply, counted
@@ -301,7 +315,8 @@ nix develop --command grader/voice-calibrate --verify --epoch <n>  # a staged on
 It grades the whole pinned corpus with the live recognizer: Clean twice, Opus and
 24 kHz PCM16 round trips, pilot cancellation, and impairments that must lower the scores. Jitter-buffer time
 stretch must keep its coverage and reply quality, while Opus concealment, repeats, noise, silence
-and splices must fail Clean. `just voice-verify` runs it through `quest test`, and the nightly tier
+and splices must fail Clean. Replies through 16 kbps Opus or the 300-3400 Hz telephone band must
+score below the Clean ViSQOL floor. `just voice-verify` runs it through `quest test`, and the nightly tier
 runs it when the Voice graders or corpus pins change.
 
 The verifier also compares real speech with clock jitter, stalls, clipping,

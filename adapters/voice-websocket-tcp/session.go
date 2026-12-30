@@ -133,7 +133,7 @@ type options struct {
 	manifest, events            string
 	peerAudioMS                 float64
 	minLatency, latency         int
-	epoch                       int
+	epoch, recoveryMS           int
 	speed                       float64
 }
 

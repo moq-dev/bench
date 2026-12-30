@@ -1,4 +1,5 @@
 ---
+import BundleSizes from "@/components/BundleSizes.astro";
 import Method from "@/components/Method.astro";
 import MethodCards from "@/components/MethodCards.astro";
 import Notes from "@/components/Notes.astro";
@@ -15,7 +16,7 @@ export const getStaticPaths = roots;
 const { suite } = Astro.props;
 const run = latest(suite);
 const voice = suite === "voice";
-const tables = "tables" in run ? run.tables : tablesFor(run);
+const tables = run.tables ?? tablesFor(run);
 ---
 
 <Page
@@ -26,6 +27,7 @@ const tables = "tables" in run ? run.tables : tablesFor(run);
 >
 	{voice ? <VoiceMethod run={latest("voice")} /> : <Method run={latest()} />}
 	<MethodCards run={run} />
+	{!voice && <BundleSizes />}
 
 	<section aria-labelledby="unequal">
 		<h2 id="unequal">What is not equal</h2>
