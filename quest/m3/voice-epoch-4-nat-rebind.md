@@ -18,9 +18,20 @@ Decided 2026-12-29 (maintainer, `/quest-plan` 24-hour PR audit):
   bug, and `rebind_detected_ms` loss identified in the `#278` audit, and
   requiring real live Linux `tc netem` Epoch 4 `nat-rebind` tests before merge.
 
+Decided 2026-12-30 (maintainer, `/quest-plan` 24-hour PR audit):
+
+- ✅ Raise staged Voice Epoch 4 `recovery_timeout_ms` from `5000` to `8000` ms
+  ([moq-dev/bench#312](https://github.com/moq-dev/bench/issues/312)) because live
+  measurements show Chromium takes ~6.1 s to declare ICE `disconnected` plus
+  ~0.3 s to restart, landing right on the 11.46 s (`6.46 s + 5.0 s`) deadline
+  and making Chrome coin-flip between full reply and total outage per seed;
+  `8000` ms gives Chrome ~3 s of headroom while staying ~6 s clear of LiveKit's
+  ~15.3 s SDK reconnect (rejected: `15000` ms letting LiveKit recover at higher
+  run cost; keep `5000` ms and accept Chrome coin-flipping on the deadline).
+
 Implementation steps:
 
-- **Stage `recovery_timeout_ms = 5000` in `profiles/voice-epoch-4/policy.toml`**
+- **Stage `recovery_timeout_ms = 8000` in `profiles/voice-epoch-4/policy.toml`**
   and forward `--recovery-timeout-ms` alongside the canonical `--epoch` flag
   (forwarded by `runner/voice/network.py`) to Voice adapters
   and `runner/fixtures/voice` when `epoch >= 4`.
@@ -67,7 +78,7 @@ Implementation steps:
     - **Never hardcode `"decoder_backend": "moq-watch"`** (`AGENTS.md` Rule 3):
       report runtime-observed decoder backend or `null` when no reply arrived,
       aligned with `runner/voice/contract.py`'s non-recovery manifest contract.
-    - Remove the caller/agent 5 s timeout race by coordinating non-recovery
+    - Remove the caller/agent `recovery_timeout_ms` timeout race by coordinating non-recovery
       explicitly (or giving the caller margin over the agent's uplink timeout)
       so a late agent reply cannot split `encoded_bytes.down > 0` from an empty
       `downlink.wav`.
@@ -122,6 +133,7 @@ Implementation steps:
 ## Closes
 
 - [moq-dev/bench#248](https://github.com/moq-dev/bench/issues/248)
+- [moq-dev/bench#312](https://github.com/moq-dev/bench/issues/312)
 
 ## Related
 

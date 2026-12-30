@@ -55,6 +55,11 @@ Implementation steps:
     gates objective capture integrity only (`AGENTS.md` Rule 4); any Epoch 2
     window adjustment must apply uniformly across all Epoch 2 rows, never as an
     HLS-only exception.
+  - Wire `round_wait = epoch >= 2` into `grader/grade.py` when invoking
+    `grader/audio.py:measure()` (consuming
+    [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md))
+    so staged A/V Epoch 2 adopts nanosecond-rounded `unbroken()` while active
+    immutable A/V Epoch 1 remains bit-for-bit unchanged.
   - Update `site/src/lib/data.ts` (`KNOWN.av`) to accept both retained Epoch 1
     runs (`1: [14]`) and the planned Epoch 2 schema version without breaking
     Epoch 1 parsing (`contention_reruns` and metric pairing checks). Update
@@ -125,4 +130,5 @@ Implementation steps:
 - [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228) - parent issue tracking Epoch 2 HLS, QMux WebSocket, and JS bundle-size additions
 - [Unify duplicated A/V and Voice netns supervision and evidence plumbing](/quest/m4/unify-av-voice-supervision.md) - parallel `runner/netns.py` supervision deduplication split off the Epoch 2 critical path
 - [Add MoQ JS QMux WebSocket playback arm](/quest/m4/moq-js-qmux-websocket-arm.md) - downstream consumer of `websocket-tcp` and receiver-only playback plumbing
+- [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - introduces the `round_wait` option enabled here for staged A/V Epoch 2
 - [Add LL-HLS and classic HLS playback arms](/quest/m4/hls-and-ll-hls-arms.md) - downstream consumer of `hls-tcp` / `ll-hls-tcp` and receiver-only playback plumbing
