@@ -121,6 +121,8 @@ export function dead(html: Map<string, string>, dist: string, bucket = ""): stri
 export async function build(environment: Record<string, string | undefined>) {
 	mkdirSync(join(site, ".astro"), { recursive: true });
 	const out = mkdtempSync(join(site, ".astro/test-"));
+	const cache = mkdtempSync(join(site, ".astro/cache-"));
+	const vite = mkdtempSync(join(site, ".astro/vite-"));
 	const child = Bun.spawn(["bun", "astro", "build", "--outDir", out], {
 		cwd: site,
 		// The data tests parallelize whole builds. Give each a single worker per pool.
@@ -131,6 +133,8 @@ export async function build(environment: Record<string, string | undefined>) {
 			TOKIO_WORKER_THREADS: "1",
 			BENCH_DATA: undefined,
 			BENCH_PUBLIC: undefined,
+			BENCH_ASTRO_CACHE_DIR: cache,
+			BENCH_ASTRO_VITE_CACHE_DIR: vite,
 			...environment,
 		},
 		stdout: "pipe",
@@ -142,5 +146,7 @@ export async function build(environment: Record<string, string | undefined>) {
 	// The copied run is not where its evidence is, so only links between pages count.
 	const broken = dead(html, out).filter((link) => !/ to \/(runs\/|(voice-)?latest\.json$)/.test(link));
 	rmSync(out, { recursive: true });
+	rmSync(cache, { recursive: true });
+	rmSync(vite, { recursive: true });
 	return { code, text: code ? text : "", html, pages: [...html.keys()], home: html.get("/") ?? "", broken };
 }

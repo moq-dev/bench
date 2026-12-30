@@ -13,11 +13,12 @@ from runner.build_cache import cached, key
 
 os.chdir(root)
 modules = Path("site/node_modules")
-inputs = [Path("site/package.json"), Path("site/bun.lock")]
+install_inputs = [Path("site/package.json"), Path("site/bun.lock")]
+inputs = [*install_inputs, Path("site/scripts/install"), Path("runner/build_cache.py")]
 
 
 def install(output):
-    for path in inputs:
+    for path in install_inputs:
         shutil.copyfile(path, output.parent / path.name)
     subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=output.parent, check=True)
 
