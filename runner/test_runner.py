@@ -1711,6 +1711,12 @@ class Launch(Folder):
             host_tmp.rename(self.root / "hidden")
             subprocess.run(["go", "version"], env=env, check=False)
 
+    def test_compiler_trap_reports_missing_runtime(self):
+        with patch.object(supervisor.shutil, "which", return_value=None), \
+             self.assertRaisesRegex(RuntimeError, "cannot find runtime bun"), \
+             supervisor.clean_env(self.root / "role", runtimes=("bun",)):
+            pass
+
     def test_relay_log_survives_a_killed_adapter_without_keep_failed(self):
         source, evidence = self.root / "source", self.root / "evidence"
         source.mkdir()

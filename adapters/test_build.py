@@ -154,7 +154,8 @@ class Live(unittest.TestCase):
                 work = root / name
                 work.mkdir()
                 with live_slot("browser"):
-                    transport.capture(Cell(name, "livetok-parity", "low-bw", "sender"), 1, root / "source", work)
+                    mode = "receiver" if name == "moq-js-direct" else "sender"
+                    transport.capture(Cell(name, "livetok-parity", "low-bw", mode), 1, root / "source", work)
 
             with (built(ROOT / "adapters" / name / "run" for name in names),
                   ThreadPoolExecutor(min(len(names), pool_size("browser"), 8)) as pool):

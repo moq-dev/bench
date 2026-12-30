@@ -288,6 +288,7 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
     runner_dir = Path(tempfile.mkdtemp(dir=work.parent))
     evidence = work / "evidence"
     min_ms, max_ms = cell.latency_budget
+    failed = False
     try:
         (runner_dir / "profile.toml").write_text(cell.profile(seed))
         # Chromium appends org.chromium.Chromium.XXXXXX/SingletonSocket.
@@ -307,14 +308,34 @@ def capture(cell: Cell, seed: int, source: Path, work: Path, *, references=None,
             # Protect sibling durations as well as the one played in this capture.
             launch(command, references or source, runner_dir, POLICY["min_idle_pct"], keep_failed=keep_failed,
                    config=config, relay=work / "peer/relay.log")
+    except BaseException:
+        failed = True
+        raise
     finally:
         # Only after namespace teardown, restore the grading and --keep-failed layout.
-        runner_dir.rename(evidence)
+        try:
+            runner_dir.rename(evidence)
+        except OSError:
+            if not failed:
+                raise
+            # Preserve the primary adapter or runner error when an adapter left a
+            # non-empty evidence directory behind.
+            import shutil
+            shutil.rmtree(runner_dir, ignore_errors=True)
     receiver = work / ("peer" if cell.mode == "sender" else "impaired")
     for name in ("video.y4m", "audio.wav", "timestamps.json"):
-        (receiver / name).rename(work / name)
+        path = receiver / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"missing or symlinked A/V capture output {name}")
+        path.rename(work / name)
     try:
-        manifest = merge(cell, *(json.loads((work / role / "manifest.json").read_text()) for role in ROLES))
+        manifests = []
+        for role in ROLES:
+            path = work / role / "manifest.json"
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"missing or symlinked {role} manifest.json")
+            manifests.append(json.loads(path.read_text()))
+        manifest = merge(cell, *manifests)
     except ValueError as error:
         raise ValueError(f"cell={cell.path} seed={seed} {error}") from error
     (evidence / "adapter.json").write_text(json.dumps(manifest, indent=2) + "\n")

@@ -34,7 +34,10 @@ def compiler_trap(directory: Path, runtimes=()):
         allow = ""
         if tool == "bun" and tool in runtimes:
             # Bun doubles as the runtime for the prebuilt Voice agent.
-            bun = shlex.quote(shutil.which(tool))
+            path = shutil.which(tool)
+            if path is None:
+                raise RuntimeError(f"compiler trap cannot find runtime {tool}")
+            bun = shlex.quote(path)
             allow = f'case "$1" in */.tmp/voice-moq-js/agent.js) exec {bun} "$@" ;; esac\n'
         script.write_text(f"#!/bin/sh\n{allow}echo {tool} ran during a capture >> {shlex.quote(str(ran))}\n"
                           f"echo {tool} ran during a capture >&2\nexit 1\n")
@@ -89,7 +92,12 @@ def launch(command, source: Path, evidence: Path, min_idle_pct: float, sample=sa
                     if config is not None:
                         with supervisor.stdin:
                             payload = dict(config, profile_toml=text, runner_dir=str(evidence))
-                            supervisor.stdin.write(json.dumps(payload).encode())
+                            try:
+                                supervisor.stdin.write(json.dumps(payload).encode())
+                            except BrokenPipeError:
+                                # The child exited before consuming its setup. Reap it so
+                                # the caller sees the actual exit status and stderr.
+                                raise subprocess.CalledProcessError(supervisor.wait(), command) from None
                     monitor(supervisor, evidence / "host.jsonl", min_idle_pct, sample)
                 finally:
                     # Also reap both roles if startup or capture failed.

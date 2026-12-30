@@ -170,6 +170,17 @@ class Metrics(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "do not end"):
                 self.playback(records)
 
+    def test_null_optional_summary_fields_are_not_converted(self):
+        record = dict(type="summary", status="ok", schema=dict(version=1, media=dict(start=1.0, clock=None, audio=None),
+                                                               transport=None))
+        manifest = adapter.metric(json.dumps(record))
+        self.assertIsNone(manifest["clock"])
+        self.assertIsNone(manifest["audio"])
+
+    def test_failed_summary_is_not_a_manifest(self):
+        record = envelope("summary", "play", dict(start=1.0), status="error")
+        self.assertEqual(adapter.metric(json.dumps(record))["type"], "summary")
+
 
 class PlaybackStart(unittest.TestCase):
     def setUp(self):
@@ -278,6 +289,9 @@ class Live(unittest.TestCase):
         # Nothing here is graded, so it needs no benchmark lock, idle host or warmup.
         cls.enterClassContext(patch.dict(POLICY, warmup_s=0, min_idle_pct=0))
         cls.enterClassContext(patch.object(host, "MAX_WAIT_MS", math.inf))
+        # These smoke captures intentionally run without a scored wire series.
+        # A descheduled sampler must not invalidate a real measurement contract.
+        cls.enterClassContext(patch.object(transport, "WIRE_GAP_MS", math.inf))
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         for name, seconds in (("source", 2), ("long", 6)):
             raw = cls.root / f"{name}.y4m"

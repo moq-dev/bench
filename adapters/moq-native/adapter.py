@@ -204,15 +204,24 @@ def metric(line):
                 for key, value in record.items()}
     if record["type"] != "summary" or "media" not in schema:
         return record
+    if record.get("status") != "ok":
+        return record
     # The manifest keeps one shape across both, so published evidence does not depend on the pin.
-    media, transport = schema["media"], schema.get("transport", {})
+    media = schema["media"]
+    if not isinstance(media, dict):
+        raise ValueError("metrics summary media must be an object")
+    transport = schema.get("transport")
+    if transport is None:
+        transport = {}
+    if not isinstance(transport, dict):
+        raise ValueError("metrics summary transport must be an object or null")
     manifest = media | dict(type="manifest", start=micros(media["start"]))
-    if "clock" in media:
+    if media.get("clock") is not None:
         manifest["clock"] = micros(media["clock"])
     for name, key in (("transport", "kind"), ("version", "version"), ("peer_implementation", "peerImplementation")):
         if key in transport:
             manifest[name] = transport[key]
-    if "audio" in media:
+    if isinstance(media.get("audio"), dict):
         audio = manifest["audio"] = dict(media["audio"])
         if "sampleRate" in audio:
             audio["sample_rate"] = audio.pop("sampleRate")
@@ -436,6 +445,8 @@ def run(args, stack, work):
             manifest.update(topology="direct", transport=transport)
     if args.role == "impaired" or args.relay:
         link = session(endpoint)
+        if args.relay and args.role == "peer" and transport != link["transport"]:
+            raise ValueError(f"relay accepted {transport}, but the client negotiated {link['transport']}")
         manifest.update(transport=link["transport"], moq_version=link["version"])
         # Only a relay forwards, and it says what it is in its SETUP.
         peer = endpoint.find(r'received peer setup .*implementation: Some\("([^"/]+)')[1]
