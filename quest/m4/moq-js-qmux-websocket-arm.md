@@ -14,8 +14,7 @@ Decided 2026-12-27 (maintainer, `/quest-import` for
 [moq-dev/bench#228](https://github.com/moq-dev/bench/issues/228)):
 
 - ✅ Split the QMux WebSocket playback arm into its own `[S]` quest in
-  `quest/m4/` gated on
-  [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md),
+  `quest/m4/`, gated on the staged Epoch 2 playback plumbing,
   reusing `adapters/moq-js-relay/` rather than duplicating the JS page/driver
   stack (rejected: fold into Epoch 1; bundle into a monolithic `[L]` quest).
 
@@ -67,10 +66,6 @@ Implementation steps:
     (`av-bloat` or `cellular-step`).
   - Register `adapters/moq-js-ws/**` in `quest.toml` (`test_cache.py`) and
     run `just check` and `just ci`.
-
-## Required
-
-- [Epoch 2 TCP playback and anti-bypass plumbing](/quest/m4/epoch-2-tcp-playback-plumbing.md) - provides Epoch 2 profiles, `websocket-tcp` transport, receiver-only playback topology, and runner-owned TCP anti-bypass verification
 
 ## Hosts
 

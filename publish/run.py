@@ -26,6 +26,9 @@ SUITE, LATEST = "av", "latest.json"
 # The schema that each epoch's runs have.
 EPOCHS = {epoch.number: epoch.schema_version for epoch in registry.EPOCHS.values()}
 CATALOG = json.loads((Path(__file__).parent / "catalog.json").read_text())
+# Keep staged catalog descriptions available in the source file, while each
+# selected epoch exposes only its own matrix to publication consumers.
+CATALOG["adapters"] = {name: value for name, value in CATALOG["adapters"].items() if name in ROWS}
 CATALOG["metrics"] = {key: registry.describe(metric) for key, metric in registry.METRICS.items()}
 BITRATE = "link.bitrate_bps"
 OFFERED = "link.offered_bitrate_bps"
@@ -262,7 +265,7 @@ def describe(captures: dict[Cell, dict[int, dict]], gaps: dict[Cell, dict], run_
         scenarios={f"{group}/{name}": scenario(group, name) for group, names in GROUPS.items() for name in names},
         adapters={name: dict(CATALOG["adapters"][name], transport=row.transport, topology=row.topology,
                              capabilities=dict(min_latency=row.can_floor_min, max_latency=row.can_cap_max,
-                                               decoupled_latency=row.can_decoupled),
+                                             decoupled_latency=row.can_decoupled),
                              versions=versions.get(name)) for name, row in ROWS.items()},
         notes=CATALOG["notes"],
         cells=cells,

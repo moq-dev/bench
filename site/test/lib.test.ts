@@ -169,6 +169,9 @@ test("a client that sends several sizes says how many, and which one was watched
 });
 
 test("rows are grouped by protocol, then path shape, and alphabetical within", () => {
+	expect(protocol({ transport: "websocket-tcp" })).toBe("websocket");
+	expect(protocol({ transport: "hls-tcp" })).toBe("hls");
+	expect(protocol({ transport: "ll-hls-tcp" })).toBe("hls");
 	const groups = rows(run);
 	const order = Object.keys(PROTOCOLS);
 	const rank = groups.map(({ protocol, served }) => 2 * order.indexOf(protocol) + Number(served));

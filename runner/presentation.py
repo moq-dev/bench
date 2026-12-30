@@ -72,7 +72,7 @@ def verify_presentation(cell, seed, manifest, impairment, presentation, frame_co
     if cell.presentation == "browser":
         if presentation.get("observed") != observed or "applied" in presentation or "raw_timestamps" in presentation:
             raise ValueError("presentation.json disagrees with receiver.presentation")
-        check(observed, frame_count, canvas=ROWS[cell.adapter].transport == "webtransport")
+        check(observed, frame_count, canvas=ROWS[cell.adapter].canvas)
     else:
         applied = presentation.get("applied")
         if (observed is not None or "observed" in presentation or applied != applied_delays(seed)
@@ -100,7 +100,7 @@ def present(cell: Cell, seed: int, manifest: dict, work: Path):
     observed = receiver.get("presentation") if isinstance(receiver, dict) else None
     evidence = dict(plane="user", source=cell.presentation, device=DEVICE)
     if cell.presentation == "browser":
-        check(observed, len(log["video"]), canvas=ROWS[cell.adapter].transport == "webtransport")
+        check(observed, len(log["video"]), canvas=ROWS[cell.adapter].canvas)
         return {**evidence, "observed": observed}
     if observed is not None:
         raise ValueError("a native row must log hand-off times and leave output delay to the runner")
