@@ -1683,6 +1683,7 @@ class Stamped(Folder):
                         self.assertEqual(digest, hashlib.sha256((cached / name).read_bytes()).hexdigest())
                         self.assertEqual((cached / name).stat().st_mode & 0o777, 0o444)
                 original_60 = next(path for path in (self.root / "stamped").iterdir()
+                                   if (path / "manifest.json").is_file()
                                    if (path / "video.y4m").read_text() == "60video.y4m")
             with self.inputs((60, 40, 60)) as hit:
                 original_40 = (hit / "40").resolve()

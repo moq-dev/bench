@@ -145,8 +145,6 @@ def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str
         report = json.loads(report_path.read_text())
         relative = report_path.relative_to(root).parts
         if report.get("suite") == "voice":
-            if "epoch" in report and report["epoch"] != registry.SELECTED.number:
-                raise ValueError(f"Voice quick report {report_path} belongs to epoch {report['epoch']}, expected {registry.SELECTED.number}")
             if len(relative) < 5:
                 raise ValueError(f"invalid Voice quick report path: {report_path}")
             adapter, profile, mode = relative[-5], relative[-4], relative[-3]
@@ -163,6 +161,8 @@ def collect_metrics(root: Path, plan: QuickPlan | None = None) -> dict[tuple[str
                        or (key[0] == "voice" and key[1] in plan.voice and key[2] in VOICE_PROFILES))
             if not allowed:
                 continue
+        if key[0] == "voice" and "epoch" in report and report["epoch"] != registry.SELECTED.number:
+            raise ValueError(f"Voice quick report {report_path} belongs to epoch {report['epoch']}, expected {registry.SELECTED.number}")
         if key in rows:
             raise ValueError(f"duplicate quick report for {key}")
         rows[key] = metrics
