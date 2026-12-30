@@ -81,6 +81,17 @@ def fixture(length=96_000):
     return (speech + pilot).astype("<i2")
 
 
+def waiting_case(args):
+    """Match a capture whose clock waits by {sample: ms}."""
+    stamped, speech, steps, waits = args
+    clock = np.arange(len(stamped)) / 48
+    for sample, ms in waits.items():
+        clock[sample:] += ms
+    matches = align.locate(stamped, speech, stamped, clock)
+    lost = {step for step in np.flatnonzero(steps) if step * STEP not in matches}
+    return lost, {sample // STEP: clock[position] - sample / 48 for sample, position in matches.items()}
+
+
 class Registry(unittest.TestCase):
     """One list of metrics and epochs, and one epoch per process."""
 
@@ -954,18 +965,18 @@ class VoiceTracking(unittest.TestCase):
             self.assertEqual(align.locate(np.zeros(STEP), np.zeros(STEP), np.zeros(STEP), np.zeros(STEP)), expected)
 
     def test_voip_mode_is_heard(self):
-        for kbps in calibrate.VOIP_KBPS:
+        captures = list(POOL.map(calibrate.opus, repeat(self.stamped), calibrate.VOIP_KBPS, repeat("voip")))
+        for kbps, capture in zip(calibrate.VOIP_KBPS, captures, strict=True):
             with self.subTest(kbps=kbps):
-                capture = calibrate.opus(self.stamped, kbps, "voip")
                 self.assertGreaterEqual(self.coverage(capture)[0], 98)
                 # Full-band correlation loses the same audio, which voided every WebRTC row.
                 self.assertLess(self.coverage(capture, full_band_locate)[0], 98)
         self.assertGreaterEqual(self.coverage(calibrate.pcm24(self.stamped))[0], 98)
 
     def test_time_stretch_is_heard_once(self):
-        for rate in calibrate.STRETCHES:
+        captures = list(POOL.map(calibrate.time_stretch, repeat(self.stamped), calibrate.STRETCHES))
+        for rate, capture in zip(calibrate.STRETCHES, captures, strict=True):
             with self.subTest(rate=rate):
-                capture = calibrate.time_stretch(self.stamped, rate)
                 self.assertGreater(abs(1 - len(capture) / len(self.stamped)), abs(rate) / 4)
                 coverage, matches = self.coverage(capture)
                 self.assertGreaterEqual(coverage, 98)
@@ -977,7 +988,7 @@ class VoiceTracking(unittest.TestCase):
                 self.assertEqual(rate < 0, not len(shared))
 
     def test_faked_speech_is_not_credited(self):
-        row = calibrate.alignment_row(("synthetic", self.stamped, VOICE_PILOT))
+        row = calibrate.alignment_row(("synthetic", self.stamped, VOICE_PILOT), include_stretch=False, run=POOL.map)
         self.assertEqual({(item["kind"], item["length_ms"]) for item in row["losses"]},
                          {(kind, ms) for kind in ("opus PLC", "repeat", "comfort noise", "zeroed", "spliced out") for ms in (20, 40, 100, 500)})
         self.assertEqual(calibrate.credit_failures([row]), [])
@@ -998,9 +1009,10 @@ class VoiceTracking(unittest.TestCase):
     def test_late_packet_loses_nothing_it_carried(self):
         # Inside a spoken step, as Opus lookahead puts every packet boundary.
         spoken = [int(step) for step in np.flatnonzero(self.steps)[20:-20:25]]
-        for ms in (0.03, 0.5, 1.9):
+        waits = (0.03, 0.5, 1.9)
+        results = POOL.map(waiting_case, ((self.stamped, self.speech, self.steps, {step * STEP + 200: ms for step in spoken}) for ms in waits))
+        for ms, (lost, latency) in zip(waits, results, strict=True):
             with self.subTest(ms=ms):
-                lost, latency = self.waiting(self.stamped, {step * STEP + 200: ms for step in spoken})
                 self.assertEqual(lost, set())
                 # Each wait delays all later speech for good.
                 for count, step in enumerate(spoken, 1):
@@ -1142,13 +1154,17 @@ class CorpusFixture(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    @staticmethod
+    def pilot_chip_samples():
+        return int(registry.policy().get("pilot_chip_samples", 8))
+
 
 class VoiceCorpus(CorpusFixture):
     def test_schema_and_deterministic_pilot(self):
         validate_voice_manifest(self.manifest)
         first, second = self.root / "first", self.root / "second"
-        stamp_voice(self.manifest, self.files, first)
-        stamp_voice(self.manifest, self.files, second)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
+        stamp_voice(self.manifest, self.files, second, self.pilot_chip_samples())
         self.assertEqual((first / "corpus.json").read_bytes(), (second / "corpus.json").read_bytes())
         for asset_id, _, _ in VOICE_ASSETS:
             self.assertEqual((first / f"{asset_id}.wav").read_bytes(), (second / f"{asset_id}.wav").read_bytes())
@@ -1174,7 +1190,7 @@ class VoiceCorpus(CorpusFixture):
 
     def test_stamped_fixture_grades_end_to_end(self):
         first = self.root / "fixture"
-        stamp_voice(self.manifest, self.files, first)
+        stamp_voice(self.manifest, self.files, first, self.pilot_chip_samples())
         capture = self.root / "capture"
         capture.mkdir()
         write_wav(capture / "audio.wav", read_wav(first / "caller-turn-01.wav"))
@@ -1232,7 +1248,7 @@ class VoiceCorpus(CorpusFixture):
         write_wav(self.files["caller-turn-01"], near)
         write_wav(self.files["downlink-reply-01"], render)
         write_wav(self.files["rir-small-room"], np.array([16384]))
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         self.render = read_wav(self.stamped / "downlink-reply-01.wav")
         self.echo = np.roll(render, 20 * 48)
@@ -1464,7 +1480,7 @@ class VoiceCorpus(CorpusFixture):
             if asset["id"] == "caller-turn-01":
                 asset["speech_windows_ms"] = [[40, 240]]
         self.stamped = self.root / "early"
-        stamp_voice(self.manifest, self.files, self.stamped)
+        stamp_voice(self.manifest, self.files, self.stamped, self.pilot_chip_samples())
         self.mic = read_wav(self.stamped / "caller-turn-01.wav")
         write_wav(self.capture / "downlink.wav", read_wav(self.stamped / "downlink-reply-01.wav"))
         self.clock("downlink_timestamps.json", 0, [(0, 0)])
@@ -1603,11 +1619,12 @@ class VoiceCalibration(CorpusFixture):
         self.assertEqual(decode, "ffmpeg -v error -i x.opus out.wav".split())
 
     def test_pilot_checks_catch_residue_and_fabricated_tails(self):
-        stamp_voice(self.manifest, self.files, self.root / "ref")
+        stamp_voice(self.manifest, self.files, self.root / "ref", self.pilot_chip_samples())
         names = calibrate.CALLERS + calibrate.REPLIES
         raw = {name: read_wav(self.files[name]) for name in names}
         stamped = {name: read_wav(self.root / f"ref/{name}.wav") for name in names}
-        assets = {asset["id"]: {**asset, **VOICE_PILOT} for asset in self.manifest["assets"]}
+        stamped_corpus = json.loads((self.root / "ref/corpus.json").read_text())
+        assets = {asset["id"]: asset for asset in stamped_corpus["assets"]}
         rows, failures = calibrate.pilot_checks(raw, stamped, assets)
         self.assertEqual(failures, [])
         self.assertEqual({(row["tail_ms"], row["zeroed_tail_coverage_pct"], row["truncated_tail_coverage_pct"]) for row in rows}, {(60, 62.5, 62.5)})
