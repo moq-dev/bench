@@ -64,7 +64,7 @@ def moq(stack, name, work, connection, *stage):
 
 def listening(ip):
     """Bind QUIC alone, on this role's own address."""
-    return ("--listen", f"{ip}:0", "--listen-tls-generate", "localhost", "--auth-public", "")
+    return ("--listen", f"{ip}:{os.environ.get('BENCH_REPORT_PORT', 0)}", "--listen-tls-generate", "localhost", "--auth-public", "")
 
 
 def dialing(ip, port, bind):
@@ -149,32 +149,16 @@ def session(process):
     return dict(address=address, version=connected[1], transport=connected[2])
 
 
-def hop(args, process):
-    """Pair the dialed address with the socket the kernel and the listener both saw."""
-    remote = session(process)["address"]
-    seen = await_file(args.control_dir / "accepted.json")
-    # QUIC binds unconnected UDP sockets. A second dial can still be open,
-    # so require the exact source port the listener accepted.
-    table = subprocess.check_output(["ss", "-Huan", "src", args.local_ip], text=True).splitlines()
-    locals_ = [line.split()[3] for line in table]
-    local = seen["remote"]
-    if seen["local"] != remote or locals_.count(local) != 1:
-        raise ValueError(f"dialed {remote} from sockets {locals_}, but the listener saw {seen}")
-    return dict(local=local, remote=remote)
-
-
-def accept(args, listener, port):
-    """Report the impaired role's address as it reached this end's socket."""
-    remote, alpn = listener.find(rf"accepted host=\S* ip=({re.escape(args.peer_ip)}:\d+) alpn=(\S+)$").groups()
+def accept(listener):
+    """Read the protocol the listener negotiated. The supervisor verifies the socket."""
+    alpn = listener.find(r"accepted host=\S* ip=\S+ alpn=(\S+)$")[1]
     if alpn == "h3":
         transport = "webtransport"
     elif alpn == "moql" or alpn.startswith(("moq-lite-", "moqt-")):
         transport = "quic"
     else:
         raise ValueError(f"unexpected MoQ ALPN {alpn}")
-    seen = dict(local=f"{args.local_ip}:{port}", remote=remote)
-    publish(args.control_dir / "accepted.json", seen)
-    return seen, transport
+    return transport
 
 
 def reports(process):
@@ -204,15 +188,24 @@ def metric(line):
                 for key, value in record.items()}
     if record["type"] != "summary" or "media" not in schema:
         return record
+    if record.get("status") not in ("ok", "aborted"):
+        return record
     # The manifest keeps one shape across both, so published evidence does not depend on the pin.
-    media, transport = schema["media"], schema.get("transport", {})
+    media = schema["media"]
+    if not isinstance(media, dict):
+        raise ValueError("metrics summary media must be an object")
+    transport = schema.get("transport")
+    if transport is None:
+        transport = {}
+    if not isinstance(transport, dict):
+        raise ValueError("metrics summary transport must be an object or null")
     manifest = media | dict(type="manifest", start=micros(media["start"]))
-    if "clock" in media:
+    if media.get("clock") is not None:
         manifest["clock"] = micros(media["clock"])
     for name, key in (("transport", "kind"), ("version", "version"), ("peer_implementation", "peerImplementation")):
         if key in transport:
             manifest[name] = transport[key]
-    if "audio" in media:
+    if isinstance(media.get("audio"), dict):
         audio = manifest["audio"] = dict(media["audio"])
         if "sampleRate" in audio:
             audio["sample_rate"] = audio.pop("sampleRate")
@@ -427,15 +420,17 @@ def run(args, stack, work):
     # Both binaries come from one immutable store path, stamped with its source revision.
     revision = (TOOLS / "revision").read_text()
     manifest["versions"] = {"moq": revision, **({"moq-relay": revision} if relay else {})}
-    if args.role == "impaired":
-        manifest["hop"] = hop(args, endpoint)
-    else:
-        manifest["accepted"], transport = accept(args, relay or endpoint, port)
+    if args.role == "peer":
+        transport = accept(relay or endpoint)
         if not relay:
             # The media endpoint itself accepted the impaired socket.
             manifest.update(topology="direct", transport=transport)
     if args.role == "impaired" or args.relay:
         link = session(endpoint)
+        if args.role == "impaired":
+            manifest["hop"] = dict(remote=link["address"])
+        if args.relay and args.role == "peer":
+            verify_relay_transport(transport, link["transport"])
         manifest.update(transport=link["transport"], moq_version=link["version"])
         # Only a relay forwards, and it says what it is in its SETUP.
         peer = endpoint.find(r'received peer setup .*implementation: Some\("([^"/]+)')[1]
@@ -472,6 +467,12 @@ def run(args, stack, work):
         if direction == "down":
             manifest["encoded_bytes"] = {direction: relay.metrics_bytes()}
     args.manifest_out.write_text(json.dumps(manifest, indent=2))
+
+
+def verify_relay_transport(accepted: str, negotiated: str) -> None:
+    """Require the relay's accepted ALPN and client's negotiated transport to agree."""
+    if accepted != negotiated:
+        raise ValueError(f"relay accepted {accepted}, but the client negotiated {negotiated}")
 
 
 def main():
