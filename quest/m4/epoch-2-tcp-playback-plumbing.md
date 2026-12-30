@@ -56,8 +56,7 @@ Implementation steps:
     window adjustment must apply uniformly across all Epoch 2 rows, never as an
     HLS-only exception.
   - Wire `round_wait = epoch >= 2` into `grader/grade.py:104` when invoking
-    `grader/audio.py:align()` (consuming
-    [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md))
+    `grader/audio.py:align()`
     so staged A/V Epoch 2 adopts nanosecond-rounded `unbroken()` while active
     immutable A/V Epoch 1 stays on the fail-safe `round_wait=False` default.
   - Update `site/src/lib/data.ts` (`KNOWN.av`) to accept both retained Epoch 1
@@ -118,7 +117,6 @@ Implementation steps:
 ## Required
 
 - [Extend the declarative metric and epoch registry to A/V](/quest/m4/av-metric-registry.md) - provides `profiles/av/epochs.toml` and the `--epoch` staged Epoch 2 selector
-- [Fix exact 2 ms wait rounding in grader/audio.py:unbroken() for new epochs](/quest/m3/fix-audio-unbroken-rounding.md) - introduces the `round_wait` option enabled here on `audio.align()` for staged A/V Epoch 2
 
 ## Hosts
 
