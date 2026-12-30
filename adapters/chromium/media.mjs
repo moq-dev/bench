@@ -306,7 +306,7 @@ export async function captureCanvas() {
 			output.thread.postMessage({ command: 'stop' });
 			const { count } = await output.finished;
 			const times = await Promise.all(paints.map(({ refresh }) => refresh));
-			const { audio, ...sound } = await speaker.save(origin_ms, base);
+			const { audio, non_silent, ...sound } = await speaker.save(origin_ms, base);
 			if (count !== paints.length) throw Error(`captured ${count} of ${paints.length} canvas paints`);
 			// Canvas has no compositor feedback. Add one measured refresh for scanout.
 			const scanout_ms = count ? refresh_ms : 0;
@@ -323,6 +323,7 @@ export async function captureCanvas() {
 					display_feedback_ms: null, scanout_ms, decoded_frames: count,
 					presented_frames, estimated_frames: count - presented_frames,
 				},
+				non_silent,
 			};
 		},
 	};
